@@ -40,6 +40,52 @@ impl CombatState {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Escolha feita "conforme o permanente entra" (CR 614.12)
+// ---------------------------------------------------------------------------
+
+/// Subtipo sentinela com que o IR escreve "o tipo escolhido".
+///
+/// O IR não tem `Filter::ChosenSubtype` e não pode ter nesta rodada: acrescentar
+/// uma variante a `ir::Filter` quebraria o `match` exaustivo de
+/// `engine/query.rs:189`, que é arquivo de outro agente. Então a referência é
+/// escrita como `Filter::HasSubtype(CHOSEN_CREATURE_TYPE)` e quem a resolve é
+/// `engine/layers.rs`, que troca o sentinela pelo tipo que a FONTE escolheu
+/// antes de consultar `query`.
+///
+/// O til nas duas pontas não é decorativo: nenhum subtipo impresso do jogo tem
+/// pontuação, então um sentinela que escape para `query` sem ser resolvido
+/// **não casa com nada** — a habilidade deixa de valer em vez de valer para o
+/// permanente errado. É a degradação segura, e é o que sustenta a costura
+/// aberta descrita em `layers::bind_chosen_selector`.
+pub const CHOSEN_CREATURE_TYPE: &str = "~chosen~";
+
+/// O que o controlador escolheu enquanto o permanente entrava (CR 614.12).
+///
+/// Um enum e não três campos, porque a escolha é **uma** por permanente e as
+/// famílias são mutuamente exclusivas: das 271 cartas de "as ~ enters, choose"
+/// do catálogo, 57 escolhem tipo de criatura, 68 escolhem cor, 7 escolhem nome
+/// de carta, e só 2 escolhem duas coisas (as de "choose two colors", que ficam
+/// de fora desta rodada por isso mesmo). Três campos `Option` custariam três
+/// vezes o espaço em todo objeto do jogo para expressar um estado que nunca
+/// acontece — dois deles preenchidos ao mesmo tempo.
+///
+/// `Color` e `CardName` ainda não têm quem os escreva: só `CreatureType` chega
+/// aqui nesta rodada. Estão declarados porque são as duas famílias imediatamente
+/// seguintes (Meddling Mage nomeia carta, o ciclo de "choose a color" é a maior
+/// das três), e porque acrescentá-las depois seria mudar o mesmo campo de novo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Chosen {
+    /// "As ~ enters, choose a creature type." Guardado com a grafia impressa
+    /// ("Elf", "Goblin") porque é ela que a UI mostra; a comparação com o
+    /// subtipo do objeto é feita por `TypeLine::has_subtype`, que ignora caixa.
+    CreatureType(String),
+    /// "As ~ enters, choose a color."
+    Color(crate::mana::Color),
+    /// "As ~ enters, choose a card name." (Meddling Mage, Nevermore)
+    CardName(String),
+}
+
 /// Instância de um objeto no jogo. Carta, ficha, ou cópia.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectState {
@@ -92,6 +138,15 @@ pub struct ObjectState {
     /// criatura simplesmente não volta.
     #[serde(default)]
     pub on_adventure: bool,
+    /// CR 614.12 — o que o controlador escolheu **enquanto** este permanente
+    /// entrava no campo. `None` é o caso de quase todo objeto do jogo.
+    ///
+    /// Mora na instância e não na carta porque duas cópias do mesmo Adaptive
+    /// Automaton escolhem tipos diferentes, e porque a escolha morre com o
+    /// objeto: `reset_for_zone_change` a apaga (CR 400.7 — quem sai do campo
+    /// volta como objeto novo, e o novo escolhe de novo ao entrar).
+    #[serde(default)]
+    pub chosen: Option<Chosen>,
 }
 
 impl ObjectState {
@@ -122,6 +177,19 @@ impl ObjectState {
             triggers_fired: BTreeMap::new(),
             regeneration_shields: 0,
             on_adventure: false,
+            chosen: None,
+        }
+    }
+    /// O tipo de criatura que este objeto escolheu ao entrar (CR 614.12).
+    ///
+    /// `None` tanto para quem nunca escolheu quanto para quem escolheu outra
+    /// coisa (cor, nome). Quem lê é `layers::bind_chosen_selector`, e ler
+    /// `None` ali significa "a habilidade não se aplica a ninguém" — nunca "se
+    /// aplica a todos".
+    pub fn chosen_creature_type(&self) -> Option<&str> {
+        match &self.chosen {
+            Some(Chosen::CreatureType(t)) => Some(t.as_str()),
+            _ => None,
         }
     }
     pub fn counter(&self, kind: &CounterKind) -> i32 {
@@ -149,6 +217,11 @@ impl ObjectState {
         self.frozen = false;
         self.face_down = false;
         self.on_adventure = false;
+        // CR 400.7 — o objeto que muda de zona é um objeto novo, e a escolha de
+        // CR 614.12 foi feita pela entrada ANTERIOR. Mantê-la faria o Adaptive
+        // Automaton que voltou do cemitério pular a escolha e ressuscitar com o
+        // tipo da vida passada.
+        self.chosen = None;
         // CR 712.14a — fora do campo e da pilha a carta tem só a face frontal.
         // O campo e a pilha ficam de fora porque neles a face é escolhida por
         // quem move: quem lança escolhe a metade (CR 601.3e), quem joga a face

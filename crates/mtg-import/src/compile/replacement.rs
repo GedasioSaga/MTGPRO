@@ -17,12 +17,54 @@ use super::registry;
 use super::selector::parse_filter_phrase;
 
 pub(super) fn parse_replacement(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    // Fora de `REPLACEMENT_RULES` pela mesma razão que `regras_de_conjuncao`
+    // está fora de `STATIC_RULES`: o `registry` é o ponto de encontro dos cinco
+    // compiladores que editam este crate em paralelo, e uma linha nova ali é
+    // conflito garantido. A ordem que importa é a mesma dos dois jeitos.
+    if let Some(found) = as_enters_choose_creature_type(lower, original) {
+        return Ok(vec![found]);
+    }
     for &rule in registry::REPLACEMENT_RULES {
         if let Some(found) = rule(lower, original) {
             return Ok(vec![found]);
         }
     }
     Ok(Vec::new())
+}
+
+/// "As ~ enters, choose a creature type." — 57 cartas do catálogo, entre elas
+/// cinco das listas do usuário.
+///
+/// ## Por que é substituição e não gatilho
+///
+/// CR 614.12: a escolha é feita **enquanto** o permanente entra. Gatilho de
+/// entrada resolve depois, com o permanente já em jogo — e existiria uma janela
+/// de prioridade inteira em que "criaturas do tipo escolhido" leria o vazio.
+/// `ReplacementEvent::AsEntersChooseCreatureType` é a mesma família de
+/// `EntersTappedUnlessPay`, que entrou pelo mesmo argumento.
+///
+/// ## O que fica de fora, de propósito
+///
+/// A frase tem de ser o parágrafo INTEIRO. Banner of Kinship escreve "As this
+/// artifact enters, choose a creature type. This artifact enters with a
+/// fellowship counter on it for each creature you control of the chosen type" —
+/// duas frases, um parágrafo — e aceitar só a primeira daria um artefato que
+/// escolhe o tipo e entra sem marcador nenhum, ou seja, sem o bônus que é a
+/// carta toda. Multiversal Passage ("choose a basic land type") escolhe outra
+/// coisa, que `state::Chosen` ainda não guarda.
+pub(super) fn as_enters_choose_creature_type(lower: &str, original: &str) -> Option<Ability> {
+    if !matches!(
+        lower,
+        "as ~ enters, choose a creature type"
+            | "as ~ enters the battlefield, choose a creature type"
+    ) {
+        return None;
+    }
+    Some(Ability::Replacement(ReplacementAbility {
+        event: ReplacementEvent::AsEntersChooseCreatureType,
+        replacement: Effect::Nothing,
+        text: original.to_string(),
+    }))
 }
 
 pub(super) fn enters_tapped(lower: &str, original: &str) -> Option<Ability> {
@@ -224,6 +266,133 @@ mod tests {
              If you don't, it enters tapped"
         )
         .is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // "As ~ enters, choose a creature type" (CR 614.12) — pela porta da frente
+    // -----------------------------------------------------------------------
+
+    use crate::scryfall::ScryfallCard;
+    use mtg_core::card::StaticMod;
+    use mtg_core::ir::Filter;
+    use mtg_core::state::CHOSEN_CREATURE_TYPE;
+
+    fn carta(name: &str, type_line: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{2}".to_string()),
+            type_line: Some(type_line.to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("rare".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    fn sentinela(filter: &Filter) -> bool {
+        match filter {
+            Filter::HasSubtype(s) => s == CHOSEN_CREATURE_TYPE,
+            Filter::And(fs) | Filter::Or(fs) => fs.iter().any(sentinela),
+            Filter::Not(inner) => sentinela(inner),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn rally_the_ranks_escolhe_e_o_bonus_pergunta_pelo_escolhido() {
+        let out = super::super::compile_card(
+            &carta(
+                "Rally the Ranks",
+                "Enchantment",
+                "As Rally the Ranks enters, choose a creature type.\n\
+                 Creatures you control of the chosen type get +1/+1.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let escolha = out.def.abilities.iter().any(|a| {
+            matches!(
+                a,
+                Ability::Replacement(r)
+                    if r.event == ReplacementEvent::AsEntersChooseCreatureType
+            )
+        });
+        assert!(escolha, "faltou a substituição da escolha: {:?}", out.def.abilities);
+        // O bônus tem de perguntar pelo tipo escolhido. Sem o sentinela ele
+        // valeria para TODA criatura que o jogador controla — a carta contaria
+        // como jogável e jogaria errado.
+        let bonus = out.def.abilities.iter().any(|a| match a {
+            Ability::Static(s) => {
+                matches!(s.modification, StaticMod::ModifyPT(_, _)) && sentinela(&s.affects.filter)
+            }
+            _ => false,
+        });
+        assert!(bonus, "bônus sem o tipo escolhido: {:?}", out.def.abilities);
+    }
+
+    #[test]
+    fn adaptive_automaton_ganha_o_tipo_e_o_anthem() {
+        let mut c = carta(
+            "Adaptive Automaton",
+            "Artifact Creature — Construct",
+            "As this creature enters, choose a creature type.\n\
+             This creature is the chosen type in addition to its other types.\n\
+             Other creatures you control of the chosen type get +1/+1.",
+        );
+        c.power = Some("2".to_string());
+        c.toughness = Some("2".to_string());
+        let out = super::super::compile_card(&c, 0);
+        assert!(out.playable, "{:?}", out.reason);
+        let vira_o_tipo = out.def.abilities.iter().any(|a| match a {
+            Ability::Static(s) => match &s.modification {
+                StaticMod::AddTypes(tl) => {
+                    tl.subtypes.iter().any(|x| x == CHOSEN_CREATURE_TYPE)
+                }
+                _ => false,
+            },
+            _ => false,
+        });
+        assert!(vira_o_tipo, "faltou a camada 4: {:?}", out.def.abilities);
+    }
+
+    #[test]
+    fn reducao_de_custo_pelo_tipo_escolhido_nao_compila() {
+        // Urza's Incubator. O filtro de `CostReduction` mora DENTRO da
+        // modificação e é lido por `engine/cast.rs`, que não resolve o
+        // sentinela. Compilar daria um artefato que barateia TODA mágica de
+        // criatura — jogável na contagem e errado na mesa.
+        let out = super::super::compile_card(
+            &carta(
+                "Urza's Incubator",
+                "Artifact",
+                "As Urza's Incubator enters, choose a creature type.\n\
+                 Creature spells of the chosen type cost {2} less to cast.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "não pode compilar sem o consumidor em cast.rs");
+    }
+
+    #[test]
+    fn escolha_grudada_em_outra_frase_nao_compila() {
+        // Banner of Kinship: um parágrafo, duas frases. Aceitar só a escolha
+        // daria um artefato que entra sem marcador nenhum, que é a carta toda.
+        let out = super::super::compile_card(
+            &carta(
+                "Banner of Kinship",
+                "Artifact",
+                "As this artifact enters, choose a creature type. This artifact enters \
+                 with a fellowship counter on it for each creature you control of the \
+                 chosen type.\nCreatures you control of the chosen type get +1/+1 for \
+                 each fellowship counter on this artifact.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "parágrafo de duas frases não pode passar pela metade");
     }
 
     #[test]

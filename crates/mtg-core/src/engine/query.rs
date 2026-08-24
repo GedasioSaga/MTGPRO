@@ -600,9 +600,16 @@ pub fn can_be_targeted(
         }
     }
 
-    // CR 702.21b — ward NÃO impede o alvo: ele dispara uma habilidade que
-    // contra-atacar a mágica se o custo não for pago. Quem trata disso é
-    // `triggers`, não este ponto; por isso fica de fora de propósito.
+    // CR 702.21b — ward NÃO impede o alvo, e por isso fica de fora daqui de
+    // propósito: a mágica é lançada, o alvo é legal, e só então o gatilho de
+    // ward entra na pilha acima dela.
+    //
+    // O consumidor existe e tem nome (24/08/2026): `derived::triggered_from_ability`
+    // traduz `Keyword::Ward` num gatilho de `TriggerCondition::BecomesTarget`,
+    // que `triggers::match_condition` casa com `GameEvent::BecameTarget` —
+    // evento emitido por `stack::emit_became_target`. Até esta data o comentário
+    // apontava para um tratamento em `triggers` que não existia em linha
+    // nenhuma, e ward era palavra morta no motor.
     true
 }
 

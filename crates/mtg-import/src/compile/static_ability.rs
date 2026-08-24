@@ -10,7 +10,8 @@
 
 use mtg_core::card::{Ability, StaticAbility, StaticMod};
 use mtg_core::ir::{Cmp, Condition, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
-use mtg_core::types::CardType;
+use mtg_core::state::CHOSEN_CREATURE_TYPE;
+use mtg_core::types::{CardType, TypeLine};
 
 use crate::parse::{parse_word_number, Parsed, Unsupported};
 
@@ -36,6 +37,18 @@ pub(super) fn parse_static(lower: &str, original: &str) -> Parsed<Vec<Ability>> 
     let conditioned = as_long_as(lower, original);
     if !conditioned.is_empty() {
         return Ok(conditioned);
+    }
+    // "do tipo escolhido" precede as regras cruas pelo mesmo motivo que
+    // "as long as": ela recorta o sintagma e devolve o resto do parágrafo para
+    // as MESMAS regras. Deixada para depois, `parse_selector_phrase` receberia
+    // "creatures you control of the chosen type" e reprovaria o substantivo.
+    let escolhido = do_tipo_escolhido(lower, original);
+    if !escolhido.is_empty() {
+        return Ok(escolhido);
+    }
+    let e_do_tipo = e_o_tipo_escolhido(lower, original)?;
+    if !e_do_tipo.is_empty() {
+        return Ok(e_do_tipo);
     }
     // Conjuncao antes da tabela: quem le " and has " tem de ganhar de
     // `singular_pt_bonus`, senao ela fica com o " gets " e devolve so o bonus.
@@ -341,6 +354,141 @@ fn as_long_as(lower: &str, original: &str) -> Vec<Ability> {
         out.push(Ability::Static(stat));
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// "do tipo escolhido" (CR 614.12)
+// ---------------------------------------------------------------------------
+
+/// Sintagma que qualifica o sujeito pelo tipo que a fonte escolheu ao entrar.
+const CHOSEN_TYPE_PHRASE: &str = " of the chosen type";
+
+/// "Creatures you control of the chosen type get +1/+1." / "All creatures of
+/// the chosen type get -1/-1." / "Creatures of the chosen type have shroud."
+///
+/// ## Como funciona
+///
+/// Recorta o qualificador, devolve o resto do parágrafo para as regras estáticas
+/// normais, e junta `Filter::HasSubtype(CHOSEN_CREATURE_TYPE)` ao seletor que
+/// elas produziram. É o mesmo desenho de `as_long_as`, e pela mesma razão: o
+/// sintagma "of the chosen type" pode grudar em qualquer sujeito, e escrever uma
+/// regra por sujeito duplicaria a tabela inteira.
+///
+/// O sentinela é resolvido em `engine/layers.rs::bind_chosen_selector`, com o
+/// tipo que a FONTE escolheu. Ver lá a lista de consumidores que ainda não o
+/// resolvem — é ela que decide o que esta função pode emitir.
+///
+/// ## O que fica de fora, de propósito
+///
+/// - **Modificação cujo filtro não é `affects`.** `StaticMod::CostReduction` e
+///   `CostIncrease` carregam o filtro DENTRO da modificação (é a mágica na
+///   pilha que é filtrada, não um permanente no campo), e `CantBeBlockedExceptBy`
+///   carrega o filtro do bloqueador. Juntar o sentinela ao `affects` daqueles
+///   três daria uma carta que compila, conta como jogável e reduz o custo de
+///   TODA mágica de criatura — Urza's Incubator jogando errado em silêncio.
+///   `CharacteristicPT` é intrínseca e ignora `affects` (CR 613.4b), então o
+///   qualificador sumiria do mesmo jeito.
+/// - **Sobra de "chosen" depois do recorte.** "Spend this mana only to cast a
+///   creature spell of the chosen type" e "put a charge counter for each
+///   permanent you control of the chosen type" viram frases plausíveis depois do
+///   recorte, e uma delas poderia casar com uma regra estática por acidente. A
+///   conferência é sobre o corpo já recortado: se ainda fala de escolha, o
+///   parágrafo não é desta regra.
+fn do_tipo_escolhido(lower: &str, original: &str) -> Vec<Ability> {
+    if !lower.contains(CHOSEN_TYPE_PHRASE) {
+        return Vec::new();
+    }
+    let body = lower.replace(CHOSEN_TYPE_PHRASE, "");
+    if body.contains("chosen") {
+        return Vec::new();
+    }
+    let found = run_static_rules(&body, original);
+    let mut out = Vec::with_capacity(found.len());
+    for ability in found {
+        let Ability::Static(mut stat) = ability else {
+            return Vec::new();
+        };
+        if !filtro_mora_em_affects(&stat.modification) {
+            return Vec::new();
+        }
+        stat.affects.filter = com_tipo_escolhido(stat.affects.filter);
+        // O texto guardado é o parágrafo inteiro, com o qualificador: é o que a
+        // UI mostra, e mostrar o recorte seria imprimir outra carta.
+        stat.text = original.to_string();
+        out.push(Ability::Static(stat));
+    }
+    out
+}
+
+/// A modificação é aplicada a quem `affects` seleciona?
+///
+/// Ver a nota de [`do_tipo_escolhido`] sobre por que as quatro recusadas não
+/// podem receber o qualificador no `affects`.
+fn filtro_mora_em_affects(modification: &StaticMod) -> bool {
+    match modification {
+        StaticMod::ModifyPT(_, _)
+        | StaticMod::SetPT(_, _)
+        | StaticMod::GrantKeywords(_)
+        | StaticMod::LoseKeywords(_)
+        | StaticMod::SetColors(_)
+        | StaticMod::AddTypes(_)
+        | StaticMod::CantAttack
+        | StaticMod::CantBlock
+        | StaticMod::CantBeBlocked
+        | StaticMod::PreventAllDamage => true,
+        StaticMod::CharacteristicPT(_, _)
+        | StaticMod::CantBeBlockedExceptBy(_)
+        | StaticMod::CostReduction(_, _)
+        | StaticMod::CostIncrease(_, _) => false,
+    }
+}
+
+/// Junta o sentinela ao filtro sem aninhar um `And` dentro de outro.
+fn com_tipo_escolhido(filter: Filter) -> Filter {
+    let chosen = Filter::HasSubtype(CHOSEN_CREATURE_TYPE.to_string());
+    match filter {
+        Filter::And(mut fs) => {
+            fs.push(chosen);
+            Filter::And(fs)
+        }
+        other => Filter::And(vec![other, chosen]),
+    }
+}
+
+/// "~ is the chosen type in addition to its other types." / "Each creature you
+/// control is the chosen type in addition to its other types."
+///
+/// Camada 4 (CR 613.1d): acrescenta subtipo sem tirar nenhum, que é exatamente
+/// o que `StaticMod::AddTypes` faz em `engine/layers.rs::apply`.
+///
+/// A cauda tem de ser a frase inteira. "Creatures you control are the chosen
+/// type in addition to their other types. The same is true for creature spells
+/// you control and creature cards you own that aren't on the battlefield"
+/// (Arcane Adaptation, Conspiracy, Leyline of Transformation, Rukarumel) fala
+/// de mágica na pilha e de carta na mão — zonas que a camada 4 do motor não
+/// visita —, e aceitar só a primeira frase daria uma carta que muda o tipo no
+/// campo e não muda na mão, que é meia carta.
+fn e_o_tipo_escolhido(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    const CAUDAS: [&str; 4] = [
+        "the chosen type in addition to its other types",
+        "the chosen type in addition to their other types",
+        "the chosen creature type in addition to its other types",
+        "the chosen creature type in addition to their other types",
+    ];
+    for verbo in [" is ", " are "] {
+        let Some((subject, tail)) = lower.split_once(verbo) else { continue };
+        if !CAUDAS.contains(&tail.trim()) {
+            continue;
+        }
+        let affects = parse_selector_phrase(subject)?;
+        let types = TypeLine {
+            supertypes: Vec::new(),
+            types: Vec::new(),
+            subtypes: vec![CHOSEN_CREATURE_TYPE.to_string()],
+        };
+        return Ok(vec![build(affects, StaticMod::AddTypes(types), original)]);
+    }
+    Ok(Vec::new())
 }
 
 /// Separa condição e corpo, nas duas ordens em que o oráculo escreve.

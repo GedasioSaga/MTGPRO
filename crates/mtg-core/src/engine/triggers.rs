@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use super::query::EvalCtx;
-use super::{query, stack, Game};
+use super::{derived, query, stack, Game};
 use crate::card::{Ability, TriggerCondition, TriggeredAbility};
 use crate::event::{DamageKind, Defender, GameEvent, Step};
 use crate::ids::{AbilityRef, ObjectId, PlayerId};
@@ -112,7 +112,23 @@ fn handle_event(game: &mut Game, event: &GameEvent) {
                 None => &[],
             },
         };
-        for (ability_index, ability) in crate::card::triggered_abilities(printed) {
+        for (ability_index, printed_ability) in printed.iter().enumerate() {
+            // A palavra-chave É a habilidade disparada (CR 702.21b): ela entra
+            // aqui pela mesma porta da habilidade escrita, com o índice da
+            // própria palavra-chave, e não por um segundo caminho de disparo.
+            // Antes de 24/08/2026 este laço só enxergava `Ability::Triggered`,
+            // e ward era palavra que o compilador emitia e o motor nunca lia.
+            let from_keyword;
+            let ability: &TriggeredAbility = match printed_ability {
+                Ability::Triggered(t) => t,
+                other => match derived::triggered_from_ability(other) {
+                    Some(t) => {
+                        from_keyword = t;
+                        &from_keyword
+                    }
+                    None => continue,
+                },
+            };
             let ability_index = ability_index as u16;
             if !zone_allows(game, source, ability, event) {
                 continue;
@@ -415,6 +431,29 @@ fn match_condition(
                 amount: *amount,
                 last_known: None,
             })
+        }
+
+        // --- alvo (CR 115.7) ---
+        (
+            T::BecomesTarget { targeted, by, spells_only },
+            GameEvent::BecameTarget { object, by: item, controller, by_spell },
+        ) => {
+            if *spells_only && !*by_spell {
+                return None;
+            }
+            (hits(game, *object, targeted, source) && player_hits(game, *controller, by, source))
+                .then(|| TriggerContext {
+                    // O objeto do gatilho é o ITEM DE PILHA que alvejou, e não
+                    // o alvo: é ele que ward manda anular, e é dele que o
+                    // efeito precisa falar por `ObjRef::TriggerObject`. Quem
+                    // foi alvejado é a própria fonte, alcançável por
+                    // `ObjRef::SelfObject` e guardado em `trigger_source`.
+                    trigger_object: Some(*item),
+                    trigger_source: Some(*object),
+                    trigger_player: Some(*controller),
+                    amount: 0,
+                    last_known: None,
+                })
         }
 
         // --- permanentes ---

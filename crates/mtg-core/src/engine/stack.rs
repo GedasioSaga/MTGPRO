@@ -65,7 +65,7 @@ pub fn push_spell(
         controller,
         card,
         face,
-        targets,
+        targets: targets.clone(),
         x_value: x,
         modes,
         trigger_ctx: TriggerContext::default(),
@@ -73,6 +73,44 @@ pub fn push_spell(
         // Mágica não tem escolha de "você pode" na entrada da pilha.
         optional_confirmed: true,
     });
+    emit_became_target(game, object, controller, &targets, true);
+}
+
+/// CR 115.7 — anuncia que cada alvo escolhido passou a ser alvo deste item.
+///
+/// Ponto ÚNICO do motor onde `GameEvent::BecameTarget` nasce, e por isso mora
+/// aqui: "tornar-se alvo" acontece quando o item entra na pilha com os alvos
+/// já escolhidos, e só este módulo empilha. Emitir de dentro de `cast` deixaria
+/// o gatilho de fora dos alvos escolhidos em `prepare_trigger`, que `cast` não
+/// enxerga.
+///
+/// Posição vazia é escolha de NÃO alvejar (`up to one target`), não alvo: ela
+/// não anuncia nada. Jogador alvejado também não entra — o evento fala de
+/// objeto, e nenhuma regra que o observa (ward, heroísmo) olha jogador.
+fn emit_became_target(
+    game: &mut Game,
+    by: ObjectId,
+    controller: PlayerId,
+    targets: &[TargetChoice],
+    by_spell: bool,
+) {
+    for choice in targets {
+        if choice.is_empty() {
+            continue;
+        }
+        let TargetChoice::Object(object) = choice else { continue };
+        // Alvo que já saiu do jogo entre a escolha e a entrada na pilha não
+        // "se tornou alvo" de nada que ainda exista para observar.
+        if game.state.object(*object).is_none() {
+            continue;
+        }
+        game.state.emit(GameEvent::BecameTarget {
+            object: *object,
+            by,
+            controller,
+            by_spell,
+        });
+    }
 }
 
 /// CR 602.2a — a habilidade ativada existe só na pilha, independente da fonte.
@@ -98,13 +136,14 @@ pub fn push_activated(
         controller,
         card,
         face,
-        targets,
+        targets: targets.clone(),
         x_value: x,
         modes: Vec::new(),
         trigger_ctx: TriggerContext::default(),
         remembered: Vec::new(),
         optional_confirmed: true,
     });
+    emit_became_target(game, id, controller, &targets, false);
 }
 
 /// Topo da pilha sem removê-lo.
@@ -343,7 +382,11 @@ fn push_trigger_item(game: &mut Game, item: StackItem) {
         .unwrap_or_else(|| "?".to_string());
     game.state
         .push_log(format!("gatilho de {name} vai para a pilha"), Some(item.controller));
+    let (id, controller, targets) = (item.id, item.controller, item.targets.clone());
     game.state.stack.push(item);
+    // CR 603.3d — o gatilho escolhe alvo ao ir para a pilha, então é aqui que
+    // ele "se torna alvo" de fato, e não no disparo.
+    emit_became_target(game, id, controller, &targets, false);
 }
 
 /// Permutações deterministicas dos gatilhos, com teto. A ordem base é a de
@@ -720,7 +763,14 @@ fn target_specs(game: &Game, item: &StackItem) -> Vec<TargetSpec> {
         StackItemKind::TriggeredAbility { source, index } => {
             match ability_of_item(game, item, *source, *index) {
                 Some(Ability::Triggered(a)) => (a.targets, Some(a.effect)),
-                _ => (Vec::new(), None),
+                // Mesma tradução de `triggered_ability`: gatilho derivado de
+                // palavra-chave tem de declarar os alvos dele pela mesma porta,
+                // senão `resolve_top` revalidaria uma lista vazia.
+                Some(other) => match derived::triggered_from_ability(&other) {
+                    Some(a) => (a.targets, Some(a.effect)),
+                    None => (Vec::new(), None),
+                },
+                None => (Vec::new(), None),
             }
         }
     };
@@ -791,7 +841,10 @@ fn triggered_ability(
 ) -> Option<TriggeredAbility> {
     match ability_of_item(game, item, source, index)? {
         Ability::Triggered(a) => Some(a),
-        _ => None,
+        // CR 702.21b — a palavra-chave É o gatilho, pela mesma tradução que
+        // `triggers` usou para dispará-lo. Sem esta linha o item de ward
+        // chegaria à pilha e resolveria sem fazer nada.
+        other => derived::triggered_from_ability(&other),
     }
 }
 

@@ -1,6 +1,6 @@
 # HANDOFF — MTGPRO (simulador automático de Magic)
 
-**Atualizado:** 2026-08-21 (gauntlet-loop, alvo 10k-15k jogáveis)
+**Atualizado:** 2026-08-24 (gauntlet-loop, alvo 10k-15k jogáveis — rodadas 4 a 8)
 **Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
 
@@ -11,8 +11,13 @@
 ```bash
 cd "C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic"
 git log --oneline | head -10
-cargo test --workspace -j 2                # esperado: verde, 0 falhando
-cargo run -p mtg-server                    # http://127.0.0.1:8787 (serve web/dist se existir)
+cargo test --workspace -j 2                # esperado: verde, 0 falhando (864)
+cargo test -p mtg-core --release --test fuzz -- --ignored   # a prova real: 8.508 cartas numa partida
+
+# Servidor: MATAR, CONSTRUIR, SUBIR — nessa ordem.
+# Reiniciar sem reconstruir regrava IR velho e tudo responde 200 com o banco errado.
+cargo build -p mtg-server
+MTG_PORT=8788 cargo run -p mtg-server      # http://localhost:8788 (Vite em 5176)
 cd web && npm run dev                      # http://localhost:5173, proxy para o motor
 
 # App desktop
@@ -39,14 +44,115 @@ Modo de trabalho: `ultracode` + `gauntlet-loop` + fan-out multi-agente.
 
 | Métrica | Valor |
 |---|---|
-| Testes | motor **213** · compilador **123** · servidor **73** · banco **41**, todos verdes |
-| Catálogo | **33.518 cartas**, **6.747 jogáveis (20,1%)** |
-| Cobertura de prioridade | **267/1.570 (17,0%)** dos decks do usuário — `tools/priority_report.py` |
+| Testes | **864 no workspace**, 0 falhando, 6 `#[ignore]` |
+| Catálogo | **33.518 cartas**, **8.508 jogáveis (25,4%)** |
+| Cobertura de prioridade | **428/1.570 (27,3%)** dos decks do usuário — `tools/priority_report.py` |
 | **Impressões (artes)** | **116.550** — carga de 19/08, banco de 84,4 → **140,2 MB** |
-| Pauper jogável | 3.173 (30,5%) · Standard 574 (11,8%) · Modern 3.862 (17,3%) |
+| Pauper jogável | 44,5% · Modern 27,3% · Pioneer 26,1% · Standard 21,3% |
+| Cartas de face dupla | **108** com `FaceSet` |
 | Cartas curadas em Lua | 174, sempre jogáveis |
 | Cliente | `tsc` 0 erros · build limpo |
 | App desktop | `mtgpro-desktop.exe`, **18,0 MB**, build de 20/08 validado por smoke test |
+
+**A contagem é auditada, não declarada.** O teste `#[ignore]` `todas_as_cartas_jogaveis_do_banco_sao_lancaveis`
+(item 65b em `crates/mtg-core/tests/fuzz.rs`) carrega as linhas `playable=1` do
+banco real, monta partida e tenta lançar cada uma. Última execução: **8.508 de
+8.508 desserializam**, 8.278 lançam e resolvem, **zero pânicos**, mais 200
+partidas completas sem trava. As ~80 que não aparecem nas ações legais são
+limite da fixture (sem alvo legal no cenário, ou sem o custo), medidas e
+impressas de propósito — reprovar por elas seria medir a fixture, não o motor.
+
+---
+
+## O que as rodadas 4 a 8 entregaram (21 a 24/08)
+
+**4.951 → 8.508 jogáveis (+72%).** Suíte de 545 → 864 testes. Commit `c164fbf`
+fechou as rodadas 4 a 7; a 8 ainda não foi commitada quando isto foi escrito.
+
+### A lei que passou a governar o trabalho
+
+Cinco rodadas confirmaram a mesma coisa, e ela vale mais que qualquer lista de
+alvos: **o ganho vem de ligar encanamento que já existe.** Ora o motor executa e
+o compilador não produz, ora o compilador produz e o motor ignora. Achar a outra
+ponta antes de escrever é o que separa rodada de +400 de rodada de +40.
+
+Há **três** formas de o cano estar quebrado, e as três são silenciosas:
+
+1. **Parser produz, motor ignora.** A carta conta como jogável e não faz nada.
+   Foi assim que 386 cartas passaram seis rodadas contadas e inertes — 111
+   Equipamentos que **nunca anexavam**, 157 Cycling, 73 Flashback.
+2. **Motor executa, parser não produz.** `Effect::UnlessPays` nasceu completo,
+   com execução testada, e ficou com **zero cartas** por uma rodada inteira
+   porque a frase morava em arquivo de outro agente.
+3. **Um lado do cano existe e o outro não.** `Value::ChosenNumber` tem leitor em
+   `query.rs:461` e **nenhum escritor**; `PlayerRef::TriggerPlayer` é gravado e
+   **ninguém lê**. Compila, roda, não quebra, e nada acusa.
+
+### Fidelidade: 480 cartas que contavam e não funcionavam
+
+Não aparece na contagem de jogáveis, e é o maior ganho de "o jogo está certo".
+
+| rodada | o que passou a funcionar |
+|---|---|
+| 7 | Equip 111 (equipamentos que nunca anexavam), Cycling 157, Flashback 73, e 45 com `uses_per_turn` valendo uma vez por **partida** porque `ability_uses` só era limpo em troca de zona |
+| 8 | Ward 15, Prowess 46, Exalted 30, Afflict 4 |
+
+**Ward era o caso em que o código mentia.** `query.rs:603` trazia o comentário
+*"quem trata disso é triggers, não este ponto"* e `triggers.rs` não tinha uma
+linha de Ward. O comentário apontava para um consumidor inexistente, e o único
+teste afirmava o que Ward **não** faz.
+
+### Decisões de projeto que valem ser lembradas
+
+- **`TargetSpec` com faixa** (`min`/`max`): cada spec reserva `max` posições
+  consecutivas, e a não escolhida guarda `TargetChoice::EMPTY` — **o mesmo
+  sentinela que CR 608.2b já usava** para alvo que ficou ilegal. "Não escolhi" e
+  "ficou ilegal" percorrem o mesmo caminho, e a resolução não ganhou uma linha.
+- **`ReplacementEvent::EntersTappedUnlessPay`** ficou separado de
+  `EntersTappedUnless(Condition)`: condição é *pergunta ao estado* e recebe
+  `&Game` imutável; shockland é *oferta ao controlador* e a decisão gasta vida.
+  Reusar obrigaria toda avaliação de condição do motor a pedir `&mut Game`.
+- **Um parágrafo pode virar várias habilidades**, mas `ReplacementRule` ficou
+  com uma só de propósito — duas substituições no mesmo parágrafo se aplicariam
+  à mesma entrada e se contradiriam (CR 616.1).
+- **O corte por sentença foi implementado, medido e removido.** Alcançado 4.996
+  vezes, concluiu **zero**. Pior: das 1.047 tentativas que cobriam a 1ª sentença
+  e falhavam na 2ª, a 2ª era continuação (*"if you do, draw a card"*). Relaxar a
+  exigência de cobertura total produziria em massa cartas **sem a restrição**.
+  Os números ficaram no doc de `ability.rs` para ninguém reconstruir às cegas.
+
+### O bug que derrubava o catálogo inteiro
+
+`build_database` (`crates/mtg-db/src/lib.rs:1297`) propaga o `?` do serde. Três
+linhas de carta curada com IR anterior à migração de `SearchDest` faziam
+`load_playable` devolver `Err`, e **o consumidor ficava com zero carta**.
+
+Duas coisas que ninguém adivinha:
+- `sync` **nunca** regenera carta curada em Lua (`store.rs:134`, é intencional);
+  quem as reescreve é o **servidor na subida**, via `seed_from`.
+- Por isso, reiniciar o servidor **sem reconstruir** regrava o IR velho e tudo
+  responde 200 com o banco errado. A ordem é **matar, construir, subir**.
+
+### Método de medição, que os agentes endureceram sozinhos
+
+Cada item abaixo pegou contaminação real:
+
+- **A/B em `git worktree` sobre commit fixo**, build `--release` lá, mesmo cache
+  `.cache/scryfall` offline, banco de rascunho fora do repo.
+- **Diff carta a carta, nunca só o total.** Um agente viu `+17` no total
+  escondendo **128 ganhos e 111 perdas**; outro viu `−74` que eram 99 perdas de
+  um vizinho.
+- **Travar a árvore por hash** antes/entre/depois, e reprovar a própria medição
+  se mudar. E contar quantos crates o segundo build recompilou.
+- **Atribuir por texto de oráculo** quando o par mostra mais ganhos que os seus.
+  Um agente viu 125 ganhos e reivindicou **14**.
+
+### Camadas de modelo
+
+Rodar sete agentes em opus custava ~2h por rodada. Com **opus só no agente de
+motor** (semântica de regra e decisão de projeto), sonnet@high em integração e
+auditoria, e sonnet@medium em parser que segue padrão existente, a rodada 8
+fechou os cinco trabalhadores em **~35 min** sem perda de qualidade.
 
 ---
 
@@ -287,11 +393,45 @@ Bars em `docs/bar/` (fora do git: capturas da Wizards e do MTGO).
 
 | Peça | vs | Rodada | Resultado |
 |---|---|---|---|
-| Menu | `arena-home.jpg` | 1 | ✅ **venceu** |
-| Menu | `mtgo-home.png` | 1 | ❌ perdeu |
-| Menu | `mtgo-home.png` | 2 | ✅ **venceu** |
+| Menu | `arena-home.jpg` | 1 | ⚠️ **anulada — barra errada** |
+| Menu | `mtgo-home.png` | 1 | ⚠️ **anulada — barra errada** |
+| Menu | `mtgo-home.png` | 2 | ⚠️ **anulada — barra errada** |
 | Explorar Cartas | `mtgo-collection.png` | 1 | ❌ perdeu |
 | Explorar Cartas | `mtgo-collection.png` | 2 | ✅ **venceu** |
+| Editor de Deck | `mtgo-collection.png` | 1 | ❌ perdeu — vão: versões/artes |
+| Editor de Deck | `mtgo-collection.png` | 2 | ❌ perdeu — vão novo: noção de coleção |
+| Mesa de partida | `arena-board-01.jpg` | 1 | ⚠️ **anulada — captura no upkeep** |
+
+### As três rodadas de menu foram anuladas, e o motivo importa
+
+`mtgo-home.png` é um **lobby** e `arena-home.jpg` é a **aba Home** de uma loja
+com live-ops — carrossel de eventos, moedas, passe de temporada. Nenhuma das
+duas é um menu principal. Comparar o menu do MTGPRO contra elas premiaria encher
+a tela de coisas que o produto não tem e não quer.
+
+Vitória contra a barra errada não é vitória. As três saem do placar.
+
+`docs/bar/SOURCES.md` foi reescrito: **cada imagem agora declara para que
+comparação vale e para qual não vale**, porque a falta disso foi o que deixou
+três rodadas correrem contra a referência errada.
+
+### A rodada da mesa foi anulada por erro meu de captura
+
+O critic deu "não há sinal de combate em curso" — mas a captura foi tirada no
+**upkeep**. A visualização de combate **existe**: `combatPlan.ts`, as classes
+`board-creature--attacking` / `--blocking`, e o motor manda os campos em
+`viewgen.rs:290-292`.
+
+Para refazer: capturar **só** quando `.board-creature--attacking` > 0, e
+conferir na imagem que a barra de fases mostra `COMBAT` ativo.
+
+### Regra dura que saiu dessas duas anulações
+
+**Conferir a premissa do critic antes de agir sobre o vão.** Aconteceu duas
+vezes em um dia: no editor ele disse que não havia noção de posse e havia (as
+linhas mostram `7x no deck`); na mesa disse que não havia combate e havia.
+Aceitar qualquer uma das duas teria feito construir uma segunda versão de algo
+que já existe.
 
 **Os dois gaps das rodadas 1 eram o mesmo defeito**, e é o que o MTGO ensina:
 densidade de informação útil. O menu gastava ~70% da tela em arte sem dizer nada

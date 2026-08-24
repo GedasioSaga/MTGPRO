@@ -28,7 +28,9 @@ use super::targets::Targets;
 use super::text::color_by_name;
 
 pub(super) fn parse_triggered(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
-    let (clause, intervening_if) = split_intervening_condition(lower);
+    let normalized = normalize_self_subject(lower);
+    let (clause, intervening_if) = split_intervening_condition(&normalized);
+    let (clause, once_per_turn) = strip_once_per_turn(clause);
     let Some((trigger, rest, from_graveyard)) = parse_trigger_condition(&clause) else {
         return Ok(Vec::new());
     };
@@ -48,10 +50,99 @@ pub(super) fn parse_triggered(lower: &str, original: &str) -> Parsed<Vec<Ability
         targets: targets.specs,
         effect,
         optional,
-        once_per_turn: false,
+        once_per_turn,
         triggers_from_graveyard: from_graveyard,
         text: original.to_string(),
     })])
+}
+
+/// "... pela primeira vez cada turno" não é condição de DISPARO — é limite de
+/// quantas vezes ele soa, e o motor já guarda isso como `once_per_turn`
+/// (`engine/triggers.rs`, zerado no começo do turno pelo teste
+/// `once_per_turn_zera_no_comeco_do_turno`). Tirar a frase da cláusula do
+/// gatilho devolve o resto ao vocabulário que os reconhecedores já falam —
+/// sem isto "whenever ~ becomes the target of a spell or ability you control
+/// for the first time each turn" nunca bateria com nenhum reconhecedor,
+/// porque a frase não termina onde eles esperam.
+///
+/// A marca precisa fechar a PRÓPRIA oração do gatilho: vírgula antes dela
+/// seria ela falando de outra coisa dentro do corpo, e aí a frase segue
+/// intocada. (24/08/2026)
+fn strip_once_per_turn(clause: Cow<'_, str>) -> (Cow<'_, str>, bool) {
+    const MARKER: &str = " for the first time each turn";
+    let Some(cut) = clause.find(MARKER) else { return (clause, false) };
+    if clause[..cut].contains(", ") {
+        return (clause, false);
+    }
+    let mut owned = clause.into_owned();
+    owned.replace_range(cut..cut + MARKER.len(), "");
+    (Cow::Owned(owned), true)
+}
+
+/// Substantivos com que a carta fala de SI MESMA e que `compile::text` ainda
+/// não troca por `~`.
+///
+/// CR 109.2: "this Class"/"this Case"/"this Siege" só pode se referir ao objeto
+/// que tem o texto — não existe outra leitura. A lista mora aqui, e não em
+/// `text::SELF_PHRASES`, porque `text.rs` é lido por todas as famílias e nesta
+/// rodada cinco compiladores editam o módulo em paralelo; a troca feita aqui
+/// vale só para a oração do gatilho, que é onde o bloqueio medido está. O lugar
+/// definitivo é `SELF_PHRASES` — está no `pedidoDeIr`. (24/08/2026)
+const SELF_NOUNS: &[&str] =
+    &["spacecraft", "class", "case", "siege", "attraction", "battle"];
+
+/// Verbo no plural que a carta de nome duplo usa: "Whenever Don & Raph attack".
+/// O EVENTO é o mesmo do singular — plural aqui é concordância com um sujeito
+/// que por acaso tem dois nomes —, então basta devolver a frase ao vocabulário
+/// que os reconhecedores já falam.
+const PLURAL_VERBS: &[(&str, &str)] = &[
+    ("enter", "enters"),
+    ("attack", "attacks"),
+    ("block", "blocks"),
+    ("die", "dies"),
+    ("leave", "leaves"),
+];
+
+/// Reescreve o sujeito do gatilho para `~` no singular, quando a frase fala da
+/// própria carta por perífrase ou com verbo plural.
+fn normalize_self_subject(lower: &str) -> Cow<'_, str> {
+    for prefix in ["whenever ", "when "] {
+        let Some(rest) = lower.strip_prefix(prefix) else { continue };
+        if let Some((noun, after)) = rest.strip_prefix("this ").and_then(|t| t.split_once(' ')) {
+            if SELF_NOUNS.contains(&noun) {
+                return Cow::Owned(format!("{prefix}~ {}", singularize_clause(after)));
+            }
+        }
+        if let Some(after) = rest.strip_prefix("~ ") {
+            if let Cow::Owned(fixed) = singularize_clause(after) {
+                return Cow::Owned(format!("{prefix}~ {fixed}"));
+            }
+        }
+        break;
+    }
+    Cow::Borrowed(lower)
+}
+
+/// Singulariza o verbo só DENTRO da oração do gatilho, do começo até a primeira
+/// vírgula, e só quando a oração inteira é VERBO (ou dois ligados por "or").
+///
+/// A exigência de a oração ser só verbo não é zelo: "whenever ~ and at least
+/// two other creatures attack" tem sujeito composto, e ali o plural é
+/// gramaticalmente correto — trocar por "attacks" quebra o batalhão, que lê a
+/// frase inteira. E o corpo fica intocado porque lá "attack" é ordem dada a
+/// outra criatura ("target creature must attack"), não o evento desta carta.
+fn singularize_clause(after: &str) -> Cow<'_, str> {
+    let cut = after.find(", ").unwrap_or(after.len());
+    let (clause, tail) = after.split_at(cut);
+    let plural = |w: &str| PLURAL_VERBS.iter().find(|(p, _)| *p == w).map(|(_, s)| *s);
+    if !clause.split(' ').all(|w| w == "or" || plural(w).is_some()) {
+        return Cow::Borrowed(after);
+    }
+    if !clause.split(' ').any(|w| plural(w).is_some()) {
+        return Cow::Borrowed(after);
+    }
+    let fixed: Vec<&str> = clause.split(' ').map(|w| plural(w).unwrap_or(w)).collect();
+    Cow::Owned(format!("{}{tail}", fixed.join(" ")))
 }
 
 /// Exigência dita DENTRO da própria oração do gatilho, separada em frase
@@ -96,7 +187,39 @@ fn split_intervening_condition(lower: &str) -> (Cow<'_, str>, Condition) {
             }
         }
     }
+    if let Some(found) = turn_restriction(lower) {
+        return found;
+    }
     (Cow::Borrowed(lower), Condition::Always)
+}
+
+/// "Whenever you cast a spell **during an opponent's turn**, ..." — o mesmo
+/// evento de conjuração, com uma exigência sobre quem é o jogador ativo.
+///
+/// Vira `intervening_if` pelo mesmo motivo do batalhão acima, e aqui a
+/// divergência com CR 603.4 anotada lá **não existe na prática**: o jogador
+/// ativo não muda entre o disparo e a resolução, então conferir duas vezes dá o
+/// mesmo resultado. `Condition::IsYourTurn` compara o jogador ativo com o
+/// CONTROLADOR da habilidade (`engine/query.rs:544`), que é exatamente o "your"
+/// da frase. (24/08/2026)
+fn turn_restriction(lower: &str) -> Option<(Cow<'_, str>, Condition)> {
+    if !lower.starts_with("when") {
+        return None;
+    }
+    for (marker, cond) in [
+        (" during an opponent's turn, ", Condition::Not(Box::new(Condition::IsYourTurn))),
+        (" during your turn, ", Condition::IsYourTurn),
+    ] {
+        let Some(cut) = lower.find(marker) else { continue };
+        // A marca tem de fechar a PRÓPRIA oração do gatilho: vírgula antes dela
+        // significa que ela está no corpo, falando de outra coisa.
+        if lower[..cut].contains(", ") {
+            continue;
+        }
+        let tail = &lower[cut + marker.len()..];
+        return Some((Cow::Owned(format!("{}, {tail}", &lower[..cut])), cond));
+    }
+    None
 }
 
 /// Descrição do objeto que disparou o gatilho, para a anáfora do corpo, ou
@@ -211,6 +334,17 @@ fn first_pronoun(body: &str) -> Option<usize> {
 /// Reconhece o gatilho e devolve também o resto da frase e se ele funciona do
 /// cemitério (gatilho de morte precisa disso).
 fn parse_trigger_condition(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
+    // Regras desta rodada ficam FORA de `registry::TRIGGER_RULES` de propósito:
+    // aquela tabela é o ponto de encontro de todas as famílias e em 24/08/2026
+    // cinco compiladores editam o módulo em paralelo — uma linha nova ali é
+    // conflito garantido. `static_ability::regras_de_conjuncao` já abriu esse
+    // precedente. A ordem que importa continua a mesma: estas são mais
+    // específicas que qualquer linha da tabela, e por isso vêm antes.
+    for rule in [ability_activated, casts_spell_targeting, self_becomes_target] {
+        if let Some(found) = rule(lower) {
+            return Some(found);
+        }
+    }
     for &rule in registry::TRIGGER_RULES {
         if let Some(found) = rule(lower) {
             return Some(found);
@@ -219,8 +353,104 @@ fn parse_trigger_condition(lower: &str) -> Option<(TriggerCondition, &str, bool)
     None
 }
 
+/// "Whenever you activate an ability of an artifact, ..." (CR 602).
+///
+/// A ressalva impressa "that isn't a mana ability" é cortada porque aqui ela é
+/// redundante, não porque foi ignorada: o motor só emite
+/// `GameEvent::AbilityActivated` no caminho que usa a pilha
+/// (`engine/cast.rs:2199`), e habilidade de mana tem caminho próprio —
+/// `activate_mana_ability` produz o mana e volta sem emitir evento nenhum. O
+/// gatilho já nasce sem habilidade de mana.
+pub(super) fn ability_activated(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
+    let body = lower.strip_prefix("whenever ").or_else(|| lower.strip_prefix("when "))?;
+    let (who, rest) = body
+        .split_once(" activates an ability")
+        .or_else(|| body.split_once(" activate an ability"))?;
+    let owner_scope = match who {
+        "you" => Some(PlayerRef::You),
+        "an opponent" => Some(PlayerRef::Opponents),
+        "a player" => None,
+        _ => return None,
+    };
+    let (clause, tail) = rest.split_once(", ")?;
+    let clause = clause.strip_suffix(" that isn't a mana ability").unwrap_or(clause);
+    let mut sel = match clause.strip_prefix(" of ") {
+        Some(phrase) => parse_selector_phrase(phrase).ok()?,
+        None if clause.is_empty() => Selector::battlefield(Filter::Any),
+        None => return None,
+    };
+    // Só o controlador do permanente ativa a habilidade dele (CR 602.1a), então
+    // quem a frase nomeia como sujeito é também quem controla o objeto. Sem
+    // isto, "whenever an opponent activates" dispararia também com a sua.
+    if sel.owner_scope.is_none() {
+        sel.owner_scope = owner_scope;
+    }
+    Some((TriggerCondition::AbilityActivated(sel), tail.trim(), false))
+}
+
 fn self_sel() -> Selector {
     Selector::battlefield(Filter::IsSelf)
+}
+
+/// "Whenever you cast a spell that targets ~, ..." — heroísmo (CR 702.33) e
+/// as variantes que miram outro objeto ("a creature you control").
+///
+/// O prefixo já nomeia "you" como quem conjura, então `by` é sempre `You` —
+/// não há outra leitura. `spells_only` é sempre `true` porque o evento aqui é
+/// de CONJURAÇÃO (CR 601): habilidade ativada não entra nesta frase, só na de
+/// `self_becomes_target`. Consome `TriggerCondition::BecomesTarget`, que já
+/// existe para ward (`engine/derived.rs:138`) — a rodada anterior escreveu o
+/// consumidor, e esta é a primeira frase do compilador a alimentá-lo com
+/// `spells_only: true`. (24/08/2026)
+pub(super) fn casts_spell_targeting(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
+    let body = lower.strip_prefix("whenever you cast a spell that targets ")?;
+    let (who, rest) = body.split_once(", ")?;
+    let targeted = subject(who)?;
+    Some((
+        TriggerCondition::BecomesTarget { targeted, by: PlayerRef::You, spells_only: true },
+        rest.trim(),
+        false,
+    ))
+}
+
+/// Quem controla a mágica/habilidade que alveja `~`, e o resto da frase depois
+/// da exigência de dono. Sem exigência nenhuma o disparo vale para qualquer
+/// controlador — é o que "a spell or ability" sozinho, sem mais nada, diz.
+fn target_owner_clause(body: &str) -> Option<(PlayerRef, &str)> {
+    if let Some(rest) = body.strip_prefix(" you control, ") {
+        return Some((PlayerRef::You, rest));
+    }
+    if let Some(rest) = body.strip_prefix(" an opponent controls, ") {
+        return Some((PlayerRef::Opponents, rest));
+    }
+    if let Some(rest) = body.strip_prefix(", ") {
+        return Some((PlayerRef::Each, rest));
+    }
+    None
+}
+
+/// "Whenever ~ becomes the target of a spell or ability, ..." (CR 115.7).
+///
+/// "An ability that targets only it" (Agrus Kos) e "an aura spell" ficam de
+/// fora de propósito: o primeiro é sobre COMO a habilidade escolhe alvo, e o
+/// segundo restringe o TIPO da mágica que alveja — nenhum dos dois cabe nos
+/// três campos de `TriggerCondition::BecomesTarget`, que só sabe falar do
+/// alvo e de quem CONTROLA quem alveja, não do que foi conjurado. Compilar
+/// pela metade daria carta que dispara mais do que o oráculo manda. (24/08/2026)
+pub(super) fn self_becomes_target(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
+    let body = lower
+        .strip_prefix("whenever ~ becomes the target of ")
+        .or_else(|| lower.strip_prefix("when ~ becomes the target of "))?;
+    let (spells_only, body) = if let Some(rest) = body.strip_prefix("a spell or ability") {
+        (false, rest)
+    } else if let Some(rest) = body.strip_prefix("a spell") {
+        (true, rest)
+    } else {
+        return None;
+    };
+    let (by, rest) = target_owner_clause(body)?;
+    let cond = TriggerCondition::BecomesTarget { targeted: self_sel(), by, spells_only };
+    Some((cond, rest.trim(), false))
 }
 
 fn after<'a>(lower: &'a str, prefix: &str) -> Option<&'a str> {
@@ -606,6 +836,13 @@ fn spell_word(word: &str) -> Option<Filter> {
         "colorless" => Some(Filter::Colorless),
         "noncreature" => Some(Filter::Not(Box::new(Filter::HasType(CardType::Creature)))),
         "nonartifact" => Some(Filter::Not(Box::new(Filter::HasType(CardType::Artifact)))),
+        // CR 205.4c e o lembrete impresso: histórico é artefato, lendário ou
+        // Saga. Não é tipo nem supertipo — é a disjunção dos três.
+        "historic" => Some(Filter::Or(vec![
+            Filter::HasType(CardType::Artifact),
+            Filter::HasSupertype(Supertype::Legendary),
+            Filter::HasSubtype("Saga".to_string()),
+        ])),
         _ => {
             if let Some(color) = word.strip_prefix("non").and_then(color_by_name) {
                 return Some(Filter::Not(Box::new(Filter::HasColor(color))));
@@ -646,6 +883,16 @@ fn spell_word_group(phrase: &str) -> Option<Filter> {
 /// mesmo léxico do sintagma de permanente — vocabulário duplicado aqui poderia
 /// divergir dele. (21/08/2026)
 fn cast_spell_filter(phrase: &str) -> Option<Filter> {
+    // "a spell that's both red and white" — os mímicos de Shadowmoor. "Both"
+    // é conjunção de CORES, não de tipos, e por isso tem léxico próprio: o
+    // vocabulário geral leria "red and white" como duas palavras soltas.
+    if let Some((head, tail)) = phrase.split_once(" that's both ") {
+        let mut parts = vec![cast_spell_filter(head)?];
+        for word in tail.split(" and ") {
+            parts.push(Filter::HasColor(color_by_name(word.trim())?));
+        }
+        return Some(Filter::And(parts));
+    }
     for (separator, negated) in [(" without ", true), (" with ", false)] {
         if let Some((head, tail)) = phrase.split_once(separator) {
             let base = cast_spell_filter(head)?;
@@ -659,7 +906,18 @@ fn cast_spell_filter(phrase: &str) -> Option<Filter> {
 }
 
 /// "an instant or sorcery" — disjunção de sintagmas simples.
+///
+/// A lista de três ou mais usa vírgula no lugar do primeiro "ou" ("an instant,
+/// sorcery, or Wizard"). A vírgula ali é o MESMO conectivo, então a frase é
+/// achatada para a forma com "or" antes de separar — o léxico continua um só.
 fn spell_filter(phrase: &str) -> Option<Filter> {
+    let flattened;
+    let phrase = if phrase.contains(", ") {
+        flattened = phrase.replace(", or ", " or ").replace(", ", " or ");
+        flattened.as_str()
+    } else {
+        phrase
+    };
     if !phrase.contains(" or ") {
         return spell_word_group(phrase);
     }
@@ -670,11 +928,37 @@ fn spell_filter(phrase: &str) -> Option<Filter> {
     Some(Filter::Or(alts))
 }
 
+/// Separa o sintagma da mágica conjurada do corpo do gatilho.
+///
+/// A vírgula que fecha o sintagma NÃO é necessariamente a primeira: em "an
+/// instant, sorcery, or Wizard spell, draw a card" há duas vírgulas dentro do
+/// próprio sintagma. Cada vírgula é tentada da esquerda para a direita e vale a
+/// primeira cujo sintagma INTEIRO é reconhecido — quem decide é o vocabulário
+/// fechado de `cast_spell_filter`, e por ser fechado o corte mais curto que
+/// passa é o certo. (24/08/2026)
+fn split_spell_phrase(rest: &str) -> Option<(Filter, &str)> {
+    let mut at = 0usize;
+    while let Some(found) = rest[at..].find(", ") {
+        let cut = at + found;
+        if let Some(filter) = cast_spell_filter(&rest[..cut]) {
+            return Some((filter, rest[cut + 2..].trim()));
+        }
+        at = cut + 2;
+    }
+    None
+}
+
 /// "Whenever a player casts a noncreature spell, ..." — quem conjura e o quê.
 /// Sem sintagma de dono o gatilho vale para qualquer jogador, que é justamente
 /// o que "a player" diz.
+///
+/// "When" e "whenever" descrevem o MESMO gatilho (CR 603.1) — a diferença é
+/// editorial, e o oráculo usa "when" quando o evento tende a acontecer uma vez.
+/// "When you cast this spell" não entra por aqui e continua de fora: aquilo é
+/// gatilho de conjuração, que resolve ANTES da própria mágica, e o sintagma
+/// "this spell" não passa pelo léxico fechado. (24/08/2026)
 pub(super) fn casts_spell(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
-    let body = lower.strip_prefix("whenever ")?;
+    let body = lower.strip_prefix("whenever ").or_else(|| lower.strip_prefix("when "))?;
     let (who, rest) = body.split_once(" casts ").or_else(|| body.split_once(" cast "))?;
     let owner_scope = match who {
         "you" => Some(PlayerRef::You),
@@ -682,10 +966,9 @@ pub(super) fn casts_spell(lower: &str) -> Option<(TriggerCondition, &str, bool)>
         "a player" => None,
         _ => return None,
     };
-    let (what, rest) = rest.split_once(", ")?;
-    let filter = cast_spell_filter(what)?;
+    let (filter, rest) = split_spell_phrase(rest)?;
     let sel = Selector { zone: ZoneScope::Stack, filter, owner_scope, max: None };
-    Some((TriggerCondition::SpellCast(sel), rest.trim(), false))
+    Some((TriggerCondition::SpellCast(sel), rest, false))
 }
 
 // ---------------------------------------------------------------------------
@@ -832,5 +1115,231 @@ mod lexico_tests {
     fn dano_de_combate_a_oponente() {
         let t = gatilho("whenever ~ deals combat damage to an opponent, draw a card");
         assert_eq!(t.trigger, TriggerCondition::DealsCombatDamageToPlayer(self_sel()));
+    }
+
+    /// "This Class"/"This Spacecraft" é a própria carta (CR 109.2), e o verbo no
+    /// plural das cartas de nome duplo descreve o mesmo evento do singular.
+    #[test]
+    fn perifrase_e_plural_viram_a_propria_carta() {
+        for texto in [
+            "when this spacecraft enters, draw a card",
+            "when this class enters, draw a card",
+            "when this case enters, draw a card",
+            "when this siege enters, draw a card",
+            "when ~ enter, draw a card",
+        ] {
+            assert_eq!(
+                gatilho(texto).trigger,
+                TriggerCondition::EntersBattlefield(self_sel()),
+                "{texto}"
+            );
+        }
+        assert_eq!(
+            gatilho("whenever ~ attack, draw a card").trigger,
+            TriggerCondition::Attacks(self_sel())
+        );
+        assert_eq!(
+            gatilho("whenever ~ enter or attack, draw a card").trigger,
+            TriggerCondition::Any(vec![
+                TriggerCondition::EntersBattlefield(self_sel()),
+                TriggerCondition::Attacks(self_sel()),
+            ])
+        );
+        // "This card" não está na lista: ela também nomeia carta na mão e no
+        // cemitério, e trocar por `~` daria gatilho de zona errada.
+        assert!(nao_reconhecido("when this card enters, draw a card"));
+        // Sujeito COMPOSTO mantém o plural: ali ele está gramaticalmente
+        // correto, e singularizar quebraria o batalhão, que lê a frase inteira.
+        assert_eq!(
+            gatilho("whenever ~ and at least two other creatures attack, draw a card")
+                .intervening_if,
+            Condition::YouControlAtLeast(3, Filter::Attacking)
+        );
+    }
+
+    /// "Durante o turno de um oponente" é exigência sobre o jogador ativo, e o
+    /// evento continua sendo o de conjuração.
+    #[test]
+    fn restricao_de_turno_vira_condicao_de_intervencao() {
+        let alheio = gatilho("whenever you cast a spell during an opponent's turn, draw a card");
+        let TriggerCondition::SpellCast(sel) = alheio.trigger.clone() else {
+            panic!("não virou conjuração")
+        };
+        assert_eq!(sel.owner_scope, Some(PlayerRef::You));
+        assert_eq!(
+            alheio.intervening_if,
+            Condition::Not(Box::new(Condition::IsYourTurn))
+        );
+
+        let seu = gatilho("whenever you cast a spell during your turn, draw a card");
+        assert_eq!(seu.intervening_if, Condition::IsYourTurn);
+    }
+
+    /// Lista de três com vírgula é o mesmo "ou" — e a vírgula que fecha o
+    /// sintagma é a ÚLTIMA dele, não a primeira da frase.
+    #[test]
+    fn lista_de_tipos_com_virgula() {
+        let t = gatilho("whenever you cast an instant, sorcery, or wizard spell, draw a card");
+        let TriggerCondition::SpellCast(sel) = t.trigger else { panic!("não virou conjuração") };
+        assert_eq!(
+            sel.filter,
+            Filter::Or(vec![
+                Filter::HasType(CardType::Instant),
+                Filter::HasType(CardType::Sorcery),
+                Filter::HasSubtype("Wizard".to_string()),
+            ])
+        );
+    }
+
+    /// Histórico é artefato, lendário ou Saga (CR 205.4c) — disjunção, não tipo.
+    #[test]
+    fn magica_historica() {
+        let t = gatilho("whenever you cast a historic spell, draw a card");
+        let TriggerCondition::SpellCast(sel) = t.trigger else { panic!("não virou conjuração") };
+        assert_eq!(
+            sel.filter,
+            Filter::Or(vec![
+                Filter::HasType(CardType::Artifact),
+                Filter::HasSupertype(Supertype::Legendary),
+                Filter::HasSubtype("Saga".to_string()),
+            ])
+        );
+    }
+
+    /// "When" e "whenever" são o mesmo gatilho (CR 603.1); "this spell" continua
+    /// de fora porque gatilho de conjuração resolve antes da mágica.
+    #[test]
+    fn when_conjura_igual_a_whenever() {
+        let t = gatilho("when an opponent casts a creature spell, draw a card");
+        let TriggerCondition::SpellCast(sel) = t.trigger else { panic!("não virou conjuração") };
+        assert_eq!(sel.owner_scope, Some(PlayerRef::Opponents));
+        assert_eq!(sel.filter, Filter::HasType(CardType::Creature));
+        assert!(nao_reconhecido("when you cast this spell, draw a card"));
+    }
+
+    /// Habilidade de mana não passa pela pilha e não emite
+    /// `GameEvent::AbilityActivated`, então a ressalva impressa é redundante.
+    #[test]
+    fn ativacao_de_habilidade() {
+        let t = gatilho("whenever you activate an ability of an artifact, draw a card");
+        let TriggerCondition::AbilityActivated(sel) = t.trigger else {
+            panic!("não virou ativação")
+        };
+        assert_eq!(sel.owner_scope, Some(PlayerRef::You));
+        assert_eq!(sel.filter, Filter::HasType(CardType::Artifact));
+
+        let alheio = gatilho(
+            "whenever an opponent activates an ability of a creature that isn't a mana ability, draw a card",
+        );
+        let TriggerCondition::AbilityActivated(sel) = alheio.trigger else {
+            panic!("não virou ativação")
+        };
+        assert_eq!(sel.owner_scope, Some(PlayerRef::Opponents));
+        assert_eq!(sel.filter, Filter::HasType(CardType::Creature));
+
+        let solto = gatilho("whenever a player activates an ability, draw a card");
+        assert_eq!(
+            solto.trigger,
+            TriggerCondition::AbilityActivated(Selector::battlefield(Filter::Any))
+        );
+    }
+
+    /// Heroísmo: "targets ~" e "targets a creature you control" viram o mesmo
+    /// `BecomesTarget` que ward já alimenta em `engine/derived.rs`, com
+    /// `spells_only: true` porque o evento é de conjuração.
+    #[test]
+    fn heroismo_vira_becomes_target_por_conjuracao() {
+        let t = gatilho("whenever you cast a spell that targets ~, put a +1/+1 counter on ~");
+        let TriggerCondition::BecomesTarget { targeted, by, spells_only } = t.trigger else {
+            panic!("não virou BecomesTarget")
+        };
+        assert_eq!(targeted, self_sel());
+        assert_eq!(by, PlayerRef::You);
+        assert!(spells_only);
+
+        let outro = gatilho(
+            "whenever you cast a spell that targets a creature you control, put a +1/+1 counter on ~",
+        );
+        let TriggerCondition::BecomesTarget { targeted, .. } = outro.trigger else {
+            panic!("não virou BecomesTarget")
+        };
+        assert_eq!(targeted.owner_scope, Some(PlayerRef::You));
+        assert_eq!(targeted.filter, Filter::HasType(CardType::Creature));
+    }
+
+    /// CR 115.7: "becomes the target of" nas três variantes de dono de quem
+    /// alveja, com "a spell" restringindo a mágica e "a spell or ability" não
+    /// restringindo nada.
+    #[test]
+    fn torna_se_alvo_com_dono_de_quem_alveja() {
+        let solto = gatilho("whenever ~ becomes the target of a spell or ability, draw a card");
+        let TriggerCondition::BecomesTarget { by, spells_only, .. } = solto.trigger else {
+            panic!("não virou BecomesTarget")
+        };
+        assert_eq!(by, PlayerRef::Each);
+        assert!(!spells_only);
+
+        let so_magica = gatilho("when ~ becomes the target of a spell, draw a card");
+        let TriggerCondition::BecomesTarget { by, spells_only, .. } = so_magica.trigger else {
+            panic!("não virou BecomesTarget")
+        };
+        assert_eq!(by, PlayerRef::Each);
+        assert!(spells_only);
+
+        let do_oponente = gatilho(
+            "whenever ~ becomes the target of a spell or ability an opponent controls, create a 1/1 green elf warrior creature token",
+        );
+        let TriggerCondition::BecomesTarget { by, .. } = do_oponente.trigger else {
+            panic!("não virou BecomesTarget")
+        };
+        assert_eq!(by, PlayerRef::Opponents);
+    }
+
+    /// "Pela primeira vez cada turno" sai da frase e vira `once_per_turn` — a
+    /// habilidade continua reconhecida com a mesma condição de disparo.
+    #[test]
+    fn pela_primeira_vez_cada_turno_vira_once_per_turn() {
+        let t = gatilho(
+            "whenever ~ becomes the target of a spell or ability you control for the first time each turn, draw a card",
+        );
+        assert!(t.once_per_turn);
+        let TriggerCondition::BecomesTarget { by, .. } = t.trigger else {
+            panic!("não virou BecomesTarget")
+        };
+        assert_eq!(by, PlayerRef::You);
+    }
+
+    /// A marca só sai quando fecha a PRÓPRIA cláusula do gatilho: vírgula
+    /// antes dela é ela falando de outra coisa, dentro do corpo.
+    #[test]
+    fn marca_dentro_do_corpo_nao_e_tirada_da_clausula() {
+        let (clause, once) =
+            strip_once_per_turn(Cow::Borrowed("when ~ dies, draw a card for the first time each turn"));
+        assert!(!once);
+        assert_eq!(clause, "when ~ dies, draw a card for the first time each turn");
+
+        let (clause, once) = strip_once_per_turn(Cow::Borrowed(
+            "whenever ~ becomes the target of a spell or ability for the first time each turn, draw a card",
+        ));
+        assert!(once);
+        assert_eq!(
+            clause,
+            "whenever ~ becomes the target of a spell or ability, draw a card"
+        );
+    }
+
+    /// "Both" liga CORES, e o mímico só quer as duas juntas.
+    #[test]
+    fn magica_de_duas_cores_exatas() {
+        let t = gatilho("whenever you cast a spell that's both red and white, draw a card");
+        let TriggerCondition::SpellCast(sel) = t.trigger else { panic!("não virou conjuração") };
+        assert_eq!(
+            sel.filter,
+            Filter::And(vec![
+                Filter::Any,
+                Filter::HasColor(mtg_core::mana::Color::Red),
+                Filter::HasColor(mtg_core::mana::Color::White),
+            ])
+        );
     }
 }

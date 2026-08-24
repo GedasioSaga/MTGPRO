@@ -166,6 +166,19 @@ fn resolve_anaphora(phrase: &str, t: &Targets) -> Option<ObjRef> {
             return Some(ObjRef::Target(index));
         }
     }
+    resolve_trigger_anaphora(phrase)
+}
+
+/// A metade da anáfora que se resolve SEM a lista de alvos: só o antecedente
+/// que o gatilho ofereceu.
+///
+/// Existe separada porque a família **quantidade** chega aqui por funções que
+/// não carregam `Targets` — `amount::parse_amount` recebe um `&str` e nada
+/// mais, e é chamada de seis arquivos diferentes. Só o ramo do gatilho é
+/// seguro nesse caminho: o antecedente de gatilho tem guarda de escopo
+/// (`TriggerAntecedent`), então nunca vaza para a habilidade seguinte, e o de
+/// alvo depende de uma lista que este caminho não vê. (24/08/2026)
+pub(super) fn resolve_trigger_anaphora(phrase: &str) -> Option<ObjRef> {
     TRIGGER_ANTECEDENT.with(|cell| {
         let borrowed = cell.borrow();
         let description = borrowed.as_deref()?;
@@ -241,11 +254,14 @@ pub(super) fn parse_player_phrase(phrase: &str, t: &mut Targets) -> Parsed<Optio
 /// oráculo usa quando o objeto é pronome. Normalizá-lo para o pronome aqui é o
 /// que faz "its controller" cair na mesma anáfora de "that creature's
 /// controller", em vez de precisar de um caminho só dele.
-fn split_genitive(p: &str) -> Option<(&str, &str)> {
+pub(super) fn split_genitive(p: &str) -> Option<(&str, &str)> {
     if let Some(role) = p.strip_prefix("its ") {
         return Some(("it", role));
     }
-    p.rsplit_once("'s ")
+    // O oráculo do Scryfall usa apóstrofo tipográfico em parte das coleções;
+    // `parse_selector_phrase` já lia as duas grafias no prefixo "~'s", e aqui
+    // só uma delas era lida. (24/08/2026)
+    p.rsplit_once("'s ").or_else(|| p.rsplit_once("\u{2019}s "))
 }
 
 /// O coração do reconhecimento de sintagma: adjetivos, substantivo, qualificador.
@@ -530,7 +546,17 @@ fn parse_noun_group(phrase: &str) -> Parsed<Filter> {
     for word in &words {
         // Artigo não filtra nada; "a creature you control" é o mesmo conjunto
         // que "creature you control".
-        if matches!(*word, "a" | "an" | "the") {
+        //
+        // "all" e "each" entram na mesma linha porque na posição de SUJEITO
+        // eles também não restringem: o conjunto de "all Slivers have defender"
+        // é o mesmo de "Slivers", e "each creature you control with a +1/+1
+        // counter on it" é o mesmo de "creature you control com o
+        // qualificador". Quem precisa da diferença entre "um" e "todos" é a
+        // posição de OBJETO, e lá `parse_object_phrase` já corta os prefixos
+        // "each "/"all " antes de chegar aqui — por isso reconhecê-los como
+        // determinante não faz "destroy all creatures" virar alvo único.
+        // (24/08/2026)
+        if matches!(*word, "a" | "an" | "the" | "all" | "each") {
             continue;
         }
         if let Some(f) = adjective_filter(word) {
@@ -573,6 +599,15 @@ fn adjective_filter(word: &str) -> Option<Filter> {
         "legendary" => Filter::HasSupertype(Supertype::Legendary),
         "basic" => Filter::HasSupertype(Supertype::Basic),
         "snow" => Filter::HasSupertype(Supertype::Snow),
+        // CR 702.x não define "histórico" como palavra-chave: é abreviação de
+        // "artefato, lendário ou Saga" (CR 205.4b, lembrete impresso nas
+        // próprias cartas). Escrever a disjunção aqui é o que evita um
+        // `Filter::Historic` que o motor teria de aprender a testar.
+        "historic" => Filter::Or(vec![
+            Filter::HasType(CardType::Artifact),
+            Filter::HasSupertype(Supertype::Legendary),
+            Filter::HasSubtype("Saga".to_string()),
+        ]),
         "colorless" => Filter::Colorless,
         "multicolored" => Filter::Multicolored,
         "nonland" => Filter::Not(Box::new(Filter::HasType(CardType::Land))),

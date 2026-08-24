@@ -27,6 +27,19 @@ pub enum GameEvent {
     SpellCountered { object: ObjectId },
     AbilityActivated { ability: AbilityRef, controller: PlayerId },
     AbilityTriggered { ability: AbilityRef, controller: PlayerId },
+    /// CR 115.7 — `object` passou a ser alvo do item de pilha `by`, que
+    /// `controller` controla. Emitido por `stack` no instante em que o item
+    /// entra na pilha com os alvos já escolhidos (CR 601.2c, 602.2b, 603.3d).
+    ///
+    /// `by_spell` separa mágica de habilidade porque as regras que observam
+    /// este evento separam: ward reage às duas (CR 702.21b), heroísmo só à
+    /// mágica (CR 702.85a).
+    BecameTarget {
+        object: ObjectId,
+        by: ObjectId,
+        controller: PlayerId,
+        by_spell: bool,
+    },
 
     // --- dano e vida ---
     DamageDealt {

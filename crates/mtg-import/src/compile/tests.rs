@@ -914,20 +914,51 @@ fn gatilho_de_conjuracao_separa_filtro_de_dono() {
 ///
 /// **Exemplo trocado em 21/08/2026.** O caso era "Spirit or Arcane", que
 /// deixou de servir: subtipo de mágica passou a ter filtro, e o motor já sabe
-/// executá-lo (`Filter::HasSubtype` em `engine/query.rs`). "Historic" continua
-/// valendo como exemplo porque não é subtipo nenhum — é o apelido de
-/// "lendária, artefato ou Saga" (CR 702.x), três características que o filtro
-/// teria de reunir.
+/// executá-lo (`Filter::HasSubtype` em `engine/query.rs`).
+///
+/// **Exemplo trocado de novo em 24/08/2026, e a decisão sobre "historic"
+/// venceu.** A versão anterior usava "historic" como exemplo do que não cabe no
+/// filtro, com o argumento de que ele reúne três características. Reunir
+/// característica é justamente o que `Filter::Or` faz, e `engine/query.rs` já
+/// avalia os três braços (`HasType`, `HasSupertype`, `HasSubtype`) para objeto
+/// na pilha — não faltava construção nenhuma, faltava a linha no léxico. Agora
+/// "historic" COMPILA, e o exemplo de recusa passou a ser "kicked", que depende
+/// de o motor lembrar se o kicker foi pago — coisa que ele não guarda.
 #[test]
 fn conjuracao_de_tipo_desconhecido_continua_fora() {
-    let c = card(
+    let kicker = card(
+        "Monge",
+        "Creature — Human Monk",
+        "{1}{W}",
+        "Whenever you cast a kicked spell, you gain 1 life.",
+    );
+    assert!(
+        !compile_card(&kicker, 0).playable,
+        "'kicked' exige saber se o custo adicional foi pago, e o motor não guarda isso"
+    );
+
+    let historic = card(
         "Monge",
         "Creature — Human Monk",
         "{1}{W}",
         "Whenever you cast a historic spell, you gain 1 life.",
     );
-    let out = compile_card(&c, 0);
-    assert!(!out.playable, "'historic' não é subtipo e não pode virar filtro");
+    let out = compile_card(&historic, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava gatilho");
+    };
+    let TriggerCondition::SpellCast(sel) = &t.trigger else {
+        panic!("esperava SpellCast, veio {:?}", t.trigger);
+    };
+    assert_eq!(
+        sel.filter,
+        Filter::Or(vec![
+            Filter::HasType(CardType::Artifact),
+            Filter::HasSupertype(Supertype::Legendary),
+            Filter::HasSubtype("Saga".to_string()),
+        ])
+    );
 }
 
 /// Fase e passo nomeando outro jogador não podem virar gatilho do controlador.
@@ -1546,6 +1577,50 @@ fn mana_que_o_oponente_poderia_produzir_continua_fora() {
         0,
     );
     assert!(!out.playable, "a cor depende do tabuleiro do oponente");
+}
+
+/// Gamble: depois de "put that card into your hand" sobra uma oração que não
+/// é cláusula de busca — "discard a card at random" é efeito à parte, de
+/// sujeito jogador. Antes o segmento desconhecido reprovava a frase inteira;
+/// agora `search_library` tenta compilá-lo como frase solta e o sequencia
+/// depois da busca. (24/08/2026)
+#[test]
+fn busca_seguida_de_oracao_solta_vira_sequencia() {
+    let out = compile_card(
+        &card(
+            "Gamble",
+            "Sorcery",
+            "{R}",
+            "Search your library for a card, put that card into your hand, \
+             discard a card at random, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava Sequence, veio {:?}", out.def.spell_effect)
+    };
+    assert!(
+        matches!(steps.as_slice(), [Effect::SearchLibrary { .. }, Effect::Discard { random: true, .. }, Effect::ShuffleLibrary { .. }]),
+        "esperava busca, descarte aleatório e embaralhamento nesta ordem, veio {steps:?}"
+    );
+}
+
+/// "their library" pertence a outro jogador: o segmento sobrando não pode
+/// assumir "you" implícito, então continua reprovando como antes.
+#[test]
+fn oracao_solta_apos_busca_de_terceiro_continua_fora() {
+    let out = compile_card(
+        &card(
+            "Busca de Outro Dono",
+            "Sorcery",
+            "{2}",
+            "Target opponent searches their library for a card, puts that card into \
+             their hand, discards a card at random, then shuffles.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "dono 'their' não pode herdar sujeito 'you' implícito");
 }
 
 /// O supertipo escrito uma vez vale para cada alternativa da lista; sem

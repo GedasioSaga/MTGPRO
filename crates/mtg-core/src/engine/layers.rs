@@ -37,6 +37,7 @@
 //! estáticas. Isso erra combos raros do tipo Humility + Opalescence e acerta
 //! tudo que os decks do simulador usam, com custo O(n) por consulta em vez de
 //! O(n³) — e, o que importa mais, termina sempre.
+use std::borrow::Cow;
 use std::cell::Cell;
 
 use super::query::{self, EvalCtx};
@@ -45,7 +46,7 @@ use crate::card::StaticMod;
 use crate::ids::{ObjectId, PlayerId};
 use crate::ir::{Duration, Filter, Keyword, StaticModRuntime};
 use crate::mana::{Color, ColorSet};
-use crate::state::ObjectState;
+use crate::state::{ObjectState, CHOSEN_CREATURE_TYPE};
 use crate::types::{CardType, CounterKind, TypeLine};
 use crate::zone::{ZoneId, ZoneKind};
 
@@ -302,6 +303,7 @@ pub fn block_restrictions(game: &Game, attacker: ObjectId) -> Vec<Filter> {
     for src in zone_objects(game, ZoneId::BATTLEFIELD) {
         let Some(sstate) = game.state.object(src) else { continue };
         let ctx = EvalCtx::for_source(src, sstate.controller);
+        let chosen = sstate.chosen_creature_type();
         for (_, ability) in crate::card::static_abilities(game.abilities_of(src)) {
             let StaticMod::CantBeBlockedExceptBy(filter) = &ability.modification else {
                 continue;
@@ -309,10 +311,23 @@ pub fn block_restrictions(game: &Game, attacker: ObjectId) -> Vec<Filter> {
             if !query::eval_condition(game, &ability.condition, &ctx) {
                 continue;
             }
-            if !query::matches_selector(game, attacker, &ability.affects, &ctx) {
+            // Mesma ligação tardia de `collect_static_mods`: aqui o sentinela
+            // pode aparecer nos DOIS lados — "criaturas do tipo escolhido só
+            // podem ser bloqueadas por ..." e "... só pode ser bloqueada por
+            // criaturas do tipo escolhido".
+            let Some(affects) = bind_chosen_selector(&ability.affects, chosen) else {
+                continue;
+            };
+            if !query::matches_selector(game, attacker, affects.as_ref(), &ctx) {
                 continue;
             }
-            out.push(filter.clone());
+            let Some(bound) = (match filter_mentions_chosen(filter) {
+                false => Some(filter.clone()),
+                true => chosen.map(|t| bind_chosen_filter(filter, t)),
+            }) else {
+                continue;
+            };
+            out.push(bound);
         }
     }
     out
@@ -407,11 +422,18 @@ fn collect_static_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
         let Some(sstate) = game.state.object(src) else { continue };
         let ctx = EvalCtx::for_source(src, sstate.controller);
 
+        // CR 614.12 — "o tipo escolhido" é sempre o da FONTE da habilidade, e
+        // por isso é lido aqui e não no objeto testado.
+        let chosen = sstate.chosen_creature_type();
+
         for (index, ability) in crate::card::static_abilities(game.abilities_of(src)) {
             if !query::eval_condition(game, &ability.condition, &ctx) {
                 continue;
             }
-            if !query::matches_selector(game, id, &ability.affects, &ctx) {
+            let Some(affects) = bind_chosen_selector(&ability.affects, chosen) else {
+                continue;
+            };
+            if !query::matches_selector(game, id, affects.as_ref(), &ctx) {
                 continue;
             }
             let kind = match &ability.modification {
@@ -426,7 +448,12 @@ fn collect_static_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
                 StaticMod::GrantKeywords(ks) => ModKind::GrantKeywords(ks.clone()),
                 StaticMod::LoseKeywords(ks) => ModKind::LoseKeywords(ks.clone()),
                 StaticMod::SetColors(cs) => ModKind::SetColors(cs.clone()),
-                StaticMod::AddTypes(tl) => ModKind::AddTypes(tl.clone()),
+                StaticMod::AddTypes(tl) => match bind_chosen_types(tl, chosen) {
+                    Some(bound) => ModKind::AddTypes(bound.into_owned()),
+                    // Fonte que fala do tipo escolhido sem ter escolhido: não
+                    // acrescenta tipo nenhum. Ver `bind_chosen_types`.
+                    None => continue,
+                },
                 StaticMod::CantAttack => ModKind::CantAttack,
                 StaticMod::CantBlock => ModKind::CantBlock,
                 StaticMod::CantBeBlocked => ModKind::CantBeBlocked,
@@ -449,6 +476,101 @@ fn collect_static_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
             });
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// "O tipo escolhido" (CR 614.12)
+// ---------------------------------------------------------------------------
+//
+// O IR escreve a referência como `Filter::HasSubtype(CHOSEN_CREATURE_TYPE)` —
+// um subtipo sentinela, não uma variante de `Filter`. A razão é de fronteira e
+// não de gosto: `engine/query.rs` casa `Filter` exaustivamente e é arquivo de
+// outro agente nesta rodada, então uma variante nova ali quebraria a árvore de
+// todo mundo. A ligação tardia mora aqui, que é o consumidor que este agente
+// tem, e o sentinela que escapar para `query` sem ser ligado não casa com nada
+// (nenhum subtipo impresso tem til), o que faz a habilidade deixar de valer em
+// vez de valer para o permanente errado.
+//
+// COSTURA ABERTA — quem mais precisa ler a escolha e ainda não lê:
+//   - `engine/cast.rs::spell_total_cost`, para `StaticMod::CostReduction` com o
+//     sentinela ("Creature spells of the chosen type cost {2} less"). Enquanto
+//     não ligar, o compilador NÃO emite essa forma (ver
+//     `compile/static_ability.rs::do_tipo_escolhido`).
+//   - `engine/query.rs::matches_filter`, para o sentinela usado fora de camada
+//     (custo de habilidade, alvo de gatilho).
+// O conserto dos dois é a mesma linha: chamar `bind_chosen_filter` com o
+// `chosen` da fonte antes de consultar.
+
+/// O filtro menciona "o tipo escolhido" em algum ponto da árvore?
+///
+/// Varredura sem alocação, feita antes de qualquer clone: só o punhado de
+/// permanentes que de fato escolheu um tipo paga a reescrita, e o resto do
+/// campo não paga nada. `collect_static_mods` é o caminho mais quente do motor.
+fn filter_mentions_chosen(f: &Filter) -> bool {
+    match f {
+        Filter::HasSubtype(s) => s == CHOSEN_CREATURE_TYPE,
+        Filter::And(fs) | Filter::Or(fs) => fs.iter().any(filter_mentions_chosen),
+        Filter::Not(inner) => filter_mentions_chosen(inner),
+        _ => false,
+    }
+}
+
+/// Troca o sentinela pelo tipo que a fonte escolheu, mantendo o resto da árvore.
+fn bind_chosen_filter(f: &Filter, chosen: &str) -> Filter {
+    match f {
+        Filter::HasSubtype(s) if s == CHOSEN_CREATURE_TYPE => {
+            Filter::HasSubtype(chosen.to_string())
+        }
+        Filter::And(fs) => Filter::And(fs.iter().map(|x| bind_chosen_filter(x, chosen)).collect()),
+        Filter::Or(fs) => Filter::Or(fs.iter().map(|x| bind_chosen_filter(x, chosen)).collect()),
+        Filter::Not(inner) => Filter::Not(Box::new(bind_chosen_filter(inner, chosen))),
+        other => other.clone(),
+    }
+}
+
+/// Seletor de uma estática pronto para ir a `query`, com "o tipo escolhido" já
+/// resolvido pelo que a FONTE escolheu.
+///
+/// Três respostas, e a do meio é a que impede a carta de jogar errado:
+///   - `Some(Cow::Borrowed)` — o seletor não fala do tipo escolhido. Caso de
+///     quase toda estática do jogo, e não custa alocação nenhuma.
+///   - `None` — o seletor fala do tipo escolhido e a fonte **não escolheu**
+///     (entrou por um caminho que não passou pela substituição, ou não havia
+///     tipo nenhum na partida). A habilidade não se aplica a ninguém. Deixar
+///     passar daria "criaturas do subtipo `~chosen~`", que é o mesmo resultado
+///     por acidente — e um acidente não é garantia.
+///   - `Some(Cow::Owned)` — reescrito com o tipo escolhido.
+fn bind_chosen_selector<'a>(
+    selector: &'a crate::ir::Selector,
+    chosen: Option<&str>,
+) -> Option<Cow<'a, crate::ir::Selector>> {
+    if !filter_mentions_chosen(&selector.filter) {
+        return Some(Cow::Borrowed(selector));
+    }
+    let chosen = chosen?;
+    let mut bound = selector.clone();
+    bound.filter = bind_chosen_filter(&selector.filter, chosen);
+    Some(Cow::Owned(bound))
+}
+
+/// Linha de tipo de um `StaticMod::AddTypes` com "o tipo escolhido" resolvido.
+///
+/// `None` pela mesma razão de [`bind_chosen_selector`], e aqui o estrago de
+/// deixar passar seria maior: `apply` acrescentaria o subtipo literal
+/// `~chosen~` ao objeto, e ele apareceria na UI e casaria com um seletor que
+/// usasse o mesmo sentinela sem ligação.
+fn bind_chosen_types<'a>(tl: &'a TypeLine, chosen: Option<&str>) -> Option<Cow<'a, TypeLine>> {
+    if !tl.subtypes.iter().any(|s| s == CHOSEN_CREATURE_TYPE) {
+        return Some(Cow::Borrowed(tl));
+    }
+    let chosen = chosen?;
+    let mut bound = tl.clone();
+    for s in &mut bound.subtypes {
+        if s == CHOSEN_CREATURE_TYPE {
+            *s = chosen.to_string();
+        }
+    }
+    Some(Cow::Owned(bound))
 }
 
 fn apply(ch: &mut Characteristics, kind: &ModKind) {
@@ -935,6 +1057,133 @@ mod tests {
         // bônus entra uma vez.
         let ch = characteristics(&game, bear_id).expect("urso existe");
         assert_eq!((ch.power, ch.toughness), (3, 3));
+    }
+
+    // -----------------------------------------------------------------------
+    // "O tipo escolhido" (CR 614.12)
+    // -----------------------------------------------------------------------
+
+    fn com_subtipo(mut c: CardDef, subtipo: &str) -> CardDef {
+        c.type_line.subtypes.push(subtipo.to_string());
+        c
+    }
+
+    /// "Creatures you control of the chosen type get +1/+1", como o compilador
+    /// a emite: o sentinela dentro de um `And`.
+    fn lorde_do_tipo_escolhido(id: u32) -> CardDef {
+        let mut c = card(id, "Rally the Ranks", vec![CardType::Enchantment], None);
+        c.abilities.push(Ability::Static(StaticAbility {
+            condition: crate::ir::Condition::Always,
+            affects: Selector::battlefield(crate::ir::Filter::And(vec![
+                crate::ir::Filter::creature(),
+                crate::ir::Filter::HasSubtype(CHOSEN_CREATURE_TYPE.to_string()),
+            ]))
+            .yours(),
+            modification: StaticMod::ModifyPT(Value::c(1), Value::c(1)),
+            text: "Creatures you control of the chosen type get +1/+1.".to_string(),
+        }));
+        c
+    }
+
+    #[test]
+    fn anthem_do_tipo_escolhido_pega_so_o_tipo_escolhido() {
+        let elfo = com_subtipo(
+            card(0, "Elf", vec![CardType::Creature], Some((1, 1))),
+            "Elf",
+        );
+        let goblin = com_subtipo(
+            card(1, "Goblin", vec![CardType::Creature], Some((1, 1))),
+            "Goblin",
+        );
+        let lorde = lorde_do_tipo_escolhido(2);
+        let mut game = game_with(vec![elfo, goblin, lorde], 12);
+
+        let elfo_id = take_from_library(&mut game, PlayerId::P0, CardDefId(0));
+        let goblin_id = take_from_library(&mut game, PlayerId::P0, CardDefId(1));
+        let lorde_id = take_from_library(&mut game, PlayerId::P0, CardDefId(2));
+        put_on_battlefield(&mut game, elfo_id, 10);
+        put_on_battlefield(&mut game, goblin_id, 11);
+        put_on_battlefield(&mut game, lorde_id, 12);
+        if let Some(obj) = game.state.object_mut(lorde_id) {
+            obj.chosen = Some(crate::state::Chosen::CreatureType("Elf".to_string()));
+        }
+
+        let elfo_ch = characteristics(&game, elfo_id).expect("elfo existe");
+        assert_eq!((elfo_ch.power, elfo_ch.toughness), (2, 2));
+        let goblin_ch = characteristics(&game, goblin_id).expect("goblin existe");
+        assert_eq!((goblin_ch.power, goblin_ch.toughness), (1, 1));
+    }
+
+    #[test]
+    fn sem_escolha_gravada_o_anthem_nao_pega_ninguem() {
+        // Degradação segura: fonte que fala do tipo escolhido e não escolheu
+        // não vale para ninguém. O contrário — valer para todos — daria a carta
+        // errada em silêncio, que é o modo de falha que esta rodada persegue.
+        let elfo = com_subtipo(
+            card(0, "Elf", vec![CardType::Creature], Some((1, 1))),
+            "Elf",
+        );
+        let lorde = lorde_do_tipo_escolhido(1);
+        let mut game = game_with(vec![elfo, lorde], 8);
+        let elfo_id = take_from_library(&mut game, PlayerId::P0, CardDefId(0));
+        let lorde_id = take_from_library(&mut game, PlayerId::P0, CardDefId(1));
+        put_on_battlefield(&mut game, elfo_id, 10);
+        put_on_battlefield(&mut game, lorde_id, 11);
+
+        let ch = characteristics(&game, elfo_id).expect("elfo existe");
+        assert_eq!((ch.power, ch.toughness), (1, 1));
+    }
+
+    #[test]
+    fn add_types_com_tipo_escolhido_vira_camada_4() {
+        // Adaptive Automaton: "This creature is the chosen type in addition to
+        // its other types" — e é ele mesmo que passa a receber o próprio anthem.
+        let mut automaton = card(0, "Adaptive Automaton", vec![CardType::Creature], Some((2, 2)));
+        automaton.type_line.subtypes.push("Construct".to_string());
+        automaton.abilities.push(Ability::Static(StaticAbility {
+            condition: crate::ir::Condition::Always,
+            affects: Selector::battlefield(crate::ir::Filter::IsSelf),
+            modification: StaticMod::AddTypes(TypeLine {
+                supertypes: Vec::new(),
+                types: Vec::new(),
+                subtypes: vec![CHOSEN_CREATURE_TYPE.to_string()],
+            }),
+            text: "This creature is the chosen type in addition to its other types."
+                .to_string(),
+        }));
+        let mut game = game_with(vec![automaton], 8);
+        let id = take_from_library(&mut game, PlayerId::P0, CardDefId(0));
+        put_on_battlefield(&mut game, id, 1);
+
+        // Sem escolha gravada, o subtipo sentinela NÃO pode vazar para o objeto.
+        let ch = characteristics(&game, id).expect("existe");
+        assert!(!ch.type_line.has_subtype(CHOSEN_CREATURE_TYPE), "{:?}", ch.type_line);
+        assert!(!ch.type_line.has_subtype("Elf"));
+
+        if let Some(obj) = game.state.object_mut(id) {
+            obj.chosen = Some(crate::state::Chosen::CreatureType("Elf".to_string()));
+        }
+        let ch = characteristics(&game, id).expect("existe");
+        assert!(ch.type_line.has_subtype("Elf"), "{:?}", ch.type_line);
+        assert!(ch.type_line.has_subtype("Construct"), "camada 4 acrescenta, não substitui");
+    }
+
+    #[test]
+    fn escolha_nao_sobrevive_a_mudanca_de_zona() {
+        // CR 400.7 — quem sai do campo volta como objeto novo, e escolhe de novo
+        // ao entrar. Sem este reset, o Adaptive Automaton que voltou do cemitério
+        // ressuscitaria com o tipo da vida passada.
+        let bear = card(0, "Bear", vec![CardType::Creature], Some((2, 2)));
+        let mut game = game_with(vec![bear], 8);
+        let id = take_from_library(&mut game, PlayerId::P0, CardDefId(0));
+        put_on_battlefield(&mut game, id, 1);
+        if let Some(obj) = game.state.object_mut(id) {
+            obj.chosen = Some(crate::state::Chosen::CreatureType("Elf".to_string()));
+            obj.reset_for_zone_change(ZoneId::graveyard(PlayerId::P0), 2, 20);
+        }
+        let obj = game.state.object(id).expect("existe");
+        assert!(obj.chosen.is_none());
+        assert_eq!(obj.chosen_creature_type(), None);
     }
 
     #[test]

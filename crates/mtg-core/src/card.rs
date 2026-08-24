@@ -33,6 +33,23 @@ pub enum TriggerCondition {
     Taps(Selector),
     Untaps(Selector),
     CounterAdded(Selector, CounterKind),
+    /// CR 115.7 — "sempre que \[algo\] se tornar alvo de ...".
+    ///
+    /// `targeted` descreve o objeto **alvejado** (para ward e heroísmo é
+    /// `Filter::IsSelf`); `by` restringe quem controla a mágica/habilidade que
+    /// alveja (ward: `Opponents`; heroísmo: `You`); `spells_only` corta as
+    /// habilidades, porque heroísmo só olha mágica e ward olha as duas.
+    ///
+    /// Três campos e não um seletor só porque o evento tem três partes
+    /// independentes: quem foi alvejado, quem alvejou e com o quê. Enfiar o
+    /// controlador da mágica no `owner_scope` do seletor faria o seletor falar
+    /// do objeto errado — `owner_scope` fala de quem controla o ALVO.
+    BecomesTarget {
+        targeted: Selector,
+        by: PlayerRef,
+        #[serde(default)]
+        spells_only: bool,
+    },
 
     BeginningOfUpkeep(PlayerRef),
     BeginningOfDrawStep(PlayerRef),
@@ -245,6 +262,20 @@ pub enum ReplacementEvent {
     WouldDieReplace(Selector),
     /// Compra extra por evento de compra.
     IfWouldDraw(PlayerRef),
+    /// "As ~ enters, choose a creature type." (24/08/2026)
+    ///
+    /// Mesma família de `EntersTappedUnlessPay`, e pelo mesmo motivo: CR 614.12
+    /// diz que a escolha é feita **enquanto** o permanente entra, antes de ele
+    /// estar em jogo para qualquer efeito enxergar. Gatilho de entrada
+    /// aconteceria DEPOIS — o permanente já estaria no campo sem tipo escolhido
+    /// durante uma janela inteira de prioridade, e "criaturas do tipo escolhido"
+    /// leria o vazio nessa janela.
+    ///
+    /// Sem parâmetro porque a variante já diz tudo o que a frase diz: o que é
+    /// escolhido (um tipo de criatura), quando (na entrada) e por quem (o
+    /// controlador). O resultado da escolha vai para `state::ObjectState::chosen`
+    /// e é lido por `engine/layers.rs`.
+    AsEntersChooseCreatureType,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

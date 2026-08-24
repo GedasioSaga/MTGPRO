@@ -62,7 +62,7 @@
 //! `layers::collect_static_mods` faz: o IR diz de quem é o dano, a morte ou a
 //! compra afetada, então "previna todo o dano que seria causado às criaturas
 //! que você controla" é expressável e um efeito de terceiro funciona.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::damage::{Damage, DamageTarget};
 use super::query::EvalCtx;
@@ -71,6 +71,7 @@ use crate::action::{Action, Request};
 use crate::card::{Ability, ReplacementAbility, ReplacementEvent};
 use crate::ids::{ObjectId, PlayerId};
 use crate::ir::{Cost, Effect};
+use crate::state::Chosen;
 use crate::types::CounterKind;
 use crate::zone::{ZoneId, ZoneKind};
 
@@ -108,6 +109,11 @@ pub struct EntersBattlefield {
     /// Efeitos que as substituições trouxeram além da modificação do evento,
     /// na ordem de aplicação. Ver [`run_entry_effects`].
     pub extra: Vec<ExtraEffect>,
+    /// CR 614.12 — o que o controlador escolheu enquanto o permanente entrava.
+    /// Fica no evento, e não escrito direto no objeto, pela mesma razão que
+    /// `tapped` e `counters` ficam: o objeto é escrito uma vez só, por
+    /// [`commit_entry`], depois que o laço de CR 616.1 terminou.
+    pub chosen: Option<Chosen>,
 }
 
 /// Um `ReplacementAbility::replacement` diferente de `Effect::Nothing`, com o
@@ -130,11 +136,15 @@ impl EntersBattlefield {
             tapped,
             counters: Vec::new(),
             extra: Vec::new(),
+            chosen: None,
         }
     }
     /// Nada foi substituído: a entrada é a entrada padrão.
     pub fn is_unmodified(&self) -> bool {
-        !self.tapped && self.counters.is_empty() && self.extra.is_empty()
+        !self.tapped
+            && self.counters.is_empty()
+            && self.extra.is_empty()
+            && self.chosen.is_none()
     }
     /// Total de marcadores deste tipo com que o permanente entra.
     pub fn counters_of(&self, kind: &CounterKind) -> i32 {
@@ -262,6 +272,7 @@ fn applies_to_entry(event: &ReplacementEvent) -> bool {
             | ReplacementEvent::EntersTappedUnless(_)
             | ReplacementEvent::EntersTappedUnlessPay(_)
             | ReplacementEvent::EntersWithCounters(_, _)
+            | ReplacementEvent::AsEntersChooseCreatureType
     )
 }
 
@@ -347,6 +358,18 @@ fn apply_one(game: &mut Game, event: &mut EntersBattlefield, chosen: Applicable)
                 event.counters.push((kind.clone(), n));
             }
         }
+        ReplacementEvent::AsEntersChooseCreatureType => {
+            // CR 614.12 — a escolha acontece ENQUANTO o permanente entra. Aqui
+            // isso é literal: o objeto já está na lista da zona (é o que
+            // `plan_entry` documenta), nenhum `GameEvent` saiu ainda, e nenhum
+            // gatilho de entrada foi para a pilha. A primeira coisa que
+            // qualquer efeito enxerga do permanente já é o tipo escolhido.
+            //
+            // Escolher duas vezes é impossível por CR 614.5: o registro de
+            // `applied` de `plan_entry` tira esta habilidade da lista depois da
+            // primeira aplicação.
+            event.chosen = choose_creature_type(game, chosen.source, controller);
+        }
         // Filtrados por `applies_to_entry`; o ramo existe para o `match` ficar
         // exaustivo e o compilador cobrar quando um evento novo for ligado.
         // Os outros três eventos operam sobre eventos que não são o de entrada:
@@ -374,6 +397,100 @@ fn apply_one(game: &mut Game, event: &mut EntersBattlefield, chosen: Applicable)
             effect: ability.replacement.clone(),
         });
     }
+}
+
+/// Teto de tipos oferecidos na escolha. Espelha `resolve::MAX_MODE_OPTIONS`,
+/// que é o teto que `Game::legal_actions_for` aplica ao enumerar as respostas
+/// de `Request::ChooseModes`: oferecer mais opções do que o motor sabe enumerar
+/// daria uma lista em que as últimas nunca poderiam ser escolhidas, e o corte
+/// silencioso aconteceria longe daqui.
+const MAX_TYPE_OPTIONS: usize = 60;
+
+/// Pergunta ao controlador qual tipo de criatura ele escolhe (CR 614.12).
+///
+/// ## De onde saem as opções
+///
+/// A regra permite qualquer tipo de criatura existente, e o Comprehensive Rules
+/// lista mais de trezentos. Oferecer os trezentos seria uma decisão de trezentos
+/// ramos por permanente que entra — no bot, no replay e no fuzz —, e a quase
+/// totalidade deles escolheria um tipo que não está em nenhuma carta da partida.
+///
+/// Então o conjunto oferecido é o dos tipos de criatura **presentes na partida**:
+/// varre todos os objetos de todas as zonas (biblioteca inclusa, que é onde mora
+/// o baralho tribal inteiro no turno 3) e junta os subtipos de quem é criatura.
+/// É o conjunto que a carta real pretende cobrir — ninguém põe Cavern of Souls
+/// num baralho para nomear um tipo que não joga — e é finito e determinístico.
+///
+/// A ordenação é por número de cartas do tipo (decrescente) e depois alfabética.
+/// Não é cosmética: com o teto de [`MAX_TYPE_OPTIONS`], é ela que garante que o
+/// tipo em torno do qual o baralho foi montado esteja na lista, e o desempate
+/// alfabético é o que torna a ordem estável sem depender de ordem de varredura.
+///
+/// `None` quando não há tipo nenhum na partida: a escolha não pode ser feita, o
+/// campo fica vazio, e toda referência a "o tipo escolhido" deixa de casar (ver
+/// `layers::bind_chosen_selector`). É a degradação segura — o contrário seria
+/// inventar um tipo e dar bônus à criatura errada.
+fn choose_creature_type(
+    game: &mut Game,
+    source: ObjectId,
+    player: PlayerId,
+) -> Option<Chosen> {
+    let options = creature_types_in_game(game);
+    if options.is_empty() {
+        let name = game.card_name(source);
+        game.state.push_log(
+            format!("{name}: nenhum tipo de criatura na partida para escolher (CR 614.12)"),
+            Some(player),
+        );
+        return None;
+    }
+    let name = game.card_name(source);
+    let prompt = format!("{name}: escolha um tipo de criatura");
+    let action = game.ask(Request::ChooseModes {
+        player,
+        prompt,
+        options: options.clone(),
+        choose: 1,
+    });
+    // Sem resposta utilizável fica o primeiro da lista — que é o tipo mais
+    // numeroso da partida, e não um tipo qualquer. A escolha é obrigatória
+    // (CR 614.12 não a torna opcional), então "não escolher" não é resultado
+    // possível; o que dá para garantir é que o padrão seja o menos arbitrário.
+    let index = match action {
+        Action::ChooseModes { modes } => modes.first().copied().unwrap_or(0) as usize,
+        _ => 0,
+    };
+    let picked = options.get(index).or_else(|| options.first())?.clone();
+    game.state
+        .push_log(format!("{name}: tipo escolhido — {picked} (CR 614.12)"), Some(player));
+    Some(Chosen::CreatureType(picked))
+}
+
+/// Tipos de criatura presentes em qualquer zona da partida, do mais numeroso
+/// para o menos, com desempate alfabético e teto de [`MAX_TYPE_OPTIONS`].
+fn creature_types_in_game(game: &Game) -> Vec<String> {
+    let mut count: BTreeMap<String, u32> = BTreeMap::new();
+    for object in &game.state.objects {
+        // Ficha carrega os próprios subtipos (CR 111.4); carta os lê da face
+        // que está para cima. Os dois caminhos são os mesmos de
+        // `layers::printed`, para os dois nunca discordarem sobre o que é tipo.
+        let subtypes: &[String] = match object.token_spec.as_deref() {
+            Some(spec) if spec.type_line.is_creature() => &spec.type_line.subtypes,
+            Some(_) => continue,
+            None => match game.db.face(object.card, object.face) {
+                Some(def) if def.type_line.is_creature() => &def.type_line.subtypes,
+                _ => continue,
+            },
+        };
+        for s in subtypes {
+            *count.entry(s.clone()).or_insert(0) += 1;
+        }
+    }
+    let mut out: Vec<(String, u32)> = count.into_iter().collect();
+    // `BTreeMap` já entregou em ordem alfabética; a ordenação estável por
+    // contagem decrescente preserva esse desempate sem precisar repeti-lo.
+    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.into_iter().take(MAX_TYPE_OPTIONS).map(|(s, _)| s).collect()
 }
 
 /// Oferece ao controlador o custo opcional de uma entrada (CR 614.12) e devolve
@@ -505,8 +622,10 @@ fn with_depth(game: &mut Game, f: impl FnOnce(&mut Game)) -> bool {
 /// `MatchEvent::Tapped` faria a UI animar um giro que não aconteceu.
 fn commit_entry(game: &mut Game, event: &EntersBattlefield) {
     // `extra` não é escrita no objeto: ela é executada depois, por
-    // `run_entry_effects`. Aqui só entram virar e marcadores.
-    if !event.tapped && event.counters.is_empty() {
+    // `run_entry_effects`. Aqui entram virar, marcadores e a escolha de
+    // CR 614.12 — as três coisas que o permanente já tem no primeiro instante
+    // em que existe no campo.
+    if !event.tapped && event.counters.is_empty() && event.chosen.is_none() {
         return;
     }
     let Some(state) = game.state.object_mut(event.object) else {
@@ -519,6 +638,9 @@ fn commit_entry(game: &mut Game, event: &EntersBattlefield) {
     for (kind, n) in &event.counters {
         state.add_counter(kind.clone(), *n);
     }
+    if let Some(chosen) = &event.chosen {
+        state.chosen = Some(chosen.clone());
+    }
 
     let name = game.card_name(event.object);
     let mut what: Vec<String> = Vec::new();
@@ -527,6 +649,11 @@ fn commit_entry(game: &mut Game, event: &EntersBattlefield) {
     }
     for (kind, n) in &event.counters {
         what.push(format!("com {n} marcador(es) {kind:?}"));
+    }
+    // A escolha não entra em `what`: `choose_creature_type` já registrou o tipo
+    // escolhido no log, e repetir aqui daria duas linhas para um evento só.
+    if what.is_empty() {
+        return;
     }
     game.state.push_log(
         format!("{name} entra {} (CR 614)", what.join(" e ")),

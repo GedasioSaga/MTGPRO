@@ -17,11 +17,12 @@
 //! O que **não** mora aqui: Flashback. Flashback não é habilidade ativada, é
 //! permissão de lançar uma mágica de outra zona por outro custo (CR 702.34a),
 //! e por isso vive em `cast` (enumeração/custo) e em `stack` (destino).
-use crate::card::{Ability, ActivatedAbility};
+use crate::card::{Ability, ActivatedAbility, TriggerCondition, TriggeredAbility};
 use crate::ir::{
-    Condition, Cost, Effect, Keyword, ObjRef, PlayerRef, Selector, TargetKind, TargetSpec,
-    TimingRestriction, Value,
+    Condition, Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, Selector, TargetKind,
+    TargetSpec, TimingRestriction, Value, ZoneScope,
 };
+use crate::types::CardType;
 use crate::zone::ZoneKind;
 
 /// Habilidade derivada de uma palavra-chave, com a zona de onde ela é ativada.
@@ -104,6 +105,143 @@ fn cycling(cost: &Cost) -> Derived {
     }
 }
 
+/// Traduz uma palavra-chave em habilidade **disparada**. Mesmo contrato de
+/// [`from_ability`]: pura, sem estado de jogo, e o índice da habilidade
+/// derivada é o índice da própria palavra-chave em `abilities` — é isso que
+/// deixa `StackItemKind::TriggeredAbility { source, index }` continuar
+/// apontando para o lugar certo.
+///
+/// `None` para toda palavra-chave que não é habilidade disparada.
+pub fn triggered_from_ability(ab: &Ability) -> Option<TriggeredAbility> {
+    let Ability::Keyword(keyword) = ab else { return None };
+    match keyword {
+        Keyword::Ward(cost) => Some(ward(cost)),
+        Keyword::Prowess => Some(prowess()),
+        Keyword::Exalted => Some(exalted()),
+        Keyword::Afflict(n) => Some(afflict(*n)),
+        _ => None,
+    }
+}
+
+/// Molde comum das quatro traduções abaixo: gatilho obrigatório, sem alvo, que
+/// não dispara do cemitério.
+///
+/// Existe porque `TriggeredAbility` tem oito campos e só três variam entre as
+/// palavras-chave — repetir os cinco fixos em cada uma esconderia justamente a
+/// linha que difere.
+fn disparada(trigger: TriggerCondition, effect: Effect, text: &str) -> TriggeredAbility {
+    TriggeredAbility {
+        trigger,
+        intervening_if: Condition::Always,
+        targets: Vec::new(),
+        effect,
+        optional: false,
+        once_per_turn: false,
+        triggers_from_graveyard: false,
+        text: text.to_string(),
+    }
+}
+
+/// +1/+1 até o fim do turno. Compartilhado por ímpeto e exaltar, que só
+/// discordam de QUEM cresce — daí o alvo ser parâmetro.
+fn mais_um_ate_o_fim_do_turno(alvo: ObjRef) -> Effect {
+    Effect::ModifyPT {
+        target: alvo,
+        power: Value::Const(1),
+        toughness: Value::Const(1),
+        duration: Duration::EndOfTurn,
+    }
+}
+
+/// CR 702.108a — "Ímpeto" significa "sempre que você lançar uma mágica que não
+/// seja de criatura, esta criatura recebe +1/+1 até o final do turno".
+///
+/// O seletor descreve a MÁGICA, não a criatura: `hits` em `triggers` casa o
+/// objeto do evento `SpellCast`, que é o item na pilha. `owner_scope: You`
+/// resolve para o controlador da criatura com ímpeto, e é ele que a regra
+/// chama de "você" — mágica do oponente não conta.
+///
+/// `ZoneScope::Stack` é documentação: `triggers::hits` julga só filtro e dono,
+/// e ignora a zona do seletor. Escrever `Battlefield` aqui funcionaria e
+/// mentiria.
+fn prowess() -> TriggeredAbility {
+    let magica_nao_criatura = Selector {
+        zone: ZoneScope::Stack,
+        filter: Filter::Not(Box::new(Filter::HasType(CardType::Creature))),
+        owner_scope: Some(PlayerRef::You),
+        max: None,
+    };
+    disparada(
+        TriggerCondition::SpellCast(magica_nao_criatura),
+        mais_um_ate_o_fim_do_turno(ObjRef::SelfObject),
+        "Prowess",
+    )
+}
+
+/// CR 702.83a — "Exaltar" significa "sempre que uma criatura que você controla
+/// atacar sozinha, aquela criatura recebe +1/+1 até o final do turno".
+///
+/// Quem cresce é a ATACANTE, não a fonte: exaltar mora em qualquer permanente
+/// (Sovereigns of Lost Alara é um encantamento, não uma criatura), e a criatura
+/// que ataca sozinha pode ser outra. Daí `ObjRef::TriggerObject`, que
+/// `triggers::object_ctx` preencheu com o único atacante declarado.
+fn exalted() -> TriggeredAbility {
+    disparada(
+        TriggerCondition::AttacksAlone(Selector::creatures().yours()),
+        mais_um_ate_o_fim_do_turno(ObjRef::TriggerObject),
+        "Exalted",
+    )
+}
+
+/// CR 702.130a — "Aflição N" significa "sempre que esta criatura se tornar
+/// bloqueada, o jogador defensor perde N pontos de vida".
+///
+/// O IR não tem `PlayerRef` para "o jogador do evento", e o defensor é nomeado
+/// pelo caminho longo: `ControllerOf(TriggerSource)`, onde `TriggerSource` é o
+/// primeiro bloqueador que `triggers` guardou no contexto de `BecomesBlocked`.
+/// A identidade vale porque bloquear exige controlar o bloqueador (CR 509.1a),
+/// então o controlador dele É o defensor — inclusive em mesa de quatro, onde
+/// `PlayerRef::Opponents` cobraria dos três.
+fn afflict(n: u8) -> TriggeredAbility {
+    disparada(
+        TriggerCondition::BecomesBlocked(Selector::battlefield(Filter::IsSelf)),
+        Effect::LoseLife {
+            amount: Value::Const(n as i32),
+            player: PlayerRef::ControllerOf(Box::new(ObjRef::TriggerSource)),
+        },
+        &format!("Afflict {n}"),
+    )
+}
+
+/// CR 702.21b — "Ward [custo]" significa "sempre que este permanente se tornar
+/// alvo de uma mágica ou habilidade que um oponente controla, anule-a a menos
+/// que aquele jogador pague [custo]".
+///
+/// Ward **não** impede a escolha do alvo, e por isso não mora em
+/// `query::can_be_targeted`: a mágica é lançada, o alvo é legal, e só depois o
+/// gatilho entra na pilha ACIMA dela. Quem checa o alvo e quem cobra o ward são
+/// pontos diferentes do motor de propósito.
+///
+/// O castigo é `Effect::CounterSpell { unless_pays }`, e não `UnlessPays`
+/// envolvendo um `CounterSpell`: `resolve::counter_spell` já pergunta ao
+/// controlador do item anulado (CR 118.5) e já passa fonte `None`, que é
+/// exatamente o que ward pede. Montar o mesmo comportamento por fora daria dois
+/// caminhos para a mesma regra.
+fn ward(cost: &Cost) -> TriggeredAbility {
+    disparada(
+        TriggerCondition::BecomesTarget {
+            targeted: Selector::battlefield(Filter::IsSelf),
+            by: PlayerRef::Opponents,
+            spells_only: false,
+        },
+        Effect::CounterSpell {
+            target: ObjRef::TriggerObject,
+            unless_pays: Some(cost.clone()),
+        },
+        "Ward",
+    )
+}
+
 /// Custo de flashback desta carta, se ela tiver a palavra-chave (CR 702.34a).
 ///
 /// Vive aqui, e não em `cast`, para que exista um lugar só onde uma
@@ -133,14 +271,16 @@ mod tests {
     use crate::action::{Action, TargetChoice};
     use crate::card::CardDef;
     use crate::engine::stack::testkit::{card, game_with};
-    use crate::engine::{cast, stack, triggers, turn, Game};
+    use crate::engine::{cast, layers, stack, triggers, turn, Game};
     use crate::event::{GameEvent, Step};
     use crate::ids::{CardDefId, ObjectId, PlayerId};
     use crate::mana::{ManaCost, ManaSymbol};
+    use crate::state::StackItemKind;
     use crate::types::CardType;
     use crate::zone::ZoneId;
 
     const P0: PlayerId = PlayerId::P0;
+    const P1: PlayerId = PlayerId::P1;
 
     fn generico(n: u8) -> Cost {
         Cost::Mana(vec![ManaSymbol::Generic(n)])
@@ -201,16 +341,40 @@ mod tests {
     }
 
     fn encher_pool(game: &mut Game, mana: u16) {
-        let pool = &mut game.state.player_mut(P0).mana_pool;
+        encher_pool_de(game, P0, mana);
+    }
+
+    fn encher_pool_de(game: &mut Game, player: PlayerId, mana: u16) {
+        let pool = &mut game.state.player_mut(player).mana_pool;
         pool.colored = [mana; 5];
         pool.colorless = mana;
+    }
+
+    /// Mesa parada na fase principal de P1, com o pool dele cheio: é a janela em
+    /// que o feitiço de remoção do OPONENTE é lançável, que é o cenário de ward.
+    fn cena_do_oponente(cards: Vec<CardDef>, mana: u16) -> Game {
+        let mut game = game_with(cards);
+        game.state.active_player = P1;
+        game.state.priority_player = P1;
+        game.state.step = Step::PrecombatMain;
+        game.state.consecutive_passes = 0;
+        encher_pool_de(&mut game, P1, mana);
+        game.state.event_queue.clear();
+        game.state.pending_triggers.clear();
+        game
     }
 
     /// Tira um objeto da biblioteca, troca a carta dele pela pedida e o põe na
     /// zona. Trocar o `CardDefId` é o caminho curto para ter objetos de cartas
     /// diferentes num deck montado com uma carta só.
     fn spawn(game: &mut Game, card_id: u32, zona: ZoneId) -> ObjectId {
-        let id = turn::zone_objects(game, ZoneId::library(P0))
+        spawn_de(game, P0, card_id, zona)
+    }
+
+    /// Igual a `spawn`, mas tirando o objeto da biblioteca de `dono` — é o que
+    /// permite montar uma mesa com um permanente de cada lado.
+    fn spawn_de(game: &mut Game, dono: PlayerId, card_id: u32, zona: ZoneId) -> ObjectId {
+        let id = turn::zone_objects(game, ZoneId::library(dono))
             .first()
             .copied()
             .expect("biblioteca de teste vazia");
@@ -250,6 +414,14 @@ mod tests {
 
     fn tamanho_da_biblioteca(game: &Game) -> usize {
         turn::zone_objects(game, ZoneId::library(P0)).len()
+    }
+
+    /// Força já com as camadas aplicadas (CR 613). O `ModifyPT` do gatilho só
+    /// aparece aqui — o que está impresso na carta não muda.
+    fn forca_de(game: &Game, obj: ObjectId) -> i32 {
+        layers::characteristics(game, obj)
+            .map(|ch| ch.power)
+            .unwrap_or_else(|| panic!("{obj} não tem características"))
     }
 
     fn zona_de(game: &Game, obj: ObjectId) -> ZoneKind {
@@ -565,6 +737,208 @@ mod tests {
             "sem flashback o cemitério não é zona de lançamento"
         );
         assert_eq!(zona_de(&game, carta), ZoneKind::Graveyard);
+    }
+
+    // -----------------------------------------------------------------------
+    // Ward (CR 702.21)
+    // -----------------------------------------------------------------------
+
+    /// Criatura com ward por um custo genérico.
+    fn guardiao(id: u32, ward: u8) -> CardDef {
+        let mut def = card(id, "Guardião de Teste", vec![CardType::Creature]);
+        def.abilities = vec![Ability::Keyword(Keyword::Ward(Box::new(generico(ward))))];
+        def
+    }
+
+    /// Feitiço que destrói a criatura alvo. Custo impresso zero de propósito: o
+    /// único mana que estes testes cobram é o do ward, e um custo de lançamento
+    /// misturaria os dois preços no mesmo pool.
+    fn removedor(id: u32) -> CardDef {
+        let mut def = card(id, "Remoção de Teste", vec![CardType::Sorcery]);
+        def.power = None;
+        def.toughness = None;
+        def.spell_targets = vec![TargetSpec::single(
+            TargetKind::Object(Selector::creatures()),
+            "criatura alvo",
+        )];
+        def.spell_effect = Some(Effect::Destroy {
+            target: ObjRef::Target(0),
+            no_regeneration: false,
+        });
+        def
+    }
+
+    fn lancar_removedor(game: &mut Game, quem: PlayerId, magica: ObjectId, alvo: ObjectId) {
+        let acao = Action::CastSpell {
+            object: magica,
+            face: 0,
+            targets: vec![TargetChoice::Object(alvo)],
+            x: 0,
+            modes: Vec::new(),
+            mana_plan: Vec::new(),
+        };
+        if let Err(e) = cast::execute(game, quem, acao) {
+            panic!("lançar a remoção falhou: {e}");
+        }
+    }
+
+    /// CR 702.21b — o oponente que não paga o ward tem a mágica anulada, e a
+    /// criatura sobrevive. Antes de 24/08/2026 `Keyword::Ward` era palavra que o
+    /// compilador emitia e nenhuma linha do motor lia: a remoção resolvia.
+    #[test]
+    fn ward_anula_a_magica_do_oponente_que_nao_paga() {
+        // Pool de P1 vazio contra ward {2}: não pode pagar, e CR 118.5 trata
+        // não poder e não querer do mesmo jeito. O feitiço é grátis, então a
+        // falta de mana não impede o lançamento — só o pagamento do ward.
+        //
+        // `encher_pool_de` enche as SEIS reservas (cinco cores + incolor), então
+        // pedir "1" daria seis manas e o ward de {2} seria pago sem querer.
+        let mut game = cena_do_oponente(vec![guardiao(0, 2), removedor(1)], 0);
+        let alvo = spawn_de(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+        let magica = spawn_de(&mut game, P1, 1, ZoneId::hand(P1));
+
+        lancar_removedor(&mut game, P1, magica, alvo);
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "alvejar o permanente com ward tem de disparar exatamente um gatilho"
+        );
+
+        stack::put_triggers_on_stack(&mut game);
+        assert!(
+            matches!(
+                stack::peek(&game).map(|i| i.kind.clone()),
+                Some(StackItemKind::TriggeredAbility { .. })
+            ),
+            "o gatilho de ward entra ACIMA da mágica que ele vai anular"
+        );
+
+        resolver_pilha(&mut game);
+        assert_eq!(
+            zona_de(&game, alvo),
+            ZoneKind::Battlefield,
+            "a criatura sobreviveu: a remoção foi anulada pelo ward"
+        );
+        assert_eq!(
+            zona_de(&game, magica),
+            ZoneKind::Graveyard,
+            "CR 701.5 — a mágica anulada vai para o cemitério do dono"
+        );
+    }
+
+    /// CR 118.5 — pagar o ward deixa a mágica resolver. `FirstLegalAgent`
+    /// responde `Confirm { yes: true }`, que é a primeira ação legal do pedido.
+    #[test]
+    fn ward_pago_deixa_a_magica_resolver() {
+        let mut game = cena_do_oponente(vec![guardiao(0, 2), removedor(1)], 5);
+        let alvo = spawn_de(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+        let magica = spawn_de(&mut game, P1, 1, ZoneId::hand(P1));
+        let pool_antes = game.state.player(P1).mana_pool.total();
+
+        lancar_removedor(&mut game, P1, magica, alvo);
+        triggers::collect(&mut game);
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+
+        assert_eq!(
+            zona_de(&game, alvo),
+            ZoneKind::Graveyard,
+            "ward pago não anula nada: a remoção resolveu e destruiu a criatura"
+        );
+        assert_eq!(
+            pool_antes - game.state.player(P1).mana_pool.total(),
+            2,
+            "o custo de ward {{2}} saiu do pool de quem lançou, e não de outro lugar"
+        );
+    }
+
+    /// CR 702.21b — ward só olha mágica de OPONENTE. A aura/pump do próprio
+    /// controlador não pode anular a si mesma.
+    #[test]
+    fn ward_nao_dispara_contra_o_proprio_controlador() {
+        let mut game = cena(vec![guardiao(0, 2), removedor(1)], 5);
+        let alvo = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let magica = spawn(&mut game, 1, ZoneId::hand(P0));
+
+        lancar_removedor(&mut game, P0, magica, alvo);
+        triggers::collect(&mut game);
+
+        assert!(
+            game.state.pending_triggers.is_empty(),
+            "ward do próprio controlador não dispara (CR 702.21b fala de oponente)"
+        );
+        resolver_pilha(&mut game);
+        assert_eq!(
+            zona_de(&game, alvo),
+            ZoneKind::Graveyard,
+            "sem gatilho, a mágica do próprio controlador resolve normalmente"
+        );
+    }
+
+    /// Ward não impede a escolha do alvo (é o que `query::can_be_targeted`
+    /// afirma). O par deste teste vive em `query.rs`; aqui o que se prova é o
+    /// outro lado da mesma regra: o alvo é aceito e o preço vem depois.
+    #[test]
+    fn ward_nao_impede_o_lancamento_da_magica() {
+        let mut game = cena_do_oponente(vec![guardiao(0, 2), removedor(1)], 0);
+        let alvo = spawn_de(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+        let magica = spawn_de(&mut game, P1, 1, ZoneId::hand(P1));
+
+        let acao = Action::CastSpell {
+            object: magica,
+            face: 0,
+            targets: vec![TargetChoice::Object(alvo)],
+            x: 0,
+            modes: Vec::new(),
+            mana_plan: Vec::new(),
+        };
+        assert!(
+            cast::priority_actions(&game, P1).contains(&acao),
+            "CR 702.21b — ward não é hexproof: o alvo continua legal na hora de lançar"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Exaltar (CR 702.83)
+    // -----------------------------------------------------------------------
+
+    /// CR 702.83a — exaltar mora em QUALQUER permanente, e quem cresce é a
+    /// criatura que atacou sozinha, não a fonte.
+    ///
+    /// O teste de fidelidade contra o catálogo usa Akrasan Squire, que é uma
+    /// criatura com exaltar: lá, fonte e atacante são o mesmo objeto, e um
+    /// `ObjRef::SelfObject` errado passaria despercebido. Aqui a fonte é um
+    /// encantamento, que nem P/T tem — se o motor pumpasse a fonte, nada
+    /// aconteceria com a atacante e o assert cairia.
+    #[test]
+    fn exaltar_em_encantamento_cresce_a_atacante_e_nao_a_fonte() {
+        let mut fonte = card(0, "Sigilo de Teste", vec![CardType::Enchantment]);
+        fonte.power = None;
+        fonte.toughness = None;
+        fonte.abilities = vec![Ability::Keyword(Keyword::Exalted)];
+
+        let mut game = cena(vec![fonte, criatura(1)], 0);
+        let _sigilo = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let urso = spawn(&mut game, 1, ZoneId::BATTLEFIELD);
+        let antes = forca_de(&game, urso);
+
+        game.state
+            .emit(GameEvent::AttackersDeclared { attackers: vec![urso] });
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "o encantamento com exaltar dispara quando a criatura ataca sozinha"
+        );
+
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+        assert_eq!(
+            forca_de(&game, urso),
+            antes + 1,
+            "quem recebe +1/+1 é a atacante (CR 702.83a), e não o permanente com exaltar"
+        );
     }
 
     // -----------------------------------------------------------------------
