@@ -652,8 +652,10 @@ name = "mtg-core"
 version = "0.1.0"
 dependencies = [
  "mtg-cards",
+ "mtg-db",
  "rand",
  "rand_chacha",
+ "rusqlite",
  "serde",
  "serde_json",
  "smallvec",

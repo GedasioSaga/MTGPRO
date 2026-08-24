@@ -140,12 +140,19 @@ function discard(n, who, spec)
   return { Discard = { count = v(n), player = who or OPPONENTS, filter = spec.filter or ANY, random = spec.random or false } }
 end
 
+-- Destino da busca. `to_battlefield(true)` é "coloque-o no campo de batalha
+-- virado", a cláusula mais repetida do jogo depois de terra básica.
+TO_HAND = "Hand"
+TO_TOP = "TopOfLibrary"
+TO_GRAVEYARD = "Graveyard"
+function to_battlefield(tapped) return { Battlefield = { tapped = tapped or false } } end
+
 function search(spec)
   return { SearchLibrary = {
     count = v(spec.count or 1),
     filter = spec.filter or ANY,
     player = spec.player or YOU,
-    to_hand = spec.to_hand ~= false,
+    dest = spec.dest or TO_HAND,
   } }
 end
 
@@ -227,6 +234,9 @@ function token(spec)
       power = pt[1],
       toughness = pt[2],
       keywords = spec.keywords or {},
+      -- Corpo impresso na própria ficha: é aqui que Treasure e Food guardam
+      -- "{T}, sacrifique: adicione um mana" e "{2}, {T}, sacrifique: ganhe 3".
+      abilities = spec.abilities or {},
       art_key = spec.art or spec.name,
     },
     count = v(spec.count or 1),
@@ -348,6 +358,9 @@ function mana_ability(spec)
   local costs = {}
   if spec.cost then costs[#costs + 1] = { Mana = mana(spec.cost) } end
   costs[#costs + 1] = spec.no_tap and nil or "Tap"
+  -- "sacrifique este artefato" faz parte do custo da habilidade de mana do
+  -- Treasure: sem isto, a ficha produziria mana para sempre.
+  if spec.sacrifice then costs[#costs + 1] = { Sacrifice = { 1, spec.sacrifice } } end
   local cost
   if #costs == 1 then cost = costs[1] else cost = { Composite = costs } end
 

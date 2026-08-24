@@ -88,6 +88,7 @@ fn cast_commander(game: &mut Game, object: ObjectId, player: PlayerId) {
     goto_step(game, Step::PrecombatMain);
     fill_mana_pool(game, player, 20);
     let action = Action::CastSpell {
+        face: 0,
         object,
         targets: Vec::new(),
         x: 0,

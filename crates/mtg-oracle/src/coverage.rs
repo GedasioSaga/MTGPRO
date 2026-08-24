@@ -338,8 +338,13 @@ pub const CAPABILITIES: &[Capability] = &[
     cap(
         "efeito-de-substituicao",
         "Entra virado, entra com marcadores, substituição de entrada",
-        Gap::Ir,
-        "`ReplacementAbility` existe no IR mas o motor não lê nenhuma: zero ocorrências de `Ability::Replacement` em `engine/`",
+        Gap::Parser,
+        // Reclassificado em 21/08/2026: a justificativa anterior ("zero ocorrências de
+        // `Ability::Replacement` em `engine/`") venceu. `engine/replacement.rs` lê as
+        // substituições de entrada desde a rodada passada, e agora também a variante
+        // condicional `EntersTappedUnless`. O que falta é sintagma que o compilador
+        // ainda não produz, não IR que o motor não execute.
+        "`ReplacementEvent::EntersTapped`/`EntersTappedUnless`/`EntersWithCounters` são executados por `engine/replacement.rs`; o que sobra é variante de sintagma não parseada",
         &[],
         &["enters tapped", "enters with", "enters the battlefield tapped"],
         &[],
@@ -380,8 +385,8 @@ pub const CAPABILITIES: &[Capability] = &[
     cap(
         "busca-para-o-campo",
         "Buscar na biblioteca e pôr direto no campo",
-        Gap::Ir,
-        "`Effect::SearchLibrary` só tem `to_hand: bool` — falta destino (campo, topo, cemitério) e estado virado",
+        Gap::Parser,
+        "`Effect::SearchLibrary { dest: SearchDest::Battlefield { tapped } }` — o IR existe e o motor executa; falta o produtor",
         &[],
         &["search your library", "search their library"],
         &["into your hand", "into their hand"],
@@ -390,7 +395,7 @@ pub const CAPABILITIES: &[Capability] = &[
         "busca-para-a-mao",
         "Buscar na biblioteca e pôr na mão",
         Gap::Parser,
-        "`Effect::SearchLibrary { to_hand: true }` seguido de `Effect::ShuffleLibrary`",
+        "`Effect::SearchLibrary { dest: SearchDest::Hand }` seguido de `Effect::ShuffleLibrary`",
         &[],
         &["search your library", "search their library"],
         &[],
@@ -522,8 +527,8 @@ pub const CAPABILITIES: &[Capability] = &[
     cap(
         "ficha-com-habilidade",
         "Ficha com habilidade ativada (Clue, Treasure, Food, …)",
-        Gap::Ir,
-        "`TokenSpec` tem `keywords`, não `abilities` — ficha com \"{2}, sacrifique: compre\" não é representável",
+        Gap::Parser,
+        "`TokenSpec::abilities` carrega o corpo da ficha e o motor o executa; falta o produtor reconhecer a ficha predefinida",
         &[],
         &[
             "investigate",
@@ -755,7 +760,7 @@ pub const REASON_CAPABILITIES: &[Capability] = &[
         "ficha-nao-representavel",
         "Ficha com corpo que `TokenSpec` não descreve",
         Gap::Ir,
-        "`TokenSpec` é ficha literal com `keywords`: sem `abilities`, Treasure e Food não cabem",
+        "`TokenSpec` já tem `abilities`; o que ainda não cabe é P/T variável (`*/*`) e ficha que copia um objeto do jogo",
         &[],
         &["ficha '", "ficha sem P/T", "P/T de ficha '"],
         &[],
@@ -946,7 +951,18 @@ mod tests {
             assert!(
                 c.need.contains("Effect::")
                     || c.need.contains("StaticMod::")
-                    || c.need.contains("ManaProduction::"),
+                    || c.need.contains("ManaProduction::")
+                    // 21/08/2026 — `TokenSpec` entrou na lista quando ganhou
+                    // `abilities`: dali em diante ficha com corpo próprio é
+                    // vocabulário existente, e a promessa de `Gap::Parser` é
+                    // conferível citando o campo.
+                    || c.need.contains("TokenSpec::")
+                    // 21/08/2026 — `ReplacementEvent::` entrou quando o motor
+                    // passou a executar substituição de entrada em
+                    // `engine/replacement.rs`. Antes disso a capacidade era
+                    // legitimamente `Gap::Ir`; hoje o vocabulário existe e a
+                    // promessa de `Gap::Parser` é conferível citando a variante.
+                    || c.need.contains("ReplacementEvent::"),
                 "{} promete parser sem nomear a construção do IR: {}",
                 c.id,
                 c.need

@@ -22,7 +22,8 @@
 //! próxima tentativa herdaria um alvo fantasma e os índices sairiam trocados.
 
 use mtg_core::ir::{
-    Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, Selector, TargetKind, TargetSpec, Value,
+    Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest, Selector, TargetKind,
+    TargetSpec, Value,
 };
 use mtg_core::types::{CardType, CounterKind};
 
@@ -67,8 +68,10 @@ impl Ctx {
         if self.specs.len() >= MAX_TARGETS {
             return None;
         }
-        let index = u8::try_from(self.specs.len()).ok()?;
-        self.specs.push(TargetSpec { kind, description: description.to_string() });
+        // Posição em `ctx.targets`, que é o que `ObjRef::Target` indexa — e
+        // não o índice do spec. Coincidem enquanto todo alvo é `1..=1`.
+        let index = u8::try_from(mtg_core::ir::target_slot_count(&self.specs)).ok()?;
+        self.specs.push(TargetSpec::single(kind, description));
         Some(index)
     }
 
@@ -596,9 +599,11 @@ fn parse_search_library(sentence: &str) -> Option<Effect> {
         return None;
     }
     let head = parts.remove(0);
-    let to_hand = match parts.pop()? {
-        "put it into your hand" | "put that card into your hand" => true,
-        "put it onto the battlefield" | "put that card onto the battlefield" => false,
+    let dest = match parts.pop()? {
+        "put it into your hand" | "put that card into your hand" => SearchDest::Hand,
+        "put it onto the battlefield" | "put that card onto the battlefield" => {
+            SearchDest::Battlefield { tapped: false }
+        }
         _ => return None,
     };
     for middle in parts {
@@ -623,7 +628,7 @@ fn parse_search_library(sentence: &str) -> Option<Effect> {
             count: Value::Const(1),
             filter,
             player: PlayerRef::You,
-            to_hand,
+            dest,
         },
         Effect::ShuffleLibrary { player: PlayerRef::You },
     ]))

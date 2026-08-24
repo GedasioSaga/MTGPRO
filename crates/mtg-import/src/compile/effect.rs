@@ -1,0 +1,917 @@
+//! Família **frase de efeito**: o despachante e as duas formas que não são nem
+//! de jogador nem de objeto.
+//!
+//! Um bloco de efeito é uma ou mais frases separadas por ponto, e cada frase
+//! tem de compilar inteira. Frase que não compila derruba o bloco: aceitar as
+//! duas primeiras de três seria imprimir uma carta que faz menos do que a
+//! impressa.
+//!
+//! Efeito novo entra em `SENTENCE_RULES` se a frase for de forma própria; se
+//! for um verbo com sujeito jogador vá para [`super::effect_player`], e se for
+//! um verbo sobre permanente ou mágica, para [`super::effect_object`].
+
+use mtg_core::ir::{Effect, Filter, ModalOption, ObjRef, PlayerRef, Selector, Value};
+
+use crate::parse::{Parsed, Unsupported};
+
+use super::amount::parse_amount;
+use super::cost;
+use super::effect_object;
+use super::registry;
+use super::selector::{parse_filter_phrase, parse_object_phrase, parse_player_phrase};
+use super::targets::Targets;
+use super::text::{capitalize, split_sentences, trim_for_reason};
+
+/// Separador de modo. `compile_text` junta as linhas de bala no parágrafo do
+/// cabeçalho preservando este caractere: é ele que diz onde um modo acaba e o
+/// outro começa depois que a quebra de linha se perdeu.
+pub(super) const MODE_BULLET: char = '\u{2022}';
+
+/// Um bloco pode ter várias frases; viram `Sequence` na ordem escrita.
+pub(super) fn parse_effect_block(lower: &str, targets: &mut Targets) -> Parsed<Effect> {
+    // O modal vem antes do fatiamento em frases porque um modo pode ter mais
+    // de uma frase, e cortar por ponto misturaria a segunda frase de um modo
+    // com a primeira do seguinte.
+    if lower.contains(MODE_BULLET) {
+        return parse_modal(lower);
+    }
+    let mut effects = Vec::new();
+    for sentence in split_sentences(lower) {
+        effects.push(parse_sentence(&sentence, targets)?);
+    }
+    match effects.len() {
+        0 => Err(Unsupported::new("efeito vazio")),
+        1 => effects.pop().ok_or_else(|| Unsupported::new("efeito vazio")),
+        _ => Ok(Effect::Sequence(effects)),
+    }
+}
+
+/// Bloco modal inteiro: o cabeçalho ("choose one —") seguido das linhas de
+/// bala que `compile_text` juntou neste mesmo parágrafo.
+///
+/// Cada modo carrega os **seus** alvos em `ModalOption::targets`, e não os da
+/// habilidade. É a diferença que faz "destrua alvo de artefato **ou** alvo de
+/// encantamento" pedir um alvo só, o do modo escolhido — com uma lista única
+/// por habilidade a mágica exigiria os dois e apontaria para o alvo errado. Por
+/// isso o coletor de fora não entra aqui: quem numera é o modo, do zero.
+///
+/// Quando nenhum modo pede alvo o resultado continua sendo `Effect::Modal`, que
+/// é o único que cabe em habilidade ativada ou disparada — `ModalTargeted`
+/// depende de o modo ter sido escolhido no lançamento, e ação de habilidade não
+/// carrega modo.
+fn parse_modal(lower: &str) -> Parsed<Effect> {
+    let mut parts = lower.split(MODE_BULLET);
+    let head = parts.next().unwrap_or_default().trim();
+    let choose = modal_choose(head).ok_or_else(|| {
+        Unsupported::text(format!("modal '{}'", trim_for_reason(head)), head)
+    })?;
+    let mut options: Vec<ModalOption> = Vec::new();
+    for part in parts {
+        let body = strip_mode_label(part.trim());
+        if body.is_empty() {
+            continue;
+        }
+        let mut targets = Targets::default();
+        let effect = parse_effect_block(body, &mut targets)?;
+        options.push(ModalOption { label: capitalize(body), targets: targets.specs, effect });
+    }
+    if options.len() < choose as usize {
+        return Err(Unsupported::new("modal sem modos suficientes"));
+    }
+    if options.iter().any(|o| !o.targets.is_empty()) {
+        return Ok(Effect::ModalTargeted { choose, options });
+    }
+    let plain = options.into_iter().map(|o| (o.label, o.effect)).collect();
+    Ok(Effect::Modal { choose, options: plain })
+}
+
+/// Quantos modos o cabeçalho manda escolher. `None` em tudo que a contagem
+/// fixa não expressa — "choose one or both", "choose one or more", "choose up
+/// to one", "choose one at random" —, porque aproximar a contagem trocaria a
+/// carta por outra parecida.
+fn modal_choose(head: &str) -> Option<u8> {
+    match head.trim_end_matches(['\u{2014}', '-', ' ']).trim() {
+        "choose one" => Some(1),
+        "choose two" => Some(2),
+        "choose three" => Some(3),
+        _ => None,
+    }
+}
+
+/// "cure wounds — you gain 2 life": o nome do modo é decorativo, da mesma
+/// natureza da palavra de habilidade (CR 207.2c), e não vira IR. Só sai rótulo
+/// curto e sem ponto final — travessão no meio de frase longa é pontuação do
+/// efeito, e cortar ali comeria metade do modo.
+fn strip_mode_label(body: &str) -> &str {
+    let Some((label, rest)) = body.split_once(" \u{2014} ") else {
+        return body;
+    };
+    if label.split_whitespace().count() <= 5 && !label.contains('.') {
+        return rest.trim();
+    }
+    body
+}
+
+pub(super) fn parse_sentence(s: &str, t: &mut Targets) -> Parsed<Effect> {
+    // "a menos que você pague" envolve a frase INTEIRA e recompila o resto por
+    // dentro, como `optional` e `then_sequence`; por isso é tentada antes da
+    // tabela, pelo mesmo motivo que o modal é tentado antes do fatiamento em
+    // frases. Vir depois não adiantaria: "sacrifice ~ unless you pay {2}" chega
+    // ao reconhecedor de sacrifício inteira e "~ unless you pay {2}" vira
+    // posição de sintagma, que é o motivo `substantivo '~'` com que a família
+    // reprovava. Por isso `effect::unless_pays` é a PRIMEIRA linha de
+    // `registry::SENTENCE_RULES`. (21/08/2026)
+    //
+    for &rule in registry::SENTENCE_RULES {
+        if let Some(found) = rule(s, t)? {
+            return Ok(found);
+        }
+    }
+    Err(Unsupported::text(format!("frase '{}'", trim_for_reason(s)), s))
+}
+
+/// Marca de CR 118.5 dentro da frase. Com espaço dos dois lados de propósito:
+/// "Unless any player pays {2}, ..." começa o período e tem escopo invertido —
+/// o efeito vem DEPOIS —, e sem o espaço à esquerda ela entraria aqui e o
+/// castigo e o preço trocariam de lugar.
+const UNLESS: &str = " unless ";
+
+/// Verbos de preço que [`super::cost::parse_cost`] já sabe ler com a mesma
+/// grafia com que aparecem depois de "unless you".
+const UNLESS_COST_VERBS: [&str; 3] = ["sacrifice ", "discard ", "exile "];
+
+/// "Sacrifice ~ unless you pay {W}{W}", "sacrifice ~ unless you discard a card".
+///
+/// Só **"you"** paga. `Effect::UnlessPays` pergunta a cada jogador de `who` em
+/// separado e roda `otherwise` uma vez por quem não pagou, mas `otherwise` não
+/// tem como falar do pagador — só do controlador do efeito (ver o comentário do
+/// próprio `Effect::UnlessPays`). Em "each opponent sacrifices a permanent
+/// unless they pay {1}" o castigo recai sobre o pagador, e com `who` de vários
+/// jogadores um oponente que não pagasse faria TODOS sacrificarem. Enquanto o
+/// IR não tiver referência para "o jogador a quem se está perguntando", essas
+/// formas ficam de fora — e ficam por `Ok(None)`, para o motivo reportado
+/// continuar sendo o da frase e não um motivo novo que só troca o relatório.
+///
+/// Pelo mesmo `Ok(None)` passam "unless its controller pays": é a contramágica,
+/// que [`super::effect_object::counter_spell`] já compila com fidelidade no
+/// campo `unless_pays` de `Effect::CounterSpell`. Roubar a frase dela aqui
+/// trocaria 54 cartas que funcionam por um IR que não anula nada.
+pub(super) fn unless_pays(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    // Duas marcas na mesma frase não dizem qual castigo pende de qual preço.
+    if s.matches(UNLESS).count() != 1 {
+        return Ok(None);
+    }
+    let Some((main, tail)) = s.split_once(UNLESS) else {
+        return Ok(None);
+    };
+    let Some(price) = tail.strip_prefix("you ") else {
+        return Ok(None);
+    };
+    let Some(cost_text) = unless_cost_text(price) else {
+        return Ok(None);
+    };
+    let main = main.trim();
+    if main.is_empty() {
+        return Ok(None);
+    }
+    // "Draw a card, then discard a card unless you pay {1}": a exceção pende só
+    // da última oração, e envolver a frase toda faria a compra também virar
+    // condicional — outra carta. Sem referência a "a oração anterior" no IR, a
+    // forma inteira fica de fora.
+    if main.contains(", then ") {
+        return Ok(None);
+    }
+    // "Draw three cards. Then discard two cards unless you discard an artifact
+    // card": aqui o "then" abre o período e só ordena o que as frases do bloco
+    // já ordenam por estarem em `Sequence`. Ele não vira IR, e cortá-lo só aqui
+    // dentro deixa quieto todo o resto do compilador.
+    let main = main.strip_prefix("then ").unwrap_or(main).trim();
+    // O preço antes do castigo: `parse_unless_cost` é a peneira que recusa {X}
+    // e vida calculada, e é ela que impede a carta de entrar jogável cobrando
+    // zero. Falhar aqui é `Err` de propósito — a frase É desta família, e o
+    // que falta é o IR expressar o preço.
+    let cost = cost::parse_unless_cost(cost_text)?;
+    // Alvo empurrado por um castigo que não compilou ficaria na lista e
+    // deslocaria o índice de todo mundo depois dele.
+    let mark = t.specs.len();
+    let otherwise = match parse_sentence(main, t) {
+        Ok(effect) => effect,
+        Err(_) => {
+            t.specs.truncate(mark);
+            return Ok(None);
+        }
+    };
+    Ok(Some(Effect::UnlessPays {
+        who: PlayerRef::You,
+        cost,
+        otherwise: Box::new(otherwise),
+    }))
+}
+
+/// O que vem depois de "unless you", reescrito na grafia que
+/// [`super::cost::parse_cost`] lê. `None` quer dizer "isto não é preço".
+///
+/// "Pay" é a única palavra que precisa de reescrita, e por um motivo só: o
+/// custo de mana aparece como "pay {2}" e o léxico de custo espera "{2}", ao
+/// passo que o de vida aparece como "pay 2 life" e o léxico espera essa frase
+/// inteira. Fora "pay", a grafia do oráculo já coincide.
+fn unless_cost_text(price: &str) -> Option<&str> {
+    let Some(rest) = price.strip_prefix("pay ") else {
+        return UNLESS_COST_VERBS.iter().any(|v| price.starts_with(v)).then_some(price);
+    };
+    if rest.starts_with('{') {
+        return Some(rest);
+    }
+    // "pay 2 life" sim; "pay 1 life for each creature" e "pay life equal to its
+    // mana value" não — as duas terminam noutra palavra e o valor delas o IR de
+    // custo não carrega.
+    if rest.ends_with(" life") {
+        return Some(price);
+    }
+    None
+}
+
+/// "You may draw a card." A frase inteira é opcional, então este reconhecedor
+/// vem antes de todos e recompila o resto por dentro.
+pub(super) fn optional(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("you may ") else {
+        return Ok(None);
+    };
+    let inner = parse_sentence(rest, t)?;
+    Ok(Some(Effect::May { do_: Box::new(inner), prompt: rest.to_string() }))
+}
+
+/// "Draw a card, then discard a card." — duas orações numa frase só.
+///
+/// O separador de frase do oráculo é o ponto, mas ", then" também separa: a
+/// segunda oração tem verbo próprio e sujeito elidido. Sem cortar aqui a frase
+/// inteira chega ao reconhecedor de compra e "a card, then discard a card" vira
+/// posição de quantidade — que era o motivo com que mais de cem cartas
+/// reprovavam.
+///
+/// **Não corta quando a oração seguinte está na terceira pessoa.** "Target
+/// player draws two cards, then discards two cards" tem sujeito único, dito uma
+/// vez; solta, a segunda oração viraria imperativo e faria *você* descartar. O
+/// verbo em `-s` é a marca do sujeito herdado, e imperativo nunca a tem — é o
+/// teste mais barato que separa as duas famílias sem repetir o léxico de
+/// sujeitos de [`super::effect_player`].
+///
+/// Devolve `Ok(None)` quando alguma oração não compila, para o caminho normal
+/// ainda ter a sua vez: "search your library for a land, put it onto the
+/// battlefield, then shuffle" é uma frase só para quem a reconhece inteira.
+pub(super) fn then_sequence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    if !s.contains(", then ") {
+        return Ok(None);
+    }
+    let clauses: Vec<&str> = s.split(", then ").map(str::trim).collect();
+    if clauses.iter().skip(1).any(|c| inherits_subject(c)) {
+        return Ok(None);
+    }
+    // A frase toda ou nada: alvo empurrado por oração que compilou antes de uma
+    // que falhou ficaria na lista e deslocaria o índice de todo mundo.
+    let mark = t.specs.len();
+    let mut effects = Vec::with_capacity(clauses.len());
+    for clause in clauses {
+        match parse_sentence(clause, t) {
+            Ok(effect) => effects.push(effect),
+            Err(_) => {
+                t.specs.truncate(mark);
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(Effect::Sequence(effects)))
+}
+
+/// A oração começa com verbo de terceira pessoa, sinal de que o sujeito foi
+/// dito na oração anterior.
+fn inherits_subject(clause: &str) -> bool {
+    clause.split_whitespace().next().is_some_and(|verb| verb.ends_with('s'))
+}
+
+/// "~ deals 3 damage to any target", "~ deals damage equal to its power to
+/// target creature", "~ deals damage to any target equal to the number of cards
+/// in your hand".
+///
+/// Não está em [`super::effect_player`] nem em [`super::effect_object`] porque
+/// a vítima pode ser qualquer um dos dois — é a única frase assim.
+pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("~ deals ") else {
+        return Ok(None);
+    };
+    // "damage equal to X to Y": o valor vem antes da vítima e nenhum dos dois
+    // tem delimitador próprio, então o corte é o primeiro " to " cujo lado
+    // esquerdo é um valor conhecido.
+    if let Some(tail) = rest.strip_prefix("damage equal to ") {
+        let Some((amount, victim)) = split_value_then_victim(tail) else {
+            return Ok(None);
+        };
+        return deal_to(amount, victim, t).map(Some);
+    }
+    // "damage to Y equal to X": aqui a vítima vem antes, e o último
+    // " equal to " separa os dois sem ambiguidade.
+    if let Some(tail) = rest.strip_prefix("damage to ") {
+        let Some((victim, value_text)) = tail.rsplit_once(" equal to ") else {
+            return Ok(None);
+        };
+        let Some(amount) = parse_damage_value(value_text) else {
+            return Ok(None);
+        };
+        return deal_to(amount, victim, t).map(Some);
+    }
+    let Some((amount_text, victim)) = rest.split_once(" damage to ") else {
+        return Ok(None);
+    };
+    let amount = parse_amount(amount_text)?;
+    deal_to(amount, victim, t).map(Some)
+}
+
+/// A vítima de dano pode ser "any target", jogador ou permanente — e pode ser
+/// mais de uma, ligada por " and ".
+///
+/// A vítima simples continua tendo a primeira e a última palavra: só quando ela
+/// reprova é que [`compound_victim`] tenta ler a cadeia. Na ordem inversa,
+/// sintagma que tem " and " por dentro sem ser conjunção de vítimas sairia
+/// partido ao meio, e nenhum tipo pegaria isso.
+///
+/// Reprovando as duas, o erro reportado é o da **vítima simples**: é ele que o
+/// relatório de cobertura agrega, e trocá-lo por um motivo novo mexeria no
+/// relatório inteiro sem destravar carta nenhuma.
+fn deal_to(amount: Value, victim: &str, t: &mut Targets) -> Parsed<Effect> {
+    let victim = victim.trim();
+    if victim == "any target" {
+        let target = t.any_target(victim)?;
+        return Ok(Effect::DealDamage { amount, target });
+    }
+    if let Some(player) = parse_player_phrase(victim, t)? {
+        return Ok(Effect::DealDamageToPlayer { amount, player });
+    }
+    // "each of up to two target creatures": o "each of" só distribui — cada
+    // alvo recebe a quantidade INTEIRA, que é o que um ramo por posição faz.
+    // Posição não escolhida guarda `TargetChoice::EMPTY`, e `damage::to_object`
+    // devolve `false` para objeto que não está no campo: o ramo extra não causa
+    // dano, não marca vínculo com a vida e não entra no log.
+    let counted = victim.strip_prefix("each of ").unwrap_or(victim);
+    if let Some(refs) = effect_object::counted_battlefield(counted, t)? {
+        return Ok(effect_object::one_per_position(refs, |target| Effect::DealDamage {
+            amount: amount.clone(),
+            target,
+        }));
+    }
+    let mark = t.specs.len();
+    match parse_object_phrase(victim, t) {
+        Ok(target) => Ok(Effect::DealDamage { amount, target }),
+        Err(simple) => {
+            // Alvo empurrado por sintagma que reprovou depois deslocaria o
+            // índice de todos os outros — o mesmo cuidado de `then_sequence`.
+            t.specs.truncate(mark);
+            match compound_victim(&amount, victim, t) {
+                Some(effect) => Ok(effect),
+                None => {
+                    t.specs.truncate(mark);
+                    Err(simple)
+                }
+            }
+        }
+    }
+}
+
+/// Quem recebe uma parcela de dano. Espelha `DamageTarget` do motor, que é a
+/// única união de objeto e jogador que existe do outro lado.
+enum Victim {
+    Object(ObjRef),
+    Player(PlayerRef),
+}
+
+/// Um sintagma de vítima isolado. `None` quer dizer "não é vítima", e a lista
+/// de alvos volta ao que era — sem isso um sintagma meio reconhecido deixaria
+/// lixo no coletor e o índice de alvo do resto da carta andaria.
+fn classify_victim(phrase: &str, t: &mut Targets) -> Option<Victim> {
+    let phrase = phrase.trim();
+    let mark = t.specs.len();
+    if phrase == "any target" {
+        return match t.any_target(phrase) {
+            Ok(target) => Some(Victim::Object(target)),
+            Err(_) => {
+                t.specs.truncate(mark);
+                None
+            }
+        };
+    }
+    if let Ok(Some(player)) = parse_player_phrase(phrase, t) {
+        return Some(Victim::Player(player));
+    }
+    t.specs.truncate(mark);
+    match parse_object_phrase(phrase, t) {
+        Ok(target) => Some(Victim::Object(target)),
+        Err(_) => {
+            t.specs.truncate(mark);
+            None
+        }
+    }
+}
+
+/// Cadeia ligada por " and " depois de "deals N damage to".
+///
+/// Três formas do oráculo caem aqui, e a diferença entre elas é só onde a
+/// cadeia deixa de falar de vítima:
+///
+///   - **duas coleções** — "each creature and each player" (família
+///     Pyroclasm/Earthquake), "each creature and each planeswalker"
+///     (Star of Extinction);
+///   - **vítima e oração** — "target creature and you gain 2 life" (família
+///     Douse in Gloom): a segunda metade é frase de efeito inteira, com sujeito
+///     próprio;
+///   - **duas parcelas** — "target creature and 2 damage to target player or
+///     planeswalker" (Lunge), onde a segunda metade repete o complemento e
+///     elide o verbo.
+///
+/// Assim que uma parte deixa de ser vítima, as seguintes também não são lidas
+/// como vítima. Voltar ao modo vítima depois de uma oração faria "…and you gain
+/// 2 life and each player" compilar como se o dano também fosse ao jogador — o
+/// oráculo não escreve isso, e aceitar a volta só abre caminho para ler uma
+/// frase pela metade.
+fn compound_victim(amount: &Value, victim: &str, t: &mut Targets) -> Option<Effect> {
+    let parts: Vec<&str> = victim.split(" and ").map(str::trim).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let mark = t.specs.len();
+    let mut victims = vec![classify_victim(parts[0], t)?];
+    let mut tail: Vec<Effect> = Vec::new();
+    for part in &parts[1..] {
+        if tail.is_empty() {
+            if let Some(next) = classify_victim(part, t) {
+                victims.push(next);
+                continue;
+            }
+        }
+        // "2 damage to target player": sem o verbo de volta a oração não é
+        // frase nenhuma, e o reconhecedor de dano nunca a veria.
+        let clause = if part.contains(" damage to ") {
+            format!("~ deals {part}")
+        } else {
+            (*part).to_string()
+        };
+        match parse_sentence(&clause, t) {
+            Ok(effect) => tail.push(effect),
+            Err(_) => {
+                t.specs.truncate(mark);
+                return None;
+            }
+        }
+    }
+    let mut steps = damage_steps(amount, victims);
+    steps.append(&mut tail);
+    match steps.len() {
+        0 => None,
+        1 => steps.pop(),
+        _ => Some(Effect::Sequence(steps)),
+    }
+}
+
+/// Transforma a lista de vítimas nos efeitos de dano que o IR expressa.
+///
+/// **Duas coleções de objetos do mesmo escopo viram um efeito só**, com os
+/// filtros num `Filter::Or`. Isso não é economia de nó: `resolve` monta um lote
+/// por `Effect::DealDamage` e `damage::deal` aplica o lote inteiro de uma vez,
+/// então a coleção única é a única forma de o dano de "each creature and each
+/// planeswalker" ser simultâneo (CR 120.10) — inclusive para o vínculo com a
+/// vida, que CR 702.15b manda somar por lote.
+///
+/// **Objeto e jogador não têm variante de IR que caiba nos dois.** O funil de
+/// dano do motor aceita o lote misto — `damage::DamageTarget` é união de objeto
+/// e jogador —, mas nenhum `Effect` produz um: o par
+/// `DealDamage`/`DealDamageToPlayer` é o mais perto que dá, e são dois lotes. Em
+/// "each creature and each player" o que sobra de diferença é o vínculo com a
+/// vida virar dois ganhos em vez de um; criatura morrer entre os dois lotes não
+/// acontece, porque ação baseada em estado não roda dentro de uma resolução
+/// (CR 704.3). Fechar isso pede `Effect::DealDamageToEach`, que é pedido de IR
+/// e não cabe neste arquivo. (21/08/2026)
+fn damage_steps(amount: &Value, victims: Vec<Victim>) -> Vec<Effect> {
+    let mut objects: Vec<ObjRef> = Vec::new();
+    let mut players: Vec<PlayerRef> = Vec::new();
+    for victim in victims {
+        match victim {
+            Victim::Object(target) => objects.push(target),
+            Victim::Player(player) => players.push(player),
+        }
+    }
+    let mut steps = Vec::new();
+    for target in merge_collections(objects) {
+        steps.push(Effect::DealDamage { amount: amount.clone(), target });
+    }
+    for player in players {
+        steps.push(Effect::DealDamageToPlayer { amount: amount.clone(), player });
+    }
+    steps
+}
+
+/// Junta as coleções `All` que o motor consegue varrer numa passada só. Zona e
+/// escopo de dono precisam bater: "each creature and each artifact you control"
+/// fala de dois conjuntos, não de um.
+///
+/// `max` presente marca sintagma de alvo contado, que nunca é coleção aberta —
+/// juntar os dois apagaria o limite.
+fn merge_collections(objects: Vec<ObjRef>) -> Vec<ObjRef> {
+    let mut out: Vec<ObjRef> = Vec::new();
+    for obj in objects {
+        let ObjRef::All(selector) = &obj else {
+            out.push(obj);
+            continue;
+        };
+        let host = out.iter_mut().find_map(|prev| match prev {
+            ObjRef::All(acc)
+                if acc.zone == selector.zone
+                    && acc.owner_scope == selector.owner_scope
+                    && acc.max.is_none()
+                    && selector.max.is_none() =>
+            {
+                Some(acc)
+            }
+            _ => None,
+        });
+        match host {
+            Some(acc) => acc.filter = or_filter(acc.filter.clone(), selector.filter.clone()),
+            None => out.push(obj),
+        }
+    }
+    out
+}
+
+/// `Or` de dois filtros sem aninhar `Or` dentro de `Or`: três coleções na mesma
+/// frase dão uma lista de três, não uma árvore de dois níveis.
+fn or_filter(acc: Filter, next: Filter) -> Filter {
+    match acc {
+        Filter::Or(mut list) => {
+            list.push(next);
+            Filter::Or(list)
+        }
+        other => Filter::Or(vec![other, next]),
+    }
+}
+
+fn split_value_then_victim(tail: &str) -> Option<(Value, &str)> {
+    let mut from = 0;
+    while let Some(offset) = tail.get(from..)?.find(" to ") {
+        let at = from + offset;
+        if let Some(value) = parse_damage_value(tail.get(..at)?) {
+            return Some((value, tail.get(at + " to ".len()..)?));
+        }
+        from = at + 1;
+    }
+    None
+}
+
+/// Quantidade de dano descrita por frase, não por número: "its power",
+/// "the number of lands you control".
+fn parse_damage_value(phrase: &str) -> Option<Value> {
+    let p = phrase.trim();
+    match p {
+        "its power" | "~'s power" => return Some(Value::PowerOf(ObjRef::SelfObject)),
+        "its toughness" | "~'s toughness" => return Some(Value::ToughnessOf(ObjRef::SelfObject)),
+        "the number of cards in your hand" => {
+            return Some(Value::CardsInHandOf(PlayerRef::You))
+        }
+        "x" => return Some(Value::X),
+        _ => {}
+    }
+    let parsed = parse_filter_phrase(p.strip_prefix("the number of ")?).ok()?;
+    let mut selector = Selector::battlefield(parsed.filter);
+    selector.owner_scope = parsed.owner;
+    Some(Value::Count(selector))
+}
+
+// ---------------------------------------------------------------------------
+// Testes
+// ---------------------------------------------------------------------------
+
+/// Estes testes moram aqui, e não em `super::tests`, porque a rodada que os
+/// escreveu tinha quatro sessões editando o compilador ao mesmo tempo em
+/// arquivos disjuntos: duas delas anexando no fim do mesmo `tests.rs` de 80 KB
+/// é conflito garantido para quem integra. A porta continua sendo a da frente —
+/// `compile_card`, nunca um reconhecedor por dentro —, que é a regra que faz a
+/// tabela de `super::registry` poder ser reordenada sem reescrever teste.
+/// (21/08/2026)
+#[cfg(test)]
+mod tests {
+    use mtg_core::ir::{Effect, Filter, ObjRef, PlayerRef, Selector, Value};
+    use mtg_core::types::CardType;
+
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{1}{R}".to_string()),
+            type_line: Some("Sorcery".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Star of Extinction: duas coleções de objetos são **uma** varredura, para
+    /// o motor montar um lote de dano só (CR 120.10).
+    #[test]
+    fn each_creature_and_each_planeswalker_is_one_batch() {
+        let out = super::super::compile_card(
+            &spell("Storm's Wrath", "Storm's Wrath deals 4 damage to each creature and each planeswalker."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let mut expected = Selector::battlefield(Filter::Or(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::HasType(CardType::Planeswalker),
+        ]));
+        expected.owner_scope = None;
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::DealDamage { amount: Value::Const(4), target: ObjRef::All(expected) })
+        );
+    }
+
+    /// Família Pyroclasm. Objeto e jogador não cabem no mesmo efeito de IR, e a
+    /// sequência é a aproximação assumida — ver a nota de `damage_steps`.
+    #[test]
+    fn each_creature_and_each_player_is_a_sequence() {
+        let out = super::super::compile_card(
+            &spell("Rain of Embers", "Rain of Embers deals 1 damage to each creature and each player."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::DealDamage {
+                    amount: Value::Const(1),
+                    target: ObjRef::All(Selector::creatures()),
+                },
+                Effect::DealDamageToPlayer { amount: Value::Const(1), player: PlayerRef::Each },
+            ]))
+        );
+    }
+
+    /// Família Douse in Gloom: a segunda metade é frase inteira, com sujeito
+    /// próprio, e não outra vítima.
+    #[test]
+    fn damage_then_life_gain_compiles_both_halves() {
+        let out = super::super::compile_card(
+            &spell("Douse in Gloom", "Douse in Gloom deals 2 damage to target creature and you gain 2 life."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::DealDamage { amount: Value::Const(2), target: ObjRef::Target(0) },
+                Effect::GainLife { amount: Value::Const(2), player: PlayerRef::You },
+            ]))
+        );
+        assert_eq!(out.def.spell_targets.len(), 1, "só a criatura é alvo");
+    }
+
+    /// Lunge: a segunda parcela elide o verbo e tem alvo **próprio**. O índice
+    /// do segundo alvo é o que quebra se o coletor não for limpo direito.
+    #[test]
+    fn second_damage_clause_gets_its_own_target() {
+        let out = super::super::compile_card(
+            &spell(
+                "Lunge",
+                "Lunge deals 2 damage to target creature and 2 damage to target player or planeswalker.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::DealDamage { amount: Value::Const(2), target: ObjRef::Target(0) },
+                Effect::DealDamage { amount: Value::Const(2), target: ObjRef::Target(1) },
+            ]))
+        );
+        assert_eq!(out.def.spell_targets.len(), 2);
+    }
+
+    /// A cadeia de vítimas não pode virar desculpa para aceitar meia frase:
+    /// "each creature and each player who controls a white creature" tem a
+    /// segunda metade fora do vocabulário, e a carta continua reprovando com o
+    /// motivo de sempre.
+    #[test]
+    fn unknown_half_still_rejects_the_card() {
+        let out = super::super::compile_card(
+            &spell(
+                "Disorder",
+                "Disorder deals 2 damage to each white creature and each player who controls a white creature.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "meia frase não pode compilar: {:?}", out.def.spell_effect);
+    }
+}
+
+/// Módulo separado do `tests` acima pelo mesmo motivo que aquele foi separado
+/// de `super::tests`: nesta rodada há cinco sessões editando o compilador ao
+/// mesmo tempo, e duas anexando no fim do mesmo módulo é conflito garantido
+/// para quem integra. Juntar os dois é trabalho de uma linha para quem integrar
+/// depois. (21/08/2026)
+#[cfg(test)]
+mod tests_unless_pays {
+    use mtg_core::card::Ability;
+    use mtg_core::ir::{Cost, Effect, Filter, PlayerRef, Value};
+    use mtg_core::mana::{Color, ManaSymbol};
+    use mtg_core::types::CardType;
+
+    use crate::compile::{compile_card, Compiled};
+    use crate::scryfall::ScryfallCard;
+
+    fn card(name: &str, type_line: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some(type_line.to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    fn creature(name: &str, text: &str) -> ScryfallCard {
+        let mut c = card(name, "Creature — Human Soldier", "{1}{W}", text);
+        c.power = Some("2".to_string());
+        c.toughness = Some("2".to_string());
+        c
+    }
+
+    /// O efeito da unica habilidade disparada da carta.
+    fn triggered_effect(out: &Compiled) -> &Effect {
+        match out.def.abilities.iter().find(|a| matches!(a, Ability::Triggered(_))) {
+            Some(Ability::Triggered(t)) => &t.effect,
+            _ => panic!("carta sem habilidade disparada: {:?}", out.def.abilities),
+        }
+    }
+
+    /// A forma dominante da familia (Spindrift Drake, Haazda Shield Mate):
+    /// o castigo e sacrificar a si mesmo, o preco e mana fixo.
+    #[test]
+    fn sacrificio_de_si_a_menos_que_pague_mana() {
+        let out = compile_card(
+            &creature(
+                "Spindrift Drake",
+                "At the beginning of your upkeep, sacrifice this creature unless you pay {U}.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            triggered_effect(&out),
+            &Effect::UnlessPays {
+                who: PlayerRef::You,
+                cost: Cost::Mana(vec![ManaSymbol::Colored(Color::Blue)]),
+                otherwise: Box::new(Effect::Sacrifice {
+                    player: PlayerRef::You,
+                    count: Value::Const(1),
+                    filter: Filter::IsSelf,
+                }),
+            }
+        );
+    }
+
+    /// O preco tambem pode ser descarte (The Great Juggernaut) ou vida
+    /// (Season of the Witch): as duas parcelas o motor cobra na resolucao.
+    #[test]
+    fn preco_de_descarte_e_de_vida() {
+        let out = compile_card(
+            &creature(
+                "Juggernaut de Teste",
+                "At the beginning of your upkeep, sacrifice this creature unless you discard a card.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(matches!(
+            triggered_effect(&out),
+            Effect::UnlessPays { cost: Cost::Discard(1, Filter::Any), .. }
+        ));
+
+        let out = compile_card(
+            &creature(
+                "Bruxa de Teste",
+                "At the beginning of your upkeep, sacrifice this creature unless you pay 2 life.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(matches!(
+            triggered_effect(&out),
+            Effect::UnlessPays { cost: Cost::PayLife(Value::Const(2)), .. }
+        ));
+    }
+
+    /// "Draw three cards. Then discard two cards unless you discard an artifact
+    /// card." — o "then" que abre o periodo so ordena, e as frases do bloco ja
+    /// entram em `Sequence` na ordem escrita.
+    #[test]
+    fn then_inicial_nao_impede_a_excecao() {
+        let out = compile_card(
+            &card(
+                "Thirst for Knowledge",
+                "Instant",
+                "{2}{U}",
+                "Draw three cards. Then discard two cards unless you discard an artifact card.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(list)) = out.def.spell_effect.as_ref() else {
+            panic!("esperava sequencia: {:?}", out.def.spell_effect);
+        };
+        assert!(
+            matches!(
+                &list[1],
+                Effect::UnlessPays {
+                    who: PlayerRef::You,
+                    cost: Cost::Discard(1, Filter::HasType(CardType::Artifact)),
+                    otherwise,
+                } if matches!(**otherwise, Effect::Discard { count: Value::Const(2), .. })
+            ),
+            "{:?}",
+            list[1]
+        );
+    }
+
+    /// TRAVA A RECUSA. Numa habilidade disparada ninguem anunciou X e o
+    /// interpretador chega com `x = 0`: aceitar {X} imprimiria uma carta que da
+    /// o efeito de graca toda partida — jogavel e errada, que e pior do que nao
+    /// jogavel.
+    #[test]
+    fn preco_com_x_nao_entra_no_catalogo() {
+        for texto in [
+            "At the beginning of your upkeep, sacrifice this creature unless you pay {X}.",
+            "At the beginning of your upkeep, sacrifice this creature unless you pay {1}{X}.",
+        ] {
+            let out = compile_card(&creature("Trava X", texto), 0);
+            assert!(!out.playable, "{texto} nao podia entrar jogavel");
+        }
+    }
+
+    /// TRAVA A RECUSA. Preco por contagem perde o multiplicador que o IR de
+    /// custo nao carrega: "pay {2} for each" viraria "pay {2}".
+    #[test]
+    fn preco_por_contagem_nao_entra_no_catalogo() {
+        for texto in [
+            "At the beginning of your upkeep, sacrifice this creature unless you pay {1} for each card in your hand.",
+            "At the beginning of your upkeep, sacrifice this creature unless you pay 1 life for each creature you control.",
+        ] {
+            let out = compile_card(&creature("Trava contagem", texto), 0);
+            assert!(!out.playable, "{texto} nao podia entrar jogavel");
+        }
+    }
+
+    /// TRAVA A RECUSA. `Effect::UnlessPays` roda `otherwise` uma vez por
+    /// jogador que nao pagou, e `otherwise` nao sabe quem pagou: com pagador
+    /// plural, um oponente que nao pagasse faria TODOS sacrificarem.
+    #[test]
+    fn pagador_de_varios_jogadores_nao_entra_no_catalogo() {
+        let out = compile_card(
+            &creature(
+                "Rishadan de Teste",
+                "When this creature enters, each opponent sacrifices a permanent unless they pay {1}.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "pagador plural nao podia entrar jogavel");
+    }
+
+    /// NAO REGRIDA A CONTRAMAGICA. "unless its controller pays" continua sendo
+    /// dela, que a compila no campo `unless_pays` de `Effect::CounterSpell`;
+    /// roubar a frase aqui trocaria carta que anula por IR que nao anula nada.
+    #[test]
+    fn contramagica_continua_com_o_reconhecedor_dela() {
+        let out = compile_card(
+            &card(
+                "Mana Leak",
+                "Instant",
+                "{1}{U}",
+                "Counter target spell unless its controller pays {3}.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(matches!(
+            out.def.spell_effect,
+            Some(Effect::CounterSpell { unless_pays: Some(Cost::Mana(_)), .. })
+        ));
+    }
+}
+

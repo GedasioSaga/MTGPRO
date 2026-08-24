@@ -47,8 +47,17 @@ export const text = {
   strong: '#f3f5f9',
   /** Corpo, texto de regra. */
   body: '#bcc4d4',
-  /** Legenda, rotulo, metadado. */
-  muted: '#7e8aa2',
+  /**
+   * Legenda, rotulo, metadado.
+   *
+   * Medido, nao escolhido: as legendas de 12px vivem sobre `.metal-plate`, cujo
+   * corpo pintado (rampa + textura escovada em soft-light) varia de #171e2f a
+   * #1b2539. O antigo #7e8aa2 dava 4,53:1 no tom modal e 4,40:1 no tom mais
+   * claro da textura — reprovado nos 4,5:1 que a WCAG pede para corpo. Este tom
+   * poe o PIOR pixel de fundo acima da barra, e nao so a media.
+   * Instrumento: `tools/contraste.mjs`.
+   */
+  muted: '#8b96ad',
   /** Placeholder, texto desabilitado. */
   faint: '#4f5a73',
   /** Texto sobre superficie clara (badge de mana branco, por exemplo). */

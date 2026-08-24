@@ -33,6 +33,11 @@ pub struct EvalCtx {
     pub trigger: TriggerContext,
     pub remembered: Vec<ObjectId>,
     pub chosen_number: i32,
+    /// CR 601.2b — modos escolhidos ao lançar/ativar, na ordem impressa.
+    /// `Effect::ModalTargeted` os lê daqui em vez de perguntar de novo: os
+    /// alvos já foram escolhidos para **estes** modos, e perguntar na
+    /// resolução deixaria alvo e modo apontando para coisas diferentes.
+    pub modes: Vec<u8>,
 }
 
 impl EvalCtx {
@@ -216,6 +221,15 @@ pub fn matches_filter_at(
         // "Isto" e "outra criatura" são relativos à fonte do efeito, não ao
         // objeto sendo testado — sem fonte, "outro" é trivialmente verdadeiro.
         Filter::IsSelf => ctx.source == Some(obj),
+        // CR 301.5c — a aura/equipamento sabe a quem está anexada, e é esse
+        // objeto que a estática dela modifica. Mesma leitura de `attached_to`
+        // que `ObjRef::Attached` faz, para os dois nunca divergirem.
+        Filter::AttachedHost => {
+            ctx.source
+                .and_then(|s| game.state.object(s))
+                .and_then(|s| s.attached_to)
+                == Some(obj)
+        }
         Filter::IsOther => ctx.source != Some(obj),
         // CR 115.6 — o que já saiu da zona não é alvo legal de coisa alguma.
         Filter::Targetable => {
@@ -760,7 +774,7 @@ mod tests {
     }
 
     fn game_with(cards: Vec<CardDef>, deck_size: usize) -> Game {
-        let db = Arc::new(CardDatabase { cards });
+        let db = Arc::new(CardDatabase::new(cards));
         let deck: Vec<CardDefId> = (0..deck_size)
             .map(|i| CardDefId((i % db.cards.len()) as u32))
             .collect();
@@ -782,6 +796,7 @@ mod tests {
             match_events: Vec::new(),
             decisions_made: 0,
             seed: 1,
+            replacement_effect_depth: 0,
         }
     }
 
@@ -875,6 +890,51 @@ mod tests {
         assert!(matches_filter(&game, id, &Filter::PowerAtLeast(4), &ctx));
         assert!(!matches_filter(&game, id, &Filter::PowerAtLeast(5), &ctx));
         assert!(matches_filter(&game, id, &Filter::ToughnessAtMost(4), &ctx));
+    }
+
+    #[test]
+    fn attached_host_aponta_para_o_hospedeiro_e_nao_para_a_fonte() {
+        // O erro que este teste tranca é a inversão: `AttachedHost` é "o objeto
+        // a que a fonte está presa", não "quem tem algo preso". Trocar os dois
+        // compila sem reclamar e faz Lightning Greaves dar ímpeto a si mesma.
+        let bear = card(0, "Bear", vec![CardType::Creature], Some((2, 2)));
+        let mut game = game_with(vec![bear], 8);
+        // `take` é `nth(.., 0)`: chamar duas vezes com o mesmo jogador e a
+        // mesma def devolve o MESMO objeto. Sem o índice explícito, o
+        // equipamento ficaria anexado a si mesmo e o teste passaria por acaso.
+        let equipamento = nth(&mut game, PlayerId::P0, CardDefId(0), 0);
+        let hospedeiro = nth(&mut game, PlayerId::P0, CardDefId(0), 1);
+        let alheio = nth(&mut game, PlayerId::P1, CardDefId(0), 0);
+        assert_ne!(equipamento, hospedeiro, "o teste precisa de dois objetos distintos");
+        battlefield(&mut game, equipamento, 5);
+        battlefield(&mut game, hospedeiro, 6);
+        battlefield(&mut game, alheio, 7);
+        let Some(o) = game.state.object_mut(equipamento) else {
+            panic!("equipamento de teste não existe")
+        };
+        o.attached_to = Some(hospedeiro);
+
+        let ctx = ctx_of(equipamento, PlayerId::P0);
+        assert!(matches_filter(&game, hospedeiro, &Filter::AttachedHost, &ctx));
+        assert!(!matches_filter(&game, equipamento, &Filter::AttachedHost, &ctx));
+        assert!(!matches_filter(&game, alheio, &Filter::AttachedHost, &ctx));
+    }
+
+    #[test]
+    fn attached_host_nao_casa_nada_quando_a_fonte_esta_solta() {
+        // Equipamento no campo sem estar equipado não modifica ninguém. Sem
+        // esta guarda, `None == None` faria o filtro casar objeto nenhum — ou,
+        // pior, casar tudo se a comparação fosse escrita ao contrário.
+        let bear = card(0, "Bear", vec![CardType::Creature], Some((2, 2)));
+        let mut game = game_with(vec![bear], 8);
+        let solto = nth(&mut game, PlayerId::P0, CardDefId(0), 0);
+        let outro = nth(&mut game, PlayerId::P0, CardDefId(0), 1);
+        battlefield(&mut game, solto, 5);
+        battlefield(&mut game, outro, 6);
+
+        let ctx = ctx_of(solto, PlayerId::P0);
+        assert!(!matches_filter(&game, outro, &Filter::AttachedHost, &ctx));
+        assert!(!matches_filter(&game, solto, &Filter::AttachedHost, &ctx));
     }
 
     #[test]
@@ -1114,12 +1174,7 @@ mod tests {
         battlefield(&mut game, b, 2);
         battlefield(&mut game, c, 3);
 
-        let spec = TargetSpec {
-            // Mesma criatura cabe nos dois ramos: o dedup é o que evita
-            // enumerar o mesmo alvo duas vezes.
-            kind: TargetKind::ObjectOrPlayer(Selector::creatures(), PlayerRef::Each),
-            description: "alvo de criatura ou jogador".to_string(),
-        };
+        let spec = TargetSpec::single(TargetKind::ObjectOrPlayer(Selector::creatures(), PlayerRef::Each), "alvo de criatura ou jogador");
         let ctx = ctx_of(a, PlayerId::P0);
         let alvos = legal_targets(&game, &spec, &ctx);
 
@@ -1142,10 +1197,7 @@ mod tests {
         let fonte = take(&mut game, PlayerId::P1, CardDefId(0));
         battlefield(&mut game, alvo, 1);
 
-        let spec = TargetSpec {
-            kind: TargetKind::Object(Selector::creatures()),
-            description: "alvo de criatura".to_string(),
-        };
+        let spec = TargetSpec::single(TargetKind::Object(Selector::creatures()), "alvo de criatura");
         let ctx = ctx_of(fonte, PlayerId::P1);
         assert!(target_still_legal(
             &game,

@@ -19,7 +19,7 @@ use std::time::Instant;
 use mtg_import::compile::compile_card;
 use mtg_import::report::{self, CoverageHeader, CoverageReport};
 use mtg_oracle::coverage::{self, PoolMask};
-use mtg_import::scryfall::{self, reject_reason};
+use mtg_import::scryfall::{self, reject_reason, PaperOracles, PRINTINGS_BULK};
 use mtg_import::store::{imported_card, ImportStore};
 use mtg_import::{ImportError, ImportStats};
 
@@ -59,11 +59,14 @@ fn run() -> Result<(), ImportError> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("sync") => sync(parse_sync_args(&args[1..])?),
+        Some("printings") => printings(parse_sync_args(&args[1..])?),
         Some("catalog") => catalog(),
         _ => {
             eprintln!("uso:");
             eprintln!("  mtg-import sync [--cache <dir>] [--db <arquivo.db>] [--bulk oracle_cards]");
             eprintln!("      [--limit N] [--offline] [--coverage <arquivo.md>] [--coverage-top 50]");
+            eprintln!("  mtg-import printings [--cache <dir>] [--db <arquivo.db>] [--limit N] [--offline]");
+            eprintln!("      Carrega as ARTES (bulk default_cards, ~74 MB). Não toca em regra.");
             eprintln!("  mtg-import catalog");
             eprintln!();
             eprintln!("  --db  arquivo SQLite do catálogo. É o MESMO que o mtg-server lê.");
@@ -156,6 +159,157 @@ fn catalog() -> Result<(), ImportError> {
     Ok(())
 }
 
+/// Só aceita URL de imagem em `https://`.
+///
+/// A URL vem de JSON de terceiro e termina num `<img src>` da interface.
+/// Nenhum esquema exótico é explorável pelo caminho de hoje — React escapa
+/// atributo e navegador não roda `javascript:` em `img` —, mas barrar na
+/// ingestão elimina a classe inteira na fonte, em vez de depender do
+/// comportamento atual do navegador continuar valendo.
+fn imagem_https(url: Option<&str>) -> Option<String> {
+    url.filter(|u| u.starts_with("https://")).map(str::to_string)
+}
+
+/// `mtg-import printings` — carrega as artes e edições.
+///
+/// Separado de `sync` de propósito, e a separação é a decisão inteira: `sync`
+/// compila texto para a IR que o motor executa, e uma carta só precisa disso
+/// UMA vez, por `oracle_id`. Aqui não se compila nada — impressão é dado de
+/// apresentação, e as ~110 mil linhas do `default_cards` passariam pelo
+/// compilador em vão, produzindo 110 mil vezes a mesma regra.
+///
+/// Ver `docs/DECK_EDITOR.md`: "o motor nunca vê impressão".
+fn printings(mut args: SyncArgs) -> Result<(), ImportError> {
+    // Quem não pediu `--bulk` quer o das impressões: o padrão de `sync` aqui
+    // carregaria uma arte por carta, que é justamente o que já temos.
+    if args.bulk == DEFAULT_BULK {
+        args.bulk = PRINTINGS_BULK.to_string();
+    }
+
+    let (path, updated_at) = if args.offline {
+        let path = args.cache.join(format!("{}.jsonl.gz", args.bulk));
+        if !path.is_file() {
+            return Err(ImportError::Api(format!(
+                "modo offline mas {} não está em cache",
+                path.display()
+            )));
+        }
+        let updated_at = scryfall::cached_meta(&args.cache, &args.bulk)
+            .map(|m| m.updated_at)
+            .unwrap_or_else(|| "cache sem metadado".to_string());
+        (path, updated_at)
+    } else {
+        let outcome = scryfall::download_bulk(&args.bulk, &args.cache)?;
+        println!(
+            "bulk {} de {} ({:.1} MB) — {}",
+            args.bulk,
+            outcome.updated_at,
+            outcome.bytes as f64 / 1_048_576.0,
+            if outcome.downloaded { "baixado agora" } else { "cache em dia, sem download" }
+        );
+        (outcome.path, outcome.updated_at)
+    };
+
+    let mut store = ImportStore::open(&args.db)?;
+    println!("banco do catálogo ..... {} (o mesmo que o mtg-server lê)", args.db.display());
+
+    let started = Instant::now();
+    let stream = scryfall::stream_cards(&path)?;
+    let mut lidas = 0u64;
+    let mut sem_id = 0u64;
+    let mut sem_arte = 0u64;
+    let mut ilegiveis = 0u64;
+    // Só para carga completa. Com `--limit` a lista fica parcial e podar por ela
+    // apagaria tudo que o limite não alcançou.
+    let mut vistos: Vec<String> = Vec::new();
+
+    for entry in stream {
+        // Uma linha ilegível não pode derrubar as outras 116 mil. `sync` já
+        // trata assim (ver `import_file`); replicar aqui é o mínimo para uma
+        // carga que lê JSON de terceiro.
+        let card = match entry {
+            Ok(c) => c,
+            Err(_) => {
+                ilegiveis += 1;
+                continue;
+            }
+        };
+        if let Some(limite) = args.limit {
+            if lidas >= limite {
+                break;
+            }
+        }
+        lidas += 1;
+
+        let Some(printing_id) = card.id.clone() else {
+            // Sem `id` a linha não tem identidade de impressão. É a chave
+            // primária: sem ela não há o que gravar nem o que atualizar depois.
+            sem_id += 1;
+            continue;
+        };
+        let Some(name) = card.name.clone() else {
+            sem_id += 1;
+            continue;
+        };
+
+        let art_crop = imagem_https(card.image("art_crop"));
+        let normal = imagem_https(card.image("normal"));
+        if art_crop.is_none() && normal.is_none() {
+            // Impressão sem imagem nenhuma não serve a uma galeria de artes.
+            // Existe (tokens digitais, cartas de placeholder), e gravá-la
+            // renderia um buraco na grade.
+            sem_arte += 1;
+            continue;
+        }
+
+        vistos.push(printing_id.clone());
+        store.push_printing(mtg_db::Printing {
+            printing_id,
+            oracle_id: card.oracle_id.clone(),
+            name,
+            set_code: card.set.clone().unwrap_or_default().to_uppercase(),
+            set_name: card.set_name.clone().unwrap_or_default(),
+            collector_num: card.collector_number.clone().unwrap_or_default(),
+            released_at: card.released_at.clone(),
+            frame_effects: card.frame_effects.as_ref().filter(|v| !v.is_empty()).map(|v| v.join(",")),
+            promo: card.promo.unwrap_or(false),
+            image_art_crop: art_crop,
+            image_normal: normal,
+            artist: card.effective_artist().map(str::to_string),
+        })?;
+    }
+    store.flush_printings()?;
+    let removidas = match args.limit {
+        None => store.prune_printings_stale(&vistos)?,
+        Some(_) => 0,
+    };
+
+    let elapsed = started.elapsed();
+    store.set_meta("printings_bulk_updated_at", &updated_at)?;
+    store.set_meta("printings_total", &store.printing_count()?.to_string())?;
+    store.checkpoint()?;
+
+    println!("linhas lidas .......... {lidas}");
+    println!("impressões gravadas ... {}", store.printings_written());
+    if sem_id > 0 {
+        println!("    sem id ou nome ....... {sem_id} (linha sem identidade de impressão)");
+    }
+    if sem_arte > 0 {
+        println!("    sem imagem ........... {sem_arte} (não renderizáveis numa galeria)");
+    }
+    if ilegiveis > 0 {
+        println!("    linha JSON ilegível .. {ilegiveis}");
+    }
+    if removidas > 0 {
+        println!("    removidas ............ {removidas} (saíram do bulk do Scryfall)");
+    }
+    println!("no banco, no total .... {}", store.printing_count()?);
+    println!("tempo ................. {:.1}s", elapsed.as_secs_f64());
+    let db_bytes = std::fs::metadata(&args.db).map(|m| m.len()).unwrap_or(0);
+    println!("banco ................. {:.1} MB", db_bytes as f64 / 1_048_576.0);
+    Ok(())
+}
+
 fn sync(args: SyncArgs) -> Result<(), ImportError> {
     let (path, updated_at, downloaded) = if args.offline {
         let path = args.cache.join(format!("{}.jsonl.gz", args.bulk));
@@ -184,12 +338,15 @@ fn sync(args: SyncArgs) -> Result<(), ImportError> {
     };
     let _ = downloaded;
 
+    let paper = paper_oracles(&args)?;
+
     let mut store = ImportStore::open(&args.db)?;
     println!("banco do catálogo ..... {} (o mesmo que o mtg-server lê)", args.db.display());
     let mut coverage = CoverageReport::new();
     let started = Instant::now();
     let mut seen_ids: Vec<String> = Vec::new();
-    let stats = import_file(&path, &mut store, args.limit, &mut coverage, &mut seen_ids)?;
+    let stats =
+        import_file(&path, &mut store, args.limit, paper.as_ref(), &mut coverage, &mut seen_ids)?;
     // Carga parcial não pode podar: `--limit 500` apagaria as outras 32 mil.
     let pruned = match args.limit {
         None => store.prune_stale(&seen_ids)?,
@@ -235,6 +392,43 @@ fn sync(args: SyncArgs) -> Result<(), ImportError> {
     Ok(())
 }
 
+/// Quem existe em papel, lido do bulk por impressão.
+///
+/// O `oracle_cards` sozinho não sabe responder isso: ele traz UMA impressão por
+/// carta, e quando o Scryfall escolhe a de MTGO a carta parece digital. Sem
+/// esta varredura, Tundra, Wheel of Fortune e Goblin Lackey não entram no
+/// catálogo.
+///
+/// A varredura não respeita `--limit` de propósito: o limite corta quantas
+/// cartas se compila, não altera a verdade sobre quais existem em papel. Um
+/// conjunto parcial recusaria carta boa que o limite alcançasse.
+fn paper_oracles(args: &SyncArgs) -> Result<Option<PaperOracles>, ImportError> {
+    if !args.offline {
+        // `download_bulk` valida por `updated_at`: com o cache em dia isto não
+        // baixa nada, e é por isso que o caminho online pode pedir sempre.
+        scryfall::download_bulk(PRINTINGS_BULK, &args.cache)?;
+    }
+
+    let started = Instant::now();
+    let Some(paper) = scryfall::cached_paper_oracles(&args.cache)? else {
+        // Recusar a carga inteira por causa de um bulk auxiliar seria pior que
+        // seguir; recuar em silêncio, também. Então diz o preço em voz alta.
+        eprintln!("aviso: {PRINTINGS_BULK} não está em cache e o modo é --offline — cerca de mil");
+        eprintln!("       cartas com impressão em papel (Tundra, Wheel of Fortune, Goblin Lackey)");
+        eprintln!("       ficarão de fora. Rode `mtg-import printings` uma vez, sem --offline.");
+        return Ok(None);
+    };
+    println!(
+        "cartas com papel ...... {} (de {PRINTINGS_BULK}, {:.1}s)",
+        paper.len(),
+        started.elapsed().as_secs_f64()
+    );
+    if paper.unreadable > 0 {
+        println!("    linha JSON ilegível .. {}", paper.unreadable);
+    }
+    Ok(Some(paper))
+}
+
 /// Lê o JSONL, compila e enfileira. A gravação sai em lotes de
 /// `store::BATCH_SIZE`, cada lote numa transação — 32 mil `INSERT` soltos
 /// levariam minutos só de `fsync`.
@@ -242,6 +436,7 @@ fn import_file(
     path: &Path,
     store: &mut ImportStore,
     limit: Option<u64>,
+    paper: Option<&PaperOracles>,
     coverage: &mut CoverageReport,
     // `oracle_id` de tudo que esta carga aceitou. É o que sobrevive à poda.
     seen_ids: &mut Vec<String>,
@@ -266,7 +461,7 @@ fn import_file(
                 continue;
             }
         };
-        if let Some(reason) = reject_reason(&card) {
+        if let Some(reason) = reject_reason(&card, paper) {
             stats.reject(reason.label());
             continue;
         }

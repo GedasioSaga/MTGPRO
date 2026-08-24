@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { MatchSocket } from '../net/matchSocket'
 import type { MatchSocketStatus } from '../net/matchSocket'
+import { registrarFimDePartida } from '../components/profile/historico'
 import { suggestedDurationMs } from '../types/protocol'
 import type {
   CardView,
@@ -43,6 +44,12 @@ export interface MatchStore {
   cards: Record<ObjectId, CardView>
   playerNames: string[]
   seed: number | null
+  /**
+   * A mesa que originou esta partida, guardada até o fim dela. É o que o
+   * histórico grava e o que uma repetição precisaria reenviar — o `done` do
+   * motor traz só o desfecho, e desfecho sem mesa não reproduz nada.
+   */
+  setup: TableSetup | null
   connection: ConnectionState
   /** Verdadeiro quando o replay de demonstração assumiu no lugar do servidor. */
   offline: boolean
@@ -81,6 +88,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
   cards: {},
   playerNames: [],
   seed: null,
+  setup: null,
   connection: 'idle',
   offline: false,
   error: null,
@@ -105,6 +113,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
       cards: {},
       playerNames: [],
       seed,
+      setup: { format, seats: seats.map((seat) => ({ ...seat })), seed, speed: clampSpeed(speed) },
       connection: 'connecting',
       offline: false,
       error: null,
@@ -246,7 +255,7 @@ function kick(set: SetState, get: GetState): void {
   if (timer !== null) return
   if (!get().playing) return
   if (queue.length === 0) {
-    finalizeIfDone(set)
+    finalizeIfDone(set, get)
     return
   }
   timer = setTimeout(() => tick(set, get), MIN_FRAME_MS)
@@ -257,7 +266,7 @@ function tick(set: SetState, get: GetState): void {
   if (!get().playing) return
   const consumed = consumeOne(set, get)
   if (consumed === null) {
-    finalizeIfDone(set)
+    finalizeIfDone(set, get)
     return
   }
   const hold = Math.max(MIN_FRAME_MS, suggestedDurationMs(consumed) / get().speed)
@@ -267,7 +276,7 @@ function tick(set: SetState, get: GetState): void {
 function consumeOne(set: SetState, get: GetState): MatchEvent | null {
   const head = queue.shift()
   if (head === undefined) {
-    finalizeIfDone(set)
+    finalizeIfDone(set, get)
     return null
   }
 
@@ -286,11 +295,11 @@ function consumeOne(set: SetState, get: GetState): MatchEvent | null {
   }
 
   set(patch)
-  if (queue.length === 0) finalizeIfDone(set)
+  if (queue.length === 0) finalizeIfDone(set, get)
   return head.event
 }
 
-function finalizeIfDone(set: SetState): void {
+function finalizeIfDone(set: SetState, get: GetState): void {
   if (pendingDone === null || queue.length > 0) return
   const done = pendingDone
   pendingDone = null
@@ -301,6 +310,19 @@ function finalizeIfDone(set: SetState): void {
     outcome: done.outcome,
     turnsPlayed: done.turns,
     durationMs: done.durationMs,
+  })
+
+  // Único ponto em que uma partida termina, e por isso o único lugar de onde o
+  // histórico pode ser escrito sem inventar critério. `pendingDone` já foi
+  // zerado acima, então isto roda uma vez por partida. Quais partidas contam é
+  // decisão de `registrarFimDePartida` — aqui só se entrega o que aconteceu.
+  registrarFimDePartida({
+    setup: get().setup,
+    playerNames: get().playerNames,
+    offline: get().offline,
+    outcome: done.outcome,
+    turnos: done.turns,
+    duracaoMs: done.durationMs,
   })
 }
 

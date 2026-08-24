@@ -1,0 +1,112 @@
+import { clsx } from 'clsx'
+import { useEffect, useRef, useState } from 'react'
+import type { ReactElement } from 'react'
+
+/**
+ * A única saída para o menu principal, em uma peça só.
+ *
+ * Quatro telas precisam voltar (editor, profile, configurações e a mesa), e uma
+ * delas — a partida em curso — não pode voltar num clique só: sair de um duelo
+ * em andamento destrói a simulação inteira. Em vez de dois botões parecidos com
+ * comportamentos diferentes, é um botão com uma pergunta opcional, no mesmo
+ * vocabulário de confirmação que o menu já usa em `Sair` (EXIT_PROMPT).
+ *
+ * Sobre o `Escape`: sem pergunta ele volta, que é o que a sala de despedida já
+ * fazia. Com pergunta ele só DESARMA, e desarma na fase de captura, porque a
+ * mesa (`MatchScreen`) também escuta `Escape` para fechar os painéis — sem a
+ * captura, cancelar a saída fecharia o registro junto.
+ */
+
+export interface VoltarAoMenuProps {
+  /** O caminho de volta. Quem sabe fazê-lo é o `App`. */
+  onBack: () => void
+  /**
+   * Pergunta feita ANTES de sair. Presente: são necessárias duas ações, e a
+   * segunda confirma. Ausente: o clique volta direto.
+   */
+  confirmacao?: string
+  /** Recebe o foco na montagem — tela sem foco é tela sem saída no teclado. */
+  foco?: boolean
+  /**
+   * `false` devolve o `Escape` à tela. Existe porque `Escape` é uma tecla só:
+   * enquanto um painel ou uma sobreposição estiver aberta, fechá-la é o que a
+   * tecla significa, e dois ouvintes disputando a mesma tecla na `window` é
+   * exatamente o bug que `CardBrowser` documenta.
+   */
+  atalhoEsc?: boolean
+  /** Posicionamento, que é da tela e não do botão. */
+  className?: string
+}
+
+export function VoltarAoMenu({
+  onBack,
+  confirmacao,
+  foco = false,
+  atalhoEsc = true,
+  className,
+}: VoltarAoMenuProps): ReactElement {
+  const botaoRef = useRef<HTMLButtonElement | null>(null)
+  const [armado, setArmado] = useState(false)
+  const pergunta = typeof confirmacao === 'string'
+  // Onde há pergunta, `Escape` nunca volta: no máximo cancela.
+  const escVolta = atalhoEsc && !pergunta
+
+  useEffect(() => {
+    if (foco) botaoRef.current?.focus()
+  }, [foco])
+
+  useEffect(() => {
+    // Desarmado e sem direito à tecla, não há nada a escutar.
+    if (!armado && !escVolta) return
+    const captura = armado
+
+    function onKeyDown(event: globalThis.KeyboardEvent): void {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      if (armado) {
+        event.stopPropagation()
+        setArmado(false)
+        return
+      }
+      onBack()
+    }
+
+    window.addEventListener('keydown', onKeyDown, captura)
+    return () => window.removeEventListener('keydown', onKeyDown, captura)
+  }, [armado, escVolta, onBack])
+
+  function acionar(): void {
+    if (pergunta && !armado) {
+      setArmado(true)
+      return
+    }
+    onBack()
+  }
+
+  return (
+    <button
+      ref={botaoRef}
+      type="button"
+      aria-label={armado ? confirmacao : 'Voltar ao menu principal'}
+      onClick={acionar}
+      // Perder o foco cancela: pergunta armada fora da atenção do usuário vira
+      // armadilha no próximo clique.
+      onBlur={() => setArmado(false)}
+      className={clsx(
+        'caps cursor-pointer rounded-lg px-6 py-3.5',
+        'text-[13px] tracking-wide-caps',
+        'transition-[filter,background-color,color] duration-[var(--duration-micro)] ease-standard',
+        // O peso segue a CONSEQUÊNCIA. Voltar é navegação, não ação: em chapa
+        // cheia ele empatava com SALVAR no cabeçalho do editor, e o olho não
+        // tem como saber qual dos dois é o trabalho. Armado ele VIROU decisão
+        // — aí sobe para a chapa, e a mudança de peso é parte da resposta.
+        armado
+          ? 'metal-plate text-accent-bright hover:brightness-125'
+          : 'border border-[var(--color-edge)] bg-transparent text-ink-muted hover:bg-[var(--color-surface-raised)] hover:text-ink',
+        className,
+      )}
+    >
+      <span aria-live="polite">{armado ? confirmacao : 'Voltar ao menu'}</span>
+    </button>
+  )
+}

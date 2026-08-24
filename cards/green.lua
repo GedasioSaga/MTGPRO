@@ -56,7 +56,7 @@ card {
   abilities = {
     etb(
       may(seq {
-        search { count = 1, filter = BASIC_LAND, to_hand = true },
+        search { count = 1, filter = BASIC_LAND, dest = TO_HAND },
         shuffle(YOU),
       }),
       { text = "When Sylvan Ranger enters the battlefield, you may search your library for a basic land card, reveal it, put it into your hand, then shuffle." }
@@ -238,7 +238,7 @@ card {
   rarity = "Common", set = "ODY",
   text = "Search your library for a basic land card, reveal it, put it into your hand, then shuffle.",
   effect = seq {
-    search { count = 1, filter = BASIC_LAND, to_hand = true },
+    search { count = 1, filter = BASIC_LAND, dest = TO_HAND },
     shuffle(YOU),
   },
 }

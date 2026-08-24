@@ -6,8 +6,10 @@ import { fetchCardCatalog, fetchDecks, fetchFormats } from '../../net/api'
 import type { DeckInfo, FormatInfo } from '../../net/api'
 import { MOCK_CARDS, toCardDef } from '../../mock/mockCards'
 import { useMatchStore } from '../../state/matchStore'
+import { usePreferenciasStore } from '../../state/preferenciasStore'
 import type { CardDef, SeatFrame } from '../../types/protocol'
 import { CardBrowser } from './CardBrowser'
+import { VoltarAoMenu } from '../nav/VoltarAoMenu'
 import { Divider } from '../ui/Divider'
 import { IconButton } from '../ui/IconButton'
 import { PlaymatPicker } from './PlaymatPicker'
@@ -133,7 +135,12 @@ function deckViolations(deck: DeckInfo, slug: string): readonly string[] {
  * (`connection === 'idle'`) e some assim que `start` é chamado — quem controla
  * a partida a partir daí é o HUD.
  */
-export function MatchSetup() {
+export interface MatchSetupProps {
+  /** A saída da mesa. Nenhuma partida começou ainda, então não pergunta nada. */
+  onVoltarAoMenu: () => void
+}
+
+export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   const connection = useMatchStore((s) => s.connection)
   const start = useMatchStore((s) => s.start)
   const serverError = useMatchStore((s) => s.error)
@@ -153,7 +160,10 @@ export function MatchSetup() {
     })),
   )
   const [seedText, setSeedText] = useState(() => String(randomSeed()))
-  const [speed, setSpeed] = useState(1)
+  // A velocidade com que a mesa abre e preferencia do usuario, nao constante da
+  // tela: as configuracoes mandam nela. A barra de reproducao segue mandando
+  // depois que a partida comeca.
+  const [speed, setSpeed] = useState(() => usePreferenciasStore.getState().velocidade)
   // Navegacao do catalogo amplo (~32 mil cartas do Scryfall). Sobrepoe a tela
   // de abertura em vez de substitui-la: a escolha de baralho continua intacta
   // atras dela quando o usuario volta.
@@ -375,11 +385,18 @@ export function MatchSetup() {
                   onRoll={() => setSeedText(String(randomSeed()))}
                 />
                 <SpeedField value={speed} onChange={setSpeed} />
+                {/* Com o catálogo aberto, `Escape` é dele: fecha a sobreposição
+                    em vez de largar a configuração inteira. */}
+                <VoltarAoMenu
+                  className="ml-auto"
+                  atalhoEsc={!browsing}
+                  onBack={onVoltarAoMenu}
+                />
                 <button
                   type="button"
                   onClick={() => setBrowsing(true)}
                   className={clsx(
-                    'metal-plate caps ml-auto cursor-pointer rounded-lg px-6 py-3.5',
+                    'metal-plate caps cursor-pointer rounded-lg px-6 py-3.5',
                     'text-[13px] tracking-wide-caps text-ink',
                     'transition-[filter] duration-[var(--duration-micro)] ease-standard hover:brightness-125',
                   )}

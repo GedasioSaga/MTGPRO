@@ -158,7 +158,7 @@ fn card_view(
 ) -> CardView {
     let current = layers::characteristics(game, obj.id);
     let base = layers::base_characteristics(game, obj.id);
-    let def: Option<&CardDef> = game.db.get(obj.card);
+    let def: Option<&CardDef> = game.db.face(obj.card, obj.face);
 
     let is_creature = current
         .as_ref()
@@ -350,7 +350,7 @@ fn render_symbol(symbol: &ManaSymbol) -> String {
 // ---------------------------------------------------------------------------
 
 fn stack_view(game: &Game, item: &StackItem) -> StackItemView {
-    let def = game.db.get(item.card);
+    let def = game.db.face(item.card, item.face);
     let name = def.map(|d| d.name.clone()).unwrap_or_else(|| "?".to_string());
 
     let (is_ability, text) = match &item.kind {
@@ -391,13 +391,7 @@ fn stack_view(game: &Game, item: &StackItem) -> StackItemView {
 }
 
 fn ability_text(game: &Game, source: ObjectId, index: u16) -> String {
-    let Some(obj) = game.state.object(source) else {
-        return String::new();
-    };
-    let Some(def) = game.db.get(obj.card) else {
-        return String::new();
-    };
-    def.abilities
+    game.abilities_of(source)
         .get(index as usize)
         .map(|a| a.text())
         .unwrap_or_default()
@@ -464,7 +458,7 @@ fn actionable_objects(game: &Game, observer: Observer) -> Vec<ObjectId> {
 
 fn action_object(action: &Action) -> Option<ObjectId> {
     match action {
-        Action::PlayLand { object } | Action::CastSpell { object, .. } => Some(*object),
+        Action::PlayLand { object, .. } | Action::CastSpell { object, .. } => Some(*object),
         Action::ActivateAbility { source, .. } => Some(*source),
         _ => None,
     }

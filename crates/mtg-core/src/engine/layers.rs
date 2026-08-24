@@ -13,10 +13,10 @@
 //! Dentro de uma camada, por timestamp (CR 613.7), com desempate estável por
 //! (fonte, índice da habilidade) para que a mesma semente dê o mesmo jogo.
 //!
-//! As camadas 1, 3, 7a e 7e são no-op deliberado: o IR não tem como expressar
-//! cópia, mudança de texto, P/T definido por característica (*/*) nem troca de
-//! P/T. Ficam nomeadas na ordem para que implementá-las depois seja acrescentar
-//! uma variante, não reescrever o resto.
+//! As camadas 1, 3 e 7e são no-op deliberado: o IR não tem como expressar
+//! cópia, mudança de texto nem troca de P/T. Ficam nomeadas na ordem para que
+//! implementá-las depois seja acrescentar uma variante, não reescrever o resto.
+//! A 7a existe e vive em `collect_characteristic_pt`.
 //!
 //! ## Duas fontes de modificação
 //!
@@ -43,7 +43,7 @@ use super::query::{self, EvalCtx};
 use super::{Characteristics, Game};
 use crate::card::StaticMod;
 use crate::ids::{ObjectId, PlayerId};
-use crate::ir::{Duration, Keyword, StaticModRuntime};
+use crate::ir::{Duration, Filter, Keyword, StaticModRuntime};
 use crate::mana::{Color, ColorSet};
 use crate::state::ObjectState;
 use crate::types::{CardType, CounterKind, TypeLine};
@@ -60,6 +60,8 @@ const LAYER_CONTROL: u8 = 2;
 const LAYER_TYPE: u8 = 4;
 const LAYER_COLOR: u8 = 5;
 const LAYER_ABILITY: u8 = 6;
+/// 7a — P/T característico (CR 613.4b). Vem antes de 7b/7c de propósito.
+const LAYER_CHARACTERISTIC_PT: u8 = 71;
 /// 7b — define P/T.
 const LAYER_SET_PT: u8 = 72;
 /// 7c — modifica P/T.
@@ -117,6 +119,7 @@ enum ModKind {
     CantAttackOrBlock,
     PreventAllDamage,
     DoesNotUntap,
+    CharacteristicPT(i32, i32),
     SetPT(i32, i32),
     ModifyPT(i32, i32),
 }
@@ -135,6 +138,7 @@ impl ModKind {
             | ModKind::CantAttackOrBlock
             | ModKind::PreventAllDamage
             | ModKind::DoesNotUntap => LAYER_ABILITY,
+            ModKind::CharacteristicPT(_, _) => LAYER_CHARACTERISTIC_PT,
             ModKind::SetPT(_, _) => LAYER_SET_PT,
             ModKind::ModifyPT(_, _) => LAYER_MODIFY_PT,
         }
@@ -234,6 +238,11 @@ fn compute(game: &Game, id: ObjectId, with_statics: bool) -> Option<Characterist
 
     collect_runtime_mods(game, id, &mut mods);
     if with_statics {
+        // As duas coletas abaixo chamam `query`, que volta a chamar
+        // `characteristics`. É por isso que ficam sob `with_statics`: na
+        // chamada reentrante o guarda de profundidade já negou a entrada, e
+        // avaliá-las mesmo assim recursaria sem fundo (ver cabeçalho).
+        collect_characteristic_pt(game, id, state, &mut mods);
         collect_static_mods(game, id, &mut mods);
     }
 
@@ -257,6 +266,56 @@ pub fn effect_source_present(game: &Game, eff: &crate::state::ContinuousEffect) 
     game.state
         .object(eff.source)
         .is_some_and(|o| o.zone.kind == ZoneKind::Battlefield)
+}
+
+/// CR 509.1b — filtros de "só pode ser bloqueada por ..." que valem para
+/// `attacker` neste instante.
+///
+/// Esta restrição não cabe em `Characteristics`: ela é um **predicado sobre o
+/// bloqueador**, e a estrutura só tem campo para booleano sobre o atacante. Por
+/// isso o combate pergunta aqui em vez de ler `characteristics`, e por isso as
+/// duas coletas de camada acima descartam a variante com `continue`.
+///
+/// As duas fontes de efeito contínuo entram na mesma lista (CR 613.1, camada 6):
+/// o efeito criado por resolução e a habilidade estática impressa no permanente.
+/// A ordem entre elas é irrelevante — restrição não sobrescreve restrição, todas
+/// se acumulam, e o bloqueio só é legal se passar por todas.
+pub fn block_restrictions(game: &Game, attacker: ObjectId) -> Vec<Filter> {
+    let mut out: Vec<Filter> = Vec::new();
+
+    for eff in &game.state.continuous {
+        if !eff.affected.contains(&attacker) || !effect_source_present(game, eff) {
+            continue;
+        }
+        if let StaticModRuntime::CantBeBlockedExceptBy(f) = &eff.modification {
+            out.push(f.clone());
+        }
+    }
+
+    // Mesma quebra de recursão do cálculo de características: avaliar
+    // `Condition`/`Selector` chama `query`, que volta a chamar as camadas. Sem
+    // a guarda, uma habilidade estática que consulte o campo durante um
+    // `can_block` reabriria o ciclo.
+    let Some(_guard) = DepthGuard::enter() else {
+        return out;
+    };
+    for src in zone_objects(game, ZoneId::BATTLEFIELD) {
+        let Some(sstate) = game.state.object(src) else { continue };
+        let ctx = EvalCtx::for_source(src, sstate.controller);
+        for (_, ability) in crate::card::static_abilities(game.abilities_of(src)) {
+            let StaticMod::CantBeBlockedExceptBy(filter) = &ability.modification else {
+                continue;
+            };
+            if !query::eval_condition(game, &ability.condition, &ctx) {
+                continue;
+            }
+            if !query::matches_selector(game, attacker, &ability.affects, &ctx) {
+                continue;
+            }
+            out.push(filter.clone());
+        }
+    }
+    out
 }
 
 /// Efeitos contínuos vindos de resolução. Não exigem consulta: a lista de
@@ -286,8 +345,9 @@ fn collect_runtime_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
             StaticModRuntime::DoesNotUntap => ModKind::DoesNotUntap,
             StaticModRuntime::SetPT(p, t) => ModKind::SetPT(*p, *t),
             StaticModRuntime::ModifyPT(p, t) => ModKind::ModifyPT(*p, *t),
-            // `Characteristics` não tem campo para a exceção do bloqueio; quem
-            // precisa dela é o combate, que lê `state.continuous` direto.
+            // `Characteristics` não tem campo para a exceção do bloqueio: ela é
+            // um predicado sobre o bloqueador, não um booleano sobre o atacante.
+            // Quem a lê é `block_restrictions`, logo abaixo.
             StaticModRuntime::CantBeBlockedExceptBy(_) => continue,
         };
         out.push(LayerMod {
@@ -299,16 +359,55 @@ fn collect_runtime_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
     }
 }
 
+/// Camada 7a — P/T característico do **próprio** objeto (CR 613.4b).
+///
+/// Coleta separada de `collect_static_mods` por duas razões que a mistura
+/// apagaria: a habilidade é intrínseca (só o objeto que a tem é afetado, e
+/// `affects` não é consultado) e funciona em **qualquer zona** (CR 604.3), não
+/// só no campo de batalha — a resistência de um `*/*` no cemitério é lida por
+/// "ganhe vida igual à resistência dela".
+///
+/// Ficha e permanente virado para baixo ficam de fora: as características
+/// deles vêm do `TokenSpec` e da CR 708.2, não da carta.
+fn collect_characteristic_pt(
+    game: &Game,
+    id: ObjectId,
+    state: &ObjectState,
+    out: &mut Vec<LayerMod>,
+) {
+    if state.token_spec.is_some() || (state.face_down && state.on_battlefield()) {
+        return;
+    }
+    let Some(card) = game.db.face(state.card, state.face) else { return };
+    let ctx = EvalCtx::for_source(id, state.controller);
+    for (index, ability) in card.statics() {
+        let StaticMod::CharacteristicPT(p, t) = &ability.modification else {
+            continue;
+        };
+        if !query::eval_condition(game, &ability.condition, &ctx) {
+            continue;
+        }
+        out.push(LayerMod {
+            layer: LAYER_CHARACTERISTIC_PT,
+            timestamp: state.timestamp,
+            tie: (id.0, index as u32),
+            kind: ModKind::CharacteristicPT(
+                query::eval_value(game, p, &ctx),
+                query::eval_value(game, t, &ctx),
+            ),
+        });
+    }
+}
+
 /// Habilidades estáticas de todo permanente no campo (CR 604.3). Recalculadas
 /// a cada consulta porque dependem do estado atual — um anthem que conta
 /// criaturas muda de valor quando uma criatura morre.
 fn collect_static_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
     for src in zone_objects(game, ZoneId::BATTLEFIELD) {
         let Some(sstate) = game.state.object(src) else { continue };
-        let Some(card) = game.db.get(sstate.card) else { continue };
         let ctx = EvalCtx::for_source(src, sstate.controller);
 
-        for (index, ability) in card.statics() {
+        for (index, ability) in crate::card::static_abilities(game.abilities_of(src)) {
             if !query::eval_condition(game, &ability.condition, &ctx) {
                 continue;
             }
@@ -330,9 +429,14 @@ fn collect_static_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
                 StaticMod::AddTypes(tl) => ModKind::AddTypes(tl.clone()),
                 StaticMod::CantAttack => ModKind::CantAttack,
                 StaticMod::CantBlock => ModKind::CantBlock,
+                StaticMod::CantBeBlocked => ModKind::CantBeBlocked,
                 StaticMod::PreventAllDamage => ModKind::PreventAllDamage,
                 // Ver comentário gêmeo em `collect_runtime_mods`.
                 StaticMod::CantBeBlockedExceptBy(_) => continue,
+                // Camada 7a é intrínseca e vale fora do campo de batalha:
+                // quem a coleta é `collect_characteristic_pt`. Aplicá-la aqui
+                // também a contaria duas vezes para todo objeto no campo.
+                StaticMod::CharacteristicPT(_, _) => continue,
                 // CR 601.2f — modificador de custo não é camada; é resolvido em
                 // `cast::spell_total_cost` na hora de montar o custo total.
                 StaticMod::CostReduction(_, _) | StaticMod::CostIncrease(_, _) => continue,
@@ -395,6 +499,12 @@ fn apply(ch: &mut Characteristics, kind: &ModKind) {
         }
         ModKind::PreventAllDamage => ch.prevent_all_damage = true,
         ModKind::DoesNotUntap => ch.does_not_untap = true,
+        // Camada 7a — característico. Define, e por vir primeiro é o valor
+        // sobre o qual 7b, 7c e os marcadores trabalham.
+        ModKind::CharacteristicPT(p, t) => {
+            ch.power = *p;
+            ch.toughness = *t;
+        }
         // Camada 7b — define.
         ModKind::SetPT(p, t) => {
             ch.power = *p;
@@ -472,7 +582,10 @@ fn printed(game: &Game, state: &ObjectState) -> Option<Characteristics> {
         return Some(ch);
     }
 
-    let card = game.db.get(state.card)?;
+    // CR 712.4a — o objeto tem as características da face virada para cima, e
+    // só dela. Uma única linha decide isso para o motor inteiro: nome, cor,
+    // tipo, custo, P/T e palavras-chave saem todos daqui.
+    let card = game.db.face(state.card, state.face)?;
     let mut ch = blank(state.controller);
     ch.name = card.name.clone();
     ch.colors = card.colors();
@@ -554,7 +667,7 @@ mod tests {
     /// Monta um jogo sem passar por `Game::new`: mulligan pediria agente, e o
     /// que se testa aqui é cálculo puro de característica.
     fn game_with(cards: Vec<CardDef>, deck_size: usize) -> Game {
-        let db = Arc::new(CardDatabase { cards });
+        let db = Arc::new(CardDatabase::new(cards));
         let deck: Vec<CardDefId> = (0..deck_size)
             .map(|i| CardDefId((i % db.cards.len()) as u32))
             .collect();
@@ -576,6 +689,7 @@ mod tests {
             match_events: Vec::new(),
             decisions_made: 0,
             seed: 7,
+            replacement_effect_depth: 0,
         }
     }
 
@@ -845,6 +959,7 @@ mod tests {
                 power: 1,
                 toughness: 1,
                 keywords: vec![Keyword::Vigilance],
+                abilities: Vec::new(),
                 art_key: None,
             }));
         }

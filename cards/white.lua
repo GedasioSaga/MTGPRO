@@ -118,7 +118,7 @@ card {
   abilities = {
     etb(
       may(seq {
-        search { count = 3, filter = named("Squadron Hawk"), to_hand = true },
+        search { count = 3, filter = named("Squadron Hawk"), dest = TO_HAND },
         shuffle(YOU),
       }),
       { text = "When Squadron Hawk enters the battlefield, you may search your library for up to three cards named Squadron Hawk, reveal them, put them into your hand, then shuffle." }

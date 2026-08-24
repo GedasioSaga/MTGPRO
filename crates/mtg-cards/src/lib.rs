@@ -204,7 +204,7 @@ fn extra_scripts(dir: &Path) -> Result<Vec<PathBuf>, LoadError> {
 mod tests {
     use super::*;
     use mtg_core::card::Ability;
-    use mtg_core::ir::Effect;
+    use mtg_core::ir::{target_slot_count, Effect};
     use mtg_core::types::CardType;
 
     fn db() -> CardDatabase {
@@ -279,15 +279,15 @@ mod tests {
         let mut checados = 0usize;
         for card in &db().cards {
             if let Some(effect) = &card.spell_effect {
-                check(&card.name, "mágica", effect, card.spell_targets.len(), &mut checados);
+                check(&card.name, "mágica", effect, target_slot_count(&card.spell_targets), &mut checados);
             }
             for ability in &card.abilities {
                 match ability {
                     Ability::Activated(a) => {
-                        check(&card.name, "ativada", &a.effect, a.targets.len(), &mut checados)
+                        check(&card.name, "ativada", &a.effect, target_slot_count(&a.targets), &mut checados)
                     }
                     Ability::Triggered(a) => {
-                        check(&card.name, "disparada", &a.effect, a.targets.len(), &mut checados)
+                        check(&card.name, "disparada", &a.effect, target_slot_count(&a.targets), &mut checados)
                     }
                     Ability::Replacement(a) => {
                         check(&card.name, "substituição", &a.replacement, 0, &mut checados)
@@ -341,15 +341,15 @@ mod tests {
                     .spell_effect
                     .as_ref()
                     .unwrap_or_else(|| panic!("{}: declara alvo sem efeito", card.name));
-                check(&card.name, "mágica", effect, card.spell_targets.len());
+                check(&card.name, "mágica", effect, target_slot_count(&card.spell_targets));
             }
             for ability in &card.abilities {
                 match ability {
                     Ability::Activated(a) if !a.targets.is_empty() => {
-                        check(&card.name, "ativada", &a.effect, a.targets.len())
+                        check(&card.name, "ativada", &a.effect, target_slot_count(&a.targets))
                     }
                     Ability::Triggered(a) if !a.targets.is_empty() => {
-                        check(&card.name, "disparada", &a.effect, a.targets.len())
+                        check(&card.name, "disparada", &a.effect, target_slot_count(&a.targets))
                     }
                     _ => {}
                 }
@@ -370,6 +370,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// As plantas de Treasure e de Food só ganham sentido se o Lua souber
+    /// montá-las: elas são a única prova de que `token{ abilities = ... }` e o
+    /// custo de sacrifício da habilidade de mana atravessam o serde até
+    /// `TokenSpec`. Sem este teste, o erro só apareceria para quem escrevesse a
+    /// primeira carta que cria Treasure.
+    #[test]
+    fn plantas_de_treasure_e_food_montam_ficha_com_habilidade() {
+        let host = CardScriptHost::new().expect("interpretador sobe");
+        for (name, src) in EMBEDDED {
+            host.eval(src, name).expect("script de carta carrega");
+        }
+        host.eval(
+            r#"
+card {
+  name = "Prova de Ficha", cost = "{1}", type = "Sorcery",
+  rarity = "Common", set = "TST", text = "Prova de montagem.",
+  effect = seq { treasure_token(1), food_token(1) },
+}
+"#,
+            "prova_de_ficha.lua",
+        )
+        .expect("carta de prova carrega");
+
+        let db = host.build_database().expect("catálogo monta");
+        let card = db.by_name("Prova de Ficha").expect("carta de prova existe");
+        let Some(Effect::Sequence(steps)) = &card.spell_effect else {
+            panic!("esperava sequência: {:?}", card.spell_effect);
+        };
+        let specs: Vec<&mtg_core::ir::TokenSpec> = steps
+            .iter()
+            .filter_map(|e| match e {
+                Effect::CreateToken { spec, .. } => Some(spec),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(specs.len(), 2, "duas fichas na sequência");
+        assert!(
+            matches!(specs[0].abilities.as_slice(), [Ability::Mana(_)]),
+            "Treasure carrega a habilidade de mana: {:?}",
+            specs[0].abilities
+        );
+        assert!(
+            matches!(specs[1].abilities.as_slice(), [Ability::Activated(_)]),
+            "Food carrega a habilidade ativada: {:?}",
+            specs[1].abilities
+        );
     }
 
     #[test]

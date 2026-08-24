@@ -1,0 +1,43 @@
+[package]
+name = "mtgpro-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+description = "MTGPRO — simulador automático de Magic, empacotado para desktop"
+
+# Workspace próprio, de propósito. Este crate arrasta wry, webview2-com e a
+# árvore `windows`, que somam minutos de compilação; deixá-lo fora do workspace
+# da raiz mantém `cargo test --workspace` do motor no tempo que ele tem hoje.
+# O preço é recompilar mtg-core aqui — pago uma vez, em background.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# O servidor roda DENTRO deste processo, não como executável filho: janela
+# fechada, servidor morto, sem processo órfão para supervisionar.
+mtg-server = { path = "../../crates/mtg-server" }
+# Só pelas constantes de caminho do banco (`MTG_DB_PATH`, `data/catalog.db`):
+# repetir o literal aqui é como o app passaria a apontar para o lugar errado
+# sem ninguém perceber.
+mtg-db = { path = "../../crates/mtg-db" }
+
+[profile.dev]
+# Só tabela de linhas, não o símbolo completo. Este crate é uma casca: a lógica
+# depurável mora em `mtg-core`, que tem seu próprio workspace e seus 504 testes.
+# Com `debuginfo = 2` o binário de debug arrastava a árvore inteira do `windows`
+# e do `wry` em símbolo, e o link estourou o disco desta máquina.
+debug = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -137,7 +137,20 @@ falha.
 64. [x] `acao_ilegal_de_agente_e_descartada_sem_corromper_estado`.
 65. [x] `todas_as_cartas_do_catalogo_sao_lancaveis` (`--ignored`) — para cada `CardDef`, montar um
     estado com mana infinita e confirmar que a carta aparece nas ações legais e
-    resolve sem erro.
+    resolve sem erro. Roda sobre as ~174 cartas curadas em `cards/*.lua`.
+65b. [x] `todas_as_cartas_jogaveis_do_banco_sao_lancaveis` (`--ignored`) — o mesmo cenário, mas
+    sobre as linhas `playable=1` de `data/catalog.db`. O item 65 sozinho deixava as milhares de
+    cartas importadas do Scryfall sem nunca serem lançadas por ninguém: "compila para IR" e
+    "resolve numa partida" são afirmações diferentes.
+    Medido em 21/08/2026 sobre 7.230 linhas: **0 pânicos** em 7.227 cartas carregadas
+    (7.159 lançaram e resolveram; 68 não apareceram nas ações legais por limite do cenário —
+    56 pedem alvo que o cenário não tem, 12 pedem custo que `fill_mana_pool` não paga, como
+    mana de neve). As outras 3 linhas — `Lay of the Land`, `Squadron Hawk`, `Sylvan Ranger` —
+    **não desserializam** para o IR de hoje (`missing field 'dest'` em `SearchLibrary`): estão
+    com `playable=1` e o motor não consegue nem carregá-las. Pior, `CardStore::load_playable`
+    aborta o catálogo inteiro na primeira linha assim. Conserto: re-sincronizar o banco.
+    O teste tem tolerância zero para pânico e para linha obsoleta; as duas famílias de
+    "não apareceu nas ações legais" são medidas e impressas, não reprovadas.
 
 ## 9. Multijogador e Commander (CR 101.4, 117, 704.5v, 800.4, 903)
 

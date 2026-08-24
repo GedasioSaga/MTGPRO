@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use super::query::EvalCtx;
-use super::{layers, query, resolve, turn, Game};
+use super::{derived, layers, query, resolve, turn, Game};
 use crate::action::{Action, Request, TargetChoice};
-use crate::card::{Ability, CardDatabase, CardDef, TriggeredAbility};
+use crate::card::{Ability, ActivatedAbility, CardDef, TriggeredAbility};
 use crate::event::GameEvent;
 use crate::ids::{ObjectId, PlayerId};
 use crate::ir::TargetSpec;
@@ -52,7 +52,7 @@ pub fn push_spell(
     x: u32,
     modes: Vec<u8>,
 ) {
-    let Some(card) = game.state.object(object).map(|o| o.card) else {
+    let Some((card, face)) = game.state.object(object).map(|o| (o.card, o.face)) else {
         game.state.push_log(
             format!("{object} não existe: mágica não entra na pilha"),
             Some(controller),
@@ -64,6 +64,7 @@ pub fn push_spell(
         kind: StackItemKind::Spell { object },
         controller,
         card,
+        face,
         targets,
         x_value: x,
         modes,
@@ -83,7 +84,7 @@ pub fn push_activated(
     targets: Vec<TargetChoice>,
     x: u32,
 ) {
-    let Some(card) = game.state.object(source).map(|o| o.card) else {
+    let Some((card, face)) = game.state.object(source).map(|o| (o.card, o.face)) else {
         game.state.push_log(
             format!("{source} não existe: habilidade não entra na pilha"),
             Some(controller),
@@ -96,6 +97,7 @@ pub fn push_activated(
         kind: StackItemKind::ActivatedAbility { source, index },
         controller,
         card,
+        face,
         targets,
         x_value: x,
         modes: Vec::new(),
@@ -233,12 +235,11 @@ fn is_permutation_of(candidate: &[ObjectId], reference: &[ObjectId]) -> bool {
 /// CR 603.3d — alvos de um gatilho são escolhidos ao colocá-lo na pilha; sem
 /// alvo legal, o gatilho é simplesmente removido.
 fn prepare_trigger(game: &mut Game, mut item: StackItem) -> Option<StackItem> {
-    let db = Arc::clone(&game.db);
-    let specs = target_specs(&db, &item);
+    let specs = target_specs(game, &item);
     if specs.is_empty() || !item.targets.is_empty() {
         return Some(item);
     }
-    let mut chosen: Vec<TargetChoice> = Vec::with_capacity(specs.len());
+    let mut chosen: Vec<TargetChoice> = Vec::with_capacity(crate::ir::target_slot_count(&specs));
     for spec in &specs {
         let ctx = EvalCtx {
             source: Some(item.kind.source()),
@@ -246,11 +247,19 @@ fn prepare_trigger(game: &mut Game, mut item: StackItem) -> Option<StackItem> {
             targets: chosen.clone(),
             x: item.x_value,
             trigger: item.trigger_ctx.clone(),
+            modes: item.modes.clone(),
             ..Default::default()
         };
-        let candidates = query::legal_targets(game, spec, &ctx);
-        match pick_target(game, item.controller, spec, &candidates) {
-            Some(t) => chosen.push(t),
+        let candidates: Vec<TargetChoice> = query::legal_targets(game, spec, &ctx)
+            .into_iter()
+            // CR 601.2c — alvo já usado por outro spec do mesmo gatilho está
+            // fora. Antes isto vinha de graça porque cada spec pegava um alvo
+            // só; com grupo, sem filtrar aqui o mesmo objeto entraria duas
+            // vezes na lista.
+            .filter(|c| !chosen.contains(c))
+            .collect();
+        match pick_targets(game, item.controller, spec, &candidates) {
+            Some(group) => chosen.extend(group),
             None => {
                 game.state.push_log(
                     format!("gatilho removido: sem alvo legal para {}", spec.description),
@@ -264,51 +273,72 @@ fn prepare_trigger(game: &mut Game, mut item: StackItem) -> Option<StackItem> {
     Some(item)
 }
 
-/// Escolhe um alvo entre os candidatos. `Request` não tem variante para
-/// "escolha um jogador como alvo", então candidato-jogador é resolvido de forma
-/// determinística; entre objetos o controlador decide.
-fn pick_target(
+/// Escolhe os alvos de UM spec entre os candidatos, já com as posições vazias
+/// preenchidas até `spec.slots()`.
+///
+/// `None` significa "não há candidatos para o mínimo" — e aí CR 603.3d manda
+/// remover o gatilho da pilha. Spec de mínimo zero nunca devolve `None`: ele é
+/// satisfeito pelo grupo vazio, que é o que faz "up to one target creature"
+/// continuar disparando com o campo limpo.
+///
+/// `Request` não tem variante para "escolha um jogador como alvo", então
+/// candidato-jogador é resolvido de forma determinística; entre objetos o
+/// controlador decide, inclusive quantos (daí `min`/`max` no pedido).
+fn pick_targets(
     game: &mut Game,
     player: PlayerId,
     spec: &TargetSpec,
     candidates: &[TargetChoice],
-) -> Option<TargetChoice> {
-    match candidates.len() {
-        0 => None,
-        1 => candidates.first().copied(),
-        _ => {
-            let objects: Vec<ObjectId> = candidates
-                .iter()
-                .filter_map(|c| match c {
-                    TargetChoice::Object(o) => Some(*o),
-                    TargetChoice::Player(_) => None,
-                })
-                .collect();
-            if objects.len() >= 2 {
-                let action = game.ask(Request::SelectObjects {
-                    player,
-                    prompt: spec.description.clone(),
-                    candidates: objects.clone(),
-                    min: 1,
-                    max: 1,
-                });
-                if let Action::SelectObjects { objects: picked } = action {
-                    if let Some(first) = picked.first() {
-                        if objects.contains(first) {
-                            return Some(TargetChoice::Object(*first));
-                        }
-                    }
+) -> Option<Vec<TargetChoice>> {
+    let slots = spec.slots();
+    let min = spec.min_count();
+    if candidates.len() < min {
+        return None;
+    }
+    let objects: Vec<ObjectId> = candidates
+        .iter()
+        .filter_map(|c| match c {
+            TargetChoice::Object(o) => Some(*o),
+            TargetChoice::Player(_) => None,
+        })
+        .collect();
+    // Só vale perguntar quando há de fato o que decidir: mais candidatos que o
+    // mínimo, ou espaço para escolher quantos.
+    let decide = objects.len() > min || (slots > min && !objects.is_empty());
+    if decide && !objects.is_empty() {
+        let action = game.ask(Request::SelectObjects {
+            player,
+            prompt: spec.description.clone(),
+            candidates: objects.clone(),
+            min: min as u8,
+            max: slots as u8,
+        });
+        if let Action::SelectObjects { objects: picked } = action {
+            let mut group: Vec<TargetChoice> = Vec::new();
+            for o in picked {
+                if objects.contains(&o) && !group.contains(&TargetChoice::Object(o)) {
+                    group.push(TargetChoice::Object(o));
+                }
+                if group.len() == slots {
+                    break;
                 }
             }
-            candidates.first().copied()
+            if group.len() >= min {
+                group.resize(slots, TargetChoice::EMPTY);
+                return Some(group);
+            }
         }
     }
+    // Queda determinística: pega os primeiros candidatos até encher as posições.
+    let mut group: Vec<TargetChoice> = candidates.iter().copied().take(slots).collect();
+    group.resize(slots, TargetChoice::EMPTY);
+    Some(group)
 }
 
 fn push_trigger_item(game: &mut Game, item: StackItem) {
     let name = game
         .db
-        .get(item.card)
+        .face(item.card, item.face)
         .map(|d| d.name.clone())
         .unwrap_or_else(|| "?".to_string());
     game.state
@@ -366,8 +396,7 @@ pub fn resolve_top(game: &mut Game) {
     let Some(item) = game.state.stack.pop() else {
         return;
     };
-    let db = Arc::clone(&game.db);
-    let specs = target_specs(&db, &item);
+    let specs = target_specs(game, &item);
 
     let mut ctx = EvalCtx {
         source: Some(item.kind.source()),
@@ -376,28 +405,47 @@ pub fn resolve_top(game: &mut Game) {
         x: item.x_value,
         trigger: item.trigger_ctx.clone(),
         remembered: item.remembered.clone(),
+        modes: item.modes.clone(),
         ..Default::default()
     };
 
-    // CR 608.2b — alvo que ficou ilegal é ignorado; se a mágica exigia alvo e
-    // nenhum sobrou legal, ela não resolve ("fizzle").
-    let mut any_legal = specs.is_empty();
+    // CR 608.2b — alvo que ficou ilegal é ignorado; só quando TODOS os alvos
+    // escolhidos ficaram ilegais é que a mágica não resolve ("fizzle").
+    //
+    // Com um alvo por spec os dois casos coincidiam e um contador só bastava.
+    // Com faixa (`up to two`) eles se separam em três situações distintas:
+    // escolheu nenhum (não há alvo, CR 608.2b não se aplica e a mágica
+    // resolve), escolheu alguns e parte sobrou (resolve fazendo o que dá),
+    // escolheu alguns e nenhum sobrou (contra-alvo-ilegal, não resolve).
+    let mut chose_any = false;
+    let mut any_legal = false;
     let mut effective = item.targets.clone();
-    for (i, spec) in specs.iter().enumerate() {
-        let Some(target) = effective.get(i).copied() else {
-            continue;
-        };
-        if query::target_still_legal(game, target, spec, &ctx) {
-            any_legal = true;
-        } else {
-            // Posição preservada: `ObjRef::Target(i)` indexa por posição, então
-            // remover encolheria a lista e apontaria para o alvo errado.
-            effective[i] = TargetChoice::Object(ObjectId::NONE);
+    for (spec, base) in specs.iter().zip(crate::ir::target_slot_bases(&specs)) {
+        for slot in base..base + spec.slots() {
+            let Some(target) = effective.get(slot).copied() else {
+                continue;
+            };
+            // Posição vazia é escolha de não alvejar, não alvo perdido.
+            if target.is_empty() {
+                continue;
+            }
+            chose_any = true;
+            if query::target_still_legal(game, target, spec, &ctx) {
+                any_legal = true;
+            } else {
+                // Posição preservada: `ObjRef::Target(i)` indexa por posição,
+                // então remover encolheria a lista e apontaria para o alvo
+                // errado.
+                effective[slot] = TargetChoice::EMPTY;
+            }
         }
     }
+    // Item sem alvo nenhum escolhido só é malformado se algum spec exigia
+    // alvo — aí não há como ter chegado à pilha legalmente e ele some.
+    let exigia_alvo = specs.iter().any(|s| s.min_count() > 0);
     ctx.targets = effective;
 
-    if !any_legal {
+    if (chose_any && !any_legal) || (!chose_any && exigia_alvo) {
         fizzle(game, &item);
         return;
     }
@@ -418,7 +466,7 @@ pub fn resolve_top(game: &mut Game) {
 
 fn resolve_spell(game: &mut Game, item: &StackItem, object: ObjectId, ctx: &mut EvalCtx) {
     let db = Arc::clone(&game.db);
-    let Some(def) = db.get(item.card) else {
+    let Some(def) = db.face(item.card, item.face) else {
         game.state.push_log(
             format!("{object}: mágica sem definição, removida da pilha"),
             Some(item.controller),
@@ -430,6 +478,9 @@ fn resolve_spell(game: &mut Game, item: &StackItem, object: ObjectId, ctx: &mut 
 
     if is_permanent_spell(game, object, def) {
         // CR 608.3 — mágica de permanente resolve entrando no campo de batalha.
+        // A face vem junto: `turn::move_object` preserva a face vinda da pilha
+        // (CR 712.11), que é o que faz a face de trás de uma MDFC entrar de
+        // trás e não de frente.
         turn::move_object(game, object, ZoneId::BATTLEFIELD);
         if let Some(e) = effect {
             resolve::resolve_effect(game, &e, ctx);
@@ -438,13 +489,27 @@ fn resolve_spell(game: &mut Game, item: &StackItem, object: ObjectId, ctx: &mut 
         if let Some(e) = effect {
             resolve::resolve_effect(game, &e, ctx);
         }
-        // CR 608.2m — instantâneo e feitiço vão ao cemitério do dono.
+        // CR 715.3d — a aventura é exilada em vez de ir para o cemitério, e o
+        // dono passa a poder lançar a criatura de lá. O destino é diferente do
+        // de qualquer outro feitiço, então a marca tem de ser posta **depois**
+        // do movimento: `reset_for_zone_change` limpa tudo que veio antes.
         let owner = game
             .state
             .object(object)
             .map(|o| o.owner)
             .unwrap_or(item.controller);
-        turn::move_object(game, object, ZoneId::graveyard(owner));
+        if db.face_goes_on_adventure(item.card, item.face) {
+            turn::move_object(game, object, ZoneId::EXILE);
+            if let Some(o) = game.state.object_mut(object) {
+                o.on_adventure = true;
+            }
+            game.state
+                .push_log(format!("{name} vai para a aventura"), Some(item.controller));
+        } else {
+            // CR 608.2m — instantâneo e feitiço vão ao cemitério do dono,
+            // exceto quando o flashback troca esse destino pelo exílio.
+            turn::move_object(game, object, spell_destination(game, object, owner));
+        }
     }
 
     game.state.emit(GameEvent::SpellResolved { object });
@@ -462,7 +527,8 @@ fn resolve_copy(
     ctx: &mut EvalCtx,
 ) {
     let db = Arc::clone(&game.db);
-    let Some(def) = db.get(source_card) else {
+    // CR 707.10 — a cópia copia a face que a original tinha virada para cima.
+    let Some(def) = db.face(source_card, item.face) else {
         game.state
             .push_log("cópia sem definição: removida da pilha", Some(item.controller));
         return;
@@ -482,16 +548,12 @@ fn resolve_activated(
     index: u16,
     ctx: &mut EvalCtx,
 ) {
-    let db = Arc::clone(&game.db);
-    let ability = match db.get(item.card).and_then(|d| d.abilities.get(index as usize)) {
-        Some(Ability::Activated(a)) => a,
-        _ => {
-            game.state.push_log(
-                format!("habilidade {index} de {source} não existe mais: nada resolve"),
-                Some(item.controller),
-            );
-            return;
-        }
+    let Some(ability) = activated_ability(game, item, source, index) else {
+        game.state.push_log(
+            format!("habilidade {index} de {source} não existe mais: nada resolve"),
+            Some(item.controller),
+        );
+        return;
     };
     let effect = ability.effect.clone();
     let text = ability.text.clone();
@@ -507,8 +569,7 @@ fn resolve_triggered(
     index: u16,
     ctx: &mut EvalCtx,
 ) {
-    let db = Arc::clone(&game.db);
-    let Some(ability) = triggered_ability(&db, item, index) else {
+    let Some(ability) = triggered_ability(game, item, source, index) else {
         game.state.push_log(
             format!("gatilho {index} de {source} não existe mais: nada resolve"),
             Some(item.controller),
@@ -552,7 +613,7 @@ fn resolve_triggered(
 fn fizzle(game: &mut Game, item: &StackItem) {
     let name = game
         .db
-        .get(item.card)
+        .face(item.card, item.face)
         .map(|d| d.name.clone())
         .unwrap_or_else(|| "?".to_string());
     match item.kind {
@@ -568,7 +629,9 @@ fn fizzle(game: &mut Game, item: &StackItem) {
                 .object(object)
                 .map(|o| o.owner)
                 .unwrap_or(item.controller);
-            turn::move_object(game, object, ZoneId::graveyard(owner));
+            // CR 702.34a — a troca de destino vale para qualquer saída da
+            // pilha, não só para a resolução.
+            turn::move_object(game, object, spell_destination(game, object, owner));
         }
         _ => {
             game.state.push_log(
@@ -597,7 +660,7 @@ pub fn counter_item(game: &mut Game, stack_id: ObjectId) {
     let item = game.state.stack.remove(pos);
     let name = game
         .db
-        .get(item.card)
+        .face(item.card, item.face)
         .map(|d| d.name.clone())
         .unwrap_or_else(|| "?".to_string());
 
@@ -612,7 +675,7 @@ pub fn counter_item(game: &mut Game, stack_id: ObjectId) {
                 .object(object)
                 .map(|o| o.owner)
                 .unwrap_or(item.controller);
-            turn::move_object(game, object, ZoneId::graveyard(owner));
+            turn::move_object(game, object, spell_destination(game, object, owner));
         }
         // CR 707.10 — cópia anulada some sem tocar em zona nenhuma.
         StackItemKind::CopiedSpell { .. } => {
@@ -633,41 +696,122 @@ pub fn counter_item(game: &mut Game, stack_id: ObjectId) {
 // ---------------------------------------------------------------------------
 
 /// Especificações de alvo do item, na mesma ordem em que os alvos foram
-/// escolhidos.
-fn target_specs(db: &CardDatabase, item: &StackItem) -> Vec<TargetSpec> {
+/// escolhidos: primeiro os alvos fixos da habilidade, depois os alvos dos
+/// modos escolhidos (CR 601.2b). A cauda modal é montada por
+/// `Effect::modal_target_specs`, e é ela que `resolve` desfaz.
+fn target_specs(game: &Game, item: &StackItem) -> Vec<TargetSpec> {
     let card = match &item.kind {
         StackItemKind::CopiedSpell { source_card, .. } => *source_card,
         _ => item.card,
     };
-    let Some(def) = db.get(card) else {
-        return Vec::new();
+    let (mut specs, effect) = match &item.kind {
+        StackItemKind::Spell { .. } | StackItemKind::CopiedSpell { .. } => {
+            match game.db.face(card, item.face) {
+                Some(def) => (def.spell_targets.clone(), def.spell_effect.clone()),
+                None => (Vec::new(), None),
+            }
+        }
+        StackItemKind::ActivatedAbility { source, index } => {
+            match ability_of_item(game, item, *source, *index) {
+                Some(Ability::Activated(a)) => (a.targets, Some(a.effect)),
+                _ => (Vec::new(), None),
+            }
+        }
+        StackItemKind::TriggeredAbility { source, index } => {
+            match ability_of_item(game, item, *source, *index) {
+                Some(Ability::Triggered(a)) => (a.targets, Some(a.effect)),
+                _ => (Vec::new(), None),
+            }
+        }
     };
-    match &item.kind {
-        StackItemKind::Spell { .. } | StackItemKind::CopiedSpell { .. } => def.spell_targets.clone(),
-        StackItemKind::ActivatedAbility { index, .. } => {
-            match def.abilities.get(*index as usize) {
-                Some(Ability::Activated(a)) => a.targets.clone(),
-                _ => Vec::new(),
-            }
-        }
-        StackItemKind::TriggeredAbility { index, .. } => {
-            match def.abilities.get(*index as usize) {
-                Some(Ability::Triggered(a)) => a.targets.clone(),
-                _ => Vec::new(),
-            }
-        }
+    if let Some(effect) = effect {
+        specs.extend(effect.modal_target_specs(&item.modes));
+    }
+    specs
+}
+
+/// A habilidade que este item da pilha resolve, copiada.
+///
+/// A ficha vem primeiro porque ela não tem `CardDef`: `item.card` aponta para
+/// um id que o catálogo não conhece, e a habilidade só existe no `TokenSpec`.
+/// Lê-la do `ObjectState` funciona mesmo depois de a ficha ter deixado de
+/// existir — CR 111.7 a tira das zonas, não do vetor de objetos —, o que é
+/// justamente o caso de "{2}, {T}, sacrifique esta ficha".
+///
+/// Para carta, o par `(item.card, item.face)` continua mandando: é o retrato de
+/// quando a habilidade foi ativada, e sobrevive à fonte mudar de face ou zona.
+///
+/// A cópia é deliberada: quem chama vai mutar o jogo em seguida.
+fn ability_of_item(
+    game: &Game,
+    item: &StackItem,
+    source: ObjectId,
+    index: u16,
+) -> Option<Ability> {
+    let token_body = game
+        .state
+        .object(source)
+        .and_then(|o| o.token_spec.as_deref())
+        .map(|spec| spec.abilities.as_slice())
+        .filter(|abilities| !abilities.is_empty());
+    // Mesma regra de `Game::abilities_of`: ficha com corpo próprio é a
+    // autoridade sobre ela inteira, e não só sobre os índices que preencheu.
+    match token_body {
+        Some(abilities) => abilities.get(index as usize).cloned(),
+        None => game
+            .db
+            .face(item.card, item.face)?
+            .abilities
+            .get(index as usize)
+            .cloned(),
     }
 }
 
-fn triggered_ability<'a>(
-    db: &'a CardDatabase,
+fn activated_ability(
+    game: &Game,
     item: &StackItem,
+    source: ObjectId,
     index: u16,
-) -> Option<&'a TriggeredAbility> {
-    match db.get(item.card)?.abilities.get(index as usize) {
-        Some(Ability::Triggered(a)) => Some(a),
+) -> Option<ActivatedAbility> {
+    match ability_of_item(game, item, source, index)? {
+        Ability::Activated(a) => Some(a),
+        // CR 702.6a / 702.29a — a palavra-chave É a habilidade. O índice
+        // guardado no item aponta para ela, e a tradução é a mesma que `cast`
+        // usou para oferecer a ativação. Vale especialmente para ciclar, cuja
+        // fonte já está no cemitério quando isto roda.
+        other => derived::from_ability(&other).map(|d| d.ability),
+    }
+}
+
+fn triggered_ability(
+    game: &Game,
+    item: &StackItem,
+    source: ObjectId,
+    index: u16,
+) -> Option<TriggeredAbility> {
+    match ability_of_item(game, item, source, index)? {
+        Ability::Triggered(a) => Some(a),
         _ => None,
     }
+}
+
+/// Para onde a mágica vai ao deixar a pilha: cemitério do dono (CR 608.2m) ou
+/// exílio, quando ela foi lançada por flashback (CR 702.34a).
+///
+/// A origem é lida de `state.last_known`, gravado por `turn::move_object` no
+/// próprio lançamento. Sem esse registro o motor não teria como distinguir a
+/// mesma carta lançada da mão da lançada do cemitério — e sem a distinção o
+/// flashback voltaria ao cemitério e poderia ser pago de novo, para sempre.
+fn spell_destination(game: &Game, object: ObjectId, owner: PlayerId) -> ZoneId {
+    let veio_do_cemiterio = game
+        .state
+        .last_known
+        .get(&object)
+        .is_some_and(|last| last.zone.kind == crate::zone::ZoneKind::Graveyard);
+    if veio_do_cemiterio && derived::has_flashback(game.abilities_of(object)) {
+        return ZoneId::EXILE;
+    }
+    ZoneId::graveyard(owner)
 }
 
 /// Tipo de permanente decide o destino da mágica ao resolver. A fonte de
@@ -726,7 +870,7 @@ pub(crate) mod testkit {
     /// Partida de duas pessoas com deck de 12 cópias da primeira carta e
     /// mulligan desligado — nenhuma decisão acontece na montagem.
     pub fn game_with(cards: Vec<CardDef>) -> Game {
-        let mut db = CardDatabase { cards };
+        let mut db = CardDatabase::new(cards);
         db.reindex();
         let deck: Vec<CardDefId> = (0..12).map(|_| CardDefId(0)).collect();
         let players = vec![
@@ -757,7 +901,7 @@ pub(crate) mod testkit {
         cards: Vec<CardDef>,
         agents: Vec<Box<dyn crate::engine::Agent>>,
     ) -> Game {
-        let mut db = CardDatabase { cards };
+        let mut db = CardDatabase::new(cards);
         db.reindex();
         let deck: Vec<CardDefId> = (0..12).map(|_| CardDefId(0)).collect();
         let players: Vec<PlayerConfig> = (0..agents.len())
@@ -787,6 +931,7 @@ pub(crate) mod testkit {
             kind: StackItemKind::TriggeredAbility { source, index: 0 },
             controller,
             card: CardDefId(0),
+            face: 0,
             targets: Vec::new(),
             x_value: 0,
             modes: Vec::new(),
@@ -811,10 +956,7 @@ mod tests {
         let mut bolt = card(1, "Raio de Teste", vec![CardType::Instant]);
         bolt.power = None;
         bolt.toughness = None;
-        bolt.spell_targets = vec![TargetSpec {
-            kind: TargetKind::Object(Selector::creatures()),
-            description: "alvo de criatura".to_string(),
-        }];
+        bolt.spell_targets = vec![TargetSpec::single(TargetKind::Object(Selector::creatures()), "alvo de criatura")];
         vec![land, bolt]
     }
 

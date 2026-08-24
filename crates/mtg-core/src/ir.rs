@@ -137,6 +137,13 @@ pub enum Filter {
     IsSelf,
     /// É outro objeto que não a fonte ("outra criatura").
     IsOther,
+    /// É o objeto a que **esta fonte** está anexada — o que a aura encanta, o
+    /// que o equipamento equipa (CR 301.5c).
+    ///
+    /// O sentido é fácil de inverter e a inversão não aparece no tipo: isto
+    /// **não** é "objetos que têm algo anexado". `Lightning Greaves` concede
+    /// ímpeto à criatura equipada, não a si mesmo.
+    AttachedHost,
     /// Pode ser alvo legal (checa hexproof/shroud/proteção/ward).
     Targetable,
 }
@@ -337,7 +344,7 @@ pub enum Duration {
     Permanent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenSpec {
     pub name: String,
     pub type_line: TypeLine,
@@ -346,8 +353,77 @@ pub struct TokenSpec {
     pub toughness: i32,
     #[serde(default)]
     pub keywords: Vec<Keyword>,
+    /// Corpo da ficha além das palavras-chave (CR 111.4): o que está impresso
+    /// **na ficha**, não na carta que a criou. É o "{T}, sacrifique: adicione
+    /// um mana de qualquer cor" do Treasure e o "{2}, {T}, sacrifique: ganhe 3
+    /// pontos de vida" do Food — as duas fichas mais comuns do jogo, e nenhuma
+    /// das duas tem carta no catálogo de onde o motor pudesse ler isso.
+    ///
+    /// Lista vazia preserva o comportamento anterior: ficha cujo nome bate com
+    /// uma carta real continua herdando as habilidades daquela carta. Quando
+    /// há habilidade aqui, ela é a autoridade — a ficha é literal (CR 111.1) e
+    /// não empresta corpo de ninguém.
+    ///
+    /// O tipo vem de `card` e não daqui porque habilidade é característica de
+    /// objeto, não vocabulário de efeito; a ficha só é mais um portador dela.
+    #[serde(default)]
+    pub abilities: Vec<crate::card::Ability>,
     #[serde(default)]
     pub art_key: Option<String>,
+}
+
+/// Onde a carta achada por [`Effect::SearchLibrary`] vai parar.
+///
+/// Substituiu o `to_hand: bool`, que só sabia dizer mão ou campo desvirado e
+/// por isso deixava fora o texto mais repetido do jogo depois de terra básica:
+/// "procure um card de terreno básico, coloque-o no campo de batalha virado".
+/// A cláusula "virado" é do destino, não do efeito — é a mesma entrada no
+/// campo, com a substituição de CR 614.12 já aplicada por quem move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchDest {
+    Hand,
+    /// Campo de batalha. `tapped` é a cláusula "entra virado" do próprio texto
+    /// da busca, e não uma habilidade da carta achada — uma terra que já entra
+    /// virada por conta própria continua entrando virada com `false`.
+    Battlefield { tapped: bool },
+    /// Topo da biblioteca do jogador que procurou.
+    TopOfLibrary,
+    Graveyard,
+}
+
+/// Um modo de [`Effect::ModalTargeted`]: rótulo, alvos **do modo** e efeito.
+///
+/// A numeração de `ObjRef::Target(i)` dentro de `effect` é local: `Target(0)`
+/// é o primeiro item de `targets` deste modo, não o primeiro alvo da mágica.
+/// Sem isso, dois modos que pedem alvo disputariam as mesmas posições e a
+/// carta apontaria para o alvo do outro modo — erro que nenhum tipo pega.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModalOption {
+    pub label: String,
+    #[serde(default)]
+    pub targets: Vec<TargetSpec>,
+    pub effect: Effect,
+}
+
+/// CR 601.2b / 700.2d — modos válidos de uma escolha modal: dentro da faixa,
+/// sem repetição e na ordem impressa (que é a ordem de resolução, não a ordem
+/// em que o jogador escolheu).
+///
+/// Escolha malformada cai nos primeiros `choose` modos em vez de virar lista
+/// vazia: mágica que não faz nada é pior que mágica que faz o modo errado,
+/// porque o motor seguiria sem sinal nenhum de que houve problema.
+pub fn normalize_modes(modes: &[u8], choose: u8, count: usize) -> Vec<u8> {
+    let wanted = (choose as usize).min(count);
+    if wanted == 0 {
+        return Vec::new();
+    }
+    let mut out: Vec<u8> = modes.iter().copied().filter(|m| (*m as usize) < count).collect();
+    out.sort_unstable();
+    out.dedup();
+    if out.len() != wanted {
+        out = (0..wanted as u8).collect();
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,7 +446,7 @@ pub enum Effect {
     Mill { count: Value, player: PlayerRef },
     Scry { count: Value, player: PlayerRef },
     Surveil { count: Value, player: PlayerRef },
-    SearchLibrary { count: Value, filter: Filter, player: PlayerRef, to_hand: bool },
+    SearchLibrary { count: Value, filter: Filter, player: PlayerRef, dest: SearchDest },
     ShuffleLibrary { player: PlayerRef },
     PutOnTopOfLibrary { target: ObjRef },
     PutOnBottomOfLibrary { target: ObjRef },
@@ -390,6 +466,10 @@ pub enum Effect {
     Unattach { equipment: ObjRef },
     Transform { target: ObjRef },
     CreateToken { spec: TokenSpec, count: Value, controller: PlayerRef },
+    /// CR 701.15 — põe um escudo de regeneração no alvo. O escudo fica no
+    /// objeto e a **próxima** destruição o consome no lugar de acontecer;
+    /// quem o consome é `resolve::destroy` e a SBA, não este efeito.
+    RegenerationShield { target: ObjRef },
 
     // --- modificações contínuas ---
     ModifyPT { target: ObjRef, power: Value, toughness: Value, duration: Duration },
@@ -421,8 +501,43 @@ pub enum Effect {
     Repeat { times: Value, do_: Box<Effect> },
     /// Opcional: o controlador escolhe se executa.
     May { do_: Box<Effect>, prompt: String },
+    /// CR 118.5 — "\<efeito\> a menos que \<jogador\> pague \<custo\>".
+    ///
+    /// Quem decide é o jogador de `who`, **não** o controlador do efeito: em
+    /// "sacrifique ~ a menos que você pague {2}" quem escolhe é o dono do
+    /// permanente, e em "descarte uma carta a menos que aquele jogador pague
+    /// {1}" é o oponente. Não pagar e não *poder* pagar dão no mesmo: em ambos
+    /// `otherwise` acontece.
+    ///
+    /// Não é açúcar de `Conditional`: pagar é uma AÇÃO no meio da resolução,
+    /// com custo cobrado de verdade, e nenhuma `Condition` do IR muda estado.
+    ///
+    /// `who` que resolve para vários jogadores pergunta a cada um em separado e
+    /// roda `otherwise` uma vez por quem não pagou. Como o IR não tem
+    /// `PlayerRef` para "o jogador a quem se está perguntando", `otherwise`
+    /// **não** consegue falar do pagador — só do controlador do efeito. Forma
+    /// cujo castigo recai sobre o próprio pagador só é fiel com `who` de um
+    /// jogador só.
+    UnlessPays { who: PlayerRef, cost: Cost, otherwise: Box<Effect> },
     /// Modal — o controlador escolhe `choose` opções entre as disponíveis.
     Modal { choose: u8, options: Vec<(String, Effect)> },
+    /// Modal em que **cada modo tem os seus próprios alvos** (CR 601.2b).
+    ///
+    /// `Modal` não expressa "destrua alvo de artefato **ou** alvo de
+    /// encantamento": a lista de alvos é da habilidade inteira, então os dois
+    /// modos exigiriam os dois alvos e a mágica escolheria alvo a mais.
+    ///
+    /// O acordo entre `cast`, `stack` e `resolve` é um só: os alvos dos modos
+    /// escolhidos ficam **no fim** da lista de alvos do item de pilha, na
+    /// ordem impressa dos modos. Quem monta essa cauda é
+    /// [`Effect::modal_target_specs`]; quem a desfaz é o interpretador.
+    ///
+    /// Cabe em `CardDef::spell_effect`. Em habilidade ativada ou disparada
+    /// **não** cabe: `Action::ActivateAbility` não carrega modo, então o item
+    /// de pilha chegaria à resolução com a lista de modos vazia e os alvos
+    /// escolhidos para um modo seriam lidos por outro. Modal de habilidade
+    /// segue sendo caso de `Unsupported` até o modo virar campo da ação.
+    ModalTargeted { choose: u8, options: Vec<ModalOption> },
 
     // --- fim de jogo ---
     WinGame { player: PlayerRef },
@@ -434,10 +549,48 @@ impl Effect {
         Effect::Sequence(effects.into_iter().collect())
     }
 
+    /// O `ModalTargeted` desta árvore, se houver.
+    ///
+    /// Mais de um por habilidade não é suportado de propósito: o item de pilha
+    /// guarda **uma** lista de alvos, e dois modais disputariam as mesmas
+    /// posições dela. O primeiro encontrado é o que vale.
+    pub fn modal_targeted(&self) -> Option<(u8, &[ModalOption])> {
+        match self {
+            Effect::ModalTargeted { choose, options } => Some((*choose, options)),
+            Effect::Sequence(list) => list.iter().find_map(|e| e.modal_targeted()),
+            Effect::Conditional { then_do, else_do, .. } => then_do
+                .modal_targeted()
+                .or_else(|| else_do.as_ref().and_then(|e| e.modal_targeted())),
+            Effect::ForEach { do_, .. } | Effect::Repeat { do_, .. } | Effect::May { do_, .. } => {
+                do_.modal_targeted()
+            }
+            Effect::UnlessPays { otherwise, .. } => otherwise.modal_targeted(),
+            _ => None,
+        }
+    }
+
+    /// Especificações de alvo dos modos escolhidos, na ordem em que entram na
+    /// cauda da lista de alvos da habilidade.
+    ///
+    /// Fonte única da regra de layout: `cast` usa isto para enumerar e validar,
+    /// `stack` para rechecar legalidade na resolução (CR 608.2b) e o
+    /// interpretador para fatiar a cauda de volta por modo. Três cópias da
+    /// mesma aritmética seriam três chances de discordar em silêncio.
+    pub fn modal_target_specs(&self, modes: &[u8]) -> Vec<TargetSpec> {
+        let Some((choose, options)) = self.modal_targeted() else {
+            return Vec::new();
+        };
+        normalize_modes(modes, choose, options.len())
+            .into_iter()
+            .filter_map(|m| options.get(m as usize))
+            .flat_map(|opt| opt.targets.iter().cloned())
+            .collect()
+    }
+
     /// Maior índice de alvo referenciado — usado para validar a definição da carta.
     pub fn max_target_index(&self) -> Option<u8> {
         let mut max: Option<u8> = None;
-        self.walk(&mut |e| {
+        self.walk_own_scope(&mut |e| {
             for r in e.direct_refs() {
                 if let ObjRef::Target(i) = r {
                     max = Some(max.map_or(i, |m: u8| m.max(i)));
@@ -476,6 +629,7 @@ impl Effect {
             | CantAttackOrBlock { target, .. }
             | CounterSpell { target, .. }
             | CopySpell { target, .. }
+            | RegenerationShield { target }
             | GainControl { target, .. } => vec![target.clone()],
             Fight { a, b } => vec![a.clone(), b.clone()],
             AttachTo { equipment, target } => vec![equipment.clone(), target.clone()],
@@ -485,30 +639,146 @@ impl Effect {
 
     /// Percorre a árvore aplicando `f` em cada nó.
     pub fn walk(&self, f: &mut impl FnMut(&Effect)) {
+        self.walk_inner(true, f);
+    }
+
+    /// Como [`walk`](Effect::walk), mas sem entrar nos modos de
+    /// `ModalTargeted`: lá dentro a numeração de alvo é local ao modo e não
+    /// pertence ao escopo desta habilidade.
+    fn walk_own_scope(&self, f: &mut impl FnMut(&Effect)) {
+        self.walk_inner(false, f);
+    }
+
+    fn walk_inner(&self, into_modes: bool, f: &mut impl FnMut(&Effect)) {
         f(self);
         match self {
-            Effect::Sequence(v) => v.iter().for_each(|e| e.walk(f)),
+            Effect::Sequence(v) => v.iter().for_each(|e| e.walk_inner(into_modes, f)),
             Effect::Conditional { then_do, else_do, .. } => {
-                then_do.walk(f);
+                then_do.walk_inner(into_modes, f);
                 if let Some(e) = else_do {
-                    e.walk(f);
+                    e.walk_inner(into_modes, f);
                 }
             }
             Effect::ForEach { do_, .. } | Effect::Repeat { do_, .. } | Effect::May { do_, .. } => {
-                do_.walk(f)
+                do_.walk_inner(into_modes, f)
             }
-            Effect::Modal { options, .. } => options.iter().for_each(|(_, e)| e.walk(f)),
+            // `otherwise` vive no MESMO escopo de alvos da habilidade: quem não
+            // descer aqui devolve `max_target_index` menor que o real e a
+            // validação da carta passa numa definição que o motor não consegue
+            // alvejar.
+            Effect::UnlessPays { otherwise, .. } => otherwise.walk_inner(into_modes, f),
+            Effect::Modal { options, .. } => {
+                options.iter().for_each(|(_, e)| e.walk_inner(into_modes, f))
+            }
+            Effect::ModalTargeted { options, .. } if into_modes => {
+                options.iter().for_each(|o| o.effect.walk_inner(into_modes, f))
+            }
             _ => {}
         }
     }
 }
 
 /// Especificação de um alvo exigido por uma habilidade.
+///
+/// `min`/`max` são a **quantidade** que esta única instância da palavra
+/// "target" escolhe: alvo comum é `1..=1`, "up to two target creatures" é
+/// `0..=2`, "one or two target creatures" é `1..=2`. Um booleano "opcional" não
+/// daria conta do segundo caso, e a diferença não é cosmética: CR 601.2c deixa
+/// lançar uma mágica de "up to one target" sem alvo nenhum e proíbe lançar uma
+/// de "target" quando não há alvo legal — são legalidades de lançamento
+/// diferentes, não graus da mesma coisa.
+///
+/// **Layout de posição — invariante do motor inteiro.** Cada spec reserva
+/// [`slots`](TargetSpec::slots) (= `max`) posições consecutivas em
+/// `ctx.targets`, preenchidas ou não. `ObjRef::Target(i)` indexa POSIÇÃO, não
+/// spec; com todo alvo sendo `1..=1` as duas coisas coincidem, e é por isso que
+/// nada precisou migrar. Posição não preenchida guarda
+/// [`TargetChoice::EMPTY`](crate::action::TargetChoice::EMPTY) — o mesmo
+/// sentinela que CR 608.2b já usava para alvo que ficou ilegal. Com isso a
+/// resolução não ganha caminho novo: "não escolhi" e "ficou ilegal" produzem o
+/// mesmo nada, e efeito que quer os dois alvos de um "up to two" só referencia
+/// as duas posições.
+///
+/// As posições preenchidas de um spec ficam **na frente** das vazias — forma
+/// canônica, conferida no lançamento.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetSpec {
     pub kind: TargetKind,
     /// Texto para a UI ("alvo de criatura que um oponente controla").
     pub description: String,
+    /// Quantidade mínima. Zero é "up to N" — lançável sem alvo nenhum.
+    ///
+    /// `default` de 1 porque catálogo já serializado (data/catalog.db) não tem
+    /// o campo, e alvo sem quantidade escrita sempre foi obrigatório.
+    #[serde(default = "target_count_one")]
+    pub min: u8,
+    /// Quantidade máxima, e também quantas posições o spec ocupa.
+    #[serde(default = "target_count_one")]
+    pub max: u8,
+}
+
+fn target_count_one() -> u8 {
+    1
+}
+
+impl TargetSpec {
+    /// Um alvo obrigatório — a forma que 100% do catálogo usava antes de
+    /// existir contagem. É o construtor curto de propósito: quem compila
+    /// "target creature" não deveria ter de pensar em quantidade.
+    pub fn single(kind: TargetKind, description: impl Into<String>) -> Self {
+        TargetSpec { kind, description: description.into(), min: 1, max: 1 }
+    }
+
+    /// "up to N target ..." — `0..=n`, lançável sem alvo nenhum.
+    pub fn up_to(n: u8, kind: TargetKind, description: impl Into<String>) -> Self {
+        TargetSpec::count(0, n, kind, description)
+    }
+
+    /// Faixa qualquer. "one or two target creatures" é `count(1, 2, ..)`.
+    ///
+    /// Normaliza em vez de reprovar: `max` zero não existe em carta nenhuma, e
+    /// um spec de zero posições seria invisível para todo o resto do motor.
+    pub fn count(min: u8, max: u8, kind: TargetKind, description: impl Into<String>) -> Self {
+        let max = max.max(1);
+        TargetSpec { kind, description: description.into(), min: min.min(max), max }
+    }
+
+    /// Quantas posições de `ctx.targets` este spec ocupa.
+    pub fn slots(&self) -> usize {
+        self.max.max(1) as usize
+    }
+
+    /// Mínimo já saneado contra `max` — deserialização pode trazer par inválido.
+    pub fn min_count(&self) -> usize {
+        (self.min as usize).min(self.slots())
+    }
+
+    /// Alvo que o lançamento pode dispensar por inteiro (CR 601.2c).
+    pub fn is_optional(&self) -> bool {
+        self.min_count() == 0
+    }
+}
+
+/// Quantas posições uma lista de specs ocupa em `ctx.targets`.
+///
+/// Fonte única da aritmética de posição: lançamento, pilha e resolução modal
+/// medem por aqui. Enquanto todo spec era `1..=1` isto era `specs.len()`, e
+/// cada `len()` esquecido por aí vira alvo lido da posição errada em silêncio.
+pub fn target_slot_count(specs: &[TargetSpec]) -> usize {
+    specs.iter().map(TargetSpec::slots).sum()
+}
+
+/// Posição inicial de cada spec, na ordem em que aparecem.
+pub fn target_slot_bases(specs: &[TargetSpec]) -> Vec<usize> {
+    let mut base = 0usize;
+    specs
+        .iter()
+        .map(|spec| {
+            let start = base;
+            base += spec.slots();
+            start
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

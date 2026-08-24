@@ -25,7 +25,9 @@
   /* Texto ---------------------------------------------------------------- */
   --color-ink-strong: #f3f5f9;
   --color-ink: #bcc4d4;
-  --color-ink-muted: #7e8aa2;
+  /* Medido em pixel pintado sobre `.metal-plate`, nao escolhido a olho.
+     Ver a nota em `design/tokens.ts` e `tools/contraste.mjs`. */
+  --color-ink-muted: #8b96ad;
   --color-ink-faint: #4f5a73;
   --color-ink-inverse: #0a0d15;
 

@@ -5,6 +5,7 @@ import { fetchCardPage, fetchCatalogStats } from '../../net/api'
 import type { CardSummary, CatalogStats } from '../../net/api'
 import type { CardView, ColorSet } from '../../types/protocol'
 import { Card } from '../card/Card'
+import { CardModal } from '../card/CardModal'
 
 /** Cartas por página. Três fileiras cheias a 1920px. */
 const PAGE_SIZE = 24
@@ -26,7 +27,9 @@ const PLAYABLE_TABS: readonly { value: PlayableFilter; label: string }[] = [
  */
 const COLOR_BITS: readonly string[] = ['W', 'U', 'B', 'R', 'G']
 
-const COLOR_CHIPS: readonly { letter: string; label: string; ink: string }[] = [
+/** Exportado para o editor de deck usar os mesmos cinco chips de cor: dois
+ *  conjuntos de tinta WUBRG na mesma aplicação divergiriam na primeira mudança. */
+export const COLOR_CHIPS: readonly { letter: string; label: string; ink: string }[] = [
   { letter: 'W', label: 'Branco', ink: '#f4efd8' },
   { letter: 'U', label: 'Azul', ink: '#8fc3e8' },
   { letter: 'B', label: 'Preto', ink: '#9b93a8' },
@@ -112,6 +115,9 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
   const [stats, setStats] = useState<CatalogStats | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Índice na página corrente, não `oracleId`: carta curada em Lua não tem
+   *  `oracleId`, e duas dessas colidiriam em `null`. */
+  const [selecionada, setSelecionada] = useState<number | null>(null)
   const resultsRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -167,14 +173,22 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
     return () => controller.abort()
   }, [open])
 
+  // Um ouvinte só para as duas camadas. O `CardModal` não escuta `Escape`
+  // porque dois ouvintes na `window` disputariam a tecla e quem ganharia
+  // dependeria da ordem de montagem — aqui a precedência está escrita.
   useEffect(() => {
     if (!open) return
     function onKeyDown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') onClose()
+      if (event.key !== 'Escape') return
+      if (selecionada !== null) {
+        setSelecionada(null)
+        return
+      }
+      onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
+  }, [open, onClose, selecionada])
 
   const toggleColor = useCallback((letter: string) => {
     setColors((current) =>
@@ -187,6 +201,9 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
   // acima da area visivel — parece resultado faltando.
   useEffect(() => {
     resultsRef.current?.scrollTo({ top: 0 })
+    // O índice selecionado aponta para a página anterior. Mantê-lo abriria o
+    // painel de uma carta que não é mais a que estava ali.
+    setSelecionada(null)
   }, [items])
 
   const views = useMemo(() => items.map((card, i) => toCardView(card, offset + i)), [items, offset])
@@ -313,7 +330,14 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
               const source = items[index]
               return (
                 <figure key={source.oracleId ?? source.name} className="m-0 flex flex-col gap-2">
-                  <Card card={view} size="medium" />
+                  <button
+                    type="button"
+                    onClick={() => setSelecionada(index)}
+                    aria-label={`Abrir ${source.name}`}
+                    className="cursor-pointer rounded-xl border-0 bg-transparent p-0 transition-transform duration-150 ease-out hover:scale-[1.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f0b23f] motion-reduce:transition-none motion-reduce:hover:scale-100"
+                  >
+                    <Card card={view} size="medium" />
+                  </button>
                   <figcaption className="flex min-w-0 flex-col gap-0.5">
                     <span
                       className="truncate text-[12px] font-semibold text-ink-strong"
@@ -363,6 +387,16 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
           Próxima
         </button>
       </footer>
+
+      {selecionada !== null && items[selecionada] !== undefined ? (
+        <CardModal
+          items={items}
+          views={views}
+          index={selecionada}
+          onIndex={setSelecionada}
+          onClose={() => setSelecionada(null)}
+        />
+      ) : null}
     </div>
   )
 }

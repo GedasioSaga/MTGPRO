@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useReducedMotion } from 'motion/react'
 import { onBurst } from '../fxBus'
+import { usePreferenciasStore } from '../../state/preferenciasStore'
 import { createParticleField } from './particleField'
 
 /**
@@ -9,15 +10,18 @@ import { createParticleField } from './particleField'
  *
  * Em `prefers-reduced-motion` o canvas nem chega ao DOM — a partida continua
  * legivel pelos efeitos estaticos que a camada CSS ja desenha, e nenhum quadro
- * e agendado.
+ * e agendado. Desligar as particulas nas configuracoes faz o mesmo, e pelo
+ * mesmo motivo: o que nao esta no DOM nao custa quadro nenhum.
  */
 export function ParticleCanvas() {
   const reduced = useReducedMotion() === true
+  const ligadas = usePreferenciasStore((s) => s.particulas)
+  const desligado = reduced || !ligadas
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (reduced || canvas === null) return
+    if (desligado || canvas === null) return
 
     const field = createParticleField(canvas)
     if (field === null) return
@@ -29,8 +33,8 @@ export function ParticleCanvas() {
       window.removeEventListener('resize', field.resize)
       field.dispose()
     }
-  }, [reduced])
+  }, [desligado])
 
-  if (reduced) return null
+  if (desligado) return null
   return <canvas ref={canvasRef} className="fx-particles" aria-hidden />
 }

@@ -1,10 +1,20 @@
 import type { CardDef, CardDefWire, ManaCost, Rarity, TypeLine } from '../types/protocol'
 
-/** Origem do `mtg-server`. Sobrescreva com `VITE_API_BASE` ao servir fora do localhost. */
-export const API_BASE: string =
-  import.meta.env.VITE_API_BASE ?? 'http://localhost:8787'
+/**
+ * Origem do `mtg-server`. Vazio significa **mesma origem da página** — o caso
+ * quando o próprio servidor entrega o build (produção e app desktop) e quando o
+ * Vite faz proxy de `/api` e `/ws` em desenvolvimento.
+ *
+ * Origem relativa não é preciosismo: o app desktop escolhe a porta em tempo de
+ * execução, porque a preferida pode estar ocupada. Nenhuma porta fixa escrita no
+ * cliente estaria certa sempre. Sobrescreva com `VITE_API_BASE` só ao servir o
+ * frontend de um host diferente do motor.
+ */
+export const API_BASE: string = import.meta.env.VITE_API_BASE ?? ''
 
-export const MATCH_SOCKET_URL: string = API_BASE.replace(/^http/, 'ws') + '/ws/match'
+export const MATCH_SOCKET_URL: string = API_BASE
+  ? API_BASE.replace(/^http/, 'ws') + '/ws/match'
+  : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws/match`
 
 export interface DeckInfo {
   id: string
@@ -233,6 +243,9 @@ export interface CardSummary {
   unsupportedReason: string | null
   /** URL direta do CDN do Scryfall; `null` para carta curada em Lua. */
   imageArtCrop: string | null
+  /** A carta inteira, com moldura e texto impressos. `art_crop` é só a arte —
+   *  serve para a miniatura, não para quem quer ler a carta de perto. */
+  imageNormal: string | null
 }
 
 /** Uma página de resultado. `total` é o tamanho do resultado inteiro. */
@@ -244,11 +257,46 @@ export interface CardPage {
 }
 
 /** Filtros de `GET /api/cards`. Campo ausente é filtro não aplicado. */
+/**
+ * Como o servidor compara as cores pedidas com a cor impressa da carta.
+ * São os quatro modos do Scryfall.
+ */
+export type ColorMode = 'intersects' | 'exactly' | 'including' | 'atmost'
+
 export interface CardSearch {
   text?: string
-  /** Letras WUBRG. Vazio não filtra. */
+  /**
+   * Só o texto de regras, sem o nome — o `o:` do Scryfall.
+   *
+   * Separado de `text` porque procurar "flying" na busca larga traz *Flying
+   * Men* pelo nome, que não é o que quem procura habilidade quer.
+   */
+  oracle?: string
+  /** Letras WUBRG. Vazio não filtra, exceto com `colorMode: 'exactly'`. */
   colors?: readonly string[]
+  /** Ausente é `intersects`, o comportamento de antes de os modos existirem. */
+  colorMode?: ColorMode
   playable?: boolean
+  /**
+   * Tipos de carta em minúsculas: `creature`, `instant`, `sorcery`, `artifact`,
+   * `enchantment`, `planeswalker`, `land`, `battle`, `kindred`. Vazio não filtra.
+   *
+   * A rota casa por **algum** dos tipos, não por todos — `creature,land` traz
+   * criaturas e terrenos, e não só o terreno-criatura.
+   */
+  types?: readonly string[]
+  /** Custo de mana convertido exato. */
+  manaValue?: number
+  /** Custo de mana convertido máximo. Combina com `manaValue` se ambos vierem. */
+  manaValueMax?: number
+  /** Custo impresso, por substring: `{W}{W}` acha `{2}{W}{W}`. */
+  manaCost?: string
+  /** Substring da linha de tipo — é o que alcança subtipo ("Dragon"). */
+  typeText?: string
+  /** `common`, `uncommon`, `rare`, `mythic`. */
+  rarity?: string
+  /** Código de coleção, sem diferenciar caixa. */
+  setCode?: string
   limit: number
   offset: number
 }
@@ -292,6 +340,202 @@ function normalizeCardSummary(value: unknown): CardSummary | null {
     playable: r.playable === true,
     unsupportedReason: asNullableString(r.unsupported_reason),
     imageArtCrop: asNullableString(r.image_art_crop),
+    imageNormal: asNullableString(r.image_normal),
+  }
+}
+
+/**
+ * `GET /api/cards/:oracle_id` — uma carta com tudo que o banco sabe dela.
+ *
+ * O servidor devolve `CardSummary` achatado (`#[serde(flatten)]`) mais as
+ * colunas que a listagem não paga: legalidade por formato, identidade de cor,
+ * palavras-chave, layout e a **IR compilada** que o motor executa.
+ */
+export interface CardDetail extends CardSummary {
+  /** Veredito do Scryfall por formato: `standard`, `modern`, `pauper`… O valor
+   *  é o do Scryfall (`legal`, `not_legal`, `banned`, `restricted`). */
+  legalities: Readonly<Record<string, string>>
+  /** Letras WUBRG da identidade de cor — é ela, não `colors`, que manda no
+   *  Commander (CR 903.4). Vazio para carta incolor. */
+  colorIdentity: readonly string[]
+  keywords: readonly string[]
+  /** `normal`, `split`, `transform`, `adventure`… Ver `docs/ORACLE_COVERAGE.md`:
+   *  layout multiface é a maior lacuna de IR aberta (882 cartas). */
+  layout: string | null
+}
+
+/** Colunas TEXT que guardam JSON do Scryfall. Coluna ausente, malformada ou de
+ *  carta curada em Lua vira o vazio — nunca derruba o painel. */
+function parseJsonColumn(value: unknown): unknown {
+  if (typeof value !== 'string' || value.length === 0) return null
+  try {
+    return JSON.parse(value) as unknown
+  } catch {
+    return null
+  }
+}
+
+function asStringRecord(value: unknown): Record<string, string> {
+  const parsed = parseJsonColumn(value)
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {}
+  const out: Record<string, string> = {}
+  for (const [key, entry] of Object.entries(parsed)) {
+    if (typeof entry === 'string') out[key] = entry
+  }
+  return out
+}
+
+function asStringList(value: unknown): string[] {
+  const parsed = parseJsonColumn(value)
+  if (Array.isArray(parsed)) return parsed.filter((e): e is string => typeof e === 'string')
+  // `color_identity` chega como "WU" em alguns registros e como ["W","U"] em
+  // outros, porque a coluna guarda o que o Scryfall mandou na importação.
+  if (typeof value === 'string' && /^[WUBRG]*$/.test(value)) return value.split('')
+  return []
+}
+
+/**
+ * Uma impressão: a mesma carta numa edição e arte específicas.
+ *
+ * `oracleId` é a REGRA e `printingId` é a ARTE. Trocar de impressão nunca troca
+ * de carta — é por isso que duas artes do mesmo Lightning Bolt continuam
+ * contando como a mesma carta na regra de 4 cópias. Ver `docs/DECK_EDITOR.md`.
+ */
+export interface Printing {
+  printingId: string
+  oracleId: string | null
+  name: string
+  setCode: string
+  setName: string
+  collectorNum: string
+  releasedAt: string | null
+  /** `showcase`, `extendedart`, `borderless`… separados por vírgula. */
+  frameEffects: string | null
+  promo: boolean
+  imageArtCrop: string | null
+  imageNormal: string | null
+  artist: string | null
+}
+
+function normalizePrinting(value: unknown): Printing | null {
+  if (typeof value !== 'object' || value === null) return null
+  const r = value as Record<string, unknown>
+  if (typeof r.printing_id !== 'string') return null
+  return {
+    printingId: r.printing_id,
+    oracleId: asNullableString(r.oracle_id),
+    name: asString(r.name),
+    setCode: asString(r.set_code),
+    setName: asString(r.set_name),
+    collectorNum: asString(r.collector_num),
+    releasedAt: asNullableString(r.released_at),
+    frameEffects: asNullableString(r.frame_effects),
+    promo: r.promo === true,
+    imageArtCrop: asNullableString(r.image_art_crop),
+    imageNormal: asNullableString(r.image_normal),
+    artist: asNullableString(r.artist),
+  }
+}
+
+/**
+ * Uma coleção onde a carta saiu, e quantas impressões ela tem lá.
+ *
+ * É o índice de navegação da galeria. Rolar 948 miniaturas de Forest para achar
+ * a arte de uma coleção não é navegação; escolher a coleção é.
+ */
+export interface PrintingSet {
+  setCode: string
+  setName: string
+  /** Lançamento da coleção — a data da impressão mais antiga dela. */
+  releasedAt: string | null
+  count: number
+}
+
+/**
+ * As impressões devolvidas, quantas existem no recorte pedido e o índice de
+ * coleções da carta inteira.
+ *
+ * `total` conta o **recorte** (com coleção escolhida, só aquela coleção); o
+ * total geral é a soma de `sets`, que nunca é recortado. É o que permite a
+ * galeria dizer "60 de 948" em vez de fingir que mostrou tudo.
+ */
+export interface PrintingPage {
+  total: number
+  items: readonly Printing[]
+  sets: readonly PrintingSet[]
+}
+
+const PAGINA_VAZIA: PrintingPage = { total: 0, items: [], sets: [] }
+
+function normalizePrintingSet(value: unknown): PrintingSet | null {
+  if (typeof value !== 'object' || value === null) return null
+  const r = value as Record<string, unknown>
+  if (typeof r.set_code !== 'string' || r.set_code.length === 0) return null
+  return {
+    setCode: r.set_code,
+    setName: asString(r.set_name),
+    releasedAt: asNullableString(r.released_at),
+    count: asNumber(r.count, 0),
+  }
+}
+
+/**
+ * O que se pergunta ao endpoint de impressões.
+ *
+ * Objeto e não lista de argumentos, e `setCode` **obrigatório**, porque a forma
+ * anterior — um `setCode?` opcional depois do `signal` — já custou um bug mudo:
+ * o seletor de arte do editor chamava com três argumentos, o TypeScript não
+ * reclamava (o quarto era opcional) e a galeria ficava sem recorte por coleção
+ * sem nunca falhar. Exigir `null` explícito para "todas as coleções" transforma
+ * o esquecimento em erro de compilação.
+ */
+export interface ConsultaDeImpressoes {
+  oracleId: string | null
+  name: string
+  /** Recorta numa coleção; `null` traz todas. */
+  setCode: string | null
+  signal?: AbortSignal
+}
+
+/**
+ * `GET /api/cards/:oracle_id/printings` — as outras artes da mesma carta.
+ *
+ * `oracleId` nulo vira o coringa `-` no caminho e o nome vai por query: carta
+ * curada em Lua entra no catálogo sem `oracle_id`, e sem essa queda ela nunca
+ * mostraria arte alternativa nenhuma.
+ */
+export async function fetchPrintings({
+  oracleId,
+  name,
+  setCode,
+  signal,
+}: ConsultaDeImpressoes): Promise<PrintingPage> {
+  const caminho = `/api/cards/${encodeURIComponent(oracleId ?? '-')}/printings`
+  let busca = `?name=${encodeURIComponent(name)}`
+  if (setCode !== null) busca += `&set=${encodeURIComponent(setCode)}`
+  const body = await getJson(caminho + busca, signal)
+  if (typeof body !== 'object' || body === null) return PAGINA_VAZIA
+  const r = body as Record<string, unknown>
+  const items = Array.isArray(r.items)
+    ? r.items.map(normalizePrinting).filter((p): p is Printing => p !== null)
+    : []
+  const sets = Array.isArray(r.sets)
+    ? r.sets.map(normalizePrintingSet).filter((s): s is PrintingSet => s !== null)
+    : []
+  return { total: asNumber(r.total, items.length), items, sets }
+}
+
+export async function fetchCardDetail(oracleId: string, signal?: AbortSignal): Promise<CardDetail> {
+  const body = await getJson(`/api/cards/${encodeURIComponent(oracleId)}`, signal)
+  const summary = normalizeCardSummary(body)
+  if (summary === null) throw new Error(`carta sem nome utilizável: ${oracleId}`)
+  const r = body as Record<string, unknown>
+  return {
+    ...summary,
+    legalities: asStringRecord(r.legalities),
+    colorIdentity: asStringList(r.color_identity),
+    keywords: asStringList(r.keywords),
+    layout: asNullableString(r.layout),
   }
 }
 
@@ -307,6 +551,22 @@ export async function fetchCardPage(search: CardSearch, signal?: AbortSignal): P
   if (text.length > 0) params.set('q', text)
   if (search.colors !== undefined && search.colors.length > 0) params.set('colors', search.colors.join(','))
   if (search.playable !== undefined) params.set('playable', String(search.playable))
+  if (search.types !== undefined && search.types.length > 0) params.set('type', search.types.join(','))
+  if (search.manaValue !== undefined) params.set('mv', String(search.manaValue))
+  if (search.manaValueMax !== undefined) params.set('mvmax', String(search.manaValueMax))
+  const oracle = search.oracle?.trim() ?? ''
+  if (oracle.length > 0) params.set('o', oracle)
+  if (search.colorMode !== undefined && search.colorMode !== 'intersects') {
+    params.set('cmode', search.colorMode)
+  }
+  const custo = search.manaCost?.trim() ?? ''
+  if (custo.length > 0) params.set('cost', custo)
+  const linha = search.typeText?.trim() ?? ''
+  if (linha.length > 0) params.set('tl', linha)
+  const rar = search.rarity?.trim() ?? ''
+  if (rar.length > 0) params.set('rarity', rar)
+  const set = search.setCode?.trim() ?? ''
+  if (set.length > 0) params.set('set', set)
   params.set('limit', String(search.limit))
   params.set('offset', String(search.offset))
 

@@ -26,6 +26,16 @@ fn main() {
             return;
         }
     };
+    // Mesmo filtro de entrada do `sync`: sem o conjunto por impressão, as
+    // cartas cuja impressão representativa é de MTGO ficariam fora da amostra.
+    let paper = match scryfall::cached_paper_oracles(std::path::Path::new(".cache/scryfall")) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("sem o bulk por impressão ({e}) — a amostra sai sem as cartas de papel");
+            eprintln!("cuja impressão representativa é de MTGO");
+            None
+        }
+    };
     let mut seen: HashSet<String> = HashSet::new();
     let mut index = 0u32;
     let mut total = [0u64; 5];
@@ -33,7 +43,7 @@ fn main() {
     let mut after = [0u64; 5];
     for entry in stream {
         let Ok(card) = entry else { continue };
-        if reject_reason(&card).is_some() {
+        if reject_reason(&card, paper.as_ref()).is_some() {
             continue;
         }
         if !seen.insert(card.name.clone().unwrap_or_default()) {

@@ -853,20 +853,40 @@ pub fn zone_objects(game: &Game, zone: ZoneId) -> Vec<ObjectId> {
 /// o par de eventos correto. Destinos ordenados recebem a carta no topo, exceto
 /// biblioteca — para o topo da biblioteca use `move_object_top`.
 pub fn move_object(game: &mut Game, obj: ObjectId, to: ZoneId) {
-    // CR 903.9 — o comandante pode ser desviado para a zona de comando antes
-    // que a mudança de zona aconteça; é efeito de substituição (CR 614).
-    let to = super::commander::redirect_zone_change(game, obj, to);
-    move_object_inner(game, obj, to, false);
+    move_object_inner(game, obj, to, false, false);
 }
 
 /// Igual a `move_object`, mas força a posição de topo (topo da biblioteca).
 pub fn move_object_top(game: &mut Game, obj: ObjectId, to: ZoneId) {
-    // CR 903.9 — vale igual para o topo da biblioteca.
-    let to = super::commander::redirect_zone_change(game, obj, to);
-    move_object_inner(game, obj, to, true);
+    move_object_inner(game, obj, to, true, false);
 }
 
-fn move_object_inner(game: &mut Game, obj: ObjectId, to: ZoneId, force_top: bool) {
+/// "Coloque-o no campo de batalha virado" (CR 614.12).
+///
+/// Existe separada de `move_object` porque virar depois de entrar é outra
+/// coisa: o permanente teria passado desvirado por um instante que a regra diz
+/// não existir, e todo gatilho de entrada — e a SBA — leriam esse instante. O
+/// estado virado é semeado no evento de entrada, antes de qualquer emissão.
+pub fn move_onto_battlefield_tapped(game: &mut Game, obj: ObjectId) {
+    move_object_inner(game, obj, ZoneId::BATTLEFIELD, false, true);
+}
+
+fn move_object_inner(
+    game: &mut Game,
+    obj: ObjectId,
+    to: ZoneId,
+    force_top: bool,
+    enters_tapped: bool,
+) {
+    // CR 614 — o destino pode ser reescrito antes de a mudança de zona
+    // acontecer: `WouldDieReplace` (CR 614.1c) e o resgate do comandante
+    // (CR 903.9) disputam o mesmo evento. `replacement::zone_change` é o dono
+    // único dessa disputa e da ordem entre as duas; aqui só chega o destino
+    // final. Roda como primeira coisa, com o objeto ainda na zona de origem,
+    // porque é isso que os seletores das habilidades leem.
+    let planned = super::replacement::zone_change(game, obj, to);
+    let to = planned.to;
+
     let Some(snapshot) = game.state.object(obj) else {
         game.state
             .push_log(format!("{obj} não existe: mudança de zona ignorada"), None);
@@ -882,6 +902,31 @@ fn move_object_inner(game: &mut Game, obj: ObjectId, to: ZoneId, force_top: bool
     // deste ponto a informação já não existe em lugar nenhum.
     if from.kind == ZoneKind::Battlefield {
         capture_last_known(game, obj, from);
+    }
+    // CR 702.34a — a mágica lançada por flashback é exilada em vez de voltar ao
+    // cemitério, e `stack::spell_destination` precisa saber de onde ela veio.
+    // O registro é estreito de propósito: só carta COM flashback indo do
+    // cemitério para a pilha. Qualquer coisa mais larga sobrescreveria o
+    // retrato de saída do campo, que é o que CR 603.6d usa.
+    if from.kind == ZoneKind::Graveyard
+        && to.kind == ZoneKind::Stack
+        && super::derived::has_flashback(game.abilities_of(obj))
+    {
+        capture_last_known(game, obj, from);
+    }
+    // ...e é apagado assim que a mágica deixa a pilha, tenha ela resolvido,
+    // sido anulada ou tido o lançamento revertido por custo impagável
+    // (CR 601.2h). Marca esquecida é pior que marca ausente: a mesma carta,
+    // devolvida à mão dez turnos depois, seria exilada por um lançamento que
+    // nunca aconteceu.
+    if from.kind == ZoneKind::Stack
+        && game
+            .state
+            .last_known
+            .get(&obj)
+            .is_some_and(|l| l.zone.kind == ZoneKind::Graveyard)
+    {
+        game.state.last_known.remove(&obj);
     }
 
     detach_all(game, obj);
@@ -922,10 +967,26 @@ fn move_object_inner(game: &mut Game, obj: ObjectId, to: ZoneId, force_top: bool
         }
     }
 
+    // CR 614.1c — a substituição da entrada acontece aqui: depois de
+    // `reset_for_zone_change` desvirar e limpar marcadores (CR 400.7) e de o
+    // objeto já estar na lista da zona, e antes de qualquer evento ser emitido.
+    // O permanente que entra virado nunca "virou", então nada pode observar a
+    // versão não substituída do evento.
+    let entry = if to.kind == ZoneKind::Battlefield && !ceases_to_exist {
+        Some(super::replacement::entering_battlefield(game, obj, enters_tapped))
+    } else {
+        None
+    };
+
     game.state.emit(GameEvent::ObjectMoved { object: obj, from, to });
     if from.kind == ZoneKind::Battlefield {
         game.state.emit(GameEvent::LeftBattlefield { object: obj, to });
-        if to.kind == ZoneKind::Graveyard {
+        // CR 700.4 lido do evento **já substituído**: "morrer" é ir do campo
+        // para o cemitério. Uma substituição que trocou o cemitério pelo exílio
+        // ou pela zona de comando fez o permanente não morrer, e nenhum gatilho
+        // de morte pode ver o contrário (CR 614.1) — é exatamente esta linha
+        // que separa "foi para outro lugar" de "morreu".
+        if planned.is_death() {
             game.state.emit(GameEvent::Died { object: obj, controller });
             game.push_event(MatchEvent::Died { card: obj });
         }
@@ -946,6 +1007,17 @@ fn move_object_inner(game: &mut Game, obj: ObjectId, to: ZoneId, force_top: bool
         owner,
         reveal: !to.kind.is_hidden(),
     });
+
+    // Último passo de propósito: a substituição de entrada pode trazer um efeito
+    // acompanhante (CR 614), e ele só pode rodar com a mudança de zona já
+    // fechada — se ele mover o permanente de novo, o que ele move é um objeto
+    // consistente, não um a meio caminho.
+    if let Some(entry) = entry {
+        super::replacement::run_entry_effects(game, &entry);
+    }
+    // Mesma razão para o acompanhante da substituição de morte: ele só pode
+    // rodar com a mudança de zona fechada.
+    super::replacement::run_zone_change_effects(game, &planned);
 }
 
 /// Grava a informação conhecida por último do objeto (CR 603.6d).
@@ -1021,9 +1093,41 @@ fn detach_all(game: &mut Game, obj: ObjectId) {
 // Cartas
 // ---------------------------------------------------------------------------
 
+/// O que aconteceu com um evento de compra.
+///
+/// Existe porque "não veio carta para a mão" tem **dois** motivos que se
+/// comportam de forma oposta, e um `Option` os confunde: a compra substituída
+/// (CR 614.1b) é um evento normal e a sequência continua, enquanto a biblioteca
+/// vazia (CR 704.5b) interrompe e mata. `Effect::DrawCards { count: 3 }` com
+/// uma substituição em campo tem de substituir as três compras, não parar na
+/// primeira.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawOutcome {
+    /// A carta foi para a mão.
+    Drew(ObjectId),
+    /// CR 614.1b — o evento foi substituído: nada foi comprado, e o efeito que
+    /// entrou no lugar já rodou.
+    Replaced,
+    /// CR 704.5b — tentativa de compra em biblioteca vazia, já marcada no
+    /// jogador. A derrota é da SBA, não daqui.
+    EmptyLibrary,
+}
+
 /// Compra uma carta. Biblioteca vazia não derrota na hora: marca o jogador e
 /// deixa a SBA aplicar (CR 704.5b) — o que permite ganhar antes de perder.
-pub fn draw_card(game: &mut Game, player: PlayerId) -> Option<ObjectId> {
+///
+/// Funil único de compra do motor: passo de compra e `Effect::DrawCards` entram
+/// os dois por aqui, então é o único lugar em que a substituição de CR 614.1b
+/// pode ser ligada sem deixar caminho de fora.
+pub fn draw(game: &mut Game, player: PlayerId) -> DrawOutcome {
+    // CR 614.1b antes de CR 704.5b, e a ordem decide quem perde a partida: o
+    // evento de compra substituído **nunca acontece**, então não houve
+    // tentativa de comprar de biblioteca vazia e não há derrota a marcar. Ver a
+    // nota em `replacement::would_draw`.
+    if super::replacement::would_draw(game, player) {
+        return DrawOutcome::Replaced;
+    }
+
     let top = zone_objects(game, ZoneId::library(player)).first().copied();
     let Some(card) = top else {
         let p = game.state.player_mut(player);
@@ -1032,14 +1136,23 @@ pub fn draw_card(game: &mut Game, player: PlayerId) -> Option<ObjectId> {
         }
         game.state
             .push_log("tentou comprar de biblioteca vazia", Some(player));
-        return None;
+        return DrawOutcome::EmptyLibrary;
     };
 
     move_object(game, card, ZoneId::hand(player));
     game.state.player_mut(player).cards_drawn_this_turn += 1;
     game.state.emit(GameEvent::CardDrawn { player, object: card });
     game.push_event(MatchEvent::CardDrawn { card, player });
-    Some(card)
+    DrawOutcome::Drew(card)
+}
+
+/// A carta que a compra trouxe, se trouxe alguma. Atalho para quem só precisa
+/// disso; quem precisa distinguir substituição de biblioteca vazia usa [`draw`].
+pub fn draw_card(game: &mut Game, player: PlayerId) -> Option<ObjectId> {
+    match draw(game, player) {
+        DrawOutcome::Drew(card) => Some(card),
+        DrawOutcome::Replaced | DrawOutcome::EmptyLibrary => None,
+    }
 }
 
 /// Descarta uma carta específica da mão do jogador.

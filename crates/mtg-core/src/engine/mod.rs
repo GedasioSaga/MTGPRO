@@ -11,9 +11,12 @@
 //!   - `turn`     — estrutura de turno, prioridade, mudança de zona (CR 117, 500)
 //!   - `stack`    — colocar na pilha e resolver (CR 601, 608)
 //!   - `cast`     — legalidade de lançamento, custos, mana (CR 601, 202)
-//!   - `combat`   — ataque, bloqueio, dano (CR 506–511)
+//!   - `combat`   — ataque, bloqueio, atribuição do dano (CR 506–511)
+//!   - `damage`   — funil único de dano: combate e efeito (CR 119, 120, 615)
+//!   - `derived`  — palavra-chave que É habilidade (Equipar, Ciclar) (CR 702)
 //!   - `sba`      — ações baseadas em estado (CR 704)
 //!   - `commander`— regras próprias de Commander (CR 903)
+//!   - `replacement` — efeitos de substituição (CR 614, 616)
 //!   - `triggers` — casamento de evento com gatilho (CR 603)
 //!   - `resolve`  — interpretador do IR de efeitos
 //!   - `viewgen`  — projeção redigida para a UI
@@ -35,8 +38,11 @@ use crate::view::{GameView, MatchEvent, Observer};
 pub mod cast;
 pub mod combat;
 pub mod commander;
+pub mod damage;
+pub mod derived;
 pub mod layers;
 pub mod query;
+pub mod replacement;
 pub mod resolve;
 pub mod sba;
 pub mod stack;
@@ -218,6 +224,26 @@ pub struct Game {
     pub match_events: Vec<MatchEvent>,
     pub decisions_made: u32,
     pub seed: u64,
+    /// Profundidade da cadeia de efeitos trazidos por uma substituição
+    /// (CR 614): entrada no campo, morte substituída, dano substituído e compra
+    /// substituída. Zero fora de um evento substituível.
+    ///
+    /// Existe só como trava. CR 614.5 impede a **mesma** habilidade de se
+    /// aplicar duas vezes ao **mesmo** evento, e não impede nada além disso: o
+    /// efeito que uma substituição traz pode gerar um evento **novo**, do mesmo
+    /// tipo, que a mesma habilidade substitui de novo — uma carta que se
+    /// auto-replica ao entrar, um par de cartas que trocam dano entre si, uma
+    /// substituição de compra que compra. Sem teto isso recorre até estourar a
+    /// pilha nativa, e travar a partida é pior que parar a cadeia e registrar.
+    ///
+    /// Contador único para os quatro eventos de propósito: o que ele limita é a
+    /// recursão de substituição, e ela atravessa os tipos de evento (o efeito
+    /// de uma entrada pode causar dano, o do dano pode pôr algo em jogo). Um
+    /// contador por evento deixaria a cadeia cruzada sem teto nenhum.
+    ///
+    /// Não faz parte de `GameState` porque não é estado de jogo — não é
+    /// observável por carta nenhuma e não vai para o replay.
+    pub replacement_effect_depth: u32,
 }
 
 impl Game {
@@ -240,6 +266,7 @@ impl Game {
             match_events: Vec::new(),
             decisions_made: 0,
             seed,
+            replacement_effect_depth: 0,
         };
         // CR 903.6 — o comandante sai do deck e vai para a zona de comando
         // antes do embaralho, para que o embaralho não dependa dele.
@@ -351,6 +378,43 @@ impl Game {
     /// Características atuais de um objeto, com todas as camadas aplicadas.
     pub fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         layers::characteristics(self, id)
+    }
+
+    /// Definição da face que o objeto mostra agora.
+    ///
+    /// Funil único: tudo que o motor lê como "o que está impresso neste objeto"
+    /// passa por aqui, e não por `db.get(state.card)`. Uma face é um `CardDef`
+    /// inteiro, então quem lia a carta continua lendo a mesma coisa — a
+    /// diferença é que agora lê a face certa.
+    pub fn def_of(&self, id: ObjectId) -> Option<&crate::card::CardDef> {
+        let state = self.state.object(id)?;
+        self.db.face(state.card, state.face)
+    }
+
+    /// Habilidades impressas neste objeto — as da carta, ou as da ficha.
+    ///
+    /// Segundo funil, irmão de `def_of`: quem pergunta "o que este objeto sabe
+    /// fazer?" pergunta aqui. A ficha não tem entrada no catálogo, então
+    /// `def_of` devolve `None` para ela e todo corpo que a ficha carregasse
+    /// ficaria invisível ao motor — é exatamente o que impedia Treasure e Food
+    /// de existirem.
+    ///
+    /// Quando o `TokenSpec` traz habilidades, é ele a autoridade: a ficha é
+    /// literal (CR 111.1) e o que está impresso nela não vem de carta nenhuma.
+    /// Spec sem habilidade continua caindo na carta de mesmo nome, que é o que
+    /// faz a ficha com nome de carta real herdar o corpo dela.
+    pub fn abilities_of(&self, id: ObjectId) -> &[crate::card::Ability] {
+        const NONE: &[crate::card::Ability] = &[];
+        let Some(state) = self.state.object(id) else { return NONE };
+        if let Some(spec) = state.token_spec.as_deref() {
+            if !spec.abilities.is_empty() {
+                return &spec.abilities;
+            }
+        }
+        match self.db.face(state.card, state.face) {
+            Some(def) => &def.abilities,
+            None => NONE,
+        }
     }
 
     pub fn card_name(&self, id: ObjectId) -> String {

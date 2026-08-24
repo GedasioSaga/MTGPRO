@@ -268,6 +268,8 @@ fn intrinsic_mana(symbol: ManaSymbol) -> ManaAbility {
         cost: Cost::Tap,
         production: ManaProduction::Fixed(vec![symbol]),
         restriction: Condition::Always,
+        rider: None,
+        uses_per_turn: None,
         text: format!("{{T}}: Add {}.", parse::render_symbol(symbol)),
     }
 }
@@ -299,6 +301,8 @@ fn parse_mana_ability(norm: &str, raw: &str) -> Option<ManaAbility> {
         cost: Cost::Tap,
         production,
         restriction: Condition::Always,
+        rider: None,
+        uses_per_turn: None,
         text: raw.to_string(),
     })
 }
@@ -497,6 +501,8 @@ mod tests {
                 cost: Cost::Tap,
                 production: ManaProduction::Fixed(vec![ManaSymbol::Colored(Color::Green)]),
                 restriction: Condition::Always,
+                rider: None,
+                uses_per_turn: None,
                 text: "{T}: Add {G}.".to_string(),
             })]
         );
@@ -530,6 +536,8 @@ mod tests {
                     ManaSymbol::Colored(Color::Blue),
                 ]),
                 restriction: Condition::Always,
+                rider: None,
+                uses_per_turn: None,
                 text: "{T}: Add {W} or {U}.".to_string(),
             })]
         );

@@ -123,7 +123,7 @@ fn measure() -> Measured {
         // recusada na entrada, o denominador mudou e comparar jogáveis com o
         // baseline seria comparar coisas diferentes.
         assert!(
-            reject_reason(&card).is_none(),
+            reject_reason(&card, None).is_none(),
             "linha {}: carta do conjunto fixo passou a ser recusada na entrada",
             i + 1
         );

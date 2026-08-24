@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::query::EvalCtx;
 use super::{query, stack, Game};
-use crate::card::{TriggerCondition, TriggeredAbility};
+use crate::card::{Ability, TriggerCondition, TriggeredAbility};
 use crate::event::{DamageKind, Defender, GameEvent, Step};
 use crate::ids::{AbilityRef, ObjectId, PlayerId};
 use crate::ir::{PlayerRef, Selector};
@@ -69,10 +69,18 @@ fn is_structure_event(event: &GameEvent) -> bool {
 
 fn handle_event(game: &mut Game, event: &GameEvent) {
     // "Uma vez por turno" precisa zerar a cada turno e nenhum outro módulo
-    // limpa esse mapa — `reset_for_zone_change` só cobre mudança de zona.
+    // limpa esses mapas — `reset_for_zone_change` só cobre mudança de zona.
+    //
+    // `ability_uses` entra aqui pelo mesmo motivo que `triggers_fired`, e não
+    // por simetria estética: CR 602.5f conta as ativações DESTE turno, e sem a
+    // limpeza o teto de `ActivatedAbility::uses_per_turn` valia por partida —
+    // a habilidade "ative somente uma vez a cada turno" funcionava uma vez e
+    // nunca mais. O passo de desvirar não dá prioridade, então ninguém
+    // consegue ativar nada entre o começo do turno e esta limpeza.
     if let GameEvent::TurnBegan { .. } = event {
         for obj in game.state.objects.iter_mut() {
             obj.triggers_fired.clear();
+            obj.ability_uses.clear();
         }
     }
 
@@ -84,11 +92,27 @@ fn handle_event(game: &mut Game, event: &GameEvent) {
         };
         let source = obj.id;
         let card = obj.card;
+        let face = obj.face;
         let controller = obj.controller;
-        let Some(def) = db.get(card) else {
-            continue;
+        // Este laço roda para **todo** objeto a cada evento, então a carta
+        // continua lida do catálogo compartilhado — copiar as habilidades de
+        // cada permanente do jogo aqui seria caro e inútil. Só a ficha é
+        // copiada: o corpo dela mora no `ObjectState`, e `fire` muta o jogo.
+        let token_body: Option<Vec<Ability>> = game
+            .state
+            .objects
+            .get(index)
+            .and_then(|o| o.token_spec.as_deref())
+            .map(|spec| spec.abilities.clone())
+            .filter(|abilities| !abilities.is_empty());
+        let printed: &[Ability] = match &token_body {
+            Some(abilities) => abilities,
+            None => match db.face(card, face) {
+                Some(def) => &def.abilities,
+                None => &[],
+            },
         };
-        for (ability_index, ability) in def.triggered() {
+        for (ability_index, ability) in crate::card::triggered_abilities(printed) {
             let ability_index = ability_index as u16;
             if !zone_allows(game, source, ability, event) {
                 continue;
@@ -110,7 +134,7 @@ fn handle_event(game: &mut Game, event: &GameEvent) {
             if !query::eval_condition(game, &ability.intervening_if, &ctx) {
                 continue;
             }
-            fire(game, source, ability_index, card, controller, ability, trigger_ctx);
+            fire(game, source, ability_index, controller, ability, trigger_ctx);
         }
     }
 }
@@ -173,11 +197,16 @@ fn fire(
     game: &mut Game,
     source: ObjectId,
     index: u16,
-    card: crate::ids::CardDefId,
     controller: PlayerId,
     ability: &TriggeredAbility,
     trigger_ctx: TriggerContext,
 ) {
+    // Carta e face vêm do próprio objeto: são as mesmas que casaram o gatilho um
+    // passo atrás, e o item da pilha precisa da face para saber de qual lado da
+    // carta a habilidade saiu — a fonte pode transformar antes de ele resolver.
+    let Some((card, face)) = game.state.object(source).map(|o| (o.card, o.face)) else {
+        return;
+    };
     if let Some(obj) = game.state.object_mut(source) {
         let counter = obj.triggers_fired.entry(index).or_insert(0);
         *counter = counter.saturating_add(1);
@@ -188,6 +217,7 @@ fn fire(
         kind: StackItemKind::TriggeredAbility { source, index },
         controller,
         card,
+        face,
         targets: Vec::new(),
         x_value: 0,
         modes: Vec::new(),
@@ -740,6 +770,64 @@ mod tests {
         assert!(
             !already_fired(&game, ObjectId(0), 0),
             "turno novo libera o gatilho de uma vez por turno"
+        );
+    }
+
+    /// Aura cujo gatilho de passo aponta para o controlador do que ela prende.
+    fn aura_upkeep_card() -> Vec<CardDef> {
+        let mut c = card(0, "Mutacao Instavel", vec![CardType::Enchantment]);
+        c.abilities = vec![Ability::Triggered(TriggeredAbility {
+            trigger: TriggerCondition::BeginningOfUpkeep(PlayerRef::ControllerOf(Box::new(
+                ObjRef::Attached,
+            ))),
+            intervening_if: Condition::Always,
+            targets: Vec::new(),
+            effect: Effect::Nothing,
+            optional: false,
+            once_per_turn: false,
+            triggers_from_graveyard: false,
+            text: "No comeco da manutencao do controlador da criatura encantada.".to_string(),
+        })];
+        vec![c]
+    }
+
+    /// A aura marca o passo no turno de OUTRO jogador — o que controla a
+    /// criatura encantada. Sem esta ligação `PlayerRef::ControllerOf(Attached)`
+    /// seria palavra que o compilador emite e o motor nunca honra, e a carta
+    /// entraria na contagem disparando no turno errado. (21/08/2026)
+    #[test]
+    fn upkeep_do_controlador_do_encantado_dispara_no_turno_certo() {
+        let mut game = game_with(aura_upkeep_card());
+        let aura = put_on_battlefield(&mut game, PlayerId::P0);
+        let encantada = put_on_battlefield(&mut game, PlayerId::P1);
+        let Some(obj) = game.state.object_mut(aura) else {
+            panic!("aura de teste não existe")
+        };
+        obj.attached_to = Some(encantada);
+
+        let mut fontes = |ativo: PlayerId| -> Vec<ObjectId> {
+            game.state.pending_triggers.clear();
+            game.state.active_player = ativo;
+            game.state.event_queue = vec![GameEvent::StepBegan { step: Step::Upkeep }];
+            collect(&mut game);
+            game.state
+                .pending_triggers
+                .iter()
+                .filter_map(|i| match i.kind {
+                    StackItemKind::TriggeredAbility { source, .. } => Some(source),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        assert_eq!(
+            fontes(PlayerId::P1),
+            vec![aura],
+            "dispara no upkeep de quem controla a criatura encantada"
+        );
+        assert!(
+            fontes(PlayerId::P0).is_empty(),
+            "o upkeep do controlador da própria aura não é o passo que a carta diz"
         );
     }
 }

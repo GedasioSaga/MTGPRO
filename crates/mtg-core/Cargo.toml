@@ -16,3 +16,11 @@ smallvec.workspace = true
 # cargo e não entra no grafo de build da lib.
 [dev-dependencies]
 mtg-cards = { path = "../mtg-cards" }
+# Só para o fuzz do item 65b: a prova de que `playable=1` no catalog.db
+# significa "resolve numa partida de verdade" precisa ler o banco. Mesmo
+# ciclo de dev-dependency de `mtg-cards`, e pelo mesmo motivo.
+mtg-db = { path = "../mtg-db" }
+# O fuzz 65b lê o banco linha a linha em vez de por `load_playable`: aquele
+# aborta o catálogo inteiro na primeira `definition` que não desserializa,
+# e "quantas linhas ficaram para trás do IR" é justamente o que se mede.
+rusqlite.workspace = true

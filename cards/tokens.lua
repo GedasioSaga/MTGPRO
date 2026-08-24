@@ -24,3 +24,31 @@ end
 function beast_token(n)
   return token { name = "Beast", type = "Creature — Beast", pt = { 3, 3 }, colors = { "Green" }, count = n }
 end
+
+-- As duas fichas predefinidas mais comuns do Magic moderno. O corpo delas não
+-- está escrito na carta que as cria — "create a Treasure token" não diz o que
+-- um Treasure faz —, então mora aqui, na planta da ficha.
+
+function treasure_token(n)
+  return token {
+    name = "Treasure", type = "Artifact — Treasure", pt = { 0, 0 }, count = n,
+    abilities = {
+      mana_ability {
+        produces = "any", sacrifice = IS_SELF,
+        text = "{T}, Sacrifice this artifact: Add one mana of any color.",
+      },
+    },
+  }
+end
+
+function food_token(n)
+  return token {
+    name = "Food", type = "Artifact — Food", pt = { 0, 0 }, count = n,
+    abilities = {
+      activated {
+        cost = "{2}", tap = true, sacrifice = IS_SELF, effect = gain_life(3),
+        text = "{2}, {T}, Sacrifice this artifact: You gain 3 life.",
+      },
+    },
+  }
+end

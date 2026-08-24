@@ -25,6 +25,10 @@ pub fn color_identity(card: &CardDef) -> ColorSet {
     for ability in &card.abilities {
         match ability {
             Ability::Activated(a) => absorb_cost(&a.cost, &mut set),
+            // CR 903.4 — símbolo de mana em custo adicional está no texto de
+            // regras da carta e conta para a identidade de cor tanto quanto o
+            // de uma habilidade ativada.
+            Ability::AdditionalCost(a) => absorb_cost(&a.cost, &mut set),
             Ability::Mana(a) => {
                 absorb_cost(&a.cost, &mut set);
                 absorb_production(&a.production, &mut set);

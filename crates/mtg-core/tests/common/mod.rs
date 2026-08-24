@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use mtg_core::action::{Action, Request, TargetChoice};
 use mtg_core::card::{
-    Ability, ActivatedAbility, CardDatabase, CardDef, ManaAbility, ManaProduction,
+    Ability, ActivatedAbility, CardDatabase, CardDef, FaceLayout, ManaAbility, ManaProduction,
 };
 use mtg_core::engine::query::EvalCtx;
 use mtg_core::engine::{sba, stack, triggers, turn};
@@ -421,6 +421,8 @@ pub fn land_def(name: &str, produces: ManaSymbol) -> CardDef {
         cost: Cost::Tap,
         production: ManaProduction::Fixed(vec![produces]),
         restriction: Condition::always(),
+        rider: None,
+        uses_per_turn: None,
         text: "{T}: adicione mana.".to_string(),
     })];
     def
@@ -561,7 +563,7 @@ pub fn game_with_defs_seeded(
     for (i, def) in defs.iter_mut().enumerate() {
         def.id = CardDefId(i as u32);
     }
-    let mut db = CardDatabase { cards: defs };
+    let mut db = CardDatabase::new(defs);
     db.reindex();
     let deck: Vec<CardDefId> = (0..db.cards.len() as u32)
         .flat_map(|i| std::iter::repeat(CardDefId(i)).take(DECK_COPIES))
@@ -613,6 +615,8 @@ pub fn game_with_catalog(
 
 pub struct Setup {
     cards: Vec<CardDef>,
+    /// Faces alternativas por carta, aplicadas no `build`.
+    faces: Vec<(CardDefId, FaceLayout, Vec<CardDef>)>,
     decks: Vec<Vec<CardDefId>>,
     /// CR 903.6 — comandante de cada jogador, quando o formato é Commander.
     commanders: [Option<CardDefId>; 2],
@@ -637,6 +641,7 @@ impl Setup {
     fn from_cards(cards: Vec<CardDef>) -> Setup {
         Setup {
             cards,
+            faces: Vec::new(),
             decks: vec![Vec::new(), Vec::new()],
             commanders: [None, None],
             config: test_config(),
@@ -651,6 +656,19 @@ impl Setup {
         def.id = id;
         self.cards.push(def);
         id
+    }
+
+    /// Dá faces alternativas a uma carta já acrescentada. As faces **não**
+    /// entram em `cards`: face não é carta, não vai para deck e não é achada
+    /// por nome — o catálogo as guarda à parte, presas ao id da carta física.
+    pub fn faces(
+        &mut self,
+        card: CardDefId,
+        layout: FaceLayout,
+        alternates: Vec<CardDef>,
+    ) -> &mut Setup {
+        self.faces.push((card, layout, alternates));
+        self
     }
 
     /// Id de uma carta do catálogo pelo nome. Pânico é proposital: nome errado
@@ -693,10 +711,11 @@ impl Setup {
     }
 
     pub fn build(&self, agents: Vec<Box<dyn Agent>>) -> Game {
-        let mut db = CardDatabase {
-            cards: self.cards.clone(),
-        };
+        let mut db = CardDatabase::new(self.cards.clone());
         db.reindex();
+        for (card, layout, alternates) in &self.faces {
+            db.set_faces(*card, *layout, alternates.clone());
+        }
         let players: Vec<PlayerConfig> = (0..2)
             .map(|i| {
                 let deck = self.decks[i].clone();
@@ -846,24 +865,17 @@ pub fn has_keyword(game: &Game, obj: ObjectId, k: &Keyword) -> bool {
 
 /// Índice da primeira habilidade ativada da carta. Pânico se não houver: quem
 /// chama depende de ela existir.
+/// Ambos leem por `Game::abilities_of`, e não pelo catálogo: ficha carrega as
+/// habilidades no `TokenSpec` e não tem `CardDef` para consultar.
 pub fn first_activated_index(game: &Game, obj: ObjectId) -> u16 {
-    let Some(state) = game.state.object(obj) else {
-        panic!("{obj} não existe");
-    };
-    let Some(card) = game.db.get(state.card) else {
-        panic!("definição de {obj} não está no catálogo");
-    };
-    let Some((index, _)) = card.activated().next() else {
-        panic!("'{}' não tem habilidade ativada", card.name);
+    let Some((index, _)) = mtg_core::card::activated_abilities(game.abilities_of(obj)).next() else {
+        panic!("'{}' não tem habilidade ativada", game.card_name(obj));
     };
     index as u16
 }
 
 pub fn has_mana_ability(game: &Game, obj: ObjectId) -> bool {
-    game.state
-        .object(obj)
-        .and_then(|o| game.db.get(o.card))
-        .is_some_and(|c| c.mana_abilities().next().is_some())
+    mtg_core::card::mana_abilities(game.abilities_of(obj)).next().is_some()
 }
 
 /// Contexto de avaliação com fonte, controlador e alvos já escolhidos.

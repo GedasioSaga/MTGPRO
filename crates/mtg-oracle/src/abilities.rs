@@ -515,6 +515,8 @@ fn parse_activated(body: &str, raw: &str) -> Option<Vec<Ability>> {
             cost,
             production,
             restriction: Condition::Always,
+            rider: None,
+            uses_per_turn: None,
             text: raw.to_string(),
         })]);
     }
@@ -805,7 +807,7 @@ fn conjunction(body: &str) -> Option<Parsed> {
 const FIRST_TARGET: ObjRef = ObjRef::Target(0);
 
 fn spec(kind: TargetKind, description: &str) -> TargetSpec {
-    TargetSpec { kind, description: description.to_string() }
+    TargetSpec::single(kind, description)
 }
 
 fn t_creature() -> TargetSpec {

@@ -1,0 +1,411 @@
+/**
+ * O baralho em construção e as contas que o jogador usa para decidir.
+ *
+ * Tudo aqui é função pura sobre dados — nenhuma leitura de rede, nenhum acesso
+ * a `localStorage`, nenhum React. É o que permite conferir curva, cópias e
+ * identidade de cor sem montar a tela.
+ */
+
+/**
+ * Uma carta do catálogo, no recorte que o editor precisa.
+ *
+ * `chave` é a identidade de **regra**, e é o `oracle_id` do Scryfall quando ele
+ * existe. Nunca a impressão: duas artes da mesma carta são a mesma carta na
+ * regra de 4 cópias e no singleton do Commander. Ver `docs/DECK_EDITOR.md`.
+ * Carta curada em Lua entra no catálogo sem `oracle_id`, e aí a chave cai no
+ * nome — que é UNIQUE na tabela `cards`, então continua identificando uma só.
+ */
+export interface CartaCatalogo {
+  chave: string
+  oracleId: string | null
+  nome: string
+  manaCost: string
+  manaValue: number
+  /** Letras WUBRG do custo. */
+  colors: readonly string[]
+  /** Letras WUBRG da identidade — CR 903.4, inclui cor citada no texto. */
+  colorIdentity: readonly string[]
+  typeLine: string
+  rarity: string
+  setCode: string
+  /** `false` quando o motor não sabe jogar a carta. */
+  playable: boolean
+  unsupportedReason: string | null
+  imageArtCrop: string | null
+  imageNormal: string | null
+  /**
+   * Texto de regras, para a previa mostrar o que a carta FAZ e nao so a arte.
+   *
+   * Vazio quando a carta veio de um baralho salvo antes deste campo existir —
+   * a previa entao mostra so a imagem, que e degradacao honesta. Buscar o texto
+   * no hover seria uma requisicao por linha atravessada.
+   */
+  oracleText: string
+  /** Veredito do Scryfall por formato: `legal`, `not_legal`, `banned`… */
+  legalities: Readonly<Record<string, string>>
+}
+
+/** Onde a carta está no baralho. */
+export type Zona = 'principal' | 'reserva' | 'comandante'
+
+export interface EntradaDeck {
+  carta: CartaCatalogo
+  quantidade: number
+  /**
+   * Impressão escolhida para exibição. Fica FORA da identidade de propósito:
+   * trocar a arte não pode trocar a carta.
+   */
+  printingId: string | null
+  /** Imagem da impressão escolhida; `null` usa a padrão da carta. */
+  imagemEscolhida: string | null
+}
+
+export interface Baralho {
+  id: string
+  nome: string
+  /** Slug do formato, como `GET /api/formats` o nomeia. */
+  formato: string
+  principal: readonly EntradaDeck[]
+  reserva: readonly EntradaDeck[]
+  /** CR 903.3 — zona própria, fora do deck principal. */
+  comandante: EntradaDeck | null
+  atualizadoEm: string
+}
+
+/** Teto de cópias que a interface aceita digitar; acima disso é engano. */
+export const MAX_COPIAS_ABSOLUTO = 99
+
+export function chaveDaCarta(oracleId: string | null, nome: string): string {
+  return oracleId ?? nome.toLowerCase()
+}
+
+export function baralhoVazio(formato: string): Baralho {
+  return {
+    id: novoId(),
+    nome: 'Novo baralho',
+    formato,
+    principal: [],
+    reserva: [],
+    comandante: null,
+    atualizadoEm: new Date().toISOString(),
+  }
+}
+
+/**
+ * Identificador local do baralho. `crypto.randomUUID` existe em todo navegador
+ * que roda esta aplicação; o sufixo de tempo é a queda para contexto sem
+ * `crypto` (arquivo aberto por `file://` em navegador antigo).
+ */
+function novoId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `deck-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`
+}
+
+function comCarimbo(baralho: Baralho, mudanca: Partial<Baralho>): Baralho {
+  return { ...baralho, ...mudanca, atualizadoEm: new Date().toISOString() }
+}
+
+export function entradasDa(baralho: Baralho, zona: Zona): readonly EntradaDeck[] {
+  if (zona === 'principal') return baralho.principal
+  if (zona === 'reserva') return baralho.reserva
+  return baralho.comandante === null ? [] : [baralho.comandante]
+}
+
+/**
+ * Quantas cópias da carta o baralho INTEIRO tem — principal, reserva e
+ * comandante somados.
+ *
+ * CR 100.4a: o sideboard conta para o limite de quatro. `mtg-format` não
+ * enxerga sideboard nenhum (a `DeckList` do servidor não tem essa zona), então
+ * quem precisa acertar essa conta é o editor. Contar a menos deixaria montar um
+ * deck que nenhuma mesa aceitaria.
+ */
+export function copiasNoBaralho(baralho: Baralho, chave: string): number {
+  const soma = (entradas: readonly EntradaDeck[]): number =>
+    entradas.reduce((total, e) => (e.carta.chave === chave ? total + e.quantidade : total), 0)
+  return (
+    soma(baralho.principal) +
+    soma(baralho.reserva) +
+    (baralho.comandante?.carta.chave === chave ? baralho.comandante.quantidade : 0)
+  )
+}
+
+/**
+ * Soma da zona. O comandante conta como uma carta do deck (CR 903.5a: são 100
+ * com ele dentro), então `tamanhoDoDeck` o inclui e a reserva fica de fora.
+ */
+export function totalDaZona(entradas: readonly EntradaDeck[]): number {
+  return entradas.reduce((total, e) => total + e.quantidade, 0)
+}
+
+export function tamanhoDoDeck(baralho: Baralho): number {
+  return totalDaZona(baralho.principal) + (baralho.comandante === null ? 0 : 1)
+}
+
+/**
+ * Acrescenta cópias. O limite duro é o do formato, aplicado por quem chama —
+ * aqui só o teto absoluto impede um número que não é deck, é engano de digitação.
+ */
+export function adicionar(
+  baralho: Baralho,
+  zona: Zona,
+  carta: CartaCatalogo,
+  quantidade = 1,
+): Baralho {
+  if (quantidade <= 0) return baralho
+  if (zona === 'comandante') return definirComandante(baralho, carta)
+
+  const atual = entradasDa(baralho, zona)
+  const indice = atual.findIndex((e) => e.carta.chave === carta.chave)
+  let proximo: EntradaDeck[]
+  if (indice >= 0) {
+    proximo = atual.map((e, i) =>
+      i === indice
+        ? { ...e, quantidade: Math.min(MAX_COPIAS_ABSOLUTO, e.quantidade + quantidade) }
+        : e,
+    )
+  } else {
+    proximo = [
+      ...atual,
+      {
+        carta,
+        quantidade: Math.min(MAX_COPIAS_ABSOLUTO, quantidade),
+        printingId: null,
+        imagemEscolhida: null,
+      },
+    ]
+  }
+  return comCarimbo(baralho, zona === 'principal' ? { principal: proximo } : { reserva: proximo })
+}
+
+export function remover(baralho: Baralho, zona: Zona, chave: string, quantidade = 1): Baralho {
+  if (zona === 'comandante') return comCarimbo(baralho, { comandante: null })
+
+  const proximo = entradasDa(baralho, zona)
+    .map((e) => (e.carta.chave === chave ? { ...e, quantidade: e.quantidade - quantidade } : e))
+    .filter((e) => e.quantidade > 0)
+  return comCarimbo(baralho, zona === 'principal' ? { principal: proximo } : { reserva: proximo })
+}
+
+/** Move uma cópia entre principal e reserva sem passar pelo zero. */
+export function mover(baralho: Baralho, de: Zona, para: Zona, chave: string): Baralho {
+  const entrada = entradasDa(baralho, de).find((e) => e.carta.chave === chave)
+  if (entrada === undefined) return baralho
+  return adicionar(remover(baralho, de, chave, 1), para, entrada.carta, 1)
+}
+
+/**
+ * CR 903.3 — o comandante ocupa uma zona só dele, e é sempre uma cópia. Trocar
+ * de comandante devolve o anterior ao deck principal seria adivinhação; ele
+ * simplesmente sai, e quem trocou decide se o quer na lista.
+ */
+export function definirComandante(baralho: Baralho, carta: CartaCatalogo | null): Baralho {
+  if (carta === null) return comCarimbo(baralho, { comandante: null })
+  return comCarimbo(baralho, {
+    comandante: { carta, quantidade: 1, printingId: null, imagemEscolhida: null },
+    // A mesma carta no deck e na zona de comando seriam duas cópias num
+    // formato singleton — tirar do principal é o que o jogador quis dizer.
+    principal: baralho.principal.filter((e) => e.carta.chave !== carta.chave),
+  })
+}
+
+/** Registra a arte escolhida sem tocar em quantidade nem em identidade. */
+export function escolherImpressao(
+  baralho: Baralho,
+  zona: Zona,
+  chave: string,
+  printingId: string | null,
+  imagem: string | null,
+): Baralho {
+  const trocar = (e: EntradaDeck): EntradaDeck =>
+    e.carta.chave === chave ? { ...e, printingId, imagemEscolhida: imagem } : e
+
+  if (zona === 'comandante') {
+    if (baralho.comandante === null) return baralho
+    return comCarimbo(baralho, { comandante: trocar(baralho.comandante) })
+  }
+  const proximo = entradasDa(baralho, zona).map(trocar)
+  return comCarimbo(baralho, zona === 'principal' ? { principal: proximo } : { reserva: proximo })
+}
+
+/**
+ * Troca os dados da carta em todas as zonas, mantendo quantidade e arte.
+ *
+ * É como a versão completa (com `legalities` e `color_identity`) alcança uma
+ * carta que entrou pelo resumo da busca: adicionar espera a resposta do
+ * servidor seria um clique que não responde, então a carta entra com o que a
+ * grade já sabia e melhora quando o `lookup` volta.
+ */
+export function atualizarCarta(baralho: Baralho, carta: CartaCatalogo): Baralho {
+  const trocar = (e: EntradaDeck): EntradaDeck =>
+    e.carta.chave === carta.chave ? { ...e, carta } : e
+  return {
+    ...baralho,
+    principal: baralho.principal.map(trocar),
+    reserva: baralho.reserva.map(trocar),
+    comandante: baralho.comandante === null ? null : trocar(baralho.comandante),
+  }
+}
+
+export function renomear(baralho: Baralho, nome: string): Baralho {
+  return comCarimbo(baralho, { nome })
+}
+
+export function trocarFormato(baralho: Baralho, formato: string): Baralho {
+  return comCarimbo(baralho, { formato })
+}
+
+// ---------------------------------------------------------------------------
+// As três contas que decidem um deck: curva, tipos e identidade
+// ---------------------------------------------------------------------------
+
+/** Última coluna da curva; tudo daí para cima entra junto. */
+export const TOPO_DA_CURVA = 7
+
+export interface ColunaCurva {
+  /** Custo convertido. `TOPO_DA_CURVA` acumula "7 ou mais". */
+  manaValue: number
+  total: number
+}
+
+/**
+ * Curva de mana do deck principal, terrenos fora.
+ *
+ * Terreno não tem custo e entraria inteiro na coluna zero, achatando o desenho
+ * da curva justamente onde ele deveria informar — 24 terrenos viram uma barra
+ * que esmaga todas as outras.
+ */
+export function curvaDeMana(entradas: readonly EntradaDeck[]): ColunaCurva[] {
+  const colunas: ColunaCurva[] = []
+  for (let mv = 0; mv <= TOPO_DA_CURVA; mv += 1) colunas.push({ manaValue: mv, total: 0 })
+  for (const entrada of entradas) {
+    if (ehTerreno(entrada.carta)) continue
+    const indice = Math.min(TOPO_DA_CURVA, Math.max(0, Math.round(entrada.carta.manaValue)))
+    colunas[indice].total += entrada.quantidade
+  }
+  return colunas
+}
+
+/** Ordem em que os tipos aparecem no painel — a mesma de todo deck builder. */
+export const TIPOS_CONTADOS = [
+  'Criatura',
+  'Instantâneo',
+  'Feitiço',
+  'Encantamento',
+  'Artefato',
+  'Planeswalker',
+  'Terreno',
+  'Outro',
+] as const
+
+export type TipoContado = (typeof TIPOS_CONTADOS)[number]
+
+/**
+ * A linha de tipo vem em inglês do Scryfall (`Legendary Creature — Elf Druid`).
+ * A ordem do teste importa: um artefato-criatura conta como criatura, que é
+ * onde o jogador espera vê-lo.
+ */
+export function tipoPrincipal(carta: CartaCatalogo): TipoContado {
+  const linha = carta.typeLine.toLowerCase()
+  if (linha.includes('creature')) return 'Criatura'
+  if (linha.includes('land')) return 'Terreno'
+  if (linha.includes('instant')) return 'Instantâneo'
+  if (linha.includes('sorcery')) return 'Feitiço'
+  if (linha.includes('planeswalker')) return 'Planeswalker'
+  if (linha.includes('enchantment')) return 'Encantamento'
+  if (linha.includes('artifact')) return 'Artefato'
+  return 'Outro'
+}
+
+export function ehTerreno(carta: CartaCatalogo): boolean {
+  return carta.typeLine.toLowerCase().includes('land')
+}
+
+export function ehTerrenoBasico(carta: CartaCatalogo): boolean {
+  const linha = carta.typeLine.toLowerCase()
+  return linha.includes('basic') && linha.includes('land')
+}
+
+export function ehCriaturaLendaria(carta: CartaCatalogo): boolean {
+  const linha = carta.typeLine.toLowerCase()
+  return linha.includes('legendary') && linha.includes('creature')
+}
+
+export function contagemPorTipo(entradas: readonly EntradaDeck[]): Record<TipoContado, number> {
+  const saida = Object.fromEntries(TIPOS_CONTADOS.map((t) => [t, 0])) as Record<TipoContado, number>
+  for (const entrada of entradas) saida[tipoPrincipal(entrada.carta)] += entrada.quantidade
+  return saida
+}
+
+/** Ordem WUBRG — é como toda a interface (e o Scryfall) apresenta cor. */
+export const ORDEM_WUBRG = ['W', 'U', 'B', 'R', 'G'] as const
+
+/**
+ * Identidade de cor do baralho inteiro, comandante incluído.
+ *
+ * Usa `colorIdentity`, não `colors`: um Lightning Helix custa {R}{W} e um
+ * Kozilek's Return não custa branco nenhum mas tem branco na identidade se o
+ * texto citar. Só a identidade responde a pergunta do Commander (CR 903.4).
+ */
+export function identidadeDoBaralho(baralho: Baralho): string[] {
+  const letras = new Set<string>()
+  const acumular = (entradas: readonly EntradaDeck[]): void => {
+    for (const entrada of entradas) for (const cor of entrada.carta.colorIdentity) letras.add(cor)
+  }
+  acumular(baralho.principal)
+  if (baralho.comandante !== null) acumular([baralho.comandante])
+  return ORDEM_WUBRG.filter((letra) => letras.has(letra))
+}
+
+/**
+ * Quantas cartas do deck o motor sabe jogar. É o indicador da casa: separa
+ * "deck legal" de "deck que roda aqui", e sem ele o jogador monta uma lista
+ * bonita que trava na primeira partida.
+ */
+export function contagemJogavel(baralho: Baralho): { jogaveis: number; total: number } {
+  let jogaveis = 0
+  let total = 0
+  const contar = (entradas: readonly EntradaDeck[]): void => {
+    for (const entrada of entradas) {
+      total += entrada.quantidade
+      if (entrada.carta.playable) jogaveis += entrada.quantidade
+    }
+  }
+  contar(baralho.principal)
+  if (baralho.comandante !== null) contar([baralho.comandante])
+  return { jogaveis, total }
+}
+
+/** Custo médio das cartas que não são terreno — o número que a curva resume. */
+export function custoMedio(entradas: readonly EntradaDeck[]): number {
+  let soma = 0
+  let total = 0
+  for (const entrada of entradas) {
+    if (ehTerreno(entrada.carta)) continue
+    soma += entrada.carta.manaValue * entrada.quantidade
+    total += entrada.quantidade
+  }
+  return total === 0 ? 0 : soma / total
+}
+
+/** Agrupa para exibição, na ordem de `TIPOS_CONTADOS`. */
+export function agruparPorTipo(
+  entradas: readonly EntradaDeck[],
+): { tipo: TipoContado; entradas: EntradaDeck[] }[] {
+  const grupos = new Map<TipoContado, EntradaDeck[]>()
+  for (const entrada of entradas) {
+    const tipo = tipoPrincipal(entrada.carta)
+    const lista = grupos.get(tipo)
+    if (lista === undefined) grupos.set(tipo, [entrada])
+    else lista.push(entrada)
+  }
+  return TIPOS_CONTADOS.filter((tipo) => grupos.has(tipo)).map((tipo) => ({
+    tipo,
+    entradas: [...(grupos.get(tipo) ?? [])].sort((a, b) => {
+      if (a.carta.manaValue !== b.carta.manaValue) return a.carta.manaValue - b.carta.manaValue
+      return a.carta.nome.localeCompare(b.carta.nome, 'en')
+    }),
+  }))
+}

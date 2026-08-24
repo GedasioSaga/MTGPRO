@@ -1,0 +1,901 @@
+//! Família **habilidade estática**.
+//!
+//! Estática é o que vale sem gatilho e sem custo: "Creatures you control get
+//! +1/+1". O despachante começa recusando parágrafo que comece com gatilho —
+//! sem essa guarda, um " get " no meio de um gatilho não reconhecido faz o
+//! reconhecedor de bônus engasgar e a carta reporta um motivo que não tem nada
+//! a ver com o problema real, poluindo o relatório de cobertura.
+//!
+//! Estática nova = uma função aqui + uma linha em `STATIC_RULES`.
+
+use mtg_core::card::{Ability, StaticAbility, StaticMod};
+use mtg_core::ir::{Cmp, Condition, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
+use mtg_core::types::CardType;
+
+use crate::parse::{parse_word_number, Parsed, Unsupported};
+
+use super::amount::parse_whole_pt_bonus;
+use super::counters::counter_kind;
+use super::keyword::parse_keyword_line;
+use super::registry;
+use super::selector::{parse_filter_phrase, parse_selector_phrase, subtype_of};
+use super::text::{color_by_name, trim_for_reason};
+
+pub(super) fn parse_static(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    // Texto que começa com gatilho não é estático. Sem esta guarda, um " get "
+    // no meio de um gatilho não reconhecido faz o parser estático engasgar e
+    // reportar um motivo que não tem nada a ver com o problema real.
+    for prefix in ["when ", "whenever ", "at the beginning "] {
+        if lower.starts_with(prefix) {
+            return Err(Unsupported::new(format!("gatilho '{}'", trim_for_reason(lower))));
+        }
+    }
+    // "As long as ..." precede as regras cruas porque ela recorta a condicao e
+    // devolve o resto do paragrafo para as MESMAS regras. Deixada para depois,
+    // nenhuma delas casaria: o pedaco de condicao gruda no sujeito ou no bonus.
+    let conditioned = as_long_as(lower, original);
+    if !conditioned.is_empty() {
+        return Ok(conditioned);
+    }
+    // Conjuncao antes da tabela: quem le " and has " tem de ganhar de
+    // `singular_pt_bonus`, senao ela fica com o " gets " e devolve so o bonus.
+    let conjuncao = regras_de_conjuncao(lower, original)?;
+    if !conjuncao.is_empty() {
+        return Ok(conjuncao);
+    }
+    for &rule in registry::STATIC_RULES {
+        let found = rule(lower, original)?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// Regras que leem CONJUNCAO, tentadas antes de `STATIC_RULES`.
+///
+/// Ficam fora do `registry` de proposito: aquela tabela e o ponto de encontro
+/// de todas as familias, e em 21/08/2026 cinco compiladores editam o modulo em
+/// paralelo — uma linha nova ali e conflito garantido. A ordem que importa e a
+/// mesma dos dois jeitos, porque quem chama esta funcao ja a chama primeiro.
+fn regras_de_conjuncao(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    pt_bonus_com_palavra_chave(lower, original)
+}
+
+/// Monta a estática já com a condição e o texto, que são iguais em todas.
+fn build(affects: Selector, modification: StaticMod, original: &str) -> Ability {
+    Ability::Static(StaticAbility {
+        condition: Condition::Always,
+        affects,
+        modification,
+        text: original.to_string(),
+    })
+}
+
+/// "Creatures you control get +1/+1." / "Other Elves you control get +1/+1."
+pub(super) fn plural_pt_bonus(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    let Some((subject, bonus)) = lower.split_once(" get ") else {
+        return Ok(Vec::new());
+    };
+    let Some((p, t)) = parse_whole_pt_bonus(bonus) else {
+        return Ok(Vec::new());
+    };
+    let affects = parse_selector_phrase(subject)?;
+    let modification = StaticMod::ModifyPT(Value::Const(p), Value::Const(t));
+    Ok(vec![build(affects, modification, original)])
+}
+
+/// "~ gets +1/+0."
+pub(super) fn singular_pt_bonus(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    let Some((subject, bonus)) = lower.split_once(" gets ") else {
+        return Ok(Vec::new());
+    };
+    let Some((p, t)) = parse_whole_pt_bonus(bonus) else {
+        return Ok(Vec::new());
+    };
+    let affects = parse_selector_phrase(subject)?;
+    let modification = StaticMod::ModifyPT(Value::Const(p), Value::Const(t));
+    Ok(vec![build(affects, modification, original)])
+}
+
+/// "Enchanted creature gets +2/+2 and has trample." / "Insects you control get
+/// +1/+1 and have deathtouch."
+///
+/// DUAS habilidades de um paragrafo so: `ModifyPT` e camada 7c e
+/// `GrantKeywords` e camada 6, e `engine/layers.rs` as aplica em separado
+/// (`StaticMod::ModifyPT` e `StaticMod::GrantKeywords` sao ramos distintos do
+/// mesmo `match`) — conferi antes de emitir. Ate 21/08/2026 nao havia regra
+/// nenhuma para a conjuncao: `parse_whole_pt_bonus` exige UMA palavra, entao
+/// "+1/+1 and has trample" nao era bonus, `grant_keywords` tentava ler
+/// "enchanted creature gets +1/+1" como sujeito, e a CARTA INTEIRA caia.
+pub(super) fn pt_bonus_com_palavra_chave(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    // O oraculo concorda o verbo com o sujeito: singular "gets ... and has",
+    // plural "get ... and have". Misturar os pares aceitaria texto que a carta
+    // nao imprime, e nao ha carta nenhuma a ganhar com isso.
+    for (verbo, conector) in [(" gets ", " and has "), (" get ", " and have ")] {
+        let Some((subject, tail)) = lower.split_once(verbo) else { continue };
+        let Some((bonus, granted)) = tail.split_once(conector) else { continue };
+        let Some((p, t)) = parse_whole_pt_bonus(bonus) else { continue };
+        // Tudo-ou-nada: palavra-chave nao reconhecida derruba o paragrafo
+        // inteiro. Devolver so o bonus imprimiria outra carta — criatura com
+        // +2/+2 e sem atropelar —, e teste de cobertura nenhum pega isso.
+        let Some(kws) = parse_keyword_line(granted.trim()) else { continue };
+        let affects = parse_selector_phrase(subject)?;
+        // Ordem = ordem do texto impresso: e o que a UI e o log da partida
+        // mostram.
+        return Ok(vec![
+            build(
+                affects.clone(),
+                StaticMod::ModifyPT(Value::Const(p), Value::Const(t)),
+                original,
+            ),
+            build(affects, StaticMod::GrantKeywords(kws), original),
+        ]);
+    }
+    Ok(Vec::new())
+}
+
+/// "Creatures you control have flying."
+pub(super) fn grant_keywords(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    for connector in [" have ", " has "] {
+        if let Some((subject, granted)) = lower.split_once(connector) {
+            if let Some(kws) = parse_keyword_line(granted.trim()) {
+                let affects = parse_selector_phrase(subject)?;
+                return Ok(vec![build(affects, StaticMod::GrantKeywords(kws), original)]);
+            }
+        }
+    }
+    Ok(Vec::new())
+}
+
+pub(super) fn cant_block(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    if lower != "~ can't block" {
+        return Ok(Vec::new());
+    }
+    let affects = Selector::battlefield(Filter::IsSelf);
+    Ok(vec![build(affects, StaticMod::CantBlock, original)])
+}
+
+pub(super) fn cant_attack(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    if lower != "~ can't attack" {
+        return Ok(Vec::new());
+    }
+    let affects = Selector::battlefield(Filter::IsSelf);
+    Ok(vec![build(affects, StaticMod::CantAttack, original)])
+}
+
+// ---------------------------------------------------------------------------
+// Custo de lançamento
+// ---------------------------------------------------------------------------
+
+/// "Artifact spells you cast cost {1} less to cast." / "Noncreature spells cost
+/// {1} more to cast."
+///
+/// Só a forma que o motor sabe executar. `cast::cost_delta` varre o campo de
+/// batalha à procura de estáticas, então o modificador tem de morar num
+/// permanente e falar de OUTRA mágica. "This spell costs {1} less to cast" —
+/// afinidade e parentes — descreve a carta enquanto ela ainda está na mão, zona
+/// que aquela varredura não visita: aceitá-la daria uma carta que cobra o custo
+/// cheio e mente no log.
+pub(super) fn spell_cost_modifier(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    let Some((subject, tail)) = lower.split_once(" cost {") else {
+        return Ok(Vec::new());
+    };
+    let Some((digits, direction)) = tail.split_once("} ") else {
+        return Ok(Vec::new());
+    };
+    // CR 601.2f — redução só corta mana genérico, e é assim que o motor aplica
+    // o saldo. "{B} more to cast" pede um símbolo colorido novo, outra coisa.
+    let Ok(n) = digits.parse::<i32>() else {
+        return Ok(Vec::new());
+    };
+    let Some(filter) = spell_filter(subject) else {
+        return Ok(Vec::new());
+    };
+    let modification = match direction {
+        "less to cast" => StaticMod::CostReduction(Value::Const(n), filter.clone()),
+        "more to cast" => StaticMod::CostIncrease(Value::Const(n), filter.clone()),
+        _ => return Ok(Vec::new()),
+    };
+    // `affects` não é lido no cálculo de custo — quem manda ali é o filtro de
+    // dentro do `StaticMod`. Fica o conjunto honesto mesmo assim, porque é o
+    // que a UI mostra.
+    let affects = Selector { zone: ZoneScope::Stack, filter, owner_scope: None, max: None };
+    Ok(vec![build(affects, modification, original)])
+}
+
+/// Sujeito de modificador de custo: "white creature spells you cast".
+///
+/// Não passa por [`super::selector`] de propósito: o léxico de lá é de
+/// substantivo de campo de batalha, e mágica tem tipo que nunca vira
+/// permanente ("instant", "sorcery"). Qualquer palavra fora desta lista curta
+/// devolve `None`, e a carta continua não jogável — é o que precisa acontecer
+/// com "spells you cast from your graveyard", que o motor não sabe restringir.
+fn spell_filter(subject: &str) -> Option<Filter> {
+    let (head, caster) = match subject.strip_suffix(" you cast") {
+        Some(head) => (head, Some(PlayerRef::You)),
+        None => match subject.strip_suffix(" your opponents cast") {
+            Some(head) => (head, Some(PlayerRef::Opponents)),
+            None => (subject, None),
+        },
+    };
+    let base = spell_type_filter(head.strip_suffix("spells")?.trim())?;
+    Some(match caster {
+        Some(who) => Filter::And(vec![base, Filter::ControlledBy(who)]),
+        None => base,
+    })
+}
+
+/// "instant and sorcery" -> `Or`; "white creature" -> `And`; "" -> qualquer.
+fn spell_type_filter(head: &str) -> Option<Filter> {
+    if head.is_empty() {
+        return Some(Filter::Any);
+    }
+    let mut alternatives = Vec::new();
+    for alternative in head.split(" and ") {
+        let mut parts = Vec::new();
+        for word in alternative.split_whitespace() {
+            parts.push(spell_word_filter(word)?);
+        }
+        alternatives.push(match parts.len() {
+            0 => return None,
+            1 => parts.pop()?,
+            _ => Filter::And(parts),
+        });
+    }
+    Some(if alternatives.len() == 1 { alternatives.pop()? } else { Filter::Or(alternatives) })
+}
+
+fn spell_word_filter(word: &str) -> Option<Filter> {
+    if let Some(t) = spell_card_type(word) {
+        return Some(Filter::HasType(t));
+    }
+    if let Some(rest) = word.strip_prefix("non") {
+        if let Some(t) = spell_card_type(rest) {
+            return Some(Filter::Not(Box::new(Filter::HasType(t))));
+        }
+        return color_by_name(rest).map(|c| Filter::Not(Box::new(Filter::HasColor(c))));
+    }
+    if let Some(color) = color_by_name(word) {
+        return Some(Filter::HasColor(color));
+    }
+    // "Dragon spells you cast cost {1} less to cast": o desconto olha o SUBTIPO
+    // da mágica na pilha, e `cast::cost_delta` já resolve `HasSubtype` por
+    // `query::matches_filter` — conferi antes de emitir. O léxico de subtipo é
+    // o mesmo do seletor, fechado por lista, então "commander spells" e
+    // "historic spells" continuam caindo, que é o certo enquanto não houver
+    // filtro para supertipo de mágica. (21/08/2026)
+    if let Some(sub) = subtype_of(word) {
+        return Some(Filter::HasSubtype(sub));
+    }
+    match word {
+        "colorless" => Some(Filter::Colorless),
+        "multicolored" => Some(Filter::Multicolored),
+        _ => None,
+    }
+}
+
+fn spell_card_type(word: &str) -> Option<CardType> {
+    let t = match word {
+        "artifact" => CardType::Artifact,
+        "battle" => CardType::Battle,
+        "creature" => CardType::Creature,
+        "enchantment" => CardType::Enchantment,
+        "instant" => CardType::Instant,
+        "land" => CardType::Land,
+        "planeswalker" => CardType::Planeswalker,
+        "sorcery" => CardType::Sorcery,
+        _ => return None,
+    };
+    Some(t)
+}
+
+// ---------------------------------------------------------------------------
+// "As long as ..." — a condição da habilidade estática (CR 613.1, camada 7)
+// ---------------------------------------------------------------------------
+
+/// "As long as you control a Forest, ~ gets +1/+1" e a forma espelhada
+/// "~ gets +1/+1 as long as you control a Forest".
+///
+/// A condição de uma estática é **propriedade da habilidade**, não do efeito: o
+/// motor a reavalia a cada consulta de camadas (`layers::collect_static_mods`
+/// chama `eval_condition` antes de olhar para `affects`), então basta carimbar
+/// o `Condition` no `StaticAbility` que o resto já funciona. Isso é o oposto de
+/// "ganha voar até o fim do turno enquanto ...", que é duração de um efeito de
+/// resolução e não passa por aqui.
+///
+/// Falha devolvendo `Vec` vazio, nunca `Err`: parágrafo com "as long as" que
+/// esta função não entende continua caindo no motivo genérico de antes, e assim
+/// nenhuma carta que já compilava muda de comportamento por causa daqui.
+///
+/// A condição é carimbada em TODAS as estáticas que o corpo rendeu (21/08/2026,
+/// junto da virada do despachante para `Vec`): em "as long as X, ~ gets +1/+1
+/// and has flying" o "as long as" governa a frase inteira, então as duas
+/// habilidades nascem com a mesma condição. Carimbar só na primeira daria uma
+/// carta que perde o bônus quando X sai e mantém o voar para sempre.
+fn as_long_as(lower: &str, original: &str) -> Vec<Ability> {
+    let Some((condition_text, body)) = split_condition(lower) else {
+        return Vec::new();
+    };
+    let Some((condition, antecedent)) = parse_condition(&condition_text) else {
+        return Vec::new();
+    };
+    let Some(antecedent) = antecedent else {
+        return Vec::new();
+    };
+    let body = resolve_pronoun(&body, antecedent);
+    let found = run_static_rules(&body, original);
+    let mut out = Vec::with_capacity(found.len());
+    for ability in found {
+        // Só estática tem `Condition` no lugar certo. Qualquer outra família que
+        // aparecesse aqui perderia a condição em silêncio, e a carta jogaria com
+        // o efeito ligado o tempo todo — por isso o parágrafo inteiro é
+        // devolvido ao motivo genérico em vez de meia habilidade.
+        let Ability::Static(mut stat) = ability else {
+            return Vec::new();
+        };
+        // O texto guardado é o parágrafo inteiro, com a condição: é o que a UI
+        // mostra, e mostrar só o pedaço recortado seria imprimir outra carta.
+        stat.condition = condition.clone();
+        stat.text = original.to_string();
+        out.push(Ability::Static(stat));
+    }
+    out
+}
+
+/// Separa condição e corpo, nas duas ordens em que o oráculo escreve.
+///
+/// A forma com a condição à frente termina na primeira vírgula; a forma com a
+/// condição atrás começa na ÚLTIMA ocorrência de " as long as " — assim
+/// "~ gets +1/+1 as long as X as long as Y" sobra com um "as long as" no corpo
+/// e é recusada pelas regras de baixo, em vez de virar meia carta.
+fn split_condition(lower: &str) -> Option<(String, String)> {
+    if let Some(rest) = lower.strip_prefix("as long as ") {
+        let (condition, body) = rest.split_once(", ")?;
+        return Some((condition.trim().to_string(), body.trim().to_string()));
+    }
+    let (body, condition) = lower.rsplit_once(" as long as ")?;
+    let body = body.trim().trim_end_matches(',').trim();
+    if body.is_empty() {
+        return None;
+    }
+    // "it's untapped" atrás do corpo retoma o sujeito do corpo. À frente não há
+    // antecedente nenhum, e por isso a troca só acontece nesta ordem.
+    let condition = match subject_of_body(body) {
+        Some(subject) => replace_leading_pronoun(condition.trim(), subject),
+        None => condition.trim().to_string(),
+    };
+    Some((condition, body.to_string()))
+}
+
+/// Sujeito do corpo: o que vem antes do verbo da modificação.
+fn subject_of_body(body: &str) -> Option<&str> {
+    for verb in [" gets ", " get ", " has ", " have ", " can't "] {
+        if let Some((subject, _)) = body.split_once(verb) {
+            let subject = subject.trim();
+            if !subject.is_empty() {
+                return Some(subject);
+            }
+        }
+    }
+    None
+}
+
+/// "it's untapped" -> "<sujeito> is untapped".
+fn replace_leading_pronoun(condition: &str, subject: &str) -> String {
+    // "it's your turn" não tem antecedente: o "it" ali é o sujeito vazio do
+    // inglês, e trocá-lo por um permanente produziria condição absurda.
+    if condition == "it's your turn" {
+        return condition.to_string();
+    }
+    if let Some(rest) = condition.strip_prefix("it's ") {
+        return format!("{subject} is {rest}");
+    }
+    for pronoun in ["it ", "he ", "she "] {
+        if let Some(rest) = condition.strip_prefix(pronoun) {
+            return format!("{subject} {rest}");
+        }
+    }
+    condition.to_string()
+}
+
+/// Troca o pronome que abre o corpo pelo sintagma que a condição fixou.
+///
+/// "As long as enchanted creature is green, it gets +1/+1": o "it" é a criatura
+/// encantada, não a aura. Sem a troca o sujeito do corpo não é sintagma nenhum
+/// e a frase inteira cai.
+fn resolve_pronoun(body: &str, antecedent: &str) -> String {
+    for pronoun in ["it ", "he ", "she "] {
+        if let Some(rest) = body.strip_prefix(pronoun) {
+            return format!("{antecedent} {rest}");
+        }
+    }
+    body.to_string()
+}
+
+/// Roda o corpo pelas regras estáticas normais, sem propagar recusa.
+///
+/// Recusa aqui não é "o IR não expressa isto" — é "a condição eu entendi, o
+/// resto não". Virar `Err` trocaria o motivo de cobertura de todas essas cartas
+/// por um menos informativo sem tornar nenhuma jogável.
+fn run_static_rules(body: &str, original: &str) -> Vec<Ability> {
+    // Mesma precedencia do caminho sem condicao: o corpo de um "as long as" e
+    // justamente onde a conjuncao mais aparece ("..., this creature gets +1/+1
+    // and has flying").
+    let conjuncao = regras_de_conjuncao(body, original).unwrap_or_default();
+    if !conjuncao.is_empty() {
+        return conjuncao;
+    }
+    for &rule in registry::STATIC_RULES {
+        let found = rule(body, original).unwrap_or_default();
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    Vec::new()
+}
+
+/// Sintagma que um pronome do corpo retoma quando a condição fala do jogador ou
+/// do estado do jogo, e não de um objeto.
+const SELF_PHRASE: &str = "~";
+
+/// Sintagma que `parse_selector_phrase` traduz para `Filter::AttachedHost`.
+const ATTACHED_PHRASE: &str = "enchanted creature";
+
+/// Texto da condição -> [`Condition`], mais o sintagma a que um pronome
+/// posterior se refere.
+pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static str>)> {
+    let t = text.trim();
+    if t == "it's your turn" {
+        return Some((Condition::IsYourTurn, Some(SELF_PHRASE)));
+    }
+    for (prefix, who) in [
+        ("you control ", PlayerRef::You),
+        ("an opponent controls ", PlayerRef::Opponents),
+        ("your opponents control ", PlayerRef::Opponents),
+    ] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            return control_condition(rest, who).map(|c| (c, Some(SELF_PHRASE)));
+        }
+    }
+    if let Some(rest) = t.strip_prefix("you have ") {
+        return player_condition(rest).map(|c| (c, Some(SELF_PHRASE)));
+    }
+    if let Some(rest) = t.strip_prefix("there are ") {
+        return graveyard_condition(rest).map(|c| (c, Some(SELF_PHRASE)));
+    }
+    object_condition(t)
+}
+
+/// "an artifact", "three or more artifacts", "no creatures", "exactly one
+/// creature", já sem o "you control" da frente.
+fn control_condition(rest: &str, who: PlayerRef) -> Option<Condition> {
+    let rest = rest.trim();
+    if let Some(tail) = rest.strip_prefix("no ") {
+        return Some(Condition::Not(Box::new(Condition::Exists(owned_selector(tail, who)?))));
+    }
+    for (marker, cmp) in [(" or more ", Cmp::Ge), (" or fewer ", Cmp::Le)] {
+        if let Some((count, noun)) = rest.split_once(marker) {
+            let n = parse_word_number(count)?;
+            let selector = owned_selector(noun, who)?;
+            return Some(Condition::Compare(Value::Count(selector), cmp, Value::Const(n)));
+        }
+    }
+    if let Some(tail) = rest.strip_prefix("exactly ") {
+        let (count, noun) = tail.split_once(' ')?;
+        let n = parse_word_number(count)?;
+        let selector = owned_selector(noun, who)?;
+        return Some(Condition::Compare(Value::Count(selector), Cmp::Eq, Value::Const(n)));
+    }
+    Some(Condition::Exists(owned_selector(rest, who)?))
+}
+
+/// Sintagma de campo de batalha com o dono já dito pelo verbo "control".
+///
+/// Dono repetido dentro do sintagma ("you control a creature you control") não é
+/// frase de oráculo; se aparecer, é sinal de corte errado e a condição inteira é
+/// recusada em vez de escolher um dos dois.
+fn owned_selector(phrase: &str, who: PlayerRef) -> Option<Selector> {
+    let mut selector = parse_selector_phrase(phrase.trim()).ok()?;
+    if selector.owner_scope.is_some() {
+        return None;
+    }
+    selector.owner_scope = Some(who);
+    Some(selector)
+}
+
+/// "seven or more cards in hand", "no cards in hand", "30 or more life".
+fn player_condition(rest: &str) -> Option<Condition> {
+    let rest = rest.trim();
+    if rest == "no cards in hand" {
+        let hand = Value::CardsInHandOf(PlayerRef::You);
+        return Some(Condition::Compare(hand, Cmp::Eq, Value::Const(0)));
+    }
+    for (marker, cmp) in [(" or more ", Cmp::Ge), (" or fewer ", Cmp::Le), (" or less ", Cmp::Le)]
+    {
+        let Some((count, what)) = rest.split_once(marker) else { continue };
+        let n = parse_word_number(count)?;
+        let value = match what.trim() {
+            "life" => Value::LifeOf(PlayerRef::You),
+            "cards in hand" => Value::CardsInHandOf(PlayerRef::You),
+            _ => return None,
+        };
+        return Some(Condition::Compare(value, cmp, Value::Const(n)));
+    }
+    None
+}
+
+/// "seven or more cards in your graveyard" — o Limiar e parentes.
+///
+/// "five or more mana values among cards in your graveyard" e "four or more card
+/// types among cards in your graveyard" ficam de fora de propósito: as duas
+/// pedem contagem de valores DISTINTOS, e `Value::Count` conta objetos.
+/// Compilá-las daria um número maior que o certo em toda partida.
+fn graveyard_condition(rest: &str) -> Option<Condition> {
+    for (marker, cmp) in [(" or more ", Cmp::Ge), (" or fewer ", Cmp::Le)] {
+        let Some((count, tail)) = rest.split_once(marker) else { continue };
+        let n = parse_word_number(count)?;
+        let noun = tail.strip_suffix(" in your graveyard")?;
+        if noun.contains(" among ") {
+            return None;
+        }
+        let phrase = parse_filter_phrase(noun).ok()?;
+        if phrase.owner.is_some() {
+            return None;
+        }
+        let selector = Selector {
+            zone: ZoneScope::Graveyard,
+            filter: phrase.filter,
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        return Some(Condition::Compare(Value::Count(selector), cmp, Value::Const(n)));
+    }
+    None
+}
+
+/// "~ is untapped", "enchanted creature is green", "~ has seven or more quest
+/// counters on it".
+fn object_condition(t: &str) -> Option<(Condition, Option<&'static str>)> {
+    if let Some((subject, rest)) = t.split_once(" is ") {
+        let (obj, antecedent) = condition_subject(subject)?;
+        let filter = state_filter(rest.trim())?;
+        return Some((Condition::Matches(obj, filter), Some(antecedent)));
+    }
+    if let Some((subject, rest)) = t.split_once(" has ") {
+        let (obj, antecedent) = condition_subject(subject)?;
+        return counter_condition(obj, rest.trim()).map(|c| (c, Some(antecedent)));
+    }
+    None
+}
+
+/// De quem a condição fala, e como o corpo vai chamá-lo depois.
+///
+/// Só a própria fonte e o que ela tem anexado: são as duas referências que o
+/// motor resolve sem alvo escolhido. "enchanted player" fica fora porque jogador
+/// não é objeto e `ObjRef::Attached` não o alcança.
+fn condition_subject(subject: &str) -> Option<(ObjRef, &'static str)> {
+    let s = subject.trim();
+    if s == "~" {
+        return Some((ObjRef::SelfObject, SELF_PHRASE));
+    }
+    for prefix in ["enchanted ", "equipped "] {
+        if let Some(noun) = s.strip_prefix(prefix) {
+            if noun != "player" {
+                return Some((ObjRef::Attached, ATTACHED_PHRASE));
+            }
+        }
+    }
+    None
+}
+
+/// O predicado depois de "is": cor, tipo, subtipo ou estado.
+///
+/// Cor sozinha vem antes porque o léxico de sintagma exige substantivo, e
+/// "green" não tem um. Pelo mesmo motivo o adjetivo solto ("untapped",
+/// "legendary", "attacking") é tentado com "permanent" reposto: é o sintagma
+/// completo que o léxico sabe ler, e a reposição não abre a porta para palavra
+/// desconhecida — "equipped" e "monstrous" continuam caindo, que é o certo
+/// enquanto o IR não tiver esses estados.
+fn state_filter(rest: &str) -> Option<Filter> {
+    if let Some(color) = color_by_name(rest) {
+        return Some(Filter::HasColor(color));
+    }
+    if let Ok(phrase) = parse_filter_phrase(rest) {
+        return phrase.owner.is_none().then_some(phrase.filter);
+    }
+    let phrase = parse_filter_phrase(&format!("{rest} permanent")).ok()?;
+    phrase.owner.is_none().then_some(phrase.filter)
+}
+
+/// "a +1/+1 counter on it", "seven or more quest counters on it".
+fn counter_condition(obj: ObjRef, rest: &str) -> Option<Condition> {
+    let rest = rest.strip_suffix(" on it")?;
+    if let Some(kind) = rest.strip_prefix("a ").and_then(|r| r.strip_suffix(" counter")) {
+        return Some(Condition::Matches(obj, Filter::HasCounter(counter_kind(kind)?)));
+    }
+    for (marker, cmp) in [(" or more ", Cmp::Ge), (" or fewer ", Cmp::Le)] {
+        let Some((count, kind)) = rest.split_once(marker) else { continue };
+        let n = parse_word_number(count)?;
+        let kind = counter_kind(kind.strip_suffix(" counters")?)?;
+        return Some(Condition::Compare(Value::CountersOn(obj, kind), cmp, Value::Const(n)));
+    }
+    None
+}
+
+#[cfg(test)]
+mod as_long_as_tests {
+    use super::*;
+    use mtg_core::ir::Keyword;
+    use mtg_core::mana::Color;
+    use mtg_core::types::CounterKind;
+
+    /// O parágrafo já chega normalizado pelo `text.rs`: minúsculo, sem
+    /// texto-lembrete, sem ponto final e com o nome próprio trocado por `~`.
+    ///
+    /// Exige UMA habilidade porque todo caso deste módulo é de uma só. Desde
+    /// 21/08/2026 `parse_static` devolve `Vec` — a exigência de tamanho 1 aqui é
+    /// deliberada: se um dia uma destas frases render duas, o teste falha e
+    /// alguém tem de olhar, em vez de a segunda sumir em silêncio.
+    fn compile(par: &str) -> StaticAbility {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a)]) => a.clone(),
+            other => panic!("não compilou como estática única: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Ordem = ordem do texto impresso. A `Condition` tem de ser carimbada nas
+    /// DUAS, senão o bônus fica condicionado e a palavra-chave vale sempre.
+    fn duas(par: &str) -> (StaticAbility, StaticAbility) {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a), Ability::Static(b)]) => (a.clone(), b.clone()),
+            other => panic!("não compilou como DUAS estáticas: {other:?}"),
+        }
+    }
+
+    /// `cast::cost_delta` resolve o `Filter` de dentro do `StaticMod` por
+    /// `query::matches_filter`, que sabe `HasSubtype` — o desconto por subtipo
+    /// é executado, não só compilado.
+    #[test]
+    fn desconto_por_subtipo_de_magica() {
+        let a = compile("dragon spells you cast cost {1} less to cast");
+        assert_eq!(
+            a.modification,
+            StaticMod::CostReduction(
+                Value::Const(1),
+                Filter::And(vec![
+                    Filter::HasSubtype("Dragon".to_string()),
+                    Filter::ControlledBy(PlayerRef::You),
+                ])
+            )
+        );
+        // Supertipo de mágica não tem filtro: continua caindo, que é o certo.
+        recusa("historic spells you cast cost {1} less to cast");
+    }
+
+    #[test]
+    fn conjuncao_de_bonus_e_palavra_chave() {
+        let (pt, kw) = duas("enchanted creature gets +2/+2 and has trample");
+        assert_eq!(pt.affects, Selector::battlefield(Filter::AttachedHost));
+        assert_eq!(pt.modification, StaticMod::ModifyPT(Value::Const(2), Value::Const(2)));
+        assert_eq!(kw.affects, Selector::battlefield(Filter::AttachedHost));
+        assert_eq!(kw.modification, StaticMod::GrantKeywords(vec![Keyword::Trample]));
+        assert_eq!(pt.condition, Condition::Always);
+        assert_eq!(kw.condition, Condition::Always);
+    }
+
+    #[test]
+    fn conjuncao_no_plural_concorda_o_verbo() {
+        let (pt, kw) = duas("creatures you control get +1/+1 and have flying");
+        let alvo = Selector::battlefield(Filter::HasType(CardType::Creature)).yours();
+        assert_eq!(pt.affects, alvo);
+        assert_eq!(pt.modification, StaticMod::ModifyPT(Value::Const(1), Value::Const(1)));
+        assert_eq!(kw.modification, StaticMod::GrantKeywords(vec![Keyword::Flying]));
+    }
+
+    #[test]
+    fn conjuncao_com_duas_palavras_chave() {
+        let (_, kw) = duas("equipped creature gets +1/+0 and has first strike and vigilance");
+        assert_eq!(
+            kw.modification,
+            StaticMod::GrantKeywords(vec![Keyword::FirstStrike, Keyword::Vigilance])
+        );
+    }
+
+    /// A condição vale para as DUAS metades. Carimbá-la só na primeira daria uma
+    /// criatura que voa o tempo todo e só recebe o bônus com o artefato em jogo.
+    #[test]
+    fn conjuncao_dentro_de_as_long_as() {
+        let par = "as long as you control an artifact, ~ gets +2/+0 and has flying";
+        let (pt, kw) = duas(par);
+        let esperada =
+            Condition::Exists(Selector::battlefield(Filter::HasType(CardType::Artifact)).yours());
+        assert_eq!(pt.condition, esperada);
+        assert_eq!(kw.condition, esperada);
+        assert_eq!(pt.modification, StaticMod::ModifyPT(Value::Const(2), Value::Const(0)));
+        assert_eq!(kw.modification, StaticMod::GrantKeywords(vec![Keyword::Flying]));
+    }
+
+    /// Tudo-ou-nada: palavra-chave que o IR não tem derruba o parágrafo inteiro.
+    /// Emitir só o bônus imprimiria outra carta, e nenhum teste de cobertura
+    /// pegaria isso.
+    #[test]
+    fn palavra_chave_desconhecida_derruba_o_paragrafo_inteiro() {
+        recusa("enchanted creature gets +1/+1 and has bushido 2");
+        recusa("enchanted creature gets +1/+1 and has base power and toughness 4/4");
+    }
+
+    #[test]
+    fn condicao_a_frente() {
+        // Floresta é SUBTIPO, não tipo: "you control a Forest" liga com a
+        // Floresta Nevada e com a Ilha-Floresta, e não liga com um terreno
+        // qualquer. Trocar por `HasType(Land)` mudaria a carta.
+        let a = compile("as long as you control a forest, ~ gets +1/+1");
+        assert_eq!(
+            a.condition,
+            Condition::Exists(
+                Selector::battlefield(Filter::HasSubtype("Forest".to_string())).yours()
+            )
+        );
+        assert_eq!(a.modification, StaticMod::ModifyPT(Value::Const(1), Value::Const(1)));
+        let a = compile("as long as you control an artifact, ~ has menace");
+        assert_eq!(
+            a.condition,
+            Condition::Exists(
+                Selector::battlefield(Filter::HasType(CardType::Artifact)).yours()
+            )
+        );
+    }
+
+    #[test]
+    fn condicao_atras() {
+        let a = compile("~ gets +1/+2 as long as you control an artifact");
+        assert_eq!(
+            a.condition,
+            Condition::Exists(Selector::battlefield(Filter::HasType(CardType::Artifact)).yours())
+        );
+        assert_eq!(a.affects, Selector::battlefield(Filter::IsSelf));
+    }
+
+    #[test]
+    fn contagem_de_permanentes() {
+        let a = compile("as long as you control three or more artifacts, ~ gets +2/+2");
+        let esperado = Selector::battlefield(Filter::HasType(CardType::Artifact)).yours();
+        assert_eq!(
+            a.condition,
+            Condition::Compare(Value::Count(esperado), Cmp::Ge, Value::Const(3))
+        );
+    }
+
+    #[test]
+    fn oponente_sem_criaturas() {
+        let a = compile("as long as your opponents control no creatures, ~ has indestructible");
+        assert_eq!(
+            a.condition,
+            Condition::Not(Box::new(Condition::Exists(Selector::creatures().opponents())))
+        );
+    }
+
+    #[test]
+    fn encantada_e_o_pronome_dela() {
+        // "it" retoma a criatura encantada, não a aura: sem a troca o sujeito do
+        // corpo não é sintagma nenhum e o parágrafo inteiro cairia.
+        let a = compile("as long as enchanted creature is white, it gets +1/+2");
+        assert_eq!(a.condition, Condition::Matches(ObjRef::Attached, Filter::HasColor(Color::White)));
+        assert_eq!(a.affects, Selector::battlefield(Filter::AttachedHost));
+        assert_eq!(a.modification, StaticMod::ModifyPT(Value::Const(1), Value::Const(2)));
+    }
+
+    #[test]
+    fn equipada_com_subtipo() {
+        let a = compile("as long as equipped creature is a human, it has lifelink");
+        assert_eq!(
+            a.condition,
+            Condition::Matches(ObjRef::Attached, Filter::HasSubtype("Human".to_string()))
+        );
+        assert_eq!(a.modification, StaticMod::GrantKeywords(vec![Keyword::Lifelink]));
+    }
+
+    #[test]
+    fn limiar_conta_cemiterio() {
+        let a = compile("as long as there are seven or more cards in your graveyard, ~ gets +7/+7");
+        let cemiterio = Selector {
+            zone: ZoneScope::Graveyard,
+            filter: Filter::Any,
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        assert_eq!(
+            a.condition,
+            Condition::Compare(Value::Count(cemiterio), Cmp::Ge, Value::Const(7))
+        );
+    }
+
+    #[test]
+    fn vida_e_mao() {
+        let a = compile("~ gets +4/+4 as long as you have 25 or more life");
+        assert_eq!(
+            a.condition,
+            Condition::Compare(Value::LifeOf(PlayerRef::You), Cmp::Ge, Value::Const(25))
+        );
+        let a = compile("as long as you have one or fewer cards in hand, minotaurs you control get +2/+0");
+        assert_eq!(
+            a.condition,
+            Condition::Compare(Value::CardsInHandOf(PlayerRef::You), Cmp::Le, Value::Const(1))
+        );
+    }
+
+    #[test]
+    fn marcadores_na_propria_fonte() {
+        let a = compile("as long as ~ has four or more +1/+1 counters on it, it has flying and vigilance");
+        assert_eq!(
+            a.condition,
+            Condition::Compare(
+                Value::CountersOn(ObjRef::SelfObject, CounterKind::PlusOnePlusOne),
+                Cmp::Ge,
+                Value::Const(4)
+            )
+        );
+        assert_eq!(
+            a.modification,
+            StaticMod::GrantKeywords(vec![Keyword::Flying, Keyword::Vigilance])
+        );
+    }
+
+    #[test]
+    fn pronome_dentro_da_condicao_atras() {
+        // "it's attacking" retoma o sujeito do corpo, que aqui é a própria fonte.
+        let a = compile("~ has first strike as long as it's attacking");
+        assert_eq!(
+            a.condition,
+            Condition::Matches(ObjRef::SelfObject, Filter::And(vec![Filter::Attacking, Filter::Any]))
+        );
+    }
+
+    #[test]
+    fn texto_guardado_e_o_paragrafo_inteiro() {
+        let par = "as long as you control a forest, ~ gets +1/+1";
+        assert_eq!(compile(par).text, par);
+    }
+
+    #[test]
+    fn recusa_o_que_o_ir_nao_expressa() {
+        // Não há `Filter` para "tem algo anexado" nem para "é monstruosa", e
+        // contagem de valores DISTINTOS não é `Value::Count`. Compilar qualquer
+        // uma das três daria carta jogável que mente em partida.
+        recusa("as long as ~ is equipped, ~ gets +1/+1");
+        recusa("as long as ~ is monstrous, ~ has trample");
+        recusa("as long as there are five or more mana values among cards in your graveyard, ~ gets +2/+2");
+        // Duração de efeito de resolução, não condição de estática (CR 611.2).
+        recusa("as long as ~ remains on the battlefield, ~ gets +1/+1");
+    }
+
+    /// Reescrito em 21/08/2026: a premissa expirou, não regrediu.
+    ///
+    /// O teste afirmava que "+1/+0 e toque mortal" tinha de ser RECUSADO, porque
+    /// o despachante só sabia devolver UMA habilidade por parágrafo. Desde que
+    /// `parse_static` devolve `Vec<Ability>`, as duas modificações cabem, e
+    /// `pt_bonus_com_palavra_chave` as emite em separado — que é como
+    /// `engine/layers.rs` as aplica de qualquer jeito (camada 7c e camada 6).
+    ///
+    /// O que continua valendo é a metade DE VERDADE da premissa antiga: meia
+    /// conjunção é pior que nenhuma. Por isso o que se exige agora é que a
+    /// palavra-chave desconhecida derrube o parágrafo inteiro em vez de deixar
+    /// passar só o bônus.
+    #[test]
+    fn modificacao_dupla_vira_duas_habilidades() {
+        let (pt, kw) = duas("as long as you control an artifact, ~ gets +1/+0 and has deathtouch");
+        assert_eq!(pt.modification, StaticMod::ModifyPT(Value::Const(1), Value::Const(0)));
+        assert_eq!(kw.modification, StaticMod::GrantKeywords(vec![Keyword::Deathtouch]));
+        assert_eq!(pt.condition, kw.condition, "a condição vale para as duas metades");
+
+        recusa("as long as you control an artifact, ~ gets +1/+0 and has bushido 2");
+    }
+}

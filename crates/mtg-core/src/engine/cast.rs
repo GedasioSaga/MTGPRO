@@ -10,9 +10,9 @@
 use std::sync::Arc;
 
 use super::query::{self, EvalCtx};
-use super::{commander, layers, stack, turn, Game};
+use super::{commander, derived, layers, resolve, stack, turn, Game};
 use crate::action::{Action, ActionError, ManaSourceChoice, Request, TargetChoice};
-use crate::card::{Ability, ManaProduction, StaticMod};
+use crate::card::{Ability, CardDef, ManaProduction, StaticMod};
 use crate::event::GameEvent;
 use crate::ids::{AbilityRef, ObjectId, PlayerId};
 use crate::ir::{Cost, Effect, Filter, Keyword, TargetSpec, TimingRestriction};
@@ -157,6 +157,17 @@ fn zone_objects(game: &Game, z: ZoneId) -> Vec<ObjectId> {
 
 fn card_of(game: &Game, obj: ObjectId) -> Option<crate::ids::CardDefId> {
     game.state.object(obj).map(|o| o.card)
+}
+
+/// Face que o objeto mostra agora. Zero para objeto que não existe mais:
+/// inventar face para um objeto ausente esconderia o bug em vez de mostrá-lo.
+fn face_of(game: &Game, obj: ObjectId) -> u8 {
+    game.state.object(obj).map_or(0, |o| o.face)
+}
+
+/// Definição de uma face específica de um objeto.
+fn face_def(game: &Game, obj: ObjectId, face: u8) -> Option<&CardDef> {
+    game.db.face(card_of(game, obj)?, face)
 }
 
 fn life_of(game: &Game, player: PlayerId) -> i32 {
@@ -307,12 +318,11 @@ fn collect_sources(game: &Game, player: PlayerId, exclude: Option<ObjectId>) -> 
         if state.controller != player {
             continue;
         }
-        let Some(card) = game.db.get(state.card) else { continue };
         let snow = layers::characteristics(game, obj)
             .map(|c| c.type_line.has_supertype(Supertype::Snow))
             .unwrap_or(false);
 
-        for (index, ability) in card.mana_abilities() {
+        for (index, ability) in crate::card::mana_abilities(game.abilities_of(obj)) {
             let (mana_part, _) = split_cost(&ability.cost);
             if !mana_part.is_empty() {
                 continue;
@@ -320,6 +330,14 @@ fn collect_sources(game: &Game, player: PlayerId, exclude: Option<ObjectId>) -> 
             let ctx = ctx_for(Some(obj), player, 0);
             if !query::eval_condition(game, &ability.restriction, &ctx) {
                 continue;
+            }
+            // Mesmo teto e mesmo contador da habilidade ativada (CR 602.5f): o
+            // índice é o da habilidade dentro do objeto, então os dois tipos
+            // dividem `ability_uses` sem colidir.
+            if let Some(limit) = ability.uses_per_turn {
+                if state.ability_uses.get(&(index as u16)).copied().unwrap_or(0) >= limit {
+                    continue;
+                }
             }
             if !can_pay_from(game, player, Some(obj), &ability.cost, 0) {
                 continue;
@@ -734,6 +752,11 @@ fn can_pay_part(
 fn matching_in_zone(game: &Game, zone: ZoneId, filter: &Filter, ctx: &EvalCtx) -> Vec<ObjectId> {
     let mut out: Vec<ObjectId> = zone_objects(game, zone)
         .into_iter()
+        // CR 601.2a — quando o custo é pago, a mágica já está na pilha: ela
+        // não pode se descartar nem se exilar para pagar o próprio custo
+        // adicional. Sem esta exclusão o enumerador ofereceria um lançamento
+        // que o pagamento depois desfaz — ação legal que falha ao executar.
+        .filter(|o| Some(*o) != ctx.source)
         .filter(|o| query::matches_filter(game, *o, filter, ctx))
         .collect();
     out.sort_unstable();
@@ -977,11 +1000,11 @@ fn pay_mana(
 
 /// CR 605.3a — habilidade de mana resolve na hora, sem usar a pilha.
 fn activate_mana_ability(game: &mut Game, player: PlayerId, choice: ManaSourceChoice) -> bool {
-    let Some(card_id) = card_of(game, choice.source) else { return false };
-    let db = Arc::clone(&game.db);
-    let Some(card) = db.get(card_id) else { return false };
-    let Some(Ability::Mana(ability)) = card.abilities.get(choice.ability_index as usize) else {
-        return false;
+    // Cópia em vez de empréstimo: o pagamento do custo mexe no jogo, e a
+    // habilidade pode estar numa ficha que o próprio custo sacrifica.
+    let ability = match game.abilities_of(choice.source).get(choice.ability_index as usize) {
+        Some(Ability::Mana(a)) => a.clone(),
+        _ => return false,
     };
     let Some(state) = game.state.object(choice.source) else { return false };
     if state.controller != player || !state.on_battlefield() {
@@ -990,6 +1013,11 @@ fn activate_mana_ability(game: &mut Game, player: PlayerId, choice: ManaSourceCh
     let ctx = ctx_for(Some(choice.source), player, 0);
     if !query::eval_condition(game, &ability.restriction, &ctx) {
         return false;
+    }
+    if let Some(limit) = ability.uses_per_turn {
+        if state.ability_uses.get(&choice.ability_index).copied().unwrap_or(0) >= limit {
+            return false;
+        }
     }
     if !can_pay_from(game, player, Some(choice.source), &ability.cost, 0) {
         return false;
@@ -1010,6 +1038,19 @@ fn activate_mana_ability(game: &mut Game, player: PlayerId, choice: ManaSourceCh
         for (color, amount) in &produced {
             p.mana_pool.add(*color, *amount);
         }
+    }
+    if ability.uses_per_turn.is_some() {
+        if let Some(state) = game.state.object_mut(choice.source) {
+            *state.ability_uses.entry(choice.ability_index).or_insert(0) += 1;
+        }
+    }
+    // CR 605.1a — a cláusula-carona faz parte da MESMA habilidade de mana: ela
+    // resolve aqui, sem pilha e sem prioridade, logo depois de o mana entrar no
+    // pool. A ordem importa: Ancient Tomb paga o custo com o mana que produziu
+    // mesmo quando o dano da carona a seguir é letal.
+    if let Some(rider) = ability.rider.clone() {
+        let mut ctx = ctx_for(Some(choice.source), player, 0);
+        resolve::resolve_effect(game, &rider, &mut ctx);
     }
     let name = game.card_name(choice.source);
     game.state.push_log(format!("{name} produz mana"), Some(player));
@@ -1174,9 +1215,28 @@ pub fn spell_total_cost_from(
     controller: PlayerId,
     from: Option<ZoneId>,
 ) -> Vec<ManaSymbol> {
+    spell_face_cost(game, object, controller, from, face_of(game, object))
+}
+
+/// Custo de uma face que o objeto **ainda não mostra**.
+///
+/// Existe porque a enumeração precisa cobrar o preço da metade que o jogador
+/// escolheria: enquanto a carta está na mão ela mostra a face 0, e o custo de
+/// "Ice" não está lá. Depois de CR 601.2a a carta já está na pilha com a face
+/// escolhida virada para cima, e aí as duas funções concordam.
+pub fn spell_face_cost(
+    game: &Game,
+    object: ObjectId,
+    controller: PlayerId,
+    from: Option<ZoneId>,
+    face: u8,
+) -> Vec<ManaSymbol> {
     let Some(card_id) = card_of(game, object) else { return Vec::new() };
-    let Some(card) = game.db.get(card_id) else { return Vec::new() };
-    let mut symbols = card.mana_cost.symbols.clone();
+    let Some(card) = game.db.face(card_id, face) else { return Vec::new() };
+    let mut symbols = match flashback_symbols(game, object, from, face) {
+        Some(alternativo) => alternativo,
+        None => card.mana_cost.symbols.clone(),
+    };
     // CR 903.8 — a taxa é aumento de custo, então entra no mesmo saldo que os
     // aumentadores estáticos e pode ser cortada por redutores (CR 601.2f).
     let tax = match from {
@@ -1190,6 +1250,24 @@ pub fn spell_total_cost_from(
     symbols
 }
 
+/// CR 702.34a — do cemitério, a carta com flashback é lançada pelo custo de
+/// flashback no lugar do custo de mana. Devolve `None` para todo lançamento
+/// normal, que é o que faz o resto da função continuar cobrando o preço
+/// impresso.
+fn flashback_symbols(
+    game: &Game,
+    object: ObjectId,
+    from: Option<ZoneId>,
+    face: u8,
+) -> Option<Vec<ManaSymbol>> {
+    if face != 0 || !matches!(from, Some(z) if z.kind == ZoneKind::Graveyard) {
+        return None;
+    }
+    let cost = derived::flashback_cost(game.abilities_of(object))?;
+    let (symbols, _) = split_cost(&cost);
+    Some(symbols)
+}
+
 /// Soma dos modificadores estáticos aplicáveis a esta mágica.
 fn cost_delta(game: &Game, object: ObjectId, _controller: PlayerId) -> i32 {
     let mut delta = 0;
@@ -1198,8 +1276,7 @@ fn cost_delta(game: &Game, object: ObjectId, _controller: PlayerId) -> i32 {
     for permanent in battlefield {
         let Some(state) = game.state.object(permanent) else { continue };
         let owner = state.controller;
-        let Some(card_id) = card_of(game, permanent) else { continue };
-        let Some(card) = game.db.get(card_id) else { continue };
+        let Some(card) = game.db.face(state.card, state.face) else { continue };
         for (_, ability) in card.statics() {
             let ctx = ctx_for(Some(permanent), owner, 0);
             if !query::eval_condition(game, &ability.condition, &ctx) {
@@ -1258,12 +1335,71 @@ fn sorcery_timing(game: &Game, player: PlayerId) -> bool {
 }
 
 /// CR 117.1a — instantâneo e mágica com Flash a qualquer momento com prioridade.
-fn can_cast_now(game: &Game, player: PlayerId, object: ObjectId) -> bool {
-    let Some(chars) = layers::characteristics(game, object) else { return false };
-    if chars.type_line.has_type(CardType::Instant) || chars.has_keyword(&Keyword::Flash) {
+///
+/// A face 0 passa pelas camadas porque um efeito pode ter dado Flash à carta na
+/// mão; as outras faces leem o impresso, já que camada nenhuma alcança uma face
+/// que o objeto ainda não mostra.
+fn can_cast_now(game: &Game, player: PlayerId, object: ObjectId, face: u8, def: &CardDef) -> bool {
+    let (instant, flash) = if face == 0 {
+        match layers::characteristics(game, object) {
+            Some(ch) => (
+                ch.type_line.has_type(CardType::Instant),
+                ch.has_keyword(&Keyword::Flash),
+            ),
+            None => return false,
+        }
+    } else {
+        (
+            def.type_line.has_type(CardType::Instant),
+            def.has_keyword(&Keyword::Flash),
+        )
+    };
+    if instant || flash {
         return true;
     }
     sorcery_timing(game, player)
+}
+
+/// Faces que este jogador pode pôr na pilha (ou em jogo, se forem terreno) a
+/// partir da zona em que o objeto está AGORA.
+///
+/// É a única função do motor que sabe a diferença entre os layouts. Split e
+/// Aventura oferecem duas partes de custo próprio da mão; a face de trás de
+/// uma MDFC também sai da mão; a de uma carta que transforma, não — ela só
+/// existe no campo. E a criatura que foi para a aventura é a única carta do
+/// exílio que volta a ser lançável (CR 715.3d).
+fn origin_faces(game: &Game, player: PlayerId, object: ObjectId) -> Vec<u8> {
+    let Some(state) = game.state.object(object) else { return Vec::new() };
+    if state.zone == ZoneId::hand(player) {
+        return game.db.hand_faces(state.card);
+    }
+    // CR 903.8 — o comandante sai da zona de comando, e sempre pela frente.
+    if state.zone == ZoneId::command(player) && commander::is_commander(&game.state, object) {
+        return vec![0];
+    }
+    if state.zone.kind == ZoneKind::Exile && state.on_adventure && state.owner == player {
+        return game.db.adventure_return_faces(state.card);
+    }
+    // CR 702.34a — flashback é permissão de lançar do cemitério, e sempre pela
+    // face da frente: a palavra-chave só aparece em instantâneo e feitiço de
+    // uma face só.
+    if state.zone == ZoneId::graveyard(player) && derived::has_flashback(game.abilities_of(object))
+    {
+        return vec![0];
+    }
+    Vec::new()
+}
+
+/// Terreno é jogado, não lançado (CR 305.1). É esta pergunta que separa a face
+/// de trás de uma MDFC de terreno da de uma MDFC de mágica: as duas saem da
+/// mão, por portas diferentes.
+fn is_land_face(game: &Game, object: ObjectId, face: u8) -> bool {
+    if face == 0 {
+        return layers::characteristics(game, object)
+            .map(|c| c.type_line.is_land())
+            .unwrap_or(false);
+    }
+    face_def(game, object, face).is_some_and(|d| d.type_line.is_land())
 }
 
 // ---------------------------------------------------------------------------
@@ -1304,11 +1440,10 @@ fn enumerate_priority(game: &Game, player: PlayerId) -> (Vec<Action>, Vec<String
             .unwrap_or((0, 0));
         if played.0 < played.1 {
             for obj in &hand {
-                let is_land = layers::characteristics(game, *obj)
-                    .map(|c| c.type_line.is_land())
-                    .unwrap_or(false);
-                if is_land {
-                    actions.push(Action::PlayLand { object: *obj });
+                for face in origin_faces(game, player, *obj) {
+                    if is_land_face(game, *obj, face) {
+                        actions.push(Action::PlayLand { object: *obj, face });
+                    }
                 }
             }
         }
@@ -1318,10 +1453,33 @@ fn enumerate_priority(game: &Game, player: PlayerId) -> (Vec<Action>, Vec<String
         collect_cast_actions(game, player, *obj, &mut actions, &mut notes);
     }
 
+    // CR 702.29a — ciclar é habilidade ativada da MÃO. A mão já foi varrida
+    // acima pela porta de lançamento; esta segunda passada é a porta de
+    // ativação, e é a única maneira de uma carta na mão gerar uma ativação.
+    for obj in &hand {
+        collect_activation_actions(game, player, *obj, &mut actions, &mut notes);
+    }
+
+    // CR 702.34a — flashback deixa a carta ser lançada do cemitério.
+    // `origin_faces` é quem recusa todo o resto que está lá.
+    let mut graveyard = zone_objects(game, ZoneId::graveyard(player));
+    graveyard.sort_unstable();
+    for obj in &graveyard {
+        collect_cast_actions(game, player, *obj, &mut actions, &mut notes);
+    }
+
     // CR 903.8 — o comandante também pode ser lançado da zona de comando.
     let mut command = zone_objects(game, ZoneId::command(player));
     command.sort_unstable();
     for obj in &command {
+        collect_cast_actions(game, player, *obj, &mut actions, &mut notes);
+    }
+
+    // CR 715.3d — a carta que foi para a aventura volta a ser lançável, do
+    // exílio. `origin_faces` é quem recusa todo o resto que está lá.
+    let mut exile = zone_objects(game, ZoneId::EXILE);
+    exile.sort_unstable();
+    for obj in &exile {
         collect_cast_actions(game, player, *obj, &mut actions, &mut notes);
     }
 
@@ -1348,46 +1506,66 @@ fn collect_cast_actions(
     actions: &mut Vec<Action>,
     notes: &mut Vec<String>,
 ) {
-    let Some(chars) = layers::characteristics(game, object) else { return };
-    // Terreno não é lançado (CR 305.1); permanentes e mágicas sim.
-    if chars.type_line.is_land() {
-        return;
+    for face in origin_faces(game, player, object) {
+        collect_face_cast_actions(game, player, object, face, actions, notes);
     }
-    if !can_cast_now(game, player, object) {
-        return;
-    }
-    let Some(card_id) = card_of(game, object) else { return };
-    let Some(card) = game.db.get(card_id) else { return };
+}
 
-    let symbols = spell_total_cost(game, object, player);
+/// Lançamentos possíveis de UMA face. Duas metades de um split geram duas
+/// famílias de ação independentes: custo próprio, alvos próprios, modos
+/// próprios.
+fn collect_face_cast_actions(
+    game: &Game,
+    player: PlayerId,
+    object: ObjectId,
+    face: u8,
+    actions: &mut Vec<Action>,
+    notes: &mut Vec<String>,
+) {
+    let Some(card_id) = card_of(game, object) else { return };
+    let Some(card) = game.db.face(card_id, face) else { return };
+    // Terreno não é lançado (CR 305.1); permanentes e mágicas sim.
+    if is_land_face(game, object, face) {
+        return;
+    }
+    if !can_cast_now(game, player, object, face, card) {
+        return;
+    }
+
+    let from = game.state.object(object).map(|o| o.zone);
+    let symbols = spell_face_cost(game, object, player, from, face);
     let has_x = symbols.iter().any(|s| matches!(s, ManaSymbol::X));
-    let specs: Vec<TargetSpec> = card.spell_targets.clone();
+    let cost = spell_full_cost(symbols, card);
     let modal_size = modal_option_count(card.spell_effect.as_ref());
 
     let x_values: Vec<u32> = if has_x { (0..=MAX_X).collect() } else { vec![0] };
     for x in x_values {
-        if solve_mana(game, player, &symbols, x, None, 0).is_none() {
-            // Custo cresce com X: falhou aqui, falha para todo X maior.
+        // CR 601.2h — mana e custo adicional são pagos juntos, então a
+        // legalidade é uma pergunta só. Custo cresce com X: falhou aqui,
+        // falha para todo X maior.
+        if !can_pay_from(game, player, Some(object), &cost, x) {
             break;
         }
-        let (combos, truncated) = target_combinations(game, object, player, &specs, x);
-        if truncated {
-            notes.push(format!(
-                "combinações de alvo de {} cortadas em {MAX_TARGET_COMBOS}",
-                game.card_name(object)
-            ));
-        }
-        if combos.is_empty() {
-            // CR 601.2c — sem alvo legal a mágica não pode ser lançada.
-            continue;
-        }
-        for targets in combos {
-            for modes in mode_choices(modal_size) {
+        // CR 601.2b/c — o modo escolhido é que diz quais alvos a mágica exige,
+        // então cada combinação de modos tem a sua própria lista de alvos.
+        for modes in mode_choices(modal_size) {
+            let specs = spell_specs_for_modes(card, &modes);
+            let (combos, truncated) = target_combinations(game, object, player, &specs, x);
+            if truncated {
+                notes.push(format!(
+                    "combinações de alvo de {} cortadas em {MAX_TARGET_COMBOS}",
+                    game.card_name(object)
+                ));
+            }
+            // CR 601.2c — sem alvo legal a mágica não pode ser lançada neste
+            // modo; outro modo pode continuar viável.
+            for targets in combos {
                 actions.push(Action::CastSpell {
                     object,
-                    targets: targets.clone(),
+                    face,
+                    targets,
                     x,
-                    modes,
+                    modes: modes.clone(),
                     mana_plan: Vec::new(),
                 });
             }
@@ -1402,53 +1580,83 @@ fn collect_activation_actions(
     actions: &mut Vec<Action>,
     notes: &mut Vec<String>,
 ) {
-    let Some(card_id) = card_of(game, source) else { return };
-    let db = Arc::clone(&game.db);
-    let Some(card) = db.get(card_id) else { return };
-    let loyalty_used = loyalty_ability_used(game, source, card);
+    let loyalty_used = loyalty_ability_used(game, source);
 
-    for (index, ability) in card.activated() {
+    for (index, ability) in crate::card::activated_abilities(game.abilities_of(source)) {
         let index = index as u16;
-        if !activation_legal(game, player, source, index, ability, loyalty_used) {
+        if !activation_legal(
+            game,
+            player,
+            source,
+            index,
+            ability,
+            loyalty_used,
+            ZoneKind::Battlefield,
+        ) {
             continue;
         }
-        let (symbols, _) = split_cost(&ability.cost);
-        let has_x = symbols.iter().any(|s| matches!(s, ManaSymbol::X));
-        let x_values: Vec<u32> = if has_x { (0..=MAX_X).collect() } else { vec![0] };
+        push_activation_actions(game, player, source, index, ability, actions, notes);
+    }
 
-        for x in x_values {
-            if !can_pay_from(game, player, Some(source), &ability.cost, x) {
-                break;
-            }
-            let (combos, truncated) =
-                target_combinations(game, source, player, &ability.targets, x);
-            if truncated {
-                notes.push(format!(
-                    "combinações de alvo da habilidade {index} de {} cortadas em {MAX_TARGET_COMBOS}",
-                    game.card_name(source)
-                ));
-            }
-            if combos.is_empty() {
-                continue;
-            }
-            for targets in combos {
-                actions.push(Action::ActivateAbility {
-                    source,
-                    index,
-                    targets,
-                    x,
-                    mana_plan: Vec::new(),
-                });
-            }
+    // CR 702.6a / 702.29a — Equipar e Ciclar sao habilidades ativadas que
+    // ninguem escreveu: o indice delas e o da propria palavra-chave, e daqui
+    // para baixo elas percorrem exatamente o mesmo caminho das impressas.
+    for (index, keyword) in game.abilities_of(source).iter().enumerate() {
+        let Some(d) = derived::from_ability(keyword) else { continue };
+        let index = index as u16;
+        if !activation_legal(game, player, source, index, &d.ability, loyalty_used, d.zone) {
+            continue;
+        }
+        push_activation_actions(game, player, source, index, &d.ability, actions, notes);
+    }
+}
+
+/// Acoes de ativacao de UMA habilidade ja considerada legal: um ramo por valor
+/// de X e por combinacao de alvo.
+fn push_activation_actions(
+    game: &Game,
+    player: PlayerId,
+    source: ObjectId,
+    index: u16,
+    ability: &crate::card::ActivatedAbility,
+    actions: &mut Vec<Action>,
+    notes: &mut Vec<String>,
+) {
+    let (symbols, _) = split_cost(&ability.cost);
+    let has_x = symbols.iter().any(|s| matches!(s, ManaSymbol::X));
+    let x_values: Vec<u32> = if has_x { (0..=MAX_X).collect() } else { vec![0] };
+
+    for x in x_values {
+        if !can_pay_from(game, player, Some(source), &ability.cost, x) {
+            break;
+        }
+        let (combos, truncated) = target_combinations(game, source, player, &ability.targets, x);
+        if truncated {
+            notes.push(format!(
+                "combinações de alvo da habilidade {index} de {} cortadas em {MAX_TARGET_COMBOS}",
+                game.card_name(source)
+            ));
+        }
+        if combos.is_empty() {
+            continue;
+        }
+        for targets in combos {
+            actions.push(Action::ActivateAbility {
+                source,
+                index,
+                targets,
+                x,
+                mana_plan: Vec::new(),
+            });
         }
     }
 }
 
 /// Alguma habilidade de lealdade desta fonte já foi ativada neste turno?
 /// CR 606.3 — só uma por turno, por permanente.
-fn loyalty_ability_used(game: &Game, source: ObjectId, card: &crate::card::CardDef) -> bool {
+fn loyalty_ability_used(game: &Game, source: ObjectId) -> bool {
     let Some(state) = game.state.object(source) else { return true };
-    card.activated().any(|(i, a)| {
+    crate::card::activated_abilities(game.abilities_of(source)).any(|(i, a)| {
         a.loyalty_change.is_some() && state.ability_uses.get(&(i as u16)).copied().unwrap_or(0) > 0
     })
 }
@@ -1460,9 +1668,18 @@ fn activation_legal(
     index: u16,
     ability: &crate::card::ActivatedAbility,
     loyalty_used: bool,
+    zone: ZoneKind,
 ) -> bool {
     let Some(state) = game.state.object(source) else { return false };
-    if state.controller != player || state.zone.kind != ZoneKind::Battlefield {
+    // Zona vem de fora porque nem toda habilidade ativada mora no campo: ciclar
+    // só existe na mão de quem a ativa (CR 702.29a). Zona por jogador é
+    // comparada inteira — a mão do oponente tem o mesmo `ZoneKind` e não serve.
+    let zone_ok = match zone {
+        ZoneKind::Hand => state.zone == ZoneId::hand(player),
+        ZoneKind::Graveyard => state.zone == ZoneId::graveyard(player),
+        other => state.zone.kind == other,
+    };
+    if state.controller != player || !zone_ok {
         return false;
     }
     match ability.timing {
@@ -1507,8 +1724,31 @@ fn activation_legal(
 fn modal_option_count(effect: Option<&Effect>) -> Option<(usize, u8)> {
     match effect {
         Some(Effect::Modal { choose, options }) => Some((options.len(), *choose)),
-        _ => None,
+        Some(e) => e.modal_targeted().map(|(choose, opts)| (opts.len(), choose)),
+        None => None,
     }
+}
+
+/// CR 601.2f — custo total do lançamento: o mana já calculado mais os custos
+/// adicionais impressos na carta. Um só `Cost` porque CR 601.2h manda pagar
+/// tudo junto: `can_pay_from` responde por todas as partes de uma vez, e não
+/// existe estado intermediário em que metade foi paga.
+fn spell_full_cost(symbols: Vec<ManaSymbol>, card: &CardDef) -> Cost {
+    match card.additional_cost() {
+        Some(extra) => Cost::Composite(vec![Cost::Mana(symbols), extra]),
+        None => Cost::Mana(symbols),
+    }
+}
+
+/// Alvos exigidos pelo lançamento: os fixos da carta e, na cauda, os dos modos
+/// escolhidos (CR 601.2b). É o mesmo layout que `stack::target_specs` monta na
+/// resolução — as duas pontas usam `Effect::modal_target_specs`.
+fn spell_specs_for_modes(card: &CardDef, modes: &[u8]) -> Vec<TargetSpec> {
+    let mut specs = card.spell_targets.clone();
+    if let Some(effect) = card.spell_effect.as_ref() {
+        specs.extend(effect.modal_target_specs(modes));
+    }
+    specs
 }
 
 /// Combinações de modo. Sem modal, uma única entrada vazia.
@@ -1541,6 +1781,11 @@ fn combine_modes(count: usize, choose: usize, start: usize, cur: &mut Vec<u8>, o
 }
 
 /// Produto cartesiano das listas de alvos legais, com teto determinístico.
+///
+/// Cada spec contribui `spec.slots()` posições, sempre — as que a escolha não
+/// preencheu vão com [`TargetChoice::EMPTY`]. Assim `ObjRef::Target(i)`
+/// continua sendo índice de posição para qualquer quantidade, e a ação
+/// enumerada aqui tem exatamente o tamanho que `cast_spell` confere.
 fn target_combinations(
     game: &Game,
     source: ObjectId,
@@ -1559,18 +1804,20 @@ fn target_combinations(
         let mut options = query::legal_targets(game, spec, &ctx);
         options.sort_by_key(target_key);
         options.dedup();
-        if options.is_empty() {
+        // CR 601.2c — sem candidatos para o mínimo, o lançamento inteiro é
+        // ilegal. Com mínimo zero, lista vazia de candidatos ainda deixa
+        // lançar: "up to one target creature" sai com o campo limpo.
+        if options.len() < spec.min_count() {
             return (Vec::new(), truncated);
         }
         let mut next: Vec<Vec<TargetChoice>> = Vec::new();
         'build: for base in &combos {
-            for option in &options {
-                // CR 601.2c — o mesmo objeto não pode ocupar dois alvos.
-                if base.contains(option) {
-                    continue;
-                }
+            // CR 601.2c — o mesmo objeto não pode ocupar dois alvos.
+            let free: Vec<TargetChoice> =
+                options.iter().copied().filter(|o| !base.contains(o)).collect();
+            for group in spec_groups(&free, spec) {
                 let mut extended = base.clone();
-                extended.push(*option);
+                extended.extend(group);
                 next.push(extended);
                 if next.len() >= MAX_TARGET_COMBOS {
                     truncated = true;
@@ -1586,6 +1833,104 @@ fn target_combinations(
     (combos, truncated)
 }
 
+/// Escolhas possíveis para UM spec, já preenchidas até `spec.slots()`.
+///
+/// Enumera do maior número de alvos para o menor de propósito. O teto de
+/// `MAX_TARGET_COMBOS` corta o fim da lista, e quem escreveu "up to two target
+/// creatures" quase sempre quer as duas — deixar as escolhas cheias serem as
+/// cortadas daria uma IA que nunca usa a carta por inteiro num campo grande.
+fn spec_groups(free: &[TargetChoice], spec: &TargetSpec) -> Vec<Vec<TargetChoice>> {
+    let slots = spec.slots();
+    let min = spec.min_count();
+    let mut out: Vec<Vec<TargetChoice>> = Vec::new();
+    if min > free.len() {
+        return out;
+    }
+    let mut size = slots.min(free.len());
+    loop {
+        let mut current: Vec<TargetChoice> = Vec::with_capacity(size);
+        subsets(free, size, 0, &mut current, &mut out, slots);
+        if size == min {
+            break;
+        }
+        size -= 1;
+    }
+    out
+}
+
+/// Subconjuntos de `size` elementos em ordem crescente de índice, cada um já
+/// completado com [`TargetChoice::EMPTY`] até `slots`.
+fn subsets(
+    free: &[TargetChoice],
+    size: usize,
+    start: usize,
+    current: &mut Vec<TargetChoice>,
+    out: &mut Vec<Vec<TargetChoice>>,
+    slots: usize,
+) {
+    if current.len() == size {
+        let mut group = current.clone();
+        group.resize(slots, TargetChoice::EMPTY);
+        out.push(group);
+        return;
+    }
+    for i in start..free.len() {
+        current.push(free[i]);
+        subsets(free, size, i + 1, current, out, slots);
+        current.pop();
+    }
+}
+
+/// CR 601.2c — os alvos escolhidos servem para esta lista de specs?
+///
+/// Confere o que a enumeração já garante por construção, porque a mesma ação
+/// também chega pela rede: tamanho total, quantidade dentro da faixa de cada
+/// spec, posição vazia só no fim do bloco do spec, sem repetir alvo dentro do
+/// mesmo spec, e cada alvo escolhido legal agora.
+fn validate_target_slots(
+    game: &Game,
+    specs: &[TargetSpec],
+    targets: &[TargetChoice],
+    ctx: &EvalCtx,
+) -> Result<(), ActionError> {
+    let expected = crate::ir::target_slot_count(specs);
+    if targets.len() != expected {
+        return Err(ActionError::BadTargets(format!(
+            "esperado {expected} posicao(oes) de alvo, recebido {}",
+            targets.len()
+        )));
+    }
+    for (spec, base) in specs.iter().zip(crate::ir::target_slot_bases(specs)) {
+        let slice = &targets[base..base + spec.slots()];
+        let chosen: Vec<TargetChoice> = slice.iter().copied().filter(|t| !t.is_empty()).collect();
+        if chosen.len() < spec.min_count() {
+            return Err(ActionError::BadTargets(format!(
+                "{}: exige ao menos {} alvo(s)",
+                spec.description,
+                spec.min_count()
+            )));
+        }
+        if slice[..chosen.len()].iter().any(TargetChoice::is_empty) {
+            return Err(ActionError::BadTargets(format!(
+                "{}: posicao vazia antes de alvo escolhido",
+                spec.description
+            )));
+        }
+        for (i, target) in chosen.iter().enumerate() {
+            if chosen[..i].contains(target) {
+                return Err(ActionError::BadTargets(format!(
+                    "{}: mesmo alvo escolhido duas vezes",
+                    spec.description
+                )));
+            }
+            if !query::target_still_legal(game, *target, spec, ctx) {
+                return Err(ActionError::BadTargets(spec.description.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Execução
 // ---------------------------------------------------------------------------
@@ -1595,10 +1940,13 @@ pub fn execute(game: &mut Game, player: PlayerId, action: Action) -> Result<(), 
         return Err(ActionError::GameOver);
     }
     match action {
-        Action::PlayLand { object } => play_land(game, player, object),
-        Action::CastSpell { object, targets, x, modes, mana_plan } => {
-            cast_spell(game, player, object, targets, x, modes, &mana_plan)
-        }
+        Action::PlayLand { object, face } => play_land(game, player, object, face),
+        Action::CastSpell { object, face, targets, x, modes, mana_plan } => cast_spell(
+            game,
+            player,
+            object,
+            CastChoices { face, targets, x, modes, mana_plan },
+        ),
         Action::ActivateAbility { source, index, targets, x, mana_plan } => {
             activate_ability(game, player, source, index, targets, x, &mana_plan)
         }
@@ -1611,7 +1959,12 @@ pub fn execute(game: &mut Game, player: PlayerId, action: Action) -> Result<(), 
 }
 
 /// CR 305.1 — jogar terreno não usa a pilha e não pode ser respondido.
-fn play_land(game: &mut Game, player: PlayerId, object: ObjectId) -> Result<(), ActionError> {
+fn play_land(
+    game: &mut Game,
+    player: PlayerId,
+    object: ObjectId,
+    face: u8,
+) -> Result<(), ActionError> {
     if !sorcery_timing(game, player) {
         return Err(ActionError::Illegal("terreno fora da janela de feitiço".into()));
     }
@@ -1623,10 +1976,10 @@ fn play_land(game: &mut Game, player: PlayerId, object: ObjectId) -> Result<(), 
     if !in_hand {
         return Err(ActionError::BadObject(object));
     }
-    let is_land = layers::characteristics(game, object)
-        .map(|c| c.type_line.is_land())
-        .unwrap_or(false);
-    if !is_land {
+    if !origin_faces(game, player, object).contains(&face) {
+        return Err(ActionError::Illegal("face não é jogável desta zona".into()));
+    }
+    if !is_land_face(game, object, face) {
         return Err(ActionError::Illegal("objeto não é terreno".into()));
     }
     let Some(p) = game.state.players.get(player.index()) else {
@@ -1636,6 +1989,12 @@ fn play_land(game: &mut Game, player: PlayerId, object: ObjectId) -> Result<(), 
         return Err(ActionError::Illegal("limite de terrenos do turno atingido".into()));
     }
 
+    // CR 712.9 — a face escolhida vira para cima ANTES de o terreno entrar: é
+    // ela que os efeitos de entrada e as camadas leem, e depois da mudança de
+    // zona já é tarde.
+    if let Some(o) = game.state.object_mut(object) {
+        o.face = face;
+    }
     let name = game.card_name(object);
     turn::move_object(game, object, ZoneId::BATTLEFIELD);
     if let Some(p) = game.state.players.get_mut(player.index()) {
@@ -1646,68 +2005,86 @@ fn play_land(game: &mut Game, player: PlayerId, object: ObjectId) -> Result<(), 
     Ok(())
 }
 
+/// Tudo que o jogador já decidiu ao mandar lançar. Anda junto de
+/// `Action::CastSpell` até o pagamento, e viaja como um valor só porque nenhuma
+/// etapa usa só metade: os modos dizem quais alvos existem, os alvos e o X
+/// dizem o custo, e o plano de mana paga o custo.
+struct CastChoices {
+    face: u8,
+    targets: Vec<TargetChoice>,
+    x: u32,
+    modes: Vec<u8>,
+    mana_plan: Vec<ManaSourceChoice>,
+}
+
 /// CR 601.2 — a sequência completa de lançar uma mágica.
 fn cast_spell(
     game: &mut Game,
     player: PlayerId,
     object: ObjectId,
-    targets: Vec<TargetChoice>,
-    x: u32,
-    modes: Vec<u8>,
-    plan: &[ManaSourceChoice],
+    choices: CastChoices,
 ) -> Result<(), ActionError> {
+    let CastChoices { face, targets, x, modes, mana_plan } = choices;
     let from = game
         .state
         .object(object)
         .map(|o| o.zone)
         .ok_or(ActionError::BadObject(object))?;
-    // CR 903.8 — o comandante é a única carta lançável fora da mão sem efeito
-    // que a permita; qualquer outra origem continua ilegal.
-    let from_command = from == ZoneId::command(player)
-        && commander::is_commander(&game.state, object);
-    if from != ZoneId::hand(player) && !from_command {
+    // Uma pergunta só decide origem E face: `origin_faces` é a autoridade sobre
+    // quem é lançável de onde, e recusa tanto a zona errada quanto a face que
+    // aquela zona não oferece (a de trás de uma carta que transforma, a carta
+    // inteira de um split).
+    if !origin_faces(game, player, object).contains(&face) {
         return Err(ActionError::BadObject(object));
     }
-    if !can_cast_now(game, player, object) {
-        return Err(ActionError::Illegal("timing inválido para lançar".into()));
-    }
+    // CR 903.8 — só a zona de comando cobra taxa.
+    let from_command = from == ZoneId::command(player)
+        && commander::is_commander(&game.state, object);
     let Some(card_id) = card_of(game, object) else {
         return Err(ActionError::BadObject(object));
     };
     let db = Arc::clone(&game.db);
-    let Some(card) = db.get(card_id) else {
+    let Some(card) = db.face(card_id, face) else {
         return Err(ActionError::BadObject(object));
     };
-    let specs = card.spell_targets.clone();
-    if targets.len() != specs.len() {
-        return Err(ActionError::BadTargets(format!(
-            "esperado {} alvo(s), recebido {}",
-            specs.len(),
-            targets.len()
-        )));
+    if !can_cast_now(game, player, object, face, card) {
+        return Err(ActionError::Illegal("timing inválido para lançar".into()));
     }
-
+    // CR 715.3d — a marca de aventura não sobrevive à ida para a pilha, e não
+    // deve mesmo: o lançamento consome a volta. Mas um lançamento revertido
+    // (CR 601.2h) nunca aconteceu, e sem guardar a marca aqui a criatura ficaria
+    // presa no exílio para sempre por uma tentativa que não deu em nada.
+    let was_on_adventure = game.state.object(object).is_some_and(|o| o.on_adventure);
     // CR 601.2a — a carta vai para a pilha antes de escolher modos e alvos.
     turn::move_object(game, object, ZoneId::STACK);
-
-    // CR 601.2b — modos.
-    let modes = resolve_modes(game, player, card.spell_effect.as_ref(), modes);
-
-    // CR 601.2c — alvos precisam ser legais no momento da escolha.
-    let ctx = ctx_for(Some(object), player, x);
-    for (spec, target) in specs.iter().zip(targets.iter()) {
-        if !query::target_still_legal(game, *target, spec, &ctx) {
-            revert_cast(game, object, from);
-            return Err(ActionError::BadTargets(spec.description.clone()));
-        }
+    // CR 601.3e — o objeto na pilha É a metade escolhida. A face é virada logo
+    // depois da mudança de zona porque `reset_for_zone_change` roda dentro dela;
+    // daqui para a frente nome, custo, tipo e efeito lidos do objeto já são os
+    // da face certa.
+    if let Some(o) = game.state.object_mut(object) {
+        o.face = face;
     }
 
-    // CR 601.2f/g/h — custo total, habilidades de mana, pagamento.
-    let symbols = spell_total_cost_from(game, object, player, Some(from));
-    let cost = Cost::Mana(symbols);
-    if let Err(err) = pay_cost_from(game, player, Some(object), &cost, x, plan) {
+    // CR 601.2b — modos. Vêm antes da conferência de alvos porque é o modo
+    // escolhido que diz quantos alvos a mágica exige (`ModalTargeted`).
+    let modes = resolve_modes(game, player, card.spell_effect.as_ref(), modes);
+    let specs = spell_specs_for_modes(card, &modes);
+
+    // CR 601.2c — alvos precisam ser legais no momento da escolha, e em
+    // quantidade dentro da faixa que cada spec pede.
+    let ctx = ctx_for(Some(object), player, x);
+    if let Err(err) = validate_target_slots(game, &specs, &targets, &ctx) {
+        revert_cast(game, object, from, was_on_adventure);
+        return Err(err);
+    }
+
+    // CR 601.2f/g/h — custo total (mana e custos adicionais), habilidades de
+    // mana, pagamento.
+    let symbols = spell_face_cost(game, object, player, Some(from), face);
+    let cost = spell_full_cost(symbols, card);
+    if let Err(err) = pay_cost_from(game, player, Some(object), &cost, x, &mana_plan) {
         // CR 601.2h — pagamento impossível desfaz o lançamento.
-        revert_cast(game, object, from);
+        revert_cast(game, object, from, was_on_adventure);
         game.state
             .push_log("lançamento revertido: custo não pago", Some(player));
         return Err(err);
@@ -1740,7 +2117,7 @@ fn cast_spell(
 /// efeito de substituição nenhum pode se aplicar. A designação de comandante é
 /// suspensa durante o retorno para que CR 903.9 não sequestre a carta a caminho
 /// de casa.
-fn revert_cast(game: &mut Game, object: ObjectId, from: ZoneId) {
+fn revert_cast(game: &mut Game, object: ObjectId, from: ZoneId, was_on_adventure: bool) {
     let was_commander = game
         .state
         .object_mut(object)
@@ -1749,6 +2126,7 @@ fn revert_cast(game: &mut Game, object: ObjectId, from: ZoneId) {
     turn::move_object(game, object, from);
     if let Some(o) = game.state.object_mut(object) {
         o.is_commander = was_commander;
+        o.on_adventure = was_on_adventure;
     }
 }
 
@@ -1762,35 +2140,31 @@ fn activate_ability(
     x: u32,
     plan: &[ManaSourceChoice],
 ) -> Result<(), ActionError> {
-    let Some(card_id) = card_of(game, source) else {
-        return Err(ActionError::BadObject(source));
-    };
-    let db = Arc::clone(&game.db);
-    let Some(card) = db.get(card_id) else {
-        return Err(ActionError::BadObject(source));
-    };
-    let Some(Ability::Activated(ability)) = card.abilities.get(index as usize) else {
+    // Cópia e não empréstimo: daqui para baixo o jogo é mutado — o custo pode
+    // sacrificar a própria ficha em que a habilidade está impressa.
+    let Some(printed) = game.abilities_of(source).get(index as usize).cloned() else {
         return Err(ActionError::Illegal(format!(
-            "habilidade {index} de {source} não é ativada"
+            "habilidade {index} de {source} não existe"
         )));
     };
-    let loyalty_used = loyalty_ability_used(game, source, card);
-    if !activation_legal(game, player, source, index, ability, loyalty_used) {
+    // A palavra-chave vira habilidade ativada aqui e em `collect_activation_actions`
+    // pela mesma função, então o que o enumerador ofereceu é exatamente o que a
+    // execução cobra — divergir entre os dois é oferecer ação que falha.
+    let (ability, zone, discards_self) = match (&printed, derived::from_ability(&printed)) {
+        (Ability::Activated(a), _) => (a.clone(), ZoneKind::Battlefield, false),
+        (_, Some(d)) => (d.ability, d.zone, d.discards_self),
+        _ => {
+            return Err(ActionError::Illegal(format!(
+                "habilidade {index} de {source} não é ativada"
+            )))
+        }
+    };
+    let loyalty_used = loyalty_ability_used(game, source);
+    if !activation_legal(game, player, source, index, &ability, loyalty_used, zone) {
         return Err(ActionError::Illegal("habilidade não pode ser ativada agora".into()));
     }
-    if targets.len() != ability.targets.len() {
-        return Err(ActionError::BadTargets(format!(
-            "esperado {} alvo(s), recebido {}",
-            ability.targets.len(),
-            targets.len()
-        )));
-    }
     let ctx = ctx_for(Some(source), player, x);
-    for (spec, target) in ability.targets.iter().zip(targets.iter()) {
-        if !query::target_still_legal(game, *target, spec, &ctx) {
-            return Err(ActionError::BadTargets(spec.description.clone()));
-        }
-    }
+    validate_target_slots(game, &ability.targets, &targets, &ctx)?;
 
     // CR 601.2h — custos são pagos juntos: confere antes de mexer em lealdade,
     // senão um X impagável deixaria o planeswalker com um marcador a menos.
@@ -1803,6 +2177,17 @@ fn activate_ability(
     }
     let cost = ability.cost.clone();
     pay_cost_from(game, player, Some(source), &cost, x, plan)?;
+
+    // CR 702.29a — descartar ESTA carta é parte do custo de ciclar. Fica fora
+    // de `pay_cost_from` porque `Cost::Discard` procura na mão com
+    // `matching_in_zone`, que exclui `ctx.source` de propósito (CR 601.2a): a
+    // mágica na pilha não pode se descartar para pagar a si mesma. Ciclar é o
+    // caso oposto — a carta ainda está na mão e é justamente ela que sai.
+    if discards_self {
+        turn::move_object(game, source, ZoneId::graveyard(player));
+        game.state
+            .emit(GameEvent::CardDiscarded { player, object: source });
+    }
 
     if let Some(state) = game.state.object_mut(source) {
         *state.ability_uses.entry(index).or_insert(0) += 1;
@@ -1862,7 +2247,11 @@ fn resolve_modes(
     }
     let labels: Vec<String> = match effect {
         Some(Effect::Modal { options, .. }) => options.iter().map(|(l, _)| l.clone()).collect(),
-        _ => Vec::new(),
+        Some(e) => match e.modal_targeted() {
+            Some((_, options)) => options.iter().map(|o| o.label.clone()).collect(),
+            None => Vec::new(),
+        },
+        None => Vec::new(),
     };
     let action = game.ask(Request::ChooseModes {
         player,

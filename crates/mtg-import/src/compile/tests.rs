@@ -1,0 +1,2434 @@
+//! Testes do compilador, todos pela porta da frente: `compile_card`.
+//!
+//! Nenhum teste chama reconhecedor por dentro. Isso é deliberado — o que tem de
+//! continuar valendo é a carta compilada, não o caminho que a compilou, e é o
+//! que deixa a tabela de `super::registry` livre para ser reordenada quando o
+//! reconhecimento melhorar.
+use mtg_core::card::{Ability, FaceLayout, ManaProduction, ReplacementEvent, StaticMod, TriggerCondition};
+use mtg_core::ir::{
+    Cmp, Condition, Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest,
+    Selector, TargetKind, Value, ZoneScope,
+};
+use mtg_core::mana::{Color, ManaSymbol};
+use mtg_core::types::{CardType, CounterKind, Supertype};
+
+use super::compile_card;
+use crate::scryfall::{CardFace, ScryfallCard};
+
+
+fn card(name: &str, type_line: &str, mana: &str, text: &str) -> ScryfallCard {
+    ScryfallCard {
+        oracle_id: Some("id".to_string()),
+        name: Some(name.to_string()),
+        mana_cost: Some(mana.to_string()),
+        type_line: Some(type_line.to_string()),
+        oracle_text: Some(text.to_string()),
+        rarity: Some("common".to_string()),
+        set: Some("tst".to_string()),
+        collector_number: Some("1".to_string()),
+        layout: Some("normal".to_string()),
+        games: Some(vec!["paper".to_string()]),
+        ..Default::default()
+    }
+}
+
+fn creature(name: &str, p: &str, t: &str, text: &str) -> ScryfallCard {
+    let mut c = card(name, "Creature \u{2014} Human Soldier", "{1}{W}", text);
+    c.power = Some(p.to_string());
+    c.toughness = Some(t.to_string());
+    c
+}
+
+#[test]
+fn vanilla_creature_is_playable() {
+    let out = compile_card(&creature("Grizzly Bears", "2", "2", ""), 0);
+    assert!(out.playable, "criatura baunilha deve ser jogável: {:?}", out.reason);
+    assert_eq!(out.def.power, Some(2));
+    assert!(out.def.abilities.is_empty());
+}
+
+#[test]
+fn keyword_line_becomes_keyword_abilities() {
+    let out = compile_card(&creature("Serra Angel", "4", "4", "Flying, vigilance"), 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(kws, vec![&Keyword::Flying, &Keyword::Vigilance]);
+}
+
+#[test]
+fn bolt_compiles_to_damage_with_any_target() {
+    let bolt = card(
+        "Lightning Bolt",
+        "Instant",
+        "{R}",
+        "Lightning Bolt deals 3 damage to any target.",
+    );
+    let out = compile_card(&bolt, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::DealDamage { amount: Value::Const(3), target: ObjRef::Target(0) })
+    );
+    assert_eq!(out.def.spell_targets.len(), 1);
+    assert!(matches!(out.def.spell_targets[0].kind, TargetKind::ObjectOrPlayer(_, _)));
+}
+
+#[test]
+fn giant_growth_pumps_target_creature() {
+    let gg = card(
+        "Giant Growth",
+        "Instant",
+        "{G}",
+        "Target creature gets +3/+3 until end of turn.",
+    );
+    let out = compile_card(&gg, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::ModifyPT {
+            target: ObjRef::Target(0),
+            power: Value::Const(3),
+            toughness: Value::Const(3),
+            duration: Duration::EndOfTurn,
+        })
+    );
+}
+
+#[test]
+fn multi_sentence_spell_becomes_a_sequence() {
+    let c = card("Test Drain", "Sorcery", "{B}", "Each opponent loses 2 life. You gain 2 life.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    match out.def.spell_effect {
+        Some(Effect::Sequence(v)) => assert_eq!(v.len(), 2),
+        other => panic!("esperava sequência, veio {other:?}"),
+    }
+}
+
+#[test]
+fn etb_trigger_compiles() {
+    let c = creature(
+        "Gray Merchant",
+        "2",
+        "4",
+        "When Gray Merchant enters, each opponent loses 2 life.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let triggered: Vec<_> = out.def.triggered().collect();
+    assert_eq!(triggered.len(), 1);
+    assert!(matches!(triggered[0].1.trigger, TriggerCondition::EntersBattlefield(_)));
+}
+
+#[test]
+fn basic_land_gets_its_intrinsic_mana_ability() {
+    let mut forest = card("Forest", "Basic Land \u{2014} Forest", "", "({T}: Add {G}.)");
+    forest.colors = Some(vec![]);
+    let out = compile_card(&forest, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let mana: Vec<_> = out.def.mana_abilities().collect();
+    assert_eq!(mana.len(), 1, "terreno básico precisa produzir mana sem texto");
+}
+
+#[test]
+fn tap_for_mana_ability_compiles() {
+    let c = card("Llanowar Elves", "Creature \u{2014} Elf Druid", "{G}", "{T}: Add {G}.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(out.def.mana_abilities().count(), 1);
+}
+
+#[test]
+fn anthem_becomes_static_ability() {
+    let c = card(
+        "Glorious Anthem",
+        "Enchantment",
+        "{1}{W}{W}",
+        "Creatures you control get +1/+1.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let statics: Vec<_> = out.def.statics().collect();
+    assert_eq!(statics.len(), 1);
+    assert_eq!(statics[0].1.affects.owner_scope, Some(PlayerRef::You));
+}
+
+#[test]
+fn unknown_text_marks_card_unplayable_but_keeps_metadata() {
+    let c = card(
+        "Weird Card",
+        "Enchantment",
+        "{2}{U}",
+        "Whenever a player casts a spell with mana value 3 or greater, that player exiles the top card of their library face down.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable);
+    assert!(out.reason.is_some(), "não jogável tem que dizer por quê");
+    assert_eq!(out.def.name, "Weird Card");
+    assert_eq!(out.def.mana_cost.mana_value(), 3, "metadado continua correto");
+}
+
+#[test]
+fn multiface_card_without_face_data_is_never_playable() {
+    let mut c = card("A // B", "Creature \u{2014} Human", "{U}", "");
+    c.layout = Some("transform".to_string());
+    c.card_faces = Some(vec![Default::default(), Default::default()]);
+    let out = compile_card(&c, 0);
+    assert!(!out.playable);
+    assert_eq!(
+        out.reason.as_deref(),
+        Some("sem linha de tipo"),
+        "face vazia não tem linha de tipo, e é isso que tem de ser dito"
+    );
+}
+
+// -----------------------------------------------------------------------
+// Layout: qual face o compilador lê
+// -----------------------------------------------------------------------
+
+/// Carta de duas faces com dado de verdade em cada face, como o Scryfall
+/// entrega: a raiz só traz nome e linha de tipo juntados por `//`.
+fn two_faced(layout: &str, front: CardFace, back: CardFace) -> ScryfallCard {
+    let joined = |a: &Option<String>, b: &Option<String>| {
+        format!("{} // {}", a.clone().unwrap_or_default(), b.clone().unwrap_or_default())
+    };
+    ScryfallCard {
+        oracle_id: Some("id".to_string()),
+        name: Some(joined(&front.name, &back.name)),
+        type_line: Some(joined(&front.type_line, &back.type_line)),
+        rarity: Some("common".to_string()),
+        set: Some("tst".to_string()),
+        collector_number: Some("1".to_string()),
+        layout: Some(layout.to_string()),
+        games: Some(vec!["paper".to_string()]),
+        card_faces: Some(vec![front, back]),
+        ..Default::default()
+    }
+}
+
+fn face(name: &str, cost: &str, type_line: &str, text: &str) -> CardFace {
+    CardFace {
+        name: Some(name.to_string()),
+        mana_cost: Some(cost.to_string()),
+        type_line: Some(type_line.to_string()),
+        oracle_text: Some(text.to_string()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn transform_front_that_stands_alone_compiles_from_face_zero() {
+    // Não existe carta assim no bulk de hoje — toda frente `transform` fala
+    // da outra face. O teste prova o MECANISMO: quando a frente se basta,
+    // custo, tipo, P/T e texto saem da face 0, nunca da raiz.
+    let mut front = face("Lone Sentry", "{1}{U}", "Creature \u{2014} Bird", "Flying");
+    front.power = Some("2".to_string());
+    front.toughness = Some("3".to_string());
+    let back = face("Awakened Sentry", "", "Creature \u{2014} Bird Horror", "Trample");
+    let out = compile_card(&two_faced("transform", front, back), 0);
+
+    assert!(out.playable, "frente autossuficiente tem de compilar: {:?}", out.reason);
+    assert_eq!(out.def.mana_cost.mana_value(), 2, "custo vem da face 0, não da raiz");
+    assert_eq!(out.def.type_line.subtypes, vec!["Bird".to_string()]);
+    assert_eq!((out.def.power, out.def.toughness), (Some(2), Some(3)));
+    assert_eq!(
+        out.def.keywords().count(),
+        1,
+        "só o Flying da frente entra; o Trample de trás nunca"
+    );
+    assert_eq!(
+        out.def.name, "Lone Sentry // Awakened Sentry",
+        "o nome da CARTA continua o da raiz — é a chave do catálogo"
+    );
+}
+
+#[test]
+fn transform_front_that_names_the_other_face_is_not_playable() {
+    let mut front = face(
+        "Delver of Secrets",
+        "{U}",
+        "Creature \u{2014} Human Wizard",
+        "At the beginning of your upkeep, look at the top card of your library. \
+         You may reveal that card. If an instant or sorcery card is revealed this \
+         way, transform Delver of Secrets.",
+    );
+    front.power = Some("1".to_string());
+    front.toughness = Some("1".to_string());
+    let back = face("Insectile Aberration", "", "Creature \u{2014} Human Insect", "Flying");
+    let out = compile_card(&two_faced("transform", front, back), 0);
+
+    // MUDOU DE SENTIDO em 21/08, quando o modelo de face entrou.
+    //
+    // Antes: `transform` era bloqueio de LAYOUT, e o motivo tinha de nomear a
+    // marca ("transform") com `pattern` vazio, porque bloqueio estrutural não é
+    // padrão de texto.
+    //
+    // Agora as duas faces compilam como `CardDef`, e o que reprova o Delver é o
+    // TEXTO dele — "look at the top card of your library" não tem IR. É a
+    // mudança que este teste existe para registrar: layout parou de ser
+    // bloqueio, e o relatório de cobertura passou a apontar a capacidade real
+    // que falta em vez de um problema de forma.
+    assert!(!out.playable, "o texto da frente ainda não tem IR");
+    let why = out.reason.unwrap_or_default();
+    assert!(
+        !why.contains("layout"),
+        "o layout não pode mais ser o motivo; veio: {why}"
+    );
+    assert!(
+        out.pattern.is_some(),
+        "bloqueio textual TEM de trazer o padrão — é o insumo do relatório"
+    );
+}
+
+#[test]
+fn a_siege_is_blocked_even_without_saying_transform() {
+    // "Invasion of Alara": CR 310.9 lança a face de trás quando sai o
+    // último contador de defesa. O texto da frente não avisa nada disso.
+    let front = face(
+        "Invasion of Somewhere",
+        "{2}{R}",
+        "Battle \u{2014} Siege",
+        "When this Siege enters, it deals 3 damage to any target.",
+    );
+    let back = face("Aftermath", "", "Creature \u{2014} Horror", "Haste");
+    let out = compile_card(&two_faced("transform", front, back), 0);
+    // MUDOU DE SENTIDO em 21/08 — ver `transform_front_...`.
+    //
+    // Continua não jogável, e continua certo: CR 310.9 manda lançar a face de
+    // trás quando sai o último contador de defesa, e o motor não tem contador
+    // de defesa. Mas o motivo agora é o GATILHO da frente, que é o primeiro
+    // texto sem IR — não mais o layout.
+    assert!(!out.playable, "Siege sem a face de trás nunca faz o que a carta faz");
+    let why = out.reason.unwrap_or_default();
+    assert!(
+        !why.contains("layout"),
+        "layout deixou de ser bloqueio de Siege; veio: {why}"
+    );
+}
+
+#[test]
+fn split_is_blocked_and_the_catalog_keeps_both_halves() {
+    let out = compile_card(
+        &two_faced(
+            "split",
+            face("Fire", "{1}{R}", "Instant", "Fire deals 2 damage divided as you choose."),
+            face("Ice", "{1}{U}", "Instant", "Tap target permanent."),
+        ),
+        0,
+    );
+    // MUDOU DE SENTIDO em 21/08: `split` compila as duas metades como faces, e
+    // o que reprova Fire // Ice hoje é o texto de Fire ("divided as you
+    // choose"), não a estrutura da carta.
+    //
+    // O que NÃO mudou, e é o que este teste sempre protegeu: o texto do
+    // catálogo carrega as DUAS metades. É por ele que a busca procura, e sem a
+    // metade direita a carta some de qualquer busca por "Tap target permanent".
+    // A regressão aconteceu de verdade quando o modelo de face entrou, e foi
+    // este assert que a pegou.
+    assert!(!out.playable, "o texto de Fire ainda não tem IR");
+    let why = out.reason.unwrap_or_default();
+    assert!(!why.contains("layout"), "layout deixou de ser bloqueio; veio: {why}");
+    let text = out.def.oracle_text.clone();
+    assert!(text.contains("Fire {1}{R}"), "a metade esquerda entra com nome e custo: {text}");
+    assert!(text.contains("Ice {1}{U}"), "a metade direita não pode sumir do catálogo: {text}");
+    assert!(text.contains("Tap target permanent."), "o texto da direita também: {text}");
+    assert_eq!(
+        out.def.type_line.types,
+        vec![CardType::Instant],
+        "a linha de tipo do catálogo sai da face 0, e não fica vazia como antes"
+    );
+}
+
+#[test]
+fn single_face_layout_reaches_the_text_compiler() {
+    // Uma Saga não compila hoje, mas o motivo tem de ser o texto que falta,
+    // não a palavra "saga". Essa diferença é o que o relatório de cobertura
+    // mostra como trabalho a fazer.
+    let mut c = card(
+        "Saga de Teste",
+        "Enchantment \u{2014} Saga",
+        "{1}{W}",
+        "I \u{2014} Exile target creature.",
+    );
+    c.layout = Some("saga".to_string());
+    let out = compile_card(&c, 0);
+    assert!(!out.playable);
+    let why = out.reason.unwrap_or_default();
+    assert!(
+        !why.contains("layout"),
+        "layout de face única não pode mais ser motivo em si, veio: {why}"
+    );
+    assert!(out.pattern.is_some(), "bloqueio textual tem de virar padrão no relatório");
+}
+
+#[test]
+fn an_unknown_layout_never_compiles() {
+    let mut c = creature("Carta do Futuro", "2", "2", "Flying");
+    c.layout = Some("hyperspace_dfc".to_string());
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "layout desconhecido é regra desconhecida");
+    assert_eq!(out.reason.as_deref(), Some("layout desconhecido 'hyperspace_dfc'"));
+}
+
+#[test]
+fn variable_power_is_not_playable() {
+    let out = compile_card(&creature("Tarmogoyf", "*", "1+*", ""), 0);
+    assert!(!out.playable);
+    assert_eq!(out.def.power, None);
+}
+
+#[test]
+fn reminder_text_is_ignored() {
+    let out = compile_card(&creature("Flier", "1", "1", "Flying (It can't be blocked except by creatures with flying or reach.)"), 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(out.def.keywords().count(), 1);
+}
+
+#[test]
+fn destroy_target_creature_collects_the_target() {
+    let c = card("Murder", "Instant", "{1}{B}{B}", "Destroy target creature.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(out.def.spell_targets.len(), 1);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Destroy { target: ObjRef::Target(0), no_regeneration: false })
+    );
+}
+
+#[test]
+fn activated_ability_with_composite_cost() {
+    let c = card(
+        "Prodigal Pyromancer",
+        "Creature \u{2014} Human Wizard",
+        "{2}{R}",
+        "{T}: Prodigal Pyromancer deals 1 damage to any target.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let acts: Vec<_> = out.def.activated().collect();
+    assert_eq!(acts.len(), 1);
+    assert_eq!(acts[0].1.cost, Cost::Tap);
+    assert_eq!(acts[0].1.targets.len(), 1);
+}
+
+#[test]
+fn conditional_anthem_is_rejected_not_truncated() {
+    // "Nonartifact creatures get +2/+2 as long as they all share a color":
+    // aceitar só o +2/+2 imprimiria uma carta mais forte que a de verdade.
+    let c = card(
+        "Common Cause",
+        "Enchantment",
+        "{2}{W}",
+        "Nonartifact creatures get +2/+2 as long as they all share a color.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "condição ignorada não pode virar carta jogável");
+}
+
+/// O invariante e "nao truncar", nao "recusar". Enquanto so a primeira
+/// passada existia, a unica saida fiel para esta frase era recusa-la; a
+/// segunda passada compila a clausula inteira, e ai a carta jogavel PRECISA
+/// trazer o `GrantKeywords`. Aceitar sem ele seria a infidelidade que este
+/// teste sempre existiu para impedir.
+#[test]
+fn pump_with_extra_clause_is_never_truncated() {
+    let c = card(
+        "Might of the Ancestors",
+        "Instant",
+        "{W}",
+        "Target creature you control gets +2/+0 and gains vigilance until end of turn.",
+    );
+    let out = compile_card(&c, 0);
+    if !out.playable {
+        return;
+    }
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("duas clausulas, um efeito so: {:?}", out.def.spell_effect);
+    };
+    assert!(
+        steps.contains(&Effect::ModifyPT {
+            target: ObjRef::Target(0),
+            power: Value::Const(2),
+            toughness: Value::Const(0),
+            duration: Duration::EndOfTurn,
+        }),
+        "faltou o +2/+0: {steps:?}"
+    );
+    assert!(
+        steps.contains(&Effect::GrantKeywords {
+            target: ObjRef::Target(0),
+            keywords: vec![Keyword::Vigilance],
+            duration: Duration::EndOfTurn,
+        }),
+        "'and gains vigilance' foi descartado em silencio: {steps:?}"
+    );
+}
+
+#[test]
+fn land_with_basic_subtype_taps_for_mana_without_the_supertype() {
+    // CR 305.6: a habilidade vem do subtipo. Dryad Arbor não é Basic.
+    let mut arbor = card("Dryad Arbor", "Land Creature \u{2014} Forest Dryad", "", "");
+    arbor.power = Some("1".to_string());
+    arbor.toughness = Some("1".to_string());
+    let out = compile_card(&arbor, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(out.def.mana_abilities().count(), 1);
+}
+
+#[test]
+fn modal_spell_gives_each_mode_its_own_targets() {
+    // Cada modo pede UM alvo, o dele. Com uma lista por habilidade a mágica
+    // exigiria os dois e apontaria para o alvo do outro modo.
+    let c = card(
+        "Test Charm",
+        "Instant",
+        "{1}{W}",
+        "Choose one \u{2014}\n\u{2022} Destroy target artifact.\n\u{2022} Destroy target enchantment.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert!(out.def.spell_targets.is_empty(), "alvo de modo não pertence à mágica inteira");
+    let Some(Effect::ModalTargeted { choose, options }) = out.def.spell_effect.as_ref() else {
+        panic!("esperava ModalTargeted, veio {:?}", out.def.spell_effect);
+    };
+    assert_eq!(*choose, 1);
+    assert_eq!(options.len(), 2);
+    for option in options {
+        assert_eq!(option.targets.len(), 1);
+        // A numeração reinicia em cada modo.
+        assert!(matches!(option.effect, Effect::Destroy { target: ObjRef::Target(0), .. }));
+    }
+}
+
+#[test]
+fn modal_without_targets_stays_a_plain_modal() {
+    let c = card(
+        "Test Choice",
+        "Sorcery",
+        "{2}{G}",
+        "Choose two \u{2014}\n\u{2022} You gain 3 life.\n\u{2022} Draw a card.\n\u{2022} You gain 1 life.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Modal { choose, options }) = out.def.spell_effect.as_ref() else {
+        panic!("esperava Modal, veio {:?}", out.def.spell_effect);
+    };
+    assert_eq!(*choose, 2);
+    assert_eq!(options.len(), 3);
+}
+
+#[test]
+fn modal_inside_a_trigger_compiles_when_no_mode_targets() {
+    let c = creature(
+        "Test Cleric",
+        "2",
+        "2",
+        "When Test Cleric enters, choose one \u{2014}\n\u{2022} Cure Wounds \u{2014} You gain 2 life.\n\u{2022} Quick Draw \u{2014} Draw a card.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Triggered(trigger)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities);
+    };
+    // O rótulo decorativo do modo não vira IR.
+    let Effect::Modal { choose, options } = &trigger.effect else {
+        panic!("esperava Modal, veio {:?}", trigger.effect);
+    };
+    assert_eq!(*choose, 1);
+    assert_eq!(options.len(), 2);
+    assert!(matches!(options[0].1, Effect::GainLife { .. }), "{:?}", options[0]);
+}
+
+#[test]
+fn modal_with_targets_inside_a_trigger_is_rejected() {
+    // A ação de habilidade não carrega modo, então o alvo escolhido para um
+    // modo seria lido por outro na resolução.
+    let c = creature(
+        "Test Warden",
+        "2",
+        "2",
+        "When Test Warden enters, choose one \u{2014}\n\u{2022} Destroy target artifact.\n\u{2022} Destroy target enchantment.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable);
+    assert_eq!(out.reason.as_deref(), Some("modal com alvo por modo em habilidade"));
+}
+
+#[test]
+fn modal_headers_without_a_fixed_count_stay_unsupported() {
+    // "one or both" é uma faixa, não uma contagem; aproximar trocaria a carta.
+    let c = card(
+        "Test Both",
+        "Sorcery",
+        "{3}{U}",
+        "Choose one or both \u{2014}\n\u{2022} Draw a card.\n\u{2022} You gain 2 life.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable);
+    assert_eq!(out.reason.as_deref(), Some("modal 'choose one or both \u{2014}'"));
+}
+
+#[test]
+fn enters_with_counters_only_accepts_a_fixed_number() {
+    let fixed = creature(
+        "Fixed",
+        "0",
+        "0",
+        "Fixed enters with two +1/+1 counters on it.",
+    );
+    assert!(compile_card(&fixed, 0).playable);
+
+    let dynamic = creature(
+        "Dynamic",
+        "0",
+        "0",
+        "Dynamic enters with a +1/+1 counter on it for each artifact you control.",
+    );
+    assert!(!compile_card(&dynamic, 0).playable, "'for each' não pode virar 1");
+}
+
+#[test]
+fn token_creation_compiles() {
+    let c = card(
+        "Raise the Alarm",
+        "Instant",
+        "{1}{W}",
+        "Create two 1/1 white Soldier creature tokens.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    match out.def.spell_effect {
+        Some(Effect::CreateToken { spec, count, .. }) => {
+            assert_eq!(spec.power, 1);
+            assert_eq!(spec.type_line.subtypes, vec!["Soldier".to_string()]);
+            assert_eq!(count, Value::Const(2));
+        }
+        other => panic!("esperava ficha, veio {other:?}"),
+    }
+}
+
+#[test]
+fn treasure_token_carries_its_own_mana_ability() {
+    let c = card(
+        "Strike It Rich",
+        "Sorcery",
+        "{R}",
+        "Create a Treasure token. (It's an artifact with \"{T}, Sacrifice this artifact: Add one mana of any color.\")",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, count, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    assert_eq!(count, Value::Const(1));
+    assert_eq!(spec.name, "Treasure");
+    assert_eq!(spec.type_line.types, vec![CardType::Artifact]);
+    assert_eq!(spec.type_line.subtypes, vec!["Treasure".to_string()]);
+    match spec.abilities.as_slice() {
+        [Ability::Mana(m)] => {
+            assert_eq!(m.production, ManaProduction::AnyColor(1));
+            assert_eq!(
+                m.cost,
+                Cost::Composite(vec![Cost::Tap, Cost::Sacrifice(1, Filter::IsSelf)])
+            );
+        }
+        other => panic!("esperava uma habilidade de mana, veio {other:?}"),
+    }
+}
+
+#[test]
+fn food_token_body_comes_from_the_rules_not_from_the_card() {
+    // A carta não descreve o Food; o corpo tem de vir da planta mesmo assim.
+    let c = card("Feast", "Sorcery", "{1}{G}", "Create two Food tokens.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, count, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    assert_eq!(count, Value::Const(2));
+    assert_eq!(spec.name, "Food");
+    match spec.abilities.as_slice() {
+        [Ability::Activated(a)] => {
+            assert_eq!(a.effect, Effect::GainLife { amount: Value::c(3), player: PlayerRef::You });
+        }
+        other => panic!("esperava uma ativada, veio {other:?}"),
+    }
+}
+
+#[test]
+fn clue_and_blood_tokens_draw_a_card() {
+    for (name, text) in [("Clue", "Create a Clue token."), ("Blood", "Create a Blood token.")] {
+        let out = compile_card(&card("Test", "Instant", "{1}{U}", text), 0);
+        assert!(out.playable, "{name}: {:?}", out.reason);
+        let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+            panic!("{name}: esperava ficha");
+        };
+        assert_eq!(spec.name, name);
+        match spec.abilities.as_slice() {
+            [Ability::Activated(a)] => assert_eq!(
+                a.effect,
+                Effect::DrawCards { count: Value::c(1), player: PlayerRef::You }
+            ),
+            other => panic!("{name}: esperava uma ativada, veio {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn lander_token_searches_a_basic_land_onto_the_battlefield_tapped() {
+    let out = compile_card(&card("Test", "Sorcery", "{2}", "Create a Lander token."), 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    match spec.abilities.as_slice() {
+        [Ability::Activated(a)] => match &a.effect {
+            Effect::SearchLibrary { dest, .. } => {
+                assert_eq!(*dest, SearchDest::Battlefield { tapped: true });
+            }
+            other => panic!("esperava busca, veio {other:?}"),
+        },
+        other => panic!("esperava uma ativada, veio {other:?}"),
+    }
+}
+
+#[test]
+fn unknown_predefined_token_stays_unsupported() {
+    // Ficha sem planta não pode virar 0/0 muda: o motor executaria um objeto
+    // que não faz nada, e a carta mentiria sobre estar implementada.
+    let out = compile_card(&card("Test", "Sorcery", "{2}", "Create a Powerstone token."), 0);
+    assert!(!out.playable, "ficha sem corpo conhecido não pode passar");
+}
+
+#[test]
+fn ability_word_prefix_is_stripped() {
+    let c = card(
+        "Test Landfall",
+        "Enchantment",
+        "{G}",
+        "Landfall \u{2014} Whenever a land you control enters, you gain 1 life.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+}
+
+#[test]
+fn compilation_is_deterministic() {
+    let c = card("Murder", "Instant", "{1}{B}{B}", "Destroy target creature.");
+    let a = compile_card(&c, 7);
+    let b = compile_card(&c, 7);
+    assert_eq!(a.def, b.def);
+    assert_eq!(a.playable, b.playable);
+}
+
+// -----------------------------------------------------------------------
+// Segunda passada (`mtg_oracle::compile`)
+// -----------------------------------------------------------------------
+
+/// "Each player sacrifices a land of their choice" e vocabulario que so o
+/// compilador de `mtg-oracle` tem. O teste afirma o IR INTEIRO, nao so o
+/// `playable`: e o texto que manda cada jogador sacrificar UM terreno, e e
+/// exatamente isso que tem de estar no `Effect`.
+#[test]
+fn second_pass_compiles_each_player_sacrifices_with_faithful_ir() {
+    let c = card(
+        "Tremble",
+        "Sorcery",
+        "{1}{R}",
+        "Each player sacrifices a land of their choice.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "esperava jogavel, veio {:?}", out.reason);
+    // Qual passada compilou nao e afirmado: "of their choice" passou a ser
+    // vocabulario da primeira, e o que tem de continuar valendo e a IR.
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Sacrifice {
+            player: PlayerRef::Each,
+            count: Value::Const(1),
+            filter: Filter::HasType(CardType::Land),
+        })
+    );
+    assert!(out.def.spell_targets.is_empty(), "a carta nao tem alvo");
+}
+
+/// Custo composto com sacrificio de si mesma, alvo restrito e dano: a IR
+/// tem de trazer o custo, o alvo e o dano exatamente como escritos.
+#[test]
+fn second_pass_compiles_activated_ability_with_faithful_cost_and_target() {
+    let mut c = creature(
+        "Expendable Troops",
+        "2",
+        "1",
+        "{T}, Sacrifice this creature: It deals 2 damage to target attacking or blocking creature.",
+    );
+    c.mana_cost = Some("{1}{W}".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "esperava jogavel, veio {:?}", out.reason);
+    assert!(out.second_pass);
+    let [Ability::Activated(a)] = &out.def.abilities[..] else {
+        panic!("esperava uma habilidade ativada, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(a.cost, Cost::Composite(vec![Cost::Tap, Cost::Sacrifice(1, Filter::IsSelf)]));
+    assert_eq!(a.effect, Effect::DealDamage { amount: Value::Const(2), target: ObjRef::Target(0) });
+    assert_eq!(a.targets.len(), 1, "um alvo, o da frase");
+}
+
+/// O portao de seguranca: a segunda passada nao pode ressuscitar carta
+/// barrada por LAYOUT. O texto da face frontal aqui compila sozinho, e
+/// mesmo assim a carta tem de continuar fora — a outra metade nao existe
+/// no IR e jogar so a frente seria jogar outra carta.
+/// O teste POSITIVO do modelo de face: split cujas duas metades compilam entra
+/// no catálogo jogável, com o `FaceSet` montado.
+///
+/// Trocou de sentido em 21/08. Antes ele se chamava
+/// `second_pass_does_not_rescue_a_card_blocked_by_layout` e afirmava que
+/// `split` era bloqueio estrutural que nem a segunda passada resgatava. Isso
+/// deixou de ser verdade quando cada face virou um `CardDef` — e a asserção que
+/// sobra é mais forte, porque cobre o caminho feliz que antes não existia.
+#[test]
+fn split_com_as_duas_metades_compilaveis_entra_jogavel() {
+    let mut c = card("Fire // Ice", "Instant // Instant", "", "");
+    c.layout = Some("split".to_string());
+    c.card_faces = Some(vec![
+        CardFace {
+            name: Some("Fire".to_string()),
+            mana_cost: Some("{1}{R}".to_string()),
+            type_line: Some("Instant".to_string()),
+            oracle_text: Some("Each player sacrifices a land of their choice.".to_string()),
+            ..Default::default()
+        },
+        CardFace {
+            name: Some("Ice".to_string()),
+            mana_cost: Some("{1}{U}".to_string()),
+            type_line: Some("Instant".to_string()),
+            oracle_text: Some("Draw a card.".to_string()),
+            ..Default::default()
+        },
+    ]);
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "as duas metades compilam: {:?}", out.reason);
+    assert!(!out.second_pass, "quem compilou foi este crate, não a segunda passada");
+
+    let faces = out.faces.expect("split jogável tem de trazer o FaceSet");
+    assert_eq!(faces.layout, FaceLayout::Split);
+    assert_eq!(faces.alternates.len(), 1, "face 0 é a carta; a metade direita é a alternativa");
+    assert_eq!(faces.alternates[0].name, "Ice");
+
+    // A face 0 carrega o nome da CARTA, que é a chave do catálogo — não o da
+    // metade esquerda. Trocar um pelo outro quebraria a busca por nome.
+    assert_eq!(out.def.name, "Fire // Ice");
+    // E o texto do catálogo tem as duas metades, senão a carta some de qualquer
+    // busca pelo texto da direita.
+    assert!(out.def.oracle_text.contains("Draw a card."), "{}", out.def.oracle_text);
+}
+
+/// Carta que o compilador deste crate ja aceitava nao pode mudar de IR por
+/// causa da segunda passada — ela so entra depois de um `Err`.
+#[test]
+fn second_pass_never_touches_a_card_the_first_pass_accepted() {
+    let bolt = card(
+        "Lightning Bolt",
+        "Instant",
+        "{R}",
+        "Lightning Bolt deals 3 damage to any target.",
+    );
+    let out = compile_card(&bolt, 0);
+    assert!(out.playable);
+    assert!(!out.second_pass, "primeira passada aceitou, a segunda nao roda");
+}
+
+/// Sujeito livre no gatilho: o dono do evento é o do sintagma, não o da carta.
+/// Trocar isto faz a partida mentir sem quebrar.
+#[test]
+fn gatilho_de_sujeito_livre_guarda_o_dono_do_sintagma() {
+    let c = card(
+        "Vigia",
+        "Creature — Human",
+        "{1}{W}",
+        "Whenever a creature you control attacks, you gain 1 life.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let def = out.def;
+    let Some(Ability::Triggered(t)) = def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", def.abilities);
+    };
+    let TriggerCondition::Attacks(sel) = &t.trigger else {
+        panic!("esperava Attacks, veio {:?}", t.trigger);
+    };
+    assert_eq!(sel.filter, Filter::HasType(CardType::Creature));
+    assert_eq!(sel.owner_scope, Some(PlayerRef::You));
+    assert!(!t.triggers_from_graveyard, "atacar nao dispara do cemiterio");
+}
+
+/// "Whenever ~ enters or attacks" são duas condições numa frase só.
+#[test]
+fn gatilho_composto_vira_any_com_as_duas_condicoes() {
+    let c = card(
+        "Batedor",
+        "Creature — Elf Scout",
+        "{G}",
+        "Whenever Batedor enters or attacks, you gain 1 life.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let def = out.def;
+    let Some(Ability::Triggered(t)) = def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", def.abilities);
+    };
+    let TriggerCondition::Any(list) = &t.trigger else {
+        panic!("esperava Any, veio {:?}", t.trigger);
+    };
+    assert_eq!(list.len(), 2);
+    assert!(matches!(list[0], TriggerCondition::EntersBattlefield(_)));
+    assert!(matches!(list[1], TriggerCondition::Attacks(_)));
+}
+
+/// Gatilho de conjuração: o filtro da mágica e o dono têm de sair separados.
+#[test]
+fn gatilho_de_conjuracao_separa_filtro_de_dono() {
+    let c = card(
+        "Sentinela",
+        "Creature — Human Wizard",
+        "{2}{U}",
+        "Whenever an opponent casts a noncreature spell, you draw a card.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let def = out.def;
+    let Some(Ability::Triggered(t)) = def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", def.abilities);
+    };
+    let TriggerCondition::SpellCast(sel) = &t.trigger else {
+        panic!("esperava SpellCast, veio {:?}", t.trigger);
+    };
+    assert_eq!(sel.owner_scope, Some(PlayerRef::Opponents));
+    assert_eq!(sel.filter, Filter::Not(Box::new(Filter::HasType(CardType::Creature))));
+    assert_eq!(t.effect, Effect::DrawCards { player: PlayerRef::You, count: Value::Const(1) });
+}
+
+/// Palavra fora do vocabulário fechado tem de derrubar o gatilho inteiro. Um
+/// filtro frouxo aqui faria a habilidade disparar com a mágica errada.
+///
+/// **Exemplo trocado em 21/08/2026.** O caso era "Spirit or Arcane", que
+/// deixou de servir: subtipo de mágica passou a ter filtro, e o motor já sabe
+/// executá-lo (`Filter::HasSubtype` em `engine/query.rs`). "Historic" continua
+/// valendo como exemplo porque não é subtipo nenhum — é o apelido de
+/// "lendária, artefato ou Saga" (CR 702.x), três características que o filtro
+/// teria de reunir.
+#[test]
+fn conjuracao_de_tipo_desconhecido_continua_fora() {
+    let c = card(
+        "Monge",
+        "Creature — Human Monk",
+        "{1}{W}",
+        "Whenever you cast a historic spell, you gain 1 life.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "'historic' não é subtipo e não pode virar filtro");
+}
+
+/// Fase e passo nomeando outro jogador não podem virar gatilho do controlador.
+#[test]
+fn passo_de_oponente_nao_vira_passo_proprio() {
+    let c = card(
+        "Cobrador",
+        "Enchantment",
+        "{2}{B}",
+        "At the beginning of each opponent's upkeep, you gain 1 life.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let def = out.def;
+    let Some(Ability::Triggered(t)) = def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", def.abilities);
+    };
+    assert_eq!(t.trigger, TriggerCondition::BeginningOfUpkeep(PlayerRef::Opponents));
+}
+
+// ---------------------------------------------------------------------------
+// Custo de lançamento, quantidade dinâmica e marcadores
+// ---------------------------------------------------------------------------
+
+/// Redutor que mora num permanente e fala de outra mágica é o que `cast.rs`
+/// sabe executar: ele varre o campo de batalha somando `CostReduction`.
+#[test]
+fn redutor_de_custo_em_permanente_compila() {
+    let c = card("Foundry Inspector", "Artifact", "{3}", "Artifact spells you cast cost {1} less to cast.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Static(s)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities);
+    };
+    let expected = Filter::And(vec![
+        Filter::HasType(CardType::Artifact),
+        Filter::ControlledBy(PlayerRef::You),
+    ]);
+    assert_eq!(s.modification, StaticMod::CostReduction(Value::Const(1), expected));
+}
+
+#[test]
+fn aumentador_de_custo_sem_dono_atinge_todo_mundo() {
+    let c = card("Thorn of Amethyst", "Artifact", "{2}", "Noncreature spells cost {1} more to cast.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Static(s)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities);
+    };
+    let expected = Filter::Not(Box::new(Filter::HasType(CardType::Creature)));
+    assert_eq!(s.modification, StaticMod::CostIncrease(Value::Const(1), expected));
+}
+
+/// Afinidade e parentes descrevem a carta enquanto ela está na mão, zona que a
+/// varredura de `cast::cost_delta` não visita. Compilar isso daria uma carta
+/// que cobra o custo cheio.
+#[test]
+fn reducao_da_propria_magica_continua_fora() {
+    let c = card(
+        "Refurbished Familiar",
+        "Artifact",
+        "{4}",
+        "This spell costs {1} less to cast for each artifact you control.",
+    );
+    assert!(!compile_card(&c, 0).playable);
+}
+
+#[test]
+fn entrar_com_marcador_de_outro_tipo_compila() {
+    let c = creature("Chainbreaker", "4", "4", "This creature enters with two -1/-1 counters on it.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Replacement(r)) = out.def.abilities.first() else {
+        panic!("esperava substituição, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        r.event,
+        ReplacementEvent::EntersWithCounters(CounterKind::MinusOneMinusOne, Value::Const(2))
+    );
+}
+
+/// Marcador de escudo muda o que acontece com o dano, e o motor não lê isso.
+/// Entrar com ele viraria uma criatura sem a proteção que a carta promete.
+#[test]
+fn entrar_com_marcador_de_escudo_continua_fora() {
+    let c = creature("Swooping Protector", "2", "2", "This creature enters with a shield counter on it.");
+    assert!(!compile_card(&c, 0).playable);
+}
+
+/// `X` entra com zero: quem aplica a substituição avalia o valor num contexto
+/// sem X. Uma hidra 0/0 que entrasse assim morreria na entrada.
+#[test]
+fn entrar_com_x_marcadores_continua_fora() {
+    let c = creature("Benevolent Hydra", "0", "0", "This creature enters with X +1/+1 counters on it.");
+    assert!(!compile_card(&c, 0).playable);
+}
+
+#[test]
+fn tirar_marcador_de_alvo_compila() {
+    let c = card("Remoção", "Instant", "{1}{G}", "Remove two +1/+1 counters from target creature.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::RemoveCounters {
+            target: ObjRef::Target(0),
+            kind: CounterKind::PlusOnePlusOne,
+            count: Value::Const(2),
+        })
+    );
+}
+
+#[test]
+fn compra_igual_a_uma_contagem_vira_count() {
+    let c = card("Contagem", "Sorcery", "{2}{U}", "Draw cards equal to the number of creatures you control.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Effect::DrawCards { count, .. }) = out.def.spell_effect else {
+        panic!("esperava compra, veio {:?}", out.def.spell_effect);
+    };
+    let Value::Count(sel) = count else { panic!("esperava contagem, veio {count:?}") };
+    assert_eq!(sel.filter, Filter::HasType(CardType::Creature));
+    assert_eq!(sel.owner_scope, Some(PlayerRef::You));
+}
+
+#[test]
+fn compra_por_cada_permanente_vira_a_mesma_contagem() {
+    let c = card("Por Cada", "Sorcery", "{2}{U}", "Draw a card for each artifact you control.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Effect::DrawCards { count, .. }) = out.def.spell_effect else {
+        panic!("esperava compra, veio {:?}", out.def.spell_effect);
+    };
+    let Value::Count(sel) = count else { panic!("esperava contagem, veio {count:?}") };
+    assert_eq!(sel.filter, Filter::HasType(CardType::Artifact));
+}
+
+#[test]
+fn compra_igual_a_mao_vira_cartas_na_mao() {
+    let c = card("Mão Cheia", "Sorcery", "{2}{U}", "Draw cards equal to the number of cards in your hand.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::DrawCards {
+            count: Value::CardsInHandOf(PlayerRef::You),
+            player: PlayerRef::You
+        })
+    );
+}
+
+/// Alvo de cemitério não pode sair com zona de campo: o motor procuraria a
+/// carta no lugar errado e o efeito viraria "não faz nada".
+#[test]
+fn devolver_do_cemiterio_alveja_a_zona_cemiterio() {
+    let out = compile_card(
+        &card(
+            "Raise Dead",
+            "Sorcery",
+            "{B}",
+            "Return target creature card from your graveyard to your hand.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(out.def.spell_effect, Some(Effect::ReturnToHand { target: ObjRef::Target(0) }));
+    let TargetKind::Object(sel) = &out.def.spell_targets[0].kind else {
+        panic!("esperava alvo de objeto, veio {:?}", out.def.spell_targets[0].kind);
+    };
+    assert_eq!(sel.zone, ZoneScope::Graveyard);
+    assert_eq!(sel.filter, Filter::HasType(CardType::Creature));
+    assert_eq!(sel.owner_scope, Some(PlayerRef::You));
+}
+
+/// O motor entrega o permanente reanimado a quem resolveu o efeito. Com
+/// "from a graveyard" sem "under your control" isso seria roubo silencioso.
+#[test]
+fn reanimar_de_cemiterio_alheio_exige_dono_explicito() {
+    let com_dono = compile_card(
+        &card(
+            "Endless Obedience",
+            "Sorcery",
+            "{4}{B}{B}",
+            "Put target creature card from a graveyard onto the battlefield under your control.",
+        ),
+        0,
+    );
+    assert!(com_dono.playable, "{:?}", com_dono.reason);
+    assert_eq!(
+        com_dono.def.spell_effect,
+        Some(Effect::ReturnFromGraveyardToBattlefield { target: ObjRef::Target(0) })
+    );
+
+    let sem_dono = compile_card(
+        &card(
+            "Obediencia Muda",
+            "Sorcery",
+            "{4}{B}{B}",
+            "Put target creature card from a graveyard onto the battlefield.",
+        ),
+        0,
+    );
+    assert!(!sem_dono.playable, "sem dono explícito o controlador seria inventado");
+}
+
+/// "to the battlefield tapped" pede um modificador que `ReturnFromGraveyard...`
+/// não carrega; aceitar viraria uma carta melhor que a impressa.
+#[test]
+fn voltar_do_cemiterio_virado_continua_fora() {
+    let out = compile_card(
+        &creature(
+            "Sombra",
+            "2",
+            "1",
+            "{B}: Return this card from your graveyard to the battlefield tapped.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "'tapped' não cabe no efeito de retorno");
+}
+
+/// Buscar e pôr na mão é uma frase só, com vírgulas; o embaralhar faz parte dela.
+#[test]
+fn buscar_terreno_basico_vira_busca_e_embaralhar() {
+    let out = compile_card(
+        &card(
+            "Lay of the Land",
+            "Sorcery",
+            "{G}",
+            "Search your library for a basic land card, reveal it, put it into your hand, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    assert_eq!(
+        steps[0],
+        Effect::SearchLibrary {
+            count: Value::Const(1),
+            filter: Filter::And(vec![
+                Filter::HasSupertype(Supertype::Basic),
+                Filter::HasType(CardType::Land),
+            ]),
+            player: PlayerRef::You,
+            dest: SearchDest::Hand,
+        }
+    );
+    assert_eq!(steps[1], Effect::ShuffleLibrary { player: PlayerRef::You });
+}
+
+/// Decisão vencida em 21/08/2026: `SearchDest` passou a carregar o destino e a
+/// cláusula "virado", então buscar para o campo deixou de ficar fora. O limite
+/// antigo ("destino campo ainda não é traduzido") caiu com o IR, não com um bug.
+#[test]
+fn buscar_para_o_campo_virado() {
+    let out = compile_card(
+        &card(
+            "Rampant Growth",
+            "Sorcery",
+            "{1}{G}",
+            "Search your library for a basic land card, put that card onto the battlefield tapped, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    assert_eq!(
+        steps[0],
+        Effect::SearchLibrary {
+            count: Value::Const(1),
+            filter: Filter::And(vec![
+                Filter::HasSupertype(Supertype::Basic),
+                Filter::HasType(CardType::Land),
+            ]),
+            player: PlayerRef::You,
+            dest: SearchDest::Battlefield { tapped: true },
+        }
+    );
+    assert_eq!(steps[1], Effect::ShuffleLibrary { player: PlayerRef::You });
+}
+
+/// A cláusula "tapped" é o que separa Rampant Growth de Nature's Lore: sem ela a
+/// terra entra desvirada e o turno seguinte muda. Compilar as duas igual seria
+/// infidelidade silenciosa.
+#[test]
+fn buscar_para_o_campo_desvirado() {
+    let out = compile_card(
+        &card(
+            "Nature's Lore",
+            "Sorcery",
+            "{1}{G}",
+            "Search your library for a Forest card, put that card onto the battlefield, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    let Effect::SearchLibrary { dest, .. } = &steps[0] else {
+        panic!("esperava busca, veio {:?}", steps[0])
+    };
+    assert_eq!(*dest, SearchDest::Battlefield { tapped: false });
+}
+
+/// "up to two" é quantidade, não plural decorativo: a busca traz duas cartas.
+#[test]
+fn buscar_duas_terras_para_o_campo() {
+    let out = compile_card(
+        &card(
+            "Explosive Vegetation",
+            "Sorcery",
+            "{3}{G}",
+            "Search your library for up to two basic land cards, put them onto the battlefield tapped, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    let Effect::SearchLibrary { count, dest, .. } = &steps[0] else {
+        panic!("esperava busca, veio {:?}", steps[0])
+    };
+    assert_eq!(*count, Value::Const(2));
+    assert_eq!(*dest, SearchDest::Battlefield { tapped: true });
+}
+
+/// "then shuffle and put that card on top": o embaralhar vem **antes** de a carta
+/// subir, e é isso que `SearchDest::TopOfLibrary` já faz. Um `ShuffleLibrary`
+/// depois enterraria de volta a carta que o texto manda deixar no topo, então o
+/// efeito sai sozinho, sem sequência.
+#[test]
+fn buscar_para_o_topo_nao_reembaralha_depois() {
+    let out = compile_card(
+        &card(
+            "Sylvan Scrying",
+            "Sorcery",
+            "{1}{G}",
+            "Search your library for a land card, reveal it, then shuffle and put that card on top.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::SearchLibrary {
+            count: Value::Const(1),
+            filter: Filter::HasType(CardType::Land),
+            player: PlayerRef::You,
+            dest: SearchDest::TopOfLibrary,
+        })
+    );
+}
+
+/// Buscar direto para o cemitério é o destino de quem enche o cemitério de
+/// propósito; nada de revelar, nada de mão.
+#[test]
+fn buscar_para_o_cemiterio() {
+    let out = compile_card(
+        &card(
+            "Entomb",
+            "Instant",
+            "{B}",
+            "Search your library for a card, put that card into your graveyard, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    let Effect::SearchLibrary { dest, .. } = &steps[0] else {
+        panic!("esperava busca, veio {:?}", steps[0])
+    };
+    assert_eq!(*dest, SearchDest::Graveyard);
+}
+
+/// Destino repartido entre as cartas achadas ("uma no campo, a outra na mão")
+/// não cabe num `SearchDest` só. Fica fora em vez de mandar as duas ao mesmo
+/// lugar, que daria ao jogador uma carta melhor que a impressa.
+#[test]
+fn buscar_com_destino_repartido_fica_fora() {
+    let out = compile_card(
+        &card(
+            "Nissa's Pilgrimage",
+            "Sorcery",
+            "{2}{G}",
+            "Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "destino repartido não cabe num SearchDest só");
+}
+
+/// Dano por frase em vez de número: o valor é lido do estado na resolução.
+#[test]
+fn dano_igual_ao_poder_vira_valor_calculado() {
+    let out = compile_card(
+        &creature(
+            "Arremesso",
+            "3",
+            "3",
+            "{T}: This creature deals damage equal to its power to target creature.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Activated(a)) = out.def.abilities.first() else {
+        panic!("esperava ativada, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        a.effect,
+        Effect::DealDamage {
+            amount: Value::PowerOf(ObjRef::SelfObject),
+            target: ObjRef::Target(0),
+        }
+    );
+}
+
+/// "It" é o alvo que a frase anterior escolheu, e por isso as duas frases têm
+/// de sair apontando para o mesmo índice.
+#[test]
+fn nao_desvirar_no_proximo_desvirar_vira_freeze() {
+    let out = compile_card(
+        &card(
+            "Crippling Chill",
+            "Instant",
+            "{2}{U}",
+            "Tap target creature. It doesn't untap during its controller's next untap step.\nDraw a card.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    // Cada parágrafo vira uma sequência própria, e os parágrafos entram numa
+    // sequência externa: por isso o alvo e o congelamento estão aninhados.
+    let Some(Effect::Sequence(paragraphs)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    assert_eq!(
+        paragraphs[0],
+        Effect::Sequence(vec![
+            Effect::Tap { target: ObjRef::Target(0) },
+            Effect::Freeze { target: ObjRef::Target(0) },
+        ])
+    );
+
+}
+
+#[test]
+fn devoid_compila_e_a_carta_sai_incolor() {
+    // Devoid é o único caso em que a cor impressa não sai do custo de mana, e é
+    // para ele que `color_override` existe. O parágrafo não pode virar
+    // habilidade: a cor já está no campo, e duplicá-la deixaria os dois livres
+    // para divergir.
+    let mut c = creature("Void Grafter", "2", "3", "Devoid (This card has no color.)\nFlash");
+    c.colors = Some(Vec::new());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "devoid deve compilar: {:?}", out.reason);
+    assert!(
+        out.def.color_override.is_some_and(|c| c.0 == 0),
+        "a carta tem de sair incolor, e não com a cor do custo"
+    );
+    assert_eq!(
+        out.def.abilities,
+        vec![Ability::Keyword(Keyword::Flash)],
+        "o parágrafo do devoid não pode produzir habilidade"
+    );
+}
+
+#[test]
+fn equipamento_modifica_a_criatura_equipada_e_nao_a_si() {
+    // Lightning Greaves é a nº 2 das cartas mais jogadas nas listas do usuário,
+    // e travava em "substantivo 'equipped' não reconhecido".
+    let mut c = card(
+        "Lightning Greaves",
+        "Artifact \u{2014} Equipment",
+        "{0}",
+        "Equipped creature has haste and shroud.",
+    );
+    c.oracle_text = Some("Equipped creature has haste and shroud.".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "equipamento deve compilar: {:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        st.affects.filter,
+        Filter::AttachedHost,
+        "o alvo é a criatura equipada, não o próprio equipamento"
+    );
+    assert_eq!(
+        st.modification,
+        StaticMod::GrantKeywords(vec![Keyword::Haste, Keyword::Shroud])
+    );
+}
+
+#[test]
+fn aura_com_bonus_de_pt_aponta_para_o_encantado() {
+    let c = card(
+        "Aura de Teste",
+        "Enchantment \u{2014} Aura",
+        "{1}{W}",
+        "Enchanted creature gets +2/+2.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "aura deve compilar: {:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(st.affects.filter, Filter::AttachedHost);
+}
+
+/// "{G}: Regenerate ~" é a forma mais comum da capacidade: o custo é ativação
+/// normal e o efeito inteiro é pôr o escudo na própria criatura.
+#[test]
+fn regenerar_a_si_mesma_vira_escudo_no_proprio_objeto() {
+    let out = compile_card(
+        &creature("Ancient Silverback", "6", "5", "{1}{G}: Regenerate this creature."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Activated(a)) = out.def.abilities.first() else {
+        panic!("esperava ativada, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(a.effect, Effect::RegenerationShield { target: ObjRef::SelfObject });
+    assert!(a.targets.is_empty(), "regenerar a si mesma não escolhe alvo");
+}
+
+/// Mágica que regenera outra criatura: o escudo vai para o alvo escolhido, e o
+/// alvo tem de existir em `spell_targets` para o motor pedir a escolha.
+#[test]
+fn regenerar_alvo_vira_escudo_no_alvo() {
+    let out = compile_card(
+        &card("Regeneration Spell", "Instant", "{G}", "Regenerate target creature."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::RegenerationShield { target: ObjRef::Target(0) })
+    );
+    assert_eq!(out.def.spell_targets.len(), 1);
+}
+
+/// Aura regenera o hospedeiro (CR 301.5c), não a si mesma.
+#[test]
+fn regenerar_encantada_aponta_para_o_hospedeiro() {
+    let out = compile_card(
+        &card(
+            "Aura Regeneradora",
+            "Enchantment \u{2014} Aura",
+            "{1}{G}",
+            "{G}: Regenerate enchanted creature.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Activated(a)) = out.def.abilities.first() else {
+        panic!("esperava ativada, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(a.effect, Effect::RegenerationShield { target: ObjRef::Attached });
+}
+
+/// A cláusula de não-regeneração pertence à destruição, não ao verbo
+/// "regenerate": o reconhecedor novo não pode roubá-la e transformar a negação
+/// em escudo.
+#[test]
+fn nao_pode_ser_regenerada_continua_sendo_da_destruicao() {
+    let out = compile_card(
+        &card("Pongify", "Instant", "{U}", "Destroy target creature. It can't be regenerated."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Destroy { target: ObjRef::Target(0), no_regeneration: true })
+    );
+}
+
+/// A identidade de cor do comandante limita o baralho inteiro, então mana fora
+/// dela não pagaria nada: a cauda é redundante e some no IR.
+#[test]
+fn mana_da_identidade_do_comandante_vira_qualquer_cor() {
+    let out = compile_card(
+        &card(
+            "Arcane Signet",
+            "Artifact",
+            "{2}",
+            "{T}: Add one mana of any color in your commander's color identity.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Mana(m)) = out.def.abilities.first() else {
+        panic!("esperava habilidade de mana, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(m.production, ManaProduction::AnyColor(1));
+}
+
+/// A cauda do oponente depende do tabuleiro alheio: cor livre seria estritamente
+/// mais permissiva que a carta impressa.
+#[test]
+fn mana_que_o_oponente_poderia_produzir_continua_fora() {
+    let out = compile_card(
+        &card(
+            "Exotic Orchard",
+            "Land",
+            "",
+            "{T}: Add one mana of any color that a land an opponent controls could produce.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "a cor depende do tabuleiro do oponente");
+}
+
+/// O supertipo escrito uma vez vale para cada alternativa da lista; sem
+/// distribuí-lo a busca aceitaria uma Montanha não-básica.
+#[test]
+fn buscar_basico_de_tipos_listados_distribui_o_supertipo() {
+    let out = compile_card(
+        &card(
+            "Jeskai Monument",
+            "Artifact",
+            "{3}",
+            "When this artifact enters, search your library for a basic Island, Mountain, or Plains card, reveal it, put it into your hand, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Triggered(tr)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities)
+    };
+    let Effect::Sequence(steps) = &tr.effect else {
+        panic!("esperava sequência, veio {:?}", tr.effect)
+    };
+    let Effect::SearchLibrary { filter, .. } = &steps[0] else {
+        panic!("esperava busca, veio {:?}", steps[0])
+    };
+    let basico_de = |sub: &str| {
+        Filter::And(vec![
+            Filter::HasSupertype(Supertype::Basic),
+            Filter::HasSubtype(sub.to_string()),
+        ])
+    };
+    assert_eq!(
+        *filter,
+        Filter::Or(vec![basico_de("Island"), basico_de("Mountain"), basico_de("Plains")])
+    );
+}
+
+// -----------------------------------------------------------------------
+// Lexico de seletor: dono, qualificador negado, anexado, conjuncao
+// -----------------------------------------------------------------------
+
+/// "Tap enchanted creature": na posicao de objeto, o que a aura encanta tem
+/// referencia propria no IR. Sem ela a frase caia como objeto desconhecido.
+#[test]
+fn aura_tapa_o_que_encanta() {
+    let c = card(
+        "Waterknot",
+        "Enchantment \u{2014} Aura",
+        "{1}{U}{U}",
+        "Enchant creature\nWhen Waterknot enters, tap enchanted creature.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let gatilhos: Vec<_> = out.def.triggered().collect();
+    assert_eq!(gatilhos[0].1.effect, Effect::Tap { target: ObjRef::Attached });
+    assert!(gatilhos[0].1.targets.is_empty(), "o encantado nao e alvo escolhido");
+}
+
+/// "target creature an opponent controls with mana value 3 or less": o dono e
+/// dito ANTES do qualificador, e o corte do " with " tem de deixar o sufixo de
+/// dono ainda legivel.
+#[test]
+fn dono_antes_do_qualificador_e_reconhecido() {
+    let c = card(
+        "Baffling Test",
+        "Instant",
+        "{1}{W}",
+        "Destroy target creature an opponent controls with mana value 3 or less.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let TargetKind::Object(sel) = &out.def.spell_targets[0].kind else {
+        panic!("esperava alvo de objeto, veio {:?}", out.def.spell_targets[0].kind)
+    };
+    assert_eq!(sel.owner_scope, Some(PlayerRef::Opponents));
+    assert_eq!(
+        sel.filter,
+        Filter::And(vec![Filter::HasType(CardType::Creature), Filter::ManaValueAtMost(3)])
+    );
+}
+
+/// "each creature without flying": o "without" e o "with" com a resposta
+/// invertida, e o filtro tem de sair negado — nunca o conjunto todo.
+#[test]
+fn qualificador_negado_vira_filtro_negado() {
+    let c = card(
+        "Seismic Shudder",
+        "Instant",
+        "{1}{R}",
+        "Seismic Shudder deals 1 damage to each creature without flying.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::DealDamage { target: ObjRef::All(sel), .. }) = &out.def.spell_effect else {
+        panic!("esperava dano em conjunto, veio {:?}", out.def.spell_effect)
+    };
+    assert_eq!(
+        sel.filter,
+        Filter::And(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::Not(Box::new(Filter::HasKeyword(Keyword::Flying))),
+        ])
+    );
+}
+
+/// "target player or planeswalker": jogador e permanente na mesma escolha.
+#[test]
+fn alvo_jogador_ou_planeswalker() {
+    let c = card("Lava Spike", "Sorcery", "{R}", "Lava Spike deals 3 damage to target player or planeswalker.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let TargetKind::ObjectOrPlayer(sel, who) = &out.def.spell_targets[0].kind else {
+        panic!("esperava objeto-ou-jogador, veio {:?}", out.def.spell_targets[0].kind)
+    };
+    assert_eq!(sel.filter, Filter::HasType(CardType::Planeswalker));
+    assert_eq!(*who, PlayerRef::Each);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::DealDamage { amount: Value::Const(3), target: ObjRef::Target(0) })
+    );
+}
+
+/// "all artifacts and enchantments": o "e" liga dois conjuntos, e acertar os
+/// dois e acertar a uniao.
+#[test]
+fn conjuncao_de_tipos_vira_uniao() {
+    let c = card("Purify", "Sorcery", "{3}{W}{W}", "Destroy all artifacts and enchantments.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Destroy { target: ObjRef::All(sel), .. }) = &out.def.spell_effect else {
+        panic!("esperava destruicao em conjunto, veio {:?}", out.def.spell_effect)
+    };
+    assert_eq!(
+        sel.filter,
+        Filter::Or(vec![
+            Filter::HasType(CardType::Artifact),
+            Filter::HasType(CardType::Enchantment),
+        ])
+    );
+}
+
+/// O " and " que emenda oracao continua reprovando: aceitar "target creature
+/// and put a counter on it" como conjunto faria a carta perder metade do texto.
+#[test]
+fn conjuncao_que_emenda_oracao_nao_e_seletor() {
+    let c = card(
+        "Tranquilize Test",
+        "Instant",
+        "{1}{U}",
+        "Tap target creature an opponent controls and put three stun counters on it.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "texto so parcialmente entendido nao pode virar jogavel");
+}
+
+// ---------------------------------------------------------------------------
+// Custo adicional de lancamento (CR 601.2f)
+// ---------------------------------------------------------------------------
+
+/// O sacrificio vira parcela do CUSTO, e nao efeito: cobrado uma vez so.
+#[test]
+fn custo_adicional_de_sacrificio_entra_no_custo() {
+    let c = card(
+        "Altar's Reap",
+        "Instant",
+        "{1}{B}",
+        "As an additional cost to cast this spell, sacrifice a creature.\nDraw two cards.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.additional_cost(),
+        Some(Cost::Sacrifice(1, Filter::HasType(CardType::Creature)))
+    );
+    assert_eq!(out.def.spell_effect, Some(Effect::DrawCards { player: PlayerRef::You, count: Value::Const(2) }));
+}
+
+/// "an artifact or creature": a disjuncao chega inteira ao filtro do custo.
+#[test]
+fn custo_adicional_aceita_disjuncao_de_tipos() {
+    let c = card(
+        "Costly Plunder",
+        "Instant",
+        "{1}{B}",
+        "As an additional cost to cast this spell, sacrifice an artifact or creature.\nDraw two cards.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.additional_cost(),
+        Some(Cost::Sacrifice(
+            1,
+            Filter::Or(vec![
+                Filter::HasType(CardType::Artifact),
+                Filter::HasType(CardType::Creature),
+            ])
+        ))
+    );
+}
+
+/// Exilio do cemiterio como custo, numa criatura: o custo adicional nao e
+/// exclusividade de magica.
+#[test]
+fn custo_adicional_de_permanente_exila_do_cemiterio() {
+    let mut c = creature("Stitched Drake", "3", "4", "As an additional cost to cast this spell, exile a creature card from your graveyard.\nFlying");
+    c.type_line = Some("Creature \u{2014} Zombie Drake".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.additional_cost(),
+        Some(Cost::ExileFromGraveyard(1, Filter::HasType(CardType::Creature)))
+    );
+}
+
+/// O custo opcional ("you may") e outra regra: aceitar como obrigatorio faria a
+/// carta cobrar o que ela deixa escolher.
+#[test]
+fn custo_adicional_opcional_continua_fora() {
+    let c = card(
+        "Rite of the Dragoncaller",
+        "Sorcery",
+        "{2}{R}",
+        "As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nDraw a card.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "custo opcional nao pode virar custo obrigatorio");
+}
+
+/// Virar a fonte nao e pagavel por magica: quando o custo e pago ela esta na
+/// pilha, e o motor viraria o objeto errado.
+#[test]
+fn custo_adicional_que_vira_a_fonte_continua_fora() {
+    let c = card(
+        "Tap Test",
+        "Instant",
+        "{U}",
+        "As an additional cost to cast this spell, {T}.\nDraw a card.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "{{T}} como custo de magica nao tem fonte no campo");
+}
+
+// ---------------------------------------------------------------------------
+// P/T caracteristico (CR 208.2)
+// ---------------------------------------------------------------------------
+
+/// "*/*" com a habilidade que o define: camada 7a, os dois lados iguais.
+#[test]
+fn pt_caracteristico_define_os_dois_lados() {
+    let c = creature(
+        "Master of Etherium",
+        "*",
+        "*",
+        "Master of Etherium's power and toughness are each equal to the number of artifacts you control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let contagem = Value::Count(Selector {
+        zone: ZoneScope::Battlefield,
+        filter: Filter::HasType(CardType::Artifact),
+        owner_scope: Some(PlayerRef::You),
+        max: None,
+    });
+    let Some(Ability::Static(s)) = out.def.abilities.first() else {
+        panic!("esperava estatica, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(s.modification, StaticMod::CharacteristicPT(contagem.clone(), contagem));
+    // O numero impresso e irrelevante: a camada 7a sobrescreve os dois lados.
+    assert_eq!(out.def.power, Some(0));
+    assert_eq!(out.def.toughness, Some(0));
+}
+
+/// "*/4": so o poder e variavel, e a resistencia continua sendo a impressa.
+#[test]
+fn pt_caracteristico_com_um_lado_impresso() {
+    let c = creature(
+        "Serpent of the Endless Sea",
+        "*",
+        "4",
+        "Serpent of the Endless Sea's power is equal to the number of Islands you control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(s)) = out.def.abilities.first() else {
+        panic!("esperava estatica, veio {:?}", out.def.abilities)
+    };
+    let StaticMod::CharacteristicPT(_, toughness) = &s.modification else {
+        panic!("esperava P/T caracteristico, veio {:?}", s.modification)
+    };
+    assert_eq!(*toughness, Value::Const(4));
+}
+
+/// "that number plus 1": a resistencia e a MESMA contagem somada de um, e nao
+/// uma contagem propria — duas leituras poderiam divergir entre si.
+#[test]
+fn pt_caracteristico_soma_um_na_resistencia() {
+    let c = creature(
+        "Mortivore",
+        "*",
+        "*",
+        "Mortivore's power is equal to the number of creature cards in all graveyards and its toughness is equal to that number plus 1.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let contagem = Value::Count(Selector {
+        zone: ZoneScope::Graveyard,
+        filter: Filter::HasType(CardType::Creature),
+        owner_scope: None,
+        max: None,
+    });
+    let Some(Ability::Static(s)) = out.def.abilities.first() else {
+        panic!("esperava estatica, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        s.modification,
+        StaticMod::CharacteristicPT(
+            contagem.clone(),
+            Value::Add(Box::new(contagem), Box::new(Value::Const(1)))
+        )
+    );
+}
+
+/// "*" sem a habilidade que o define continua reprovando: aceitar daria uma
+/// criatura 0/0 que morre ao entrar.
+#[test]
+fn pt_variavel_sem_definicao_continua_fora() {
+    let c = creature("Sem Definicao", "*", "*", "Flying");
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "P/T variavel sem definicao no texto nao pode entrar");
+}
+
+/// Contagem que o seletor nao descreve reprova a carta inteira, em vez de
+/// contar outra coisa.
+#[test]
+fn pt_caracteristico_com_contagem_desconhecida_reprova() {
+    let c = creature(
+        "Ancient Ooze",
+        "*",
+        "*",
+        "Ancient Ooze's power and toughness are each equal to the total mana value of other creatures you control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "contagem fora do IR nao pode virar carta jogavel");
+}
+
+/// "instant" e "sorcery" são tipo de carta como qualquer outro; faltavam no
+/// léxico só porque nenhum deles aparece no campo de batalha.
+#[test]
+fn alvo_de_cemiterio_aceita_instantanea_ou_feiticaria() {
+    let out = compile_card(
+        &card(
+            "Relearn",
+            "Sorcery",
+            "{1}{U}{U}",
+            "Return target instant or sorcery card from your graveyard to your hand.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(out.def.spell_effect, Some(Effect::ReturnToHand { target: ObjRef::Target(0) }));
+    let TargetKind::Object(sel) = &out.def.spell_targets[0].kind else {
+        panic!("esperava alvo de objeto, veio {:?}", out.def.spell_targets[0].kind);
+    };
+    assert_eq!(sel.zone, ZoneScope::Graveyard);
+    assert_eq!(
+        sel.filter,
+        Filter::Or(vec![
+            Filter::HasType(CardType::Instant),
+            Filter::HasType(CardType::Sorcery),
+        ])
+    );
+}
+
+/// "attacking or blocking creature" diz o substantivo uma vez só. Sem repor o
+/// substantivo na primeira parcela ela é adjetivo solto e não filtra nada.
+#[test]
+fn disjuncao_de_adjetivos_herda_o_substantivo_do_fim() {
+    let out = compile_card(
+        &card(
+            "Steer Clear",
+            "Instant",
+            "{1}{R}",
+            "Steer Clear deals 2 damage to target attacking or blocking creature.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let TargetKind::Object(sel) = &out.def.spell_targets[0].kind else {
+        panic!("esperava alvo de objeto, veio {:?}", out.def.spell_targets[0].kind);
+    };
+    assert_eq!(
+        sel.filter,
+        Filter::Or(vec![
+            Filter::And(vec![Filter::Attacking, Filter::HasType(CardType::Creature)]),
+            Filter::And(vec![Filter::Blocking, Filter::HasType(CardType::Creature)]),
+        ])
+    );
+}
+
+/// "It gains ..." depois de "target creature" é o mesmo alvo, não a fonte.
+#[test]
+fn pronome_retoma_o_alvo_da_frase_anterior() {
+    let out = compile_card(
+        &card(
+            "Spectacular Tactics",
+            "Instant",
+            "{1}{W}",
+            "Put a +1/+1 counter on target creature. It gains hexproof until end of turn.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(out.def.spell_targets.len(), 1, "um alvo só: {:?}", out.def.spell_targets);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Sequence(vec![
+            Effect::AddCounters {
+                target: ObjRef::Target(0),
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::c(1),
+            },
+            Effect::GrantKeywords {
+                target: ObjRef::Target(0),
+                keywords: vec![Keyword::Hexproof],
+                duration: Duration::EndOfTurn,
+            },
+        ]))
+    );
+}
+
+/// **Reescrito em 21/08/2026.** Afirmava que o pronome de gatilho sem alvo
+/// antes continuava reprovando, porque "adivinhar entre a fonte e o objeto do
+/// gatilho trocaria a carta por outra". Deixou de haver adivinhação: o corpo
+/// do gatilho passou a receber o objeto do evento como antecedente declarado,
+/// e `ObjRef::TriggerObject` é justamente o que o motor resolve em
+/// `engine/query.rs`. A regra de "só olhar para trás" continua valendo e virou
+/// o teste seguinte.
+#[test]
+fn pronome_de_gatilho_retoma_o_objeto_do_evento() {
+    let out = compile_card(
+        &creature(
+            "Somberwald Alpha",
+            "3",
+            "3",
+            "Whenever a creature you control becomes blocked, it gets +1/+1 until end of turn.",
+        ),
+        0,
+    );
+    assert!(out.playable, "o objeto do gatilho é antecedente do pronome: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava habilidade disparada: {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        t.effect,
+        Effect::ModifyPT {
+            target: ObjRef::TriggerObject,
+            power: Value::c(1),
+            toughness: Value::c(1),
+            duration: Duration::EndOfTurn,
+        }
+    );
+}
+
+/// O demonstrativo exige o substantivo do antecedente, e o objeto do evento o
+/// declara: "a creature you control" diz "creature", então "that creature"
+/// retoma.
+#[test]
+fn demonstrativo_de_gatilho_exige_o_substantivo_do_evento() {
+    let out = compile_card(
+        &creature(
+            "Battlegrace Angel",
+            "4",
+            "4",
+            "Whenever a creature you control attacks alone, that creature gets +1/+1 until end of turn.",
+        ),
+        0,
+    );
+    assert!(out.playable, "'that creature' retoma o que atacou: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava habilidade disparada: {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        t.effect,
+        Effect::ModifyPT {
+            target: ObjRef::TriggerObject,
+            power: Value::c(1),
+            toughness: Value::c(1),
+            duration: Duration::EndOfTurn,
+        }
+    );
+}
+
+/// Subtipo de mágica no gatilho de conjuração. O motor já filtra objeto de
+/// pilha por subtipo (`Filter::HasSubtype` em `engine/query.rs`), então o que
+/// faltava era só o léxico reconhecer "Arcane" ao lado de "Spirit".
+#[test]
+fn gatilho_de_conjuracao_aceita_subtipo_de_magica() {
+    let out = compile_card(
+        &creature(
+            "Kami of the Hunt",
+            "3",
+            "3",
+            "Whenever you cast a Spirit or Arcane spell, this creature gets +1/+1 until end of turn.",
+        ),
+        0,
+    );
+    assert!(out.playable, "subtipo de mágica no gatilho: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava habilidade disparada: {:?}", out.def.abilities)
+    };
+    let TriggerCondition::SpellCast(sel) = &t.trigger else {
+        panic!("esperava gatilho de conjuração: {:?}", t.trigger)
+    };
+    assert_eq!(sel.zone, ZoneScope::Stack);
+    assert_eq!(
+        sel.filter,
+        Filter::Or(vec![
+            Filter::HasSubtype("Spirit".to_string()),
+            Filter::HasSubtype("Arcane".to_string()),
+        ])
+    );
+}
+
+/// Gatilho de ganho de vida não entrega objeto nenhum — o motor manda
+/// `trigger_object: None` em `engine/triggers.rs` —, então o pronome fica sem
+/// antecedente e a carta tem de continuar de fora. Aceitá-la seria imprimir
+/// uma carta que exila o nada na hora de resolver.
+#[test]
+fn gatilho_sem_objeto_nao_da_antecedente_ao_pronome() {
+    let out = compile_card(
+        &creature("Sanguessuga Sem Sujeito", "2", "2", "Whenever you gain life, exile it."),
+        0,
+    );
+    assert!(!out.playable, "evento sem objeto não pode virar antecedente: {:?}", out.def);
+}
+
+/// A oração relativa restringe o conjunto que veio antes dela. Cortada tarde,
+/// o "or" do fim engoliria a cabeça do sintagma.
+#[test]
+fn oracao_relativa_restringe_o_sintagma_da_cabeca() {
+    let out = compile_card(
+        &card(
+            "Wolf Hunt",
+            "Instant",
+            "{R}",
+            "Wolf Hunt deals 3 damage to target creature that's a Wolf or a Werewolf.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let TargetKind::Object(sel) = &out.def.spell_targets[0].kind else {
+        panic!("esperava alvo de objeto, veio {:?}", out.def.spell_targets[0].kind);
+    };
+    assert_eq!(
+        sel.filter,
+        Filter::And(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::Or(vec![
+                Filter::HasSubtype("Wolf".to_string()),
+                Filter::HasSubtype("Werewolf".to_string()),
+            ]),
+        ])
+    );
+}
+
+// ---------------------------------------------------------------------------
+// "~ entra virado a menos que ..." e o corte por ", then"
+// ---------------------------------------------------------------------------
+
+fn condicao_de_entrada(out: &super::Compiled) -> Condition {
+    let Some(Ability::Replacement(r)) = out.def.abilities.first() else {
+        panic!("esperava substituição, veio {:?}", out.def.abilities);
+    };
+    let ReplacementEvent::EntersTappedUnless(condition) = &r.event else {
+        panic!("esperava EntersTappedUnless, veio {:?}", r.event);
+    };
+    condition.clone()
+}
+
+/// A *check land*: o sintagma tem " or " e não é comparação. Ler o " or " como
+/// conectivo de contagem daria um terreno que entra virado na hora errada.
+#[test]
+fn check_land_pergunta_por_dois_subtipos() {
+    let out = compile_card(
+        &card(
+            "Glacial Fortress",
+            "Land",
+            "",
+            "This land enters tapped unless you control a Plains or an Island.\n{T}: Add {W} or {U}.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        condicao_de_entrada(&out),
+        Condition::Compare(
+            Value::Count(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::Or(vec![
+                    Filter::HasSubtype("Plains".to_string()),
+                    Filter::HasSubtype("Island".to_string()),
+                ]),
+                owner_scope: Some(PlayerRef::You),
+                max: None,
+            }),
+            Cmp::Ge,
+            Value::Const(1),
+        )
+    );
+    assert!(matches!(out.def.abilities[1], Ability::Mana(_)));
+}
+
+/// A *fast land* conta para baixo, e conta só os **outros** terrenos: o próprio
+/// já está na lista da zona quando a substituição roda.
+#[test]
+fn fast_land_conta_outros_terrenos_para_baixo() {
+    let out = compile_card(
+        &card(
+            "Seachrome Coast",
+            "Land",
+            "",
+            "This land enters tapped unless you control two or fewer other lands.\n{T}: Add {W} or {U}.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        condicao_de_entrada(&out),
+        Condition::Compare(
+            Value::Count(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::And(vec![Filter::IsOther, Filter::HasType(CardType::Land)]),
+                owner_scope: Some(PlayerRef::You),
+                max: None,
+            }),
+            Cmp::Le,
+            Value::Const(2),
+        )
+    );
+}
+
+#[test]
+fn entrada_condicional_pode_perguntar_pelo_campo_do_oponente() {
+    let out = compile_card(
+        &card(
+            "Turbulent Fen",
+            "Land",
+            "",
+            "This land enters tapped unless your opponents control eight or more lands.\n{T}: Add {B} or {G}.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Condition::Compare(Value::Count(sel), cmp, n) = condicao_de_entrada(&out) else {
+        panic!("esperava comparação de contagem");
+    };
+    assert_eq!(sel.owner_scope, Some(PlayerRef::Opponents));
+    assert_eq!((cmp, n), (Cmp::Ge, Value::Const(8)));
+}
+
+/// Vida de "um jogador qualquer" não é `Condition`, e aproximar daria outra
+/// carta. Enquanto o IR não a escrever, a carta fica de fora.
+#[test]
+fn entrada_condicional_por_vida_continua_fora() {
+    let out = compile_card(
+        &card(
+            "Abandoned Campground",
+            "Land",
+            "",
+            "This land enters tapped unless a player has 13 or less life.\n{T}: Add {W} or {U}.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "vida de jogador qualquer ainda não é condição");
+}
+
+#[test]
+fn compra_e_descarte_na_mesma_frase_viram_sequencia() {
+    let out = compile_card(
+        &card("Faithless Looting", "Sorcery", "{R}", "Draw two cards, then discard two cards."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Sequence(vec![
+            Effect::DrawCards { count: Value::Const(2), player: PlayerRef::You },
+            Effect::Discard {
+                count: Value::Const(2),
+                player: PlayerRef::You,
+                filter: Filter::Any,
+                random: false,
+            },
+        ]))
+    );
+}
+
+/// O sujeito dito uma vez vale para as duas orações. Solta, a segunda viraria
+/// imperativo e faria o **controlador** descartar — outra carta.
+#[test]
+fn sujeito_herdado_na_segunda_oracao_nao_e_cortado() {
+    let out = compile_card(
+        &card(
+            "Tutelagem",
+            "Sorcery",
+            "{1}{U}",
+            "Target player draws two cards, then discards two cards.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "sujeito herdado ainda não é expressável");
+}
+
+/// O corte por ", then" não pode roubar a frase de busca, que já tem dono e
+/// trata o "then shuffle" por dentro.
+#[test]
+fn busca_com_then_shuffle_continua_inteira() {
+    let out = compile_card(
+        &card(
+            "Rampant Growth",
+            "Sorcery",
+            "{1}{G}",
+            "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    // Quem compila é a família de busca, que trata o "then shuffle" por dentro:
+    // o corte devolveu a frase porque "shuffle" sozinho não é oração conhecida.
+    let Some(Effect::Sequence(parts)) = &out.def.spell_effect else {
+        panic!("esperava busca com embaralhamento, veio {:?}", out.def.spell_effect);
+    };
+    assert!(
+        matches!(parts.first(), Some(Effect::SearchLibrary { dest: SearchDest::Battlefield { tapped: true }, .. })),
+        "a cláusula 'onto the battlefield tapped' não pode se perder: {parts:?}"
+    );
+}
+
+
+// ---------------------------------------------------------------------------
+// Mana como efeito e vida com quantidade dinâmica (21/08/2026)
+// ---------------------------------------------------------------------------
+
+/// Ritual: o mana é efeito da mágica, não habilidade de mana.
+#[test]
+fn mana_de_magica_vai_para_a_reserva() {
+    let out = compile_card(&card("Seismic Rite", "Instant", "{1}{R}", "Add {R}{R}."), 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::AddMana {
+            symbols: vec![
+                ManaSymbol::Colored(Color::Red),
+                ManaSymbol::Colored(Color::Red),
+            ],
+            player: PlayerRef::You,
+        })
+    );
+}
+
+/// "Add one mana of any color" fora de habilidade de mana: a cor é escolha de
+/// quem resolve, e por isso o IR guarda contagem, não símbolo.
+#[test]
+fn qualquer_cor_como_efeito_e_escolha_na_resolucao() {
+    let out = compile_card(
+        &creature("Outcaster", "3", "3", "When this creature enters, add one mana of any color."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        t.effect,
+        Effect::AddManaAnyColor { count: Value::Const(1), player: PlayerRef::You }
+    );
+}
+
+/// "{T}: Add {G}" continua sendo habilidade de MANA. O reconhecedor de efeito
+/// não pode roubá-la: mana na pilha não paga custo (CR 605.1a).
+#[test]
+fn habilidade_de_mana_nao_vira_efeito_de_ativada() {
+    let out = compile_card(&card("Forest Mock", "Land", "", "{T}: Add {G}."), 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert!(
+        matches!(out.def.abilities.first(), Some(Ability::Mana(_))),
+        "esperava habilidade de mana, veio {:?}",
+        out.def.abilities
+    );
+}
+
+/// "Add two mana of any one color" fica de fora de propósito: as duas são da
+/// MESMA cor, e `AddManaAnyColor` escolheria uma cor por mana.
+#[test]
+fn duas_da_mesma_cor_nao_viram_duas_escolhas_livres() {
+    let out = compile_card(
+        &card("Ritual Mock", "Sorcery", "{G}", "Add two mana of any one color."),
+        0,
+    );
+    assert!(!out.playable, "mana de cor única em quantidade ainda não é expressável");
+}
+
+/// "N life for each <conjunto>" é multiplicação, não soma escrita por extenso.
+#[test]
+fn vida_por_cada_multiplica_a_contagem() {
+    let out = compile_card(
+        &card(
+            "Tribute Mock",
+            "Sorcery",
+            "{2}{W}",
+            "You gain 2 life for each creature you control.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::GainLife { amount, .. }) = &out.def.spell_effect else {
+        panic!("esperava ganho de vida, veio {:?}", out.def.spell_effect);
+    };
+    let Value::Mul(a, b) = amount else {
+        panic!("esperava multiplicação, veio {amount:?}");
+    };
+    assert_eq!(**a, Value::Const(2));
+    assert!(matches!(**b, Value::Count(_)), "esperava contagem, veio {b:?}");
+}
+
+/// Com o fator 1 a multiplicação é a própria contagem: guardar `1 * n` daria
+/// duas IR diferentes para a mesma carta e quebraria comparação de fixture.
+#[test]
+fn uma_vida_por_cada_e_a_contagem_crua() {
+    let out = compile_card(
+        &card("Wellwish Mock", "Sorcery", "{G}", "You gain 1 life for each Elf you control."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert!(
+        matches!(&out.def.spell_effect, Some(Effect::GainLife { amount: Value::Count(_), .. })),
+        "veio {:?}",
+        out.def.spell_effect
+    );
+}
+
+/// "gain control of ..." entra pelo mesmo verbo "gain " e não pode ser lida
+/// como vida — o reconhecedor tem de devolver a frase para o próximo.
+#[test]
+fn ganhar_controle_nao_e_ganhar_vida() {
+    let out = compile_card(
+        &card("Control Mock", "Sorcery", "{2}{U}", "You gain control of target creature."),
+        0,
+    );
+    assert!(
+        !matches!(out.def.spell_effect, Some(Effect::GainLife { .. })),
+        "'gain control' virou ganho de vida: {:?}",
+        out.def.spell_effect
+    );
+}
+
+/// "Its controller" e anafora: aponta para o alvo que a frase anterior
+/// escolheu, nao para o controlador da magica.
+#[test]
+fn seu_controlador_retoma_o_alvo_da_frase_anterior() {
+    let out = compile_card(
+        &card(
+            "Snag Mock",
+            "Instant",
+            "{U}",
+            "Destroy target creature. Its controller loses 1 life.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(parts)) = &out.def.spell_effect else {
+        panic!("esperava duas oracoes, veio {:?}", out.def.spell_effect);
+    };
+    let Some(Effect::LoseLife { player, .. }) = parts.get(1) else {
+        panic!("esperava perda de vida, veio {parts:?}");
+    };
+    assert_eq!(*player, PlayerRef::ControllerOf(Box::new(ObjRef::Target(0))));
+}
+
+/// Pronome sem antecedente nao vira o controlador por omissao: "that player"
+/// numa frase solta faria OUTRA carta, e a carta tem de reprovar.
+#[test]
+fn aquele_jogador_sem_antecedente_nao_vira_voce() {
+    let out = compile_card(&card("Solto Mock", "Sorcery", "{B}", "That player discards a card."), 0);
+    assert!(!out.playable, "anafora sem antecedente nao pode virar 'voce'");
+}

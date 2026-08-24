@@ -35,10 +35,7 @@ const P1: PlayerId = PlayerId::P1;
 // ---------------------------------------------------------------------------
 
 fn creature_target(desc: &str) -> TargetSpec {
-    TargetSpec {
-        kind: TargetKind::Object(Selector::creatures()),
-        description: desc.to_string(),
-    }
+    TargetSpec::single(TargetKind::Object(Selector::creatures()), desc)
 }
 
 fn gain_life(n: i32) -> Effect {
@@ -383,7 +380,7 @@ fn terreno_so_pode_ser_jogado_uma_vez_por_turno() {
         .count();
     assert_eq!(lands_before, 2, "as duas florestas da mão são jogáveis");
 
-    if let Err(e) = cast::execute(&mut game, P0, Action::PlayLand { object: first }) {
+    if let Err(e) = cast::execute(&mut game, P0, Action::PlayLand { object: first, face: 0 }) {
         panic!("o primeiro terreno do turno tinha de ser legal: {e}");
     }
     assert!(on_battlefield(&game, first));
@@ -397,7 +394,7 @@ fn terreno_so_pode_ser_jogado_uma_vez_por_turno() {
         "CR 305.1: depois do primeiro, nenhum terreno aparece nas ações legais"
     );
 
-    let Err(_) = cast::execute(&mut game, P0, Action::PlayLand { object: second }) else {
+    let Err(_) = cast::execute(&mut game, P0, Action::PlayLand { object: second, face: 0 }) else {
         panic!("CR 305.1: o segundo terreno do turno tinha de ser rejeitado")
     };
     assert!(
@@ -447,6 +444,7 @@ fn feitico_nao_pode_ser_lancado_com_pilha_nao_vazia() {
     );
 
     let action = Action::CastSpell {
+        face: 0,
         object: sorcery_obj,
         targets: Vec::new(),
         x: 0,
@@ -644,10 +642,7 @@ fn contra_magica_manda_o_alvo_para_o_cemiterio() {
             target: ObjRef::Target(0),
             unless_pays: None,
         },
-        vec![TargetSpec {
-            kind: TargetKind::SpellOnStack(Filter::Any),
-            description: "mágica alvo".to_string(),
-        }],
+        vec![TargetSpec::single(TargetKind::SpellOnStack(Filter::Any), "mágica alvo")],
     ));
     setup.deck(P0, &[counter_spell]);
     setup.fill(P0, bear, 5);
@@ -1789,4 +1784,41 @@ fn ferramental_de_teste_monta_estado_previsivel() {
     let ctx: EvalCtx = eval_ctx(id, P0, vec![TargetChoice::Object(id)]);
     assert_eq!(ctx.source, Some(id));
     assert_eq!(ctx.controller, P0);
+}
+
+// ---------------------------------------------------------------------------
+// Roteamento de dano por alvo escolhido (CR 115.4)
+// ---------------------------------------------------------------------------
+
+/// `Effect::DealDamage` com `ObjRef::Target` precisa acertar o alvo escolhido
+/// mesmo quando ele é um JOGADOR. "Any target" (CR 115.4) e "target player or
+/// planeswalker" põem jogador e objeto no mesmo slot, e o efeito não pode
+/// escolher só um dos dois lados: dano que evapora em silêncio é pior que
+/// carta ausente.
+#[test]
+fn dano_em_alvo_escolhido_acerta_jogador() {
+    let mut setup = Setup::empty();
+    let bear = setup.add_card(creature_def("Urso de Teste", 2, 2));
+    setup.fill(P0, bear, 5);
+    setup.fill(P1, bear, 5);
+
+    let mut game = setup.build_passing();
+    let source = put_on_battlefield(&mut game, "Urso de Teste", P0);
+    let antes = life(&game, P1);
+
+    let mut ctx = eval_ctx(source, P0, vec![TargetChoice::Player(P1)]);
+    resolve::resolve_effect(
+        &mut game,
+        &Effect::DealDamage {
+            amount: Value::c(3),
+            target: ObjRef::Target(0),
+        },
+        &mut ctx,
+    );
+
+    assert_eq!(
+        life(&game, P1),
+        antes - 3,
+        "CR 115.4: alvo escolhido é o jogador, então o dano vai nele"
+    );
 }

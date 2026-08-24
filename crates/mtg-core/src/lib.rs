@@ -23,7 +23,7 @@ pub mod view;
 pub mod zone;
 
 pub use action::{Action, ActionError, ManaSourceChoice, Request, TargetChoice};
-pub use card::{Ability, CardDatabase, CardDef, TriggerCondition};
+pub use card::{Ability, CardDatabase, CardDef, FaceLayout, FaceSet, TriggerCondition};
 pub use engine::{Agent, Characteristics, Game, GameConfig, PlayerConfig};
 pub use event::{Defender, GameEvent, LossReason, Phase, Step};
 pub use ids::{CardDefId, ObjectId, PlayerId};

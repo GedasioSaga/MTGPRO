@@ -1,6 +1,6 @@
 # HANDOFF — MTGPRO (simulador automático de Magic)
 
-**Atualizado:** 2026-08-19
+**Atualizado:** 2026-08-21 (gauntlet-loop, alvo 10k-15k jogáveis)
 **Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
 
@@ -11,10 +11,15 @@
 ```bash
 cd "C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic"
 git log --oneline | head -10
-cargo test --workspace                    # esperado: 504 passando, 0 falhando
-cargo run -p mtg-server                   # http://127.0.0.1:8787
-cd web && npm run dev                     # http://localhost:5173
+cargo test --workspace -j 2                # esperado: verde, 0 falhando
+cargo run -p mtg-server                    # http://127.0.0.1:8787 (serve web/dist se existir)
+cd web && npm run dev                      # http://localhost:5173, proxy para o motor
+
+# App desktop
+cd web && npm run build && cd src-tauri && cargo run
 ```
+
+**`-j 2` não é preferência, é necessidade nesta máquina.** Ver "Armadilhas".
 
 Se algo aqui contradiz o código, **o código ganha**. Isto é retrato, não verdade.
 
@@ -34,23 +39,303 @@ Modo de trabalho: `ultracode` + `gauntlet-loop` + fan-out multi-agente.
 
 | Métrica | Valor |
 |---|---|
-| Testes | **504 passando, 0 falhando**, 5 ignorados (27 suítes) |
-| Interações de regra | **93/93** (`docs/RULES_TESTS.md`, inclui seção 9 de multijogador) |
-| Catálogo | **32.452 cartas**, **4.951 jogáveis (15,2%)** |
-| Pauper jogável | **3.173 (30,5%)** · Standard 574 (11,8%) · Modern 3.862 (17,3%) |
+| Testes | motor **213** · compilador **123** · servidor **73** · banco **41**, todos verdes |
+| Catálogo | **33.518 cartas**, **6.747 jogáveis (20,1%)** |
+| Cobertura de prioridade | **267/1.570 (17,0%)** dos decks do usuário — `tools/priority_report.py` |
+| **Impressões (artes)** | **116.550** — carga de 19/08, banco de 84,4 → **140,2 MB** |
+| Pauper jogável | 3.173 (30,5%) · Standard 574 (11,8%) · Modern 3.862 (17,3%) |
 | Cartas curadas em Lua | 174, sempre jogáveis |
-| Fuzzing duelo | 200 sementes, **0 pânicos** |
-| Fuzzing 4 jogadores | 100 mesas, **100 vencedores, 0 empates, 0 objetos órfãos** |
-| IA duelo | heurístico **46/50 (92%)** vs aleatório |
-| IA mesa de 4 | heurístico **34/50 (68%)** vs 3 aleatórios (acaso = 25%) |
-| Cliente | `tsc` 0 erros · build limpo · ~85 fps a 1920×1080 |
+| Cliente | `tsc` 0 erros · build limpo |
+| App desktop | `mtgpro-desktop.exe`, **18,0 MB**, build de 20/08 validado por smoke test |
 
-**Bugs de regra achados e corrigidos**, cada um com CR citada: 603.6d
-(informação de última existência), 702.16c (proteção não prevenia dano fora de
-combate), 611.2b (efeito não expirava com a fonte fora do campo), e um de
-multijogador onde `expire_continuous_effects` usava módulo cru enquanto
-`advance_turn` usava `next_alive` — divergiam só com 3+ jogadores, deixando
-efeito `YourNextTurn` permanente.
+---
+
+## O que a sessão de 20/08 entregou
+
+### 1. O filtro `NotPaper` estava jogando fora 1.062 cartas de papel
+
+`reject_reason` decidia "existe em papel?" pelo campo `games` da linha do
+`oracle_cards` — que descreve **uma impressão representativa**, escolhida pelo
+Scryfall. Quando ele escolhia a de MTGO (Masters Edition, Vintage Masters,
+Tempest Remastered), a carta inteira sumia, mesmo tendo dezenas de impressões
+em papel.
+
+**Vítimas: os 10 duais originais** (Tundra, Bayou, Underground Sea, Volcanic
+Island, Badlands, Savannah, Scrubland, Plateau, Taiga, Tropical Island), mais
+Wheel of Fortune, Timetwister, Mox Diamond, Lotus Petal, Strip Mine, Palinchron,
+Goblin Lackey.
+
+Conserto: varre `default_cards.jsonl.gz` e monta o conjunto de `oracle_id` com
+ao menos uma impressão de papel. Custo medido: **+1,0 s** no import (8,5 → 9,5 s).
+Sem heurística de nome de set — coleção nova de MTGO não volta a quebrar calada.
+
+A/B rigoroso, mesmo binário e dois `--db` de rascunho: 2058 → 996 rejeições,
+**+1.062 cartas, exatamente o diagnosticado**.
+
+**Nenhum dos 545 testes pegaria isso.** A função estava correta para o dado que
+recebia; errada era a premissa de que aquele dado representa a carta.
+
+### 2. `compile.rs` virou `compile/` — 18 módulos
+
+2.291 linhas num arquivo eram o gargalo de paralelismo: quatro agentes não cabem
+nele. Agora `trigger.rs`, `selector.rs`, `effect_object.rs`, `effect_player.rs`,
+`amount.rs`, `cost.rs`, `counters.rs`, `keyword.rs`, `static_ability.rs`,
+`replacement.rs`, `text.rs`, `registry.rs`, `tests.rs`. Refatoração pura, com o
+número de jogáveis idêntico antes e depois como prova.
+
+`registry.rs` é o ponto de registro único: capacidade nova custa **uma linha
+compartilhada**. A ordem da tabela é comportamento, não estilo — reconhecedor
+genérico antes do específico rouba a frase.
+
+### 3. Três telas saíram do "EM OBRA"
+
+`web/src/components/{editor,profile,config}/`. Editor com validação por formato,
+import/export em texto, troca de arte e baralhos salvos. Profile com histórico
+persistido e **semente clicável** — a partida reproduzível é a feature que só
+este projeto pode ter. Config só oferece ajuste que muda algo de verdade.
+
+`VoltarAoMenu.tsx` é um componente só, usado pelas quatro telas. Na partida em
+curso pede confirmação, e o `Esc` armado **nunca** volta — só desarma, em fase
+de captura, para o mesmo `Esc` não fechar os painéis da mesa junto.
+
+### 4. Painel da carta: sobreposição e escala
+
+A sobreposição que o usuário fotografou não era `z-index`. `overflow-y-auto` no
+painel fazia o flexbox **encolher** a linha imagem+ficha antes de rolar, e o
+excedente transbordava por cima da tira "outros resultados". Agora quem rola é a
+coluna direita, com `min-h-0` andando junto com `overflow`.
+
+A galeria virou índice de coleção: `printing_sets_for()` no `mtg-db` devolve o
+índice **nunca recortado** (é a soma dele que dá o total verdadeiro), a rota
+aceita `?set=`, e a UI mostra chips `SET ano · N`. Forest tem **948 impressões
+em 234 coleções**; a Alpha de 1993 fica a dois cliques.
+
+### 5. `data/priority/` e `tools/priority_report.py`
+
+2.221 nomes colhidos do EDHREC para os 10 comandantes que o usuário joga, mais
+staples gerais. O relatório ordena as capacidades por **quantas cartas do
+usuário** cada uma destrava — e essa ordem não é a da tabela bruta.
+
+Foi essa métrica que denunciou o bug do `NotPaper`: contar 32.452 cartas parece
+bastante. Só quando a pergunta virou "as cartas que este usuário joga estão
+aqui?" o buraco apareceu, com os 10 duais faltando de uma vez.
+
+### 6. A placa do Bolas — medido, para ninguém procurar de novo
+
+Não existe arte HD. Dimensões reais dos bytes baixados da API:
+
+| Impressão | `art_crop` |
+|---|---|
+| WAR 207 · Swanland (a que o app usa) | **633×397** |
+| SLD 1246 · Fujisawa | 745×390 |
+| PS19 207 · Paquette | **745×465** (maior do catálogo) |
+
+Teto do Scryfall é 745px. Não há wallpaper oficial da Wizards hotlinkável.
+Esticar 633px para 1920 é upscale de **3,03×** — é daí que vem a moleza, e o
+conserto é **composição**, não arquivo maior.
+
+**Bug junto:** `BolasPlate.tsx:41` afirma que `art_crop` é 626×457 e deriva
+`EYE_FOCUS_X/Y` dessa conta. O valor real é 633×397, e essas constantes
+alimentam cinco coisas (bloom, olhos do fallback, origem do push-in, centro do
+flash, alvo do rastro), com espelho em `--menu-eye-x`/`--menu-eye-y`.
+
+---
+
+## O que a sessão de 19/08 entregou
+
+### 1. App desktop com Tauri — `web/src-tauri/`
+
+Crate novo, **workspace próprio** (fora do da raiz, para não inflar
+`cargo test --workspace` com `wry`/`webview2-com`/`windows`).
+
+Desenho: a janela aponta para `http://127.0.0.1:<porta>` servida pelo **nosso
+próprio axum**, não pelo protocolo `tauri://`. Interface, API e WebSocket na
+**mesma origem** — zero CORS, e um só caminho de execução em produção. Detalhes
+e a alternativa descartada em `docs/DESKTOP.md`.
+
+`mtg-server` virou **lib + bin** para isso: o servidor roda dentro do processo
+da janela, então fechar a janela mata o servidor, sem processo órfão.
+
+### 2. Tela de menu — `web/src/components/menu/`
+
+Nicol Bolas do Scryfall em runtime (nada de arte da Wizards commitada), cinco
+opções (`Duelo · Editor de Deck · Profile · Configurações · Sair`), `EM OBRA`
+honesto nas três telas que não existem, navegação por teclado, brasas
+reaproveitando o sistema de partículas da partida.
+
+Rodapé carrega **estado real do motor** (`MenuStatus.tsx`): contagem de cartas,
+jogáveis, baralhos, formatos, e ponto de vida verde/vermelho. Foi construído em
+resposta a um veredito de comparação cega — ver o placar do gauntlet abaixo.
+
+### 3. Explorar Cartas: painel expandido + galeria de artes
+
+- `CardModal.tsx` — clique na grade abre a carta grande com texto de oráculo,
+  legalidade por formato, palavras-chave.
+- **Navegação `‹ 3/24 ›` + tira dos outros resultados** dentro do painel. Sem
+  isso o painel era beco sem saída e comparar duas cartas custava 3-4 cliques.
+- **Galeria das outras impressões**: clicar troca a arte da carta grande.
+
+### 4. Tabela `printings` e o bulk `default_cards`
+
+`docs/DECK_EDITOR.md` planejava; agora existe.
+
+```bash
+cargo run --release -p mtg-import -- printings
+```
+
+Baixa `default_cards` (73,9 MB), lê 116.712 linhas, grava 116.550 impressões em
+11,5s. **Não compila regra nenhuma** — impressão é dado de interface, e as 110
+mil linhas passariam pelo compilador produzindo a mesma regra 110 mil vezes.
+
+Rota: `GET /api/cards/:oracle_id/printings?name=<nome>`, que devolve
+`{ total, items }`.
+
+**O teto de 60 esconde a impressão original se você só ordenar por data.** Medido
+no banco real: Lightning Bolt tem 71 impressões e a de Alpha (1993) não aparecia
+entre as 60 devolvidas — a 60ª já era de 1996. Vinte cartas passam de 60
+(Forest tem 948). `printings_for` agora **garante a mais antiga** dentro do teto,
+e `total` existe para a galeria dizer "60 de 948" em vez de fingir que mostrou
+tudo. Achado de um crítico cego; teste `a_impressao_original_sobrevive_ao_teto`
+tranca a regressão.
+
+Carga completa poda o que saiu do bulk (`prune_printings_except`), espelhando o
+que a tabela `cards` já fazia. Com `--limit` a poda não roda — lista parcial
+apagaria tudo que o limite não alcançou.
+
+**A tabela ganhou uma coluna `name` que o desenho original não previa.** Carta
+curada em Lua entra no catálogo **sem `oracle_id`** — `cards.name` é UNIQUE e a
+linha Lua venceu a importada —, então casar só por `oracle_id` deixaria
+justamente as 174 cartas escritas à mão sem arte alternativa. A rota aceita o
+coringa `-` no lugar do id e cai no nome.
+
+### 5. Motor: CR 614, efeitos de substituição — COMPLETO
+
+`crates/mtg-core/src/engine/replacement.rs` (863 linhas) +
+`crates/mtg-core/src/engine/damage.rs` (335 linhas) +
+`crates/mtg-core/tests/interactions_replacement.rs` (**32 testes**).
+
+**As 5 variantes de `ReplacementEvent` estão ligadas.** `EntersTapped`,
+`EntersWithCounters`, `DamageWouldBeDealt`, `WouldDieReplace`, `IfWouldDraw`.
+
+O gancho de entrada fica em `turn.rs::move_object_inner`, entre a inserção na
+zona e a emissão de `EnteredBattlefield`, de propósito: antes do reset os
+marcadores seriam apagados; depois do evento, um gatilho de entrada leria um
+permanente desvirado, estado que CR 614 diz nunca ter existido.
+
+O funil de dano foi unificado em `damage.rs` — `combat.rs` e `resolve.rs` tinham
+duas pilhas paralelas duplicando a checagem de proteção. Dívida que este HANDOFF
+nomeava, agora paga, com teste anti-drift provando que a mesma substituição vale
+em combate e fora dele.
+
+#### ⚠️ Correção de uma afirmação falsa que este arquivo trazia
+
+Versões anteriores deste HANDOFF diziam que o trabalho **"destrava as 563
+cartas"**. É **falso**, e um crítico cego derrubou re-rodando a própria
+ferramenta de cobertura do projeto.
+
+O que foi medido, com o comando:
+
+```sql
+SELECT playable, count(*) FROM cards WHERE definition LIKE '%Replacement%' GROUP BY playable
+→ 280 cartas, TODAS já playable = 1
+```
+
+As 563 de `ORACLE_COVERAGE.md` são cartas que o **compilador recusa**
+(`Gap::Ir`). Ligar o motor não muda o que o compilador aceita — **nenhuma carta
+nova ficou jogável**.
+
+O ganho real é outro, e é sério: as **280 cartas que já compilavam** tinham
+`Ability::Replacement` no IR e o motor **descartava em silêncio**. São
+majoritariamente terrenos — check-lands, gates, "Diamond" rocks — que **entravam
+destapadas quando deveriam entrar viradas**. Isso mudava o resultado de partidas
+sem ninguém ver. É correção de regra, não desbloqueio de conteúdo.
+
+**Para reduzir o 563, o trabalho é em `mtg-import/src/compile.rs::parse_replacement`
+(o parser), não em `engine/`.**
+
+`docs/ORACLE_COVERAGE.md` **está desatualizado**: ele ainda afirma "o motor não
+lê nenhuma: zero ocorrências de `Ability::Replacement` em `engine/`", o que
+deixou de ser verdade. Precisa de nova rodada de `mtg-import sync --coverage`.
+
+#### Verificação que passou
+
+- **Teste de mutação em 3 testes**, quebrados de propósito e restaurados: injetar
+  `emit(GameEvent::Tapped)` em `commit_entry`, bypassar
+  `replacement::damage_would_be_dealt`, e inverter a ordem CR 614.1b × CR 704.5b
+  em `turn::draw` — **os três falharam** e voltaram a passar após restaurar.
+- Fuzzing: 200 sementes de duelo e 100 mesas de 4 jogadores, **0 pânicos**.
+- `cargo clippy --workspace`: 20 warnings no total; `replacement.rs` e
+  `damage.rs` com **0**.
+- Determinismo: `BTreeSet<(ObjectId, u16)>` para o registro CR 614.5, sem
+  iteração de `HashMap` em lugar nenhum da ordenação.
+
+### 6. Dois bugs pré-existentes, achados montando o Tauri
+
+- `vite.config.ts` fazia proxy de `/api` para `127.0.0.1:8080`, mas o servidor
+  sempre escutou em **8787**. O proxy nunca funcionou e ninguém notou, porque
+  `net/api.ts` chamava URL absoluta e o ignorava.
+- `net/api.ts` agora usa **origem relativa** (`API_BASE = ''`), e o WebSocket
+  deriva de `window.location`. Porta fixa escrita no cliente estaria errada
+  toda vez que a preferida estivesse ocupada — e o app desktop escolhe a porta
+  em tempo de execução.
+
+---
+
+## Gauntlet — placar
+
+Bars em `docs/bar/` (fora do git: capturas da Wizards e do MTGO).
+
+| Peça | vs | Rodada | Resultado |
+|---|---|---|---|
+| Menu | `arena-home.jpg` | 1 | ✅ **venceu** |
+| Menu | `mtgo-home.png` | 1 | ❌ perdeu |
+| Menu | `mtgo-home.png` | 2 | ✅ **venceu** |
+| Explorar Cartas | `mtgo-collection.png` | 1 | ❌ perdeu |
+| Explorar Cartas | `mtgo-collection.png` | 2 | ✅ **venceu** |
+
+**Os dois gaps das rodadas 1 eram o mesmo defeito**, e é o que o MTGO ensina:
+densidade de informação útil. O menu gastava ~70% da tela em arte sem dizer nada
+sobre o estado do sistema; o painel da carta gastava a tela inteira numa carta
+só, sem caminho para a próxima.
+
+**Os dois foram fechados atacando o gap nomeado, não redesenhando.** Na rodada 2
+o crítico cego (ordem invertida, para descartar viés de posição) citou como
+motivo da vitória exatamente o que tinha sido construído: o rodapé de estado e a
+navegação `‹ 3/24 ›`.
+
+Rodadas anteriores da mesa de partida (1-8) estão no histórico do git; a rodada
+8 aplicou perspectiva (`--mat-tilt: 9deg`) e **nunca foi julgada**.
+
+### A medição pendente da rodada 8 — método, e dois becos já percorridos
+
+A dúvida: `TargetArrows.tsx:202` ancora as setas em
+`getBoundingClientRect().center`, e sob `rotateX` esse retângulo passa a ser a
+caixa da projeção. O alinhamento era 758,3/758,3 com desvio 0px antes.
+
+**O código afirma que está resolvido.** `App.css:415-424` documenta que
+`.mat-plane` gira em `rotateX(var(--mat-tilt))` e as cartas recebem
+`rotateX(calc(-1 * var(--mat-tilt)))` (`App.css:632`) do mesmo ponto, cancelando
+a matriz do pai — "é isso, e não medição, que mantém atacante e bloqueador na
+mesma coluna". Falta confirmar com número.
+
+**Beco 1:** `--mat-tilt` **não vive em `:root`**. Sobrescrever
+`document.documentElement.style` não muda nada e a medição volta com zeros —
+zeros que parecem prova e não são. Confira que a leitura da variável voltou
+não-vazia antes de confiar no resultado.
+
+**Beco 2:** o servidor caiu no meio (o `cargo build` do workflow precisa
+substituir `mtg-server.exe`). Confirme `GET /api/health` antes de medir.
+
+**Método que deve funcionar**, com `tools/shot.mjs`:
+
+1. Suba um duelo e espere cartas chegarem ao campo (`.mat-plane [data-card-id]`,
+   não `[data-card-id]` solto — este último pega a mão, que tem transformação
+   própria de leque e não serve de medida).
+2. Meça `cx`, `cy`, `w`, `h` de cada uma.
+3. Injete `<style>*{--mat-tilt:0deg !important}</style>` — a variável está numa
+   classe, não na raiz, então o coringa é o que alcança.
+4. Meça de novo e compare. **Desvio de `cx` é o número que decide.** `w` e `h`
+   podem variar sem quebrar nada; o que move a seta é o centro.
 
 ---
 
@@ -59,35 +344,37 @@ efeito `YourNextTurn` permanente.
 ```
 cards/*.lua ──► mtg-script (mlua sandboxed) ──┐
                                               ├──► CardDef (IR) ──► SQLite
-Scryfall bulk ──► mtg-import ──► mtg-oracle ──┘                    (data/catalog.db)
+Scryfall oracle_cards ──► mtg-import ─────────┘                    (data/catalog.db)
+Scryfall default_cards ──► mtg-import printings ──► tabela `printings`
                                               │
                                     ┌─────────▼─────────┐
                                     │     mtg-core      │  camadas 613, pilha,
                                     │                   │  gatilhos, SBA 704,
-                                    │                   │  combate 506-511, CR 903
-                                    └───┬───────────┬───┘
-                                 mtg-ai │           │ mtg-server (axum + WS)
+                                    │                   │  combate 506-511, CR 903,
+                                    └───┬───────────┬───┘  substituição CR 614
+                                 mtg-ai │           │ mtg-server (lib + bin)
                                         │           │        │
                                    mtg-format ──────┘        ▼
                                    (legalidade)         web/ React 19
+                                                             │
+                                                    web/src-tauri (desktop)
 ```
 
 ### Decisões que não devem ser reabertas sem motivo
 
-1. **Carta é dado, não código.** `CardDef` é árvore de `Effect` serializável.
-   Lua roda uma vez no carregamento e *produz* o IR; em partida o motor
-   interpreta IR puro — zero Lua no laço quente.
-2. **Sandbox no Lua é requisito, não zelo.** `io`, `os`, `package`, `require`,
-   `load` saem do ambiente antes de qualquer chunk.
-3. **Arena de índices.** Todo objeto é `ObjectId`; grafo aura→criatura→controlador
-   não fecha com `&mut` em Rust.
-4. **Motor síncrono com callback.** `Agent::decide` responde na hora, sem estado
-   suspenso — é o que evitou a classe de bug mais cara de motor de card game.
-5. **UI só desenha.** Recebe `GameView` redigido por `Observer` + `MatchEvent`.
-6. **`players: Vec<PlayerState>` desde o contrato inicial** — é por isso que
-   Commander 2-4 foi preenchimento de comportamento, não reescrita do motor.
+1. **Carta é dado, não código.** Lua roda uma vez no carregamento e *produz* o
+   IR; em partida o motor interpreta IR puro — zero Lua no laço quente.
+2. **Sandbox no Lua é requisito, não zelo.**
+3. **Arena de índices.** Todo objeto é `ObjectId`.
+4. **Motor síncrono com callback.** `Agent::decide` responde na hora.
+5. **UI só desenha.**
+6. **`players: Vec<PlayerState>` desde o contrato inicial.**
 7. **Impressão ≠ carta.** `oracle_id` é regra (motor); `printing_id` é arte
-   (UI/deck). Ver `docs/DECK_EDITOR.md`.
+   (UI/deck). **O motor nunca vê impressão** — `mtg-core` não conhece o tipo
+   `Printing` e não deve passar a conhecer. Sem essa separação, trocar a arte
+   contaria como trocar a carta na regra de 4 cópias e no singleton do Commander.
+8. **App desktop usa a mesma origem do servidor**, não `tauri://`. Ver
+   `docs/DESKTOP.md`.
 
 ---
 
@@ -95,157 +382,371 @@ Scryfall bulk ──► mtg-import ──► mtg-oracle ──┘               
 
 | Caminho | O que é |
 |---|---|
-| `crates/mtg-core` | regras, IR, estado, view |
+| `crates/mtg-core` | regras, IR, estado, view · `engine/replacement.rs` CR 614 · `engine/damage.rs` funil de dano |
 | `crates/mtg-script` | Lua sandboxed + DSL (`lua/prelude.lua`) |
 | `crates/mtg-cards` | catálogo curado + decks |
-| `crates/mtg-db` | SQLite (`CardStore`, `ImportedCard`, `search_page`, `stats`) |
-| `crates/mtg-import` | bulk do Scryfall → SQLite; **tem compilador próprio** |
+| `crates/mtg-db` | SQLite: `CardStore`, `Printing`, `printings_for`, `search_page`, `stats` |
+| `crates/mtg-import` | `sync` (regras) e `printings` (artes); **tem compilador próprio** |
 | `crates/mtg-oracle` | segundo compilador + `layouts` + `coverage` |
 | `crates/mtg-format` | validação de deck por formato |
 | `crates/mtg-ai` | `random`, `heuristic`, `greedy` |
-| `crates/mtg-server` | axum + WS; `sim.rs` roda 2-4 assentos |
-| `cards/*.lua` | catálogo curado, um arquivo por cor |
-| `web/src` | React 19 + Vite + Tailwind 4 + Motion |
+| `crates/mtg-server` | **lib + bin**; axum + WS; `sim.rs` roda 2-4 assentos |
+| `web/src/components/menu` | tela de entrada |
+| `web/src/components/card/CardModal.tsx` | painel expandido + galeria de artes |
+| `web/src-tauri` | app desktop |
 
-**Docs que valem ler antes de mexer:** `ENGINE_CONTRACT.md` (assinaturas +
-protocolo) · `RULES_TESTS.md` (93 itens) · `ORACLE_COVERAGE.md` (o que falta, por
-frequência) · `CARD_FACTORY.md` (estratégia para cobrir tudo) · `AI_LADDER.md`
-(MCTS→RL) · `DECK_EDITOR.md` · `UI_BAR_SPEC.md`
-
----
-
-## PRÓXIMOS PASSOS, em ordem de valor
-
-### 1. Capacidades de IR faltando — fila priorizada por frequência real
-
-De `docs/ORACLE_COVERAGE.md` (27 capacidades):
-
-| Cartas | Capacidade | Nota |
-|---|---|---|
-| **882** | layouts multiface | split, adventure, DFC |
-| **753** | `Filter::Attached` | aura e equipamento |
-| **589** | variantes de `Keyword` | devoid, changeling, infect |
-| **563** | **motor ler `Ability::Replacement`** | **existe no IR, ZERO uso em `engine/`** |
-| 376 | olhar-e-escolher no topo | |
-| 366 | `SearchLibrary` com destino ≠ mão | |
-| 355 | `TokenSpec` com habilidades | |
-| 304 | custo adicional de lançamento | |
-| 269 | `Effect::Reveal` | não existe no IR |
-| 191 | regeneração | |
-
-`Ability::Replacement` é o mais revelador: o **tipo existe desde o contrato
-inicial e nenhum módulo do motor o consome**. Tipo declarado não é capacidade
-implementada. Vale varrer o IR atrás de outras variantes órfãs.
-
-### 2. Unificar os dois compiladores — dívida nomeada
-
-`mtg-import/src/compile.rs` e `mtg-oracle` resolvem o mesmo problema em ~5.500
-linhas. Concordam em 3.443 cartas, **divergem em 388**. A segunda passada
-(`oracle_second_pass`) é ponte, não fusão. Manutenção dupla com risco de
-divergirem em silêncio.
-
-### 3. Fábrica de cartas — Fases 1 e 2 de `CARD_FACTORY.md`
-
-Fase 1: manifesto durável + escada de verificação de 6 degraus.
-Fase 2: **o portão** — medir a concordância do gerador LLM contra as 4.951 cartas
-onde já sabemos a resposta certa. Concordância baixa **não** autoriza a fábrica.
-
-### 4. Escada de IA — `AI_LADDER.md`
-
-`Game::fork()` com **semente derivada** (não copiada; senão todos os rollouts
-exploram o mesmo futuro) + **determinização** (senão o bot lê a mão oculta e fica
-forte por trapaça) + orçamento em ms. Depois MCTS.
-
-### 5. Editor de decks — `DECK_EDITOR.md`
-
-Tabela `printings`, busca estilo Scryfall com `is:playable`, import/export `.dck`.
+**Docs:** `ENGINE_CONTRACT.md` · `RULES_TESTS.md` · `ORACLE_COVERAGE.md` ·
+`CARD_FACTORY.md` · `AI_LADDER.md` · `DECK_EDITOR.md` · `UI_BAR_SPEC.md` ·
+**`DESKTOP.md`**
 
 ---
 
-## Dívidas e defeitos conhecidos — escolha, não surpresa
+## PRÓXIMOS PASSOS
 
-- **Mesa de 3-4 jogadores é visualmente crua**: quadrantes simples, sem tapete
-  nem perspectiva. `StatsPanel` está fixo em 2 assentos — **mente numa mesa de 4**.
-- **Só 2 decks de Commander.** Com 2 decks numa mesa de 4, assentos repetem, e a
-  métrica "vitórias por assento" (`[47, 7, 42, 4]`) mede força de deck, não
-  posição na mesa.
-- **Multijogador só em Commander** (decisão em `AppState::seat_range`). O motor
-  roda 4 em qualquer formato se a regra mudar.
-- `GameState::player/zone` indexam direto e entram em pânico com `PlayerId` fora
-  de faixa. Inalcançável hoje, mas viola a regra do projeto num ponto quente.
+**A ordem abaixo mudou de critério em 20/08.** Não é mais "capacidade com mais
+cartas na tabela" — é **alavanca estrutural**, porque o rendimento foi medido e
+desmente a leitura ingênua da tabela.
+
+### O número que decide a estratégia
+
+| O que foi feito | First-blockers fechados | Jogáveis ganhos | Rendimento |
+|---|---|---|---|
+| Rodada 1, 4 famílias de parser | ~9.700 | +617 | **6,4%** |
+| `devoid` sozinho | 130 | +19 | **15%** |
+
+A tabela de `ORACLE_COVERAGE.md` conta cada carta no seu **primeiro** bloqueio,
+porque é o único que o compilador consegue observar — ele para no primeiro erro.
+Fechar a capacidade move a carta para o bloqueio **seguinte**, não para o
+catálogo jogável. Somar as colunas da tabela e prometer o total é mentir com
+número verdadeiro.
+
+Faltam **+4.157** para o piso de 10.000. A 15% de rendimento seriam 27.700
+first-blockers a fechar — mais do que os 27.675 que existem. Logo o rendimento
+**tem** que subir, e sobe por dois caminhos:
+
+1. **Composição.** Carta com 3 bloqueios só vira jogável quando o terceiro cai.
+   As rodadas iniciais pagam o primeiro bloqueio de cartas colhidas depois. A
+   curva é convexa.
+2. **Alavanca estrutural.** O top-20 de bloqueios cobre só **11%** das 27.675
+   não jogáveis — não há bala de prata, mas há famílias inteiras atrás de uma
+   mudança só.
+
+### A fila, em ordem de alavanca
+
+1. **`Filter::AttachedHost` — 486 cartas** (`enchanted` 280 + `equipped` 206).
+   **É a mais barata da lista e a de maior retorno por linha.** O motor já
+   modela anexação inteira: `state.rs:64` tem `attached_to`, `query.rs:390`
+   resolve `ObjRef::Attached` com CR 301.5c, `resolve.rs:1026` anexa e
+   desanexa, `sba.rs:183` aplica CR 704.5m. E `matches_filter` já recebe
+   `ctx.source` (`query.rs:218`). Falta **uma variante de `Filter` e um braço
+   de match**:
+
+   ```rust
+   Filter::AttachedHost => ctx.source
+       .and_then(|s| game.state.object(s))
+       .and_then(|s| s.attached_to) == Some(obj),
+   ```
+
+   Mais o parser reconhecendo "enchanted creature" / "equipped creature".
+   Destrava Lightning Greaves e Swiftfoot Boots, nº 2 e nº 4 nas listas do
+   usuário.
+
+2. **Modelo de face no `CardDef` — 732 cartas** (`transform` 342 + `adventure`
+   158 + `split` 134 + `modal_dfc` 98). Arquitetural: `CardDef` representa uma
+   face só. É a maior contagem, e a mais cara.
+
+3. **Léxico de seletor — 803 cartas** (`you` 147, `as` 143, `and` 123, `it`
+   109, `of` 102, `opponent` 90, `~` 89). Parser puro, sem tocar `mtg-core`.
+
+4. **Custo adicional de lançamento — 242.** `Cost` existe, o campo em
+   `CardDef` não.
+
+5. **P/T característico `*` — 229.** `CardDef.power` é número; falta P/T que se
+   recalcula.
+
+6. **Modal com alvo por modo — 264** (`choose one —` 132 + `modal com alvo por
+   modo` 132). `Effect::Modal` guarda efeitos, não `TargetSpec` por modo.
+
+### Fora da fila de cobertura
+
+7. **Rodar `mtg-import printings`.** As 1.066 cartas resgatadas pelo conserto do
+   `NotPaper` entraram **sem arte** — a tabela de impressões não foi recarregada.
+   Offline funciona, o `default_cards` já está em cache.
+8. **UI rodada 2** (morreu no limite de sessão, refazer): hierarquia do Editor
+   (perdeu a comparação cega vs `arena-home.jpg` — falta ação primária, e o
+   alerta crítico tem peso de rodapé), contraste da `ConfigScreen` (**1,65:1**
+   medido, mínimo WCAG é 3:1 — causa em `.metal-plate` sem `background-size`,
+   token compartilhado por 4 telas), layout da config (880px de conteúdo em
+   canvas de 1920), assinatura de `fetchPrintings` (4º argumento depois do
+   `signal`, e `TrocaDeArte` não passa `setCode`), placa do Bolas.
+9. **Escada de IA** (`AI_LADDER.md`): `Game::fork()` + determinização, depois MCTS.
+
+## Dívidas e defeitos conhecidos
+
+- **`docs/ORACLE_COVERAGE.md` está desatualizado** — afirma que o motor não lê
+  substituição, o que deixou de ser verdade.
+- **Mesa de 3-4 jogadores é visualmente crua**; `StatsPanel` está fixo em 2
+  assentos e mente numa mesa de 4.
+- **Só 2 decks de Commander**, então "vitórias por assento" mede força de deck.
+- **Multijogador só em Commander** (`AppState::seat_range`).
+- `GameState::player/zone` entram em pânico com `PlayerId` fora de faixa.
 - `web/tsconfig` **não tem `"strict": true`** em lugar nenhum.
-- 27 warnings de clippy pré-existentes em `mtg-core` (só estilo).
-- Importação foi de 2,7s para 5,6s (a 2ª passada recompila as recusadas).
+- 20 warnings de clippy no workspace (nenhum em `replacement.rs`/`damage.rs`).
 
 ---
 
-## Gauntlet — placar da UI
+## Arte local: como trocar a arte do menu por uma melhor
 
-Bar: `docs/bar/arena-ixalan-board.png` (fora do git: captura da WotC).
+Largue o arquivo em **`data/art/menu-bolas.jpg`** (ou `.png`, `.jpeg`, `.webp`).
+Nada mais — sem rebuild, sem variável de ambiente, sem editar código.
 
-| Rodada | Gap nomeado | Estado |
+```
+data/
+├── catalog.db
+└── art/
+    └── menu-bolas.jpg
+```
+
+Funciona igual no Vite e no `mtgpro-desktop.exe`: a rota `GET /api/art/:nome`
+(`mtg-server/src/routes.rs`) procura o diretório **ao lado do banco**, herdando
+`MTG_DB_PATH` — que o app desktop já resolve para caminho absoluto em tempo de
+execução. Sem arquivo, a rota responde 404 e o cliente cai no Scryfall sozinho.
+`MTG_ART_DIR` sobrescreve o diretório, se um dia precisar.
+
+`data/` está no `.gitignore`, então **arte da Wizards nunca entra no repositório**
+— fica na máquina de quem baixou. É a mesma regra que faz toda arte vir do
+Scryfall em runtime.
+
+O nome pedido é validado contra travessia: só `[a-z0-9-]`, no máximo 40 chars,
+sem ponto e sem barra. Quem escolhe a extensão é a rota, não o pedido — senão a
+pasta de arte viraria servidor de arquivos.
+
+### Por que existe: o teto do Scryfall, medido
+
+| Fonte | Resolução | Carrega no app? |
 |---|---|---|
-| 1 | painéis de telemetria dominando a largura | fechado |
-| 2 | cartas flutuando sem superfície | fechado |
-| 3 | cartas em jogo ilegíveis | fechado |
-| 4 | setas de combate cruzando a tela | fechado |
-| 5-6 | **pêndulo**: caixa demais ↔ zona nenhuma | seca declarada |
-| — | usuário trouxe bar melhor + ideia do **playmat** | pêndulo quebrado |
-| 7 | falta perspectiva; outline lê como debug | atacado na rodada 8 |
-| 8 | perspectiva aplicada (`--mat-tilt: 9deg`) | **não julgada** |
+| Scryfall `art_crop` WAR 207 (o padrão) | 633×397 | sim |
+| Scryfall `art_crop` PS19 207 (Paquette) | 745×465 | sim |
+| Scryfall `png` carta inteira | **745×1040** | sim |
+| artofmtg, pintura completa | **960×1200** | **não — 403** |
+| MTGNexus | — | não — 403 |
 
-**Pendência:** a rodada 8 aplicou perspectiva mas o agente morreu no limite antes
-de medir o alinhamento de combate. Antes era **758,3/758,3 com desvio 0px**.
-Perspectiva é exatamente o que pode quebrar isso (`getBoundingClientRect` passa a
-devolver caixa projetada). **Medir antes de julgar de novo.**
+A artofmtg bloqueia hotlink: devolve 200 sem `Referer` e **403** com `Referer`
+de outro site. Testados os dois casos. Por isso o caminho é arquivo local, e não
+uma URL melhor no código.
+
+**Não saia procurando arte HD do Bolas de novo — não existe fonte aberta e
+carregável acima de 745px.** O ganho real vem de parar de esticar 633px até
+1920 (upscale de 3,03×), que é trabalho de composição, não de asset.
+
+---
+
+## Modelo de face — `split`, `adventure`, `modal_dfc`, `transform`
+
+**Face é um `CardDef`.** Nenhum tipo novo.
+
+```rust
+pub enum FaceLayout { Normal, Split, Adventure, ModalDfc, Transform }
+pub struct FaceSet { layout: FaceLayout, alternates: Vec<CardDef> }
+pub struct CardDatabase { cards: Vec<CardDef>, faces: BTreeMap<CardDefId, FaceSet> }
+```
+
+A face 0 é o próprio `CardDef` em `cards[id]`; as 1..n são `alternates`.
+`db.get(id)` continua devolvendo a face 0 — nada que existia mudou de resposta.
+
+Reusando `CardDef`, as 31 leituras de `db.get(state.card)` viraram
+`db.face(state.card, state.face)` **e mais nada**: o motor que já sabia executar
+uma carta passou a executar uma face sem saber que é uma. É o mesmo padrão que
+rendeu 57% no `Filter::AttachedHost`, aplicado ao próprio tipo.
+
+O mapa mora em `CardDatabase` e não num campo de `CardDef` porque `CardDef` é
+construído por literal exaustivo em `compile/mod.rs` — campo novo lá quebraria o
+arquivo. De quebra, face fica **fora** de `cards`: não entra em deck, não conta
+no catálogo, não é achada por `by_name`.
+
+### Quem é lançável de onde
+
+Uma função só: `CardDatabase::hand_faces`, com `origin_faces` em `cast.rs`
+consultando por zona. Nenhum outro ponto do motor faz `match` em layout.
+
+| layout | da mão | do exílio | por transformação |
+|---|---|---|---|
+| Normal | `[0]` | — | — |
+| Split | `[1..n]` | — | — (face 0 é a carta inteira, **nunca** lançável) |
+| Adventure | `[0, 1]` | `[0]` depois da aventura | — |
+| ModalDfc | `[0, 1]` | — | — |
+| Transform | `[0]` | — | `0 ↔ 1` |
+
+### Tudo ou nada, e o que isso custa
+
+Se **qualquer** face falhar, a carta inteira fica não jogável. Meia carta de duas
+faces é o mesmo erro silencioso que meia habilidade.
+
+O preço é rendimento baixo — **70 de 783 (8,9%)** —, porque a probabilidade é o
+quadrado da de uma face. O ganho é que cada capacidade de texto fechada daqui
+para frente destrava face dupla em progressão **quadrática**, não linear.
+
+| layout | catálogo | jogáveis |
+|---|---|---|
+| transform | 393 | 12 |
+| modal_dfc | 98 | 20 |
+| split | 134 | 10 |
+| adventure | 158 | 28 |
+
+### Duas armadilhas que já morderam
+
+1. **O texto do catálogo tem de ter TODAS as faces.** `compile_face` guarda só o
+   texto da face que compilou — certo para o IR, errado para a linha do banco.
+   `Heaven // Earth` perdeu a metade Earth e sumiu de qualquer busca por texto.
+   `faces.rs` restaura com `all_faces_text(card)` na face 0. Um assert do teste
+   antigo pegou; sem ele teria passado.
+2. **Moldura de aventura com face de trás que não é Aventura** (o subtipo
+   `Omen`) embaralha na biblioteca em vez de exilar. `FaceLayout::Adventure`
+   exila sempre, então aceitá-la ofereceria uma jogada que não existe. O portão
+   está em `compile/adventure.rs::back_face_is_an_adventure` — 13 cartas do bulk
+   ficam de fora até o motor ter a regra.
+
+### Cinco testes mudaram de sentido, com data e motivo
+
+Eles trancavam a recusa de `split`/`transform`/`adventure`, e a recusa estava
+certa enquanto o IR não representasse faces. Foram reescritos, não apagados:
+`transform_front_that_names_the_other_face_is_not_playable`,
+`a_siege_is_blocked_even_without_saying_transform`,
+`split_is_blocked_and_the_catalog_keeps_both_halves`,
+`layout_de_duas_faces_sem_modelo_e_bloqueado_com_motivo`, e
+`second_pass_does_not_rescue_a_card_blocked_by_layout` — este último **inverteu**
+e virou `split_com_as_duas_metades_compilaveis_entra_jogavel`, o teste positivo
+do modelo, que não existia porque o caminho feliz não existia.
+
+**Teste que muda de sentido é evento de projeto.** Merece comentário no lugar,
+não `git blame`.
+
+---
+
+## Jogar de verdade: o caminho, e por que ainda não
+
+**Decisão do usuário em 20/08: adiada.** A prioridade é chegar a 10.000 cartas
+jogáveis primeiro; jogar entra depois. As duas frentes disputam o mesmo
+`mtg-core`, e ele não comporta as duas ao mesmo tempo sem a árvore ficar
+instável.
+
+Esta seção existe para o trabalho de investigação não se perder.
+
+### Não é limitação de arquitetura
+
+```rust
+pub trait Agent: Send {
+    fn decide(&mut self, game: &Game, request: &Request, legal: &[Action]) -> Action;
+}
+```
+
+`decide` é **síncrono**, e `sim::run_table_blocking` monta um `Box<dyn Agent>`
+**por assento**. Jogador humano é uma implementação nova de `Agent` cujo
+`decide` bloqueia esperando mensagem do WebSocket em vez de calcular. A decisão
+nº 4 do projeto — "motor síncrono com callback" — é o que torna isso barato.
+
+O que a etapa exige: `HumanAgent` bloqueando num canal alimentado pelo leitor do
+WS, protocolo `Request` + lista legal na ida e escolha na volta, e um caminho de
+desconexão que não deixe a partida pendurada para sempre.
+
+### O que é caro, e é onde mora o mês
+
+```rust
+CastSpell { object, face, targets, x, modes, mana_plan }
+```
+
+A ação chega **inteiramente resolvida**, e `Game::legal_actions_for` enumera as
+combinações. Uma mágica com dois alvos entre oito candidatos e três planos de
+mana vira dezenas de entradas. Perfeito para bot, que escolhe uma. Inviável para
+humano: ninguém escolhe numa lista de 400.
+
+Humano precisa de **escolha progressiva** — carta, depois alvo, depois X, depois
+mana. Isso não tem representação hoje: o contrato do motor é "aqui está toda
+ação completa, escolha uma". É preciso estado de escolha parcial, validado a
+cada passo.
+
+### As duas etapas, em ordem de custo
+
+| Etapa | O que libera | Custo |
+|---|---|---|
+| **1** | Mulligan, baixar terreno, declarar ataque e bloqueio, passar prioridade, lançar mágica **sem alvo/X/modo** | pequeno — essas listas não explodem |
+| **2** | Seleção progressiva de alvo, X e plano de mana | grande — exige escolha parcial no motor |
+
+A etapa 1 já é jogar na maior parte dos turnos.
+
+**Não esqueça o auto-passe.** Sem regra de passar prioridade sozinho, o jogador
+é perguntado ~100 vezes por turno. O Arena tem isso exatamente por isso, e é
+requisito da etapa 1, não polimento.
 
 ---
 
 ## Armadilhas desta máquina — leia antes de perder uma hora
 
-- **`npx tsc --noEmit` NÃO checa nada aqui.** `tsconfig.json` só tem
-  `references`, sem `files`. Use `npx tsc -p tsconfig.app.json --noEmit`.
-- **Apague `web/node_modules/.tmp/*.tsbuildinfo` antes de checar tipos.** O cache
-  incremental já reportou "sem erros" sobre árvore antiga.
-- **Heredoc longo no Bash trunca** (~200+ linhas) com `unexpected EOF`. Arquivo
-  grande → tool `Write`.
-- **Medição de FPS no browser mede o Chrome**, não o app, se a janela estiver
-  ocluída (throttle a 1 Hz). Reafirme `Page.setWebLifecycleState: active`.
-- **Confirme o viewport antes de capturar.** Já capturei em 3840×2160 achando que
-  era 1920×1080 e quase reportei bug inexistente.
+- **`cargo test --workspace` PRECISA de `-j 2`.** Sem isso morre com
+  `os error 1455` / `STATUS_STACK_BUFFER_OVERRUN` (page file).
+- **DISCO.** Esta máquina chegou a **1,84 GB livres de 476 GB** e derrubou um
+  build com `rustc-LLVM ERROR: no space on device`. Liberado com
+  `npm cache clean --force` (6,79 GB). Hoje ~11 GB livres.
+- **`cargo build` retorna exit 0 com o disco cheio.** O erro real fica no log.
+  **Código de saída não é prova; artefato no disco é** — confira com `ls`.
+- **O projeto vive dentro do OneDrive, e `target/` (16 GB) está com
+  `FILE_ATTRIBUTE_PINNED`** — o OneDrive sincroniza artefato de build para a
+  nuvem. Conserto pendente: excluir `target/` e `node_modules/` da
+  sincronização (GUI do OneDrive), ou apontar `CARGO_TARGET_DIR` para fora.
+- **`npx tsc --noEmit` NÃO checa nada aqui.** Use
+  `npx tsc -p tsconfig.app.json --noEmit`, e **apague
+  `web/node_modules/.tmp/*.tsbuildinfo` antes** — o cache incremental já
+  reportou "sem erros" sobre árvore antiga.
+- **Heredoc longo no Bash trunca** (~200+ linhas). Arquivo grande → tool `Write`.
 - **`cargo build` falha com "Acesso negado"** se o `.exe` estiver rodando:
   `taskkill //F //IM mtg-server.exe`.
-- **Caminho do projeto tem espaço e acento** — sempre entre aspas. Caminho estilo
-  Git Bash (`/c/Users/...`) **não funciona** em variável lida pelo Rust.
-- **Limite de sessão mata agente no meio.** O trabalho parcial fica no disco mas o
-  workflow reporta falha. **Inspecionar o disco antes de refazer**, e retomar com
-  `Workflow({scriptPath, resumeFromRunId})`.
-- **`ok: true` de workflow não significa código no disco.** Confira com `wc -l`.
+- **Caminho do projeto tem espaço e acento** — sempre entre aspas.
+- **Limite de sessão mata agente no meio.** O trabalho parcial fica no disco mas
+  o workflow reporta falha. **Inspecionar o disco antes de refazer.** Aconteceu
+  duas vezes nesta sessão: tanto o menu quanto o motor tinham código gravado e
+  funcionando enquanto o workflow dizia `failed`.
+
+### Captura de tela sem depender de MCP
+
+`tools/shot.mjs` dirige um Chrome **headless com perfil próprio** por CDP,
+usando o `WebSocket` nativo do Node 22 — zero dependência, e não toca a sessão
+de navegação real. Existe porque o MCP do playwright caiu no meio da sessão e o
+Chrome do usuário está fora de alcance por decisão dele.
+
+```bash
+node tools/shot.mjs http://127.0.0.1:8787/ saida.png 1920 1080 \
+  "(()=>{const e=[...document.querySelectorAll('button')].find(x=>/^Duelo/.test(x.textContent||'')); e.click(); return 1})()"
+```
+
+Cada `passo` é JS avaliado na página, em ordem. Passo que devolve `false`
+aborta — é assim que "clique na carta" vira asserção, não esperança.
+
+**Armadilha do próprio script:** `document.querySelector('[role=dialog]')` casa
+com o `CardBrowser`, que também é dialog. Use
+`[role=dialog][aria-label^="Detalhes"]` para o modal da carta. Errar isso me fez
+clicar num filtro de cor e concluir que o modal tinha fechado sozinho.
 
 ---
 
-## A lição que se repetiu duas vezes
+## A lição que se repetiu três vezes
 
-**A costura entre crates é onde o trabalho paralelo falha.** Aconteceu com
-import↔db (a importação gravava 32 mil cartas num arquivo que o servidor nunca
-abria, e `/api/stats` respondia 174) e com import↔oracle (1.786 linhas de
-compilador viraram código morto). Nos dois casos cada agente entregou um crate
-correto e testado, e ninguém era dono da fronteira.
+**A costura entre crates é onde o trabalho paralelo falha.** import↔db (a
+importação gravava 32 mil cartas num arquivo que o servidor nunca abria),
+import↔oracle (1.786 linhas de compilador viraram código morto), e agora
+**Tauri↔db**: o app desktop subiu reportando `174` cartas porque
+`data/catalog.db` é caminho relativo e não resolve do diretório do executável.
 
-**A defesa que funcionou nas duas vezes foi a mesma:** uma rota que reporta o
-estado real de ponta a ponta. `/api/stats` denunciou o "174" e depois o "3.831
-travado". Endpoint de estatística é barato e paga sozinho.
+**A defesa que funcionou as três vezes foi a mesma:** uma rota que reporta o
+estado real de ponta a ponta. `/api/stats` denunciou o "174" em cinco segundos.
+Endpoint de estatística é barato e paga sozinho.
+
+Corolário novo desta sessão: **`printing_count()` existe pelo mesmo motivo** — é
+o número que denuncia que a carga de `default_cards` nunca rodou.
 
 ---
 
 ## Grafo (graphify)
 
 `graphify-out/graph.json`, `--code-only`, fora do git. Hooks `post-commit` e
-`post-checkout` reconstroem em background a cada commit. Staleness: comparar
-`built_at_commit` com `git rev-parse HEAD`.
-
-```bash
-G='.../graphify-out/graph.json'
-graphify query "quem chama layers::characteristics" --graph "$G" --budget 1200
-graphify god-nodes --graph "$G"
-```
+`post-checkout` reconstroem em background. Staleness: comparar `built_at_commit`
+com `git rev-parse HEAD`.

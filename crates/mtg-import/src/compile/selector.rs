@@ -1,0 +1,786 @@
+//! Família **alvo / seletor / filtro**: quem o efeito acerta.
+//!
+//! Três posições sintáticas diferentes, e a diferença importa:
+//!
+//! - [`parse_object_phrase`] — objeto de um efeito. É a única que empurra alvo
+//!   no [`Targets`], porque só aqui aparece a palavra "target".
+//! - [`parse_selector_phrase`] — sujeito de estática ou de gatilho. Nunca tem
+//!   alvo: "creatures you control get +1/+1" não escolhe nada.
+//! - [`parse_player_phrase`] — sintagma de jogador.
+//!
+//! Vocabulário novo entra nos léxicos [`adjective_filter`] e [`noun_filter`],
+//! um `match` cada — aqui a "linha nova" é literalmente um braço do `match`, e
+//! como o arquivo é só desta família ninguém se atropela. Qualificador novo
+//! (o que vem depois de " with ") é reconhecedor de verdade e entra em
+//! `QUALIFIER_RULES`.
+
+use std::cell::RefCell;
+
+use mtg_core::ir::{Filter, ObjRef, PlayerRef, Selector, ZoneScope};
+use mtg_core::types::{CardType, CounterKind, Supertype};
+
+use crate::parse::{parse_word_number, Parsed, Unsupported};
+
+use super::keyword::parse_keyword;
+use super::registry;
+use super::targets::Targets;
+use super::text::{capitalize, color_by_name, trim_for_reason};
+
+/// Um sintagma já resolvido: o filtro e, quando dito, de quem é o permanente.
+#[derive(Debug, Clone)]
+pub(super) struct FilterPhrase {
+    pub(super) filter: Filter,
+    pub(super) owner: Option<PlayerRef>,
+}
+
+/// "target creature you control" e afins, na posição de objeto de um efeito.
+pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRef> {
+    let phrase = phrase.trim();
+    if phrase == "~" || phrase == "itself" {
+        return Ok(ObjRef::SelfObject);
+    }
+    if let Some(antecedent) = resolve_anaphora(phrase, t) {
+        return Ok(antecedent);
+    }
+    // "tap enchanted creature": na posição de objeto o que a aura encanta é um
+    // objeto só, e o IR tem referência direta para ele. Exigir que o
+    // substantivo seja sintagma conhecido é o que impede "enchanted creature's
+    // controller" de virar a própria criatura.
+    for prefix in ["enchanted ", "equipped "] {
+        if let Some(rest) = phrase.strip_prefix(prefix) {
+            if rest != "player" && parse_noun_group(rest).is_ok() {
+                return Ok(ObjRef::Attached);
+            }
+        }
+    }
+    // "target player or planeswalker": nem jogador nem permanente sozinho
+    // descreve a vítima. É a forma de "any target" sem criatura (CR 115.4), e
+    // por isso o alvo é `ObjectOrPlayer`, não `Object`.
+    if let Some(who) = match phrase {
+        "target player or planeswalker" => Some(PlayerRef::Each),
+        "target opponent or planeswalker" => Some(PlayerRef::Opponents),
+        _ => None,
+    } {
+        return t.planeswalker_or_player(who, phrase);
+    }
+    // "another target creature": o adjetivo vem antes de "target", mas quem ele
+    // qualifica é o alvo. Sem tratá-lo aqui a frase inteira cai como não
+    // reconhecida, porque o sintagma não começa com "target ".
+    let (exclude_self, core) = match phrase.strip_prefix("another ") {
+        Some(rest) => (true, rest),
+        None => (false, phrase),
+    };
+    if let Some(rest) = core.strip_prefix("target ") {
+        let parsed = parse_filter_phrase(rest)?;
+        let filter = if exclude_self {
+            Filter::And(vec![Filter::IsOther, parsed.filter])
+        } else {
+            parsed.filter
+        };
+        let mut selector = Selector::battlefield(filter);
+        selector.owner_scope = parsed.owner;
+        selector.max = Some(1);
+        return t.object(selector, phrase);
+    }
+    for prefix in ["each ", "all "] {
+        if let Some(rest) = phrase.strip_prefix(prefix) {
+            let parsed = parse_filter_phrase(rest)?;
+            let mut selector = Selector::battlefield(parsed.filter);
+            selector.owner_scope = parsed.owner;
+            return Ok(ObjRef::All(selector));
+        }
+    }
+    // Sintagma no plural sem "target" é conjunto: "creatures you control gain
+    // flying" fala de todas elas.
+    if phrase.ends_with('s') || phrase.contains("s you control") {
+        if let Ok(parsed) = parse_filter_phrase(phrase) {
+            let mut selector = Selector::battlefield(parsed.filter);
+            selector.owner_scope = parsed.owner;
+            return Ok(ObjRef::All(selector));
+        }
+    }
+    Err(Unsupported::new(format!("objeto '{}'", trim_for_reason(phrase))))
+}
+
+thread_local! {
+    /// Antecedente que o **gatilho** oferece ao pronome do corpo: o objeto do
+    /// evento ("whenever a creature you control dies, exile **it**").
+    ///
+    /// O valor é a descrição do objeto, no mesmo formato da descrição de alvo
+    /// — é ela que decide se "that creature" retoma ou não.
+    ///
+    /// Escopo dinâmico porque a anáfora é resolvida aqui, no fundo do
+    /// reconhecimento de sintagma, e o caminho do gatilho até aqui atravessa
+    /// `effect`, `effect_object` e `amount`, que são de outra família. O lugar
+    /// natural deste campo é o [`Targets`], que já viaja por esse caminho;
+    /// enquanto ele não o carrega, esta célula evita mexer em quatro arquivos
+    /// para uma capacidade só. (21/08/2026)
+    static TRIGGER_ANTECEDENT: RefCell<Option<String>> = RefCell::new(None);
+}
+
+/// Enquanto viver, um antecedente de gatilho está ligado. O anterior volta no
+/// `Drop`, inclusive quando o corpo do gatilho reprova no meio.
+pub(super) struct TriggerAntecedent(Option<String>);
+
+impl Drop for TriggerAntecedent {
+    fn drop(&mut self) {
+        TRIGGER_ANTECEDENT.with(|cell| *cell.borrow_mut() = self.0.take());
+    }
+}
+
+/// Liga o antecedente do gatilho para o corpo que vem a seguir.
+pub(super) fn push_trigger_antecedent(description: String) -> TriggerAntecedent {
+    TriggerAntecedent(TRIGGER_ANTECEDENT.with(|cell| cell.borrow_mut().replace(description)))
+}
+
+/// O pronome casa com este antecedente? "it" retoma qualquer objeto; "that
+/// creature" só retoma antecedente cuja descrição diz "creature" — é o que
+/// impede "aquele artefato" apontar para a criatura escolhida duas frases
+/// atrás.
+fn matches_antecedent(phrase: &str, description: &str) -> bool {
+    if phrase == "it" {
+        return true;
+    }
+    let Some(noun) = phrase.strip_prefix("that ") else { return false };
+    noun.split_whitespace().count() == 1
+        && description.contains(noun)
+        && noun_filter(noun).is_some()
+}
+
+/// Pronome ou demonstrativo que retoma um objeto já mencionado: "it", "that
+/// creature".
+///
+/// Duas fontes de antecedente, e a ordem entre elas é a regra de leitura: o
+/// alvo escolhido nesta habilidade é sempre mais recente que o objeto do
+/// gatilho, porque a cláusula do gatilho vem antes de tudo no texto. Por isso
+/// "when ~ enters, destroy target artifact. its controller draws a card" fala
+/// do artefato, e "whenever a creature dies, exile it" fala do que morreu.
+///
+/// Só antecedente **anterior** serve, e isso é estrutural, não uma checagem:
+/// a lista de alvos é preenchida na ordem do texto, e o antecedente de gatilho
+/// só está ligado enquanto o corpo daquele gatilho é compilado. "Exile it." de
+/// uma mágica continua reprovando, que é o certo.
+fn resolve_anaphora(phrase: &str, t: &Targets) -> Option<ObjRef> {
+    if let Some((index, description)) = t.last_object() {
+        if matches_antecedent(phrase, description) {
+            return Some(ObjRef::Target(index));
+        }
+    }
+    TRIGGER_ANTECEDENT.with(|cell| {
+        let borrowed = cell.borrow();
+        let description = borrowed.as_deref()?;
+        matches_antecedent(phrase, description).then_some(ObjRef::TriggerObject)
+    })
+}
+
+/// Sintagma na posição de sujeito de habilidade estática ou de gatilho:
+/// "creatures you control", "another creature you control".
+pub(super) fn parse_selector_phrase(phrase: &str) -> Parsed<Selector> {
+    let phrase = phrase.trim();
+    if phrase == "~" {
+        return Ok(Selector::battlefield(Filter::IsSelf));
+    }
+    // Aura e equipamento falam do que está preso a elas, não de si (CR 301.5c).
+    // O substantivo depois do adjetivo é redundante e por isso descartado: uma
+    // aura de "enchanted creature" só é legal presa a uma criatura, e a SBA
+    // 704.5m já manda ao cemitério a que não está. Guardar o tipo aqui daria
+    // duas fontes para a mesma regra, livres para divergir.
+    //
+    // "enchanted player" fica de fora de propósito: jogador não é objeto, e
+    // quem o reconhece é `parse_player_phrase`.
+    if phrase != "enchanted player"
+        && (phrase.starts_with("enchanted ") || phrase.starts_with("equipped "))
+    {
+        return Ok(Selector::battlefield(Filter::AttachedHost));
+    }
+    let parsed = parse_filter_phrase(phrase)?;
+    let mut selector = Selector::battlefield(parsed.filter);
+    selector.owner_scope = parsed.owner;
+    Ok(selector)
+}
+
+/// Frases de jogador. `None` quando o sintagma não é jogador.
+pub(super) fn parse_player_phrase(phrase: &str, t: &mut Targets) -> Parsed<Option<PlayerRef>> {
+    let p = phrase.trim();
+    // "that player" retoma o jogador que uma frase anterior escolheu como
+    // alvo. Sem alvo antes ele fica sem antecedente e o sintagma não é de
+    // jogador nenhum — que é o mesmo `None` de qualquer palavra desconhecida.
+    if p == "that player" {
+        return Ok(t.last_player().map(PlayerRef::Target));
+    }
+    // "that creature's controller", "~'s owner": o genitivo aponta para um
+    // objeto, e quem reconhece objeto já existe. Só a própria fonte e a
+    // anáfora entram aqui — abrir alvo novo numa frase de jogador mexeria na
+    // lista de alvos por um caminho que ninguém espera que mexa.
+    if let Some((head, role)) = split_genitive(p) {
+        let wrap: Option<fn(Box<ObjRef>) -> PlayerRef> = match role {
+            "controller" => Some(PlayerRef::ControllerOf),
+            "owner" => Some(PlayerRef::OwnerOf),
+            _ => None,
+        };
+        let obj = if head == "~" { Some(ObjRef::SelfObject) } else { resolve_anaphora(head, t) };
+        if let (Some(wrap), Some(obj)) = (wrap, obj) {
+            return Ok(Some(wrap(Box::new(obj))));
+        }
+    }
+    let who = match p {
+        "you" | "yourself" => PlayerRef::You,
+        "each opponent" | "each of your opponents" | "your opponents" => PlayerRef::Opponents,
+        "each player" => PlayerRef::Each,
+        "target player" => return t.player(PlayerRef::Each, p).map(Some),
+        "target opponent" => return t.player(PlayerRef::Opponents, p).map(Some),
+        _ => return Ok(None),
+    };
+    Ok(Some(who))
+}
+
+/// Corta o genitivo em (objeto, papel): "that creature's controller" ->
+/// ("that creature", "controller").
+///
+/// "its owner" é o mesmo possessivo escrito sem apóstrofo, e é a forma que o
+/// oráculo usa quando o objeto é pronome. Normalizá-lo para o pronome aqui é o
+/// que faz "its controller" cair na mesma anáfora de "that creature's
+/// controller", em vez de precisar de um caminho só dele.
+fn split_genitive(p: &str) -> Option<(&str, &str)> {
+    if let Some(role) = p.strip_prefix("its ") {
+        return Some(("it", role));
+    }
+    p.rsplit_once("'s ")
+}
+
+/// O coração do reconhecimento de sintagma: adjetivos, substantivo, qualificador.
+pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
+    let phrase = phrase.trim();
+    // "~" na posição de OBJETO ("sacrifice ~", "exile ~"). `parse_selector_phrase`
+    // já o reconhecia na posição de sujeito, e `parse_object_phrase` na de
+    // objeto quando o efeito pede `ObjRef`; faltava aqui, para o efeito que pede
+    // `Filter`. Sem esta linha a família toda reprovava com `substantivo '~'`.
+    // (21/08/2026)
+    if phrase == "~" {
+        return Ok(FilterPhrase { filter: Filter::IsSelf, owner: None });
+    }
+    // "a creature of their choice": quem sacrifica é quem escolhe, e escolher é
+    // o padrão do efeito — a frase não muda o conjunto, só o diz por extenso.
+    // "of an opponent's choice" fica de fora de propósito: ali quem escolhe é
+    // outro jogador, e o IR não carrega quem escolhe.
+    let phrase = phrase.strip_suffix(" of their choice").unwrap_or(phrase);
+
+    // "creature you control that's a Wolf or a Werewolf": a oração relativa
+    // restringe o conjunto que veio antes dela, e o corte tem de ser aqui,
+    // antes de tudo — deixado para depois, o " or " do fim engoliria a cabeça e
+    // "creature you control that's a Wolf" viraria uma das parcelas.
+    for marker in [" that's ", " that is ", " that are "] {
+        if let Some((head, tail)) = phrase.split_once(marker) {
+            let head = parse_filter_phrase(head)?;
+            let tail = parse_filter_phrase(tail)?;
+            // Dono dito dentro da relativa ("that are creatures you control")
+            // não é frase de oráculo; se aparecer é sinal de corte errado.
+            if tail.owner.is_some() {
+                return Err(Unsupported::new(format!(
+                    "sintagma '{}'",
+                    trim_for_reason(phrase)
+                )));
+            }
+            return Ok(FilterPhrase {
+                filter: Filter::And(vec![head.filter, tail.filter]),
+                owner: head.owner,
+            });
+        }
+    }
+
+    // "creature you own" NÃO é "creature you control": o dono não muda quando o
+    // controle muda (CR 108.3), e trocar um pelo outro dá alvo errado em partida
+    // com roubo de controle. Por isso a posse vira `Filter::OwnedBy`, que
+    // `engine/query.rs` resolve por `view.owner()`, e não `owner_scope` — este
+    // último, em zona compartilhada, é o CONTROLADOR (CR 108.4). (21/08/2026)
+    let (phrase, posse) = strip_ownership(phrase);
+
+    let (mut rest, mut owner) = strip_owner(phrase);
+
+    // O dono pode ser dito antes do qualificador ("creature an opponent
+    // controls with mana value 3 or less") ou depois dele ("creature with
+    // flying you control"); por isso o sufixo de dono é tentado dos dois lados
+    // do corte, e não só no começo.
+    let mut extra: Vec<Filter> = Vec::new();
+    if let Some(who) = posse {
+        extra.push(Filter::OwnedBy(who));
+    }
+    for (separator, negated) in [(" without ", true), (" with ", false)] {
+        if let Some((head, tail)) = rest.split_once(separator) {
+            let qualifier = parse_with_qualifier(tail)?;
+            extra.push(if negated { Filter::Not(Box::new(qualifier)) } else { qualifier });
+            let (head, tail_owner) = strip_owner(head.trim());
+            rest = head;
+            owner = owner.or(tail_owner);
+            break;
+        }
+    }
+
+    // "creature, planeswalker, or battle" — lista com vírgula. Só vale quando
+    // TODAS as parcelas são sintagma; assim "target creature, then proliferate"
+    // continua reprovando em vez de virar um "ou" que o texto não diz.
+    if rest.contains(", ") {
+        if let Some(alts) = parse_comma_list(rest) {
+            return Ok(FilterPhrase { filter: combine(Filter::Or(alts), extra), owner });
+        }
+    }
+
+    // "artifact or enchantment" — disjunção de substantivos simples.
+    //
+    // " and/or " é a mesma disjunção com outra grafia: no conjunto que o filtro
+    // descreve, "A e/ou B" e "A ou B" são o mesmo conjunto. O separador mais
+    // longo vem primeiro, senão o " or " de dentro de "and/or" cortaria a frase
+    // em "artifact and/" e "enchantment". (21/08/2026)
+    if let Some(separator) = [" and/or ", " or "].into_iter().find(|s| rest.contains(s)) {
+        let alts = parse_disjunction(rest, separator)?;
+        return Ok(FilterPhrase { filter: combine(Filter::Or(alts), extra), owner });
+    }
+
+    // "all artifacts and enchantments" — o "e" liga dois conjuntos, e acertar
+    // os dois é acertar a união. Ao contrário do " or ", a falha aqui volta
+    // para o caminho normal em vez de reprovar: " and " também emenda oração
+    // ("target creature and put a counter on it"), e o motivo útil de recusa é
+    // o do sintagma inteiro, não o da parcela.
+    if rest.contains(" and ") {
+        if let Some(alts) = parse_conjunction(rest) {
+            return Ok(FilterPhrase { filter: combine(Filter::Or(alts), extra), owner });
+        }
+    }
+
+    let base = parse_noun_group(rest)?;
+    Ok(FilterPhrase { filter: combine(base, extra), owner })
+}
+
+/// Parcelas de uma disjunção, com o substantivo compartilhado reposto.
+///
+/// "attacking or blocking creature": o substantivo é dito uma vez só, no fim, e
+/// vale para as duas parcelas. Reposto na parcela que ficou só com adjetivo, o
+/// "ou" volta a descrever conjunto; sem ele "attacking" sozinho não descreve
+/// nada e a frase inteira cai.
+fn parse_disjunction(rest: &str, separator: &str) -> Parsed<Vec<Filter>> {
+    let parts: Vec<&str> = rest.split(separator).map(str::trim).collect();
+    let shared_noun = parts.last().copied().and_then(head_noun);
+    let mut alts = Vec::new();
+    for part in &parts {
+        match parse_noun_group(part) {
+            Ok(f) => alts.push(f),
+            Err(err) => match shared_noun {
+                Some(noun) => alts.push(parse_noun_group(&format!("{part} {noun}"))?),
+                None => return Err(err),
+            },
+        }
+    }
+    Ok(alts)
+}
+
+/// Separa o sufixo que diz de quem o permanente é DONO — outra relação que
+/// "control", e por isso outro sufixo e outro filtro.
+fn strip_ownership(phrase: &str) -> (&str, Option<PlayerRef>) {
+    for (suffix, who) in [
+        (" you own", PlayerRef::You),
+        (" an opponent owns", PlayerRef::Opponents),
+        (" your opponents own", PlayerRef::Opponents),
+    ] {
+        if let Some(head) = phrase.strip_suffix(suffix) {
+            return (head.trim(), Some(who));
+        }
+    }
+    (phrase, None)
+}
+
+/// Separa o sufixo que diz de quem é o permanente.
+fn strip_owner(phrase: &str) -> (&str, Option<PlayerRef>) {
+    for (suffix, who) in [
+        (" you control", PlayerRef::You),
+        (" you don't control", PlayerRef::Opponents),
+        (" an opponent controls", PlayerRef::Opponents),
+        (" your opponents control", PlayerRef::Opponents),
+    ] {
+        if let Some(head) = phrase.strip_suffix(suffix) {
+            return (head.trim(), Some(who));
+        }
+    }
+    (phrase, None)
+}
+
+/// Parcelas de "X and Y", ou `None` se alguma não for sintagma.
+///
+/// O substantivo compartilhado vale aqui pelo mesmo motivo que vale no " or ":
+/// "other snow and zombie creatures you control" diz o substantivo uma vez só,
+/// no fim. Sem repô-lo, "other snow" não descreve conjunto nenhum e a frase
+/// inteira caía com o motivo absurdo `substantivo 'and'`. (21/08/2026)
+///
+/// Continua sendo `Option`: falha aqui volta para o caminho normal, porque
+/// " and " também emenda oração ("target creature and put a counter on it") e
+/// nesses casos o motivo útil é o do sintagma inteiro.
+fn parse_conjunction(rest: &str) -> Option<Vec<Filter>> {
+    let alts = parse_disjunction(rest, " and ").ok()?;
+    (alts.len() >= 2).then_some(alts)
+}
+
+/// Parcelas de uma enumeração com vírgula, ou `None` se alguma não for sintagma.
+fn parse_comma_list(rest: &str) -> Option<Vec<Filter>> {
+    let mut alts = Vec::new();
+    for raw in rest.split(',') {
+        let part = raw.trim();
+        // A última parcela da enumeração vem com o conectivo colado: "artifacts,
+        // creatures, and enchantments". Só "or " era removido, então "and
+        // enchantments" caía como sintagma e a lista inteira ia junto — o motivo
+        // reportado virava o absurdo `substantivo 'creature,'`. (21/08/2026)
+        let part = ["and/or ", "and ", "or "]
+            .iter()
+            .find_map(|c| part.strip_prefix(c))
+            .unwrap_or(part);
+        alts.push(parse_noun_group(part).ok()?);
+    }
+    (alts.len() >= 2).then_some(alts)
+}
+
+fn combine(base: Filter, extra: Vec<Filter>) -> Filter {
+    if extra.is_empty() {
+        return base;
+    }
+    let mut all = vec![base];
+    all.extend(extra);
+    Filter::And(all)
+}
+
+/// Qualificador de " with " / " without ".
+///
+/// Público na família porque a mesma cauda aparece no sintagma da MÁGICA
+/// conjurada ("whenever you cast a spell with mana value 4 or greater"), e lá
+/// quem monta o filtro é `compile::trigger` — o vocabulário de qualificador é
+/// um só e não pode ter duas cópias livres para divergir. (21/08/2026)
+pub(super) fn parse_with_qualifier(tail: &str) -> Parsed<Filter> {
+    let t = tail.trim();
+    for &rule in registry::QUALIFIER_RULES {
+        if let Some(found) = rule(t) {
+            return found;
+        }
+    }
+    Err(Unsupported::new(format!("qualificador '{t}'")))
+}
+
+/// "with flying"
+pub(super) fn qualifier_keyword(tail: &str) -> Option<Parsed<Filter>> {
+    parse_keyword(tail).map(|k| Ok(Filter::HasKeyword(k)))
+}
+
+/// "with power 2 or less", "with toughness 3 or greater"
+pub(super) fn qualifier_power_or_toughness(tail: &str) -> Option<Parsed<Filter>> {
+    for (prefix, build) in [
+        ("power ", &Filter::PowerAtMost as &dyn Fn(i32) -> Filter),
+        ("toughness ", &Filter::ToughnessAtMost),
+    ] {
+        if let Some(rest) = tail.strip_prefix(prefix) {
+            if let Some(n) = rest.strip_suffix(" or less").and_then(parse_word_number) {
+                return Some(Ok(build(n)));
+            }
+            if let Some(n) = rest.strip_suffix(" or greater").and_then(parse_word_number) {
+                return Some(Ok(match prefix {
+                    "power " => Filter::PowerAtLeast(n),
+                    _ => Filter::ToughnessAtLeast(n),
+                }));
+            }
+        }
+    }
+    None
+}
+
+/// "with mana value 3 or less", "with mana value 4 or greater", "with mana value 2"
+pub(super) fn qualifier_mana_value(tail: &str) -> Option<Parsed<Filter>> {
+    let rest = tail.strip_prefix("mana value ")?;
+    let (body, build): (&str, fn(u32) -> Filter) =
+        if let Some(body) = rest.strip_suffix(" or less") {
+            (body, Filter::ManaValueAtMost)
+        } else if let Some(body) = rest.strip_suffix(" or greater") {
+            (body, Filter::ManaValueAtLeast)
+        } else {
+            (rest, Filter::ManaValueExactly)
+        };
+    // "mana value x" não é número conhecido em tempo de compilação: devolver
+    // `None` deixa o motivo genérico reportar o texto inteiro.
+    let n = parse_word_number(body)?;
+    Some(match u32::try_from(n) {
+        Ok(n) => Ok(build(n)),
+        Err(_) => Err(Unsupported::new(format!("qualificador '{tail}'"))),
+    })
+}
+
+/// "with a +1/+1 counter on it"
+pub(super) fn qualifier_counter(tail: &str) -> Option<Parsed<Filter>> {
+    let kind = match tail {
+        "a +1/+1 counter on it" => CounterKind::PlusOnePlusOne,
+        "a -1/-1 counter on it" => CounterKind::MinusOneMinusOne,
+        "a shield counter on it" => CounterKind::Shield,
+        "a stun counter on it" => CounterKind::Stun,
+        _ => return None,
+    };
+    Some(Ok(Filter::HasCounter(kind)))
+}
+
+/// Adjetivos + substantivo. "another nontoken artifact creature".
+fn parse_noun_group(phrase: &str) -> Parsed<Filter> {
+    let mut parts: Vec<Filter> = Vec::new();
+    let words: Vec<&str> = phrase.split_whitespace().collect();
+    if words.is_empty() {
+        return Err(Unsupported::new("sintagma vazio"));
+    }
+    let mut nouns: Vec<Filter> = Vec::new();
+    for word in &words {
+        // Artigo não filtra nada; "a creature you control" é o mesmo conjunto
+        // que "creature you control".
+        if matches!(*word, "a" | "an" | "the") {
+            continue;
+        }
+        if let Some(f) = adjective_filter(word) {
+            parts.push(f);
+            continue;
+        }
+        match noun_filter(word) {
+            Some(f) => nouns.push(f),
+            None => return Err(Unsupported::new(format!("substantivo '{word}'"))),
+        }
+    }
+    if nouns.is_empty() {
+        return Err(Unsupported::new(format!("sintagma '{}'", trim_for_reason(phrase))));
+    }
+    parts.extend(nouns);
+    Ok(if parts.len() == 1 {
+        parts.pop().unwrap_or(Filter::Any)
+    } else {
+        Filter::And(parts)
+    })
+}
+
+/// Última palavra do sintagma, se ela for substantivo conhecido.
+fn head_noun(phrase: &str) -> Option<&str> {
+    let last = phrase.split_whitespace().next_back()?;
+    noun_filter(last).map(|_| last)
+}
+
+fn adjective_filter(word: &str) -> Option<Filter> {
+    let f = match word {
+        "another" | "other" => Filter::IsOther,
+        "attacking" => Filter::Attacking,
+        "blocking" => Filter::Blocking,
+        "blocked" => Filter::Blocked,
+        "unblocked" => Filter::Unblocked,
+        "tapped" => Filter::Tapped,
+        "untapped" => Filter::Untapped,
+        "token" => Filter::Token,
+        "nontoken" => Filter::NonToken,
+        "legendary" => Filter::HasSupertype(Supertype::Legendary),
+        "basic" => Filter::HasSupertype(Supertype::Basic),
+        "snow" => Filter::HasSupertype(Supertype::Snow),
+        "colorless" => Filter::Colorless,
+        "multicolored" => Filter::Multicolored,
+        "nonland" => Filter::Not(Box::new(Filter::HasType(CardType::Land))),
+        "noncreature" => Filter::Not(Box::new(Filter::HasType(CardType::Creature))),
+        "nonartifact" => Filter::Not(Box::new(Filter::HasType(CardType::Artifact))),
+        "nonbasic" => Filter::Not(Box::new(Filter::HasSupertype(Supertype::Basic))),
+        "nonlegendary" => Filter::Not(Box::new(Filter::HasSupertype(Supertype::Legendary))),
+        _ => {
+            // "nonblack", "non-Human": a negação vale tanto para cor quanto para
+            // subtipo, e o hífen é opcional no oráculo.
+            if let Some(rest) = word.strip_prefix("non") {
+                let rest = rest.strip_prefix('-').unwrap_or(rest);
+                if let Some(color) = color_by_name(rest) {
+                    return Some(Filter::Not(Box::new(Filter::HasColor(color))));
+                }
+                if let Some(sub) = subtype_of(rest) {
+                    return Some(Filter::Not(Box::new(Filter::HasSubtype(sub))));
+                }
+            }
+            return color_by_name(word).map(Filter::HasColor);
+        }
+    };
+    Some(f)
+}
+
+fn noun_filter(word: &str) -> Option<Filter> {
+    let singular = match word {
+        "sorceries" => "sorcery",
+        other => other.strip_suffix('s').unwrap_or(other),
+    };
+    let f = match singular {
+        "permanent" => Filter::Any,
+        // Fora do campo de batalha o oráculo diz "card" onde no campo diria o
+        // tipo, e é lá que tipo de mágica aparece: "target instant or sorcery
+        // card in your graveyard". Aqui é só léxico — quem escolhe a zona é
+        // quem monta o seletor, não o substantivo.
+        "card" => Filter::Any,
+        "instant" => Filter::HasType(CardType::Instant),
+        "sorcery" => Filter::HasType(CardType::Sorcery),
+        "creature" => Filter::HasType(CardType::Creature),
+        "artifact" => Filter::HasType(CardType::Artifact),
+        "enchantment" => Filter::HasType(CardType::Enchantment),
+        "land" => Filter::HasType(CardType::Land),
+        "planeswalker" => Filter::HasType(CardType::Planeswalker),
+        "battle" => Filter::HasType(CardType::Battle),
+        "token" => Filter::Token,
+        _ => return subtype_of(word).map(Filter::HasSubtype),
+    };
+    Some(f)
+}
+
+/// Palavra do texto -> subtipo com a grafia do `type_line`, se for subtipo.
+///
+/// Subtipo é classe, não caso a caso: são centenas e o conjunto cresce a cada
+/// coleção. O que fecha o vocabulário é a lista, não a posição sintática —
+/// aceitar palavra livre aqui daria `HasSubtype("Card")` para "creature card",
+/// um filtro que nunca casa e uma carta jogável que não faz nada.
+pub(super) fn subtype_of(word: &str) -> Option<String> {
+    let w = word.trim();
+    if SUBTYPES.contains(&w) {
+        return Some(capitalize(w));
+    }
+    for (plural, singular) in IRREGULAR_PLURALS {
+        if w == *plural {
+            return Some(capitalize(singular));
+        }
+    }
+    for suffix in ["es", "s"] {
+        if let Some(base) = w.strip_suffix(suffix) {
+            if SUBTYPES.contains(&base) {
+                return Some(capitalize(base));
+            }
+        }
+    }
+    None
+}
+
+/// Plural que a regra do `s`/`es` não alcança. O resto sai dela.
+const IRREGULAR_PLURALS: &[(&str, &str)] = &[
+    ("elves", "elf"),
+    ("dwarves", "dwarf"),
+    ("wolves", "wolf"),
+    // "werewolves" não sai da regra do `wolves` porque a busca é pela palavra
+    // inteira: sem esta linha, "other Wolves and Werewolves you control"
+    // derrubava a conjunção e a carta inteira ia junto.
+    ("werewolves", "werewolf"),
+    ("thieves", "thief"),
+    ("leeches", "leech"),
+    ("allies", "ally"),
+    ("fungi", "fungus"),
+    ("efreeti", "efreet"),
+    ("mice", "mouse"),
+    ("djinni", "djinn"),
+];
+
+/// Subtipos vistos em pelo menos oito cartas do catálogo, menos as palavras que
+/// também são inglês comum ("time", "class", "elder") e menos nome de
+/// planeswalker: nessas o ganho é nulo e o risco de casar um sintagma que não é
+/// alvo é real.
+const SUBTYPES: &[&str] = &[
+    "advisor", "aetherborn", "alien", "ally", "angel", "antelope", "ape", "arcane", "archer",
+    "archon",
+    "artificer", "assassin", "assembly-worker", "astartes", "atog", "attraction", "aura",
+    "avatar", "azra", "badger", "barbarian", "bard", "basilisk", "bat", "bear", "beast",
+    "berserker", "bird", "boar", "camel", "cat", "cave", "centaur", "chimera", "cleric",
+    "clown", "clue", "construct", "contraption", "crab", "crocodile", "curse", "cyborg",
+    "cyclops", "dauthi", "demon", "desert", "devil", "dinosaur", "djinn", "dog", "dragon",
+    "drake", "drone", "druid", "dryad", "dwarf", "efreet", "eldrazi", "elemental", "elephant",
+    "elf", "elk", "equipment", "eye", "faerie", "fish", "food", "forest", "fox", "frog",
+    "fungus", "gargoyle", "gate", "giant", "gnome", "goat", "goblin", "god", "golem", "gorgon",
+    "gremlin", "griffin", "hag", "halfling", "harpy", "hellion", "hippogriff", "homarid",
+    "homunculus", "horror", "horse", "human", "hydra", "illusion", "imp", "insect", "island",
+    "jackal", "jellyfish", "juggernaut", "kavu", "kirin", "kithkin", "klingon", "knight",
+    "kobold", "kor", "kraken", "kree", "leech", "leviathan", "lhurgoyf", "licid", "lizard",
+    "manticore", "mercenary", "merfolk", "metathran", "minotaur", "mole", "monk", "monkey",
+    "moonfolk", "mountain", "mouse", "mutant", "myr", "necron", "nightmare", "nightstalker",
+    "ninja", "nomad", "nymph", "octopus", "ogre", "ooze", "orc", "otter", "ouphe", "ox",
+    "peasant", "pegasus", "pest", "phoenix", "phyrexian", "pilot", "pirate", "plains", "plant",
+    "praetor", "rabbit", "raccoon", "ranger", "rat", "rebel", "rhino", "rigger", "robot",
+    "rogue", "saga", "salamander", "samurai", "satyr", "scarecrow", "scorpion", "scout",
+    "serpent", "shade", "shaman", "shapeshifter", "shark", "shrine", "siren", "skeleton",
+    "slith", "sliver", "sloth", "slug", "snake", "soldier", "soltari", "sorcerer", "spacecraft",
+    "specter", "spellshaper", "sphinx", "spider", "spike", "spirit", "squid", "squirrel",
+    "swamp", "symbiote", "thopter", "thrull", "tiefling", "treefolk", "troll", "turtle",
+    "tyranid", "unicorn", "vampire", "vedalken", "vehicle", "wall", "warlock", "warrior",
+    "weird", "werewolf", "whale", "wizard", "wolf", "wolverine", "worm", "wraith", "wurm",
+    "yeti", "zombie",
+];
+
+/// Zona padrão dos seletores criados aqui. Existe só para deixar explícito que
+/// nada neste compilador olha para cemitério ainda.
+#[allow(dead_code)]
+const DEFAULT_ZONE: ZoneScope = ZoneScope::Battlefield;
+
+#[cfg(test)]
+mod posse_e_disjuncao_tests {
+    use super::*;
+
+    fn filtro(phrase: &str) -> Filter {
+        parse_filter_phrase(phrase).expect("sintagma não reconhecido").filter
+    }
+
+    /// "you own" é posse, "you control" é controle, e o IR os separa porque a
+    /// partida os separa (CR 108.3): roubar o controle de uma criatura não muda
+    /// quem é o dono dela. `owner_scope` seria a resposta errada — em zona
+    /// compartilhada ele testa o CONTROLADOR (CR 108.4).
+    #[test]
+    fn posse_nao_e_controle() {
+        let parsed = parse_filter_phrase("creature you own").expect("sintagma");
+        assert_eq!(parsed.owner, None, "posse não pode virar `owner_scope`");
+        assert_eq!(
+            parsed.filter,
+            Filter::And(vec![
+                Filter::HasType(CardType::Creature),
+                Filter::OwnedBy(PlayerRef::You),
+            ])
+        );
+
+        let controle = parse_filter_phrase("creature you control").expect("sintagma");
+        assert_eq!(controle.owner, Some(PlayerRef::You));
+        assert_eq!(controle.filter, Filter::HasType(CardType::Creature));
+    }
+
+    /// O substantivo dito uma vez só no fim vale para as duas parcelas do "e",
+    /// e "werewolves" não sai da regra do `-s`/`-es`. Faltando qualquer um dos
+    /// dois, a conjunção caía inteira e o motivo virava `substantivo 'and'`.
+    #[test]
+    fn conjuncao_repoe_o_substantivo_compartilhado() {
+        assert_eq!(
+            filtro("other snow and zombie creatures"),
+            Filter::Or(vec![
+                Filter::And(vec![Filter::IsOther, Filter::HasSupertype(Supertype::Snow), Filter::HasType(CardType::Creature)]),
+                Filter::And(vec![Filter::HasSubtype("Zombie".to_string()), Filter::HasType(CardType::Creature)]),
+            ])
+        );
+        assert_eq!(
+            filtro("wolves and werewolves"),
+            Filter::Or(vec![
+                Filter::HasSubtype("Wolf".to_string()),
+                Filter::HasSubtype("Werewolf".to_string()),
+            ])
+        );
+    }
+
+    /// "A e/ou B" e "A ou B" descrevem o MESMO conjunto — a diferença é de
+    /// quantas parcelas o efeito pode escolher, e isso mora no efeito, não aqui.
+    #[test]
+    fn e_ou_e_disjuncao() {
+        assert_eq!(
+            filtro("artifact and/or enchantment"),
+            Filter::Or(vec![
+                Filter::HasType(CardType::Artifact),
+                Filter::HasType(CardType::Enchantment),
+            ])
+        );
+    }
+
+    /// O conectivo cola na última parcela da enumeração. Antes de 21/08/2026 só
+    /// "or " era removido, e "and enchantments" derrubava a lista inteira.
+    #[test]
+    fn conectivo_colado_na_ultima_parcela() {
+        let esperado = Filter::Or(vec![
+            Filter::HasType(CardType::Artifact),
+            Filter::HasType(CardType::Creature),
+            Filter::HasType(CardType::Enchantment),
+        ]);
+        assert_eq!(filtro("artifacts, creatures, and enchantments"), esperado);
+        assert_eq!(filtro("artifacts, creatures, and/or enchantments"), esperado);
+        assert_eq!(filtro("artifacts, creatures, or enchantments"), esperado);
+    }
+}

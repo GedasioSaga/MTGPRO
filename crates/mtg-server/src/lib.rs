@@ -1,0 +1,46 @@
+//! `mtg-server` como biblioteca — o mesmo servidor que o binário sobe, mas
+//! embutível em outro processo.
+//!
+//! Existe por causa do app desktop (`web/src-tauri`): empacotar o servidor como
+//! executável separado exigiria gerenciar processo filho, porta e encerramento
+//! órfão. Rodando no mesmo processo, a janela fecha e o servidor morre junto,
+//! sem supervisão.
+//!
+//! O binário em `main.rs` é um consumidor desta biblioteca como outro qualquer.
+//! Nenhuma regra de jogo mora aqui: ver `docs/ENGINE_CONTRACT.md`, seção
+//! "Protocolo de rede".
+
+mod bot;
+// `catalog` e `protocol` são públicos porque seus tipos aparecem na assinatura
+// de `AppState` e das rotas: mantê-los privados num crate de biblioteca dispara
+// `private_interfaces`.
+pub mod catalog;
+pub mod protocol;
+mod routes;
+mod sim;
+
+use std::sync::Arc;
+
+pub use routes::{build_router, AppState};
+
+/// Porta padrão do servidor. `0` pede uma porta efêmera ao sistema.
+pub const DEFAULT_PORT: u16 = 8787;
+
+/// Carrega o catálogo curado e monta o estado compartilhado.
+///
+/// Falhar aqui aponta o erro para o script de carta, em vez de virar 500 na
+/// primeira partida.
+pub fn load_state() -> Result<Arc<AppState>, mtg_cards::LoadError> {
+    let (db, decks) = catalog::load()?;
+    Ok(Arc::new(AppState::new(Arc::new(db), decks)))
+}
+
+/// Serve até o processo acabar. O `listener` vem de fora porque quem embute
+/// precisa saber a porta real **antes** de abrir a janela — com porta efêmera
+/// só o `TcpListener` já ligado sabe qual foi.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    state: Arc<AppState>,
+) -> Result<(), std::io::Error> {
+    axum::serve(listener, build_router(state)).await
+}

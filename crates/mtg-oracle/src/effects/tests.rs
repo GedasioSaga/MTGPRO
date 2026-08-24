@@ -8,8 +8,8 @@
 
 use mtg_core::card::{Ability, CardDef};
 use mtg_core::ir::{
-    Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, Selector, TargetKind, TargetSpec,
-    TokenSpec, Value, ZoneScope,
+    Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest, Selector, TargetKind,
+    TargetSpec, TokenSpec, Value, ZoneScope,
 };
 use mtg_core::mana::{Color, ManaSymbol};
 use mtg_core::types::{CardType, CounterKind, Supertype, TypeLine};
@@ -336,7 +336,7 @@ fn lay_of_the_land_busca_terreno_basico_e_embaralha() {
                     Filter::HasType(CardType::Land),
                 ]),
                 player: PlayerRef::You,
-                to_hand: true,
+                dest: SearchDest::Hand,
             },
             Effect::ShuffleLibrary { player: PlayerRef::You },
         ]))
@@ -361,7 +361,7 @@ fn eladamris_call_busca_criatura() {
             count: Value::Const(1),
             filter: Filter::HasType(CardType::Creature),
             player: PlayerRef::You,
-            to_hand: true,
+            dest: SearchDest::Hand,
         }
     );
 }
@@ -504,6 +504,7 @@ fn krenkos_command_cria_duas_fichas_1_1_vermelhas() {
                 power: 1,
                 toughness: 1,
                 keywords: Vec::new(),
+                abilities: Vec::new(),
                 art_key: None,
             },
             count: Value::Const(2),

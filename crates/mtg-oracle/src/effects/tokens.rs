@@ -63,7 +63,7 @@ pub(super) fn parse_create_token(sentence: &str) -> Option<Effect> {
         power,
         toughness,
         keywords,
-        art_key: None,
+        ..Default::default()
     };
     Some(Effect::CreateToken {
         spec,

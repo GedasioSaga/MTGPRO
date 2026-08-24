@@ -21,3 +21,14 @@ data/
 # `catalog.sqlite` era o banco proprio do importador, hoje sem uso — a entrada
 # fica so para nao commitar copia velha que ainda exista na maquina de alguem.
 catalog.sqlite
+
+# Captura de tela de cliente de terceiro, usada como referencia visual.
+# Mesma razao de `docs/bar/`: e material da Wizards, fica na maquina e nao
+# no repositorio. O arquivo continua servindo de referencia localmente.
+docs/ref/
+
+# Captura solta na raiz, de depuracao de UI.
+perfil-vazio.png
+
+# Estado de execucao da sessao; `.claude/agents/` continua versionado.
+.claude/scheduled_tasks.lock

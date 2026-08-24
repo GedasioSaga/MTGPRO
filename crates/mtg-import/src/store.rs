@@ -11,7 +11,7 @@
 //! (`ImportedCard`), e agrupar a escrita em lotes transacionais.
 use std::path::Path;
 
-use mtg_db::{CardStore, ImportedCard};
+use mtg_db::{CardStore, ImportedCard, Printing};
 
 use crate::compile::Compiled;
 use crate::scryfall::ScryfallCard;
@@ -27,6 +27,11 @@ pub struct ImportStore {
     inner: CardStore,
     pending: Vec<ImportedCard>,
     written: usize,
+    /// Fila separada porque impressão e carta vêm de bulks diferentes e nunca
+    /// são carregadas na mesma passada: `oracle_cards` traz regra,
+    /// `default_cards` traz arte.
+    pending_printings: Vec<Printing>,
+    printings_written: usize,
 }
 
 impl ImportStore {
@@ -47,7 +52,46 @@ impl ImportStore {
 
     fn from_store(inner: CardStore) -> Result<ImportStore, ImportError> {
         inner.tune_for_bulk_write()?;
-        Ok(ImportStore { inner, pending: Vec::with_capacity(BATCH_SIZE), written: 0 })
+        Ok(ImportStore {
+            inner,
+            pending: Vec::with_capacity(BATCH_SIZE),
+            written: 0,
+            pending_printings: Vec::new(),
+            printings_written: 0,
+        })
+    }
+
+    /// Enfileira uma impressão; grava sozinho quando o lote enche.
+    pub fn push_printing(&mut self, printing: Printing) -> Result<(), ImportError> {
+        self.pending_printings.push(printing);
+        if self.pending_printings.len() >= BATCH_SIZE {
+            self.flush_printings()?;
+        }
+        Ok(())
+    }
+
+    pub fn flush_printings(&mut self) -> Result<(), ImportError> {
+        if self.pending_printings.is_empty() {
+            return Ok(());
+        }
+        self.printings_written += self.inner.import_printings(&self.pending_printings)?;
+        self.pending_printings.clear();
+        Ok(())
+    }
+
+    pub fn printings_written(&self) -> usize {
+        self.printings_written
+    }
+
+    /// Ver [`mtg_db::CardStore::prune_printings_except`] — só vale para carga
+    /// completa, nunca depois de `--limit`.
+    pub fn prune_printings_stale(&self, seen: &[String]) -> Result<usize, ImportError> {
+        Ok(self.inner.prune_printings_except(seen)?)
+    }
+
+    /// Quantas impressões o banco guarda no total, incluindo cargas anteriores.
+    pub fn printing_count(&self) -> Result<u64, ImportError> {
+        Ok(self.inner.printing_count()?)
     }
 
     /// Enfileira uma carta; grava sozinho quando o lote enche.
@@ -116,8 +160,16 @@ impl ImportStore {
 /// a partida em silêncio, enquanto uma sem comportamento simplesmente não é
 /// escalada — `playable = false` a mantém fora de qualquer deck.
 pub fn imported_card(card: &ScryfallCard, compiled: Compiled) -> ImportedCard {
-    let Compiled { mut def, playable, reason, pattern, color_identity, colors, second_pass: _ } =
-        compiled;
+    let Compiled {
+        mut def,
+        playable,
+        reason,
+        pattern,
+        color_identity,
+        colors,
+        second_pass: _,
+        faces,
+    } = compiled;
     let _ = colors; // já está em `def` (custo de mana + `color_override`).
 
     if !playable {
@@ -145,6 +197,11 @@ pub fn imported_card(card: &ScryfallCard, compiled: Compiled) -> ImportedCard {
         color_identity: Some(color_identity),
         keywords: card.keywords.as_ref().map(|k| k.join(",")),
         layout: card.layout.clone(),
+        // Carta reprovada entra sem face nenhuma, pela mesma razão que perde as
+        // habilidades acima: meia carta de duas faces é o mesmo erro silencioso
+        // que meia habilidade. O motor lançaria a frente e não saberia o que
+        // fazer com o verso, e a partida seguiria como se nada faltasse.
+        faces: if playable { faces } else { None },
     }
 }
 

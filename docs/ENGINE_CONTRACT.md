@@ -50,6 +50,20 @@ pub fn target_still_legal(game: &Game, t: TargetChoice, spec: &TargetSpec, ctx: 
 `PlayerId` precisa de `Default` para `EvalCtx: Default` — adicione `impl Default for PlayerId`
 em `ids.rs` retornando `PlayerId(0)` se ainda não existir.
 
+### Dois funis de leitura do objeto
+
+```rust
+/// A face que o objeto mostra agora. Nunca ler `db.get(state.card)` direto.
+pub fn def_of(&self, id: ObjectId) -> Option<&CardDef>;
+/// As habilidades impressas no objeto. Ficha não tem `CardDef`: quando o
+/// `TokenSpec` traz habilidades, é ele a autoridade (CR 111.1). Spec sem
+/// habilidade cai na carta de mesmo nome.
+pub fn abilities_of(&self, id: ObjectId) -> &[Ability];
+```
+
+Quem enumera ou resolve habilidade passa por `abilities_of`; `crate::card` expõe
+`mana_abilities`/`activated_abilities`/`triggered_abilities` sobre a fatia devolvida.
+
 ## `engine/layers.rs` — CR 613
 
 ```rust
@@ -169,6 +183,86 @@ pub fn has_first_strike_creatures(game: &Game) -> bool;
 `attack_options` limita a combinações razoáveis (teto ~60): tudo que pode atacar,
 nenhum ataque, e subconjuntos gerados por heurística — nunca 2^n completo.
 
+`combat` decide **quanto** e **em quem**; quem aplica é `engine/damage.rs`.
+
+## `engine/damage.rs` — funil único de dano (CR 119, 120, 615)
+
+```rust
+use super::Game;
+use crate::event::DamageKind;
+use crate::ids::{ObjectId, PlayerId};
+use crate::mana::ColorSet;
+
+pub enum DamageTarget { Object(ObjectId), Player(PlayerId) }
+
+pub struct Damage {
+    pub source: ObjectId,
+    pub controller: Option<PlayerId>,
+    pub target: DamageTarget,
+    pub amount: i32,
+    pub kind: DamageKind,
+    pub deathtouch: bool,
+    pub lifelink: bool,
+    pub colors: ColorSet,
+}
+
+impl Damage {
+    pub fn from_source(game: &Game, source: Option<ObjectId>, target: DamageTarget,
+                       amount: i32, kind: DamageKind) -> Damage;
+}
+
+pub fn deal(game: &mut Game, batch: &[Damage]);
+```
+
+**Regra dura:** `deal` é o **único** lugar do crate que marca dano, tira vida por
+dano, remove lealdade/defesa por dano ou paga vínculo com a vida. Nem `combat`
+nem `resolve` podem ter uma segunda cópia de proteção (CR 702.16c), de prevenção
+(CR 615) ou de substituição de dano (CR 614) — duas cópias da mesma regra é
+fronteira sem dono, e foi exatamente assim que `DamageWouldBeDealt` ficou solta.
+
+O lote existe por CR 510.2 (dano de combate é simultâneo) e vale igual para
+efeito com vários alvos. `Damage::from_source` congela cor, toque mortal e
+vínculo com a vida no momento da montagem (CR 510.2 / 608.2h).
+
+## `engine/replacement.rs` — CR 614, 616
+
+```rust
+use super::Game;
+use super::damage::Damage;
+use crate::ids::{ObjectId, PlayerId};
+use crate::zone::ZoneId;
+
+pub fn entering_battlefield(game: &mut Game, object: ObjectId) -> EntersBattlefield;
+pub fn run_entry_effects(game: &mut Game, event: &EntersBattlefield);
+pub fn zone_change(game: &mut Game, object: ObjectId, to: ZoneId) -> ZoneChange;
+pub fn run_zone_change_effects(game: &mut Game, event: &ZoneChange);
+pub fn damage_would_be_dealt(game: &mut Game, damage: &Damage) -> Option<Damage>;
+pub fn would_draw(game: &mut Game, player: PlayerId) -> bool;
+```
+
+Um motor de substituição só, e o enum `ReplacementEvent` está **fechado**: as
+cinco variantes chegam aqui e nenhuma é descartada em silêncio. Ligar um evento
+novo é acrescentar candidato à varredura, nunca abrir um segundo mecanismo.
+
+Duas famílias, e a diferença decide se o evento original ainda acontece:
+
+| Variante | Quem descreve a mudança | `replacement` |
+|---|---|---|
+| `EntersTapped`, `EntersWithCounters`, `WouldDieReplace` | a própria variante | efeito **acompanhante** |
+| `DamageWouldBeDealt`, `IfWouldDraw` | só `replacement` | **em vez de**: o evento some |
+
+`damage_would_be_dealt` devolve `None` e `would_draw` devolve `true` quando a
+substituição consumiu o evento — o dano/a compra não acontece e o efeito que
+entrou no lugar já rodou. `zone_change` devolve o destino final: `WouldDieReplace`
+troca o cemitério pelo exílio (CR 614.1c) e o resgate do comandante (CR 903.9)
+disputa o mesmo evento no mesmo laço de CR 616.1. A ordem é **CR 614.1c antes de
+CR 903.9** — é a única em que nenhuma substituição aplicável some sem ser
+considerada; ver a nota em `choose_zone`.
+
+`ZoneChange::is_death()` (CR 700.4) é quem decide se `GameEvent::Died` sai:
+lê o destino **já substituído**, então quem foi exilado não morreu e nenhum
+gatilho de morte o vê.
+
 ## `engine/resolve.rs` — interpretador do IR
 
 ```rust
@@ -186,6 +280,10 @@ pub fn arrange_options(cards: &[ObjectId]) -> Vec<Action>;
 
 `resolve_effect` cobre **todas** as variantes de `Effect`. Variante não implementada
 registra no log (`game.state.push_log`) em vez de entrar em pânico.
+
+`Effect::SearchLibrary` carrega `dest: SearchDest` — `Hand`, `Battlefield { tapped }`,
+`TopOfLibrary` ou `Graveyard`. `TopOfLibrary` é posto **depois** do embaralhamento de
+CR 701.19c; qualquer outra ordem devolveria a carta achada ao monte.
 
 ## `engine/turn.rs` — CR 117, 500, 400.7
 
@@ -207,7 +305,16 @@ pub fn force_draw(game: &mut Game, reason: &str);
 
 // utilidades usadas por todos os outros módulos
 pub fn move_object(game: &mut Game, obj: ObjectId, to: ZoneId);
+/// "Coloque-o no campo de batalha virado" (CR 614.12): o estado virado é
+/// semeado no evento de entrada, antes de qualquer gatilho ou SBA ler o
+/// permanente. Virar depois de `move_object` seria outra coisa.
+pub fn move_onto_battlefield_tapped(game: &mut Game, obj: ObjectId);
+pub fn draw(game: &mut Game, player: PlayerId) -> DrawOutcome;
 pub fn draw_card(game: &mut Game, player: PlayerId) -> Option<ObjectId>;
+
+/// Compra substituída (CR 614.1b) não é falha: a sequência de
+/// `Effect::DrawCards` continua. Só `EmptyLibrary` (CR 704.5b) interrompe.
+pub enum DrawOutcome { Drew(ObjectId), Replaced, EmptyLibrary }
 pub fn lose_game(game: &mut Game, player: PlayerId, reason: crate::event::LossReason);
 pub fn give_priority(game: &mut Game);   // laço de prioridade até pilha vazia e todos passarem
 ```

@@ -7,6 +7,7 @@ use crate::ir::*;
 use crate::mana::{ColorSet, ManaCost, ManaSymbol};
 use crate::types::{CounterKind, Rarity, TypeLine};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------------------
 // Gatilhos
@@ -99,6 +100,26 @@ pub struct ManaAbility {
     pub production: ManaProduction,
     #[serde(default = "Condition::always")]
     pub restriction: Condition,
+    /// CR 605.1a — cláusula-carona: o efeito que a habilidade faz **além** de
+    /// produzir mana ("This land deals 1 damage to you", "Draw a card").
+    ///
+    /// Mora aqui, e não numa `ActivatedAbility`, porque a carona não muda a
+    /// natureza da habilidade: ela continua sendo habilidade de mana, resolve
+    /// na hora e não pode ser respondida. Compilá-la como ativada comum
+    /// mudaria a regra em partida e, pior, esconderia a fonte de mana de
+    /// `engine/cast.rs::collect_sources` — o bot nem viraria a carta.
+    ///
+    /// A carona resolve **depois** do mana entrar no pool, em
+    /// `engine/cast.rs::activate_mana_ability`: é essa ordem que deixa Ancient
+    /// Tomb pagar um custo com o mana que ela mesma produziu antes de o dano
+    /// eventualmente matar o controlador.
+    #[serde(default)]
+    pub rider: Option<Effect>,
+    /// Teto de ativações ("Activate only once each turn"), conferido em
+    /// `engine/cast.rs` contra `ObjectState::ability_uses` — o mesmo campo e o
+    /// mesmo espaço de índices que `ActivatedAbility::uses_per_turn` usa.
+    #[serde(default)]
+    pub uses_per_turn: Option<u8>,
     pub text: String,
 }
 
@@ -111,6 +132,19 @@ pub enum ManaProduction {
     OneOf(Vec<ManaSymbol>),
     /// Quantidade dependente do estado do jogo.
     Dynamic { symbol: ManaSymbol, amount: Value },
+}
+
+/// CR 601.2f — custo adicional impresso na carta ("como custo adicional para
+/// lançar esta mágica, sacrifique uma criatura").
+///
+/// Mora em `abilities` e não num campo de `CardDef` porque nada aqui é
+/// característica: é uma cláusula do custo total, que `cast` monta somando
+/// esta parte ao custo de mana. Quem tem custo adicional impagável não pode
+/// lançar a mágica — a checagem é a mesma do mana, em `can_pay_from`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdditionalCostAbility {
+    pub cost: Cost,
+    pub text: String,
 }
 
 /// Efeito contínuo enquanto a fonte está no campo (anthem, lord, restrição).
@@ -129,6 +163,17 @@ pub enum StaticMod {
     ModifyPT(Value, Value),
     /// Camada 7b — define P/T.
     SetPT(Value, Value),
+    /// Camada 7a — P/T característico (CR 613.4b): o `*` de "poder igual ao
+    /// número de criaturas que você controla".
+    ///
+    /// É camada 7a e não 7b porque vem **antes** de qualquer efeito que defina
+    /// ou modifique P/T: um anthem sobre uma criatura `*/*` soma ao valor
+    /// calculado, e "esta criatura é 0/1" o sobrescreve. Trocar 7a por 7b
+    /// inverte as duas coisas e o erro não aparece em carta nenhuma isolada.
+    ///
+    /// A habilidade é intrínseca ao objeto: `affects` é ignorado e o cálculo
+    /// vale em qualquer zona, não só no campo de batalha.
+    CharacteristicPT(Value, Value),
     /// Camada 6 — concede habilidade.
     GrantKeywords(Vec<Keyword>),
     LoseKeywords(Vec<Keyword>),
@@ -138,6 +183,14 @@ pub enum StaticMod {
     AddTypes(TypeLine),
     CantAttack,
     CantBlock,
+    /// CR 509.1b absoluto — "esta criatura não pode ser bloqueada".
+    ///
+    /// Não é `CantBeBlockedExceptBy(Not(Any))`: escrever a restrição absoluta
+    /// como um filtro que nunca casa obrigaria o combate a avaliar uma consulta
+    /// por bloqueador candidato para chegar sempre ao mesmo `false`, e apagaria
+    /// a diferença entre "ninguém pode" e "só quem casa pode" na hora de ler o
+    /// IR de volta.
+    CantBeBlocked,
     CantBeBlockedExceptBy(Filter),
     /// Reduz custo genérico de lançamento.
     CostReduction(Value, Filter),
@@ -160,6 +213,32 @@ pub enum ReplacementEvent {
     EntersWithCounters(CounterKind, Value),
     /// Entra virado.
     EntersTapped,
+    /// Entra virado **a menos que** a condição valha no instante da entrada.
+    ///
+    /// Não é açúcar sobre `EntersTapped` com condição externa: a habilidade de
+    /// substituição não tem campo de condição, e pôr um ali obrigaria toda
+    /// substituição do jogo a carregá-lo. Aqui a condição pertence ao evento —
+    /// é a pergunta que o ciclo das *check lands* faz ao campo de batalha
+    /// enquanto o terreno entra, e só ele a faz.
+    EntersTappedUnless(Condition),
+    /// Entra virado **a menos que** o controlador aceite pagar um custo no
+    /// instante da entrada (CR 614.12) — o ciclo das *shocklands*.
+    ///
+    /// Não é açúcar sobre `EntersTappedUnless`, e a diferença não é de estilo:
+    /// aquela variante faz uma **pergunta** ao estado do jogo, respondida sem
+    /// que ninguém decida nada e sem que nada mude — por isso
+    /// `query::eval_condition` recebe `&Game` imutável, e tem de continuar
+    /// recebendo. Esta é uma **oferta** ao controlador: alguém decide, e a
+    /// decisão gasta recurso (a vida sai antes de o terreno entrar). Enfiar
+    /// isso num `Condition` obrigaria toda avaliação de condição do motor a
+    /// pedir `&mut Game` e a poder perguntar ao agente, o que tornaria
+    /// impossível avaliar condição durante uma varredura de camadas.
+    ///
+    /// Também não é gatilho de entrada: gatilho vê o permanente **já** em jogo
+    /// e desvirado, então a shockland entraria desvirada e só depois cobraria a
+    /// vida — carta diferente da impressa, e visível para "sempre que um
+    /// terreno entrar virado".
+    EntersTappedUnlessPay(Cost),
     /// Dano que seria causado ao alvo é prevenido/redirecionado.
     DamageWouldBeDealt(Selector),
     /// Em vez de ir pro cemitério, vai para o exílio.
@@ -176,6 +255,7 @@ pub enum Ability {
     Triggered(TriggeredAbility),
     Mana(ManaAbility),
     Replacement(ReplacementAbility),
+    AdditionalCost(AdditionalCostAbility),
 }
 
 impl Ability {
@@ -187,6 +267,7 @@ impl Ability {
             Ability::Triggered(a) => a.text.clone(),
             Ability::Mana(a) => a.text.clone(),
             Ability::Replacement(a) => a.text.clone(),
+            Ability::AdditionalCost(a) => a.text.clone(),
         }
     }
     pub fn as_keyword(&self) -> Option<&Keyword> {
@@ -195,6 +276,49 @@ impl Ability {
             _ => None,
         }
     }
+}
+
+/// Filtros sobre uma lista de habilidades **solta**.
+///
+/// Existem separados dos métodos de `CardDef` porque nem todo objeto tem carta:
+/// a ficha carrega as habilidades dela no `TokenSpec`, e sem estas funções cada
+/// chamador teria que repetir o `match` — que é onde uma variante esquecida
+/// vira habilidade silenciosamente invisível. `CardDef` delega aqui.
+pub fn mana_abilities(abilities: &[Ability]) -> impl Iterator<Item = (usize, &ManaAbility)> {
+    abilities.iter().enumerate().filter_map(|(i, a)| match a {
+        Ability::Mana(m) => Some((i, m)),
+        _ => None,
+    })
+}
+
+pub fn activated_abilities(abilities: &[Ability]) -> impl Iterator<Item = (usize, &ActivatedAbility)> {
+    abilities.iter().enumerate().filter_map(|(i, a)| match a {
+        Ability::Activated(t) => Some((i, t)),
+        _ => None,
+    })
+}
+
+pub fn triggered_abilities(abilities: &[Ability]) -> impl Iterator<Item = (usize, &TriggeredAbility)> {
+    abilities.iter().enumerate().filter_map(|(i, a)| match a {
+        Ability::Triggered(t) => Some((i, t)),
+        _ => None,
+    })
+}
+
+pub fn static_abilities(abilities: &[Ability]) -> impl Iterator<Item = (usize, &StaticAbility)> {
+    abilities.iter().enumerate().filter_map(|(i, a)| match a {
+        Ability::Static(t) => Some((i, t)),
+        _ => None,
+    })
+}
+
+pub fn replacement_abilities(
+    abilities: &[Ability],
+) -> impl Iterator<Item = (usize, &ReplacementAbility)> {
+    abilities.iter().enumerate().filter_map(|(i, a)| match a {
+        Ability::Replacement(t) => Some((i, t)),
+        _ => None,
+    })
 }
 
 impl Condition {
@@ -261,46 +385,187 @@ impl CardDef {
         self.keywords().any(|x| x == k)
     }
     pub fn triggered(&self) -> impl Iterator<Item = (usize, &TriggeredAbility)> {
-        self.abilities.iter().enumerate().filter_map(|(i, a)| match a {
-            Ability::Triggered(t) => Some((i, t)),
-            _ => None,
-        })
+        triggered_abilities(&self.abilities)
     }
     pub fn activated(&self) -> impl Iterator<Item = (usize, &ActivatedAbility)> {
-        self.abilities.iter().enumerate().filter_map(|(i, a)| match a {
-            Ability::Activated(t) => Some((i, t)),
-            _ => None,
-        })
+        activated_abilities(&self.abilities)
     }
     pub fn mana_abilities(&self) -> impl Iterator<Item = (usize, &ManaAbility)> {
-        self.abilities.iter().enumerate().filter_map(|(i, a)| match a {
-            Ability::Mana(t) => Some((i, t)),
-            _ => None,
-        })
+        mana_abilities(&self.abilities)
     }
     pub fn statics(&self) -> impl Iterator<Item = (usize, &StaticAbility)> {
-        self.abilities.iter().enumerate().filter_map(|(i, a)| match a {
-            Ability::Static(t) => Some((i, t)),
-            _ => None,
-        })
+        static_abilities(&self.abilities)
+    }
+    /// CR 601.2f — parte não-mana do custo total, vinda dos custos adicionais
+    /// impressos. Várias cláusulas viram um `Composite`: todas são pagas, e a
+    /// mágica só pode ser lançada se todas puderem ser pagas.
+    pub fn additional_cost(&self) -> Option<Cost> {
+        let mut parts: Vec<Cost> = self
+            .abilities
+            .iter()
+            .filter_map(|a| match a {
+                Ability::AdditionalCost(c) => Some(c.cost.clone()),
+                _ => None,
+            })
+            .collect();
+        match parts.len() {
+            0 => None,
+            1 => parts.pop(),
+            _ => Some(Cost::Composite(parts)),
+        }
     }
     pub fn replacements(&self) -> impl Iterator<Item = (usize, &ReplacementAbility)> {
-        self.abilities.iter().enumerate().filter_map(|(i, a)| match a {
-            Ability::Replacement(t) => Some((i, t)),
-            _ => None,
-        })
+        replacement_abilities(&self.abilities)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Faces
+// ---------------------------------------------------------------------------
+
+/// Como as faces de uma carta física se relacionam.
+///
+/// O que separa um layout do outro **não** é quantas faces existem: é quem é
+/// lançável, e de onde. Duas cartas com duas faces cada podem jogar de modos
+/// opostos — a de trás de uma `Transform` é inalcançável da mão, a de trás de
+/// uma `ModalDfc` é uma das duas mágicas que a carta oferece. Por isso o motor
+/// nunca decide nada olhando o layout direto: ele pergunta a
+/// `CardDatabase::hand_faces`, e o layout é só como essa lista é montada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FaceLayout {
+    /// Uma face só. `FaceSet::alternates` vazio.
+    #[default]
+    Normal,
+    /// CR 709 — duas metades, cada uma com custo próprio, ambas lançáveis da
+    /// mão. A face 0 é a carta inteira ("Fire // Ice") e **não** é lançável:
+    /// o objeto que vai para a pilha é sempre uma das metades.
+    Split,
+    /// CR 715 — criatura com Aventura. A face 0 é a criatura e a face 1 é a
+    /// aventura; as duas saem da mão. A aventura exila em vez de ir ao
+    /// cemitério, e de lá a criatura ainda pode ser lançada (CR 715.3d).
+    Adventure,
+    /// CR 712.9 — carta de duas faces modal: as duas faces são jogáveis da mão
+    /// e nunca coexistem. A de trás pode ser terreno, e aí é **jogada**, não
+    /// lançada.
+    ModalDfc,
+    /// CR 712.4 — carta de duas faces que transforma: só a frente é jogável.
+    /// A de trás só existe no campo de batalha, alcançada por transformação.
+    Transform,
+}
+
+/// Faces alternativas de uma carta física, índices 1..n.
+///
+/// A face 0 nunca está aqui: ela é o próprio `CardDef` no catálogo. Isso é o
+/// que faz uma carta de uma face só custar zero — nem entrada no mapa ela tem —
+/// e o que faz toda leitura antiga (`db.get(id)`) continuar devolvendo a face
+/// que a carta apresenta por padrão.
+///
+/// Cada face é um `CardDef` inteiro de propósito: uma face **tem**
+/// características completas (nome, custo, linha de tipo, habilidades), e assim
+/// todo o motor que já sabia ler `CardDef` lê uma face sem saber que é uma.
+/// `alternates` das faces é sempre vazio — face de face não existe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaceSet {
+    pub layout: FaceLayout,
+    pub alternates: Vec<CardDef>,
 }
 
 /// Catálogo carregado do banco. Indexado por `CardDefId`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CardDatabase {
     pub cards: Vec<CardDef>,
+    /// Faces alternativas, só para as cartas que têm. Fora do vetor `cards`
+    /// porque face não é carta: ela não entra em deck, não conta no catálogo e
+    /// não pode ser achada por `by_name`.
+    #[serde(default)]
+    pub faces: BTreeMap<CardDefId, FaceSet>,
 }
 
 impl CardDatabase {
+    /// Catálogo de cartas de uma face só — o caso de quase todo teste.
+    pub fn new(cards: Vec<CardDef>) -> CardDatabase {
+        CardDatabase { cards, faces: BTreeMap::new() }
+    }
     pub fn get(&self, id: CardDefId) -> Option<&CardDef> {
         self.cards.get(id.0 as usize)
+    }
+    /// Registra as faces alternativas de uma carta já presente no catálogo.
+    ///
+    /// Chame **depois** de `reindex`: o mapa é chaveado pelo id da carta, e
+    /// registrar antes prenderia as faces a um id que a renumeração vai mudar.
+    pub fn set_faces(&mut self, id: CardDefId, layout: FaceLayout, mut alternates: Vec<CardDef>) {
+        // O id de uma face é o da carta física. A face não tem identidade
+        // própria — não entra em deck, não é achada por nome — e deixar um id
+        // solto ali faria qualquer leitura de `def.id` apontar para outra carta.
+        for face in alternates.iter_mut() {
+            face.id = id;
+        }
+        self.faces.insert(id, FaceSet { layout, alternates });
+    }
+    pub fn face_set(&self, id: CardDefId) -> Option<&FaceSet> {
+        self.faces.get(&id)
+    }
+    pub fn layout(&self, id: CardDefId) -> FaceLayout {
+        self.face_set(id).map(|f| f.layout).unwrap_or_default()
+    }
+    /// Quantas faces a carta tem, contando a 0.
+    pub fn face_count(&self, id: CardDefId) -> u8 {
+        1 + self.face_set(id).map_or(0, |f| f.alternates.len().min(u8::MAX as usize - 1) as u8)
+    }
+    /// Definição da face pedida. Índice fora do alcance cai na face 0: um
+    /// índice inválido é bug de quem chamou, e devolver `None` faria a carta
+    /// sumir do jogo em silêncio — que é o modo de falhar que este projeto não
+    /// aceita.
+    pub fn face(&self, id: CardDefId, face: u8) -> Option<&CardDef> {
+        if face == 0 {
+            return self.get(id);
+        }
+        match self.face_set(id).and_then(|f| f.alternates.get(face as usize - 1)) {
+            Some(def) => Some(def),
+            None => self.get(id),
+        }
+    }
+    /// Faces que o jogador pode pôr em jogo partindo da **mão**: lançando, ou
+    /// jogando como terreno quando a face é terreno.
+    ///
+    /// É esta lista que a enumeração de ações percorre. O layout entra aqui e
+    /// em mais lugar nenhum — quem pergunta "posso lançar isto?" pergunta pela
+    /// face, não pelo nome do layout.
+    pub fn hand_faces(&self, id: CardDefId) -> Vec<u8> {
+        let Some(set) = self.face_set(id) else { return vec![0] };
+        let last = set.alternates.len() as u8;
+        match set.layout {
+            // Face 0 é a carta inteira; só as metades vão para a pilha.
+            FaceLayout::Split => (1..=last).collect(),
+            // A de trás não sai da mão: só se chega nela transformando no campo.
+            FaceLayout::Transform | FaceLayout::Normal => vec![0],
+            FaceLayout::Adventure | FaceLayout::ModalDfc => (0..=last).collect(),
+        }
+    }
+    /// Face que uma instrução de transformar alcança a partir da atual
+    /// (CR 701.28). `None` quando a carta não transforma — e aí a instrução
+    /// não faz nada, como manda CR 701.28c.
+    pub fn transform_face(&self, id: CardDefId, current: u8) -> Option<u8> {
+        let set = self.face_set(id)?;
+        if set.layout != FaceLayout::Transform || set.alternates.is_empty() {
+            return None;
+        }
+        // Só duas faces transformam entre si; a lista existe para o `Split`.
+        Some(u8::from(current == 0))
+    }
+    /// CR 715.3 — a aventura exila ao resolver em vez de ir para o cemitério, e
+    /// é de lá que a criatura é lançada depois.
+    pub fn face_goes_on_adventure(&self, id: CardDefId, face: u8) -> bool {
+        self.face_set(id)
+            .is_some_and(|f| f.layout == FaceLayout::Adventure && face == 1)
+    }
+    /// CR 715.3d — faces lançáveis do **exílio** por uma carta que já foi para
+    /// a aventura. É a criatura, e só ela.
+    pub fn adventure_return_faces(&self, id: CardDefId) -> Vec<u8> {
+        match self.layout(id) {
+            FaceLayout::Adventure => vec![0],
+            _ => Vec::new(),
+        }
     }
     pub fn by_name(&self, name: &str) -> Option<&CardDef> {
         self.cards.iter().find(|c| c.name.eq_ignore_ascii_case(name))
@@ -315,9 +580,33 @@ impl CardDatabase {
         self.cards.is_empty()
     }
     /// Reindexa os ids para casar com a posição no vetor.
+    ///
+    /// O mapa de faces anda junto: ele é chaveado pelo id da carta física, e
+    /// renumerar as cartas sem renumerar o mapa faria as faces de uma carta
+    /// aparecerem em outra — erro que não dá exceção nenhuma, só uma partida
+    /// jogando a carta errada.
     pub fn reindex(&mut self) {
+        let mut moved: BTreeMap<CardDefId, CardDefId> = BTreeMap::new();
         for (i, c) in self.cards.iter_mut().enumerate() {
-            c.id = CardDefId(i as u32);
+            let new_id = CardDefId(i as u32);
+            if c.id != new_id {
+                moved.insert(c.id, new_id);
+            }
+            c.id = new_id;
         }
+        if moved.is_empty() || self.faces.is_empty() {
+            return;
+        }
+        let old = std::mem::take(&mut self.faces);
+        self.faces = old
+            .into_iter()
+            .map(|(key, mut set)| {
+                let key = moved.get(&key).copied().unwrap_or(key);
+                for face in set.alternates.iter_mut() {
+                    face.id = key;
+                }
+                (key, set)
+            })
+            .collect();
     }
 }

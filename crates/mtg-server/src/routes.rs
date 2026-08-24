@@ -4,7 +4,8 @@
 //! (`sim::run_match_blocking`) roda inteira, sem parar, numa thread
 //! bloqueante à parte; o que este módulo pausa é a entrega dos frames já
 //! computados ao cliente. Ver `docs/ENGINE_CONTRACT.md`.
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,13 +14,13 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use mtg_core::card::{CardDatabase, CardDef};
 use mtg_core::mana::Color;
 use mtg_core::types::CardType;
-use mtg_db::{CardPage, CardQuery, CardStore, CatalogStats};
+use mtg_db::{CardBrief, CardPage, CardQuery, CardStore, CatalogStats, ColorMode, PrintingPage};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, Notify};
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
@@ -118,7 +119,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     let catalog_api = Router::new()
         .route("/api/cards", get(cards))
+        .route("/api/cards/lookup", post(lookup_cards))
         .route("/api/cards/:oracle_id", get(card_by_oracle_id))
+        .route("/api/cards/:oracle_id/printings", get(printings_by_oracle_id))
         .route("/api/catalog", get(curated_catalog))
         .route("/api/stats", get(stats))
         .with_state(catalog);
@@ -127,6 +130,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/health", get(health))
         .route("/api/decks", get(decks))
         .route("/api/formats", get(formats))
+        .route("/api/art/:name", get(art))
         .route("/ws/match", get(ws_match))
         .with_state(state)
         .merge(catalog_api);
@@ -145,17 +149,28 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     app.layer(cors).layer(TraceLayer::new_for_http())
 }
 
-/// Serve `./web/dist` quando o build de produção do frontend existe, com
-/// fallback para `index.html` (roteamento client-side). Em desenvolvimento
-/// esse diretório não existe — a UI roda via Vite em porta própria — e o
-/// servidor Rust responde só as rotas de API/WS.
+/// Onde procurar o build de produção do frontend quando `MTG_WEB_DIST` não diz.
+/// Caminho relativo: só resolve com o processo na raiz do repositório.
+const DEFAULT_WEB_DIST: &str = "web/dist";
+
+/// Serve o build de produção do frontend, com fallback para `index.html`
+/// (roteamento client-side). Em desenvolvimento esse diretório não existe — a
+/// UI roda via Vite em porta própria — e o servidor responde só API/WS.
+///
+/// `MTG_WEB_DIST` existe porque o app desktop empacotado não tem a raiz do
+/// repositório por diretório de trabalho: os assets vão para a pasta de
+/// recursos do bundle, cujo caminho só o hospedeiro conhece em tempo de
+/// execução.
 fn with_static_files(api: Router) -> Router {
-    let dist = Path::new("web/dist");
+    let configured = std::env::var_os("MTG_WEB_DIST").map(PathBuf::from);
+    let dist = configured.unwrap_or_else(|| PathBuf::from(DEFAULT_WEB_DIST));
     if !dist.is_dir() {
+        tracing::info!(path = %dist.display(), "sem build do frontend — servindo só API e WebSocket");
         return api;
     }
     let index = dist.join("index.html");
-    let serve = ServeDir::new(dist).not_found_service(ServeFile::new(index));
+    tracing::info!(path = %dist.display(), "servindo frontend estático");
+    let serve = ServeDir::new(&dist).not_found_service(ServeFile::new(index));
     api.fallback_service(serve)
 }
 
@@ -177,10 +192,21 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
 #[derive(Debug, Deserialize)]
 struct CardsParams {
     q: Option<String>,
+    /// Só o texto de regras, sem o nome — o `o:` do Scryfall.
+    o: Option<String>,
     colors: Option<String>,
+    /// `intersects` (padrão), `exactly`, `including`, `atmost`.
+    cmode: Option<String>,
     #[serde(rename = "type")]
     card_type: Option<String>,
+    /// Substring da linha de tipo, que é o que alcança subtipo ("Dragon").
+    tl: Option<String>,
     mv: Option<String>,
+    /// Custo de mana convertido máximo. `mv` continua sendo o exato.
+    mvmax: Option<String>,
+    /// Custo de mana impresso, por substring: `{W}{W}` acha `{2}{W}{W}`.
+    cost: Option<String>,
+    rarity: Option<String>,
     set: Option<String>,
     playable: Option<String>,
     limit: Option<String>,
@@ -235,6 +261,144 @@ async fn card_by_oracle_id(
         Some(detail) => Ok(Json(detail)),
         None => Err(ApiFailure::NotFound(format!("carta não encontrada: {oracle_id}"))),
     }
+}
+
+/// Teto de nomes por lote em `POST /api/cards/lookup`. Uma lista de Commander
+/// tem no máximo cem cartas distintas; o triplo é folga confortável, e o teto
+/// existe para um corpo enorme não virar varredura de catálogo sem fim.
+const MAX_LOOKUP_NAMES: usize = 300;
+
+#[derive(Debug, Deserialize)]
+struct LookupBody {
+    names: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct LookupResponse {
+    items: Vec<CardBrief>,
+    /// Nomes pedidos que o catálogo não conhece, na ordem em que chegaram.
+    /// É o que o editor mostra como erro de importação — decklist colada com
+    /// nome errado tem de dizer *qual* linha está errada.
+    missing: Vec<String>,
+}
+
+/// `POST /api/cards/lookup` — resolve nomes exatos em lote.
+///
+/// Existe para a importação de decklist e para a validação por formato: as
+/// duas precisam de `legalities` e `color_identity`, que `GET /api/cards` não
+/// devolve, e nenhuma das duas pode pagar uma requisição por linha. É POST
+/// porque cem nomes de carta não cabem numa query string.
+async fn lookup_cards(
+    State(state): State<Arc<CatalogState>>,
+    Json(body): Json<LookupBody>,
+) -> Result<Json<LookupResponse>, ApiFailure> {
+    let pedidos = normalize_lookup_names(body.names)?;
+    let consulta = pedidos.clone();
+    let items = blocking_query(state, move |store| store.find_by_names(&consulta)).await?;
+
+    let achados: HashSet<String> =
+        items.iter().map(|c| c.summary.name.to_lowercase()).collect();
+    let missing =
+        pedidos.into_iter().filter(|n| !achados.contains(&n.to_lowercase())).collect();
+    Ok(Json(LookupResponse { items, missing }))
+}
+
+/// Tira espaço, descarta linha vazia e remove repetição sem diferenciar caixa,
+/// preservando a ordem em que os nomes chegaram — a ordem é o que liga cada
+/// nome ausente à linha da decklist de onde veio.
+fn normalize_lookup_names(names: Vec<String>) -> Result<Vec<String>, ApiFailure> {
+    if names.len() > MAX_LOOKUP_NAMES {
+        return Err(ApiFailure::BadRequest(format!(
+            "{} nomes por consulta, teto {MAX_LOOKUP_NAMES}",
+            names.len()
+        )));
+    }
+    let mut vistos: HashSet<String> = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let limpo = name.trim();
+        if limpo.is_empty() {
+            continue;
+        }
+        if limpo.len() > MAX_NAME_BYTES {
+            return Err(ApiFailure::BadRequest(format!(
+                "nome longo demais: {} bytes, teto {MAX_NAME_BYTES}",
+                limpo.len()
+            )));
+        }
+        if vistos.insert(limpo.to_lowercase()) {
+            out.push(limpo.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Teto de impressões por carta. Cartas muito reimpressas (Lightning Bolt,
+/// Sol Ring) passam de cem; a galeria não mostra cem, e mandar tudo pela rede
+/// só encareceria a resposta.
+///
+/// O teto não esconde nada: a resposta traz o índice de coleções inteiro, e
+/// `?set=` busca a coleção que o jogador escolher. Ver `printings_for`.
+const MAX_PRINTINGS: usize = 60;
+
+/// Teto do `?name=`. Folga larga sobre o nome mais longo que existe em Magic.
+const MAX_NAME_BYTES: usize = 256;
+
+/// Teto do `?set=`. O código de coleção mais longo do Scryfall tem 6 caracteres.
+const MAX_SET_BYTES: usize = 16;
+
+/// `GET /api/cards/:oracle_id/printings` — as outras artes da mesma carta.
+///
+/// Aceita `?name=` porque carta curada em Lua entra no catálogo **sem**
+/// `oracle_id`, e sem a queda por nome ela nunca mostraria arte alternativa.
+/// O cliente manda o nome que já tem em mão; o servidor decide qual das duas
+/// chaves usa.
+async fn printings_by_oracle_id(
+    State(state): State<Arc<CatalogState>>,
+    UrlPath(oracle_id): UrlPath<String>,
+    Query(params): Query<PrintingsQuery>,
+) -> Result<Json<PrintingPage>, ApiFailure> {
+    // `-` é o coringa de "esta carta não tem oracle_id": a rota precisa de algo
+    // no segmento de caminho, e um id vazio viraria 404 do roteador.
+    let oracle = (oracle_id != "-").then_some(oracle_id);
+    let name = params.name.unwrap_or_default();
+    if oracle.is_none() && name.is_empty() {
+        return Err(ApiFailure::BadRequest(
+            "sem oracle_id é obrigatório mandar ?name=".into(),
+        ));
+    }
+    // O nome mais longo do Magic tem menos de 150 caracteres. Recusar acima
+    // disso segue o que `/api/cards` já faz com `limit`: parâmetro fora de
+    // faixa vira 400 explícito, não consulta que ninguém pediu.
+    if name.len() > MAX_NAME_BYTES {
+        return Err(ApiFailure::BadRequest(format!(
+            "nome longo demais: {} bytes, teto {MAX_NAME_BYTES}",
+            name.len()
+        )));
+    }
+    // Vazio e ausente são a mesma coisa aqui: a interface manda `?set=` vazio
+    // quando o jogador volta para "todas as coleções".
+    let set = params.set.filter(|s| !s.is_empty());
+    if let Some(codigo) = set.as_deref() {
+        if codigo.len() > MAX_SET_BYTES {
+            return Err(ApiFailure::BadRequest(format!(
+                "coleção longa demais: {} bytes, teto {MAX_SET_BYTES}",
+                codigo.len()
+            )));
+        }
+    }
+    let found = blocking_query(state, move |store| {
+        store.printings_for(oracle.as_deref(), &name, set.as_deref(), MAX_PRINTINGS)
+    })
+    .await?;
+    Ok(Json(found))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct PrintingsQuery {
+    name: Option<String>,
+    /// Recorta a galeria numa coleção. Ausente = todas.
+    set: Option<String>,
 }
 
 /// `GET /api/stats` — total, jogáveis, não jogáveis e o recorte por coleção.
@@ -292,9 +456,14 @@ fn build_query(params: &CardsParams) -> Result<CardQuery, ApiFailure> {
 
     Ok(CardQuery {
         text: params.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        oracle: params.o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
         colors: parse_colors(params.colors.as_deref())?,
+        color_mode: parse_color_mode(params.cmode.as_deref())?,
         types: parse_types(params.card_type.as_deref())?,
-        mana_value_max: None,
+        type_text: params.tl.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        mana_cost: params.cost.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        rarity: params.rarity.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        mana_value_max: parse_u32(params.mvmax.as_deref(), "mvmax")?,
         mana_value: parse_u32(params.mv.as_deref(), "mv")?,
         set_code: params.set.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
         playable: parse_bool(params.playable.as_deref())?,
@@ -333,6 +502,24 @@ fn parse_colors(raw: Option<&str>) -> Result<Option<Vec<Color>>, ApiFailure> {
         }
     }
     Ok(if out.is_empty() { None } else { Some(out) })
+}
+
+/// Modo de comparação de cor. Ausente é `intersects`, que era o único
+/// comportamento antes de os modos existirem — cliente velho não muda de
+/// resultado por causa deste parâmetro novo.
+fn parse_color_mode(raw: Option<&str>) -> Result<ColorMode, ApiFailure> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(ColorMode::Intersects);
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "intersects" | "any" => Ok(ColorMode::Intersects),
+        "exactly" | "exact" => Ok(ColorMode::Exactly),
+        "including" | "includes" => Ok(ColorMode::Including),
+        "atmost" | "at_most" => Ok(ColorMode::AtMost),
+        outro => Err(ApiFailure::BadRequest(format!(
+            "cmode inválido: {outro} (use intersects, exactly, including ou atmost)"
+        ))),
+    }
 }
 
 fn parse_types(raw: Option<&str>) -> Result<Option<Vec<CardType>>, ApiFailure> {
@@ -742,17 +929,147 @@ async fn send_frame(out: &mpsc::Sender<Message>, frame: &ServerFrame) -> bool {
     out.send(Message::Text(text)).await.is_ok()
 }
 
+// ---------------------------------------------------------------------------
+// Arte local opcional
+// ---------------------------------------------------------------------------
+
+/// Extensões aceitas, e o tipo MIME de cada uma. A lista é fechada de propósito:
+/// o diretório é do usuário, e servir qualquer arquivo que ele largue ali
+/// transformaria uma pasta de arte num servidor de arquivos.
+const ART_TYPES: [(&str, &str); 4] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("webp", "image/webp"),
+];
+
+/// Onde procurar a arte que o usuário largou.
+///
+/// Herda do banco em vez de ter caminho próprio: o app desktop já resolve
+/// `MTG_DB_PATH` para um caminho absoluto em tempo de execução, porque o
+/// executável não tem a raiz do repositório por diretório de trabalho. Colar a
+/// arte no mesmo diretório faz ela funcionar no exe **sem fiação nova** — e o
+/// usuário larga o arquivo ao lado do `catalog.db`, que é onde ele já sabe ir.
+fn art_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("MTG_ART_DIR") {
+        return PathBuf::from(dir);
+    }
+    if let Some(db) = std::env::var_os(mtg_db::DB_PATH_ENV) {
+        if let Some(parent) = PathBuf::from(db).parent() {
+            return parent.join("art");
+        }
+    }
+    PathBuf::from("data/art")
+}
+
+/// `true` para nome que não consegue sair do diretório de arte.
+///
+/// Sem ponto e sem barra, então `..`, `..\\`, `%2e%2e` e caminho absoluto não
+/// se formam — a extensão quem escolhe é a rota, não o pedido.
+fn art_name_is_safe(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Arte local opcional, para quem quiser trocar a do Scryfall por uma melhor.
+///
+/// O Scryfall é a fonte padrão e não passa de **745px** de largura para o Bolas
+/// — medido nas 12 impressões, não suposto. Quem tiver um arquivo melhor larga
+/// em `data/art/<nome>.<png|jpg|jpeg|webp>` e ele ganha; sem arquivo a rota
+/// responde 404 e o cliente cai no Scryfall sozinho.
+///
+/// É por isso que arte da Wizards **nunca** entra no repositório: `data/` já
+/// está no `.gitignore`, então o arquivo fica na máquina de quem baixou e o
+/// repositório continua só com código.
+async fn art(UrlPath(name): UrlPath<String>) -> impl IntoResponse {
+    if !art_name_is_safe(&name) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    // `tokio` aqui não tem a feature `fs`, e ler do disco direto no handler
+    // travaria uma thread do executor. `spawn_blocking` é o mesmo caminho que
+    // as rotas de catálogo já usam para o SQLite.
+    let achado = tokio::task::spawn_blocking(move || {
+        let dir = art_dir();
+        ART_TYPES.iter().find_map(|(ext, mime)| {
+            let path = dir.join(format!("{name}.{ext}"));
+            std::fs::read(&path).ok().map(|bytes| (path, *mime, bytes))
+        })
+    })
+    .await;
+
+    match achado {
+        Ok(Some((path, mime, bytes))) => {
+            tracing::debug!(path = %path.display(), bytes = bytes.len(), "arte local servida");
+            ([(axum::http::header::CONTENT_TYPE, mime)], bytes).into_response()
+        }
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => {
+            error!(%err, "falha ao ler arte local");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use mtg_core::view::Observer;
 
+    #[test]
+    fn nome_de_arte_nao_escapa_do_diretorio() {
+        assert!(art_name_is_safe("menu-bolas"));
+        assert!(art_name_is_safe("bolas2"));
+        // Ponto e barra são o que forma travessia; sem eles não há `..`,
+        // nem caminho absoluto, nem extensão escolhida por quem pede.
+        for hostil in [
+            "..",
+            "../secret",
+            "..\\secret",
+            "menu.bolas",
+            "/etc/passwd",
+            "C:\\Windows",
+            "menu%2ebolas",
+            "MENU",
+            "",
+        ] {
+            assert!(!art_name_is_safe(hostil), "deveria recusar {hostil:?}");
+        }
+        assert!(!art_name_is_safe(&"a".repeat(41)), "nome longo demais deve cair");
+    }
+
+    #[test]
+    fn diretorio_de_arte_segue_o_banco() {
+        // O app desktop resolve `MTG_DB_PATH` para caminho absoluto em tempo de
+        // execução. Herdar dele é o que faz a arte local funcionar no exe sem
+        // uma variável de ambiente a mais para o usuário configurar.
+        let anterior = std::env::var_os(mtg_db::DB_PATH_ENV);
+        std::env::remove_var("MTG_ART_DIR");
+        std::env::set_var(mtg_db::DB_PATH_ENV, "/qualquer/lugar/catalog.db");
+        assert_eq!(art_dir(), PathBuf::from("/qualquer/lugar").join("art"));
+
+        std::env::set_var("MTG_ART_DIR", "/outro/lugar");
+        assert_eq!(art_dir(), PathBuf::from("/outro/lugar"), "MTG_ART_DIR tem de vencer");
+
+        std::env::remove_var("MTG_ART_DIR");
+        match anterior {
+            Some(v) => std::env::set_var(mtg_db::DB_PATH_ENV, v),
+            None => std::env::remove_var(mtg_db::DB_PATH_ENV),
+        }
+    }
+
     fn params() -> CardsParams {
         CardsParams {
             q: None,
+            o: None,
             colors: None,
+            cmode: None,
             card_type: None,
+            tl: None,
             mv: None,
+            mvmax: None,
+            cost: None,
+            rarity: None,
             set: None,
             playable: None,
             limit: None,
@@ -773,6 +1090,27 @@ mod tests {
         // limit=0 devolveria página vazia para sempre — sobe para 1.
         p.limit = Some("0".into());
         assert_eq!(build_query(&p).expect("limit zero").limit, 1);
+    }
+
+    #[test]
+    fn lookup_names_are_trimmed_deduped_and_capped() {
+        let nomes = vec![
+            "  Lightning Bolt ".to_string(),
+            "lightning bolt".to_string(),
+            String::new(),
+            "Forest".to_string(),
+        ];
+        // Repetição em caixa diferente é a mesma carta; a ordem de chegada fica.
+        assert_eq!(
+            normalize_lookup_names(nomes).expect("nomes válidos"),
+            vec!["Lightning Bolt".to_string(), "Forest".to_string()]
+        );
+
+        let demais = vec!["Forest".to_string(); MAX_LOOKUP_NAMES + 1];
+        assert!(matches!(normalize_lookup_names(demais), Err(ApiFailure::BadRequest(_))));
+
+        let longo = vec!["x".repeat(MAX_NAME_BYTES + 1)];
+        assert!(matches!(normalize_lookup_names(longo), Err(ApiFailure::BadRequest(_))));
     }
 
     #[test]

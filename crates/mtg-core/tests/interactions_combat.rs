@@ -824,10 +824,7 @@ fn alvo_ilegal_tambem_impede_a_magica_de_aparecer() {
         instant_def_targeted(
             "Sniper Shot",
             "{R}",
-            vec![TargetSpec {
-                kind: TargetKind::Object(Selector::creatures()),
-                description: "alvo de criatura".to_string(),
-            }],
+            vec![TargetSpec::single(TargetKind::Object(Selector::creatures()), "alvo de criatura")],
             Effect::DealDamage {
                 amount: Value::Const(2),
                 target: ObjRef::Target(0),

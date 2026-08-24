@@ -1,54 +1,69 @@
-import { useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
-import { BoardLayout } from './components/board/BoardLayout'
+import { useCallback, useState } from 'react'
+import { useReducedMotion } from 'motion/react'
+import { MenuScreen } from './components/menu/MenuScreen'
+import { TelaEmObra } from './components/menu/TelaEmObra'
+import type { MenuId } from './components/menu/menuItems'
+import { MatchScreen } from './components/match/MatchScreen'
+import { EditorScreen } from './components/editor/EditorScreen'
+import { ProfileScreen } from './components/profile/ProfileScreen'
+import { ConfigScreen } from './components/config/ConfigScreen'
 import { MaterialDefs } from './design/materials'
-import { GameLog } from './components/hud/GameLog'
-import { Hud } from './components/hud/Hud'
-import { MatchSetup } from './components/hud/MatchSetup'
-import { StatsPanel } from './components/hud/StatsPanel'
-import { FxLayer } from './fx/FxLayer'
+import { MIN_DURATION_MS } from './fx/fxMotion'
+import { duration } from './design/tokens'
 import { useMatchStore } from './state/matchStore'
 import './App.css'
 
-/** Tecla que abre/fecha cada painel. Espaço, seta e 1-4 já são da PlaybackBar. */
-const LOG_KEY = 'r'
-const STATS_KEY = 'l'
-
-function isTyping(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-  )
-}
+/**
+ * Seis telas, nenhum roteador: os destinos não justificam uma dependência, e a
+ * máquina inteira cabe aqui.
+ *
+ * `igniting` existe por um motivo funcional, não estético: ela mantém as duas
+ * telas montadas para o custo de primeira montagem do `BoardLayout` ser pago
+ * DEBAIXO do flash, e não como um engasgo depois dele.
+ *
+ * Cada destino do menu tem agora tela própria — o nome do estado é o próprio
+ * `MenuId`. Só `encerrada` continua na sala parametrizada, porque a despedida
+ * do navegador não é uma tela, é um aviso.
+ */
+type Screen =
+  | { kind: 'menu' }
+  | { kind: 'igniting' }
+  | { kind: 'match' }
+  | { kind: 'editor' }
+  | { kind: 'profile' }
+  | { kind: 'config' }
+  | { kind: 'encerrada' }
 
 export default function App() {
+  // No menu não há partida, então isto resolve para 0 — âmbar, que é exatamente
+  // o acento desta tela. `data-active-player` alimenta `--accent` no tema.
   const activePlayer = useMatchStore((s) => s.view?.activePlayer ?? 0)
-  const teardown = useMatchStore((s) => s.teardown)
-  // Fechados por padrão: a mesa é o espetáculo, telemetria é consulta.
-  const [logOpen, setLogOpen] = useState(false)
-  const [statsOpen, setStatsOpen] = useState(false)
+  const reduced = useReducedMotion() === true
+  const [screen, setScreen] = useState<Screen>({ kind: 'menu' })
+  const [lastChosen, setLastChosen] = useState<MenuId | null>(null)
 
-  // Isto é um simulador: ninguém joga, mas alguém escolhe o confronto. Quem
-  // dispara `start` é a tela de abertura; daí em diante o HUD assume.
-  useEffect(() => teardown, [teardown])
+  // Identidade estável: toda tela filha registra `Escape` num efeito com esta
+  // função na dependência, e um retorno novo por render religaria o ouvinte.
+  const voltarAoMenu = useCallback(() => setScreen({ kind: 'menu' }), [])
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent): void {
-      if (event.ctrlKey || event.metaKey || event.altKey) return
-      if (isTyping(event.target)) return
-
-      if (event.key === 'Escape') {
-        setLogOpen(false)
-        setStatsOpen(false)
-        return
-      }
-      const key = event.key.toLowerCase()
-      if (key === LOG_KEY) setLogOpen((value) => !value)
-      else if (key === STATS_KEY) setStatsOpen((value) => !value)
+  function choose(id: MenuId): void {
+    setLastChosen(id)
+    // A confirmação e a saída são da própria navegação, que só volta a falar
+    // conosco por `onFarewell`.
+    if (id === 'sair') return
+    if (id === 'duelo') {
+      setScreen({ kind: 'igniting' })
+      // Com movimento reduzido a ignição inteira é pulada e sobra o crossfade.
+      const wait = reduced ? MIN_DURATION_MS : duration.dramatic
+      window.setTimeout(() => setScreen({ kind: 'match' }), wait)
+      return
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+    // Sobram os três destinos com tela própria, e o id É o nome do estado.
+    setScreen({ kind: id })
+  }
+
+  const showMenu = screen.kind === 'menu' || screen.kind === 'igniting'
+  const showMatch = screen.kind === 'igniting' || screen.kind === 'match'
 
   return (
     <div className="app-shell" data-active-player={activePlayer}>
@@ -56,91 +71,24 @@ export default function App() {
           consumidor — `filter="url(#…)"` so resolve o que ja existe no DOM. */}
       <MaterialDefs />
 
-      <div className="app-shell__table table-felt" data-fx-shake>
-        <BoardLayout />
-      </div>
+      {showMatch ? <MatchScreen onVoltarAoMenu={voltarAoMenu} /> : null}
 
-      <Rail
-        side="left"
-        title="Registro"
-        hotkey={LOG_KEY}
-        open={logOpen}
-        onToggle={() => setLogOpen((value) => !value)}
-      >
-        <GameLog />
-      </Rail>
+      {showMenu ? (
+        <MenuScreen
+          igniting={screen.kind === 'igniting'}
+          returnFocus={lastChosen}
+          onChoose={choose}
+          onFarewell={() => {
+            setLastChosen('sair')
+            setScreen({ kind: 'encerrada' })
+          }}
+        />
+      ) : null}
 
-      <Rail
-        side="right"
-        title="Leitura"
-        hotkey={STATS_KEY}
-        open={statsOpen}
-        onToggle={() => setStatsOpen((value) => !value)}
-      >
-        <StatsPanel className="app-rail__card" />
-      </Rail>
-
-      <Hud />
-      <FxLayer />
-      <MatchSetup />
+      {screen.kind === 'editor' ? <EditorScreen onBack={voltarAoMenu} /> : null}
+      {screen.kind === 'profile' ? <ProfileScreen onBack={voltarAoMenu} /> : null}
+      {screen.kind === 'config' ? <ConfigScreen onBack={voltarAoMenu} /> : null}
+      {screen.kind === 'encerrada' ? <TelaEmObra onBack={voltarAoMenu} /> : null}
     </div>
-  )
-}
-
-interface RailProps {
-  side: 'left' | 'right'
-  title: string
-  hotkey: string
-  open: boolean
-  onToggle: () => void
-  children: ReactNode
-}
-
-/**
- * Painel de telemetria em overlay.
- *
- * Deixou de ser coluna do grid: fechado, devolve a largura INTEIRA à mesa e
- * some numa aba fina na borda; aberto, desliza por cima do tabuleiro com fundo
- * translúcido. A mesa nunca reflui — o que muda é só o que está por cima dela.
- */
-function Rail({ side, title, hotkey, open, onToggle, children }: RailProps) {
-  const id = `rail-${side}`
-  const label = open ? `Fechar ${title.toLowerCase()}` : `Abrir ${title.toLowerCase()}`
-
-  return (
-    <>
-      <button
-        type="button"
-        className="app-rail-tab"
-        data-side={side}
-        data-open={open}
-        aria-expanded={open}
-        aria-controls={id}
-        title={`${label} (${hotkey.toUpperCase()})`}
-        onClick={onToggle}
-      >
-        <span className="app-rail-tab__text">{title}</span>
-        <span className="app-rail-tab__key" aria-hidden="true">
-          {hotkey.toUpperCase()}
-        </span>
-      </button>
-
-      <aside
-        className="app-rail"
-        id={id}
-        data-side={side}
-        data-open={open}
-        aria-label={title}
-        inert={!open}
-      >
-        <div className="app-rail__head">
-          <span className="app-rail__title">{title}</span>
-          <button type="button" className="app-rail__close" onClick={onToggle} title={label}>
-            {side === 'left' ? '‹' : '›'}
-          </button>
-        </div>
-        <div className="app-rail__body">{children}</div>
-      </aside>
-    </>
   )
 }

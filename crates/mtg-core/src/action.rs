@@ -14,6 +14,26 @@ pub enum TargetChoice {
     Player(PlayerId),
 }
 
+impl TargetChoice {
+    /// Posição de alvo vazia.
+    ///
+    /// Duas coisas caem aqui e é de propósito que sejam a mesma: a posição que
+    /// um `TargetSpec` de `min` zero ("up to two target creatures") não
+    /// preencheu, e o alvo que CR 608.2b invalidou na resolução. As duas fazem
+    /// o efeito não achar objeto nenhum, que é exatamente o comportamento
+    /// certo nos dois casos — um caminho separado para "não escolhi" seria
+    /// código a mais dizendo o mesmo.
+    ///
+    /// Encolher a lista em vez de deixar o sentinela não é opção:
+    /// `ObjRef::Target(i)` indexa posição, e remover empurraria os alvos
+    /// seguintes para o índice de outro.
+    pub const EMPTY: TargetChoice = TargetChoice::Object(ObjectId::NONE);
+
+    pub fn is_empty(&self) -> bool {
+        *self == TargetChoice::EMPTY
+    }
+}
+
 /// Fonte concreta de mana escolhida para pagar um custo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManaSourceChoice {
@@ -128,9 +148,16 @@ pub enum Action {
 
     PlayLand {
         object: ObjectId,
+        /// Face a virar para cima (CR 712.9). Zero em toda carta de uma face.
+        #[serde(default)]
+        face: u8,
     },
     CastSpell {
         object: ObjectId,
+        /// Metade da carta que vai para a pilha (CR 601.3e). Zero é a face que
+        /// a carta apresenta por padrão, e é o valor de toda carta comum.
+        #[serde(default)]
+        face: u8,
         #[serde(default)]
         targets: Vec<TargetChoice>,
         #[serde(default)]

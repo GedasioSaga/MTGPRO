@@ -12,17 +12,19 @@
 //!     (CR 611.2c), por isso `StaticModRuntime` guarda `i32`, não `Value`.
 use rand::Rng;
 
+use super::damage::{self, Damage, DamageTarget};
 use super::query::{self, EvalCtx};
 use super::{cast, layers, stack, turn, Game};
 use crate::action::{Action, Request, TargetChoice};
 use crate::event::{DamageKind, Defender, GameEvent, LossReason};
 use crate::ids::{CardDefId, ObjectId, PlayerId};
 use crate::ir::{
-    Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, StaticModRuntime, TokenSpec, Value,
+    Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest, StaticModRuntime,
+    TokenSpec, Value,
 };
 use crate::mana::{Color, ManaSymbol};
 use crate::state::{ContinuousEffect, ObjectState, StackItem, StackItemKind};
-use crate::types::{CardType, CounterKind};
+use crate::types::CounterKind;
 use crate::view::MatchEvent;
 use crate::zone::{ZoneId, ZoneKind};
 
@@ -43,6 +45,10 @@ const MAX_TOKENS: i32 = 100;
 const MAX_COPIES: i32 = 20;
 /// Teto de mana produzido por `AddManaAnyColor` numa resolução.
 const MAX_ANY_COLOR_MANA: i32 = 20;
+/// Pergunta de [`Effect::UnlessPays`]. O custo em si não entra no texto porque
+/// quem o descreve mora em `cast` e é privado de lá; a interface já mostra o
+/// custo ao montar o pagamento.
+const UNLESS_PAYS_PROMPT: &str = "pagar o custo para evitar o efeito";
 
 // ---------------------------------------------------------------------------
 // Despacho
@@ -72,18 +78,21 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             if n <= 0 {
                 return;
             }
-            for obj in objects_of(game, target, ctx) {
-                deal_damage_to_object(game, ctx.source, obj, n, DamageKind::Noncombat);
-            }
+            // CR 608.2 — os alvos do mesmo efeito recebem o dano ao mesmo tempo,
+            // então vão num lote só, como o combate faz. A diferença aparece no
+            // vínculo com a vida: um ganho, não um por alvo (CR 702.15b).
+            let targets = damage_targets_of(game, target, ctx);
+            let batch = damage_batch(game, ctx.source, targets.into_iter(), n);
+            damage::deal(game, &batch);
         }
         Effect::DealDamageToPlayer { amount, player } => {
             let n = value_of(game, amount, ctx);
             if n <= 0 {
                 return;
             }
-            for p in players_of(game, player, ctx) {
-                deal_damage_to_player(game, ctx.source, p, n, DamageKind::Noncombat);
-            }
+            let targets = players_of(game, player, ctx);
+            let batch = damage_batch(game, ctx.source, targets.into_iter().map(DamageTarget::Player), n);
+            damage::deal(game, &batch);
         }
         Effect::DivideDamage { total, targets } => divide_damage(game, total, targets, ctx),
         Effect::GainLife { amount, player } => {
@@ -110,7 +119,12 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             let n = count_of(game, count, ctx);
             for p in players_of(game, player, ctx) {
                 for _ in 0..n {
-                    if turn::draw_card(game, p).is_none() {
+                    // CR 121.2 — "compre N cartas" é uma sequência de N eventos
+                    // de compra, não um evento só. Compra substituída
+                    // (CR 614.1b) é um evento que aconteceu normalmente, então
+                    // as seguintes também acontecem e também são substituídas;
+                    // só a biblioteca vazia interrompe a sequência.
+                    if matches!(turn::draw(game, p), turn::DrawOutcome::EmptyLibrary) {
                         break;
                     }
                 }
@@ -140,10 +154,10 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 look_at_top(game, p, n, true);
             }
         }
-        Effect::SearchLibrary { count, filter, player, to_hand } => {
+        Effect::SearchLibrary { count, filter, player, dest } => {
             let n = count_of(game, count, ctx);
             for p in players_of(game, player, ctx) {
-                search_library(game, p, n, filter, *to_hand, ctx);
+                search_library(game, p, n, filter, *dest, ctx);
             }
         }
         Effect::ShuffleLibrary { player } => {
@@ -181,10 +195,17 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                     .object(obj)
                     .is_some_and(|o| o.zone.kind == ZoneKind::Graveyard);
                 if in_graveyard {
-                    turn::move_object(game, obj, ZoneId::BATTLEFIELD);
+                    // CR 614.12 — a quantidade de uma substituição de entrada é
+                    // calculada com "o controlador do objeto ao entrar". Quem
+                    // reanima controla (CR 110.2), e no cemitério o controlador
+                    // ainda é o dono (CR 108.4), então o controlador final tem de
+                    // valer **antes** da mudança de zona: `move_object` já roda a
+                    // substituição e já emite `EnteredBattlefield` com ele. Mesma
+                    // ordem que `create_token` usa.
                     if let Some(o) = game.state.object_mut(obj) {
                         o.controller = ctx.controller;
                     }
+                    turn::move_object(game, obj, ZoneId::BATTLEFIELD);
                 }
             }
         }
@@ -256,10 +277,22 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
         }
         Effect::Transform { target } => {
             for obj in objects_of(game, target, ctx) {
+                // CR 701.28c — mandar transformar um permanente que não tem
+                // face de trás não faz nada. Sem esta checagem, "transforme"
+                // numa carta comum trocaria a face para um índice inexistente.
+                let Some(state) = game.state.object(obj) else { continue };
+                let Some(next) = game.db.transform_face(state.card, state.face) else {
+                    continue;
+                };
                 if let Some(o) = game.state.object_mut(obj) {
-                    o.flipped = !o.flipped;
+                    o.face = next;
                 }
                 game.state.emit(GameEvent::Transformed { object: obj });
+            }
+        }
+        Effect::RegenerationShield { target } => {
+            for obj in objects_of(game, target, ctx) {
+                give_regeneration_shield(game, obj);
             }
         }
         Effect::CreateToken { spec, count, controller } => {
@@ -416,7 +449,30 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                     .push_log(format!("recusou: {prompt}"), Some(ctx.controller));
             }
         }
+        Effect::UnlessPays { who, cost, otherwise } => {
+            for p in players_of(game, who, ctx) {
+                if game.state.is_over() {
+                    return;
+                }
+                // A fonte só acompanha o pagamento quando quem paga a controla.
+                // "Sacrifique ~ a menos que você pague" é o caso comum e a
+                // fonte é dele; "a menos que aquele jogador pague" não é, e aí
+                // {T}/marcador simplesmente não têm de onde sair.
+                let source = ctx
+                    .source
+                    .filter(|s| game.state.object(*s).is_some_and(|o| o.controller == p));
+                if offer_cost(game, p, cost, source, ctx.x, UNLESS_PAYS_PROMPT) {
+                    game.state
+                        .push_log("pagou o custo e evitou o efeito", Some(p));
+                } else {
+                    resolve_effect(game, otherwise, ctx);
+                }
+            }
+        }
         Effect::Modal { choose, options } => resolve_modal(game, *choose, options, ctx),
+        Effect::ModalTargeted { choose, options } => {
+            resolve_modal_targeted(game, *choose, options, ctx)
+        }
 
         // --- fim de jogo ------------------------------------------------------
         Effect::WinGame { player } => {
@@ -454,6 +510,25 @@ fn objects_of(game: &Game, r: &ObjRef, ctx: &EvalCtx) -> Vec<ObjectId> {
 
 fn players_of(game: &Game, r: &PlayerRef, ctx: &EvalCtx) -> Vec<PlayerId> {
     query::resolve_players(game, r, ctx)
+}
+
+/// Alvos de dano, que ao contrário do resto do motor não são só objetos.
+///
+/// CR 115.4 — "any target" e "target player or planeswalker" põem jogador e
+/// objeto no MESMO slot de alvo, e só na hora da escolha se sabe qual dos dois
+/// veio. Ler esse slot com `objects_of` devolveria lista vazia para o jogador,
+/// e dano que evapora sem log é a falha que não dá para diagnosticar depois.
+/// As demais referências (`All`, `Attached`, gatilho...) só produzem objeto,
+/// então caem no caminho comum.
+fn damage_targets_of(game: &Game, r: &ObjRef, ctx: &EvalCtx) -> Vec<DamageTarget> {
+    if let ObjRef::Target(i) = r {
+        return match ctx.targets.get(*i as usize) {
+            Some(TargetChoice::Object(o)) => vec![DamageTarget::Object(*o)],
+            Some(TargetChoice::Player(p)) => vec![DamageTarget::Player(*p)],
+            None => Vec::new(),
+        };
+    }
+    objects_of(game, r, ctx).into_iter().map(DamageTarget::Object).collect()
 }
 
 fn value_of(game: &Game, v: &Value, ctx: &EvalCtx) -> i32 {
@@ -570,179 +645,28 @@ fn ask_arrange(
 // Dano e vida
 // ---------------------------------------------------------------------------
 
-/// Toque mortal e vínculo com a vida da fonte do dano. Fonte inexistente não
-/// tem palavra-chave nenhuma.
-fn source_damage_flags(game: &Game, source: Option<ObjectId>) -> (bool, bool) {
-    let Some(src) = source else { return (false, false) };
-    match layers::characteristics(game, src) {
-        Some(c) => (
-            c.has_keyword(&Keyword::Deathtouch),
-            c.has_keyword(&Keyword::Lifelink),
-        ),
-        None => (false, false),
-    }
-}
-
-fn deal_damage_to_object(
-    game: &mut Game,
-    source: Option<ObjectId>,
-    target: ObjectId,
-    amount: i32,
-    kind: DamageKind,
-) {
-    let (deathtouch, lifelink) = source_damage_flags(game, source);
-    damage_object(
-        game,
-        source.unwrap_or(ObjectId::NONE),
-        target,
-        amount,
-        kind,
-        deathtouch,
-        lifelink,
-    );
-}
-
-/// CR 702.16c — o alvo tem proteção contra alguma cor da fonte do dano?
+/// Monta um lote de dano de efeito: mesma fonte, mesma quantidade, vários alvos.
 ///
-/// Fonte inexistente (`ObjectId::NONE`, dano sem fonte no campo) não tem cor,
-/// então nada é prevenido.
-fn protected_from(
+/// Existe para que o interpretador nunca precise saber o que é toque mortal,
+/// vínculo com a vida ou cor de fonte — isso é `Damage::from_source`, e é o
+/// mesmo construtor que o combate usa.
+fn damage_batch(
     game: &Game,
-    target_chars: Option<&super::Characteristics>,
-    source: ObjectId,
-) -> bool {
-    let Some(ch) = target_chars else {
-        return false;
-    };
-    if !ch
-        .keywords
-        .iter()
-        .any(|kw| matches!(kw, Keyword::Protection(_)))
-    {
-        return false;
-    }
-    let Some(src) = layers::characteristics(game, source) else {
-        return false;
-    };
-    ch.keywords.iter().any(|kw| match kw {
-        Keyword::Protection(color) => src.colors.contains(*color),
-        _ => false,
-    })
-}
-
-/// Marca dano num permanente. CR 120.3: dano marcado fica até a limpeza; quem
-/// mata é a SBA (CR 704.5g/h), não este código.
-fn damage_object(
-    game: &mut Game,
-    source: ObjectId,
-    target: ObjectId,
-    amount: i32,
-    kind: DamageKind,
-    deathtouch: bool,
-    lifelink: bool,
-) {
-    if amount <= 0 {
-        return;
-    }
-    let chars = layers::characteristics(game, target);
-    // CR 615.1 — prevenção acontece antes do dano ser marcado.
-    if chars.as_ref().is_some_and(|c| c.prevent_all_damage) {
-        game.state.push_log(
-            format!("dano em {} prevenido", game.card_name(target)),
-            None,
-        );
-        return;
-    }
-    // CR 702.16c — proteção previne o dano de uma fonte da cor nomeada. Vale
-    // para qualquer dano, não só o de combate (`combat::damage_prevented`).
-    if protected_from(game, chars.as_ref(), source) {
-        game.state.push_log(
-            format!(
-                "dano em {} prevenido por proteção",
-                game.card_name(target)
-            ),
-            None,
-        );
-        return;
-    }
-    let is_planeswalker = chars
-        .as_ref()
-        .is_some_and(|c| c.type_line.has_type(CardType::Planeswalker));
-
-    if is_planeswalker {
-        // CR 120.3c — dano em planeswalker remove marcadores de lealdade.
-        change_counters(game, target, &CounterKind::Loyalty, -amount);
-    } else if let Some(obj) = game.state.object_mut(target) {
-        obj.damage += amount;
-        if deathtouch {
-            // CR 702.2b — qualquer dano de fonte com toque mortal é letal.
-            obj.deathtouch_damage = true;
-        }
-    } else {
-        game.state
-            .push_log(format!("dano em {target} ignorado: objeto inexistente"), None);
-        return;
-    }
-
-    let marked = game.state.object(target).map(|o| o.damage).unwrap_or(0);
-    let lethal = deathtouch
-        || chars
-            .as_ref()
-            .is_some_and(|c| c.is_creature() && c.toughness > 0 && marked >= c.toughness);
-
-    game.state.emit(GameEvent::DamageDealt {
-        source,
-        target,
-        amount,
-        kind,
-        deathtouch,
-    });
-    game.push_event(MatchEvent::DamageDealt { source, target, amount, lethal });
-
-    if lifelink {
-        // CR 702.15a — vínculo com a vida dá vida ao controlador da fonte.
-        if let Some(controller) = game.state.object(source).map(|o| o.controller) {
-            gain_life(game, controller, amount);
-        }
-    }
-}
-
-fn deal_damage_to_player(
-    game: &mut Game,
     source: Option<ObjectId>,
-    player: PlayerId,
+    targets: impl Iterator<Item = DamageTarget>,
     amount: i32,
-    kind: DamageKind,
-) {
-    if amount <= 0 {
-        return;
-    }
-    let (_, lifelink) = source_damage_flags(game, source);
-    let src = source.unwrap_or(ObjectId::NONE);
-    let Some(state) = game.state.players.get_mut(player.index()) else { return };
-    state.life -= amount;
-    state.life_lost_this_turn += amount;
-    state.damage_taken_this_turn += amount;
-    let total = state.life;
-
-    game.state.emit(GameEvent::DamageDealtToPlayer {
-        source: src,
-        player,
-        amount,
-        kind,
-    });
-    game.state.emit(GameEvent::LifeLost { player, amount });
-    game.push_event(MatchEvent::DamageToPlayer { source: src, player, amount });
-    game.push_event(MatchEvent::LifeChanged { player, delta: -amount, total });
-
-    if lifelink {
-        if let Some(controller) = game.state.object(src).map(|o| o.controller) {
-            gain_life(game, controller, amount);
-        }
-    }
+) -> Vec<Damage> {
+    targets
+        // CR 119.2 — dano de mágica ou de habilidade não é dano de combate.
+        .map(|t| Damage::from_source(game, source, t, amount, DamageKind::Noncombat))
+        .collect()
 }
 
-fn gain_life(game: &mut Game, player: PlayerId, amount: i32) {
+/// CR 119.3 — ganho de vida. `pub(super)` porque o vínculo com a vida é pago
+/// pelo funil de dano (`damage::deal`), que precisa entrar pela mesma porta que
+/// `Effect::GainLife`: dois lugares somando vida seria a mesma fronteira sem
+/// dono que a unificação do dano acabou de fechar.
+pub(super) fn gain_life(game: &mut Game, player: PlayerId, amount: i32) {
     if amount <= 0 {
         return;
     }
@@ -798,20 +722,26 @@ fn divide_damage(game: &mut Game, total: &Value, targets: &[u8], ctx: &mut EvalC
     let n = chosen.len() as i32;
     let base = amount / n;
     let rest = amount % n;
+    // CR 608.2 — a divisão inteira acontece de uma vez; por isso o lote.
+    let mut batch: Vec<Damage> = Vec::with_capacity(chosen.len());
     for (i, target) in chosen.iter().enumerate() {
         let share = base + if (i as i32) < rest { 1 } else { 0 };
         if share <= 0 {
             continue;
         }
-        match target {
-            TargetChoice::Object(o) => {
-                deal_damage_to_object(game, ctx.source, *o, share, DamageKind::Noncombat)
-            }
-            TargetChoice::Player(p) => {
-                deal_damage_to_player(game, ctx.source, *p, share, DamageKind::Noncombat)
-            }
-        }
+        let hit = match target {
+            TargetChoice::Object(o) => DamageTarget::Object(*o),
+            TargetChoice::Player(p) => DamageTarget::Player(*p),
+        };
+        batch.push(Damage::from_source(
+            game,
+            ctx.source,
+            hit,
+            share,
+            DamageKind::Noncombat,
+        ));
     }
+    damage::deal(game, &batch);
 }
 
 // ---------------------------------------------------------------------------
@@ -922,7 +852,7 @@ fn search_library(
     player: PlayerId,
     count: usize,
     filter: &Filter,
-    to_hand: bool,
+    dest: SearchDest,
     ctx: &EvalCtx,
 ) {
     let library = turn::zone_objects(game, ZoneId::library(player));
@@ -933,26 +863,79 @@ fn search_library(
     let cap = count.min(candidates.len()).min(u8::MAX as usize) as u8;
     // Procurar é sempre opcional em quantidade (CR 701.19b): mínimo zero.
     let picked = ask_select(game, player, "procure na biblioteca", &candidates, 0, cap);
-    for card in picked {
-        let dest = if to_hand {
-            ZoneId::hand(player)
-        } else {
-            ZoneId::BATTLEFIELD
-        };
-        turn::move_object(game, card, dest);
-        if !to_hand {
-            if let Some(o) = game.state.object_mut(card) {
-                o.controller = player;
-            }
-        }
+    for card in &picked {
+        put_found_card(game, player, *card, dest);
     }
     // CR 701.19c — quem procura embaralha depois.
     turn::shuffle_library(game, player);
+    // O topo só existe depois do embaralhamento: pôr a carta lá antes a
+    // devolveria ao monte, que é exatamente o contrário do que o texto pede.
+    // A ordem é invertida para a primeira escolhida terminar por cima.
+    if dest == SearchDest::TopOfLibrary {
+        for card in picked.iter().rev() {
+            turn::move_object_top(game, *card, ZoneId::library(player));
+        }
+    }
 }
+
+/// Leva uma carta achada ao destino da busca.
+///
+/// `TopOfLibrary` não move nada aqui: a carta continua na biblioteca, e mover
+/// antes do embaralhamento a jogaria de volta ao monte.
+fn put_found_card(game: &mut Game, player: PlayerId, card: ObjectId, dest: SearchDest) {
+    match dest {
+        SearchDest::Hand => turn::move_object(game, card, ZoneId::hand(player)),
+        SearchDest::Graveyard => turn::move_object(game, card, ZoneId::graveyard(player)),
+        SearchDest::Battlefield { tapped } => {
+            // Mesma ordem de `ReturnFromGraveyardToBattlefield`: controlador antes
+            // da mudança de zona, porque o movimento já roda a substituição de
+            // entrada (CR 614.12) e já emite `EnteredBattlefield` com ele. Aqui a
+            // biblioteca varrida é sempre a de `player`, então o controlador
+            // coincide com o dono e a atribuição não muda nada hoje — fica pela
+            // ordem, para o dia em que um efeito procurar na biblioteca alheia.
+            if let Some(o) = game.state.object_mut(card) {
+                o.controller = player;
+            }
+            if tapped {
+                turn::move_onto_battlefield_tapped(game, card);
+            } else {
+                turn::move_object(game, card, ZoneId::BATTLEFIELD);
+            }
+        }
+        // A carta fica onde está; quem a põe no topo é `search_library`,
+        // depois do embaralhamento.
+        SearchDest::TopOfLibrary => {}
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Permanentes
 // ---------------------------------------------------------------------------
+
+/// CR 701.15 — "regenere ~" cria um **escudo**, não um efeito imediato: ele
+/// fica no permanente e só faz alguma coisa quando a destruição chegar.
+///
+/// Quem consome o escudo é `destroy` (destruição por efeito) e a SBA 704.5g/h
+/// (dano letal). Este efeito só o cria; escudo em permanente que nunca é
+/// destruído simplesmente some no fim do turno, em `turn`.
+fn give_regeneration_shield(game: &mut Game, obj: ObjectId) {
+    // Objeto fora do campo de batalha não pode ser destruído, logo não tem o
+    // que regenerar. Marcar mesmo assim deixaria um escudo que a mudança de
+    // zona apagaria sem aviso.
+    if !game.state.object(obj).is_some_and(|o| o.on_battlefield()) {
+        return;
+    }
+    if let Some(o) = game.state.object_mut(obj) {
+        o.regeneration_shields = o.regeneration_shields.saturating_add(1);
+    }
+    let name = game.card_name(obj);
+    game.state
+        .push_log(format!("{name} ganha um escudo de regeneração"), None);
+    game.push_event(MatchEvent::Log {
+        text: format!("{name}: escudo de regeneração"),
+    });
+}
 
 /// CR 701.7 — destruir. Indestrutível ignora; escudo de regeneração substitui.
 fn destroy(game: &mut Game, obj: ObjectId, no_regeneration: bool) {
@@ -1046,17 +1029,25 @@ fn set_tapped(game: &mut Game, obj: ObjectId, tapped: bool) {
     }
 }
 
-fn change_counters(game: &mut Game, obj: ObjectId, kind: &CounterKind, delta: i32) {
+/// Muda a contagem de marcadores e devolve o que de fato foi aplicado — que não
+/// é o pedido quando se remove mais do que há (CR 122.1c). Quem danifica
+/// planeswalker e batalha precisa desse número para saber se o dano foi letal.
+pub(super) fn change_counters(
+    game: &mut Game,
+    obj: ObjectId,
+    kind: &CounterKind,
+    delta: i32,
+) -> i32 {
     if delta == 0 {
-        return;
+        return 0;
     }
-    let Some(state) = game.state.object_mut(obj) else { return };
+    let Some(state) = game.state.object_mut(obj) else { return 0 };
     let current = state.counter(kind);
     // CR 122.1c — não existe quantidade negativa de marcador: remover mais do
     // que há em cima do objeto só remove o que há.
     let applied = if delta < 0 { -current.min(-delta) } else { delta };
     if applied == 0 {
-        return;
+        return 0;
     }
     state.add_counter(kind.clone(), applied);
     let event = if applied > 0 {
@@ -1070,6 +1061,7 @@ fn change_counters(game: &mut Game, obj: ObjectId, kind: &CounterKind, delta: i3
         kind: counter_label(kind),
         delta: applied,
     });
+    applied
 }
 
 fn counter_label(kind: &CounterKind) -> String {
@@ -1296,21 +1288,65 @@ fn counter_spell(game: &mut Game, stack_id: ObjectId, unless_pays: Option<&Cost>
     if let Some(cost) = unless_pays {
         let owner = game.state.stack[index].controller;
         // CR 118.5 — "a menos que pague": o controlador da mágica escolhe.
-        if cast::can_pay(game, owner, cost) && ask_confirm(game, owner, "pagar para não anular") {
-            match cast::pay_cost(game, owner, cost, &[]) {
-                Ok(()) => {
-                    game.state
-                        .push_log("pagou o custo e a mágica não foi anulada", Some(owner));
-                    return;
-                }
-                Err(err) => {
-                    game.state
-                        .push_log(format!("pagamento falhou: {err}"), Some(owner));
-                }
-            }
+        //
+        // Fonte `None` de propósito: quem paga é o controlador da mágica
+        // anulada, e a fonte do efeito é a contramágica, que é de OUTRO
+        // jogador. Passá-la deixaria o pagador virar ou tirar marcador de um
+        // permanente que não é dele.
+        if offer_cost(game, owner, cost, None, 0, "pagar para não anular") {
+            game.state
+                .push_log("pagou o custo e a mágica não foi anulada", Some(owner));
+            return;
         }
     }
     stack::counter_item(game, stack_id);
+}
+
+/// CR 118.5 — oferece `cost` a `player` e devolve `true` se ele pagou de fato.
+///
+/// Ponto ÚNICO do motor para "a menos que ... pague". `counter_spell` e
+/// [`Effect::UnlessPays`] passam os dois por aqui, então a ordem — *pode*
+/// pagar, *quer* pagar, pagou mesmo — é a mesma nos dois e uma correção vale
+/// para os dois. Antes de 21/08/2026 essa sequência existia solta dentro de
+/// `counter_spell` e era o único "unless" do motor.
+///
+/// `source` é o objeto de onde saem as parcelas que agem sobre a FONTE ({T},
+/// tirar marcador). Ela só deve ser passada quando quem paga a controla:
+/// `cast::can_pay_from` confere `controller == player` e devolve `false` caso
+/// contrário, o que é a degradação segura, mas cobrar {T} do permanente errado
+/// nunca é o que a carta diz.
+///
+/// Não poder pagar e não querer pagar dão no mesmo resultado (`false`), como CR
+/// 118.5 manda; a diferença fica só no log, porque no jogo real ela importa
+/// para quem está assistindo.
+fn offer_cost(
+    game: &mut Game,
+    player: PlayerId,
+    cost: &Cost,
+    source: Option<ObjectId>,
+    x: u32,
+    prompt: &str,
+) -> bool {
+    // `can_pay_from` em vez de `can_pay`: `can_pay` fixa `source = None` e
+    // `x = 0`, e com isso {T} e "remova um marcador de ~" passariam na
+    // conferência sem ninguém checar se a fonte está desvirada ou tem marcador
+    // — custo de graça, e a carta travaria na hora de pagar de verdade.
+    if !cast::can_pay_from(game, player, source, cost, x) {
+        game.state
+            .push_log(format!("não pode {prompt}"), Some(player));
+        return false;
+    }
+    if !ask_confirm(game, player, prompt) {
+        return false;
+    }
+    match cast::pay_cost_from(game, player, source, cost, x, &[]) {
+        Ok(()) => true,
+        Err(err) => {
+            game.state
+                .push_log(format!("pagamento falhou: {err}"), Some(player));
+            false
+        }
+    }
 }
 
 /// Copia uma mágica na pilha (CR 707.10). A cópia não é um objeto-carta: ela
@@ -1329,6 +1365,7 @@ fn copy_spell(game: &mut Game, stack_id: ObjectId, new_targets: bool, ctx: &Eval
         },
         controller: ctx.controller,
         card: original.card,
+        face: original.face,
         targets: original.targets.clone(),
         x_value: original.x_value,
         modes: original.modes.clone(),
@@ -1391,12 +1428,28 @@ fn fight(game: &mut Game, a: ObjectId, b: ObjectId) {
             .push_log("luta cancelada: criatura sem características", None);
         return;
     };
+    let mut batch: Vec<Damage> = Vec::new();
     if power_a > 0 {
-        deal_damage_to_object(game, Some(a), b, power_a, DamageKind::Noncombat);
+        batch.push(Damage::from_source(
+            game,
+            Some(a),
+            DamageTarget::Object(b),
+            power_a,
+            DamageKind::Noncombat,
+        ));
     }
     if power_b > 0 {
-        deal_damage_to_object(game, Some(b), a, power_b, DamageKind::Noncombat);
+        batch.push(Damage::from_source(
+            game,
+            Some(b),
+            DamageTarget::Object(a),
+            power_b,
+            DamageKind::Noncombat,
+        ));
     }
+    // O lote é o que torna "ao mesmo tempo" verdade: a criatura que morre nesta
+    // troca ainda causou o dano dela.
+    damage::deal(game, &batch);
 }
 
 // ---------------------------------------------------------------------------
@@ -1450,6 +1503,60 @@ fn resolve_modal(game: &mut Game, choose: u8, options: &[(String, Effect)], ctx:
         if let Some((_, effect)) = options.get(index as usize) {
             resolve_effect(game, effect, ctx);
         }
+    }
+}
+
+/// Modal com alvo por modo (CR 601.2b).
+///
+/// Diferença de fundo para `resolve_modal`: aqui os modos **não** são
+/// perguntados de novo. Eles já foram escolhidos ao lançar, e os alvos foram
+/// escolhidos para eles; perguntar outra vez faria o modo sorteado na
+/// resolução ler os alvos do modo sorteado no lançamento.
+///
+/// Layout dos alvos — o outro lado de `Effect::modal_target_specs`: os alvos
+/// dos modos escolhidos ocupam a **cauda** de `ctx.targets`, na ordem impressa
+/// dos modos. O começo da cauda sai do tamanho dela, e não de um índice
+/// guardado, para que a conta continue certa quando a habilidade também tiver
+/// alvos fixos antes do modal.
+fn resolve_modal_targeted(
+    game: &mut Game,
+    choose: u8,
+    options: &[crate::ir::ModalOption],
+    ctx: &mut EvalCtx,
+) {
+    let modes = crate::ir::normalize_modes(&ctx.modes, choose, options.len());
+    if modes.is_empty() {
+        return;
+    }
+    // A conta é em POSIÇÕES de `ctx.targets`, não em número de specs: um spec
+    // de "up to two" ocupa duas posições, e medir por `len()` da lista de
+    // specs faria a cauda começar no lugar errado a partir do primeiro modo
+    // com alvo de quantidade.
+    let tail: usize = modes
+        .iter()
+        .filter_map(|m| options.get(*m as usize))
+        .map(|opt| crate::ir::target_slot_count(&opt.targets))
+        .sum();
+    let mut offset = ctx.targets.len().saturating_sub(tail);
+
+    for index in modes {
+        let Some(opt) = options.get(index as usize) else { continue };
+        let width = crate::ir::target_slot_count(&opt.targets);
+        let slice: Vec<TargetChoice> = ctx
+            .targets
+            .get(offset..offset + width)
+            .map(<[TargetChoice]>::to_vec)
+            .unwrap_or_default();
+        offset += width;
+        if game.state.is_over() {
+            return;
+        }
+        // Dentro do modo, `ObjRef::Target(0)` é o primeiro alvo **do modo**.
+        // O contexto de fora é devolvido depois: um modal aninhado num
+        // `ForEach` não pode deixar o de fora com a lista trocada.
+        let outer = std::mem::replace(&mut ctx.targets, slice);
+        resolve_effect(game, &opt.effect, ctx);
+        ctx.targets = outer;
     }
 }
 
@@ -1584,7 +1691,7 @@ mod tests {
     use crate::card::{CardDatabase, CardDef};
     use crate::engine::{Agent, GameConfig, PlayerConfig};
     use crate::ids::CardDefId;
-    use crate::mana::ManaCost;
+    use crate::mana::{ColorSet, ManaCost};
     use crate::state::GameOutcome;
     use crate::types::{CardType, Rarity, TypeLine};
     use std::sync::Arc;
@@ -1639,7 +1746,7 @@ mod tests {
     }
 
     fn game_with(answers: Vec<Action>) -> Game {
-        let mut db = CardDatabase { cards: vec![bear()] };
+        let mut db = CardDatabase::new(vec![bear()]);
         db.reindex();
         let deck: Vec<CardDefId> = vec![CardDefId(0); 10];
         let players = vec![
@@ -1660,6 +1767,34 @@ mod tests {
             source,
             controller: PlayerId::P0,
             ..EvalCtx::default()
+        }
+    }
+
+    /// Duas cópias no campo de batalha. CR 120.3 — dano só se marca em
+    /// permanente, então carta parada na biblioteca não serve de alvo.
+    fn two_on_battlefield(game: &mut Game) -> (ObjectId, ObjectId) {
+        let ids = turn::zone_objects(game, ZoneId::library(PlayerId::P0));
+        let (a, b) = match ids.as_slice() {
+            [a, b, ..] => (*a, *b),
+            _ => panic!("biblioteca de teste com objetos insuficientes"),
+        };
+        turn::move_object(game, a, ZoneId::BATTLEFIELD);
+        turn::move_object(game, b, ZoneId::BATTLEFIELD);
+        (a, b)
+    }
+
+    /// Dano de efeito montado à mão, para os testes que precisam ligar toque
+    /// mortal ou vínculo com a vida sem inventar uma carta que os tenha.
+    fn hit(source: ObjectId, target: ObjectId, amount: i32) -> Damage {
+        Damage {
+            source,
+            controller: Some(PlayerId::P0),
+            target: DamageTarget::Object(target),
+            amount,
+            kind: DamageKind::Noncombat,
+            deathtouch: false,
+            lifelink: false,
+            colors: ColorSet::COLORLESS,
         }
     }
 
@@ -1760,6 +1895,7 @@ mod tests {
                     power: 1,
                     toughness: 1,
                     keywords: Vec::new(),
+                    abilities: Vec::new(),
                     art_key: None,
                 },
                 count: Value::Const(1),
@@ -1779,21 +1915,11 @@ mod tests {
     #[test]
     fn dano_com_toque_mortal_marca_a_flag() {
         let mut game = game_with(Vec::new());
-        let ids: Vec<ObjectId> = game.state.objects.iter().take(2).map(|o| o.id).collect();
-        let (source, target) = match ids.as_slice() {
-            [a, b, ..] => (*a, *b),
-            _ => panic!("estado de teste com objetos insuficientes"),
-        };
+        let (source, target) = two_on_battlefield(&mut game);
 
-        damage_object(
-            &mut game,
-            source,
-            target,
-            3,
-            DamageKind::Noncombat,
-            true,
-            false,
-        );
+        let mut d = hit(source, target, 3);
+        d.deathtouch = true;
+        damage::deal(&mut game, &[d]);
 
         let obj = match game.state.object(target) {
             Some(o) => o,
@@ -1814,13 +1940,9 @@ mod tests {
     #[test]
     fn dano_sem_toque_mortal_nao_marca_a_flag() {
         let mut game = game_with(Vec::new());
-        let ids: Vec<ObjectId> = game.state.objects.iter().take(2).map(|o| o.id).collect();
-        let (source, target) = match ids.as_slice() {
-            [a, b, ..] => (*a, *b),
-            _ => panic!("estado de teste com objetos insuficientes"),
-        };
-        damage_object(&mut game, source, target, 1, DamageKind::Combat, false, false);
-        damage_object(&mut game, source, target, 1, DamageKind::Combat, false, false);
+        let (source, target) = two_on_battlefield(&mut game);
+        damage::deal(&mut game, &[hit(source, target, 1)]);
+        damage::deal(&mut game, &[hit(source, target, 1)]);
         let obj = match game.state.object(target) {
             Some(o) => o,
             None => panic!("alvo sumiu"),
@@ -1833,13 +1955,11 @@ mod tests {
     #[test]
     fn vinculo_com_a_vida_da_vida_ao_controlador_da_fonte() {
         let mut game = game_with(Vec::new());
-        let ids: Vec<ObjectId> = game.state.objects.iter().take(2).map(|o| o.id).collect();
-        let (source, target) = match ids.as_slice() {
-            [a, b, ..] => (*a, *b),
-            _ => panic!("estado de teste com objetos insuficientes"),
-        };
+        let (source, target) = two_on_battlefield(&mut game);
         let before = game.state.player(PlayerId::P0).life;
-        damage_object(&mut game, source, target, 4, DamageKind::Noncombat, false, true);
+        let mut d = hit(source, target, 4);
+        d.lifelink = true;
+        damage::deal(&mut game, &[d]);
         assert_eq!(game.state.player(PlayerId::P0).life, before + 4);
     }
 
@@ -1857,6 +1977,7 @@ mod tests {
             power: 1,
             toughness: 1,
             keywords: Vec::new(),
+            abilities: Vec::new(),
             art_key: None,
         };
         let id = match create_token(&mut game, &spec, PlayerId::P0) {
@@ -1966,5 +2087,136 @@ mod tests {
             alt: Vec::new()
         }));
         assert_eq!(opts, arrange_options(&ids));
+    }
+
+    // -----------------------------------------------------------------------
+    // "A menos que ... pague" (CR 118.5)
+    // -----------------------------------------------------------------------
+
+    /// Castigo observável sem alvo e sem pergunta: empilha em `extra_turns` e
+    /// deixa rastro no log. Serve de "o `otherwise` rodou" nos testes abaixo.
+    fn unless(cost: Cost) -> Effect {
+        Effect::UnlessPays {
+            who: PlayerRef::You,
+            cost,
+            otherwise: Box::new(Effect::ExtraTurn { player: PlayerRef::You }),
+        }
+    }
+
+    fn life_p0(game: &Game) -> i32 {
+        match game.state.players.first() {
+            Some(p) => p.life,
+            None => panic!("estado de teste sem jogadores"),
+        }
+    }
+
+    #[test]
+    fn unless_pays_pagando_evita_o_castigo() {
+        let mut game = game_with(vec![Action::Confirm { yes: true }]);
+        let mut ctx = ctx_of(&game);
+
+        resolve_effect(&mut game, &unless(Cost::PayLife(Value::Const(3))), &mut ctx);
+
+        assert_eq!(life_p0(&game), 17, "o custo tem de ser cobrado de verdade");
+        assert!(game.state.extra_turns.is_empty(), "quem pagou não sofre o castigo");
+    }
+
+    #[test]
+    fn unless_pays_recusando_sofre_o_castigo() {
+        let mut game = game_with(vec![Action::Confirm { yes: false }]);
+        let mut ctx = ctx_of(&game);
+
+        resolve_effect(&mut game, &unless(Cost::PayLife(Value::Const(3))), &mut ctx);
+
+        assert_eq!(life_p0(&game), 20, "recusar não pode cobrar nada");
+        assert_eq!(game.state.extra_turns.len(), 1);
+    }
+
+    /// Não *poder* pagar e não *querer* pagar dão no mesmo (CR 118.5). A
+    /// confirmação nem chega a ser pedida: a fila do agente sai intacta.
+    #[test]
+    fn unless_pays_sem_recurso_nao_pergunta_e_castiga() {
+        let mut game = game_with(vec![Action::Confirm { yes: true }]);
+        let mut ctx = ctx_of(&game);
+
+        resolve_effect(&mut game, &unless(Cost::PayLife(Value::Const(999))), &mut ctx);
+
+        assert_eq!(life_p0(&game), 20);
+        assert_eq!(game.state.extra_turns.len(), 1);
+        assert_eq!(log_count(&game, "não pode pagar o custo"), 1);
+    }
+
+    /// A armadilha que este trabalho existia para fechar: `cast::can_pay` fixa
+    /// `source = None`, e com ela {T} passava na conferência sem ninguém olhar
+    /// a fonte — custo de graça e carta travada na partida real.
+    /// `offer_cost` passa a fonte, então fonte já virada não paga.
+    #[test]
+    fn unless_pays_com_tap_nao_e_de_graca_quando_a_fonte_ja_esta_virada() {
+        let mut game = game_with(vec![Action::Confirm { yes: true }]);
+        let (id, _) = two_on_battlefield(&mut game);
+        if let Some(o) = game.state.object_mut(id) {
+            o.tapped = true;
+        }
+        let mut ctx = ctx_of(&game);
+        ctx.source = Some(id);
+
+        resolve_effect(&mut game, &unless(Cost::Tap), &mut ctx);
+
+        assert_eq!(game.state.extra_turns.len(), 1, "fonte virada não paga {{T}}");
+    }
+
+    #[test]
+    fn unless_pays_com_tap_vira_a_fonte_quando_ela_esta_desvirada() {
+        let mut game = game_with(vec![Action::Confirm { yes: true }]);
+        let (id, _) = two_on_battlefield(&mut game);
+        let mut ctx = ctx_of(&game);
+        ctx.source = Some(id);
+
+        resolve_effect(&mut game, &unless(Cost::Tap), &mut ctx);
+
+        assert!(game.state.extra_turns.is_empty());
+        assert!(
+            game.state.object(id).is_some_and(|o| o.tapped),
+            "pagar {{T}} tem de virar a fonte, não só devolver `true`"
+        );
+    }
+
+    /// Mesma armadilha, outra parcela: fonte sem marcador não paga "remova um
+    /// marcador de ~".
+    #[test]
+    fn unless_pays_com_marcador_ausente_nao_paga() {
+        let mut game = game_with(vec![Action::Confirm { yes: true }]);
+        let (id, _) = two_on_battlefield(&mut game);
+        let mut ctx = ctx_of(&game);
+        ctx.source = Some(id);
+
+        let cost = Cost::RemoveCounters(1, CounterKind::PlusOnePlusOne);
+        resolve_effect(&mut game, &unless(cost), &mut ctx);
+
+        assert_eq!(game.state.extra_turns.len(), 1);
+    }
+
+    /// A fonte é do controlador do efeito, não de quem paga: cobrar {T} de um
+    /// oponente viraria permanente alheio. `can_pay_from` recusa, e o castigo
+    /// acontece — que é o desfecho seguro.
+    #[test]
+    fn unless_pays_de_oponente_nao_vira_permanente_alheio() {
+        let mut game = game_with(Vec::new());
+        let (id, _) = two_on_battlefield(&mut game);
+        let mut ctx = ctx_of(&game);
+        ctx.source = Some(id);
+
+        let effect = Effect::UnlessPays {
+            who: PlayerRef::Opponents,
+            cost: Cost::Tap,
+            otherwise: Box::new(Effect::ExtraTurn { player: PlayerRef::You }),
+        };
+        resolve_effect(&mut game, &effect, &mut ctx);
+
+        assert!(
+            game.state.object(id).is_some_and(|o| !o.tapped),
+            "permanente do controlador não pode ser virado por oponente"
+        );
+        assert_eq!(game.state.extra_turns.len(), 1);
     }
 }

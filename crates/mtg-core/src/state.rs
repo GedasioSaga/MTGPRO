@@ -51,7 +51,11 @@ pub struct ObjectState {
 
     pub tapped: bool,
     pub face_down: bool,
-    pub flipped: bool,
+    /// Índice da face que o objeto mostra agora (CR 712.4). Zero é a face que
+    /// a carta apresenta por padrão; a mágica na pilha carrega a face com que
+    /// foi lançada, e o permanente entra com essa mesma face (CR 712.11).
+    #[serde(default)]
+    pub face: u8,
     /// Não desvira no próximo passo de desvirar.
     pub frozen: bool,
     /// Entrou no campo neste turno e ainda não pode atacar/usar {T}.
@@ -82,6 +86,12 @@ pub struct ObjectState {
     pub triggers_fired: BTreeMap<u16, u8>,
     /// Marcado por efeito de regeneração / escudo.
     pub regeneration_shields: u8,
+    /// CR 715.3 — a carta está exilada "numa aventura", e por isso o dono ainda
+    /// pode lançar a face de criatura dela do exílio. É a única coisa que
+    /// distingue essa carta de qualquer outra no exílio, então sem esta marca a
+    /// criatura simplesmente não volta.
+    #[serde(default)]
+    pub on_adventure: bool,
 }
 
 impl ObjectState {
@@ -94,7 +104,7 @@ impl ObjectState {
             zone,
             tapped: false,
             face_down: false,
-            flipped: false,
+            face: 0,
             frozen: false,
             summoning_sick: false,
             damage: 0,
@@ -111,6 +121,7 @@ impl ObjectState {
             ability_uses: BTreeMap::new(),
             triggers_fired: BTreeMap::new(),
             regeneration_shields: 0,
+            on_adventure: false,
         }
     }
     pub fn counter(&self, kind: &CounterKind) -> i32 {
@@ -137,6 +148,16 @@ impl ObjectState {
         self.regeneration_shields = 0;
         self.frozen = false;
         self.face_down = false;
+        self.on_adventure = false;
+        // CR 712.14a — fora do campo e da pilha a carta tem só a face frontal.
+        // O campo e a pilha ficam de fora porque neles a face é escolhida por
+        // quem move: quem lança escolhe a metade (CR 601.3e), quem joga a face
+        // de terreno de uma MDFC a escolhe, e o permanente que resolve entra
+        // com a face que já estava para cima (CR 712.11). Zerar aqui apagaria
+        // exatamente essa escolha, um passo antes de ela valer.
+        if !matches!(new_zone.kind, ZoneKind::Battlefield | ZoneKind::Stack) {
+            self.face = 0;
+        }
         self.entered_turn = turn;
         self.timestamp = ts;
         self.summoning_sick = new_zone.kind == ZoneKind::Battlefield;
@@ -241,6 +262,13 @@ pub struct StackItem {
     pub kind: StackItemKind,
     pub controller: PlayerId,
     pub card: CardDefId,
+    /// Face com que o item foi posto na pilha. Para uma mágica é a metade que
+    /// o jogador escolheu lançar (CR 601.3e); para uma habilidade é a face que
+    /// a fonte mostrava quando ela foi ativada ou disparou. Fica no item, e não
+    /// é relida da fonte, porque a fonte pode transformar ou mudar de zona
+    /// antes de o item resolver.
+    #[serde(default)]
+    pub face: u8,
     pub targets: Vec<TargetChoice>,
     pub x_value: u32,
     pub modes: Vec<u8>,

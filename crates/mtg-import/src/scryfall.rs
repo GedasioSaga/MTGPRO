@@ -20,6 +20,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// O download é de dezenas de MB — timeout global curto derrubaria a conexão
 /// no meio em rede lenta.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(900);
+/// Bulk que tem uma linha por IMPRESSÃO. `oracle_cards` tem uma por carta, e é
+/// por isso que ele nunca poderia responder "quais são as outras artes" nem
+/// "esta carta chegou a sair em papel".
+pub const PRINTINGS_BULK: &str = "default_cards";
 
 // ---------------------------------------------------------------------------
 // Catálogo de bulk
@@ -206,11 +210,32 @@ fn download_to_file(url: &str, dest: &Path) -> Result<u64, ImportError> {
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 
-/// Iterador sobre as cartas de um JSONL, comprimido ou não.
+/// Abre o JSONL já descomprimido quando for gzip.
 ///
 /// A compressão é detectada pelos bytes mágicos, não pela extensão: o cliente
 /// HTTP pode ter descomprimido a resposta no caminho, e nesse caso o arquivo
 /// com nome `.gz` está cru.
+fn open_maybe_gzip(path: &Path) -> Result<Box<dyn BufRead>, ImportError> {
+    let mut file = File::open(path).map_err(|e| io_err(path, e))?;
+    let mut magic = [0u8; 2];
+    let gzipped = match file.read_exact(&mut magic) {
+        Ok(()) => magic == GZIP_MAGIC,
+        // Arquivo com menos de dois bytes: vazio para todos os efeitos.
+        Err(_) => false,
+    };
+    file.rewind().map_err(|e| io_err(path, e))?;
+
+    Ok(if gzipped {
+        Box::new(BufReader::with_capacity(
+            1 << 16,
+            flate2::read::MultiGzDecoder::new(BufReader::with_capacity(1 << 16, file)),
+        ))
+    } else {
+        Box::new(BufReader::with_capacity(1 << 16, file))
+    })
+}
+
+/// Iterador sobre as cartas de um JSONL, comprimido ou não.
 pub struct CardStream {
     reader: Box<dyn BufRead>,
     path: String,
@@ -221,26 +246,8 @@ pub struct CardStream {
 
 impl CardStream {
     pub fn open(path: &Path) -> Result<CardStream, ImportError> {
-        let mut file = File::open(path).map_err(|e| io_err(path, e))?;
-        let mut magic = [0u8; 2];
-        let gzipped = match file.read_exact(&mut magic) {
-            Ok(()) => magic == GZIP_MAGIC,
-            // Arquivo com menos de dois bytes: vazio para todos os efeitos.
-            Err(_) => false,
-        };
-        file.rewind().map_err(|e| io_err(path, e))?;
-
-        let reader: Box<dyn BufRead> = if gzipped {
-            Box::new(BufReader::with_capacity(
-                1 << 16,
-                flate2::read::MultiGzDecoder::new(BufReader::with_capacity(1 << 16, file)),
-            ))
-        } else {
-            Box::new(BufReader::with_capacity(1 << 16, file))
-        };
-
         Ok(CardStream {
-            reader,
+            reader: open_maybe_gzip(path)?,
             path: path.display().to_string(),
             line_no: 0,
             line: String::new(),
@@ -269,12 +276,9 @@ impl Iterator for CardStream {
                 }
                 Ok(_) => {
                     self.line_no += 1;
-                    // Tolera também o bulk em formato de array JSON: as linhas
-                    // "[", "]" e a vírgula final não são objetos de carta.
-                    let trimmed = self.line.trim().trim_end_matches(',');
-                    if trimmed.is_empty() || trimmed == "[" || trimmed == "]" {
+                    let Some(trimmed) = json_line(&self.line) else {
                         continue;
-                    }
+                    };
                     let parsed = serde_json::from_str::<ScryfallCard>(trimmed).map_err(|e| {
                         ImportError::Json { path: self.path.clone(), line: self.line_no, source: e }
                     });
@@ -294,6 +298,116 @@ pub fn stream_cards(path: &Path) -> Result<CardStream, ImportError> {
     CardStream::open(path)
 }
 
+/// A parte da linha que vale desserializar, ou `None` quando não há objeto.
+///
+/// Tolera o bulk em formato de array JSON: as linhas `[`, `]` e a vírgula
+/// final não são objetos de carta.
+fn json_line(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim().trim_end_matches(',');
+    if trimmed.is_empty() || trimmed == "[" || trimmed == "]" {
+        return None;
+    }
+    Some(trimmed)
+}
+
+// ---------------------------------------------------------------------------
+// Quem existe em papel
+// ---------------------------------------------------------------------------
+
+/// Os únicos dois campos que interessam ao varrer o bulk por impressão.
+///
+/// Desserializar a `ScryfallCard` inteira nas 116 mil linhas do
+/// `default_cards` alocaria dezenas de campos que ninguém lê. O serde ainda
+/// percorre o resto do objeto, mas não constrói nada dele.
+#[derive(Deserialize)]
+struct PaperProbe {
+    #[serde(default)]
+    oracle_id: Option<String>,
+    #[serde(default)]
+    games: Option<Vec<String>>,
+}
+
+/// Os `oracle_id` que têm ao menos uma impressão em papel.
+///
+/// Ausente do conjunto significa digital de verdade — Alchemy, cartas `A-`
+/// rebalanceadas, Shandalar de PC, o cartucho de Sega — e essas continuam
+/// recusadas.
+#[derive(Debug, Default, Clone)]
+pub struct PaperOracles {
+    ids: std::collections::HashSet<String>,
+    /// Linhas que nem chegaram a ser JSON. Uma linha podre não pode derrubar
+    /// as outras 116 mil, mas sumir em silêncio esconderia um bulk corrompido.
+    pub unreadable: u64,
+}
+
+impl PaperOracles {
+    pub fn contains(&self, oracle_id: &str) -> bool {
+        self.ids.contains(oracle_id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+}
+
+impl FromIterator<String> for PaperOracles {
+    fn from_iter<T: IntoIterator<Item = String>>(iter: T) -> Self {
+        PaperOracles { ids: iter.into_iter().collect(), unreadable: 0 }
+    }
+}
+
+/// O conjunto lido do cache. `None` quando o bulk por impressão não está lá —
+/// e aí só resta o `games` da linha, que é o que havia antes deste conserto.
+pub fn cached_paper_oracles(cache_dir: &Path) -> Result<Option<PaperOracles>, ImportError> {
+    let path = data_path(cache_dir, PRINTINGS_BULK);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    paper_oracle_ids(&path).map(Some)
+}
+
+/// Varre o bulk por IMPRESSÃO e devolve quem já saiu em papel.
+///
+/// Existe porque o `oracle_cards` traz UMA impressão representativa por carta,
+/// escolhida pelo Scryfall, e o `games` da linha é o daquela impressão. Quando
+/// a escolhida é a de MTGO — Masters Edition, Vintage Masters, Tempest
+/// Remastered —, a carta inteira parecia digital e saía do catálogo: Tundra,
+/// Wheel of Fortune, Palinchron, Goblin Lackey. A resposta certa não existe no
+/// `oracle_cards`; só o bulk por impressão a tem.
+///
+/// Deliberadamente não há atalho por nome de coleção: uma coleção nova de MTGO
+/// voltaria a quebrar isto em silêncio, que é exatamente o defeito consertado
+/// aqui.
+pub fn paper_oracle_ids(path: &Path) -> Result<PaperOracles, ImportError> {
+    let mut reader = open_maybe_gzip(path)?;
+    let mut out = PaperOracles::default();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => return Err(ImportError::Io { path: path.display().to_string(), source: e }),
+        }
+        let Some(trimmed) = json_line(&line) else {
+            continue;
+        };
+        let Ok(probe) = serde_json::from_str::<PaperProbe>(trimmed) else {
+            out.unreadable += 1;
+            continue;
+        };
+        let paper = probe.games.as_ref().is_some_and(|g| g.iter().any(|x| x == "paper"));
+        if let (true, Some(id)) = (paper, probe.oracle_id) {
+            out.ids.insert(id);
+        }
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------------------
 // A carta como o Scryfall entrega
 // ---------------------------------------------------------------------------
@@ -306,10 +420,27 @@ pub fn stream_cards(path: &Path) -> Result<CardStream, ImportError> {
 /// pânico.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ScryfallCard {
+    /// `id` do Scryfall — identidade da IMPRESSÃO, não da carta. No bulk
+    /// `oracle_cards` é irrelevante (uma linha por carta); no `default_cards`
+    /// é a chave primária de `printings`.
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(default)]
     pub oracle_id: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+    /// Nome por extenso da coleção. `set` traz a sigla; a interface mostra o
+    /// nome, porque "Limited Edition Alpha" diz o que "LEA" não diz.
+    #[serde(default)]
+    pub set_name: Option<String>,
+    #[serde(default)]
+    pub released_at: Option<String>,
+    /// `showcase`, `extendedart`, `borderless`… é o que distingue duas artes
+    /// da mesma coleção.
+    #[serde(default)]
+    pub frame_effects: Option<Vec<String>>,
+    #[serde(default)]
+    pub promo: Option<bool>,
     #[serde(default)]
     pub mana_cost: Option<String>,
     #[serde(default)]
@@ -597,7 +728,14 @@ const UNSUPPORTED_FORMAT_LAYOUTS: [&str; 6] =
     ["planar", "scheme", "vanguard", "augment", "host", "attraction"];
 
 /// Decide se a carta entra no catálogo. `None` significa aceita.
-pub fn reject_reason(card: &ScryfallCard) -> Option<Reject> {
+///
+/// `paper` é o conjunto de `oracle_id` com impressão em papel, vindo do bulk
+/// por impressão (ver `paper_oracle_ids`). Ele é a autoridade sobre "existe em
+/// papel"; o `games` da linha só responde pela impressão que o Scryfall
+/// escolheu representar a carta, e essa pode ser a de MTGO. Sem o conjunto —
+/// `None` —, sobra o `games`, que é o que havia antes e recusa ~1.000 cartas de
+/// papel; por isso `sync` avisa em voz alta quando cai nesse caminho.
+pub fn reject_reason(card: &ScryfallCard, paper: Option<&PaperOracles>) -> Option<Reject> {
     let layout = card.layout.as_deref().unwrap_or("normal");
     if NON_CARD_LAYOUTS.contains(&layout) {
         return Some(Reject::NonCardLayout);
@@ -605,8 +743,7 @@ pub fn reject_reason(card: &ScryfallCard) -> Option<Reject> {
     if UNSUPPORTED_FORMAT_LAYOUTS.contains(&layout) {
         return Some(Reject::UnsupportedFormat);
     }
-    let paper = card.games.as_ref().map(|g| g.iter().any(|x| x == "paper")).unwrap_or(false);
-    if !paper {
+    if !exists_on_paper(card, paper) {
         return Some(Reject::NotPaper);
     }
     let has_name = card.name.as_deref().map(|n| !n.trim().is_empty()).unwrap_or(false);
@@ -615,6 +752,21 @@ pub fn reject_reason(card: &ScryfallCard) -> Option<Reject> {
         return Some(Reject::Malformed);
     }
     None
+}
+
+/// A carta saiu em papel alguma vez?
+///
+/// O `games` da própria linha basta para responder "sim" — ele já é uma
+/// impressão de papel. Só o "não" precisa de segunda opinião, e é aí que o
+/// conjunto por `oracle_id` entra.
+fn exists_on_paper(card: &ScryfallCard, paper: Option<&PaperOracles>) -> bool {
+    if card.games.as_ref().is_some_and(|g| g.iter().any(|x| x == "paper")) {
+        return true;
+    }
+    match (paper, card.oracle_id.as_deref()) {
+        (Some(set), Some(id)) => set.contains(id),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -687,19 +839,79 @@ mod tests {
         let token: ScryfallCard =
             serde_json::from_str(r#"{"name":"Soldier","layout":"token","type_line":"Token Creature","games":["paper"]}"#)
                 .expect("desserializar");
-        assert_eq!(reject_reason(&token), Some(Reject::NonCardLayout));
+        assert_eq!(reject_reason(&token, None), Some(Reject::NonCardLayout));
 
         let arena_only: ScryfallCard =
             serde_json::from_str(r#"{"name":"Alrund's Epiphany","layout":"normal","type_line":"Sorcery","games":["arena"]}"#)
                 .expect("desserializar");
-        assert_eq!(reject_reason(&arena_only), Some(Reject::NotPaper));
+        assert_eq!(reject_reason(&arena_only, None), Some(Reject::NotPaper));
 
         let no_type: ScryfallCard =
             serde_json::from_str(r#"{"name":"Coisa","layout":"normal","games":["paper"]}"#)
                 .expect("desserializar");
-        assert_eq!(reject_reason(&no_type), Some(Reject::Malformed));
+        assert_eq!(reject_reason(&no_type, None), Some(Reject::Malformed));
 
         let ok: ScryfallCard = serde_json::from_str(&card_json("")).expect("desserializar");
-        assert_eq!(reject_reason(&ok), None);
+        assert_eq!(reject_reason(&ok, None), None);
+    }
+
+    /// Tundra é o caso real: dezenas de impressões em papel, e o `oracle_cards`
+    /// entrega a de Vintage Masters, com `games:["mtgo"]`. Sem o conjunto por
+    /// impressão ela é recusada — e essa metade do teste é o que falharia se a
+    /// consulta ao conjunto fosse removida.
+    #[test]
+    fn mtgo_printing_of_a_paper_card_is_accepted() {
+        let tundra: ScryfallCard = serde_json::from_str(
+            r#"{"oracle_id":"tundra-oid","name":"Tundra","layout":"normal",
+                "type_line":"Land — Plains Island","games":["mtgo"]}"#,
+        )
+        .expect("desserializar");
+
+        assert_eq!(
+            reject_reason(&tundra, None),
+            Some(Reject::NotPaper),
+            "só o `games` da linha ainda recusa — é o defeito que o conjunto conserta"
+        );
+
+        let paper: PaperOracles = ["tundra-oid".to_string()].into_iter().collect();
+        assert_eq!(reject_reason(&tundra, Some(&paper)), None);
+    }
+
+    /// A outra metade: o conjunto não pode virar um "aceita tudo". Alchemy só
+    /// existe no Arena e nunca teve papel, então fica fora do conjunto e
+    /// continua recusada mesmo com o conjunto em mãos.
+    #[test]
+    fn arena_only_card_stays_rejected_with_the_paper_set() {
+        let alchemy: ScryfallCard = serde_json::from_str(
+            r#"{"oracle_id":"alchemy-oid","name":"A-Alrund's Epiphany","layout":"normal",
+                "type_line":"Sorcery","games":["arena"]}"#,
+        )
+        .expect("desserializar");
+
+        let paper: PaperOracles = ["tundra-oid".to_string()].into_iter().collect();
+        assert_eq!(reject_reason(&alchemy, Some(&paper)), Some(Reject::NotPaper));
+    }
+
+    #[test]
+    fn paper_set_is_built_from_the_printings_bulk() {
+        let dir = std::env::temp_dir().join("mtg_import_paper_oracles");
+        std::fs::create_dir_all(&dir).expect("criar diretório de teste");
+        let path = dir.join("default_cards.jsonl");
+        let mut f = File::create(&path).expect("criar arquivo");
+        // Duas impressões da mesma carta: só a segunda é de papel.
+        writeln!(f, r#"{{"oracle_id":"tundra-oid","games":["mtgo"]}}"#).expect("escrever");
+        writeln!(f, r#"{{"oracle_id":"tundra-oid","games":["paper"]}}"#).expect("escrever");
+        writeln!(f, r#"{{"oracle_id":"alchemy-oid","games":["arena"]}}"#).expect("escrever");
+        // Ficha sem `oracle_id` e linha podre: nenhuma pode derrubar a varredura.
+        writeln!(f, r#"{{"games":["paper"]}}"#).expect("escrever");
+        writeln!(f, "{{isto não é json").expect("escrever");
+        drop(f);
+
+        let paper = paper_oracle_ids(&path).expect("varrer");
+        assert!(paper.contains("tundra-oid"), "uma impressão de papel basta");
+        assert!(!paper.contains("alchemy-oid"));
+        assert_eq!(paper.len(), 1);
+        assert_eq!(paper.unreadable, 1, "linha podre é contada, não engolida");
+        std::fs::remove_file(&path).ok();
     }
 }

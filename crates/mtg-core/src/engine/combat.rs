@@ -7,18 +7,22 @@
 //!   2. O dano de combate é **simultâneo** (CR 510.2): primeiro monta-se a lista
 //!      inteira de atribuições, só depois ela é aplicada. Aplicar durante a
 //!      coleta faria uma criatura morta parar de causar dano, o que é errado.
+//!      Quem aplica é `damage::deal`, o funil por onde todo dano do motor passa;
+//!      este módulo decide **quanto** e **em quem**, nunca o que é proteção nem
+//!      o que é prevenção.
 //!   3. A enumeração de opções para o bot é limitada e determinística. 2^n de
 //!      ataque explode a árvore de decisão sem ganho tático real.
 use std::collections::BTreeMap;
 
+use super::damage::{self, Damage, DamageTarget};
 use super::query::{self, EvalCtx};
-use super::{commander, layers, triggers, Characteristics, Game};
+use super::{layers, triggers, Characteristics, Game};
 use crate::action::{Action, Request};
 use crate::event::{DamageKind, Defender, GameEvent};
 use crate::ids::{ObjectId, PlayerId};
-use crate::ir::{Filter, Keyword, StaticModRuntime};
+use crate::ir::{Filter, Keyword};
 use crate::mana::{Color, ColorSet};
-use crate::types::{CardType, CounterKind};
+use crate::types::CardType;
 use crate::view::MatchEvent;
 
 /// Teto de combinações devolvidas por `attack_options`/`block_options`.
@@ -139,21 +143,19 @@ pub fn eligible_blockers(game: &Game, player: PlayerId) -> Vec<ObjectId> {
     out
 }
 
-/// Filtros "só pode ser bloqueada por..." vindos de efeitos contínuos.
+/// Filtros "só pode ser bloqueada por..." que valem para o atacante.
 ///
-/// `Characteristics` não carrega esse dado (é um predicado, não um booleano),
-/// então ele é lido de `state.continuous` — onde `layers` deposita tanto efeitos
-/// de resolução quanto habilidades estáticas de permanentes no campo.
+/// `Characteristics` não carrega esse dado (é um predicado sobre o bloqueador,
+/// não um booleano sobre o atacante), então quem responde é `layers`, que junta
+/// as duas fontes: efeito criado por resolução (`state.continuous`) e habilidade
+/// estática impressa num permanente no campo.
+///
+/// 21/08/2026 — até esta data a função lia só `state.continuous`, e nada no
+/// motor jamais depositava a variante ali; a habilidade estática impressa era
+/// descartada nas camadas. Toda restrição de bloqueio escrita em texto era
+/// silenciosamente ignorada.
 fn blocked_except_by(game: &Game, attacker: ObjectId) -> Vec<Filter> {
-    game.state
-        .continuous
-        .iter()
-        .filter(|e| e.affected.contains(&attacker))
-        .filter_map(|e| match &e.modification {
-            StaticModRuntime::CantBeBlockedExceptBy(f) => Some(f.clone()),
-            _ => None,
-        })
-        .collect()
+    layers::block_restrictions(game, attacker)
 }
 
 /// CR 509.1b — o bloqueio proposto é legal? Cobre a evasão toda menos Ameaçar,
@@ -1063,22 +1065,10 @@ pub fn declare_blockers(game: &mut Game, assignments: &[(ObjectId, ObjectId)]) {
 // Dano de combate (CR 510)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AssignTarget {
-    Object(ObjectId),
-    Player(PlayerId),
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Assign {
-    source: ObjectId,
-    controller: PlayerId,
-    target: AssignTarget,
-    amount: i32,
-    deathtouch: bool,
-    lifelink: bool,
-    colors: ColorSet,
-}
+// A atribuição de dano de combate é um `damage::Damage` como qualquer outro.
+// O combate não tem tipo próprio de propósito: era o tipo próprio — com a sua
+// própria checagem de proteção logo atrás — que mantinha as duas metades do dano
+// separadas e livres para divergir.
 
 /// Esta criatura causa dano neste passo? (CR 510.5)
 fn deals_damage_now(game: &Game, ch: &Characteristics, first_strike: bool) -> bool {
@@ -1115,7 +1105,7 @@ pub fn combat_damage_step(game: &mut Game, first_strike: bool) {
     }
 
     let mut pending: BTreeMap<ObjectId, i32> = BTreeMap::new();
-    let mut assigns: Vec<Assign> = Vec::new();
+    let mut assigns: Vec<Damage> = Vec::new();
 
     for attacker in &attackers {
         collect_attacker_damage(game, *attacker, first_strike, &mut pending, &mut assigns);
@@ -1133,7 +1123,9 @@ pub fn combat_damage_step(game: &mut Game, first_strike: bool) {
         };
         game.state.push_log(label, None);
     }
-    apply_damage(game, &assigns);
+    // Daqui em diante o dano é do funil: proteção, prevenção, substituição,
+    // marcação e vínculo com a vida moram lá, iguais para combate e efeito.
+    damage::deal(game, &assigns);
     game.state.emit(GameEvent::CombatDamageDealt);
     triggers::collect(game);
 }
@@ -1143,7 +1135,7 @@ fn collect_attacker_damage(
     attacker: ObjectId,
     first_strike: bool,
     pending: &mut BTreeMap<ObjectId, i32>,
-    out: &mut Vec<Assign>,
+    out: &mut Vec<Damage>,
 ) {
     let Some(ch) = chars(game, attacker) else {
         return;
@@ -1195,11 +1187,12 @@ fn collect_attacker_damage(
             };
             let give = remaining.min(need);
             *pending.entry(*b).or_insert(0) += give;
-            out.push(Assign {
+            out.push(Damage {
                 source: attacker,
-                controller: ch.controller,
-                target: AssignTarget::Object(*b),
+                controller: Some(ch.controller),
+                target: DamageTarget::Object(*b),
                 amount: give,
+                kind: DamageKind::Combat,
                 deathtouch,
                 lifelink,
                 colors: ch.colors,
@@ -1210,11 +1203,12 @@ fn collect_attacker_damage(
             // Sem Atropelar o excedente não vaza: sobra no último bloqueador.
             if let Some(last) = live_blockers.last() {
                 *pending.entry(*last).or_insert(0) += remaining;
-                out.push(Assign {
+                out.push(Damage {
                     source: attacker,
-                    controller: ch.controller,
-                    target: AssignTarget::Object(*last),
+                    controller: Some(ch.controller),
+                    target: DamageTarget::Object(*last),
                     amount: remaining,
+                    kind: DamageKind::Combat,
                     deathtouch,
                     lifelink,
                     colors: ch.colors,
@@ -1253,22 +1247,23 @@ fn push_defender_damage(
     deathtouch: bool,
     lifelink: bool,
     colors: ColorSet,
-    out: &mut Vec<Assign>,
+    out: &mut Vec<Damage>,
 ) {
     let target = match defender {
-        Defender::Player(p) => AssignTarget::Player(p),
+        Defender::Player(p) => DamageTarget::Player(p),
         Defender::Planeswalker(id) | Defender::Battle(id) => {
             if !is_on_battlefield(game, id) {
                 return;
             }
-            AssignTarget::Object(id)
+            DamageTarget::Object(id)
         }
     };
-    out.push(Assign {
+    out.push(Damage {
         source,
-        controller,
+        controller: Some(controller),
         target,
         amount,
+        kind: DamageKind::Combat,
         deathtouch,
         lifelink,
         colors,
@@ -1280,7 +1275,7 @@ fn collect_blocker_damage(
     blocker: ObjectId,
     first_strike: bool,
     pending: &mut BTreeMap<ObjectId, i32>,
-    out: &mut Vec<Assign>,
+    out: &mut Vec<Damage>,
 ) {
     let Some(ch) = chars(game, blocker) else {
         return;
@@ -1305,199 +1300,15 @@ fn collect_blocker_damage(
     // Bloqueando mais de um atacante o dano seria dividido pelo controlador;
     // a escolha determinística é concentrar tudo no primeiro da ordem.
     *pending.entry(target).or_insert(0) += ch.power;
-    out.push(Assign {
+    out.push(Damage {
         source: blocker,
-        controller: ch.controller,
-        target: AssignTarget::Object(target),
+        controller: Some(ch.controller),
+        target: DamageTarget::Object(target),
         amount: ch.power,
+        kind: DamageKind::Combat,
         deathtouch: has_kw(&ch, &Keyword::Deathtouch),
         lifelink: has_kw(&ch, &Keyword::Lifelink),
         colors: ch.colors,
-    });
-}
-
-/// CR 615 — dano prevenido nunca é causado, então não gera vínculo com a vida.
-fn damage_prevented(game: &Game, target: ObjectId, colors: ColorSet) -> bool {
-    let Some(ch) = chars(game, target) else {
-        return true;
-    };
-    if ch.prevent_all_damage {
-        return true;
-    }
-    // CR 702.16e — proteção previne dano de fonte da cor nomeada.
-    ch.keywords.iter().any(|kw| match kw {
-        Keyword::Protection(color) => colors.contains(*color),
-        _ => false,
-    })
-}
-
-fn apply_damage(game: &mut Game, assigns: &[Assign]) {
-    let mut lifelink_gain: BTreeMap<PlayerId, i32> = BTreeMap::new();
-
-    for assign in assigns {
-        if assign.amount <= 0 {
-            continue;
-        }
-        let dealt = match assign.target {
-            AssignTarget::Object(id) => apply_damage_to_object(game, assign, id),
-            AssignTarget::Player(p) => {
-                apply_damage_to_player(game, assign, p);
-                true
-            }
-        };
-        // CR 702.15b — vínculo com a vida só conta dano efetivamente causado.
-        if dealt && assign.lifelink {
-            *lifelink_gain.entry(assign.controller).or_insert(0) += assign.amount;
-        }
-    }
-
-    for (player, amount) in lifelink_gain {
-        gain_life(game, player, amount);
-    }
-}
-
-fn apply_damage_to_object(game: &mut Game, assign: &Assign, target: ObjectId) -> bool {
-    if !is_on_battlefield(game, target) || damage_prevented(game, target, assign.colors) {
-        return false;
-    }
-    let Some(ch) = chars(game, target) else {
-        return false;
-    };
-
-    let mut lethal = assign.deathtouch;
-    if ch.is_creature() {
-        if let Some(obj) = game.state.object_mut(target) {
-            obj.damage += assign.amount;
-            if assign.deathtouch {
-                // CR 702.2b — a marca é o que faz a SBA 704.5h destruir depois.
-                obj.deathtouch_damage = true;
-            }
-            lethal = lethal || obj.damage >= ch.toughness;
-        }
-    }
-
-    // CR 306.7 — dano a planeswalker remove marcadores de lealdade;
-    // CR 310.6 — dano a batalha remove marcadores de defesa.
-    let counter = if ch.type_line.has_type(CardType::Planeswalker) {
-        Some(CounterKind::Loyalty)
-    } else if ch.type_line.has_type(CardType::Battle) {
-        Some(CounterKind::Named("Defense".to_string()))
-    } else {
-        None
-    };
-    if let Some(kind) = counter {
-        let current = game
-            .state
-            .object(target)
-            .map(|o| o.counter(&kind))
-            .unwrap_or(0);
-        let removed = assign.amount.min(current.max(0));
-        if removed > 0 {
-            if let Some(obj) = game.state.object_mut(target) {
-                obj.add_counter(kind.clone(), -removed);
-            }
-            game.state.emit(GameEvent::CountersRemoved {
-                object: target,
-                kind: kind.clone(),
-                amount: removed,
-            });
-            game.push_event(MatchEvent::CountersChanged {
-                card: target,
-                kind: format!("{kind:?}"),
-                delta: -removed,
-            });
-        }
-        lethal = lethal || (current > 0 && removed >= current);
-    }
-
-    let source_name = game.card_name(assign.source);
-    let target_name = game.card_name(target);
-    game.state.push_log(
-        format!(
-            "{source_name} causa {} de dano a {target_name}{}",
-            assign.amount,
-            if lethal { " (letal)" } else { "" }
-        ),
-        Some(assign.controller),
-    );
-    game.state.emit(GameEvent::DamageDealt {
-        source: assign.source,
-        target,
-        amount: assign.amount,
-        kind: DamageKind::Combat,
-        deathtouch: assign.deathtouch,
-    });
-    game.push_event(MatchEvent::DamageDealt {
-        source: assign.source,
-        target,
-        amount: assign.amount,
-        lethal,
-    });
-    true
-}
-
-fn apply_damage_to_player(game: &mut Game, assign: &Assign, player: PlayerId) {
-    let Some(p) = game.state.players.get_mut(player.index()) else {
-        return;
-    };
-    // CR 119.3 — dano causado a um jogador é perda de vida.
-    p.life -= assign.amount;
-    p.life_lost_this_turn += assign.amount;
-    p.damage_taken_this_turn += assign.amount;
-    let total = p.life;
-
-    let source_name = game.card_name(assign.source);
-    let player_name = player_label(game, player);
-    game.state.push_log(
-        format!(
-            "{source_name} causa {} de dano a {player_name} (vida: {total})",
-            assign.amount
-        ),
-        Some(assign.controller),
-    );
-    game.state.emit(GameEvent::DamageDealtToPlayer {
-        source: assign.source,
-        player,
-        amount: assign.amount,
-        kind: DamageKind::Combat,
-    });
-    game.state.emit(GameEvent::LifeLost {
-        player,
-        amount: assign.amount,
-    });
-    game.push_event(MatchEvent::DamageToPlayer {
-        source: assign.source,
-        player,
-        amount: assign.amount,
-    });
-    game.push_event(MatchEvent::LifeChanged {
-        player,
-        delta: -assign.amount,
-        total,
-    });
-
-    // CR 903.10a — o combate é quem sabe que este dano foi de combate e contra
-    // quem; a matriz dos 21 e a identidade do comandante são do módulo de
-    // Commander. Ponto único de crédito, e só para dano de combate: o dano de
-    // mágica de um comandante não conta.
-    commander::note_combat_damage(&mut game.state, assign.source, player, assign.amount);
-}
-
-fn gain_life(game: &mut Game, player: PlayerId, amount: i32) {
-    if amount <= 0 {
-        return;
-    }
-    let Some(p) = game.state.players.get_mut(player.index()) else {
-        return;
-    };
-    p.life += amount;
-    p.life_gained_this_turn += amount;
-    let total = p.life;
-    game.state.emit(GameEvent::LifeGained { player, amount });
-    game.push_event(MatchEvent::LifeChanged {
-        player,
-        delta: amount,
-        total,
     });
 }
 
@@ -1593,7 +1404,7 @@ mod tests {
     /// Partida com `count` jogadores (Commander vai de 2 a 4). O motor é
     /// multijogador por construção: aqui nada muda além do tamanho de `players`.
     fn build_players(defs: Vec<CardDef>, count: usize) -> Game {
-        let db = CardDatabase { cards: defs };
+        let db = CardDatabase::new(defs);
         let deck: Vec<CardDefId> = (0..db.cards.len() as u32)
             .flat_map(|i| std::iter::repeat_n(CardDefId(i), 4))
             .collect();

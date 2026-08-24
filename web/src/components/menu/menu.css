@@ -1,0 +1,1058 @@
+/*
+ * A tela de menu.
+ *
+ * Direção: o dragão ocupa o quadro inteiro e o menu é tipografia gravada na
+ * sombra que ele mesmo projeta. A hierarquia sai de LUMINÂNCIA e de uma cunha em
+ * `multiply` — nunca de uma caixa atrás do texto. Painel atrás da coluna achata
+ * arte e função no mesmo degrau e destrói a direção inteira.
+ *
+ * Escada de luminância, e nada além dos rótulos e do wordmark ocupa o degrau da
+ * função:
+ *   L0 vazio   — `--color-surface-void`
+ *   L1 matéria — arte, névoa, grão, feixes, estratos: lê como espaço
+ *   L2 função  — SÓ os cinco rótulos e o wordmark
+ *   L3 atenção — rótulo em foco e a sublinha ativa, uma linha por vez
+ *   L4 fogo    — âmbar em croma cheio: trilho, bloom, brasa. < 0,4% dos pixels
+ *
+ * `--color-ink-faint` não existe nesta tela: sobre o piso da cunha ele dá 2,4:1.
+ */
+
+.menu-screen {
+  /*
+   * UMA unidade manda em toda a geometria.
+   *
+   * Carrega `px` porque CSS não sabe interpolar um número puro contra a largura
+   * da viewport — `clamp()` exige tipos iguais nos três termos, e dividir
+   * comprimento por comprimento não é portátil. Então a unidade é um
+   * comprimento e todo tamanho é `calc(<número> * var(--menu-u))`.
+   *
+   * O termo de altura existe para que uma janela larga e baixa (1920x900) não
+   * empurre a coluna por baixo da chapa: 1000 é o divisor que faz 720px de
+   * altura render exatamente os mesmos 0,72 que 1280px de largura.
+   */
+  --menu-u: clamp(
+    0.55px,
+    min(calc(0.72px + (100vw - 1280px) * 0.000437), calc(100vh / 1000)),
+    1px
+  );
+
+  /*
+   * O FOCO, e agora com fonte única.
+   *
+   * `MenuScreen` escreve `--menu-eye-fx` / `--menu-eye-fy` a partir de
+   * `EYE_FOCUS_*` em `BolasPlate.tsx`; os valores abaixo são só o fallback que
+   * mantém esta folha válida sozinha. Não existe mais número para manter em
+   * sincronia — quando havia, ele passou a temporada errado.
+   *
+   * Duas formas da mesma fração porque há duas geometrias em jogo:
+   *   `-x` / `-y`  — porcentagem, para quem cobre a viewport exata
+   *                  (`transform-origin` da cena, centro do flash);
+   *   `-vx` / `-vy` — para quem vive DENTRO de `.menu-plane`, que é maior que a
+   *                  viewport pelo overscan. Ali `50%` ainda é o centro exato
+   *                  (o overscan é simétrico), e o desvio a partir do centro é
+   *                  medido em `vw`/`vh`, que o overscan não distorce. Sem isso
+   *                  a foto e o bloom caem 24px acima do flash em 1080p.
+   */
+  --menu-eye-fx: 0.5;
+  --menu-eye-fy: 0.22;
+  --menu-eye-x: calc(var(--menu-eye-fx) * 100%);
+  --menu-eye-y: calc(var(--menu-eye-fy) * 100%);
+  --menu-eye-vx: calc(50% + (var(--menu-eye-fx) - 0.5) * 100vw);
+  --menu-eye-vy: calc(50% + (var(--menu-eye-fy) - 0.5) * 100vh);
+
+  /* Escalonamento da entrada, em ordem de leitura. */
+  --menu-step: 46ms;
+
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  overflow: hidden;
+  background: var(--color-surface-void);
+  font-synthesis-weight: none;
+}
+
+/* --------------------------------------------------------------------------
+ * A cena
+ * ----------------------------------------------------------------------- */
+
+/*
+ * `isolation` é obrigatória: sem ela a cunha em `multiply` sairia atrás da
+ * própria tela e escureceria o que estiver por baixo do menu.
+ */
+.menu-backdrop {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  background: var(--color-surface-void);
+  pointer-events: none;
+}
+
+/*
+ * Grupo do push-in. O paralaxe mora nos planos e a escala mora aqui: separadas,
+ * porque uma transição de `transform` cujo valor tem uma variável reescrita a
+ * cada quadro reinicia a transição a cada quadro.
+ */
+.menu-art {
+  position: absolute;
+  inset: 0;
+  transform-origin: var(--menu-eye-x) var(--menu-eye-y);
+}
+
+.menu-plane {
+  /* Overscan: o plano é maior que a tela, então o deslocamento nunca revela
+     borda. 4% de 1920 são 77px contra os 68px de deslocamento máximo. */
+  position: absolute;
+  inset: -4%;
+  will-change: transform;
+}
+
+.menu-plane--far {
+  transform: translate3d(calc(var(--px, 0) * -22px), calc(var(--py, 0) * -14px), 0);
+}
+
+.menu-plane--focal {
+  transform: translate3d(calc(var(--px, 0) * -40px), calc(var(--py, 0) * -24px), 0);
+}
+
+.menu-plane--near {
+  transform: translate3d(calc(var(--px, 0) * -68px), calc(var(--py, 0) * -40px), 0);
+}
+
+.menu-plate {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* O relevo da pedra entra em `soft-light`: a rampa de `tokens.ts` já centrou o
+   ladrilho em cinza médio, então o que sobra é RELEVO e não clareamento. Cru,
+   os estratos subiriam para L2 e a escada quebraria. */
+.menu-strata__relief {
+  mix-blend-mode: soft-light;
+  opacity: 0.55;
+}
+
+.menu-beams {
+  mix-blend-mode: screen;
+}
+
+/*
+ * O desenho e a foto são a MESMA figura em dois materiais, então só um está em
+ * cena. Enquanto a rede não responde, o desenho é a chapa inteira; quando a
+ * foto chega, ele sai por crossfade e a foto assume como elemento focal. Se a
+ * rede cair, visualmente nada aconteceu — que é a garantia de sempre.
+ */
+.menu-figure {
+  opacity: 1;
+  transition: opacity var(--duration-slower) var(--ease-out);
+}
+
+.menu-figure[data-ready='true'] {
+  opacity: 0;
+}
+
+/*
+ * A ARTE COMO ELEMENTO FOCAL, e é aqui que a moleza morreu.
+ *
+ * `cover` sobre 1920 obrigava a ampliar a fonte de 745px em 2,58x, e pintura
+ * ampliada nessa taxa não lê como pintura — lê como borrão. O quadro não é
+ * preenchido pela foto: ela fica perto do tamanho nativo, dissolvida nas
+ * bordas, e o campo desenhado de `BolasPlate` carrega o resto da largura. É a
+ * mesma montagem de Arena e MTGO, e é a única que não depende de um arquivo
+ * maior — não existe: 745px é o teto do Scryfall e não há wallpaper oficial.
+ *
+ * Os três termos da largura, nesta ordem de prioridade:
+ *   68vw          — em janela estreita a arte encolhe antes de espremer a coluna;
+ *   74vh * razão  — em janela baixa e larga ela encolhe antes de encostar no rodapé;
+ *   --art-cap     — o teto duro de ampliação (largura nativa x 1,73).
+ * Em 1920x1080 vence o termo de altura: 1281px, ou 1,72x. Sobra um terço do
+ * quadro para o campo.
+ *
+ * A âncora é o OLHO da pintura, não o centro dela: `--art-eye-*` desloca a
+ * caixa até que o ponto interno medido caia sobre `--menu-eye-v*`. Trocar de
+ * impressão não desalinha bloom, flash nem rastro.
+ */
+.menu-photo {
+  position: absolute;
+  left: var(--menu-eye-vx);
+  top: var(--menu-eye-vy);
+  width: min(68vw, calc(74vh * var(--art-ratio)), var(--art-cap));
+  aspect-ratio: var(--art-ratio);
+  translate: calc(var(--art-eye-x) * -100%) calc(var(--art-eye-y) * -100%);
+  /*
+   * A DISSOLUÇÃO. Sem ela a arte lê como painel colado, e painel é exatamente
+   * o que esta direção proíbe.
+   *
+   * Dois eixos independentes, e não uma elipse: o assunto desta pintura — a
+   * cabeça e os olhos — mora a 14% da altura dela, então qualquer vinheta
+   * radial centrada apaga justamente o foco. Aqui o eixo horizontal só cuida
+   * das laterais e o vertical decide sozinho onde a arte começa e termina.
+   *
+   *   horizontal — zero nas duas bordas, cheio de 13% a 87%: nenhuma costura
+   *                vertical é possível, e as asas se perdem no escuro, que é o
+   *                que a própria pintura faz com elas;
+   *   vertical   — zero no topo, cheio já em 11% (o olho está em 14,4%, então
+   *                o foco nunca é tocado), e apagando da metade para baixo até
+   *                sumir sobre os estratos desenhados.
+   *
+   * `intersect` é o que faz os dois valerem ao mesmo tempo; somados, a máscara
+   * viraria a UNIÃO e não haveria borda nenhuma se apagando.
+   */
+  mask-image:
+    linear-gradient(90deg, transparent 0%, #000000 13%, #000000 87%, transparent 100%),
+    linear-gradient(
+      180deg,
+      transparent 0%,
+      #000000 11%,
+      #000000 52%,
+      rgba(0, 0, 0, 0.34) 82%,
+      transparent 100%
+    );
+  mask-composite: intersect;
+  opacity: 0;
+  transition: opacity var(--duration-slower) var(--ease-out);
+}
+
+.menu-photo[data-ready='true'] {
+  opacity: 1;
+}
+
+.menu-photo__img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  /* Redundante enquanto a caixa tem a razão da fonte; é o seguro contra uma
+     impressão cujos bytes não batam com `ART`. */
+  object-fit: cover;
+  /*
+   * Ampliar custa micro-contraste, e micro-contraste é o que o olho lê como
+   * "definido". Mas contraste é ganho CEGO: ele levanta o ruído do JPEG junto
+   * com a pincelada, e as asas desta pintura são massa quase preta, onde ruído
+   * é a única coisa que existe para levantar. 2% é o que sobrou depois de
+   * comparar as duas coisas na tela; a saturação faz o trabalho restante sem
+   * tocar na luminância.
+   */
+  filter: contrast(1.02) saturate(1.06);
+}
+
+/*
+ * NÃO existe grão local sobre a arte, e a ausência é medida.
+ *
+ * A PS19 é escaneada de tinta sobre tela e traz a trama do suporte nos bytes;
+ * ampliada 1,72x essa trama chega a ~2px, que é exatamente a granulação que se
+ * queria acrescentar. Somar uma camada por cima levou a chapa a ler como dither
+ * de 8 bits — pior que a maciez que ela veio consertar. O grão que falta é o da
+ * TELA, em `.menu-grain`, e o ajuste certo lá foi para baixo, não para cima.
+ */
+
+/* O olho aceso. Só `opacity` anima — compositor puro, sem repintura. */
+.menu-bloom {
+  position: absolute;
+  left: var(--menu-eye-vx);
+  top: var(--menu-eye-vy);
+  /*
+   * Abraça a cabeça, não meia tela. Em 34vw x 26vw o halo cobria da borda
+   * superior até abaixo das asas e velava a pintura inteira de cinza-quente —
+   * de novo o efeito de "mole", só que por luz em vez de por escala. Sobre uma
+   * arte esticada e escura ninguém via; sobre a pintura composta, sim.
+   */
+  width: 26vw;
+  height: 20vw;
+  translate: -50% -50%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  /* Núcleo branco e queda em âmbar, igual ao flash — e é o que a pintura pede:
+     o olho da PS19 acende em branco-ciano, e âmbar puro sobre ele viraria
+     halo de cor errada. A identidade L4 continua na queda. */
+  background: radial-gradient(
+    closest-side,
+    #ffffff 0%,
+    color-mix(in oklab, var(--color-seat-0-bright) 90%, transparent) 18%,
+    transparent 62%
+  );
+  /* O ponto médio é o valor de repouso: com movimento reduzido a animação cai
+     para uma iteração de 1ms e o quadro fica AQUI, quente, só sem respirar. */
+  opacity: 0.27;
+  animation: menu-breathe 7.2s var(--ease-in-out) infinite alternate;
+}
+
+.menu-mist {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(
+      52% 34% at 74% 88%,
+      color-mix(in oklab, var(--color-seat-0) 70%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      46% 30% at 44% 96%,
+      color-mix(in oklab, var(--color-seat-1) 60%, transparent),
+      transparent 74%
+    );
+  opacity: 0.085;
+  animation: menu-haze 7.2s var(--ease-in-out) -3.6s infinite alternate;
+}
+
+.menu-grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: var(--tex-grain);
+  background-size: 120px 120px;
+  mix-blend-mode: overlay;
+  /*
+   * Único botão de calibragem da tela — e ele foi acionado. `overlay` morde
+   * mais forte no meio-tom, e enquanto a arte era uma chapa escura esticada
+   * quase não havia meio-tom para morder. Com a pintura composta em tamanho
+   * quase nativo, o quadro ganhou a cidade em chamas em meio-tom e 0.18 virou
+   * chiado visível. 0.12 é o piso previsto aqui desde o início e ainda quebra o
+   * banding do gradiente quase-preto da cunha em 8 bits, que é o outro serviço
+   * desta camada.
+   */
+  opacity: 0.12;
+}
+
+/*
+ * A GARANTIA DE LEGIBILIDADE, e é aritmética, não estimativa.
+ *
+ * `multiply` mapeia resultado = arte x cunha. No pior caso possível — pixel de
+ * arte branco puro — o resultado É exatamente a cor da cunha. Retângulo preto
+ * com alpha não faria isso: alpha achata tudo num véu e grita "overlay";
+ * multiply é o que sombra faz com superfície iluminada, escurece proporcional e
+ * o detalhe da arte sobrevive como presença.
+ *
+ * Piso na banda de texto: #181d2a, luminância 0,0124. Contra ele, com arte
+ * branca: rótulo em repouso 9,6:1, em foco 15,4:1, sublinha 4,8:1.
+ *
+ * O platô vai até 34% e a identidade chega em 52%, e os dois números são
+ * medidos: 34% de 1280 são 435px e o glifo mais à direita da tela termina em
+ * 418px; 52% cai logo depois do rosto, que fica em 50%. A versão anterior
+ * levava o branco até 72%, e aí a rampa ainda estava fechada em cima da cara
+ * do dragão — a luz dos olhos saia multiplicada por cinza e virava azeitona.
+ *
+ * Nunca transformada, nunca paralaxada.
+ */
+.menu-wedge {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+  background: linear-gradient(90deg, #10141d 0%, #181d2a 34%, #ffffff 52%);
+  background: linear-gradient(90deg in oklab, #10141d 0%, #181d2a 34%, #ffffff 52%);
+}
+
+.menu-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(132% 104% at 62% 38%, transparent 40%, rgba(0, 0, 0, 0.72) 100%);
+}
+
+/* Brasas acima da cena, abaixo da coluna. O canvas é dimensionado em JS pelo
+   `devicePixelRatio`; aqui ele só se estica sobre a viewport. */
+.menu-embers {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.menu-embers > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* --------------------------------------------------------------------------
+ * A coluna
+ * ----------------------------------------------------------------------- */
+
+.menu-column {
+  position: absolute;
+  z-index: 3;
+  left: calc(80 * var(--menu-u));
+  top: calc(200 * var(--menu-u));
+  width: calc(500 * var(--menu-u));
+}
+
+.menu-kicker {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: calc(11 * var(--menu-u));
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: var(--tracking-wide-caps);
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--color-ink-muted);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.menu-wordmark {
+  margin: calc(20 * var(--menu-u)) 0 0;
+  font-family: var(--font-display);
+  font-size: calc(64 * var(--menu-u));
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--color-ink-strong);
+  text-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.9),
+    0 0 40px rgba(0, 0, 0, 0.6);
+}
+
+.menu-wordmark--sala {
+  font-size: calc(46 * var(--menu-u));
+  letter-spacing: 0.06em;
+  white-space: normal;
+}
+
+.menu-ornament {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--menu-u));
+  width: calc(260 * var(--menu-u));
+  margin-top: calc(30 * var(--menu-u));
+}
+
+.menu-ornament__rule {
+  height: 1px;
+  flex: 1;
+}
+
+.menu-ornament__gem {
+  width: calc(6 * var(--menu-u));
+  height: calc(6 * var(--menu-u));
+  rotate: 45deg;
+  background: color-mix(in oklab, var(--accent) 75%, transparent);
+}
+
+.menu-tagline {
+  margin: calc(24 * var(--menu-u)) 0 0;
+  font-family: var(--font-display);
+  font-size: calc(12 * var(--menu-u));
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: var(--tracking-wide-caps);
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--color-ink-muted);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.menu-nav {
+  margin-top: calc(59 * var(--menu-u));
+}
+
+.menu-nav__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* --------------------------------------------------------------------------
+ * Os cinco itens
+ * ----------------------------------------------------------------------- */
+
+.menu-item {
+  position: relative;
+}
+
+.menu-item__hit {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: calc(92 * var(--menu-u));
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  gap: calc(9 * var(--menu-u));
+  padding: 0 0 0 calc(40 * var(--menu-u));
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    color var(--duration-micro) var(--ease-out);
+}
+
+/* Lavagem de luz: some para a direita antes de chegar ao meio da banda. */
+.menu-item__hit::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--accent) 13%, transparent),
+    transparent 62%
+  );
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+/*
+ * O anel de foco é a ÚNICA caixa permitida nesta tela, e é interno: o
+ * `:focus-visible` global de `theme.css` (2px, offset 2px) encostaria no item
+ * vizinho num passo de 92px. Sobrescrever aqui é obrigatório, não opcional.
+ */
+.menu-item__hit:focus-visible {
+  outline: 1px solid rgba(255, 214, 133, 0.55);
+  outline-offset: -4px;
+  border-radius: var(--radius-md);
+}
+
+.menu-item__rail {
+  position: absolute;
+  left: 0;
+  top: calc(50% - 38 * var(--menu-u));
+  width: calc(3 * var(--menu-u));
+  height: calc(76 * var(--menu-u));
+  background: var(--accent);
+  opacity: 0;
+  /* `scaleY`, nunca `height`: altura é layout, escala é compositor. */
+  transform: scaleY(0);
+  transform-origin: center;
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out),
+    background-color var(--duration-micro) var(--ease-out);
+}
+
+.menu-item__line {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+}
+
+.menu-item__label {
+  font-family: var(--font-display);
+  font-size: calc(34 * var(--menu-u));
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  /* Sem reticência, por construção: o pior rótulo mede ~322px numa pista de
+     460px, e o tipo desce em degrau pela unidade — nunca por `text-overflow`. */
+  white-space: nowrap;
+  color: var(--color-ink);
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.9),
+    0 0 28px rgba(0, 0, 0, 0.55);
+  transition: color var(--duration-micro) var(--ease-out);
+}
+
+.menu-item__sub {
+  position: relative;
+  font-size: clamp(11.5px, calc(13 * var(--menu-u)), 13px);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--color-ink-muted);
+  transition: color var(--duration-micro) var(--ease-out);
+}
+
+/* Estados. Nenhum se distingue só por matiz: foco tem anel E trilho mais alto. */
+
+.menu-item__hit:hover .menu-item__label,
+.menu-item__hit:focus-visible .menu-item__label {
+  color: var(--color-ink-strong);
+}
+
+.menu-item__hit:hover .menu-item__sub,
+.menu-item__hit:focus-visible .menu-item__sub {
+  color: var(--color-ink);
+}
+
+.menu-item__hit:hover,
+.menu-item__hit:focus-visible {
+  /* O deslocamento é INFORMAÇÃO: diz qual item está armado. */
+  transform: translateX(calc(10 * var(--menu-u)));
+}
+
+.menu-item__hit:hover::before,
+.menu-item__hit:focus-visible::before {
+  opacity: 1;
+}
+
+.menu-item__hit:hover .menu-item__rail {
+  opacity: 1;
+  transform: scaleY(0.58);
+}
+
+.menu-item__hit:focus-visible .menu-item__rail {
+  opacity: 1;
+  transform: scaleY(0.82);
+  background: var(--accent-bright);
+}
+
+.menu-item__hit:active {
+  transform: translateX(calc(4 * var(--menu-u)));
+  transition-timing-function: var(--ease-in);
+}
+
+.menu-item__hit:active .menu-item__rail {
+  opacity: 1;
+  transform: scaleY(1);
+  background: var(--accent-bright);
+}
+
+.menu-item__hit:active .menu-item__label {
+  color: var(--accent-bright);
+}
+
+.menu-item__hit:active::before {
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--accent) 26%, transparent),
+    transparent 62%
+  );
+}
+
+/* A saída armada é a única linha em L3 naquele instante, e vence o estado de
+   foco: quem armou a saída precisa ler a pergunta, não o rótulo do item. */
+.menu-item .menu-item__sub[data-armed='true'] {
+  color: var(--color-ink-strong);
+}
+
+/* --------------------------------------------------------------------------
+ * Peso por consequência
+ *
+ * Cinco linhas idênticas não respondem "e agora?". Quem decide o peso é
+ * `menuItems.ts` pelo campo `rank`, nunca a posição: `:first-child` diria que o
+ * primeiro é o principal, e no dia em que a ordem mudar o CSS passa a mentir
+ * calado.
+ *
+ * A ALTURA DA BANDA NÃO MUDA. São 92u por item, e o ritmo da coluna é o que faz
+ * a lista ser lida como lista; crescer a banda do principal desalinharia o
+ * trilho, o rastro da ignição e o passo do teclado de uma vez. O que muda é o
+ * TIPO dentro da banda.
+ * ----------------------------------------------------------------------- */
+
+.menu-item[data-rank='primary'] .menu-item__label {
+  /* Só `Duelo` é principal, e ele tem cinco letras. A calibragem de "sem
+     reticência por construção" (~322px de pior rótulo em 460px de pista) é do
+     rank `normal`, onde mora `Editor de Deck` — este degrau não a toca. */
+  font-size: calc(40 * var(--menu-u));
+  color: var(--color-ink-strong);
+}
+
+/*
+ * O principal carrega um trilho aceso em repouso — fraco, mas presente.
+ *
+ * O `:not()` não é preciosismo: `.menu-item[data-rank] .menu-item__rail` tem
+ * especificidade MAIOR que `.menu-item__hit:hover .menu-item__rail`, então sem
+ * ele o repouso venceria o hover e o trilho pararia de responder ao mouse.
+ *
+ * E o bloco inteiro fica FORA de `forced-colors`, em vez de o bloco de cores
+ * forçadas ter que revidar com um seletor ainda mais longo. Este seletor vale
+ * (0,6,0); lá embaixo o trilho vira `border-left: 3px solid CanvasText` com
+ * (0,1,0) e perderia, deixando uma borda meio transparente e encolhida no
+ * exato modo em que "meio aceso" não existe. Quem cria a exceção carrega o
+ * próprio limite — é mais barato que uma disputa de especificidade à distância.
+ */
+@media not (forced-colors: active) {
+  .menu-item[data-rank='primary'] .menu-item__hit:not(:hover):not(:focus-visible) .menu-item__rail {
+    opacity: 0.4;
+    transform: scaleY(0.3);
+  }
+}
+
+.menu-item[data-rank='quiet'] .menu-item__label {
+  font-size: calc(27 * var(--menu-u));
+  font-weight: 500;
+  color: var(--color-ink-muted);
+}
+
+/* Hover e foco devolvem `Sair` ao contraste cheio: recuar não é ficar ilegível,
+   e um item que o teclado alcança precisa mostrar que foi alcançado. */
+.menu-item[data-rank='quiet'] .menu-item__hit:hover .menu-item__label,
+.menu-item[data-rank='quiet'] .menu-item__hit:focus-visible .menu-item__label {
+  color: var(--color-ink-strong);
+}
+
+/* --------------------------------------------------------------------------
+ * Sala em obra
+ * ----------------------------------------------------------------------- */
+
+.menu-sala__body {
+  max-width: calc(460 * var(--menu-u));
+  margin: calc(28 * var(--menu-u)) 0 0;
+  font-size: clamp(12.5px, calc(14.5 * var(--menu-u)), 14.5px);
+  line-height: 1.6;
+  color: var(--color-ink);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.menu-back {
+  position: relative;
+  display: block;
+  margin-top: calc(36 * var(--menu-u));
+  padding: calc(12 * var(--menu-u)) 0 calc(12 * var(--menu-u)) calc(22 * var(--menu-u));
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-size: calc(18 * var(--menu-u));
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--color-ink);
+  transition:
+    color var(--duration-micro) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.menu-back__rail {
+  position: absolute;
+  left: 0;
+  top: calc(50% - 14 * var(--menu-u));
+  width: calc(3 * var(--menu-u));
+  height: calc(28 * var(--menu-u));
+  background: var(--accent);
+  opacity: 0.55;
+  transform: scaleY(0.6);
+  transform-origin: center;
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+
+.menu-back:hover,
+.menu-back:focus-visible {
+  color: var(--color-ink-strong);
+  transform: translateX(calc(8 * var(--menu-u)));
+}
+
+.menu-back:hover .menu-back__rail,
+.menu-back:focus-visible .menu-back__rail {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.menu-back:focus-visible {
+  outline: 1px solid rgba(255, 214, 133, 0.55);
+  outline-offset: -2px;
+  border-radius: var(--radius-md);
+}
+
+/* --------------------------------------------------------------------------
+ * Chapa inferior
+ * ----------------------------------------------------------------------- */
+
+.menu-foot {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: clamp(38px, calc(48 * var(--menu-u)), 48px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 calc(40 * var(--menu-u));
+  border-width: 1px 0 0;
+}
+
+/* A chapa recua meio tom sob o texto: no metal cru, 12px em `ink-muted` dá
+   4,0:1, e texto pequeno precisa de 4,5:1. Escurecer o metal é mais barato que
+   subir a tinta para L2, degrau que só os rótulos podem ocupar. */
+.menu-foot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(7, 9, 15, 0.72);
+}
+
+.menu-foot__hint,
+.menu-foot__mark {
+  position: relative;
+  font-size: clamp(10.5px, calc(12 * var(--menu-u)), 12px);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--color-ink-muted);
+}
+
+.menu-foot__mark {
+  font-family: var(--font-display);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+/* Estado real do motor, no centro do rodapé.
+ *
+ * A faixa já era chrome e já estava reservada: carregar dado aqui não custa
+ * área nenhuma à cena, e é o único lugar da tela onde texto pequeno já tem
+ * contraste garantido pela chapa escurecida acima. */
+.menu-foot__status {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--menu-u));
+  font-size: clamp(10.5px, calc(12 * var(--menu-u)), 12px);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--color-ink-muted);
+}
+
+.menu-foot__dado strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-strong);
+}
+
+/* Ponto de vida do motor. Verde é "dá para duelar agora"; vermelho explica de
+   antemão por que o duelo não vai começar, em vez de deixar o usuário
+   descobrir no clique. */
+.menu-foot__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8ec89a;
+  box-shadow: 0 0 8px rgba(142, 200, 154, 0.7);
+}
+
+.menu-foot__dot[data-fora='true'] {
+  background: #e4907b;
+  box-shadow: 0 0 8px rgba(228, 144, 123, 0.7);
+}
+
+.menu-foot__status[data-fora='true'] {
+  color: #e4907b;
+}
+
+.menu-foot__status code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.94em;
+}
+
+/* Abaixo de ~1180px o rodapé aperta: o dado fica, a marca sai. Ela é
+   decorativa; o estado do motor não é. */
+@media (max-width: 1180px) {
+  .menu-foot__mark {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Entrada da cena
+ *
+ * A câmera assenta e o menu é apresentado, na ordem de leitura. Tudo por
+ * TRANSIÇÃO e não por `@keyframes`: com movimento reduzido a transição cai para
+ * 1ms e o estado final — visível — aparece de imediato.
+ * ----------------------------------------------------------------------- */
+
+.menu-screen[data-entered='false'] .menu-plane {
+  opacity: 0;
+}
+
+.menu-screen[data-entered='false'] .menu-wedge {
+  opacity: 0;
+}
+
+.menu-screen[data-entered='false'] .menu-kicker,
+.menu-screen[data-entered='false'] .menu-wordmark,
+.menu-screen[data-entered='false'] .menu-ornament,
+.menu-screen[data-entered='false'] .menu-tagline,
+.menu-screen[data-entered='false'] .menu-item,
+.menu-screen[data-entered='false'] .menu-foot {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+}
+
+.menu-plane {
+  opacity: 1;
+  transition:
+    opacity var(--duration-dramatic) var(--ease-out),
+    scale var(--duration-dramatic) var(--ease-out);
+  scale: 1;
+}
+
+.menu-screen[data-entered='false'] .menu-plane {
+  scale: 1.045;
+}
+
+.menu-plane--focal {
+  transition-delay: 60ms;
+}
+
+.menu-plane--near {
+  transition-delay: 120ms;
+}
+
+/* Delay ZERO de propósito: a cunha é garantia de legibilidade, não estética, e
+   não pode chegar depois do texto que ela protege. */
+.menu-wedge {
+  opacity: 1;
+  transition: opacity var(--duration-slower) var(--ease-out);
+}
+
+.menu-kicker,
+.menu-wordmark,
+.menu-ornament,
+.menu-tagline,
+.menu-item,
+.menu-foot {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--duration-slow) var(--ease-out),
+    transform var(--duration-slow) var(--ease-out);
+}
+
+.menu-wordmark {
+  transition-delay: var(--menu-step);
+}
+
+.menu-ornament {
+  transition-delay: calc(2 * var(--menu-step));
+}
+
+.menu-tagline {
+  transition-delay: calc(3 * var(--menu-step));
+}
+
+.menu-item {
+  transition-delay: calc((4 + var(--i, 0)) * var(--menu-step));
+}
+
+.menu-foot {
+  transition-delay: calc(9 * var(--menu-step));
+}
+
+@keyframes menu-breathe {
+  from {
+    opacity: 0.2;
+  }
+  to {
+    opacity: 0.34;
+  }
+}
+
+@keyframes menu-haze {
+  from {
+    opacity: 0.06;
+  }
+  to {
+    opacity: 0.11;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Ignição
+ *
+ * O beat é um só: o menu se RESOLVE na escolha. Os quatro não escolhidos saem,
+ * "Duelo" fica e acende, a câmera mergulha no rosto e a tela estoura em âmbar.
+ * A mesa já está montada por baixo — a fase existe para pagar o custo da
+ * primeira montagem debaixo do flash, e não como engasgo depois dele.
+ * ----------------------------------------------------------------------- */
+
+.menu-flash {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    120% 92% at var(--menu-eye-x) var(--menu-eye-y),
+    #ffffff 0%,
+    var(--color-seat-0-bright) 30%,
+    transparent 78%
+  );
+}
+
+.menu-screen[data-reduced='false'][data-igniting='true'] .menu-art {
+  transform: scale(1.09);
+  transition: transform var(--duration-slower) var(--ease-in) 140ms;
+}
+
+.menu-screen[data-reduced='false'][data-igniting='true'] .menu-item[data-chosen='false'] {
+  opacity: 0;
+  transform: translate3d(-16px, 0, 0);
+  transition:
+    opacity var(--duration-base) var(--ease-in) calc(110ms + var(--i, 0) * 34ms),
+    transform var(--duration-base) var(--ease-in) calc(110ms + var(--i, 0) * 34ms);
+}
+
+.menu-screen[data-reduced='false'][data-igniting='true']
+  .menu-item[data-chosen='true']
+  .menu-item__label {
+  color: var(--accent-bright);
+}
+
+.menu-screen[data-reduced='false'][data-igniting='true'] .menu-flash {
+  opacity: 1;
+  transition: opacity 180ms var(--ease-in) 520ms;
+}
+
+/*
+ * Movimento reduzido: a única exceção que sobrevive é um crossfade de 120ms
+ * cobrindo menu -> mesa. É opacidade, não movimento, e um corte seco entre duas
+ * telas densas é ele próprio agressão vestibular.
+ */
+.menu-screen[data-reduced='true'][data-igniting='true'] {
+  opacity: 0;
+  transition: opacity 120ms linear !important;
+}
+
+/* --------------------------------------------------------------------------
+ * Acessibilidade
+ * ----------------------------------------------------------------------- */
+
+@media (prefers-contrast: more) {
+  /*
+   * O segundo seletor não é redundante: as regras de `data-rank` valem 0,3,0 e
+   * esta valia 0,1,0, então SEM ele `Sair` continuaria em `--color-ink-muted`
+   * exatamente para quem pediu mais contraste. Empatar a especificidade e vir
+   * depois no arquivo é o que devolve a precedência a este bloco.
+   *
+   * O DEGRAU DE TAMANHO FICA. Hierarquia por corpo de tipo não é problema de
+   * contraste, e achatá-la aqui tiraria a informação de quem já enxerga menos.
+   */
+  .menu-item__label,
+  .menu-item[data-rank] .menu-item__label {
+    color: var(--color-ink-strong);
+  }
+
+  /* A cunha aperta 12% na banda de texto; a arte limpa não muda. */
+  .menu-wedge {
+    background: linear-gradient(90deg in oklab, #0a0d14 0%, #10141d 34%, #ffffff 52%);
+  }
+}
+
+/*
+ * Sem cor forçada a tela cai para tipografia pura de alto contraste, que é o
+ * esqueleto correto desta direção: o trilho vira borda e a cena inteira sai.
+ */
+@media (forced-colors: active) {
+  .menu-backdrop,
+  .menu-embers,
+  .menu-flash {
+    display: none;
+  }
+
+  .menu-item__rail,
+  .menu-back__rail {
+    width: 0;
+    background: none;
+    opacity: 1;
+    transform: none;
+    border-left: 3px solid CanvasText;
+  }
+
+  .menu-item__hit::before {
+    display: none;
+  }
+}

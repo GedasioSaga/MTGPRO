@@ -135,7 +135,7 @@ impl CardScriptHost {
             })?;
             cards.push(card);
         }
-        let mut db = CardDatabase { cards };
+        let mut db = CardDatabase::new(cards);
         db.reindex();
         Ok(db)
     }

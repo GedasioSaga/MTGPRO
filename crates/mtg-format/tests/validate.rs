@@ -98,6 +98,8 @@ fn basic(name: &str, subtype: &str, color: Color) -> CardDef {
         cost: Cost::Tap,
         production: ManaProduction::Fixed(vec![ManaSymbol::Colored(color)]),
         restriction: Condition::Always,
+        rider: None,
+        uses_per_turn: None,
         text: format!("{{T}}: Add {{{}}}.", color.letter()),
     }));
     card
@@ -105,8 +107,7 @@ fn basic(name: &str, subtype: &str, color: Color) -> CardDef {
 
 /// Catálogo mínimo, o mesmo para todos os testes.
 fn db() -> CardDatabase {
-    let mut db = CardDatabase {
-        cards: vec![
+    let mut db = CardDatabase::new(vec![
             basic("Plains", "Plains", Color::White),
             basic("Forest", "Forest", Color::Green),
             basic("Island", "Island", Color::Blue),
@@ -116,8 +117,7 @@ fn db() -> CardDatabase {
             instant("Counterspell", Rarity::Common, &[c(Color::Blue), c(Color::Blue)]),
             base("Sol Ring", Rarity::Uncommon, line(&[], &[CardType::Artifact], &[]), cost(&[g(1)])),
             legend("Emmara", Rarity::Rare, &[g(1), c(Color::Green), c(Color::White)]),
-        ],
-    };
+        ]);
     db.reindex();
     assert!(db.len() >= 9, "catálogo de teste incompleto: {}", db.len());
     db

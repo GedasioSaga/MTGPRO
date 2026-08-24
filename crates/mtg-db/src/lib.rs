@@ -8,7 +8,7 @@
 //! AUTOINCREMENT) para poder migrar para PostgreSQL depois.
 use std::path::{Path, PathBuf};
 
-use mtg_core::{CardDatabase, CardDef, CardType, Color, ColorSet, ManaSymbol, Rarity};
+use mtg_core::{CardDatabase, CardDef, CardType, Color, ColorSet, FaceSet, ManaSymbol, Rarity};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, ToSql};
 
 /// Variável que aponta o arquivo do catálogo. `:memory:` roda sem tocar disco.
@@ -37,13 +37,49 @@ pub enum DbError {
     DeckNotFound(String),
 }
 
+/// Como comparar as cores pedidas com a cor impressa da carta.
+///
+/// São os quatro modos do Scryfall, e a diferença entre eles é a única coisa
+/// que separa "quero algo azul" de "quero exatamente Azul-Vermelho". Todos
+/// saem de aritmética sobre `colors_mask`, que já é bitmask — nenhum índice
+/// novo, nenhuma tabela nova.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorMode {
+    /// A carta tem **alguma** das cores pedidas. É o padrão histórico.
+    #[default]
+    Intersects,
+    /// A carta tem **exatamente** estas cores, nem mais nem menos.
+    Exactly,
+    /// A carta tem **todas** estas, e pode ter outras.
+    Including,
+    /// A carta não tem nenhuma cor **fora** desta lista (incolor entra).
+    AtMost,
+}
+
 /// Filtro de busca no catálogo. Todo campo `None` é ignorado.
 #[derive(Debug, Clone, Default)]
 pub struct CardQuery {
     /// Casa contra nome ou texto de oráculo (substring, sem diferenciar caixa).
     pub text: Option<String>,
-    /// Cartas cuja identidade de cor intersecta alguma destas cores.
+    /// Casa **só** contra o texto de regras, deixando o nome de fora.
+    ///
+    /// Existe separado de `text` porque as duas perguntas são diferentes:
+    /// procurar "flying" em `text` traz *Flying Men* e *Flying Crane Technique*
+    /// pelo nome, que não é o que quem procura habilidade quer. É a distinção
+    /// entre a caixa de busca e o campo `o:` do Scryfall.
+    pub oracle: Option<String>,
+    /// Cores a casar. Como casar é decidido por [`ColorMode`].
     pub colors: Option<Vec<Color>>,
+    /// Como comparar `colors` com a cor da carta.
+    pub color_mode: ColorMode,
+    /// Custo de mana impresso, casado por substring (`{W}{W}` acha `{2}{W}{W}`).
+    pub mana_cost: Option<String>,
+    /// Substring da linha de tipo — é o que alcança **subtipo** ("Dragon",
+    /// "Equipment"), que não cabe em `types` porque `CardType` só tem os tipos
+    /// maiores.
+    pub type_text: Option<String>,
+    /// Raridade exata, sem diferenciar caixa.
+    pub rarity: Option<String>,
     /// Cartas que têm ao menos um destes tipos.
     pub types: Option<Vec<CardType>>,
     pub mana_value_max: Option<u32>,
@@ -86,6 +122,9 @@ pub struct ImportedCard {
     /// Layout impresso (`normal`, `split`, `transform`, ...). É o que explica
     /// por que boa parte do catálogo não é jogável.
     pub layout: Option<String>,
+    /// Faces alternativas compiladas, quando a carta tem mais de uma. `None`
+    /// para carta de uma face — que é a esmagadora maioria.
+    pub faces: Option<FaceSet>,
 }
 
 /// Linha de catálogo para listagem — o que a UI precisa sem pagar o parse do
@@ -121,6 +160,72 @@ pub struct CardDetail {
     pub layout: Option<String>,
     pub imported_at: Option<String>,
     pub definition: CardDef,
+}
+
+/// Carta resolvida por nome, com o que basta para validar um deck.
+///
+/// Existe entre `CardSummary` e `CardDetail` porque o editor de deck precisa de
+/// duas colunas que a listagem não traz — `legalities` e `color_identity`, sem
+/// as quais não dá para dizer se a lista é legal nem qual é a identidade de cor
+/// do Commander — e não precisa de `definition`, que é a IR inteira do motor:
+/// num lote de cem nomes aquilo seriam megabytes de JSON que ninguém lê.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CardBrief {
+    #[serde(flatten)]
+    pub summary: CardSummary,
+    pub legalities: Option<String>,
+    pub color_identity: Option<String>,
+}
+
+/// Uma impressão: a mesma carta numa edição e arte específicas.
+///
+/// Só dado de apresentação. Nada aqui influencia regra — `mtg-core` não conhece
+/// este tipo, e não deve passar a conhecer. Ver `docs/DECK_EDITOR.md`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Printing {
+    /// `id` do Scryfall, que identifica a impressão física.
+    pub printing_id: String,
+    /// `None` para impressão ligada só por nome (catálogo curado em Lua).
+    pub oracle_id: Option<String>,
+    pub name: String,
+    pub set_code: String,
+    pub set_name: String,
+    pub collector_num: String,
+    pub released_at: Option<String>,
+    /// `showcase`, `extendedart`, `borderless`… separados por vírgula.
+    pub frame_effects: Option<String>,
+    pub promo: bool,
+    pub image_art_crop: Option<String>,
+    pub image_normal: Option<String>,
+    pub artist: Option<String>,
+}
+
+/// Uma coleção onde a carta saiu, e quantas impressões ela tem lá.
+///
+/// É o índice que torna uma carta muito reimpressa navegável: Forest tem 948
+/// impressões, e rolar 948 miniaturas para achar a arte de uma coleção
+/// específica não é navegação, é sorte. Coleção e ano são a chave que o jogador
+/// de fato lembra — é assim que a coleção do Magic Online é organizada.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PrintingSet {
+    pub set_code: String,
+    pub set_name: String,
+    /// Lançamento da coleção — a data da impressão mais antiga dela.
+    pub released_at: Option<String>,
+    pub count: u64,
+}
+
+/// As impressões devolvidas, quantas existem ao todo e o índice de coleções.
+///
+/// `total` conta o que casou com o **recorte pedido** (com `set_code`, só
+/// aquela coleção). O total geral da carta é a soma de `sets`, que nunca é
+/// recortado — é o que permite a interface dizer "60 de 948" em vez de fingir
+/// que mostrou tudo. Galeria que corta em silêncio mente sobre a coleção.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PrintingPage {
+    pub total: u64,
+    pub items: Vec<Printing>,
+    pub sets: Vec<PrintingSet>,
 }
 
 /// Página de busca. `total` é a contagem sem `limit`/`offset` — é o que
@@ -222,6 +327,38 @@ impl CardStore {
                 key   TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            -- Impressões: a MESMA carta em edições e artes diferentes.
+            --
+            -- Existe separada de `cards` porque as duas respondem a perguntas
+            -- diferentes. `cards` tem uma linha por REGRA (`oracle_id` único), e
+            -- é dela que o motor vive: duas impressões de Lightning Bolt jogam
+            -- idêntico, e contá-las como cartas distintas quebraria a regra de
+            -- 4 cópias e o singleton do Commander. `printings` tem uma linha por
+            -- ARTE, e é dela que a interface vive.
+            --
+            -- Nenhuma coluna de regra aqui, de propósito: `mtg-core` nunca lê
+            -- esta tabela. Ver `docs/DECK_EDITOR.md`.
+            CREATE TABLE IF NOT EXISTS printings (
+                printing_id    TEXT PRIMARY KEY,
+                oracle_id      TEXT,
+                -- O nome duplica `cards.name` de propósito: carta curada em Lua
+                -- entra sem `oracle_id`, e sem esta coluna as impressões dela
+                -- ficariam inalcançáveis. É a única ponte que funciona para as
+                -- duas origens do catálogo.
+                name           TEXT NOT NULL,
+                set_code       TEXT NOT NULL,
+                set_name       TEXT NOT NULL,
+                collector_num  TEXT NOT NULL,
+                released_at    TEXT,
+                frame_effects  TEXT,
+                promo          INTEGER NOT NULL DEFAULT 0,
+                image_art_crop TEXT,
+                image_normal   TEXT,
+                artist         TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_printings_oracle ON printings(oracle_id);
+            CREATE INDEX IF NOT EXISTS idx_printings_name ON printings(name);
             "#,
         )?;
         self.add_import_columns()?;
@@ -250,7 +387,7 @@ impl CardStore {
     /// `migrate`, que trata NULLs como distintos — exatamente o que se quer,
     /// já que carta curada em Lua não tem `oracle_id`.
     fn add_import_columns(&self) -> Result<(), DbError> {
-        const COLUMNS: [(&str, &str); 11] = [
+        const COLUMNS: [(&str, &str); 12] = [
             ("oracle_id", "TEXT"),
             ("playable", "BOOLEAN NOT NULL DEFAULT 1"),
             ("unsupported_reason", "TEXT"),
@@ -265,6 +402,12 @@ impl CardStore {
             ("color_identity", "TEXT"),
             ("keywords", "TEXT"),
             ("layout", "TEXT"),
+            // Faces alternativas em JSON. Separada de `definition` porque
+            // `definition` é um `CardDef`, e um `CardDef` é UMA face: as outras
+            // moram no catálogo, presas ao id da carta. Sem esta coluna a carta
+            // de duas faces voltaria do banco só com a frente — jogando metade
+            // do que está impresso, em silêncio.
+            ("faces", "TEXT"),
         ];
 
         let existing = self.column_names("cards")?;
@@ -308,6 +451,7 @@ impl CardStore {
         let mut count = 0usize;
         for card in &db.cards {
             let definition = serde_json::to_string(card)?;
+            let faces = encode_faces(db.face_set(card.id))?;
             let colors_mask = card.colors().0 as i64;
             let types_mask = type_line_mask(card) as i64;
             tx.execute(
@@ -315,8 +459,8 @@ impl CardStore {
                 INSERT INTO cards (
                     name, mana_cost_text, mana_value, colors_mask, types_mask,
                     type_line_text, power, toughness, rarity, set_code, art_key,
-                    oracle_text, definition
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                    oracle_text, definition, faces
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                 ON CONFLICT(name) DO UPDATE SET
                     mana_cost_text = excluded.mana_cost_text,
                     mana_value     = excluded.mana_value,
@@ -330,6 +474,7 @@ impl CardStore {
                     art_key        = excluded.art_key,
                     oracle_text    = excluded.oracle_text,
                     definition     = excluded.definition,
+                    faces          = excluded.faces,
                     -- Carta curada ganha o nome: a linha volta a ser Lua pura,
                     -- mesmo que o import do Scryfall tenha chegado antes.
                     oracle_id           = NULL,
@@ -351,6 +496,7 @@ impl CardStore {
                     card.art_key,
                     card.oracle_text,
                     definition,
+                    faces,
                 ],
             )?;
             count += 1;
@@ -422,7 +568,7 @@ impl CardStore {
                     definition = ?14, playable = ?15, unsupported_reason = ?16,
                     unsupported_pattern = ?17, image_art_crop = ?18, image_normal = ?19,
                     legalities = ?20, imported_at = ?21, color_identity = ?22,
-                    keywords = ?23, layout = ?24
+                    keywords = ?23, layout = ?24, faces = ?25
                 WHERE oracle_id = ?1
                 "#,
             )?;
@@ -433,10 +579,10 @@ impl CardStore {
                     types_mask, type_line_text, power, toughness, rarity, set_code,
                     art_key, oracle_text, definition, playable, unsupported_reason,
                     unsupported_pattern, image_art_crop, image_normal, legalities,
-                    imported_at, color_identity, keywords, layout
+                    imported_at, color_identity, keywords, layout, faces
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-                    ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24
+                    ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25
                 )
                 "#,
             )?;
@@ -445,6 +591,7 @@ impl CardStore {
             for card in batch {
                 let def = &card.def;
                 let definition = serde_json::to_string(def)?;
+                let faces = encode_faces(card.faces.as_ref())?;
                 let values = params![
                     card.oracle_id,
                     def.name,
@@ -470,6 +617,7 @@ impl CardStore {
                     card.color_identity,
                     card.keywords,
                     card.layout,
+                    faces,
                 ];
                 // Atualiza primeiro; só insere se o `oracle_id` ainda não
                 // existe. Fazer o contrário exigiria upsert com dois alvos de
@@ -489,32 +637,20 @@ impl CardStore {
     /// Carrega o catálogo inteiro. `definition` é a fonte da verdade — as
     /// colunas indexáveis só existem para acelerar `search`.
     pub fn load_all(&self) -> Result<CardDatabase, DbError> {
-        let mut stmt = self.conn.prepare("SELECT definition FROM cards ORDER BY id")?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let mut cards = Vec::new();
-        for definition in rows {
-            let json = definition?;
-            let card: CardDef = serde_json::from_str(&json)?;
-            cards.push(card);
-        }
-        Ok(CardDatabase { cards })
+        let mut stmt = self.conn.prepare("SELECT definition, faces FROM cards ORDER BY id")?;
+        let rows = stmt.query_map([], row_definition_and_faces)?;
+        build_database(rows, false)
     }
 
     /// Só o que o motor sabe executar. É este o catálogo que vira `Game` —
     /// `load_all` traria as ~35 mil linhas do Scryfall, incluindo as que não
     /// têm IR fiel, e carta sem comportamento em deck é bug silencioso.
     pub fn load_playable(&self) -> Result<CardDatabase, DbError> {
-        let mut stmt =
-            self.conn.prepare("SELECT definition FROM cards WHERE playable ORDER BY name")?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let mut cards = Vec::new();
-        for definition in rows {
-            let card: CardDef = serde_json::from_str(&definition?)?;
-            cards.push(card);
-        }
-        let mut db = CardDatabase { cards };
-        db.reindex();
-        Ok(db)
+        let mut stmt = self
+            .conn
+            .prepare("SELECT definition, faces FROM cards WHERE playable ORDER BY name")?;
+        let rows = stmt.query_map([], row_definition_and_faces)?;
+        build_database(rows, true)
     }
 
     pub fn find_by_name(&self, name: &str) -> Result<Option<CardDef>, DbError> {
@@ -621,6 +757,249 @@ impl CardStore {
             })),
             None => Ok(None),
         }
+    }
+
+    /// Cartas por nome exato, sem diferenciar caixa, num lote só.
+    ///
+    /// É o que a importação de decklist precisa: sem lote, resolver
+    /// "4 Lightning Bolt" por linha custaria uma requisição por linha, e uma
+    /// lista de Commander tem cem delas. Nome ausente não é erro — a resposta
+    /// traz o que existe, e quem chamou compara com o que pediu para montar o
+    /// relatório de linhas não reconhecidas.
+    ///
+    /// `COLLATE NOCASE` na coluna abre mão do índice de `name` e faz varredura,
+    /// porque o índice é BINARY: a alternativa seria recusar "lightning bolt"
+    /// escrito em caixa baixa, que é como quase toda lista colada vem.
+    pub fn find_by_names(&self, names: &[String]) -> Result<Vec<CardBrief>, DbError> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Um placeholder por nome — nenhum valor entra na SQL por concatenação.
+        let placeholders = vec!["?"; names.len()].join(",");
+        let sql = format!(
+            "SELECT {SUMMARY_COLUMNS}, legalities, color_identity FROM cards \
+             WHERE name COLLATE NOCASE IN ({placeholders}) ORDER BY name"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(names.iter()), |row| {
+            Ok(CardBrief {
+                summary: row_to_summary(row)?,
+                legalities: row.get(SUMMARY_COLUMN_COUNT)?,
+                color_identity: row.get(SUMMARY_COLUMN_COUNT + 1)?,
+            })
+        })?;
+
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Grava um lote de impressões. Idempotente por `printing_id`.
+    ///
+    /// Uma transação para o lote inteiro: o bulk `default_cards` tem ~110 mil
+    /// linhas, e commit por linha levaria a carga de segundos para dezenas de
+    /// minutos. `INSERT OR REPLACE` porque reimportar deve refletir o Scryfall
+    /// de hoje, não somar linhas velhas.
+    pub fn import_printings(&mut self, printings: &[Printing]) -> Result<usize, DbError> {
+        let tx = self.conn.transaction()?;
+        let mut gravados = 0usize;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO printings
+                 (printing_id, oracle_id, name, set_code, set_name, collector_num,
+                  released_at, frame_effects, promo, image_art_crop, image_normal, artist)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            )?;
+            for p in printings {
+                stmt.execute(params![
+                    p.printing_id,
+                    p.oracle_id,
+                    p.name,
+                    p.set_code,
+                    p.set_name,
+                    p.collector_num,
+                    p.released_at,
+                    p.frame_effects,
+                    p.promo as i32,
+                    p.image_art_crop,
+                    p.image_normal,
+                    p.artist,
+                ])?;
+                gravados += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(gravados)
+    }
+
+    /// As impressões de uma carta, da mais recente para a mais antiga, **mais a
+    /// original**, e o total que existe no banco.
+    ///
+    /// Casa por `oracle_id` quando existe e por `name` quando não — carta
+    /// curada em Lua entra no catálogo sem `oracle_id`, e sem a queda por nome
+    /// ela nunca mostraria arte alternativa nenhuma.
+    ///
+    /// **A original é garantida de propósito.** Ordenar só por data decrescente
+    /// e cortar no teto joga fora exatamente a impressão mais icônica: medido no
+    /// banco real, a Lightning Bolt de Alpha (1993) não aparecia entre as 60
+    /// primeiras, porque a carta tem 71 reimpressões e a 60ª já era de 1996.
+    /// Vinte cartas passam de 60 impressões (Forest tem 948). Quem abre a
+    /// galeria de uma carta antiga quer justamente a original.
+    ///
+    /// `promo` desempata para que a impressão comum de um set apareça antes da
+    /// promo do mesmo set: quem procura arte quer ver a padrão primeiro.
+    ///
+    /// `set_code` recorta numa coleção só. É o que dá acesso às impressões que
+    /// o teto esconde sem mandar as 948 pela rede: o índice em `sets` diz onde
+    /// a carta saiu, e o recorte busca só a coleção escolhida — dentro de uma
+    /// coleção nenhuma carta chega perto do teto.
+    pub fn printings_for(
+        &self,
+        oracle_id: Option<&str>,
+        name: &str,
+        set_code: Option<&str>,
+        limit: usize,
+    ) -> Result<PrintingPage, DbError> {
+        const COLUNAS: &str =
+            "printing_id, oracle_id, name, set_code, set_name, collector_num, \
+             released_at, frame_effects, promo, image_art_crop, image_normal, artist";
+        // `?3` é o recorte por coleção e `NULL` desliga o recorte, então a mesma
+        // consulta serve à galeria inteira e a uma coleção só. `NOCASE` porque
+        // o código chega por URL: o Scryfall escreve `lea`, o banco guarda
+        // `LEA`, e um recorte vazio por causa de caixa seria um beco sem saída.
+        const FILTRO: &str = "WHERE ((?1 IS NOT NULL AND oracle_id = ?1) \
+             OR (?1 IS NULL AND name = ?2)) AND (?3 IS NULL OR set_code = ?3 COLLATE NOCASE)";
+
+        let sets = self.printing_sets_for(oracle_id, name)?;
+
+        let total: i64 = self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM printings {FILTRO}"),
+            params![oracle_id, name, set_code],
+            |r| r.get(0),
+        )?;
+        if total == 0 {
+            return Ok(PrintingPage { total: 0, items: Vec::new(), sets });
+        }
+
+        let ler = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Printing> {
+            Ok(Printing {
+                printing_id: row.get(0)?,
+                oracle_id: row.get(1)?,
+                name: row.get(2)?,
+                set_code: row.get(3)?,
+                set_name: row.get(4)?,
+                collector_num: row.get(5)?,
+                released_at: row.get(6)?,
+                frame_effects: row.get(7)?,
+                promo: row.get::<_, i64>(8)? != 0,
+                image_art_crop: row.get(9)?,
+                image_normal: row.get(10)?,
+                artist: row.get(11)?,
+            })
+        };
+
+        let recentes = format!(
+            "SELECT {COLUNAS} FROM printings {FILTRO} \
+             ORDER BY released_at DESC, promo ASC, set_code ASC, collector_num ASC LIMIT ?4"
+        );
+        let mut stmt = self.conn.prepare(&recentes)?;
+        let mut items: Vec<Printing> = stmt
+            .query_map(params![oracle_id, name, set_code, limit as i64], ler)?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // Sem isto o teto silenciosamente esconde a original. Uma consulta a
+        // mais por carta é barato; descobrir meses depois que a galeria nunca
+        // mostrou Alpha, não.
+        let original_cortada = (total as usize) > items.len();
+        if original_cortada {
+            let mais_antiga = format!(
+                "SELECT {COLUNAS} FROM printings {FILTRO} \
+                 ORDER BY released_at ASC, promo ASC, set_code ASC, collector_num ASC LIMIT 1"
+            );
+            let mut stmt = self.conn.prepare(&mais_antiga)?;
+            let original = stmt.query_row(params![oracle_id, name, set_code], ler)?;
+            if !items.iter().any(|p| p.printing_id == original.printing_id) {
+                // Substitui a última em vez de acrescentar: o teto é o teto.
+                items.pop();
+                items.push(original);
+            }
+        }
+
+        Ok(PrintingPage { total: total as u64, items, sets })
+    }
+
+    /// Em quais coleções esta carta saiu, da mais recente para a mais antiga.
+    ///
+    /// Nunca é recortado por coleção: é o índice de navegação, e um índice que
+    /// só lista o lugar onde você já está não serve para chegar a lugar nenhum.
+    /// A soma de `count` é o total de impressões da carta.
+    ///
+    /// `MIN(released_at)` como data da coleção (e não `MAX`) porque uma coleção
+    /// reimpressa em pré-venda tem impressões datadas dias antes do lançamento;
+    /// o jogador associa a arte ao ano em que a coleção saiu.
+    pub fn printing_sets_for(
+        &self,
+        oracle_id: Option<&str>,
+        name: &str,
+    ) -> Result<Vec<PrintingSet>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT set_code, MAX(set_name), MIN(released_at), COUNT(*) FROM printings \
+             WHERE (?1 IS NOT NULL AND oracle_id = ?1) OR (?1 IS NULL AND name = ?2) \
+             GROUP BY set_code \
+             ORDER BY MIN(released_at) DESC, set_code ASC",
+        )?;
+        let sets = stmt
+            .query_map(params![oracle_id, name], |row| {
+                Ok(PrintingSet {
+                    set_code: row.get(0)?,
+                    set_name: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    released_at: row.get(2)?,
+                    count: row.get::<_, i64>(3)?.max(0) as u64,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(sets)
+    }
+
+    /// Remove impressões que a carga atual não trouxe.
+    ///
+    /// Espelha `prune_imported_except`, que a tabela `cards` já tinha. Sem isto
+    /// `INSERT OR REPLACE` só atualiza o que continua existindo: uma impressão
+    /// que o Scryfall retirou ou consolidou fica órfã para sempre, contando em
+    /// `printing_count()` e aparecendo na galeria com URL de imagem morta.
+    ///
+    /// **Só para carga completa.** Rodar isto depois de `--limit` apagaria tudo
+    /// que o limite não alcançou — a mesma armadilha que `sync` já documenta.
+    pub fn prune_printings_except(&self, keep: &[String]) -> Result<usize, DbError> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS keep_printing_ids (printing_id TEXT PRIMARY KEY);
+             DELETE FROM keep_printing_ids;",
+        )?;
+        {
+            let mut ins =
+                tx.prepare("INSERT OR IGNORE INTO keep_printing_ids (printing_id) VALUES (?1)")?;
+            for id in keep {
+                ins.execute(params![id])?;
+            }
+        }
+        let removed = tx.execute(
+            "DELETE FROM printings
+             WHERE printing_id NOT IN (SELECT printing_id FROM keep_printing_ids)",
+            [],
+        )?;
+        tx.execute_batch("DROP TABLE keep_printing_ids;")?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Quantas impressões o banco guarda. É o número que denuncia, numa rota de
+    /// estatística, que a carga de `default_cards` nunca rodou.
+    pub fn printing_count(&self) -> Result<u64, DbError> {
+        let n: i64 = self.conn.query_row("SELECT COUNT(*) FROM printings", [], |r| r.get(0))?;
+        Ok(n as u64)
     }
 
     /// Prepara a conexão para carga em massa: WAL e `synchronous = NORMAL`
@@ -801,12 +1180,52 @@ fn build_filter(q: &CardQuery) -> (String, Vec<Box<dyn ToSql>>) {
         params.push(Box::new(pattern.clone()));
         params.push(Box::new(pattern));
     }
+    if let Some(oracle) = &q.oracle {
+        clauses.push("oracle_text LIKE ? ESCAPE '\\'");
+        params.push(Box::new(like_pattern(oracle)));
+    }
     if let Some(colors) = &q.colors {
-        if !colors.is_empty() {
-            let mask = colors.iter().fold(ColorSet::COLORLESS, |acc, c| acc.union(ColorSet::single(*c)));
-            clauses.push("(colors_mask & ?) != 0");
-            params.push(Box::new(mask.0 as i64));
+        // Lista vazia com modo `Exactly` é um pedido legítimo — "incolor" — e
+        // por isso a guarda de vazio não vale para ele. Nos outros modos, lista
+        // vazia não restringe nada e some.
+        let mask = colors.iter().fold(ColorSet::COLORLESS, |acc, c| acc.union(ColorSet::single(*c)));
+        let m = mask.0 as i64;
+        match q.color_mode {
+            ColorMode::Intersects if !colors.is_empty() => {
+                clauses.push("(colors_mask & ?) != 0");
+                params.push(Box::new(m));
+            }
+            ColorMode::Intersects => {}
+            ColorMode::Exactly => {
+                clauses.push("colors_mask = ?");
+                params.push(Box::new(m));
+            }
+            ColorMode::Including if !colors.is_empty() => {
+                clauses.push("(colors_mask & ?) = ?");
+                params.push(Box::new(m));
+                params.push(Box::new(m));
+            }
+            ColorMode::Including => {}
+            ColorMode::AtMost => {
+                // `& ~M = 0` em vez de `| M = M`: o SQLite faz o complemento em
+                // 64 bits com sinal, e a máscara cabe em 5 bits, então a conta
+                // fecha sem depender da largura da palavra.
+                clauses.push("(colors_mask & ~?) = 0");
+                params.push(Box::new(m));
+            }
         }
+    }
+    if let Some(cost) = &q.mana_cost {
+        clauses.push("mana_cost_text LIKE ? ESCAPE '\\'");
+        params.push(Box::new(like_pattern(cost)));
+    }
+    if let Some(tipo) = &q.type_text {
+        clauses.push("type_line_text LIKE ? ESCAPE '\\'");
+        params.push(Box::new(like_pattern(tipo)));
+    }
+    if let Some(rarity) = &q.rarity {
+        clauses.push("rarity = ? COLLATE NOCASE");
+        params.push(Box::new(rarity.clone()));
     }
     if let Some(types) = &q.types {
         if !types.is_empty() {
@@ -844,6 +1263,53 @@ fn build_filter(q: &CardQuery) -> (String, Vec<Box<dyn ToSql>>) {
 /// Algoritmo civil-from-days de Howard Hinnant — a era começa em 0000-03-01
 /// para que o ano bissexto caia no fim do ciclo e a aritmética feche sem
 /// caso especial. Relógio antes de 1970 vira o próprio epoch.
+/// JSON das faces, ou `NULL` quando a carta tem uma face só. `NULL` e não
+/// `"null"`: a coluna existe para 732 cartas num catálogo de 33 mil, e uma
+/// string em cada linha restante é peso morto no arquivo e no parse.
+fn encode_faces(set: Option<&FaceSet>) -> Result<Option<String>, DbError> {
+    match set {
+        Some(set) => Ok(Some(serde_json::to_string(set)?)),
+        None => Ok(None),
+    }
+}
+
+/// Uma linha de catálogo: a definição da face 0 e, quando existem, as demais.
+type CardRow = (String, Option<String>);
+
+fn row_definition_and_faces(row: &rusqlite::Row<'_>) -> rusqlite::Result<CardRow> {
+    Ok((row.get(0)?, row.get(1)?))
+}
+
+/// Monta o catálogo a partir das linhas lidas.
+///
+/// As faces são presas **depois** da renumeração, e pela posição: `set_faces`
+/// é chaveado pelo id da carta, e aplicar antes prenderia as faces a um id que
+/// `reindex` vai trocar — a carta seguinte herdaria a face da anterior, sem
+/// erro nenhum aparecendo.
+fn build_database(
+    rows: impl Iterator<Item = rusqlite::Result<CardRow>>,
+    reindex: bool,
+) -> Result<CardDatabase, DbError> {
+    let mut cards: Vec<CardDef> = Vec::new();
+    let mut faces: Vec<(usize, FaceSet)> = Vec::new();
+    for row in rows {
+        let (definition, faces_json) = row?;
+        cards.push(serde_json::from_str(&definition)?);
+        if let Some(json) = faces_json {
+            faces.push((cards.len() - 1, serde_json::from_str(&json)?));
+        }
+    }
+    let mut db = CardDatabase::new(cards);
+    if reindex {
+        db.reindex();
+    }
+    for (position, set) in faces {
+        let Some(id) = db.cards.get(position).map(|c| c.id) else { continue };
+        db.set_faces(id, set.layout, set.alternates);
+    }
+    Ok(db)
+}
+
 fn now_iso8601() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1003,8 +1469,7 @@ mod tests {
     }
 
     fn sample_db() -> CardDatabase {
-        let mut db = CardDatabase {
-            cards: vec![
+        let mut db = CardDatabase::new(vec![
                 creature("Elvish Mystic", vec![ManaSymbol::Colored(Color::Green)], vec![Color::Green], 1, 1),
                 creature(
                     "Serra Angel",
@@ -1014,8 +1479,7 @@ mod tests {
                     4,
                 ),
                 land("Forest"),
-            ],
-        };
+            ]);
         db.reindex();
         db
     }
@@ -1061,6 +1525,24 @@ mod tests {
         let found = store.find_by_name("forest").expect("query").expect("Forest deve existir");
         assert_eq!(found.name, "Forest");
         assert!(store.find_by_name("Nao Existe").expect("query").is_none());
+    }
+
+    #[test]
+    fn find_by_names_resolves_a_batch_ignoring_case_and_unknowns() {
+        let store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store.seed_from(&sample_db()).expect("seed");
+
+        let pedidos = vec![
+            "forest".to_string(),
+            "SERRA ANGEL".to_string(),
+            "Carta Que Nao Existe".to_string(),
+        ];
+        let achadas = store.find_by_names(&pedidos).expect("lote");
+        let nomes: Vec<&str> = achadas.iter().map(|c| c.summary.name.as_str()).collect();
+        assert_eq!(nomes, vec!["Forest", "Serra Angel"]);
+
+        // Lote vazio não vira SQL malformada ("IN ()") nem varredura inteira.
+        assert!(store.find_by_names(&[]).expect("lote vazio").is_empty());
     }
 
     #[test]
@@ -1163,7 +1645,49 @@ mod tests {
             color_identity: Some("G".to_string()),
             keywords: Some("Trample".to_string()),
             layout: Some(if playable { "normal" } else { "split" }.to_string()),
+            faces: None,
         }
+    }
+
+    /// Carta de duas faces: o que o banco guarda tem de voltar inteiro.
+    ///
+    /// É o teste que separa "o modelo existe" de "o modelo chega à partida":
+    /// sem a coluna `faces`, a carta volta só com a frente e joga metade do que
+    /// está impresso, sem erro nenhum aparecendo.
+    #[test]
+    fn faces_survive_the_round_trip_through_the_catalog() {
+        use mtg_core::FaceLayout;
+
+        let store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store.migrate().expect("migrar");
+
+        let mut db = CardDatabase::new(vec![
+            creature("Fire // Ice", vec![ManaSymbol::Generic(1)], vec![Color::Red], 0, 0),
+        ]);
+        db.reindex();
+        let whole = db.cards[0].id;
+        let mut fire = creature("Fire", vec![ManaSymbol::Colored(Color::Red)], vec![Color::Red], 0, 0);
+        fire.name = "Fire".to_string();
+        let mut ice = creature("Ice", vec![ManaSymbol::Colored(Color::Blue)], vec![Color::Blue], 0, 0);
+        ice.name = "Ice".to_string();
+        db.set_faces(whole, FaceLayout::Split, vec![fire, ice]);
+
+        store.seed_from(&db).expect("semear");
+        let back = store.load_all().expect("carregar");
+
+        let id = back.id_by_name("Fire // Ice").expect("a carta física está no catálogo");
+        assert_eq!(back.layout(id), FaceLayout::Split);
+        assert_eq!(
+            back.hand_faces(id),
+            vec![1, 2],
+            "as duas metades voltaram lançáveis"
+        );
+        assert_eq!(back.face(id, 1).map(|f| f.name.clone()), Some("Fire".to_string()));
+        assert_eq!(back.face(id, 2).map(|f| f.name.clone()), Some("Ice".to_string()));
+        assert!(
+            back.by_name("Fire").is_none(),
+            "face não é carta: não pode ser achada por nome nem entrar em deck"
+        );
     }
 
     fn migrated_columns(store: &CardStore) -> Vec<String> {
@@ -1500,5 +2024,391 @@ mod tests {
         assert!(stamp.ends_with('Z'));
         let year: i32 = stamp[..4].parse().expect("ano numérico");
         assert!(year >= 2024, "relógio ou conversão civil errada: {stamp}");
+    }
+
+    // ------------------------------------------------------------------
+    // Impressões
+    // ------------------------------------------------------------------
+
+    fn impressao(id: &str, oracle: Option<&str>, nome: &str, set: &str, lancamento: &str) -> Printing {
+        Printing {
+            printing_id: id.to_string(),
+            oracle_id: oracle.map(str::to_string),
+            name: nome.to_string(),
+            set_code: set.to_string(),
+            set_name: format!("Coleção {set}"),
+            collector_num: "1".to_string(),
+            released_at: Some(lancamento.to_string()),
+            frame_effects: None,
+            promo: false,
+            image_art_crop: Some(format!("https://exemplo/{id}.jpg")),
+            image_normal: Some(format!("https://exemplo/{id}-n.jpg")),
+            artist: Some("Artista".to_string()),
+        }
+    }
+
+    #[test]
+    fn impressoes_voltam_pelo_oracle_id() {
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store
+            .import_printings(&[
+                impressao("p1", Some("orc-1"), "Dark Ritual", "LEA", "1993-08-05"),
+                impressao("p2", Some("orc-1"), "Dark Ritual", "MSC", "2026-01-01"),
+                impressao("p3", Some("orc-2"), "Outra Carta", "LEA", "1993-08-05"),
+            ])
+            .expect("gravar");
+
+        let achadas = store.printings_for(Some("orc-1"), "Dark Ritual", None, 10).expect("consultar").items;
+        assert_eq!(achadas.len(), 2, "só as impressões daquele oracle_id");
+        // Mais recente primeiro: quem abre a galeria quer ver a arte nova antes.
+        assert_eq!(achadas[0].set_code, "MSC");
+        assert_eq!(achadas[1].set_code, "LEA");
+    }
+
+    #[test]
+    fn impressoes_caem_para_o_nome_quando_nao_ha_oracle_id() {
+        // É o caso real das cartas curadas em Lua: elas entram no catálogo sem
+        // `oracle_id`, e sem esta queda a galeria delas viria vazia.
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store
+            .import_printings(&[
+                impressao("p1", Some("orc-1"), "Dark Ritual", "LEA", "1993-08-05"),
+                impressao("p2", Some("orc-1"), "Dark Ritual", "MSC", "2026-01-01"),
+                impressao("p3", Some("orc-2"), "Outra Carta", "LEA", "1993-08-05"),
+            ])
+            .expect("gravar");
+
+        let achadas = store.printings_for(None, "Dark Ritual", None, 10).expect("consultar").items;
+        assert_eq!(achadas.len(), 2, "casou pelo nome");
+        assert!(achadas.iter().all(|p| p.name == "Dark Ritual"));
+    }
+
+    #[test]
+    fn reimportar_impressao_atualiza_em_vez_de_duplicar() {
+        // Recarregar o bulk do Scryfall tem de refletir o Scryfall de hoje, não
+        // somar uma linha nova a cada carga.
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store
+            .import_printings(&[impressao("p1", Some("orc-1"), "Dark Ritual", "LEA", "1993-08-05")])
+            .expect("primeira carga");
+
+        let mut atualizada = impressao("p1", Some("orc-1"), "Dark Ritual", "LEA", "1993-08-05");
+        atualizada.artist = Some("Artista Novo".to_string());
+        store.import_printings(&[atualizada]).expect("segunda carga");
+
+        assert_eq!(store.printing_count().expect("contar"), 1);
+        let achadas = store.printings_for(Some("orc-1"), "Dark Ritual", None, 10).expect("consultar").items;
+        assert_eq!(achadas[0].artist.as_deref(), Some("Artista Novo"));
+    }
+
+    #[test]
+    fn limite_de_impressoes_e_respeitado_e_diz_o_total() {
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        let lote: Vec<Printing> = (0..30)
+            .map(|i| {
+                impressao(
+                    &format!("p{i:02}"),
+                    Some("orc-1"),
+                    "Sol Ring",
+                    &format!("S{i:02}"),
+                    // Datas distintas: com todas iguais o teste não conseguiria
+                    // dizer nada sobre ordenação, que é o que interessa aqui.
+                    &format!("20{:02}-01-01", i),
+                )
+            })
+            .collect();
+        store.import_printings(&lote).expect("gravar");
+
+        let pagina = store.printings_for(Some("orc-1"), "Sol Ring", None, 8).expect("consultar");
+        assert_eq!(pagina.items.len(), 8, "o teto é o teto");
+        assert_eq!(pagina.total, 30, "o total tem de contar tudo, não só o que coube");
+    }
+
+    #[test]
+    fn a_impressao_original_sobrevive_ao_teto() {
+        // O defeito que este teste tranca: com `ORDER BY released_at DESC` e
+        // corte no teto, a Lightning Bolt de Alpha (1993) não aparecia entre as
+        // 60 devolvidas, porque a carta tem 71 reimpressões. A galeria mostrava
+        // Secret Lair e promo, e escondia a impressão que o jogador procura.
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        let lote: Vec<Printing> = (0..30)
+            .map(|i| {
+                impressao(
+                    &format!("p{i:02}"),
+                    Some("orc-1"),
+                    "Lightning Bolt",
+                    &format!("S{i:02}"),
+                    &format!("20{:02}-01-01", i),
+                )
+            })
+            .chain(std::iter::once(impressao(
+                "alpha",
+                Some("orc-1"),
+                "Lightning Bolt",
+                "LEA",
+                "1993-08-05",
+            )))
+            .collect();
+        store.import_printings(&lote).expect("gravar");
+
+        let pagina = store.printings_for(Some("orc-1"), "Lightning Bolt", None, 5).expect("consultar");
+        assert_eq!(pagina.total, 31);
+        assert_eq!(pagina.items.len(), 5);
+        assert!(
+            pagina.items.iter().any(|p| p.set_code == "LEA"),
+            "a impressão original tem de sobreviver ao corte; vieram: {:?}",
+            pagina.items.iter().map(|p| &p.set_code).collect::<Vec<_>>()
+        );
+        // E as outras quatro continuam sendo as mais recentes.
+        assert!(pagina.items.iter().any(|p| p.set_code == "S29"), "a mais nova também fica");
+    }
+
+    #[test]
+    fn sem_corte_a_lista_inteira_volta_sem_duplicar_a_original() {
+        // Quando tudo cabe, o reforço da original não pode substituir nada nem
+        // repetir uma linha.
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store
+            .import_printings(&[
+                impressao("velha", Some("orc-1"), "Dark Ritual", "LEA", "1993-08-05"),
+                impressao("nova", Some("orc-1"), "Dark Ritual", "MSC", "2026-01-01"),
+            ])
+            .expect("gravar");
+
+        let pagina = store.printings_for(Some("orc-1"), "Dark Ritual", None, 10).expect("consultar");
+        assert_eq!(pagina.total, 2);
+        assert_eq!(pagina.items.len(), 2);
+        let ids: Vec<&str> = pagina.items.iter().map(|p| p.printing_id.as_str()).collect();
+        assert!(ids.contains(&"velha") && ids.contains(&"nova"), "vieram: {ids:?}");
+    }
+
+    #[test]
+    fn poda_remove_impressao_que_saiu_do_bulk() {
+        // Sem poda, uma impressão que o Scryfall retirou fica órfã para sempre,
+        // contando no total e aparecendo na galeria com imagem morta.
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store
+            .import_printings(&[
+                impressao("fica", Some("orc-1"), "Dark Ritual", "LEA", "1993-08-05"),
+                impressao("sai", Some("orc-1"), "Dark Ritual", "OLD", "1995-01-01"),
+            ])
+            .expect("gravar");
+        assert_eq!(store.printing_count().expect("contar"), 2);
+
+        let removidas = store
+            .prune_printings_except(&["fica".to_string()])
+            .expect("podar");
+
+        assert_eq!(removidas, 1);
+        assert_eq!(store.printing_count().expect("contar"), 1);
+        let pagina = store.printings_for(Some("orc-1"), "Dark Ritual", None, 10).expect("consultar");
+        assert_eq!(pagina.items.len(), 1);
+        assert_eq!(pagina.items[0].printing_id, "fica");
+    }
+
+    #[test]
+    fn poda_com_lista_completa_nao_remove_nada() {
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store
+            .import_printings(&[
+                impressao("a", Some("orc-1"), "Dark Ritual", "LEA", "1993-08-05"),
+                impressao("b", Some("orc-1"), "Dark Ritual", "MSC", "2026-01-01"),
+            ])
+            .expect("gravar");
+
+        let removidas = store
+            .prune_printings_except(&["a".to_string(), "b".to_string()])
+            .expect("podar");
+
+        assert_eq!(removidas, 0, "carga completa não pode apagar nada");
+        assert_eq!(store.printing_count().expect("contar"), 2);
+    }
+
+    #[test]
+    fn carta_sem_impressao_devolve_lista_vazia_e_nao_erro() {
+        // Banco sem a carga de `default_cards` é estado legítimo: a galeria
+        // aparece vazia e a carta continua legível.
+        let store = CardStore::open_in_memory().expect("abrir banco em memória");
+        let achadas = store.printings_for(Some("nao-existe"), "Nada", None, 10).expect("consultar").items;
+        assert!(achadas.is_empty());
+        assert_eq!(store.printing_count().expect("contar"), 0);
+    }
+
+    #[test]
+    fn indice_de_colecoes_conta_tudo_mesmo_com_o_teto_cortando() {
+        // O caso Forest em miniatura: mais impressões do que o teto devolve. O
+        // índice tem de contar as 5, senão a interface não tem como dizer a
+        // verdade nem como oferecer a coleção que ficou de fora.
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store
+            .import_printings(&[
+                impressao("p1", Some("orc-1"), "Forest", "LEA", "1993-08-05"),
+                impressao("p2", Some("orc-1"), "Forest", "UNL", "1993-12-01"),
+                impressao("p3", Some("orc-1"), "Forest", "MSC", "2026-01-01"),
+                impressao("p4", Some("orc-1"), "Forest", "MSC", "2026-01-02"),
+                impressao("p5", Some("orc-1"), "Forest", "NOV", "2026-06-01"),
+            ])
+            .expect("gravar");
+
+        let pagina = store.printings_for(Some("orc-1"), "Forest", None, 2).expect("consultar");
+        assert_eq!(pagina.items.len(), 2, "o teto continua sendo o teto");
+        let soma: u64 = pagina.sets.iter().map(|s| s.count).sum();
+        assert_eq!(soma, 5, "o índice conta a carta inteira, não a página");
+
+        let codigos: Vec<&str> = pagina.sets.iter().map(|s| s.set_code.as_str()).collect();
+        assert_eq!(codigos, ["NOV", "MSC", "UNL", "LEA"], "coleção nova primeiro");
+        let msc = pagina.sets.iter().find(|s| s.set_code == "MSC").expect("MSC no índice");
+        assert_eq!(msc.count, 2);
+        assert_eq!(msc.released_at.as_deref(), Some("2026-01-01"), "data do lançamento");
+        assert_eq!(msc.set_name, "Coleção MSC");
+    }
+
+    #[test]
+    fn recorte_por_colecao_alcanca_o_que_o_teto_escondeu() {
+        // Com teto 2 a impressão de UNL não cabe na página geral. Escolher a
+        // coleção no índice tem de chegar nela — é o motivo de o recorte
+        // existir.
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store
+            .import_printings(&[
+                impressao("p1", Some("orc-1"), "Forest", "LEA", "1993-08-05"),
+                impressao("p2", Some("orc-1"), "Forest", "UNL", "1993-12-01"),
+                impressao("p3", Some("orc-1"), "Forest", "MSC", "2026-01-01"),
+                impressao("p4", Some("orc-1"), "Forest", "NOV", "2026-06-01"),
+            ])
+            .expect("gravar");
+
+        let geral = store.printings_for(Some("orc-1"), "Forest", None, 2).expect("consultar");
+        assert!(!geral.items.iter().any(|p| p.set_code == "UNL"), "premissa: UNL ficou fora");
+
+        // Minúscula de propósito: o código chega por URL e o banco guarda em
+        // maiúscula.
+        let recorte = store.printings_for(Some("orc-1"), "Forest", Some("unl"), 60).expect("recorte");
+        assert_eq!(recorte.total, 1, "total passa a ser o da coleção pedida");
+        assert_eq!(recorte.items.len(), 1);
+        assert_eq!(recorte.items[0].printing_id, "p2");
+        let soma: u64 = recorte.sets.iter().map(|s| s.count).sum();
+        assert_eq!(soma, 4, "o índice nunca é recortado, senão vira beco sem saída");
+    }
+
+    /// Monta uma carta com cor exata, para exercitar os modos de cor.
+    fn colorida(nome: &str, cores: Vec<Color>) -> ImportedCard {
+        let def = creature(nome, vec![ManaSymbol::Generic(1)], cores, 1, 1);
+        ImportedCard {
+            oracle_id: format!("oracle-{nome}"),
+            def,
+            playable: true,
+            unsupported_reason: None,
+            unsupported_pattern: None,
+            image_art_crop: None,
+            image_normal: None,
+            legalities: None,
+            color_identity: None,
+            keywords: None,
+            layout: Some("normal".to_string()),
+            faces: None,
+        }
+    }
+
+    fn nomes(store: &CardStore, q: CardQuery) -> Vec<String> {
+        let mut v: Vec<String> =
+            store.search_page(&q).expect("search_page").items.into_iter().map(|c| c.name).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn os_quatro_modos_de_cor_sao_de_fato_diferentes() {
+        // O erro que este teste tranca: implementar os quatro modos e todos
+        // devolverem a mesma coisa. Com um so conjunto de cartas, cada modo
+        // tem de recortar um subconjunto DIFERENTE.
+        let store = CardStore::open_in_memory().expect("abrir banco em memoria");
+        store
+            .import_cards(&[
+                colorida("Incolor", vec![]),
+                colorida("Azul", vec![Color::Blue]),
+                colorida("Vermelho", vec![Color::Red]),
+                colorida("Izzet", vec![Color::Blue, Color::Red]),
+                colorida("Grixis", vec![Color::Blue, Color::Black, Color::Red]),
+            ])
+            .expect("import_cards");
+
+        let base = |modo: ColorMode, cores: Vec<Color>| CardQuery {
+            colors: Some(cores),
+            color_mode: modo,
+            limit: 50,
+            ..Default::default()
+        };
+        let ur = vec![Color::Blue, Color::Red];
+
+        assert_eq!(
+            nomes(&store, base(ColorMode::Intersects, ur.clone())),
+            vec!["Azul", "Grixis", "Izzet", "Vermelho"],
+            "contem alguma: qualquer carta que tenha azul OU vermelho"
+        );
+        assert_eq!(
+            nomes(&store, base(ColorMode::Exactly, ur.clone())),
+            vec!["Izzet"],
+            "exatamente: nem mono, nem Grixis que tem preto a mais"
+        );
+        assert_eq!(
+            nomes(&store, base(ColorMode::Including, ur.clone())),
+            vec!["Grixis", "Izzet"],
+            "incluindo: precisa ter as duas, pode ter outras"
+        );
+        assert_eq!(
+            nomes(&store, base(ColorMode::AtMost, ur)),
+            vec!["Azul", "Incolor", "Izzet", "Vermelho"],
+            "no maximo: nada fora de UR, e incolor entra"
+        );
+    }
+
+    #[test]
+    fn exatamente_sem_cor_alguma_acha_so_o_incolor() {
+        // Lista vazia com  e um pedido legitimo — "incolor" — e nao
+        // pode cair na guarda de "lista vazia nao restringe nada".
+        let store = CardStore::open_in_memory().expect("abrir banco em memoria");
+        store
+            .import_cards(&[colorida("Incolor", vec![]), colorida("Azul", vec![Color::Blue])])
+            .expect("import_cards");
+        assert_eq!(
+            nomes(
+                &store,
+                CardQuery {
+                    colors: Some(Vec::new()),
+                    color_mode: ColorMode::Exactly,
+                    limit: 50,
+                    ..Default::default()
+                }
+            ),
+            vec!["Incolor"]
+        );
+    }
+
+    #[test]
+    fn buscar_no_oraculo_nao_casa_o_nome() {
+        // A distincao inteira entre  e : procurar "Elf" no texto
+        // de regras nao pode trazer carta que so tem "Elf" no nome ou no tipo.
+        let store = CardStore::open_in_memory().expect("abrir banco em memoria");
+        let mut com_texto = colorida("Atacante Silencioso", vec![Color::Green]);
+        com_texto.def.oracle_text = "Whenever this creature attacks, draw a card.".to_string();
+        let mut so_no_nome = colorida("Elf Warrior", vec![Color::Green]);
+        so_no_nome.def.oracle_text = "Trample.".to_string();
+        store.import_cards(&[com_texto, so_no_nome]).expect("import_cards");
+
+        assert_eq!(
+            nomes(&store, CardQuery { oracle: Some("draw a card".into()), limit: 50, ..Default::default() }),
+            vec!["Atacante Silencioso"]
+        );
+        assert_eq!(
+            nomes(&store, CardQuery { oracle: Some("Elf".into()), limit: 50, ..Default::default() }),
+            Vec::<String>::new(),
+            "'Elf' esta no NOME e no subtipo, nunca no texto de regras"
+        );
+        assert_eq!(
+            nomes(&store, CardQuery { text: Some("Elf".into()), limit: 50, ..Default::default() }),
+            vec!["Elf Warrior"],
+            "a busca larga continua achando pelo nome"
+        );
     }
 }

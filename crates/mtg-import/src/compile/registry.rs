@@ -1,0 +1,245 @@
+//! Ponto de registro único dos reconhecedores.
+//!
+//! Este arquivo existe para que adicionar uma capacidade nova ao compilador
+//! custe **uma linha compartilhada**, e nada mais: a função vive no arquivo da
+//! sua família, e aqui só entra o nome dela na tabela certa.
+//!
+//! # A ordem é comportamento, não estilo
+//!
+//! Cada tabela é tentada de cima para baixo e para no primeiro reconhecedor que
+//! aceita. Duas consequências que não dá para ignorar:
+//!
+//! 1. Reconhecedor mais específico vem **antes** do mais genérico, senão o
+//!    genérico rouba a frase e a compila errado.
+//! 2. Quando nada reconhece, o motivo reportado é o do despachante — e o
+//!    relatório de cobertura agrega por motivo. Mudar a ordem muda o relatório
+//!    mesmo quando não muda uma carta jogável sequer.
+//!
+//! Por isso a tabela é uma lista literal e explícita, e não uma coleção montada
+//! em tempo de execução: a ordem fica legível no diff.
+//!
+//! # Contrato dos reconhecedores
+//!
+//! Três respostas, e cada uma quer dizer uma coisa diferente:
+//!
+//! - `Ok(vec![])` / `Ok(None)` / `None` — "não é comigo", o despachante tenta o
+//!   próximo.
+//! - `Ok(vec![a, b])` / `Ok(Some(x))` / `Some(x)` — reconhecido e traduzido com
+//!   fidelidade.
+//! - `Err(Unsupported)` — "é comigo, mas o IR não expressa isto". Para a busca
+//!   ali mesmo e a carta fica não jogável, que é o comportamento correto:
+//!   compilar metade da frase seria imprimir outra carta.
+//!
+//! Nunca devolva habilidade de uma frase entendida pela metade.
+//!
+//! # Um parágrafo pode render VÁRIAS habilidades (21/08/2026)
+//!
+//! `AbilityRule` e `StaticRule` devolvem `Vec<Ability>`, não `Option<Ability>`.
+//! O texto impresso não promete uma habilidade por parágrafo — "Flying. As long
+//! as you control a Forest, ~ gets +1/+1" são duas, e o motor já as aplica
+//! separadamente (camada 6 e camada 7c em `engine/layers.rs`). Enquanto a
+//! assinatura era `Option`, a regra devolvia UMA, o IR ficava parcial e a carta
+//! inteira era reprovada.
+//!
+//! O `Vec` vazio é o "não é comigo" — não existe regra que reconheça um
+//! parágrafo de propósito e não produza habilidade nenhuma. Parágrafo assim
+//! (`devoid`) é tratado por `sem_efeito_residual` antes do despachante.
+
+use mtg_core::card::{Ability, TriggerCondition};
+use mtg_core::ir::{Cost, Effect, Filter, Keyword, PlayerRef};
+
+use crate::parse::Parsed;
+
+use super::targets::Targets;
+use super::{
+    activated, cost, counters, effect, effect_object, effect_player, keyword, replacement, search,
+    selector, static_ability, transform, trigger,
+};
+
+// ---------------------------------------------------------------------------
+// Assinaturas
+// ---------------------------------------------------------------------------
+
+/// Parágrafo (ou segmento de parágrafo) de permanente: devolve **todas** as
+/// habilidades que a regra extraiu dele. `Vec` vazio quer dizer "não é comigo".
+pub(super) type AbilityRule = fn(lower: &str, original: &str) -> Parsed<Vec<Ability>>;
+
+/// Prefixo de gatilho: devolve a condição, o que sobra da frase e se o gatilho
+/// funciona com a carta no cemitério.
+pub(super) type TriggerRule = fn(lower: &str) -> Option<(TriggerCondition, &str, bool)>;
+
+/// As habilidades estáticas que a regra extraiu, já com a garantia de que o
+/// parágrafo não é gatilho. `Vec` vazio quer dizer "não é comigo".
+pub(super) type StaticRule = fn(lower: &str, original: &str) -> Parsed<Vec<Ability>>;
+
+/// Um efeito de substituição de "entra em jogo". Continua devolvendo no máximo
+/// uma: substituição descreve UM evento de entrada, e duas no mesmo parágrafo
+/// se aplicariam à mesma entrada e se contradiriam (CR 616.1).
+pub(super) type ReplacementRule = fn(lower: &str, original: &str) -> Option<Ability>;
+
+/// Uma parcela de custo de ativação, já separada pelas vírgulas.
+pub(super) type CostRule = fn(part: &str) -> Option<Parsed<Cost>>;
+
+/// Uma palavra-chave isolada, simples ou com parâmetro.
+pub(super) type KeywordRule = fn(word: &str) -> Option<Keyword>;
+
+/// Uma frase de efeito completa.
+pub(super) type SentenceRule = fn(s: &str, t: &mut Targets) -> Parsed<Option<Effect>>;
+
+/// Frase cujo sujeito já foi resolvido como jogador; `rest` é o que vem depois
+/// do sujeito.
+pub(super) type PlayerRule =
+    fn(player: PlayerRef, rest: &str, t: &mut Targets) -> Parsed<Option<Effect>>;
+
+/// Qualificador de sintagma nominal, o que vem depois de " with ".
+pub(super) type QualifierRule = fn(tail: &str) -> Option<Parsed<Filter>>;
+
+// ---------------------------------------------------------------------------
+// Tabelas
+// ---------------------------------------------------------------------------
+
+/// Parágrafo de permanente. Mana antes de ativada porque toda habilidade de
+/// mana é uma ativada com forma especial; invertido, "{T}: Add {G}" viraria
+/// habilidade ativada comum e o motor pediria a pilha para produzir mana.
+pub(super) const ABILITY_RULES: &[AbilityRule] = &[
+    activated::parse_mana_ability,
+    trigger::parse_triggered,
+    activated::parse_activated,
+    static_ability::parse_static,
+    replacement::parse_replacement,
+];
+
+/// Gatilhos. Os que falam de `~` vêm primeiro porque são os mais específicos;
+/// as formas genéricas com sujeito livre ("whenever another creature dies")
+/// fecham a lista.
+pub(super) const TRIGGER_RULES: &[TriggerRule] = &[
+    trigger::self_enters_battlefield,
+    trigger::self_dies,
+    trigger::self_leaves_battlefield,
+    trigger::self_attacks,
+    trigger::self_blocks,
+    trigger::self_becomes_blocked,
+    trigger::self_deals_combat_damage_to_player,
+    trigger::self_becomes_tapped,
+    trigger::beginning_of_upkeep,
+    trigger::beginning_of_your_end_step,
+    trigger::beginning_of_your_combat,
+    trigger::beginning_of_each_end_step,
+    trigger::beginning_of_your_draw_step,
+    trigger::beginning_of_your_precombat_main,
+    trigger::whenever_you_cast,
+    trigger::whenever_enters,
+    trigger::whenever_dies,
+    trigger::self_compound,
+    trigger::beginning_of_step,
+    trigger::player_event,
+    trigger::casts_spell,
+    trigger::counters_put_on,
+    trigger::subject_permanent_event,
+];
+
+/// Habilidades estáticas. `" get "` antes de `" gets "` só para manter a ordem
+/// histórica do relatório; as duas formas nunca casam com a mesma frase.
+pub(super) const STATIC_RULES: &[StaticRule] = &[
+    static_ability::plural_pt_bonus,
+    static_ability::singular_pt_bonus,
+    static_ability::grant_keywords,
+    static_ability::cant_block,
+    static_ability::cant_attack,
+    static_ability::spell_cost_modifier,
+];
+
+/// Substituições de entrada em jogo.
+pub(super) const REPLACEMENT_RULES: &[ReplacementRule] = &[
+    replacement::enters_tapped_unless,
+    replacement::enters_tapped_unless_pay,
+    replacement::enters_tapped,
+    replacement::enters_with_counters,
+];
+
+/// Parcelas de custo. `{Q}` vem antes de mana porque também começa com `{` e
+/// precisa reprovar em vez de virar símbolo desconhecido.
+pub(super) const COST_RULES: &[CostRule] = &[
+    cost::tap,
+    cost::untap_symbol,
+    cost::mana,
+    cost::sacrifice_self,
+    cost::sacrifice_filtered,
+    cost::discard_a_card,
+    cost::discard_filtered,
+    cost::exile_from_graveyard,
+    cost::pay_life,
+    cost::remove_plus_one_counter,
+];
+
+/// Palavras-chave. A tabela fechada vem antes das paramétricas porque é a
+/// única forma exata; as paramétricas casam por prefixo.
+pub(super) const KEYWORD_RULES: &[KeywordRule] = &[
+    keyword::simple,
+    keyword::protection,
+    keyword::cost_parametric,
+    keyword::enchant,
+    keyword::annihilator,
+    keyword::afflict,
+    keyword::landwalk,
+];
+
+/// Frases de efeito. `unless` abre a lista porque a exceção de CR 118.5 pende
+/// do período inteiro: vindo depois, "sacrifice ~ unless you pay {2}" chegaria
+/// inteira ao reconhecedor de sacrifício e "~ unless you pay {2}" viraria
+/// posição de sintagma. Pelo mesmo motivo `you may` e `, then` vêm logo em
+/// seguida — envolvem a frase e recompilam o resto por dentro; dano antes dos
+/// despachantes de jogador e objeto porque "~ deals N damage to target player"
+/// tem sujeito objeto e vítima jogador ao mesmo tempo.
+pub(super) const SENTENCE_RULES: &[SentenceRule] = &[
+    effect::unless_pays,
+    effect::optional,
+    effect::then_sequence,
+    effect::damage,
+    effect_player::parse_player_sentence,
+    effect_object::parse_object_sentence,
+];
+
+/// Efeitos cujo sujeito é jogador, já resolvido pelo despachante.
+pub(super) const PLAYER_RULES: &[PlayerRule] = &[
+    effect_player::draw,
+    effect_player::gain_life,
+    effect_player::lose_life,
+    effect_player::discard,
+    effect_player::mill,
+    effect_player::scry,
+    effect_player::surveil,
+    effect_player::sacrifice,
+    effect_player::win_game,
+    effect_player::lose_game,
+    effect_player::add_mana,
+    search::search_library,
+];
+
+/// Efeitos cujo objeto é permanente ou mágica.
+pub(super) const OBJECT_RULES: &[SentenceRule] = &[
+    effect_object::destroy,
+    effect_object::exile,
+    effect_object::tap,
+    effect_object::untap,
+    effect_object::return_from_graveyard,
+    effect_object::return_to_hand,
+    effect_object::counter_spell,
+    effect_object::fight,
+    effect_object::create_token,
+    effect_object::counter_placement,
+    effect_object::pump,
+    counters::remove_counters,
+    effect_object::put_from_graveyard,
+    effect_object::regenerate,
+    effect_object::freeze,
+    transform::transform_self,
+];
+
+/// Qualificadores de sintagma nominal, o que vem depois de " with ".
+pub(super) const QUALIFIER_RULES: &[QualifierRule] = &[
+    selector::qualifier_keyword,
+    selector::qualifier_power_or_toughness,
+    selector::qualifier_mana_value,
+    selector::qualifier_counter,
+];

@@ -36,6 +36,12 @@
     /* Grao fino generico, para poco de metal. Nao e material: e sujeira. */
     --tex-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23g)' opacity='0.3'/%3E%3C/svg%3E");
 
+    /*
+     * Forca da vinheta global. Vive em variavel porque as configuracoes a
+     * ajustam em tempo real, escrevendo na raiz — ver `preferenciasStore`.
+     */
+    --vinheta-alfa: 0.55;
+
     /* Acento padrao: assento 0. `data-active-player` troca em tempo real. */
     --accent: var(--color-seat-0);
     --accent-bright: var(--color-seat-0-bright);
@@ -91,7 +97,11 @@
     inset: 0;
     pointer-events: none;
     z-index: 1;
-    background: radial-gradient(130% 105% at 50% 42%, transparent 46%, rgba(0, 0, 0, 0.55) 100%);
+    background: radial-gradient(
+      130% 105% at 50% 42%,
+      transparent 46%,
+      rgba(0, 0, 0, var(--vinheta-alfa)) 100%
+    );
   }
 
   h1,
@@ -185,16 +195,26 @@
    * frequencia esticada num eixo so (0.005 em x contra 1.2 em y), o que da o
    * risco longo e irregular que a escova deixa. Listra regular le como padrao
    * de tabela; risco irregular le como metal.
+   *
+   * A rampa de luz e medida em PIXEL, nao em porcentagem, e essa e a diferenca
+   * que decide legibilidade. Em porcentagem a mesma chapa que num botao de 30px
+   * tem um realce de 11px vira, num painel de 380px, meia chapa clara: o topo
+   * inteiro fica em `--color-surface-metal-high` e qualquer legenda por cima
+   * despenca para 1,6:1. Luz de sala nao cresce com o tamanho da peca — o
+   * realce e uma faixa de altura fixa perto da aresta de cima, e o corpo da
+   * chapa e `--color-surface-raised` seja ela de 30px ou de 800px. Peca
+   * pequena continua identica (a rampa cobre a peca inteira); peca grande
+   * ganha um fundo constante e escuro, que e onde o texto vive.
    */
   .metal-plate {
-    background-color: var(--color-surface-metal);
+    background-color: var(--color-surface-raised);
     background-image:
       var(--mat-brushed),
       linear-gradient(
         180deg,
-        var(--color-surface-metal-high) 0%,
-        var(--color-surface-metal) 38%,
-        var(--color-surface-raised) 100%
+        var(--color-surface-metal-high) 0,
+        var(--color-surface-metal) 10px,
+        var(--color-surface-raised) 28px
       );
     background-size:
       var(--mat-brushed-tile) var(--mat-brushed-tile),

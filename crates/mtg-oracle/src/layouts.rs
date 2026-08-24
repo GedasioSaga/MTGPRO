@@ -14,14 +14,18 @@
 //!   deles é texto comum e carrega a mecânica inteira; se o compilador de
 //!   texto não der conta, ele mesmo recusa, com o padrão registrado no
 //!   relatório. Bloquear pelo nome do layout escondia essa informação.
-//! * `transform` tem duas faces, mas **só a frontal é lançável**: a de trás só
-//!   se alcança por uma instrução de transformar. Uma frente que não fala em
-//!   transformar é uma carta completa por si.
-//! * `split`, `adventure`, `modal_dfc` e `prepare` têm **mais de uma face
-//!   lançável da mão**. Compilar a face esquerda daria uma carta que o motor
-//!   nunca joga do outro jeito — jogada legal que nunca acontece é partida
-//!   errada em silêncio. Ficam bloqueados até o IR ter como representar custo
-//!   alternativo por face.
+//! * `transform` e `modal_dfc` têm duas faces, e **as duas viram `CardDef`**:
+//!   o catálogo guarda o conjunto de faces e o motor pergunta a ele quem é
+//!   lançável de onde. A diferença entre os dois é justamente essa resposta —
+//!   em `transform` só a frente sai da mão, em `modal_dfc` saem as duas —, e
+//!   ela mora no motor, não aqui.
+//! * `split` (CR 709) tem duas metades lançáveis da mão, cada uma com custo
+//!   próprio, e as duas viram `CardDef` também. A face 0 do conjunto é a carta
+//!   inteira, que existe para a mão e o cemitério e nunca vai para a pilha.
+//! * `adventure` e `prepare` têm **mais de uma face lançável da mão**.
+//!   Compilar a face esquerda daria uma carta que o motor nunca joga do outro
+//!   jeito — jogada legal que nunca acontece é partida errada em silêncio.
+//!   Ficam bloqueados até o IR ter como representar custo alternativo por face.
 //! * `flip` e `meld` mudam a identidade do permanente em jogo, e isso não
 //!   existe no IR.
 
@@ -51,8 +55,19 @@ pub enum LayoutVerdict {
 const SINGLE_FACE_COMPILABLE: [&str; 7] =
     ["normal", "saga", "class", "case", "prototype", "mutate", "leveler"];
 
-/// Layouts de mais de uma face em que só a frontal é lançável.
-const FRONT_FACE_COMPILABLE: [&str; 1] = ["transform"];
+/// Layouts em que **todas** as faces viram `CardDef` e vão para o catálogo.
+///
+/// A face que `plan_for` aponta continua sendo a 0: é dela que saem o nome, as
+/// cores e a arte da carta física. O que muda é que as outras não somem — elas
+/// são compiladas também, e quem decide o que é lançável de onde é
+/// `CardDatabase::hand_faces`, olhando o `FaceLayout` registrado.
+const EVERY_FACE_COMPILABLE: [&str; 4] = ["transform", "modal_dfc", "split", "adventure"];
+
+/// `true` quando o importador tem de compilar **todas** as faces da carta, e
+/// não só a apontada por [`plan_for`].
+pub fn compiles_every_face(layout: &str) -> bool {
+    EVERY_FACE_COMPILABLE.contains(&layout.trim())
+}
 
 /// Decide o plano de compilação. `face_count` é quantas entradas vieram em
 /// `card_faces` (0 quando o campo não veio).
@@ -60,7 +75,7 @@ pub fn plan_for(layout: &str, face_count: usize) -> LayoutPlan {
     let layout = if layout.trim().is_empty() { "normal" } else { layout.trim() };
     let face = if face_count > 0 { Some(0) } else { None };
 
-    if SINGLE_FACE_COMPILABLE.contains(&layout) || FRONT_FACE_COMPILABLE.contains(&layout) {
+    if SINGLE_FACE_COMPILABLE.contains(&layout) || EVERY_FACE_COMPILABLE.contains(&layout) {
         return LayoutPlan { face, verdict: LayoutVerdict::Compile };
     }
     match blocked_reason(layout) {
@@ -73,11 +88,9 @@ pub fn plan_for(layout: &str, face_count: usize) -> LayoutPlan {
 /// agrupamento no relatório: mudar a frase muda o diff inteiro.
 fn blocked_reason(layout: &str) -> Option<&'static str> {
     let why = match layout {
-        "split" => "layout 'split': as duas metades sao lancaveis, cada uma com custo proprio",
         "adventure" => {
             "layout 'adventure': criatura e aventura sao lancaveis, cada uma com custo proprio"
         }
-        "modal_dfc" => "layout 'modal_dfc': a face de tras e lancavel da mao, com custo proprio",
         "prepare" => "layout 'prepare': a face de tras e lancavel como copia, com custo proprio",
         "flip" => "layout 'flip': virar a carta em jogo troca nome, tipo e P/T",
         "meld" => "layout 'meld': fundir duas cartas numa terceira",
@@ -130,6 +143,46 @@ pub fn references_other_face(oracle_text: &str) -> Option<&'static str> {
     MARKS.into_iter().find(|m| hay.contains(m))
 }
 
+/// Mecânica de carta de duas faces que o motor **não sabe executar**, mesmo
+/// tendo as duas faces no catálogo.
+///
+/// É a versão estreita de [`references_other_face`], para os layouts de
+/// [`compiles_every_face`]. A diferença entre as duas listas é o que mudou: com
+/// as duas faces registradas, dizer "transforme" deixou de ser defeito, porque
+/// a face de trás existe e `Effect::Transform` chega nela. O que sobra aqui é
+/// mecânica sem motor nenhum — não é questão de a outra face faltar, é de a
+/// regra não existir:
+///
+/// * `daybound`/`nightbound` e as frases de dia e noite dependem do ciclo de
+///   dia/noite (CR 730), que o motor não tem.
+/// * `disturb` e `more than meets the eye` lançam a face de trás **da mão ou do
+///   cemitério** por custo alternativo; `hand_faces` de uma `Transform` devolve
+///   só a frente, de propósito.
+/// * `craft` exila a carta e a devolve virada; `convert` é o "transforme" dos
+///   Transformers e vem sempre colado a uma forma de custo que não existe.
+/// * `meld` funde duas cartas numa terceira.
+///
+/// Falso positivo custa uma carta a menos; falso negativo custa uma carta que
+/// joga metade do que está escrito.
+pub fn mechanic_without_engine(oracle_text: &str) -> Option<&'static str> {
+    const MARKS: [&str; 12] = [
+        "daybound",
+        "nightbound",
+        "it becomes day",
+        "it becomes night",
+        "becomes day",
+        "becomes night",
+        "disturb",
+        "melds with",
+        "meld",
+        "craft",
+        "convert",
+        "more than meets the eye",
+    ];
+    let hay = oracle_text.to_ascii_lowercase();
+    MARKS.into_iter().find(|m| hay.contains(m))
+}
+
 /// Tipos cuja face de trás é alcançada por **regra**, sem uma palavra sequer
 /// no texto da frente.
 ///
@@ -169,21 +222,64 @@ mod tests {
         assert_eq!(plan.verdict, LayoutVerdict::Compile);
     }
 
+    /// `modal_dfc` saiu da lista de bloqueados quando o catálogo passou a
+    /// guardar as duas faces: quem decide que a de trás sai da mão é
+    /// `CardDatabase::hand_faces`, e o metadado continua vindo da face 0.
     #[test]
-    fn layouts_with_two_castable_faces_are_blocked_with_a_reason() {
-        for layout in ["split", "adventure", "modal_dfc", "prepare"] {
-            let plan = plan_for(layout, 2);
-            assert_eq!(plan.face, Some(0), "mesmo bloqueada, a face 0 da o metadado do catalogo");
-            match plan.verdict {
-                LayoutVerdict::Blocked(why) => {
-                    assert!(
-                        why.contains("custo proprio"),
-                        "o motivo de '{layout}' tem de dizer que ha mais de um custo, veio: {why}"
-                    );
-                }
-                other => panic!("layout '{layout}' nao pode compilar, veio {other:?}"),
-            }
+    fn both_faces_of_a_modal_dfc_are_compiled() {
+        let plan = plan_for("modal_dfc", 2);
+        assert_eq!(plan.face, Some(0), "o metadado da carta fisica vem da face 0");
+        assert_eq!(plan.verdict, LayoutVerdict::Compile);
+        assert!(compiles_every_face("modal_dfc"));
+        assert!(compiles_every_face("transform"));
+        assert!(!compiles_every_face("normal"));
+    }
+
+    /// CR 709 — as duas metades passaram a virar `CardDef`, e o motivo de
+    /// bloqueio de `split` saiu de `blocked_reason` junto. A face 0 do conjunto
+    /// é a carta inteira, e é dela que sai o metadado do catálogo.
+    #[test]
+    fn both_halves_of_a_split_are_compiled() {
+        let plan = plan_for("split", 2);
+        assert_eq!(plan.face, Some(0), "o metadado da carta fisica vem da face 0");
+        assert_eq!(plan.verdict, LayoutVerdict::Compile);
+        assert!(compiles_every_face("split"));
+    }
+
+    /// MUDOU DE SENTIDO em 21/08, quando o modelo de face entrou.
+    ///
+    /// `adventure` saiu daqui e foi para `compiles_every_face`: as duas faces
+    /// viram `CardDef`, e o que a distingue de um `split` — a carta ir para o
+    /// exilio ao resolver a aventura, e a criatura ainda ser lancavel de la
+    /// (CR 715.3d) — e regra de RESOLUCAO, que o motor executa a partir do
+    /// `FaceLayout`. Layout deixou de ser bloqueio para ela.
+    ///
+    /// `prepare` continua bloqueada, e e ela que este teste passa a guardar:
+    /// enquanto houver layout de duas faces lancaveis SEM modelo no IR, o
+    /// motivo tem de dizer por que, em vez de a carta sumir sem explicacao.
+    #[test]
+    fn layout_de_duas_faces_sem_modelo_e_bloqueado_com_motivo() {
+        let plan = plan_for("prepare", 2);
+        assert_eq!(plan.face, Some(0), "mesmo bloqueada, a face 0 da o metadado do catalogo");
+        match plan.verdict {
+            LayoutVerdict::Blocked(why) => assert!(
+                why.contains("custo proprio"),
+                "o motivo tem de dizer que ha mais de um custo, veio: {why}"
+            ),
+            other => panic!("'prepare' nao tem modelo de face e nao pode compilar, veio {other:?}"),
         }
+    }
+
+    /// O par positivo do teste acima: `adventure` compila todas as faces.
+    #[test]
+    fn adventure_compila_todas_as_faces() {
+        assert!(compiles_every_face("adventure"));
+        assert_eq!(plan_for("adventure", 2).verdict, LayoutVerdict::Compile);
+        assert_eq!(
+            plan_for("adventure", 2).face,
+            Some(0),
+            "a face 0 continua sendo a criatura, de onde sai o metadado do catalogo"
+        );
     }
 
     #[test]
@@ -252,6 +348,19 @@ mod tests {
         assert_eq!(type_depends_on_other_face("Battle \u{2014} Siege"), Some("battle"));
         assert_eq!(type_depends_on_other_face("Creature \u{2014} Human Wizard"), None);
         assert_eq!(type_depends_on_other_face(""), None);
+    }
+
+    /// A lista estreita e a ampla discordam de propósito em "transform": com as
+    /// duas faces no catálogo, transformar tem para onde apontar; dia e noite
+    /// continuam sem motor.
+    #[test]
+    fn with_both_faces_compiled_only_the_engineless_mechanics_still_block() {
+        assert_eq!(mechanic_without_engine("{5}{G}{G}: Transform this creature."), None);
+        assert_eq!(references_other_face("{5}{G}{G}: Transform this creature."), Some("transform"));
+        assert_eq!(mechanic_without_engine("Daybound (reminder)"), Some("daybound"));
+        assert_eq!(mechanic_without_engine("Disturb {1}{W}"), Some("disturb"));
+        assert_eq!(mechanic_without_engine("Craft with artifact {1}{U}"), Some("craft"));
+        assert_eq!(mechanic_without_engine("Flying\nWhen this creature enters, draw a card."), None);
     }
 
     #[test]

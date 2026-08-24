@@ -40,6 +40,37 @@ impressões da mesma carta contariam como cartas diferentes na regra de 4 cópia
 
 ### O custo de dados
 
+> **Construído em 19/08/2026.** Números reais da primeira carga:
+> `default_cards` veio com **73,9 MB**, o importador leu **116.712 linhas** e
+> gravou **116.550 impressões** em **11,5s**; as 162 recusadas não tinham
+> imagem nenhuma e não renderizariam numa galeria. O banco foi de 84,4 MB para
+> **140,2 MB**.
+>
+> Comando: `cargo run --release -p mtg-import -- printings`
+> Rota: `GET /api/cards/:oracle_id/printings?name=<nome>[&set=<código>]`
+> Interface: galeria em `web/src/components/card/CardModal.tsx`
+>
+> A resposta tem três campos, e a diferença entre eles é a feature inteira:
+> `items` vem **cortado em 60** (as mais recentes mais a original), `total` diz
+> quantas casam com o recorte pedido, e `sets` é o índice de coleções
+> **nunca cortado** — código, nome, ano e contagem de cada uma. Forest tem 948
+> impressões em 234 coleções: a grade jamais as mostra todas, e é pelo índice,
+> não pela rolagem, que se chega a uma arte específica.
+>
+> `?set=` recorta por coleção e é **case-insensitive** (`COLLATE NOCASE`): o
+> banco guarda `LEA`, e `?set=lea` precisa achar a mesma linha. Sem isso o
+> índice montado a partir de `sets` devolveria grade vazia ao ser clicado.
+>
+> Escolhemos índice-por-coleção em vez de paginação por offset porque a
+> impressão ORIGINAL é sempre injetada no corte: com offset ela corromperia a
+> fronteira de página, e set+ano já é a chave que o jogador usa para procurar.
+>
+> A tabela real ganhou uma coluna que este desenho não previa: **`name`**.
+> Carta curada em Lua entra no catálogo **sem `oracle_id`** (a coluna `name` da
+> tabela `cards` é UNIQUE, e a linha curada venceu a importada), então casar só
+> por `oracle_id` deixaria justamente as 174 cartas escritas à mão sem arte
+> alternativa nenhuma. A rota aceita o coringa `-` no lugar do id e cai no nome.
+
 Hoje importamos `oracle_cards` (uma entrada por carta única, 23 MB). Impressões
 vivem em `default_cards` (74 MB, ~110 mil linhas). Não precisamos do objeto
 inteiro de cada impressão — só do que a UI mostra:
@@ -97,6 +128,20 @@ a pior experiência possível.
 | `.dck` (Forge) | ambas | seções `[metadata]`, `[Main]`, `[Sideboard]` |
 | `.dek` (MTGO) | importar | XML |
 | JSON nosso | ambas | preserva `printing_id`, que os outros formatos perdem |
+
+> **Estado em 20/08/2026.** Só a primeira linha da tabela existe: texto simples,
+> nas duas direções. `.dck`, `.dek` e o JSON com `printing_id` continuam sendo
+> plano, não código.
+>
+> A resolução dos nomes é em lote, por `POST /api/cards/lookup` com
+> `{"names": [...]}` — uma viagem para a lista inteira, não uma por linha. Uma
+> lista de 60 cartas em 60 requisições sequenciais era o desenho anterior e não
+> sobrevive a um servidor local ocupado.
+>
+> Servidor fora do ar não pode virar deck vazio em silêncio: a tela diz
+> "Nada foi importado: … O mtg-server está no ar?". Vale reforçar porque a rota
+> é nova — binário antigo em execução responde **405** nela, e o sintoma é
+> exatamente uma importação que não importa nada.
 
 Regras de robustez, porque arquivo colado é entrada hostil:
 - Nome que não existe no catálogo **não** é ignorado em silêncio — vira lista de

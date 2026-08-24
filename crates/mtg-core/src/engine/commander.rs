@@ -166,20 +166,33 @@ fn is_rescuable_destination(kind: ZoneKind) -> bool {
     )
 }
 
+/// CR 903.9 se aplica a esta mudança de zona? Leitura pura: **não** pergunta
+/// nada ao dono.
+///
+/// Existe separada porque CR 903.9 não é a única substituição que reescreve
+/// destino — `replacement::zone_change` a põe no mesmo laço de CR 616.1 que as
+/// habilidades `WouldDieReplace`, e aquele laço precisa saber se ela é
+/// candidata antes de decidir a ordem. Perguntar para descobrir se cabe
+/// perguntar faria o dono responder a mesma pergunta a cada volta.
+pub fn can_redirect_zone_change(game: &Game, object: ObjectId, to: ZoneId) -> bool {
+    if !is_rescuable_destination(to.kind) {
+        return false;
+    }
+    let Some(state) = game.state.object(object) else { return false };
+    state.is_commander && state.zone.kind != ZoneKind::Command
+}
+
 /// CR 903.9 — comandante que iria para cemitério, exílio, mão ou biblioteca
 /// pode ir para a zona de comando em vez disso; quem escolhe é o dono.
 ///
-/// Devolve a zona de destino final. Chamado por `turn::move_object` antes de
-/// qualquer mutação, porque é efeito de substituição (CR 614): o evento
-/// original nunca chega a acontecer.
+/// Devolve a zona de destino final. Chamado por `replacement::zone_change`
+/// antes de qualquer mutação, porque é efeito de substituição (CR 614): o
+/// evento original nunca chega a acontecer.
 pub fn redirect_zone_change(game: &mut Game, object: ObjectId, to: ZoneId) -> ZoneId {
-    if !is_rescuable_destination(to.kind) {
+    if !can_redirect_zone_change(game, object, to) {
         return to;
     }
     let Some(state) = game.state.object(object) else { return to };
-    if !state.is_commander || state.zone.kind == ZoneKind::Command {
-        return to;
-    }
     let owner = state.owner;
     let name = game.card_name(object);
     let answer = game.ask(Request::ConfirmOptional {
