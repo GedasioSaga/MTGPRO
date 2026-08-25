@@ -13,6 +13,27 @@
   --serif: 'Palatino Linotype', Palatino, 'Iowan Old Style', Georgia, serif;
   --display: Georgia, 'Palatino Linotype', 'Times New Roman', serif;
   --danger: #e03a2a;
+  /*
+   * Escala máxima de uma carta VIRADA sem transbordar a própria coluna — ver
+   * `.mtgc--tapped .mtgc__tilt` abaixo. Fica aqui, num único lugar, e não
+   * hardcoded em cada regra que gira a carta, porque a virada em repouso e o
+   * hover de uma virada interativa têm que respeitar o MESMO teto.
+   *
+   * A conta: a carta é 5:7 (`aspect-ratio` acima). Virada 90°, a largura
+   * ocupada no mundo passa a ser a ALTURA original × esta escala; para caber
+   * na largura W da própria coluna, a escala tem que ser ≤ W / altura =
+   * W / (W × 7/5) = 5/7 ≈ 0,714. Medido em campo (mesa de 4, assento 3, turno
+   * ~30): coluna de 152px, carta virada com a escala antiga (0.94)
+   * transbordava ~60px na coluna vizinha.
+   *
+   * Não é 0,714 cravado: `repeat(auto-fit, Npx)` do CSS Grid não dá a toda
+   * coluna EXATAMENTE `Npx` — a última da fileira absorve a sobra de
+   * arredondamento (mesma fresta que `fitCardWidth`, em `TableLayout.tsx`,
+   * já desconta com `Math.floor(best) - 2`). Testado em mesa cheia com 0,7:
+   * transbordou 2px em 2 de 8 cartas viradas medidas — pequeno, mas corte é
+   * corte. `0.66` mede zero em replays subsequentes com a mesma mesa cheia.
+   */
+  --tapped-scale: 0.66;
 
   position: relative;
   display: block;
@@ -712,7 +733,7 @@
 /* --------------------------------------------------------------------- */
 
 .mtgc--tapped .mtgc__tilt {
-  transform: rotate(90deg) scale(0.94);
+  transform: rotate(90deg) scale(var(--tapped-scale));
 }
 
 /*
@@ -912,9 +933,18 @@
   transform: translateY(calc(var(--cw) * -0.04)) scale(1.04);
 }
 
+/*
+ * Sem crescer no hover: a versão anterior (`scale(0.99)`) crescia bem acima
+ * do `--tapped-scale` de repouso, e crescer é exatamente o que reabre o
+ * transbordo que este arquivo conserta. A carta virada continua respondendo
+ * ao hover/foco por outros dois canais que não mexem em `transform`:
+ * `cursor: pointer` (`.mtgc--interactive`, acima) e o halo de foco
+ * (`.mtgc--interactive:focus-visible .mtgc__halo`, abaixo) — só o CRESCER
+ * é que foi removido.
+ */
 .mtgc--interactive.mtgc--tapped:hover .mtgc__tilt,
 .mtgc--interactive.mtgc--tapped:focus-visible .mtgc__tilt {
-  transform: rotate(90deg) scale(0.99);
+  transform: rotate(90deg) scale(var(--tapped-scale));
 }
 
 .mtgc--interactive:focus-visible {

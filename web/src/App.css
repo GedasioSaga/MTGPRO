@@ -1871,9 +1871,19 @@
  *
  * SÃO QUATRO POÇOS NA MESMA TELA, não um. Por isso a receita é mais contida
  * que `.playmat`: sem `__art`/`__wash` de imagem (não há imagem), sem SVG de
- * zona, um `radial-gradient` de acento por assento em vez de tie-dye de cor
- * de baralho. O objeto que o olho deve achar primeiro continua sendo a
- * carta — o poço é chão, não palco.
+ * zona. O objeto que o olho deve achar primeiro continua sendo a carta — o
+ * poço é chão, não palco.
+ *
+ * O BRILHO DE CANTO já foi só `var(--accent)`, que `[data-seat]`
+ * (`design/theme.css`) alterna em DUAS cores em xadrez — assento 1 e 3 saíam
+ * idênticos, 2 e 4 também, e a mesa lia como uma mesa fotocopiada quatro
+ * vezes. Agora ele lê `--seat-ink`/`--seat-ink-2`, que `TableLayout.tsx`
+ * (`seatInk`) preenche com o pigmento da cor do COMANDANTE daquele assento —
+ * a identidade que o `GameView` já entrega, sem estender `playmatStore` para
+ * N assentos. Fallback hexadecimal fixo (não `var(--accent)`): uma variável
+ * não pode cair de volta nela MESMA sem virar referência cíclica — CSS
+ * invalida a declaração inteira, silenciosamente, se `--accent` aparecer
+ * dentro do fallback de `--accent` lá embaixo.
  *
  * `position: relative` é seguro aqui: `.zone-pile` (App.css:1596) já é o
  * próprio ancestral posicionado da folha de cemitério/exílio, então isto não
@@ -1887,7 +1897,20 @@
     /* Acento do assento, um brilho de canto — não um mat inteiro tingido:
        quatro tapetes coloridos ao mesmo tempo brigam entre si antes de
        brigar com a carta. */
-    radial-gradient(60% 55% at 12% -6%, color-mix(in oklab, var(--accent) 20%, transparent), transparent 70%),
+    radial-gradient(
+      60% 55% at 12% -6%,
+      color-mix(in oklab, var(--seat-ink, #2c3542) 22%, transparent),
+      transparent 70%
+    ),
+    /* Segunda cor do baralho (dois-cor, a maioria dos comandantes de verdade
+       — os dois decks legais hoje são W/G e U/R). Deslocado do primeiro pra
+       não empilhar cor em cima de cor; ausente vira transparente sozinho, e
+       um baralho monocor não desenha nada aqui. */
+    radial-gradient(
+      46% 40% at 32% -4%,
+      color-mix(in oklab, var(--seat-ink-2, transparent) 18%, transparent),
+      transparent 70%
+    ),
     /* Vinheta interna: fecha a composição do poço sem escurecer o centro,
        onde o campo de batalha vive. */
     radial-gradient(120% 100% at 50% 108%, rgba(0, 0, 0, 0.4), transparent 60%),
@@ -1898,15 +1921,47 @@
   background-size:
     auto,
     auto,
+    auto,
     var(--mat-felt-tile) var(--mat-felt-tile),
     auto;
-  background-blend-mode: screen, normal, soft-light, normal;
+  background-blend-mode: screen, screen, normal, soft-light, normal;
   border: 1px solid color-mix(in oklab, var(--color-felt-seam) 55%, transparent);
   box-shadow:
     /* debrum: a mesma fita clara por dentro da borda que `.playmat` usa */
     inset 0 0 0 1px rgba(226, 244, 255, 0.06),
     inset 0 2px 10px rgba(0, 0, 0, 0.5),
     0 1px 0 var(--color-edge-hair);
+}
+
+/*
+ * DUAS FONTES DE IDENTIDADE, E ELAS NÃO DISPUTAM O MESMO TOKEN.
+ *
+ * `--accent` (numeral, anel, "sob ataque") vem do ASSENTO — `[data-seat='N']`
+ * em `design/theme.css`, agora com quatro valores. Uma versão anterior deste
+ * arquivo reapontava `--accent` para `--seat-ink` aqui, e o resultado foi
+ * pior que o xadrez que ele substituía: numa mesa espelho (os quatro com o
+ * mesmo comandante — o teste padrão, e hoje só existem dois decks legais em
+ * Commander) os quatro assentos recebiam o MESMO acento. Trocou duas
+ * identidades garantidas por uma. `--seat-ink` continua vivo e faz o que
+ * sabe fazer: tingir o FELTRO com a cor do baralho, um andar abaixo do
+ * acento, onde colidir não custa leitura.
+ */
+
+/*
+ * De quem é a vez. Antes era `ring-1 ring-accent/60` na classe do React —
+ * um fio de 1px que, contra quatro poços de feltro escuro, sumia. O anel
+ * agora é do próprio tapete: acento cheio na borda, halo por fora e clareada
+ * no feltro. Numa mesa de quatro, "de quem é a vez" é a pergunta que o olho
+ * faz primeiro; ela não pode custar procura.
+ */
+.seat-mat[data-active] {
+  border-color: color-mix(in oklab, var(--accent) 70%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent),
+    inset 0 2px 10px rgba(0, 0, 0, 0.5),
+    inset 0 0 40px color-mix(in oklab, var(--accent) 12%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--accent) 30%, transparent),
+    0 0 18px color-mix(in oklab, var(--accent) 22%, transparent);
 }
 
 /* Costura: tracejado de máquina por dentro do debrum. O mesmo detalhe que

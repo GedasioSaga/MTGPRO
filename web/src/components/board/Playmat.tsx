@@ -2,6 +2,7 @@ import type { CSSProperties, ReactElement } from 'react'
 import clsx from 'clsx'
 import type { Color } from '../../types/protocol'
 import { ManaSymbol } from '../card/ManaCost'
+import { COLORLESS_INK, DECK_INK } from './deckInk'
 import {
   PLAYMAT_VIEWBOX,
   manaPipsForSeat,
@@ -52,17 +53,6 @@ export interface PlaymatProps {
   className?: string
 }
 
-/** Tinta de cada cor no chão do mat: mais funda que o token de HUD, porque
- *  aqui ela é pigmento de tecido, não sinal de leitura. */
-const DECK_INK: Record<Color, string> = {
-  White: '#c9bd92',
-  Blue: '#2b5f9e',
-  Black: '#4b3d63',
-  Red: '#8f2f22',
-  Green: '#2a6b45',
-}
-
-const COLORLESS_INK = '#2c3542'
 const GROUND_BASE = 'linear-gradient(176deg, #14202a 0%, #0d161d 52%, #070c11 100%)'
 
 /**

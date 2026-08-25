@@ -84,6 +84,26 @@
   --color-seat-1-deep: #3c318f;
   --color-seat-1-bg: rgba(124, 110, 242, 0.16);
 
+  /*
+   * Assentos 2 e 3 existem por causa da mesa de Commander: ate aqui so havia
+   * o par do DUELO, e a mesa de quatro caia em `player.id % 2` — 1 e 3 saiam
+   * identicos, 2 e 4 tambem, e os quatro quadrantes liam como uma mesa
+   * fotocopiada. Os quatro matizes sao separados de proposito (ambar ~40deg,
+   * violeta ~248deg, verde-agua ~168deg, rosa ~345deg): quatro pontos bem
+   * distantes na roda, para que dois assentos nunca sejam confundiveis num
+   * relance, nem por quem enxerga cor de forma diferente — a distancia e de
+   * matiz E de luminancia.
+   */
+  --color-seat-2: #3fc9a8;
+  --color-seat-2-bright: #8ff0d8;
+  --color-seat-2-deep: #146b56;
+  --color-seat-2-bg: rgba(63, 201, 168, 0.15);
+
+  --color-seat-3: #ef6f8e;
+  --color-seat-3-bright: #ffaec1;
+  --color-seat-3-deep: #8f2542;
+  --color-seat-3-bg: rgba(239, 111, 142, 0.16);
+
   /* Estados -------------------------------------------------------------- */
   --color-success: #3ecf8e;
   --color-success-bg: rgba(62, 207, 142, 0.14);

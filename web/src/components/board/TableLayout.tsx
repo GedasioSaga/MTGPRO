@@ -1,11 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { clsx } from 'clsx'
-import type { CardView, GameView, ObjectId, PlayerView } from '../../types/protocol'
-import { defenderObject, defenderPlayer } from '../../types/protocol'
+import type { CardView, Color, GameView, ObjectId, PlayerId, PlayerView } from '../../types/protocol'
+import { colorsOf, defenderObject, defenderPlayer } from '../../types/protocol'
 import { Card } from '../card/Card'
 import { CommanderDamage } from './CommanderDamage'
 import { CommandZonePile } from './CommandZonePile'
+import { COLORLESS_INK, DECK_INK } from './deckInk'
 import { ExilePile } from './ExilePile'
 import { GraveyardPile } from './GraveyardPile'
 import { ManaPool } from './PlayerBar'
@@ -14,6 +15,7 @@ import { StackPanel } from './StackPanel'
 import { TargetArrows } from './TargetArrows'
 import { buildCombatPlan } from './combatPlan'
 import type { CombatPlan } from './combatPlan'
+import { cssVars } from './boardVisuals'
 
 /**
  * A mesa de TRÊS e QUATRO jogadores.
@@ -285,6 +287,67 @@ function groupBattlefield(board: readonly CardView[]): BoardSlot[] {
   return [...nonland, ...landSlots]
 }
 
+// ---------------------------------------------------------------------------
+// Identidade do assento: quatro tapetes, não um fotocopiado quatro vezes
+// ---------------------------------------------------------------------------
+//
+// A barra (`docs/bar/spelltable-commander.png`) tem arte PRÓPRIA por
+// jogador; aqui os quatro poços de feltro compartilham a MESMA trama
+// (`.seat-mat`, App.css) e só se distinguiam por um brilho de canto que
+// alternava em duas cores em xadrez (`data-seat={player.id % 2}` abaixo,
+// consumido por `[data-seat]` em `design/theme.css`) — 1↔3 e 2↔4 caíam na
+// mesma cor, e a mesa lia como uma mesa fotocopiada, não quatro.
+//
+// A correção NÃO estende `playmatStore` para N assentos: `TableLayout` nunca
+// consumiu aquele store (é `Seat = 0 | 1` por construção, ver
+// `playmatZones.ts`), e o caminho caro seria dar ao usuário uma escolha de
+// arte por assento que a tela de 3-4 jogadores nunca teve. Em vez disso, o
+// assento deriva a identidade de algo que o `GameView` JÁ entrega: a cor do
+// comandante (CR 903.3, `CardView.isCommander`) aproxima a identidade de cor
+// do baralho (CR 903.4) sem precisar do `DeckInfo` que este componente nunca
+// recebeu. Comparado com as outras saídas cotadas:
+//   - arte do comandante como marca d'água: é a MESMA imagem que já aparece
+//     na carta — repetida grande atrás dela compete com o objeto que o olho
+//     deve encontrar primeiro, que continua sendo a carta.
+//   - geometria/rotação da trama por assento: barato, mas um brilho de canto
+//     sem cor já é sutil demais para o olho separar quatro quadrantes — girar
+//     a MESMA trama sem cor seria mais sutil ainda.
+//   - estender o store para N assentos: monta escolha de UI que o produto
+//     não pede aqui e reabre o mesmo raio de mudança que este arquivo evitou
+//     desde a rodada anterior.
+// Pigmento por cor em `deckInk.ts`, a MESMA paleta que o tapete de duelo usa
+// para o chão sem arte — é a mesma pergunta ("que cor é este baralho?") nos
+// dois lugares.
+
+/**
+ * Cores do(s) comandante(s) do jogador, em ordem WUBRG. Parceiro (CR 716) ou
+ * pano de fundo somam as duas máscaras — a identidade do baralho é a UNIÃO,
+ * não só a do primeiro comandante achado. `isCommander` já é `true` em
+ * qualquer zona (mão, zona de comando, campo, cemitério de um comandante que
+ * morreu), então isto continua valendo o jogo inteiro, não só enquanto o
+ * comandante está na zona de comando.
+ */
+function commanderColors(playerId: PlayerId, cards: Record<ObjectId, CardView>): Color[] {
+  let mask = 0
+  for (const card of Object.values(cards)) {
+    if (card.isCommander && card.owner === playerId) mask |= card.colors
+  }
+  return colorsOf(mask)
+}
+
+/**
+ * Até DOIS pigmentos por assento — mancha de canto, não tie-dye do tapete
+ * inteiro (a diferença de escopo com `Playmat.tsx`'s `groundPaint`, que
+ * cobre o chão inteiro porque lá é UM tapete só na tela; aqui são quatro).
+ * Baralho de 3+ cores mostra só os dois primeiros em ordem WUBRG: o mesmo
+ * piso de legibilidade que `fitCardWidth` já aplica à carta — mais que isso
+ * e o canto vira confete antes de virar identidade.
+ */
+function seatInk(colors: readonly Color[]): { primary: string; secondary: string | null } {
+  if (colors.length === 0) return { primary: COLORLESS_INK, secondary: null }
+  return { primary: DECK_INK[colors[0]], secondary: colors[1] !== undefined ? DECK_INK[colors[1]] : null }
+}
+
 const BOARD_GAP_PX = 6
 /** Mesmo piso que o código anterior já usava (`minmax(74px, …)`). */
 const BOARD_CARD_FLOOR_PX = 74
@@ -329,15 +392,32 @@ function SeatPanel({
     BOARD_CARD_FLOOR_PX,
     BOARD_CARD_CEIL_PX,
   )
+  const ink = seatInk(commanderColors(player.id, cards))
 
   return (
     <section
-      data-seat={player.id % 2}
+      // `player.id` CRU, não `% 2`. O xadrez de dois vinha do duelo, onde só
+      // existem dois assentos; numa mesa de quatro ele dava a MESMA cor para
+      // 1 e 3, e para 2 e 4. `player.id` é o único campo do `GameView` que
+      // não pode colidir entre assentos — a cor do comandante pode (os quatro
+      // jogando o mesmo baralho é o teste padrão da mesa espelho, e hoje só
+      // há dois decks legais em Commander), então ela tinge o FELTRO abaixo
+      // e o assento decide o acento.
+      data-seat={player.id}
+      data-active={active ? '' : undefined}
       className={clsx(
         'seat-mat flex min-h-0 flex-col gap-2 rounded-lg p-3',
-        active ? 'ring-1 ring-accent/60' : '',
         player.hasLost ? 'opacity-45' : '',
       )}
+      style={cssVars({
+        '--seat-ink': ink.primary,
+        // `?? 'transparent'`: baralho monocor não tem segundo brilho. O CSS
+        // já cai em `var(--seat-ink-2, transparent)` sozinho se a variável
+        // nunca for definida, mas setar explícito aqui deixa o estado "sem
+        // segunda cor" no mesmo lugar que o estado "com segunda cor" — um só
+        // caminho de dados, não CSS cobrindo o buraco que o JS deixou.
+        '--seat-ink-2': ink.secondary ?? 'transparent',
+      })}
       aria-label={`Jogador ${player.id + 1}: ${player.name}`}
     >
       <header className="flex items-center gap-3">

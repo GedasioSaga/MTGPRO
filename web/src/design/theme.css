@@ -65,6 +65,29 @@
     --accent-bg: var(--color-seat-0-bg);
   }
 
+  /*
+   * Assentos 2 e 3 so aparecem na mesa de Commander (`TableLayout.tsx`), que
+   * escreve `data-seat={player.id}` cru — o duelo continua sendo 0 e 1 e nao
+   * ve estas duas regras. Elas ficam aqui, e nao em `App.css` junto do
+   * `.seat-mat`, porque o mapeamento assento -> acento e UM so: quem quiser
+   * saber "de que cor e o assento 3" olha um lugar, nao dois.
+   */
+  [data-active-player='2'],
+  [data-seat='2'] {
+    --accent: var(--color-seat-2);
+    --accent-bright: var(--color-seat-2-bright);
+    --accent-deep: var(--color-seat-2-deep);
+    --accent-bg: var(--color-seat-2-bg);
+  }
+
+  [data-active-player='3'],
+  [data-seat='3'] {
+    --accent: var(--color-seat-3);
+    --accent-bright: var(--color-seat-3-bright);
+    --accent-deep: var(--color-seat-3-deep);
+    --accent-bg: var(--color-seat-3-bg);
+  }
+
   html,
   body,
   #root {
