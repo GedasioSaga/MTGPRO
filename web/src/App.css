@@ -1858,6 +1858,71 @@
 }
 
 /* --------------------------------------------------------------------------
+ * Mesa de 3-4 jogadores: o poço de feltro do assento
+ *
+ * `TableLayout` não tem os dois playmats do duelo — `playmatZones.ts` é
+ * `Seat = 0 | 1` por construção, e esticar aquela geometria para um terceiro
+ * ou quarto assento seria forçar um objeto de DUELO a virar outra coisa. Em
+ * vez disso, cada assento ganha a MATERIALIDADE do mat (feltro, grão,
+ * costura) sem a geometria dele: sem zona serigrafada, sem SVG de contorno,
+ * sem arte por assento — a mesa de 3-4 não tem seleção de arte por jogador
+ * (`playmatStore` também é `[Seat0, Seat1]`), e inventar uma capa de arte só
+ * para este caso trocaria um problema pequeno por um grande.
+ *
+ * SÃO QUATRO POÇOS NA MESMA TELA, não um. Por isso a receita é mais contida
+ * que `.playmat`: sem `__art`/`__wash` de imagem (não há imagem), sem SVG de
+ * zona, um `radial-gradient` de acento por assento em vez de tie-dye de cor
+ * de baralho. O objeto que o olho deve achar primeiro continua sendo a
+ * carta — o poço é chão, não palco.
+ *
+ * `position: relative` é seguro aqui: `.zone-pile` (App.css:1596) já é o
+ * próprio ancestral posicionado da folha de cemitério/exílio, então isto não
+ * muda onde aquele popover ancora.
+ * ----------------------------------------------------------------------- */
+
+.seat-mat {
+  position: relative;
+  background-color: var(--color-felt);
+  background-image:
+    /* Acento do assento, um brilho de canto — não um mat inteiro tingido:
+       quatro tapetes coloridos ao mesmo tempo brigam entre si antes de
+       brigar com a carta. */
+    radial-gradient(60% 55% at 12% -6%, color-mix(in oklab, var(--accent) 20%, transparent), transparent 70%),
+    /* Vinheta interna: fecha a composição do poço sem escurecer o centro,
+       onde o campo de batalha vive. */
+    radial-gradient(120% 100% at 50% 108%, rgba(0, 0, 0, 0.4), transparent 60%),
+    /* Trama do feltro — mesmo ladrilho do tapete de duelo, mesma escala, para
+       o material ler como o MESMO tecido em toda a mesa. */
+    var(--mat-felt),
+    linear-gradient(176deg, var(--color-felt-light) 0%, var(--color-felt) 46%, var(--color-felt-deep) 100%);
+  background-size:
+    auto,
+    auto,
+    var(--mat-felt-tile) var(--mat-felt-tile),
+    auto;
+  background-blend-mode: screen, normal, soft-light, normal;
+  border: 1px solid color-mix(in oklab, var(--color-felt-seam) 55%, transparent);
+  box-shadow:
+    /* debrum: a mesma fita clara por dentro da borda que `.playmat` usa */
+    inset 0 0 0 1px rgba(226, 244, 255, 0.06),
+    inset 0 2px 10px rgba(0, 0, 0, 0.5),
+    0 1px 0 var(--color-edge-hair);
+}
+
+/* Costura: tracejado de máquina por dentro do debrum. O mesmo detalhe que
+   diz "tecido" no tapete de duelo (`playmat.css`, `.playmat::before`), só que
+   o inset é menor — o poço é bem mais raso que meia mesa. */
+.seat-mat::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 6px;
+  border: 1px dashed rgba(232, 246, 255, 0.13);
+  border-radius: calc(var(--radius-lg) - 4px);
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
  * Setas de alvo
  * ----------------------------------------------------------------------- */
 

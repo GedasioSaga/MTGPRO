@@ -11,6 +11,7 @@ import { GraveyardPile } from './GraveyardPile'
 import { ManaPool } from './PlayerBar'
 import { PhaseTrack } from './PhaseTrack'
 import { StackPanel } from './StackPanel'
+import { TargetArrows } from './TargetArrows'
 import { buildCombatPlan } from './combatPlan'
 import type { CombatPlan } from './combatPlan'
 
@@ -25,10 +26,14 @@ import type { CombatPlan } from './combatPlan'
  * multiplayer — vida, contagens de zona, campo de batalha e quem está atacando
  * quem.
  *
- * **Isto ainda não é o acabamento visual.** Não há tapete, nem perspectiva, nem
- * setas de alvo; o polimento da mesa de três e quatro é trabalho separado. O
- * que esta vista garante é correção: nenhum jogador some, nenhuma vida fica
- * fora da tela e o combate é lido pelo nome do defensor, não pela posição.
+ * O acabamento reusa a MATERIALIDADE do tapete de duelo (feltro, grão, debrum
+ * costurado — ver `.seat-mat` em `App.css`) sem herdar a geometria dele: não
+ * há dois mats com costura no meio, e sim quatro poços de feltro num grid, um
+ * por assento. `TargetArrows` também entra aqui — ele já existe para o duelo
+ * e só precisava de âncora: `data-player-portrait`/`data-player-id` no
+ * cabeçalho do assento, `data-card-id` em cada carta do campo. Sem eles
+ * `anchorRect` (ver `TargetArrows.tsx`) já recusa o alvo com segurança — o
+ * vetor não aparecia, não aparecia torto.
  */
 export function TableLayout({
   view,
@@ -109,6 +114,8 @@ export function TableLayout({
         />
         <StackPanel stack={view.stack} cards={cards} players={view.players} />
       </div>
+
+      <TargetArrows view={view} plan={plan} />
     </div>
   )
 }
@@ -327,14 +334,22 @@ function SeatPanel({
     <section
       data-seat={player.id % 2}
       className={clsx(
-        'metal-well flex min-h-0 flex-col gap-2 rounded-lg p-3',
+        'seat-mat flex min-h-0 flex-col gap-2 rounded-lg p-3',
         active ? 'ring-1 ring-accent/60' : '',
         player.hasLost ? 'opacity-45' : '',
       )}
       aria-label={`Jogador ${player.id + 1}: ${player.name}`}
     >
       <header className="flex items-center gap-3">
-        <span className="metal-plate accent-ring numeral grid size-8 shrink-0 place-items-center rounded-full text-[14px] text-accent-bright">
+        {/* Âncora do dano de arrombamento (`TargetArrows.tsx:161`) — mesmo
+            atributo que `Portrait` desenha em `PlayerBar.tsx` para o duelo.
+            O assento de 3-4 não monta `CombatSeam`, então esta âncora só vira
+            alvo de vetor se o combate ganhar leitura própria aqui um dia; até
+            lá é barata e não muda nada visível. */}
+        <span
+          data-player-portrait={player.id}
+          className="metal-plate accent-ring numeral grid size-8 shrink-0 place-items-center rounded-full text-[14px] text-accent-bright"
+        >
           {player.id + 1}
         </span>
         <span className="min-w-0 flex-1 truncate text-[14px] text-ink-strong">{player.name}</span>
@@ -357,7 +372,13 @@ function SeatPanel({
 
         <ManaPool player={player} />
 
+        {/* Âncora da seta de alvo (`TargetArrows.tsx`'s `playerAnchor`, que lê
+            `data-player-id`): mesmo par `data-player-id`/`data-fx-player`
+            que `PlayerLife` desenha na vida serigrafada do duelo — é onde o
+            dano de mágica e a vida flutuante do `FxLayer` pousam. */}
         <span
+          data-player-id={player.id}
+          data-fx-player={player.id}
           className="font-display text-[30px] leading-none tabular-nums text-life"
           title="Pontos de vida"
         >
@@ -371,7 +392,17 @@ function SeatPanel({
       </header>
 
       <div className="flex items-center gap-2">
-        <p className="caps text-hud text-ink-faint">
+        {/* `data-fx-hand`: a âncora de onde o `CastBeam` faz a mágica sair ao
+            ser conjurada. Sem ela, `fxAnchors.ts::handPoint` cai no fallback
+            `{x: w*0.5, y: h*0.1|0.9}` — metade da TELA, geometria de duelo —
+            e o feixe atravessa três quadrantes saindo do topo-centro em vez
+            do assento de quem conjurou. Medido: era o objeto MAIS brilhante
+            e maior da tela quando disparava, e em Commander dispara o tempo
+            todo.
+            A mão não é desenhada aqui (ficou de fora por espaço), mas ela TEM
+            representação: esta contagem. É de onde a carta sai, do ponto de
+            vista de quem assiste. */}
+        <p className="caps text-hud text-ink-faint" data-fx-hand={player.id}>
           mão {player.handCount} · deck {player.libraryCount} · terrenos{' '}
           {player.landsPlayedThisTurn}/{player.maxLandsPerTurn}
         </p>
@@ -440,7 +471,19 @@ function SeatPanel({
           <p className="text-[12px] text-ink-faint">campo vazio</p>
         ) : (
           slots.map((slot) => (
-            <div key={slot.key} className="relative" style={{ width: cardWidth, aspectRatio: '5 / 7' }}>
+            <div
+              key={slot.key}
+              // `data-card-id`/`data-fx-card`: mesmo par que `CardSlot.tsx`
+              // desenha no duelo (ver comentário lá). Sem isto uma seta de
+              // alvo mirando uma criatura, ou o flash de dano do `FxLayer`,
+              // não achava onde pousar nesta mesa — `anchorRect` já recusa
+              // com segurança quando falta, então o sintoma era vetor
+              // ausente, não vetor torto.
+              data-card-id={slot.card.id}
+              data-fx-card={slot.card.id}
+              className="relative"
+              style={{ width: cardWidth, aspectRatio: '5 / 7' }}
+            >
               <Card
                 card={slot.card}
                 size="board"
