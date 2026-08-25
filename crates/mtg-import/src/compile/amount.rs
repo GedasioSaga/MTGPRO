@@ -48,12 +48,81 @@ fn parse_dynamic_amount(t: &str) -> Option<Parsed<Value>> {
     if let Some(found) = characteristic_of(t) {
         return Some(Ok(found));
     }
+    if let Some(found) = that_quantity(t) {
+        return Some(found);
+    }
     // "equal to" é conectivo, não quantidade: quem escreve "damage equal to the
     // number of X" quer o mesmo valor de quem escreve "the number of X".
     let counted = t
         .strip_prefix("the number of ")
         .or_else(|| t.strip_prefix("equal to the number of "))?;
     Some(count_of(counted))
+}
+
+/// "that many" / "that much": o número que o PASSO ANTERIOR desta mesma
+/// resolução produziu (CR 608.2h) — nunca recalculado, sempre o
+/// [`Value::ChosenNumber`] que `engine/resolve.rs::note_produced` gravou.
+///
+/// Só é reconhecido quando [`allow_chosen_number`] já ligou o sinal para a
+/// frase atual — ver o comentário dele. Sem o sinal, `None`: a chamadora cai
+/// no motivo genérico `quantidade 'that many'`, o MESMO texto que já reprovava
+/// antes desta função existir, porque a forma sem passo anterior (gatilho que
+/// fala do próprio evento, "whenever you gain life, put that many counters")
+/// não tem de onde tirar o número — quem produziu foi o EVENTO que disparou o
+/// gatilho, não um passo desta resolução, e o motor não guarda isso em lugar
+/// nenhum que `Value` alcance hoje.
+///
+/// "that many cards"/"that many card" chegam com o substantivo colado quando a
+/// frase é recursiva por dentro de [`sum_of`] ("draw that many cards plus
+/// one", Heartwarming Redemption): `parse_card_count` só descasca " cards" da
+/// PONTA da frase inteira, e aqui a frase inteira é "that many cards plus
+/// one", não "that many cards". Descascar de novo aqui, no ponto que os dois
+/// caminhos atravessam, evita fazer o mesmo descascamento em cada chamadora.
+fn that_quantity(t: &str) -> Option<Parsed<Value>> {
+    let bare = t.strip_suffix(" cards").or_else(|| t.strip_suffix(" card")).unwrap_or(t);
+    if !matches!(bare, "that many" | "that much") {
+        return None;
+    }
+    chosen_number_available().then_some(Ok(Value::ChosenNumber))
+}
+
+// ---------------------------------------------------------------------------
+// Sinal de "há passo anterior produtor" — ver `that_quantity`.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// Verdadeiro só enquanto a frase que está sendo compilada É a segunda (ou
+    /// além) de uma sequência cujo passo anterior já é um dos que
+    /// `engine/resolve.rs::note_produced` cobre (comprar, descartar, moer,
+    /// sacrificar, causar dano, ganhar/perder vida, criar ficha, pôr
+    /// marcador). Quem liga é `effect::parse_effect_block`/`effect::then_sequence`,
+    /// os dois pontos do compilador que montam uma sequência de frases da
+    /// MESMA habilidade — nunca o disparo de um gatilho, que é outra
+    /// resolução e não tem "passo anterior" nenhum aqui.
+    static CHOSEN_NUMBER_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// RAII do sinal acima: liga na criação, e ao sair de escopo restaura o valor
+/// de ANTES (não desliga direto) — frase composta pode aninhar duas sequências
+/// ("A, then B. C, then that many D" não existe no oráculo, mas o guarda
+/// aninhando certo custa uma linha e evita depender de isso nunca acontecer).
+/// Espelha `TriggerAntecedent` em `selector.rs`, o mesmo padrão para o
+/// pronome de gatilho.
+pub(super) struct ChosenNumberSource(bool);
+
+impl Drop for ChosenNumberSource {
+    fn drop(&mut self) {
+        CHOSEN_NUMBER_SOURCE.with(|cell| cell.set(self.0));
+    }
+}
+
+pub(super) fn allow_chosen_number() -> ChosenNumberSource {
+    let previous = CHOSEN_NUMBER_SOURCE.with(|cell| cell.replace(true));
+    ChosenNumberSource(previous)
+}
+
+fn chosen_number_available() -> bool {
+    CHOSEN_NUMBER_SOURCE.with(|cell| cell.get())
 }
 
 /// "its power", "that creature's toughness", "~'s mana value" — característica
@@ -186,7 +255,15 @@ pub(super) fn parse_card_count(text: &str) -> Parsed<Value> {
     // da mão no momento da resolução, que é exatamente `CardsInHandOf`. Fixar
     // um número aqui descartaria cartas a menos — ou a mais — dependendo do
     // turno. (24/08/2026)
-    if t == "your hand" {
+    //
+    // "discard all the cards in your hand" é a MESMA instrução por extenso —
+    // Tolarian Winds, Decaying Time Loop, Heartwarming Redemption e toda a
+    // família "descarte a mão, então compre aquela quantidade" usam esta
+    // forma, não a curta. Duas frases, um valor só: `CardsInHandOf` já é
+    // recalculado na hora do descarte (resolve.rs), então "all the cards"
+    // não precisa de contagem própria — é a mesma garantia da forma curta.
+    // (24/08/2026)
+    if matches!(t, "your hand" | "all the cards in your hand") {
         return Ok(Value::CardsInHandOf(PlayerRef::You));
     }
     // "for each" multiplica a compra pelo tamanho de um conjunto; com o número
@@ -447,5 +524,50 @@ mod quantidade_tests {
                 Filter::Any,
             ])
         );
+    }
+
+    /// "that many"/"that much" (CR 608.2h): SEM o sinal de `allow_chosen_number`
+    /// ligado, `parse_amount` recusa com o MESMO motivo genérico de antes desta
+    /// rodada — "whenever you gain life, put that many counters" não tem passo
+    /// anterior nesta resolução de onde tirar o número (o número está no
+    /// EVENTO que disparou o gatilho, que o motor não expõe como `Value`
+    /// hoje), e aceitar em silêncio compraria/ganharia zero sem avisar.
+    #[test]
+    fn that_many_sem_sinal_continua_reprovando() {
+        let erro = parse_amount("that many").unwrap_err();
+        assert_eq!(erro.reason, "quantidade 'that many'");
+        assert!(parse_amount("that much").is_err());
+    }
+
+    /// Com o sinal ligado (o que `effect::parse_effect_block`/`then_sequence`
+    /// fazem depois de uma frase produtora), as duas formas — e a forma com o
+    /// substantivo colado que `sum_of` produz recursivamente ("that many
+    /// cards plus one", Heartwarming Redemption) — viram `ChosenNumber`.
+    #[test]
+    fn that_many_com_sinal_vira_chosen_number() {
+        let _guard = allow_chosen_number();
+        assert_eq!(valor("that many"), Value::ChosenNumber);
+        assert_eq!(valor("that much"), Value::ChosenNumber);
+        assert_eq!(valor("that many cards"), Value::ChosenNumber);
+        assert_eq!(
+            valor("that many cards plus one"),
+            Value::Add(Box::new(Value::ChosenNumber), Box::new(Value::Const(1)))
+        );
+    }
+
+    /// O sinal é um RAII de pilha, não uma trava: sair do escopo restaura o
+    /// valor de ANTES, não desliga incondicionalmente — do jeito que
+    /// `TriggerAntecedent` já funciona em `selector.rs` para o pronome de
+    /// gatilho. Sem isto, uma frase produtora aninhada dentro de outra
+    /// deixaria o sinal ligado por engano depois de sair do escopo interno.
+    #[test]
+    fn sinal_restaura_o_valor_de_fora_ao_sair_do_escopo() {
+        let _fora = allow_chosen_number();
+        assert!(chosen_number_available());
+        {
+            let _dentro = allow_chosen_number();
+            assert!(chosen_number_available());
+        }
+        assert!(chosen_number_available(), "saiu do escopo interno, o de fora continua ligado");
     }
 }

@@ -149,6 +149,27 @@ pub enum ManaProduction {
     OneOf(Vec<ManaSymbol>),
     /// Quantidade dependente do estado do jogo.
     Dynamic { symbol: ManaSymbol, amount: Value },
+    /// N mana de uma cor escolhida dentro de um cardápio **calculado em jogo**
+    /// — Fellwar Stone, Exotic Orchard, Reflecting Pool, Mox Amber.
+    ///
+    /// Existe como variante de `ManaProduction`, e não só como
+    /// [`Effect::AddManaRestricted`], porque a diferença não é cosmética: CR
+    /// 605.1a diz que habilidade de mana **não usa a pilha e não pode ser
+    /// respondida**. Compilada como habilidade ativada comum, a carta até
+    /// funciona, mas joga diferente — e, pior, some de
+    /// `engine/cast.rs::collect_sources`, que é a única lista que o
+    /// solucionador de mana consulta. Um bot que precise de {U} no meio do
+    /// pagamento de outra mágica simplesmente não enxerga o Fellwar Stone.
+    ///
+    /// O cardápio vazio é resposta legítima e **não** vira "as cinco cores":
+    /// Exotic Orchard sem terreno do oponente na mesa produz mana nenhum, e
+    /// tanto `production_units` quanto `produced_mana` devolvem lista vazia.
+    ///
+    /// Quem calcula o conjunto é `engine/query.rs::color_pool`. Note que
+    /// `producible_colors` (mesmo arquivo) devolve **nada** para esta variante,
+    /// de propósito: sem isso, dois Exotic Orchards, um de cada lado da mesa,
+    /// se perguntariam a cor um ao outro em recursão infinita.
+    Restricted { count: u8, pool: ColorPool },
 }
 
 /// CR 601.2f — custo adicional impresso na carta ("como custo adicional para

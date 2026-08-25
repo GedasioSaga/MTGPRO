@@ -4,12 +4,12 @@
 # NAO editar a mao. Numero que cai = carta que parou de compilar.
 cards=500
 catalog.total=500
-catalog.playable=130
+catalog.playable=131
 pauper.total=179
-pauper.playable=81
+pauper.playable=82
 standard.total=88
 standard.playable=20
 modern.total=355
-modern.playable=105
+modern.playable=106
 common_uncommon.total=324
-common_uncommon.playable=114
+common_uncommon.playable=115

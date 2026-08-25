@@ -14,7 +14,7 @@ use mtg_core::ir::{Effect, Filter, ModalOption, ObjRef, PlayerRef, Selector, Val
 
 use crate::parse::{Parsed, Unsupported};
 
-use super::amount::parse_amount;
+use super::amount::{allow_chosen_number, parse_amount};
 use super::cost;
 use super::effect_object;
 use super::registry;
@@ -57,6 +57,13 @@ pub(super) fn parse_effect_block(lower: &str, targets: &mut Targets) -> Parsed<E
                 continue;
             }
         }
+        // "that many"/"that much" da frase que vem só é o número que uma
+        // frase ANTERIOR desta mesma habilidade produziu (Corrupt: "~ deals
+        // damage equal to... You gain that much life."). O sinal liga só
+        // quando já existe uma frase produtora antes desta — nunca na
+        // primeira, que não tem "antes" nenhum. Ver `produces_chosen_number`
+        // e `amount::allow_chosen_number`.
+        let _chosen = effects.iter().any(produces_chosen_number).then(allow_chosen_number);
         effects.push(parse_sentence(&sentence, targets)?);
     }
     match effects.len() {
@@ -292,6 +299,12 @@ pub(super) fn then_sequence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> 
     let mark = t.specs.len();
     let mut effects = Vec::with_capacity(clauses.len());
     for clause in clauses {
+        // Mesmo sinal de `parse_effect_block`, aqui para o par mais comum da
+        // família: "discard N cards, then draw that many cards" (Cathartic
+        // Pyre, Decaying Time Loop, Tolarian Winds...). Só liga depois que UMA
+        // oração já produtora entrou em `effects` — a primeira nunca tem
+        // sinal, porque "that many" nela não teria de onde vir.
+        let _chosen = effects.iter().any(produces_chosen_number).then(allow_chosen_number);
         match parse_sentence(clause, t) {
             Ok(effect) => effects.push(effect),
             Err(_) => {
@@ -307,6 +320,29 @@ pub(super) fn then_sequence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> 
 /// dito na oração anterior.
 fn inherits_subject(clause: &str) -> bool {
     clause.split_whitespace().next().is_some_and(|verb| verb.ends_with('s'))
+}
+
+/// Famílias que `engine/resolve.rs::note_produced` grava em `ctx.chosen_number`
+/// ao executar — espelha a lista do comentário dele exatamente. É o que decide
+/// se "that many"/"that much" na frase SEGUINTE desta habilidade tem de onde
+/// tirar o número: sem uma destas antes, o valor seria o de uma resolução que
+/// nunca aconteceu (ou o lixo que sobrou de uma anterior), e a carta jogaria
+/// errado sem avisar. Cresce junto com a lista de lá — nunca sozinha.
+fn produces_chosen_number(effect: &Effect) -> bool {
+    match effect {
+        Effect::DealDamage { .. }
+        | Effect::DealDamageToPlayer { .. }
+        | Effect::GainLife { .. }
+        | Effect::LoseLife { .. }
+        | Effect::DrawCards { .. }
+        | Effect::Discard { .. }
+        | Effect::Mill { .. }
+        | Effect::Sacrifice { .. }
+        | Effect::CreateToken { .. }
+        | Effect::AddCounters { .. } => true,
+        Effect::Sequence(list) => list.iter().any(produces_chosen_number),
+        _ => false,
+    }
 }
 
 /// "~ deals 3 damage to any target", "~ deals damage equal to its power to
@@ -932,6 +968,139 @@ mod tests_unless_pays {
             out.def.spell_effect,
             Some(Effect::CounterSpell { unless_pays: Some(Cost::Mana(_)), .. })
         ));
+    }
+}
+
+/// Família "that many"/"that much" (`Value::ChosenNumber`, CR 608.2h). Módulo
+/// próprio pelo mesmo motivo dos de cima: sessão paralela editando a mesma
+/// família em `amount.rs` ao mesmo tempo, sem colidir aqui.
+///
+/// O motor (leitor em `query.rs`, escritor em `resolve.rs::note_produced`) já
+/// tinha cobertura própria antes desta rodada —
+/// `crates/mtg-core/tests/interactions_multiplicador_dano.rs::chosen_number_guarda_o_que_o_descarte_realizou`
+/// prova o lado do motor com IR montado à mão. O que faltava, e o que estes
+/// testes provam, é o COMPILADOR emitir esse IR a partir do texto de oráculo —
+/// e recusar a forma que o motor não pode representar com fidelidade (mais de
+/// um jogador produzindo o número na mesma resolução).
+#[cfg(test)]
+mod tests_that_many {
+    use mtg_core::ir::{Effect, PlayerRef, Value};
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn card(name: &str, type_line: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some(type_line.to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Tolarian Winds, texto de oráculo real (conferido em `data/catalog.db`,
+    /// 24/08/2026): "descarte, então compre aquela quantidade" no ponto mais
+    /// simples da família — uma frase só, um `, then` só.
+    ///
+    /// VERMELHO antes desta rodada: `parse_amount` não tinha forma nenhuma
+    /// para "that many", e "discard all the cards in your hand" (por extenso,
+    /// não a forma curta "discard your hand") também não tinha entrada em
+    /// `parse_card_count` — as duas faltavam para este teste ficar verde.
+    #[test]
+    fn descarte_a_mao_entao_compre_aquela_quantidade() {
+        let out = compile_card(
+            &card(
+                "Probe Tolarian Winds",
+                "Sorcery",
+                "{2}{U}",
+                "Discard all the cards in your hand, then draw that many cards.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::Discard {
+                    count: Value::CardsInHandOf(PlayerRef::You),
+                    player: PlayerRef::You,
+                    filter: mtg_core::ir::Filter::Any,
+                    random: false,
+                },
+                Effect::DrawCards { count: Value::ChosenNumber, player: PlayerRef::You },
+            ]))
+        );
+    }
+
+    /// Foul-Tongue Shriek, texto real: duas FRASES (ponto, não `, then`) da
+    /// mesma mágica — o sinal de "há passo anterior produtor" tem de atravessar
+    /// `parse_effect_block`, não só `then_sequence`.
+    #[test]
+    fn duas_frases_da_mesma_magica_tambem_contam() {
+        let out = compile_card(
+            &card(
+                "Probe Foul-Tongue Shriek",
+                "Sorcery",
+                "{3}{B}",
+                "Target opponent loses 1 life for each attacking creature you control. You gain that much life.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        assert!(
+            matches!(steps.as_slice(), [Effect::LoseLife { .. }, Effect::GainLife { amount: Value::ChosenNumber, .. }]),
+            "segunda frase tinha de ler ChosenNumber da primeira: {steps:?}"
+        );
+    }
+
+    /// RECUSA — Ageless Entity, texto real: "that many" aqui é o tanto de vida
+    /// ganho no EVENTO que disparou o gatilho, não um passo anterior desta
+    /// resolução (a habilidade só tem ESTE passo). Sem antecedente, o sinal
+    /// nunca liga, e a carta continua reprovando pelo mesmo motivo de antes
+    /// desta rodada — não pode silenciosamente virar "ganha 0 marcadores".
+    #[test]
+    fn gatilho_sem_passo_anterior_continua_recusado() {
+        let out = compile_card(
+            &card(
+                "Probe Ageless Entity",
+                "Creature — Test",
+                "{2}{W}{W}",
+                "Whenever you gain life, put that many +1/+1 counters on this creature.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "gatilho sem passo anterior não pode virar jogável");
+    }
+
+    /// RECUSA — Awaken the Erstwhile, texto real: "each player" produz um
+    /// número POR JOGADOR, e `Value::ChosenNumber` só guarda um. O contrato
+    /// documentado em `engine/resolve.rs::note_produced` proíbe isto
+    /// explicitamente, e a recusa já vem de graça de `inherits_subject`
+    /// (verbo "creates" em terceira pessoa depois de ", then" — sujeito
+    /// herdado de "each player", não singular): este teste é o que garante
+    /// que nenhuma mudança futura na família reabre essa porta sem querer.
+    #[test]
+    fn multiplos_jogadores_produzindo_continua_recusado() {
+        let out = compile_card(
+            &card(
+                "Probe Awaken the Erstwhile",
+                "Sorcery",
+                "{4}{B}",
+                "Each player discards all the cards in their hand, then creates that many 2/2 black Zombie creature tokens.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "forma de vários jogadores não pode entrar jogável");
     }
 }
 

@@ -83,6 +83,12 @@ fn absorb_production(production: &ManaProduction, set: &mut ColorSet) {
         // que o Prophetic Prism continua incolor e o Birds of Paradise continua
         // só verde.
         ManaProduction::AnyColor(_) => {}
+        // 24/08/2026 — mesmo caso, e não "as cores do cardápio": CR 903.4 lê os
+        // **símbolos** do texto, e "any color that a land an opponent controls
+        // could produce" não tem símbolo colorido nenhum. Fellwar Stone e
+        // Exotic Orchard têm identidade de cor vazia e continuam legais em
+        // qualquer deck de Commander.
+        ManaProduction::Restricted { .. } => {}
     }
 }
 

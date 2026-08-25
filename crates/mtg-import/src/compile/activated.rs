@@ -38,7 +38,7 @@
 //! está reportado; nada aqui muda quando ele chegar.
 
 use mtg_core::card::{Ability, ActivatedAbility, ManaAbility, ManaProduction};
-use mtg_core::ir::{Condition, Effect, TimingRestriction};
+use mtg_core::ir::{ColorPool, Condition, Effect, TimingRestriction};
 
 use crate::parse::{parse_mana_cost, parse_word_number, Parsed, Unsupported};
 
@@ -379,7 +379,22 @@ pub(super) fn parse_activated(lower: &str, original: &str) -> Parsed<Vec<Ability
     // `parse_mana_ability`, acima na lista de regras. Chegar aqui significa que
     // a carona não compilou — e aí a reprova é a resposta certa: a carta sem a
     // carona jogaria de graça o que a impressa cobra.
-    if targets.specs.is_empty() && produz_mana(body) {
+    //
+    // Exceção (24/08/2026): quando `effect` saiu como `AddManaRestricted` de
+    // cardápio (`ColorPool::CouldProduce`/`ColorsOf` — ver
+    // `effect_player::restricted_pool_mana`), não é carona que falhou é
+    // `ManaProduction` que não tem onde guardar a restrição (Fellwar Stone,
+    // Exotic Orchard, Mox Amber e afins; a variante que falta é item de peso
+    // 22 do plano desta rodada, fora deste escopo). Reprovar aqui jogaria a
+    // carta inteira fora; deixá-la virar ativada comum é regra pior — usa a
+    // pilha, pode ser respondida, `engine/cast.rs::collect_sources` não a
+    // soma como fonte para pagar custo — mas ainda produz o mana certo quando
+    // o jogador ativa, o que é melhor que a carta não fazer nada.
+    let e_cardapio_de_mana = matches!(
+        &effect,
+        Effect::AddManaRestricted { pool: ColorPool::CouldProduce(_) | ColorPool::ColorsOf(_), .. }
+    );
+    if targets.specs.is_empty() && produz_mana(body) && !e_cardapio_de_mana {
         return Err(Unsupported::new(
             "habilidade de mana com cláusula-carona (CR 605.1a)".to_string(),
         ));
@@ -587,5 +602,109 @@ mod tests {
         // e ela usa a pilha de verdade.
         let a = so_ativada("{T}: Exile target land card from a graveyard. Add one mana of any color");
         assert!(!a.targets.is_empty());
+    }
+
+    /// Fellwar Stone, carta real do catálogo (id 19066). Sem a exceção de
+    /// 24/08/2026 este texto reprova em `parse_activated` com "habilidade de
+    /// mana com cláusula-carona (CR 605.1a)" — `ColorPool` não tem onde entrar
+    /// em `ManaProduction`. Com a exceção vira ativada comum com o `Effect`
+    /// certo: pior regra (usa a pilha), mas produz o mana da carta.
+    #[test]
+    fn fellwar_stone_vira_ativada_com_cardapio_do_oponente() {
+        let par = "{T}: Add one mana of any color that a land an opponent controls could produce";
+        assert!(mana(&par.to_lowercase()).is_empty(), "não deveria virar habilidade de mana");
+        let a = so_ativada(par);
+        assert_eq!(
+            a.effect,
+            Effect::AddManaRestricted {
+                count: mtg_core::ir::Value::Const(1),
+                player: mtg_core::ir::PlayerRef::You,
+                pool: ColorPool::CouldProduce(mtg_core::ir::Selector {
+                    zone: mtg_core::ir::ZoneScope::Battlefield,
+                    filter: mtg_core::ir::Filter::HasType(mtg_core::types::CardType::Land),
+                    owner_scope: Some(mtg_core::ir::PlayerRef::Opponents),
+                    max: None,
+                }),
+            }
+        );
+    }
+
+    /// Mox Amber (id 15582): cardápio é `ColorsOf`, não `CouldProduce` — a cor
+    /// vem da CARACTERÍSTICA do permanente, não do que ele produziria de mana.
+    #[test]
+    fn mox_amber_vira_ativada_com_cardapio_colorsof() {
+        let par = "{T}: Add one mana of any color among legendary creatures and planeswalkers you control";
+        let a = so_ativada(par);
+        let Effect::AddManaRestricted { pool: ColorPool::ColorsOf(sel), .. } = a.effect else {
+            panic!("esperava ColorsOf, veio {:?}", a.effect);
+        };
+        assert_eq!(sel.owner_scope, Some(mtg_core::ir::PlayerRef::You));
+        assert_eq!(sel.zone, mtg_core::ir::ZoneScope::Battlefield);
+    }
+
+    /// Star Compass (id 23167): "a BASIC land you control" é recorte de
+    /// SUPERTIPO, não só de dono — a rodada 9 já quebrou a cara nisso uma vez.
+    #[test]
+    fn star_compass_recorta_por_terreno_basico() {
+        let par = "{T}: Add one mana of any color that a basic land you control could produce";
+        let a = so_ativada(par);
+        let Effect::AddManaRestricted { pool: ColorPool::CouldProduce(sel), .. } = a.effect else {
+            panic!("esperava CouldProduce, veio {:?}", a.effect);
+        };
+        assert_eq!(
+            sel.filter,
+            mtg_core::ir::Filter::And(vec![
+                mtg_core::ir::Filter::HasSupertype(mtg_core::types::Supertype::Basic),
+                mtg_core::ir::Filter::HasType(mtg_core::types::CardType::Land),
+            ])
+        );
+        assert_eq!(sel.owner_scope, Some(mtg_core::ir::PlayerRef::You));
+    }
+
+    /// The Grey Havens (id 20610): cardápio em CEMITÉRIO, não campo de
+    /// batalha — a variante graveyard de `parse_pool_selector`.
+    #[test]
+    fn grey_havens_recorta_no_cemiterio() {
+        let par = "{T}: Add one mana of any color among legendary creature cards in your graveyard";
+        let a = so_ativada(par);
+        let Effect::AddManaRestricted { pool: ColorPool::ColorsOf(sel), .. } = a.effect else {
+            panic!("esperava ColorsOf, veio {:?}", a.effect);
+        };
+        assert_eq!(sel.zone, mtg_core::ir::ZoneScope::Graveyard);
+        assert_eq!(sel.owner_scope, Some(mtg_core::ir::PlayerRef::You));
+    }
+
+    /// Benthic Explorers (id 36593): "that land could produce" é anáfora para
+    /// o terreno ESPECÍFICO desvirado no custo, não um conjunto do tabuleiro.
+    /// Continua sem compilar dos dois lados — mana ability (sem `ColorPool`) e
+    /// ativada comum (`parse_pool_selector` recusa por falta de dono
+    /// explícito, então a exceção de CR 605.1a nunca dispara e o custo com
+    /// "untap" — que `parse_cost` também não entende — já derruba o
+    /// parágrafo antes disso) — em vez de compilar como "qualquer terreno de
+    /// qualquer lado da mesa", que daria cor a mais do que a carta produz.
+    #[test]
+    fn terreno_anaforico_continua_reprovando() {
+        let par = "{T}, Untap a tapped land an opponent controls: Add one mana of any type that land could produce";
+        assert!(mana(&par.to_lowercase()).is_empty());
+        assert!(
+            parse_activated(&par.to_lowercase(), par).unwrap_or_default().is_empty(),
+            "forma anafórica não pode virar cardápio de tabuleiro"
+        );
+    }
+
+    /// Squandered Resources (id 12458): custo de sacrifício DE VERDADE (ao
+    /// contrário de Benthic Explorers, `parse_cost` entende "sacrifice a
+    /// land"), então esta é quem prova a recusa dentro do próprio
+    /// reconhecedor de cardápio — "the sacrificed land could produce" nem
+    /// começa com "that ", e sem essa palavra `restricted_pool_mana` nunca
+    /// chega a `parse_pool_selector`.
+    #[test]
+    fn terreno_sacrificado_tambem_nao_e_cardapio_de_tabuleiro() {
+        let par = "Sacrifice a land: Add one mana of any type the sacrificed land could produce";
+        assert!(mana(&par.to_lowercase()).is_empty());
+        assert!(
+            parse_activated(&par.to_lowercase(), par).unwrap_or_default().is_empty(),
+            "'the sacrificed land' não é o mesmo sintagma de 'that ... could produce'"
+        );
     }
 }

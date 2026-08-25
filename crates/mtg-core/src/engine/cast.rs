@@ -99,11 +99,37 @@ struct SourceInfo {
     units: Vec<Produce>,
     /// `Some(n)` quando produz n mana de **uma mesma** cor escolhida na hora.
     same_color_group: Option<u8>,
+    /// Cores que a cor única do grupo pode assumir.
+    ///
+    /// `group_color_options` enumera as cinco cores sem saber de onde vieram as
+    /// fontes, o que basta para `AnyColor(n)`. Uma produção restrita ("n mana
+    /// de uma mesma cor que ... poderia produzir") aceita menos: sem este
+    /// recorte o solucionador acharia que a fonte produz uma cor que a carta
+    /// não produz, e prometeria um pagamento ilegal.
+    group_allowed: ColorSet,
 }
 
 impl SourceInfo {
     fn flexibility(&self) -> u32 {
         self.units.iter().map(|u| u.flexibility()).sum()
+    }
+}
+
+/// O que uma `ManaProduction` vira depois de avaliada contra o jogo.
+#[derive(Debug, Clone)]
+struct Production {
+    units: Vec<Produce>,
+    same_color_group: Option<u8>,
+    group_allowed: ColorSet,
+}
+
+impl Production {
+    fn plain(units: Vec<Produce>) -> Self {
+        Production { units, same_color_group: None, group_allowed: query::ALL_COLORS }
+    }
+    /// Produção que não coloca mana nenhum no pool — cardápio de cores vazio.
+    fn none() -> Self {
+        Production::plain(Vec::new())
     }
 }
 
@@ -242,9 +268,12 @@ fn committed_life(game: &Game, player: PlayerId, source: Option<ObjectId>, parts
 // ---------------------------------------------------------------------------
 
 /// Traduz uma produção de mana em unidades individuais.
-fn production_units(game: &Game, obj: ObjectId, controller: PlayerId, prod: &ManaProduction)
-    -> (Vec<Produce>, Option<u8>)
-{
+fn production_units(
+    game: &Game,
+    obj: ObjectId,
+    controller: PlayerId,
+    prod: &ManaProduction,
+) -> Production {
     match prod {
         ManaProduction::Fixed(symbols) => {
             let mut out = Vec::new();
@@ -265,12 +294,16 @@ fn production_units(game: &Game, obj: ObjectId, controller: PlayerId, prod: &Man
                     ManaSymbol::X => {}
                 }
             }
-            (out, None)
+            Production::plain(out)
         }
         ManaProduction::AnyColor(n) => {
             let n = (*n).max(1);
             let units = vec![Produce::any(); n as usize];
-            (units, if n > 1 { Some(n) } else { None })
+            Production {
+                units,
+                same_color_group: if n > 1 { Some(n) } else { None },
+                group_allowed: query::ALL_COLORS,
+            }
         }
         ManaProduction::OneOf(symbols) => {
             // Uma única unidade que pode virar qualquer uma das opções.
@@ -282,7 +315,7 @@ fn production_units(game: &Game, obj: ObjectId, controller: PlayerId, prod: &Man
                     other => colors = colors.union(other.colors()),
                 }
             }
-            (vec![Produce { colors, colorless }], None)
+            Production::plain(vec![Produce { colors, colorless }])
         }
         ManaProduction::Dynamic { symbol, amount } => {
             let ctx = ctx_for(Some(obj), controller, 0);
@@ -297,7 +330,27 @@ fn production_units(game: &Game, obj: ObjectId, controller: PlayerId, prod: &Man
                 },
                 _ => Produce::generic_colorless(),
             };
-            (vec![p; n], None)
+            Production::plain(vec![p; n])
+        }
+        // CR 605.1a — habilidade de mana de cardápio restrito: Fellwar Stone,
+        // Exotic Orchard, Reflecting Pool, Mox Amber.
+        //
+        // O cardápio é avaliado AGORA, contra o jogo, porque ele muda a cada
+        // permanente que entra ou sai. Cardápio vazio devolve produção vazia, e
+        // `collect_sources` descarta a fonte logo em seguida: uma fonte que não
+        // produz mana nenhum não pode entrar no emparelhamento como coringa.
+        ManaProduction::Restricted { count, pool } => {
+            let ctx = ctx_for(Some(obj), controller, 0);
+            let colors = query::color_pool(game, pool, &ctx);
+            if colors.is_colorless() {
+                return Production::none();
+            }
+            let n = (*count).max(1);
+            Production {
+                units: vec![Produce { colors, colorless: false }; n as usize],
+                same_color_group: if n > 1 { Some(n) } else { None },
+                group_allowed: colors,
+            }
         }
     }
 }
@@ -342,16 +395,17 @@ fn collect_sources(game: &Game, player: PlayerId, exclude: Option<ObjectId>) -> 
             if !can_pay_from(game, player, Some(obj), &ability.cost, 0) {
                 continue;
             }
-            let (units, group) = production_units(game, obj, player, &ability.production);
-            if units.is_empty() {
+            let production = production_units(game, obj, player, &ability.production);
+            if production.units.is_empty() {
                 continue;
             }
             out.push(SourceInfo {
                 object: obj,
                 ability: index as u16,
                 snow,
-                units,
-                same_color_group: group,
+                units: production.units,
+                same_color_group: production.same_color_group,
+                group_allowed: production.group_allowed,
             });
         }
     }
@@ -399,6 +453,13 @@ fn source_units(infos: &[SourceInfo], group_colors: &[Color]) -> Vec<Unit> {
         } else {
             None
         };
+        // Cor de grupo fora do cardápio da fonte: a fonte não produz NADA nessa
+        // hipótese, e não "produz outra coisa". Emitir unidade aqui prometeria
+        // um pagamento que `produced_mana` não consegue honrar; pular deixa
+        // `group_color_options` continuar a enumeração e achar a cor certa.
+        if fixed.is_some_and(|c| !info.group_allowed.contains(c)) {
+            continue;
+        }
         for produce in &info.units {
             out.push(Unit {
                 source: info.object,
@@ -1100,6 +1161,22 @@ fn produced_mana(
             let n = query::eval_value(game, amount, &ctx).max(0).min(u16::MAX as i32) as u16;
             let c = symbol.colors().iter().next();
             vec![(c, n)]
+        }
+        // A escolha continua sendo do jogador (CR 106.1b), mas ela é conferida
+        // na volta: `ManaSourceChoice::color` vem do solucionador ou do agente,
+        // e nenhum dos dois está obrigado a respeitar o cardápio. Cor de fora
+        // cai na primeira cor válida em vez de virar mana que a carta não
+        // produz — o mesmo tratamento que `resolve.rs` dá ao efeito.
+        ManaProduction::Restricted { count, pool } => {
+            let ctx = ctx_for(Some(obj), player, 0);
+            let allowed = query::color_pool(game, pool, &ctx);
+            let chosen = color.filter(|c| allowed.contains(*c)).or_else(|| allowed.iter().next());
+            // Cardápio vazio: nenhum mana entra no pool. O `Vec` vazio é o
+            // caminho normal de Exotic Orchard contra oponente sem terreno.
+            match chosen {
+                Some(c) => vec![(Some(c), u16::from((*count).max(1)))],
+                None => Vec::new(),
+            }
         }
     }
 }

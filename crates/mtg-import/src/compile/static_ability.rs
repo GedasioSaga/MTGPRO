@@ -9,7 +9,10 @@
 //! Estática nova = uma função aqui + uma linha em `STATIC_RULES`.
 
 use mtg_core::card::{Ability, StaticAbility, StaticMod};
-use mtg_core::ir::{Cmp, Condition, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
+use mtg_core::ir::{
+    Cmp, Condition, DamageKindScope, DamageMultiplier, Filter, Keyword, ObjRef, PlayerRef,
+    Selector, Value, ZoneScope,
+};
 use mtg_core::state::CHOSEN_CREATURE_TYPE;
 use mtg_core::types::{CardType, TypeLine};
 
@@ -64,6 +67,13 @@ pub(super) fn parse_static(lower: &str, original: &str) -> Parsed<Vec<Ability>> 
     let conjuncao = regras_de_conjuncao(lower, original)?;
     if !conjuncao.is_empty() {
         return Ok(conjuncao);
+    }
+    // Multiplicador de dano (CR 614) fora de `STATIC_RULES` pelo mesmo motivo
+    // de `regras_de_conjuncao`: e frase inteira, casada por igualdade exata, e
+    // nao compete com nenhuma das outras regras por prefixo ou conector.
+    let multiplicador = damage_multiplier(lower, original)?;
+    if !multiplicador.is_empty() {
+        return Ok(multiplicador);
     }
     for &rule in registry::STATIC_RULES {
         let found = rule(lower, original)?;
@@ -184,6 +194,121 @@ pub(super) fn cant_attack(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
     }
     let affects = Selector::battlefield(Filter::IsSelf);
     Ok(vec![build(affects, StaticMod::CantAttack, original)])
+}
+
+// ---------------------------------------------------------------------------
+// Multiplicador de dano (CR 614)
+// ---------------------------------------------------------------------------
+
+/// "If a source [you control] would deal [noncombat] damage to X, it deals
+/// double/triple that damage [to X] instead" — a família inteira do CR 614
+/// (Furnace of Rath, Angrath's Marauders, Fiery Emancipation, Twinflame
+/// Tyrant, Solphim, Gratuitous Violence, Calamity Bearer, Fiendish Duo,
+/// Goldnight Castigator, Charging Tuskodon, City on Fire, Dictate of the Twin
+/// Gods).
+///
+/// O motor já lê `ir::DamageMultiplier` dentro do funil único de dano
+/// (`engine/damage.rs::multiply`, chamado de `deal`); esta função é só o lado
+/// que faltava — o parser nunca emitia a construção.
+///
+/// Casamento por FRASE INTEIRA e literal, uma entrada por variante conferida
+/// no catálogo real (`data/catalog.db`, 24/08/2026), e não por template
+/// solto: a família varia fonte, alvo E tipo de dano ao mesmo tempo — um
+/// template genérico que misturasse essas três dimensões por regex de
+/// pedaços erraria caladamente sempre que elas não combinassem na mesma
+/// frase (ex.: ler "an opponent" de uma frase e "damage to that permanent or
+/// player" de outra faria Fiendish Duo, que não fala de permanente nenhum,
+/// dobrar dano em objeto).
+///
+/// `factor: 0`/`1` não aparece aqui porque nenhuma frase real pede isso —
+/// ver o comentário de `ir::DamageMultiplier` sobre por que o motor trata
+/// esses valores como neutros de qualquer forma.
+pub(super) fn damage_multiplier(lower: &str, _original: &str) -> Parsed<Vec<Ability>> {
+    let spec = match lower {
+        // Furnace of Rath / Dictate of the Twin Gods (segunda linha): "uma
+        // fonte", sem dono, dobra dano a QUALQUER permanente ou jogador.
+        "if a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead" => {
+            multiplier(2, Filter::Any, Some(Filter::Any), Some(PlayerRef::Each), DamageKindScope::All)
+        }
+        // Angrath's Marauders: só fontes do controlador.
+        "if a source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead" => {
+            multiplier(2, Filter::ControlledBy(PlayerRef::You), Some(Filter::Any), Some(PlayerRef::Each), DamageKindScope::All)
+        }
+        // Fiery Emancipation: mesmo recorte, triplo em vez de dobro.
+        "if a source you control would deal damage to a permanent or player, it deals triple that damage to that permanent or player instead" => {
+            multiplier(3, Filter::ControlledBy(PlayerRef::You), Some(Filter::Any), Some(PlayerRef::Each), DamageKindScope::All)
+        }
+        // City on Fire: mesmo recorte de Fiery Emancipation, sem repetir "to
+        // that permanent or player" no final.
+        "if a source you control would deal damage to a permanent or player, it deals triple that damage instead" => {
+            multiplier(3, Filter::ControlledBy(PlayerRef::You), Some(Filter::Any), Some(PlayerRef::Each), DamageKindScope::All)
+        }
+        // Twinflame Tyrant: só fontes do controlador, e só na direção do
+        // oponente — nem o próprio controlador, nem os permanentes dele.
+        "if a source you control would deal damage to an opponent or a permanent an opponent controls, it deals double that damage instead" => {
+            multiplier(2, Filter::ControlledBy(PlayerRef::You), Some(Filter::ControlledBy(PlayerRef::Opponents)), Some(PlayerRef::Opponents), DamageKindScope::All)
+        }
+        // Solphim, Mayhem Dominus (primeira linha): igual a Twinflame Tyrant,
+        // mas só dano que NÃO seja de combate — ver o doc de
+        // `ir::DamageKindScope` sobre por que confundir os dois dobraria o
+        // combate que a carta não dobra.
+        "if a source you control would deal noncombat damage to an opponent or a permanent an opponent controls, it deals double that damage to that player or permanent instead" => {
+            multiplier(2, Filter::ControlledBy(PlayerRef::You), Some(Filter::ControlledBy(PlayerRef::Opponents)), Some(PlayerRef::Opponents), DamageKindScope::Noncombat)
+        }
+        // Gratuitous Violence: só CRIATURAS do controlador, não qualquer
+        // fonte — um artefato ou uma mágica do mesmo jogador não conta.
+        "if a creature you control would deal damage to a permanent or player, it deals double that damage instead" => {
+            multiplier(2, Filter::all([Filter::creature(), Filter::ControlledBy(PlayerRef::You)]), Some(Filter::Any), Some(PlayerRef::Each), DamageKindScope::All)
+        }
+        // Calamity Bearer: só fontes Gigante do controlador.
+        "if a giant source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead" => {
+            multiplier(2, Filter::all([Filter::HasSubtype("Giant".to_string()), Filter::ControlledBy(PlayerRef::You)]), Some(Filter::Any), Some(PlayerRef::Each), DamageKindScope::All)
+        }
+        // Fiendish Duo: só fala de JOGADOR ("an opponent"), nenhum
+        // permanente — por isso `affected_objects: None`, e não `Any`.
+        "if a source would deal damage to an opponent, it deals double that damage to that player instead" => {
+            multiplier(2, Filter::Any, None, Some(PlayerRef::Opponents), DamageKindScope::All)
+        }
+        // Goldnight Castigator, primeira linha: só o dano que vem NA DIREÇÃO
+        // do próprio controlador ("to you"), nenhum permanente.
+        "if a source would deal damage to you, it deals double that damage to you instead" => {
+            multiplier(2, Filter::Any, None, Some(PlayerRef::You), DamageKindScope::All)
+        }
+        // Goldnight Castigator, segunda linha: "this creature" já virou "~"
+        // na normalização — só o dano que vem para ELE MESMO, nenhum
+        // jogador.
+        "if a source would deal damage to ~, it deals double that damage to ~ instead" => {
+            multiplier(2, Filter::Any, Some(Filter::IsSelf), None, DamageKindScope::All)
+        }
+        // Charging Tuskodon: a FONTE é ele mesmo ("~"), e só dano de
+        // combate, contra qualquer jogador.
+        "if ~ would deal combat damage to a player, it deals double that damage to that player instead" => {
+            multiplier(2, Filter::IsSelf, None, Some(PlayerRef::Each), DamageKindScope::Combat)
+        }
+        _ => return Ok(Vec::new()),
+    };
+    Ok(vec![Ability::Keyword(Keyword::DamageMultiplier(Box::new(
+        spec,
+    )))])
+}
+
+/// Monta o `DamageMultiplier` a partir dos cinco campos que cada variante
+/// acima precisa decidir — atalho só para não repetir os nomes dos campos em
+/// cada braço do `match`.
+fn multiplier(
+    factor: u8,
+    sources: Filter,
+    affected_objects: Option<Filter>,
+    affected_players: Option<PlayerRef>,
+    kind: DamageKindScope,
+) -> DamageMultiplier {
+    DamageMultiplier {
+        factor,
+        sources,
+        affected_objects,
+        affected_players,
+        kind,
+    }
 }
 
 // ---------------------------------------------------------------------------

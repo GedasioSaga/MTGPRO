@@ -1405,4 +1405,28 @@ mod lexico_tests {
             "when ~ enters and at the beginning of the first upkeep in a game where it's your commander, mill a card"
         ));
     }
+
+    /// Shrieking Specter (carta real do catálogo, `data/catalog.db`):
+    /// "Whenever this creature attacks, defending player discards a card."
+    /// Antes de "defending player" entrar em `SUBJECTS`
+    /// (`compile/effect_player.rs`) o `unsupported_reason` gravado era
+    /// literalmente `"frase 'defending player discards a card'"`, e a carta
+    /// inteira reprovava — o gatilho de ataque já compilava, só o corpo não.
+    /// `PlayerRef::TriggerPlayer` (e não `Opponents`) é o que faz o descarte
+    /// cair só no jogador que a criatura atacou, inclusive em mesa de quatro.
+    /// (24/08/2026)
+    #[test]
+    fn jogador_defensor_descarta_carta_real() {
+        let t = gatilho("whenever ~ attacks, defending player discards a card");
+        assert_eq!(t.trigger, TriggerCondition::Attacks(self_sel()));
+        assert_eq!(
+            t.effect,
+            mtg_core::ir::Effect::Discard {
+                count: mtg_core::ir::Value::Const(1),
+                player: PlayerRef::TriggerPlayer,
+                filter: Filter::Any,
+                random: false,
+            }
+        );
+    }
 }

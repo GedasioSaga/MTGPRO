@@ -467,19 +467,23 @@ pub fn color_pool(game: &Game, pool: &ColorPool, ctx: &EvalCtx) -> ColorSet {
 fn producible_colors(game: &Game, obj: ObjectId) -> ColorSet {
     let mut out = ColorSet::COLORLESS;
     for (_, ability) in crate::card::mana_abilities(game.abilities_of(obj)) {
-        // `match` sem braço curinga de propósito. Quando `ManaProduction`
-        // ganhar a variante restrita que falta para Fellwar Stone e Exotic
-        // Orchard virarem habilidade de mana de verdade, o compilador vai parar
-        // exatamente aqui — e a resposta certa para ela é **não contribuir com
-        // cor nenhuma**: dois Exotic Orchards, um de cada lado da mesa, se
-        // olham e não produzem nada. Curinga silencioso aqui daria as cinco
-        // cores e o erro só apareceria em partida.
+        // `match` sem braço curinga de propósito: variante nova de
+        // `ManaProduction` tem de parar o compilador aqui, porque um curinga
+        // silencioso escolheria por omissão e o erro só apareceria em partida.
         match &ability.production {
             ManaProduction::Fixed(symbols) | ManaProduction::OneOf(symbols) => {
                 out = symbols.iter().fold(out, |acc, s| acc.union(s.colors()));
             }
             ManaProduction::AnyColor(_) => out = out.union(ALL_COLORS),
             ManaProduction::Dynamic { symbol, .. } => out = out.union(symbol.colors()),
+            // 24/08/2026 — a variante restrita **não contribui com cor
+            // nenhuma**, e isto não é aproximação: é o que CR 106.7 manda.
+            // Dois Exotic Orchards, um de cada lado da mesa, se olham; se cada
+            // um perguntasse a cor ao outro, a resposta seria recursão infinita
+            // (e a pilha do processo, não a de Magic, é que estouraria).
+            // Devolver as cinco cores no lugar do vazio é o outro jeito de
+            // errar: daria mana que a carta não produz.
+            ManaProduction::Restricted { .. } => {}
         }
     }
     out

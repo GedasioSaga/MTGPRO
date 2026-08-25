@@ -1563,10 +1563,18 @@ fn mana_da_identidade_do_comandante_vira_qualquer_cor() {
     assert_eq!(m.production, ManaProduction::AnyColor(1));
 }
 
-/// A cauda do oponente depende do tabuleiro alheio: cor livre seria estritamente
-/// mais permissiva que a carta impressa.
+/// DECISÃO EXPIRADA (24/08/2026): até aqui `ManaProduction` não tinha onde
+/// guardar "que um terreno de um oponente poderia produzir" e a carta ficava
+/// de fora inteira. `ir.rs::ColorPool` + `Effect::AddManaRestricted` (motor) e
+/// `compile/effect_player.rs::restricted_pool_mana` (parser) fecham essa
+/// costura pelo lado de EFEITO: a habilidade deixa de ser mana ability de
+/// verdade (CR 605.1a — usa a pilha, pode ser respondida, o bot não a soma em
+/// `collect_sources`) e vira ativada comum, mas o `Selector` que
+/// `query::color_pool` avalia é o recorte real da carta — cardápio vazio
+/// (nenhum terreno do oponente na mesa) continua produzindo mana nenhum, não
+/// "qualquer cor". Pior regra, mesma cor; melhor que a carta não fazer nada.
 #[test]
-fn mana_que_o_oponente_poderia_produzir_continua_fora() {
+fn mana_que_o_oponente_poderia_produzir_vira_ativada_com_cardapio() {
     let out = compile_card(
         &card(
             "Exotic Orchard",
@@ -1576,7 +1584,17 @@ fn mana_que_o_oponente_poderia_produzir_continua_fora() {
         ),
         0,
     );
-    assert!(!out.playable, "a cor depende do tabuleiro do oponente");
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Activated(a)) = out.def.abilities.first() else {
+        panic!("esperava ativada comum (CR 605.1a), veio {:?}", out.def.abilities)
+    };
+    assert!(matches!(
+        a.effect,
+        mtg_core::ir::Effect::AddManaRestricted {
+            pool: mtg_core::ir::ColorPool::CouldProduce(_),
+            ..
+        }
+    ));
 }
 
 /// Gamble: depois de "put that card into your hand" sobra uma oração que não

@@ -133,6 +133,7 @@ pub fn triggered_from_ability(ab: &Ability) -> Option<TriggeredAbility> {
         Keyword::Prowess => Some(prowess()),
         Keyword::Exalted => Some(exalted()),
         Keyword::Afflict(n) => Some(afflict(*n)),
+        Keyword::Annihilator(n) => Some(annihilator(*n)),
         _ => None,
     }
 }
@@ -227,6 +228,38 @@ fn afflict(n: u8) -> TriggeredAbility {
     )
 }
 
+/// CR 702.108a — "Aniquilador N" significa "sempre que esta criatura ataca, o
+/// jogador defensor sacrifica N permanentes".
+///
+/// Ao contrário de aflição, aqui o defensor SAI de `PlayerRef::TriggerPlayer`
+/// direto, sem o caminho longo por `ControllerOf(TriggerSource)`: o evento de
+/// ataque é o único que `engine/triggers.rs` preenche com o jogador do lado de
+/// fora — `TriggerContext::trigger_player = Some(*p)` quando o defensor é um
+/// jogador (`Defender::Player`). É esse o motivo de a variante existir
+/// (documentado em `ir::PlayerRef::TriggerPlayer`): `Opponents` cobraria dos
+/// TRÊS oponentes numa mesa de quatro, e `ControllerOf(TriggerObject)`
+/// cobraria do próprio atacante.
+///
+/// Atacar um planeswalker ou uma batalha deixa `trigger_player` em `None` —
+/// CR 508.1e não muda quem é "o jogador defensor" nesse caso (permanece o
+/// controlador do planeswalker/batalha), mas o IR de hoje só nomeia esse
+/// jogador quando o defensor É um jogador. `query.rs` resolve `None` para
+/// lista vazia, então o sacrifício não dispara contra ninguém em vez de
+/// dispará-lo contra o jogador errado — a mesma degradação seletiva que o
+/// design de `TriggerPlayer` documenta, e não algo que caiba consertar aqui
+/// sem tocar `triggers.rs`, fora do escopo desta rodada.
+fn annihilator(n: u8) -> TriggeredAbility {
+    disparada(
+        TriggerCondition::Attacks(Selector::battlefield(Filter::IsSelf)),
+        Effect::Sacrifice {
+            player: PlayerRef::TriggerPlayer,
+            count: Value::Const(n as i32),
+            filter: Filter::Any,
+        },
+        &format!("Annihilator {n}"),
+    )
+}
+
 /// CR 702.21b — "Ward [custo]" significa "sempre que este permanente se tornar
 /// alvo de uma mágica ou habilidade que um oponente controla, anule-a a menos
 /// que aquele jogador pague [custo]".
@@ -313,7 +346,7 @@ mod tests {
     use crate::card::CardDef;
     use crate::engine::stack::testkit::{card, game_with};
     use crate::engine::{cast, layers, stack, triggers, turn, Game};
-    use crate::event::{GameEvent, Step};
+    use crate::event::{Defender, GameEvent, Step};
     use crate::ids::{CardDefId, ObjectId, PlayerId};
     use crate::mana::{ManaCost, ManaSymbol};
     use crate::state::StackItemKind;
@@ -979,6 +1012,104 @@ mod tests {
             forca_de(&game, urso),
             antes + 1,
             "quem recebe +1/+1 é a atacante (CR 702.83a), e não o permanente com exaltar"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Aniquilador (CR 702.108)
+    // -----------------------------------------------------------------------
+
+    /// CR 702.108a — atacar dispara o gatilho, e quem sacrifica é o
+    /// DEFENSOR (`P1`), não o atacante (`P0`) nem os dois: é exatamente a
+    /// degradação que `ir::PlayerRef::TriggerPlayer` documenta evitar —
+    /// escrito como `Opponents` cobraria de quem ataca também numa mesa de
+    /// mais de dois.
+    ///
+    /// A prova contra a carta real do catálogo (Eldrazi Ravager) mora em
+    /// `crates/mtg-core/tests/interactions_annihilator.rs`; aqui o teste
+    /// sintético isola o `TriggeredAbility` que `derived::annihilator`
+    /// produz, sem depender do `data/catalog.db` estar presente.
+    #[test]
+    fn aniquilador_faz_o_defensor_sacrificar_ao_atacar() {
+        let mut fonte = card(0, "Ravager de Teste", vec![CardType::Creature]);
+        fonte.abilities = vec![Ability::Keyword(Keyword::Annihilator(2))];
+        let mut game = cena(
+            vec![
+                fonte,
+                criatura(1),
+                criatura(2),
+                criatura(3),
+            ],
+            0,
+        );
+        let atacante = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        // Três permanentes do defensor: o aniquilador 2 só pode levar dois,
+        // e o terceiro sobrando é o controle de que o efeito não zera o
+        // campo inteiro por engano.
+        let alvo_a = spawn_de(&mut game, P1, 1, ZoneId::BATTLEFIELD);
+        let alvo_b = spawn_de(&mut game, P1, 2, ZoneId::BATTLEFIELD);
+        let sobra = spawn_de(&mut game, P1, 3, ZoneId::BATTLEFIELD);
+
+        game.state
+            .emit(GameEvent::Attacked { object: atacante, defender: Defender::Player(P1) });
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "aniquilador dispara quando a criatura ataca um jogador"
+        );
+
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+
+        let restantes = [alvo_a, alvo_b, sobra]
+            .into_iter()
+            .filter(|&o| zona_de(&game, o) == ZoneKind::Battlefield)
+            .count();
+        assert_eq!(
+            restantes, 1,
+            "aniquilador 2 sacrifica exatamente dois dos três permanentes do defensor"
+        );
+        assert_eq!(
+            zona_de(&game, atacante),
+            ZoneKind::Battlefield,
+            "quem sacrifica é o defensor — o próprio atacante não sai do campo"
+        );
+    }
+
+    /// Sem `TriggerPlayer` legível, `query::players_of` resolve a variante
+    /// para lista VAZIA (CR 608.2b não define "o jogador defensor" quando o
+    /// defensor é um planeswalker/batalha e o IR de hoje só nomeia esse
+    /// jogador para `Defender::Player`) — e é essa lista vazia que garante
+    /// que ninguém sacrifica por engano, em vez do gatilho degradar
+    /// silenciosamente para `Opponents` e cobrar dos jogadores errados numa
+    /// mesa de mais de dois.
+    #[test]
+    fn aniquilador_nao_cobra_de_ninguem_ao_atacar_planeswalker() {
+        let mut fonte = card(0, "Ravager de Teste", vec![CardType::Creature]);
+        fonte.abilities = vec![Ability::Keyword(Keyword::Annihilator(2))];
+        let mut game = cena(vec![fonte, criatura(1)], 0);
+        let atacante = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let permanente_do_defensor = spawn_de(&mut game, P1, 1, ZoneId::BATTLEFIELD);
+
+        game.state.emit(GameEvent::Attacked {
+            object: atacante,
+            defender: Defender::Planeswalker(ObjectId(999)),
+        });
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "o gatilho de ataque dispara igual — o filtro é `IsSelf`, não olha o defensor"
+        );
+
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+
+        assert_eq!(
+            zona_de(&game, permanente_do_defensor),
+            ZoneKind::Battlefield,
+            "sem jogador nomeado, `Effect::Sacrifice` não tem alvo e não sacrifica nada"
         );
     }
 

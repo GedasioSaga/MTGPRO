@@ -8,13 +8,13 @@
 //!
 //! Efeito novo = uma função aqui + uma linha em `PLAYER_RULES`.
 
-use mtg_core::ir::{Effect, Filter, PlayerRef, Value};
+use mtg_core::ir::{ColorPool, Effect, Filter, PlayerRef, Selector, Value, ZoneScope};
 
 use crate::parse::{parse_mana_cost, Parsed};
 
 use super::amount::{parse_amount, parse_card_count, split_count};
 use super::registry;
-use super::selector::{parse_filter_phrase, parse_player_phrase};
+use super::selector::{parse_filter_phrase, parse_player_phrase, parse_selector_phrase};
 use super::targets::Targets;
 
 /// Frases cujo sujeito é jogador: "you draw a card", "each opponent loses 2 life".
@@ -39,13 +39,25 @@ pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<E
         "its controller ",
         "its owner ",
         "that creature's controller ",
+        // "defending player" nomeia o jogador do EVENTO de ataque (CR 506.4d),
+        // não um alvo nem um genitivo — por isso fica fora de
+        // `parse_player_phrase`, que só resolve as duas famílias, e vira
+        // `PlayerRef::TriggerPlayer` direto aqui. Fora de gatilho de ataque o
+        // motor resolve a variante para lista vazia (`query.rs`), então uma
+        // carta que use a frase fora desse contexto só perde o efeito — não
+        // troca de alvo por engano.
+        "defending player ",
     ];
     let mut found: Option<(PlayerRef, &str)> = None;
     for &subject in SUBJECTS {
         if let Some(rest) = s.strip_prefix(subject) {
-            let who = match parse_player_phrase(subject.trim(), t)? {
-                Some(p) => p,
-                None => continue,
+            let who = if subject == "defending player " {
+                PlayerRef::TriggerPlayer
+            } else {
+                match parse_player_phrase(subject.trim(), t)? {
+                    Some(p) => p,
+                    None => continue,
+                }
             };
             found = Some((who, rest.trim()));
             break;
@@ -158,6 +170,9 @@ pub(super) fn add_mana(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parse
     if what == "one mana of any color" {
         return Ok(Some(Effect::AddManaAnyColor { count: Value::c(1), player }));
     }
+    if let Some(effect) = restricted_pool_mana(what, &player) {
+        return Ok(Some(effect));
+    }
     // Erro aqui é "não é esta frase", não reprovação: "add {r} for each goblin
     // on the battlefield" tem símbolo no começo e contagem no fim, e o IR ainda
     // não tem símbolo com quantidade — deixar a carta de fora é o certo.
@@ -168,6 +183,65 @@ pub(super) fn add_mana(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parse
         return Ok(None);
     }
     Ok(Some(Effect::AddMana { symbols: cost.symbols, player }))
+}
+
+/// "Add one mana of any color that a land you control could produce." e "Add
+/// one mana of any color among legendary creatures and planeswalkers you
+/// control." — cardápio de [`ColorPool`] em vez das cinco cores.
+///
+/// Fellwar Stone, Exotic Orchard, Reflecting Pool, Star Compass, Mox Amber: no
+/// oráculo estas são habilidades DE MANA (CR 605.1a) — mas `ManaProduction`
+/// ainda não tem a variante restrita para carregar o cardápio (item de peso
+/// 22 do plano desta rodada, fora deste escopo: exige mexer no solucionador
+/// de mana que as ~8.500 cartas jogáveis usam). `parse_mana_ability`
+/// (`activated.rs`) já reprova essas frases e a habilidade cai para
+/// `parse_activated`, que normalmente recusaria por CR 605.1a (mana sem alvo
+/// não pode ir para a pilha) — a exceção que deixa passar está lá, ao lado
+/// desta função, e a compila como ativada comum. Pior regra (usa a pilha, o
+/// bot não soma como fonte para pagar custo) mas ainda produz o mana certo
+/// quando o jogador ativa — melhor que a carta não fazer nada.
+///
+/// `None` para a forma anafórica — "that land could produce" (Benthic
+/// Explorers), "the sacrificed land could produce" (Squandered Resources) —
+/// que aponta para um objeto ESPECÍFICO escolhido no custo de ativação, não
+/// para um conjunto do tabuleiro. `parse_pool_selector` já recusa essas por
+/// não terem dono explícito na frase; compilar "that land" como "qualquer
+/// terreno de qualquer lado da mesa" daria cor a mais do que a carta produz.
+fn restricted_pool_mana(what: &str, player: &PlayerRef) -> Option<Effect> {
+    for prefix in ["one mana of any color ", "one mana of any type "] {
+        let Some(tail) = what.strip_prefix(prefix) else { continue };
+        let pool = if let Some(phrase) = tail.strip_suffix(" could produce") {
+            let phrase = phrase.strip_prefix("that ")?;
+            ColorPool::CouldProduce(parse_pool_selector(phrase)?)
+        } else if let Some(phrase) = tail.strip_prefix("among ") {
+            ColorPool::ColorsOf(parse_pool_selector(phrase)?)
+        } else {
+            continue;
+        };
+        return Some(Effect::AddManaRestricted { count: Value::c(1), player: player.clone(), pool });
+    }
+    None
+}
+
+/// Seletor do cardápio: campo de batalha por padrão ("a land you control"),
+/// cemitério quando a frase termina em "in your graveyard" ("legendary
+/// creature cards in your graveyard", The Grey Havens).
+///
+/// Exige DONO explícito (`owner_scope` preenchido) de propósito — ver o motivo
+/// em [`restricted_pool_mana`]. Toda carta do catálogo com cardápio de verdade
+/// diz "you control"/"an opponent controls"/"in your graveyard"; quem não diz
+/// é a forma anafórica que este seletor precisa recusar.
+fn parse_pool_selector(phrase: &str) -> Option<Selector> {
+    let selector = match phrase.strip_suffix(" in your graveyard") {
+        Some(head) => Selector {
+            zone: ZoneScope::Graveyard,
+            filter: parse_filter_phrase(head).ok()?.filter,
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        },
+        None => parse_selector_phrase(phrase).ok()?,
+    };
+    selector.owner_scope.is_some().then_some(selector)
 }
 
 pub(super) fn discard(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
@@ -236,4 +310,63 @@ pub(super) fn lose_game(player: PlayerRef, rest: &str, _t: &mut Targets) -> Pars
         return Ok(None);
     }
     Ok(Some(Effect::LoseGame { player }))
+}
+
+#[cfg(test)]
+mod tests {
+    //! `parse_player_sentence` é a porta da frente da família inteira — os
+    //! testes entram por ela, não pelos reconhecedores, pela mesma razão de
+    //! `compile::tests`: o que tem de continuar valendo é a frase, não o
+    //! caminho interno que a reconhece.
+    use super::*;
+
+    fn efeito(s: &str) -> Effect {
+        let mut t = Targets::default();
+        parse_player_sentence(s, &mut t)
+            .expect("frase reprovou")
+            .unwrap_or_else(|| panic!("frase não virou efeito: {s}"))
+    }
+
+    /// "defending player discards a card" — recorte de Shrieking Specter
+    /// (`data/catalog.db`, `unsupported_reason` era literalmente esta frase
+    /// antes da entrada em `SUBJECTS`). O sujeito precisa virar
+    /// `PlayerRef::TriggerPlayer`, não `Opponents`: numa mesa de quatro,
+    /// `Opponents` cobraria dos três, e só um deles é quem defendeu o ataque.
+    #[test]
+    fn jogador_defensor_vira_trigger_player() {
+        assert_eq!(
+            efeito("defending player discards a card"),
+            Effect::Discard {
+                count: Value::Const(1),
+                player: PlayerRef::TriggerPlayer,
+                filter: Filter::Any,
+                random: false,
+            }
+        );
+    }
+
+    /// Mesmo sujeito, outro verbo da família — recorte de Silent Skimmer.
+    /// Prova que a entrada em `SUBJECTS` alimenta `PLAYER_RULES` inteiro, não
+    /// só o reconhecedor testado acima.
+    #[test]
+    fn jogador_defensor_perde_vida() {
+        assert_eq!(
+            efeito("defending player loses 2 life"),
+            Effect::LoseLife { amount: Value::Const(2), player: PlayerRef::TriggerPlayer }
+        );
+    }
+
+    /// Recorte de Thraximundar: sacrifício com contagem e filtro, para provar
+    /// que o sujeito novo não colide com o resto da frase.
+    #[test]
+    fn jogador_defensor_sacrifica_com_filtro() {
+        assert_eq!(
+            efeito("defending player sacrifices a creature of their choice"),
+            Effect::Sacrifice {
+                player: PlayerRef::TriggerPlayer,
+                count: Value::Const(1),
+                filter: Filter::HasType(mtg_core::types::CardType::Creature),
+            }
+        );
+    }
 }
