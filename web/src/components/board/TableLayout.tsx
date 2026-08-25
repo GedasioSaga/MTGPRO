@@ -45,7 +45,13 @@ export function TableLayout({
   const plan = useMemo(() => buildCombatPlan(cards), [cards])
 
   return (
-    <div className="flex h-full w-full flex-col gap-3 p-4">
+    // `pt-12` reserva a faixa do `VoltarAoMenu`, que MatchScreen.tsx:106 monta
+    // como `fixed top-3 left-3 z-[90]` e portanto flutua sobre o que vier no
+    // topo. Medido: o botão ocupa y 28…46; sem esta folga o prompt caía
+    // exatamente em cima dele. Folga VERTICAL de propósito — a largura do
+    // botão muda quando ele arma a confirmação, então reservar espaço
+    // horizontal quebraria de novo.
+    <div className="flex h-full w-full flex-col gap-3 p-4 pt-12">
       {/* A legenda que o motor escreve de propósito para quem assiste
           (`view.rs:110`): o que está pendente agora, sem precisar decifrar
           pelo estado da mesa. */}

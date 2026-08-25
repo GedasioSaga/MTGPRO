@@ -32,3 +32,6 @@ perfil-vazio.png
 
 # Estado de execucao da sessao; `.claude/agents/` continua versionado.
 .claude/scheduled_tasks.lock
+
+# screenshots de verificacao visual (contem arte da Wizards)
+mesa-commander-*.png
