@@ -1,6 +1,6 @@
 # HANDOFF — MTGPRO (simulador de Magic)
 
-**Atualizado:** 2026-08-24, noite (rodadas 4 a 11 + virada de objetivo)
+**Atualizado:** 2026-08-25, tarde (rodada visual da mesa de Commander)
 **Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
 
@@ -27,6 +27,44 @@ Pronto quando **as cinco** valerem, cada uma verificável por terceiro:
 | 3 | **Jogar contra a IA** | Existe `HumanAgent` e o usuário toma decisões pelo WebSocket. Hoje **não existe** — o jogo é 100% automático. |
 | 4 | **IA forte** | Winrate medido contra baseline, e nenhuma jogada obviamente burra em revisão manual de partida. **Falta definir a barra numericamente.** |
 | 5 | **Campo de batalha** | Vence comparação cega contra `docs/bar/arena-board-01.jpg` e `spelltable-commander.png`. |
+
+## Evidência — rodada visual de 25/08 (frente 5)
+
+Tudo abaixo foi **medido**, não deduzido. Comandos e números:
+
+| Afirmação | Instrumento | Resultado |
+|---|---|---|
+| Nenhuma carta cortada pelo painel | `node com-vite.js corte.js 22 220000` | `totalCortadas: 0`, 20 de campo, turno 24 |
+| Nenhuma carta virada invade a coluna vizinha | `node com-vite.js misto5.js 220000 x.png` | `transbordos: 0` em 5 viradas |
+| A vaga virada deita | `node com-vite.js moldura.js` | virada **151×106**, em pé **152×208** (antes: 152×208 nas duas) |
+| Tipos compilam | `cd web && npx tsc --noEmit` | `No errors found` |
+
+Commits: `d74745e` (quatro identidades de assento + anel de quem é a vez),
+`0fe19e9` (geometria da carta virada), `9c53201` (campo centrado + vaga que
+deita junto).
+
+### Dois erros desta rodada, para não repetir
+
+**1. Identidade derivada de dado pode colapsar.** A rodada anterior derivou a
+cor do assento do comandante. O raciocínio era bom e o resultado foi PIOR que
+o xadrez que substituía: numa mesa espelho — os quatro com o mesmo baralho,
+que é o teste padrão, e só existem dois decks legais em Commander — os quatro
+assentos recebiam o MESMO acento. Duas identidades garantidas viraram uma.
+A invariante que importa não é "a cor vem de dado real", é "quatro assentos
+são sempre distinguíveis"; `player.id` é o único campo que não pode colidir.
+
+**2. `aspect-ratio` não é override de dimensionamento.** Ele só preenche a
+dimensão que FALTA. `.mtgc--fill` declara `height: 100%` (`card.css:1406`),
+então a primeira tentativa da carta virada não surtiu efeito nenhum — e subir
+especificidade no `aspect-ratio` não muda nada, é a `height` que precisa sair
+do caminho.
+
+### O instrumento certo para carta virada
+
+`corte.js` mede contra a borda do **assento**, então por construção **nunca**
+pega carta invadindo a coluna vizinha. Para isso é `misto5.js`, que compara
+`.mtgc__tilt` (a caixa que gira) contra `[data-card-id]` (o slot). Um "zero
+cortadas" do `corte.js` não prova nada sobre transbordo de coluna.
 
 **A decisão de 20/08 que adiava "jogar de verdade" até os 10k está REVERTIDA
 pelo usuário em 24/08.** A seção mais abaixo com esse título guarda a
