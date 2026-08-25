@@ -122,6 +122,72 @@ espalhar bloqueadores** quando o `HumanAgent` existir.
 honesta de presente, o ataque sobe de −143 para +95 e continua abaixo dos 267
 de passar. São dois defeitos independentes.
 
+## O olho: como ver o que se está fazendo
+
+Sem isto toda rodada de interface é cega. O Playwright MCP desconecta e o
+Edge não alcança `localhost` (proxy — `ERR_CONNECTION_REFUSED` em três portas
+apesar de `netstat` LISTENING e `curl` 200).
+
+```
+node "$CLAUDE_JOB_DIR/tmp/ver.js" saida.png --espera 90000
+```
+
+Sobe um Chromium sem janela, dirige até uma mesa de Commander de quatro,
+grava PNG e imprime o que está na tela em números: cartas, imagens
+carregadas, **pares de elementos sobrepostos**, nomes truncados, erros de
+console, falhas de rede. `playwright-core` instalado **fora do repo**, no
+diretório do próprio script; Chromium reusado do cache do MCP.
+
+**`--espera 90000` não é negociável.** Com 15s a mesa está vazia e não se
+julga nada. O crítico cego de uma rodada **aprovou fotografando o turno 13** e
+não viu que os quatro assentos cortavam cartas ao meio — defeito que só
+aparece do turno ~25 em diante. Fotografar cedo é o mesmo que não olhar.
+
+**Olhar o PNG, não só o JSON.** O dono do projeto achou em dez segundos o que
+três agentes, 975 testes e um crítico cego não acharam. Todos mediram DOM e
+leram código; ninguém abriu os olhos.
+
+## A arte estava toda no banco e nunca era pedida (25/08)
+
+Medido antes: 13 cartas na tela, **1 tag `<img>`**, zero falhas de rede. A
+arte não falhava ao carregar — nunca era pedida. Depois: **41 de 41**.
+
+**A causa que eu apontei estava errada.** Eu disse que `viewgen` deveria
+carregar a URL para o `CardView`. `art_key == name` é correto e testado —
+`crates/mtg-cards/src/lib.rs:434` afirma isso para todo o catálogo curado,
+que é o que o motor serve (`mtg-server/src/lib.rs:33`). `image_art_crop` vive
+só em `data/catalog.db`, que o `mtg-core` não enxerga **nem deve**: levar a
+URL por ali furaria a fronteira de I/O e quebraria aquele teste.
+
+O que existia e ninguém usava: **`POST /api/cards/lookup`**
+(`routes.rs:291`), em lote contra o catálogo amplo, já usado pelo editor de
+deck. `web/src/components/card/artLookup.ts` enfileira nomes, agrupa em 30ms,
+resolve a mesa inteira numa chamada **local** e cacheia por sessão. De N
+chamadas ao Scryfall com limite de taxa para uma.
+
+**Carta oculta não vaza**, conferido no payload **bruto** do WebSocket: 18
+cartas com `zone="Hand"` e `controller != 0` vieram com `name:null` e
+`artKey:null`. Verificar no fio, e não na renderização — arte que não chega ao
+cliente não vaza depois por bug de CSS.
+
+### Dois colapsos de layout com a mesma assinatura
+
+Ambos são um filho que precisa de largura do pai e não recebe:
+
+| onde | sintoma | causa |
+|---|---|---|
+| `.phase-rail__marks` | sete marcos (`UNT` `UPK` `DRW` `M1`…) impressos no **mesmo x** | `grid-template-columns: minmax(0,1fr)` num pai com `flex-basis:auto`; a régua colapsava para 22px |
+| cartas do campo | renderizadas a **0×0** | `mtgc--fill` dentro de `grid min-h-0 flex-1` sem base |
+
+O primeiro se resolveu com `flex-1 min-w-0` no `PhaseTrack` — de `w:22` para
+`w:1789`. O segundo era estado **transitório** de um agente e se resolveu
+sozinho: **estado transitório não é defeito, medir de novo antes de acusar.**
+
+`TurnBanner` usa `top:34%` de uma camada `fixed` que cobre a viewport. No
+duelo isso cai na costura entre os dois tapetes; na mesa de quatro pousa
+dentro do assento 1. Suprimido para mesas de mais de dois — o agente recusou
+inventar posição nova e não testada, e declarou o motivo.
+
 ### BARRA_COMANDANTE_V1 — o critério 4, numerado
 
 Teste `#[ignore]` `ia_passa_na_barra_comandante_v1` em
