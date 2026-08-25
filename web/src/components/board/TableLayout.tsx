@@ -544,7 +544,14 @@ function SeatPanel({
         // não na miniatura. Quem assiste passa o mouse para ler, não clica
         // para abrir um painel — não há `onSelect`/`CardModal` aqui de
         // propósito.
-        className="grid min-h-0 flex-1 content-start justify-center gap-1.5 overflow-hidden"
+        // `content-center` (era `content-start`): as fileiras se centram na
+        // vertical do poço. Ancoradas no topo, um campo com poucas cartas
+        // deixava dois terços do quadrante em feltro morto, e a mesa inteira
+        // lia como vazia mesmo com 19 permanentes em jogo. Com o campo cheio
+        // nada muda — as fileiras já ocupam a altura toda.
+        // `items-start`: a vaga da carta VIRADA é mais baixa (7:5, ver
+        // `aspectRatio` abaixo) e a grade a esticaria de volta.
+        className="grid min-h-0 flex-1 content-center items-start justify-center gap-1.5 overflow-hidden"
         style={{ gridTemplateColumns: `repeat(auto-fit, ${cardWidth}px)` }}
       >
         {slots.length === 0 ? (
@@ -562,7 +569,12 @@ function SeatPanel({
               data-card-id={slot.card.id}
               data-fx-card={slot.card.id}
               className="relative"
-              style={{ width: cardWidth, aspectRatio: '5 / 7' }}
+              // A vaga deita junto com a carta. `card.css` já faz a CARTA
+              // virada medir 7:5; sem o mesmo aqui, a vaga continuava 5:7 e
+              // a badge `×N` (posicionada contra ESTA caixa, logo abaixo)
+              // ficava órfã, flutuando um terço de carta abaixo da carta que
+              // ela conta.
+              style={{ width: cardWidth, aspectRatio: slot.card.tapped ? '7 / 5' : '5 / 7' }}
             >
               <Card
                 card={slot.card}
