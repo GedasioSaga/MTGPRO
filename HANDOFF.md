@@ -75,6 +75,68 @@ Custo medido: duelo 0,67–1,22s por partida; mesa de 4 de Commander
 **48–137s por mesa**, ~100× mais cara. Medir força multijogador de verdade
 custa horas.
 
+### Por que ela não fecha: atacar pontua pior que passar
+
+Teste determinístico de 0,8s. Mesa de 4, Commander, 40 de vida, campo com
+três 3/3, ataque a um oponente **sem nenhum bloqueador**, 9 de dano passando:
+
+```
+nota de PASSAR   303
+nota do ATAQUE    75          diferença  −228
+```
+
+Decomposição medida: os 9 de dano movem a posição **+36**; virar três
+criaturas custa **−30**; `politics::exposure_penalty` cobra **−240**.
+
+Três causas, cada uma um número:
+
+| causa | onde |
+|---|---|
+| `LIFE=30` calibrado para **duelo de 20 de vida**; ninguém reescalou para os 40 do Commander | `eval.rs:31` (justificativa em `:18-27`) |
+| dano no líder vale **22,0 pts**, num não-líder **4,0** — um sétimo de um ponto de criatura | `eval.rs:1029-1034`, `:64-65` |
+| `EXPOSURE_PER_POINT=20` **sem teto**, somando a pressão de todos os não-alvos num único ataque — 5:1 contra atacar | `politics.rs:59`, `:189-212` |
+
+Também: `ATTACK_TARGET_SPREAD=60` (`politics.rs:56`) — o desempate é 5× maior
+que a substância que ele desempata.
+
+**A IA não trava: ela calcula que atacar é ruim.** Em Commander ela não vence,
+empata por tempo; contra um humano que ataca, perde de graça.
+
+### O buraco de bloqueio, que é bug de jogabilidade também
+
+`combat::block_options` com 3 atacantes e 3 bloqueadores devolve **20 opções e
+nenhuma bloqueia dois atacantes diferentes**. `combat.rs:598-680` gera vazio,
+o caso guloso (todos no de maior poder), pares únicos, e dois bloqueadores no
+**mesmo** atacante. Não existe "A bloqueia o 1, B bloqueia o 2".
+
+Os testes do motor só cobrem **um atacante** (`combat.rs:1553, 1561, 1696`) —
+por isso o buraco nunca apareceu. `MAX_COMBAT_OPTIONS=60` tem folga: o cenário
+medido usou 20.
+
+Consequências: deixa `sim::plan_blocks` inútil (a forma que ele produz não
+está na lista legal — DESLIGADO dentro de um BURACO); explica os 2 bloqueios
+letais perdidos e os 4 de graça; e **o jogador humano também não vai poder
+espalhar bloqueadores** quando o `HumanAgent` existir.
+
+**Consertar o bloqueio NÃO conserta o ataque** — medido: dando a previsão
+honesta de presente, o ataque sobe de −143 para +95 e continua abaixo dos 267
+de passar. São dois defeitos independentes.
+
+### BARRA_COMANDANTE_V1 — o critério 4, numerado
+
+Teste `#[ignore]` `ia_passa_na_barra_comandante_v1` em
+`crates/mtg-ai/tests/barra_comandante.rs` (a escrever). Rodar em `--release`,
+senão não cabe numa sessão.
+
+| # | exigência | baseline medido |
+|---|---|---|
+| 1 | **Fecha a partida**: 50 mesas espelho, ≥90% com vencedor antes do teto, turno mediano ≤45 | **0%** (4 de 4 no teto, turno 161) |
+| 2 | 1 novo × 3 atuais em 200 mesas ≥55%; duelo 200 partidas ≥60% | empate estatístico |
+| 3 | Erros catalogados: letal perdido 0 · bloqueio de graça ≤1 · **remoção errada ≤5** · alvo errado ≤1 | 2 · 4 · **30** · 6 |
+| 4 | **Escada real**: níveis da UI separados por ≥15pp em duelo N=200 | 4,5pp (±3,5) |
+
+O item 1 decide se existe jogo; os outros três só importam se ele passar.
+
 ---
 
 ## Como retomar em 60 segundos
