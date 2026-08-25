@@ -1,6 +1,6 @@
 # Cobertura das listas de prioridade
 
-Catalogo inteiro: **8508 de 33518** jogaveis (25.4%). Esse numero conta 30k cartas que ninguem vai lancar; as tabelas abaixo medem so os decks reais.
+Catalogo inteiro: **8516 de 33518** jogaveis (25.4%). Esse numero conta 30k cartas que ninguem vai lancar; as tabelas abaixo medem so os decks reais.
 
 ## 1. Por lista
 
@@ -10,20 +10,20 @@ Catalogo inteiro: **8508 de 33518** jogaveis (25.4%). Esse numero conta 30k cart
 | krenko | 110 | 110 | 51 | 46.4% | 46.4% |
 | ur-dragon | 110 | 110 | 51 | 46.4% | 46.4% |
 | nekusar | 110 | 110 | 44 | 40.0% | 40.0% |
-| kuja | 275 | 275 | 101 | 36.7% | 36.7% |
-| vivi | 269 | 269 | 86 | 32.0% | 32.0% |
+| kuja | 275 | 275 | 102 | 37.1% | 37.1% |
+| vivi | 269 | 269 | 87 | 32.3% | 32.3% |
 | sauron | 110 | 110 | 35 | 31.8% | 31.8% |
 | mothman | 247 | 247 | 78 | 31.6% | 31.6% |
 | eldrazi | 93 | 93 | 27 | 29.0% | 29.0% |
 | elesh-norn | 361 | 361 | 93 | 25.8% | 25.8% |
-| urabrask | 264 | 264 | 45 | 17.0% | 17.0% |
+| urabrask | 264 | 264 | 47 | 17.8% | 17.8% |
 
 ## 2. Consolidado (deduplicado)
 
 - Entradas somadas nas listas: **2221**
 - Cartas distintas encontradas no catalogo: **1570**
-- Distintas jogaveis: **428** (27.3%)
-- Distintas bloqueadas: **1142**
+- Distintas jogaveis: **430** (27.4%)
+- Distintas bloqueadas: **1140**
 - Nomes sem correspondencia no catalogo: **0**
 
 ## 3. Cartas bloqueadas de maior prioridade
@@ -100,7 +100,7 @@ Peso = soma de aparicoes em listas. E o numero de slots de deck que voltam a fun
 
 ### Por unsupported_pattern
 
-Fora da tabela: 315 cartas (peso 392) sem `unsupported_pattern` gravado — sao layout e gatilho, que o compilador rejeita antes de isolar um trecho de texto. Elas contam no ranking por motivo acima.
+Fora da tabela: 318 cartas (peso 395) sem `unsupported_pattern` gravado — sao layout e gatilho, que o compilador rejeita antes de isolar um trecho de texto. Elas contam no ranking por motivo acima.
 
 | # | unsupported_pattern | peso | cartas | listas | exemplos |
 |---:|---|---:|---:|---:|---|

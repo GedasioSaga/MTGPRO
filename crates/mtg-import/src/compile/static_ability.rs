@@ -38,6 +38,15 @@ pub(super) fn parse_static(lower: &str, original: &str) -> Parsed<Vec<Ability>> 
     if !conditioned.is_empty() {
         return Ok(conditioned);
     }
+    // Bônus proporcional a marcador ("~ gets +1/+1 for each oil counter on
+    // it") precede as regras cruas pelo mesmo motivo de `as_long_as`: o
+    // léxico de `parse_whole_pt_bonus` exige a frase inteira ser só "+P/+T",
+    // e "+1/+1 for each oil counter on it" sobraria e derrubaria o parágrafo
+    // em `singular_pt_bonus`/`plural_pt_bonus` antes de chegar aqui.
+    let por_marcador = pt_bonus_per_counter(lower, original);
+    if !por_marcador.is_empty() {
+        return Ok(por_marcador);
+    }
     // "do tipo escolhido" precede as regras cruas pelo mesmo motivo que
     // "as long as": ela recorta o sintagma e devolve o resto do parágrafo para
     // as MESMAS regras. Deixada para depois, `parse_selector_phrase` receberia
@@ -354,6 +363,64 @@ fn as_long_as(lower: &str, original: &str) -> Vec<Ability> {
         out.push(Ability::Static(stat));
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// Bônus proporcional a marcador (camada 7c, CR 613.4)
+// ---------------------------------------------------------------------------
+
+/// "~ gets +1/+1 for each oil counter on it." / "Equipped creature gets
+/// +1/+1 for each soul counter on this Equipment."
+///
+/// `Value::CountersOn(ObjRef, CounterKind)` já é lido por
+/// `engine/query::eval_value`, e `engine/layers.rs` já chama `eval_value`
+/// para os dois lados de `StaticMod::ModifyPT` — o mesmo caminho que serve
+/// `Value::Const` num bônus fixo. Não faltava motor, faltava o parser: até
+/// aqui só `parse_whole_pt_bonus` lia bônus de P/T, e ele exige a frase
+/// inteira ser só "+P/+T" — "+1/+1 for each oil counter on it" sobra e
+/// derruba o parágrafo em `singular_pt_bonus`.
+///
+/// O objeto contado nem sempre é o mesmo que recebe o bônus: num Equipment,
+/// "equipped creature" (o `Attached`, quem ganha +P/+T) e "this Equipment"
+/// (o `SelfObject`, quem carrega o marcador) são objetos diferentes. Por
+/// isso a resolução de "on <X>" é separada da resolução do sujeito, em vez
+/// de assumir que os dois casam.
+///
+/// Falha devolvendo `Vec` vazio, nunca `Err` — mesma disciplina de
+/// `as_long_as`: parágrafo que esta função não entende cai no motivo
+/// genérico, sem mudar o comportamento de nenhuma carta que já compilava.
+fn pt_bonus_per_counter(lower: &str, original: &str) -> Vec<Ability> {
+    let Some((subject, tail)) = lower.split_once(" gets ") else { return Vec::new() };
+    let Some((bonus, rest)) = tail.split_once(" for each ") else { return Vec::new() };
+    let Some((p, t)) = parse_whole_pt_bonus(bonus) else { return Vec::new() };
+    let Some((subject_obj, _)) = condition_subject(subject) else { return Vec::new() };
+    let Some((kind_word, location)) = rest.split_once(" counter on ") else { return Vec::new() };
+    let Some(kind) = counter_kind(kind_word) else { return Vec::new() };
+    let counted_on = match location {
+        "it" => subject_obj,
+        "~" | "this equipment" | "this aura" | "this artifact" | "this permanent"
+        | "this creature" | "this enchantment" => ObjRef::SelfObject,
+        _ => return Vec::new(),
+    };
+    let Ok(affects) = parse_selector_phrase(subject) else { return Vec::new() };
+    let count = Value::CountersOn(counted_on, kind);
+    let modification = StaticMod::ModifyPT(
+        pt_times_count(p, count.clone()),
+        pt_times_count(t, count),
+    );
+    vec![build(affects, modification, original)]
+}
+
+/// `p * CountersOn(...)`, mas sem multiplicar por 1: `Value::Const(0)` faria
+/// o lado desaparecer da árvore igual, mas `Value::Const(1)` não precisa de
+/// `Mul` para significar exatamente o valor contado — e um lado fica
+/// enorme sem necessidade quando a carta é "+1/+1 for each" (a maioria).
+fn pt_times_count(per_counter: i32, count: Value) -> Value {
+    match per_counter {
+        0 => Value::Const(0),
+        1 => count,
+        n => Value::Mul(Box::new(Value::Const(n)), Box::new(count)),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1045,5 +1112,53 @@ mod as_long_as_tests {
         assert_eq!(pt.condition, kw.condition, "a condição vale para as duas metades");
 
         recusa("as long as you control an artifact, ~ gets +1/+0 and has bushido 2");
+    }
+
+    /// Trawler Drake (catálogo real, medido em 24/08/2026): texto normalizado
+    /// por `text.rs` troca "this creature" por "~" antes de chegar aqui — é
+    /// esse o formato que `compile` recebe, igual aos demais testes do módulo.
+    #[test]
+    fn oleo_da_propria_fonte_vira_bonus_por_marcador() {
+        let a = compile("~ gets +1/+1 for each oil counter on it");
+        assert_eq!(
+            a.modification,
+            StaticMod::ModifyPT(
+                Value::CountersOn(ObjRef::SelfObject, CounterKind::Named("oil".to_string())),
+                Value::CountersOn(ObjRef::SelfObject, CounterKind::Named("oil".to_string())),
+            )
+        );
+        assert_eq!(a.affects, Selector::battlefield(Filter::IsSelf));
+    }
+
+    /// Sigil of Distinction (catálogo real): o objeto que ganha o bônus
+    /// (criatura equipada) e o objeto que carrega o marcador (o próprio
+    /// Equipment) são diferentes — por isso `counted_on` não pode assumir
+    /// `subject_obj`, tem de resolver "this equipment" à parte.
+    #[test]
+    fn marcador_no_equipamento_conta_separado_de_quem_recebe_o_bonus() {
+        let a = compile("equipped creature gets +1/+1 for each charge counter on this equipment");
+        assert_eq!(
+            a.modification,
+            StaticMod::ModifyPT(
+                Value::CountersOn(ObjRef::SelfObject, CounterKind::Charge),
+                Value::CountersOn(ObjRef::SelfObject, CounterKind::Charge),
+            )
+        );
+        assert_eq!(a.affects, Selector::battlefield(Filter::AttachedHost));
+    }
+
+    /// Fator diferente de 1 não pode desaparecer da árvore: "+2/+2 for each"
+    /// tem de multiplicar, não só repetir a contagem.
+    #[test]
+    fn fator_maior_que_um_multiplica_a_contagem() {
+        let a = compile("~ gets +2/+2 for each +1/+1 counter on it");
+        let contagem = Value::CountersOn(ObjRef::SelfObject, CounterKind::PlusOnePlusOne);
+        assert_eq!(
+            a.modification,
+            StaticMod::ModifyPT(
+                Value::Mul(Box::new(Value::Const(2)), Box::new(contagem.clone())),
+                Value::Mul(Box::new(Value::Const(2)), Box::new(contagem)),
+            )
+        );
     }
 }

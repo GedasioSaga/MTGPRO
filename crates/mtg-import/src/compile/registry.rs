@@ -225,6 +225,7 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     effect_object::return_from_graveyard,
     effect_object::return_to_hand,
     effect_object::counter_spell,
+    effect_object::copy_spell,
     effect_object::fight,
     effect_object::create_token,
     effect_object::counter_placement,

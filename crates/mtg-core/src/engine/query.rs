@@ -11,11 +11,12 @@
 //!    alvos são enumerados entra na decisão do bot.
 use super::{layers, Characteristics, Game};
 use crate::action::TargetChoice;
+use crate::card::ManaProduction;
 use crate::ids::{ObjectId, PlayerId};
 use crate::mana::ColorSet;
 use crate::ir::{
-    Cmp, Condition, Filter, Keyword, ObjRef, PlayerRef, Selector, TargetKind, TargetSpec, Value,
-    ZoneScope,
+    Cmp, ColorPool, Condition, Filter, Keyword, ObjRef, PlayerRef, Selector, TargetKind,
+    TargetSpec, Value, ZoneScope,
 };
 use crate::state::{CombatState, LastKnown, ObjectState, StackItemKind, TriggerContext};
 use crate::types::{CounterKind, TypeLine};
@@ -370,6 +371,13 @@ pub fn resolve_players(game: &Game, r: &PlayerRef, ctx: &EvalCtx) -> Vec<PlayerI
             .filter_map(|o| game.state.object(o).map(|s| s.owner))
             .collect(),
         PlayerRef::ActivePlayer => vec![game.state.active_player],
+        // O contexto do gatilho é a ÚNICA fonte deste jogador: no instante em
+        // que o efeito resolve, o evento já passou e o estado do jogo não diz
+        // mais quem era o defensor nem quem controlava o que morreu.
+        // `triggers.rs` grava o campo desde sempre; até 24/08/2026 ninguém o
+        // lia, e "o jogador defensor" só era escrevível como `Opponents` — que
+        // numa mesa de quatro cobra dos três.
+        PlayerRef::TriggerPlayer => ctx.trigger.trigger_player.into_iter().collect(),
     };
     // Dedup preservando a ordem: em `Each` a ordem de turno é significativa.
     let mut seen: Vec<PlayerId> = Vec::with_capacity(out.len());
@@ -413,6 +421,68 @@ pub fn resolve_objects(game: &Game, r: &ObjRef, ctx: &EvalCtx) -> Vec<ObjectId> 
         ObjRef::All(sel) => select(game, sel, ctx),
         ObjRef::Remembered(i) => ctx.remembered.get(*i as usize).copied().into_iter().collect(),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Cores disponíveis
+// ---------------------------------------------------------------------------
+
+/// As cinco cores.
+pub const ALL_COLORS: ColorSet = ColorSet(0b11111);
+
+/// Conjunto de cores de que "qualquer cor **que ...**" pode escolher
+/// ([`ColorPool`]).
+///
+/// Leitura pura, como todo o resto do arquivo: quem pergunta a cor ao jogador é
+/// `resolve`/`cast`, e o que sai daqui é só o cardápio. Conjunto vazio é
+/// resposta legítima — Exotic Orchard sem terreno do oponente na mesa não
+/// produz nada, e devolver "as cinco" nesse caso seria o erro exato que esta
+/// variante existe para impedir.
+pub fn color_pool(game: &Game, pool: &ColorPool, ctx: &EvalCtx) -> ColorSet {
+    match pool {
+        ColorPool::Any => ALL_COLORS,
+        // Quem recorta é o seletor: "terreno", "terreno básico" e "terreno que
+        // um oponente controla" são todos `filter`/`owner_scope` diferentes, e
+        // o controlador sai das camadas (via `select`) porque troca de controle
+        // muda de quem é o permanente para efeito desta pergunta.
+        ColorPool::CouldProduce(sel) => select(game, sel, ctx)
+            .into_iter()
+            .fold(ColorSet::COLORLESS, |acc, obj| {
+                acc.union(producible_colors(game, obj))
+            }),
+        ColorPool::ColorsOf(sel) => select(game, sel, ctx)
+            .into_iter()
+            .filter_map(|obj| layers::characteristics(game, obj))
+            .fold(ColorSet::COLORLESS, |acc, ch| acc.union(ch.colors)),
+    }
+}
+
+/// Cores que as habilidades de mana **impressas** neste objeto poderiam
+/// produzir.
+///
+/// Lê `abilities_of` e não as camadas porque a pergunta é sobre produção, não
+/// sobre característica: um terreno que virou criatura continua produzindo o
+/// mesmo mana. Restrição (`ManaAbility::restriction`) não é conferida — "poderia
+/// produzir" é potencial, não disponibilidade neste instante.
+fn producible_colors(game: &Game, obj: ObjectId) -> ColorSet {
+    let mut out = ColorSet::COLORLESS;
+    for (_, ability) in crate::card::mana_abilities(game.abilities_of(obj)) {
+        // `match` sem braço curinga de propósito. Quando `ManaProduction`
+        // ganhar a variante restrita que falta para Fellwar Stone e Exotic
+        // Orchard virarem habilidade de mana de verdade, o compilador vai parar
+        // exatamente aqui — e a resposta certa para ela é **não contribuir com
+        // cor nenhuma**: dois Exotic Orchards, um de cada lado da mesa, se
+        // olham e não produzem nada. Curinga silencioso aqui daria as cinco
+        // cores e o erro só apareceria em partida.
+        match &ability.production {
+            ManaProduction::Fixed(symbols) | ManaProduction::OneOf(symbols) => {
+                out = symbols.iter().fold(out, |acc, s| acc.union(s.colors()));
+            }
+            ManaProduction::AnyColor(_) => out = out.union(ALL_COLORS),
+            ManaProduction::Dynamic { symbol, .. } => out = out.union(symbol.colors()),
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------

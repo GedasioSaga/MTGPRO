@@ -276,6 +276,27 @@ pub enum ReplacementEvent {
     /// controlador). O resultado da escolha vai para `state::ObjectState::chosen`
     /// e é lido por `engine/layers.rs`.
     AsEntersChooseCreatureType,
+    /// CR 702.153a — "Riot" significa "este permanente entra no campo de
+    /// batalha com sua escolha de um marcador +1/+1 ou ímpeto." (24/08/2026)
+    ///
+    /// Mesma família de `AsEntersChooseCreatureType`: a escolha acontece
+    /// ENQUANTO o permanente entra, então nenhum ramo (marcador ou ímpeto) pode
+    /// nascer de um gatilho de entrada — o permanente já estaria em jogo e
+    /// visível a outros efeitos antes de a escolha valer.
+    ///
+    /// As duas opções não pesam igual no evento: o marcador é campo do próprio
+    /// evento de entrada (`EntersBattlefield::counters`, igual a
+    /// `EntersWithCounters`), mas ímpeto não é — CR 614 só descreve "virar" e
+    /// "marcadores" como parte do que uma entrada pode trazer. Por isso o ramo
+    /// de ímpeto é efeito ACOMPANHANTE (`EntersBattlefield::extra`, a mesma
+    /// porta que `WouldDieReplace` usa): roda depois que o permanente já está
+    /// totalmente em jogo, concedendo a palavra-chave por
+    /// `Duration::WhileSourcePresent` — que dura o tempo certo (enquanto ELE
+    /// for este permanente) sem precisar de um campo novo em `ObjectState`.
+    ///
+    /// Sem parâmetro pelo mesmo motivo de `AsEntersChooseCreatureType`: a
+    /// variante já diz tudo o que a palavra-chave diz.
+    AsEntersChooseCounterOrHaste,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

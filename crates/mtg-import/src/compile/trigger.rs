@@ -340,7 +340,12 @@ fn parse_trigger_condition(lower: &str) -> Option<(TriggerCondition, &str, bool)
     // conflito garantido. `static_ability::regras_de_conjuncao` já abriu esse
     // precedente. A ordem que importa continua a mesma: estas são mais
     // específicas que qualquer linha da tabela, e por isso vêm antes.
-    for rule in [ability_activated, casts_spell_targeting, self_becomes_target] {
+    for rule in [
+        ability_activated,
+        casts_spell_targeting,
+        self_becomes_target,
+        enters_and_beginning_of_step,
+    ] {
         if let Some(found) = rule(lower) {
             return Some(found);
         }
@@ -451,6 +456,38 @@ pub(super) fn self_becomes_target(lower: &str) -> Option<(TriggerCondition, &str
     let (by, rest) = target_owner_clause(body)?;
     let cond = TriggerCondition::BecomesTarget { targeted: self_sel(), by, spells_only };
     Some((cond, rest.trim(), false))
+}
+
+/// "When ~ enters and at the beginning of your upkeep, ..." — duas condições
+/// somadas com `TriggerCondition::Any`, o mesmo combinador que `self_compound`
+/// usa para "ou". Aqui o "e" da frase não é E lógico (não precisa das duas
+/// coisas acontecerem juntas): é a MESMA habilidade disparando em dois
+/// eventos diferentes, que é exatamente o que `Any` expressa (CR 603.2, "an
+/// ability may have more than one triggering event"). Restrito às fases mais
+/// comuns porque variantes como "the first upkeep in a game where it's your
+/// commander" carregam condição extra que o IR não guarda — compilar só a
+/// metade daria gatilho que dispara mais cedo do que a carta manda. (24/08/2026)
+pub(super) fn enters_and_beginning_of_step(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
+    let body = lower
+        .strip_prefix("when ~ enters and at the beginning of ")
+        .or_else(|| lower.strip_prefix("whenever ~ enters and at the beginning of "))?;
+    let (clause, rest) = body.split_once(", ")?;
+    use PlayerRef::{Each, You};
+    let step = match clause {
+        "your upkeep" => TriggerCondition::BeginningOfUpkeep(You),
+        "each upkeep" | "each player's upkeep" => TriggerCondition::BeginningOfUpkeep(Each),
+        "your end step" => TriggerCondition::BeginningOfEndStep(You),
+        "each end step" => TriggerCondition::BeginningOfEndStep(Each),
+        "your draw step" => TriggerCondition::BeginningOfDrawStep(You),
+        "your first main phase" => TriggerCondition::BeginningOfPrecombatMain(You),
+        "combat on your turn" => TriggerCondition::BeginningOfCombat(You),
+        _ => return None,
+    };
+    Some((
+        TriggerCondition::Any(vec![TriggerCondition::EntersBattlefield(self_sel()), step]),
+        rest.trim(),
+        false,
+    ))
 }
 
 fn after<'a>(lower: &'a str, prefix: &str) -> Option<&'a str> {
@@ -1341,5 +1378,31 @@ mod lexico_tests {
                 Filter::HasColor(mtg_core::mana::Color::White),
             ])
         );
+    }
+
+    /// Old Rutstein (carta real do catálogo): "When ~ enters and at the
+    /// beginning of your upkeep, mill a card." Antes desta regra o texto
+    /// ficava com `unsupported_reason = "gatilho 'when ~ enters and at the'"`
+    /// e a carta inteira não compilava — não é um "and" lógico (as duas coisas
+    /// não precisam acontecer juntas), é a mesma habilidade valendo para dois
+    /// eventos, o que `TriggerCondition::Any` já expressa. (24/08/2026)
+    #[test]
+    fn entra_e_upkeep_vira_any_por_carta_real() {
+        let t = gatilho("when ~ enters and at the beginning of your upkeep, mill a card");
+        let TriggerCondition::Any(partes) = t.trigger else { panic!("não virou Any") };
+        assert_eq!(
+            partes,
+            vec![
+                TriggerCondition::EntersBattlefield(self_sel()),
+                TriggerCondition::BeginningOfUpkeep(PlayerRef::You),
+            ]
+        );
+
+        // Passo raro sem reconhecedor: metade não compila, então a frase
+        // inteira tem de continuar de fora — compilar só o ETB dispararia
+        // menos do que a carta manda.
+        assert!(nao_reconhecido(
+            "when ~ enters and at the beginning of the first upkeep in a game where it's your commander, mill a card"
+        ));
     }
 }

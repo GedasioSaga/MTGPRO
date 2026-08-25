@@ -6,18 +6,32 @@
 //! `Ability::Keyword`, e até aqui o motor lia e ignorava — o equipamento
 //! entrava no campo e ficava inerte, a carta com ciclar era só uma carta cara.
 //!
-//! Este módulo é a tradução, e é deliberadamente a ÚNICA: em vez de inventar
-//! uma segunda porta de ativação, ele devolve uma `ActivatedAbility` normal
-//! que percorre o encanamento que já existe (`cast::activate_ability`,
-//! `stack::push_activated`, `resolve::resolve_effect`). O índice da habilidade
-//! derivada é o índice da própria palavra-chave na lista de habilidades da
-//! carta, então `StackItemKind::ActivatedAbility { source, index }` continua
-//! apontando para o lugar certo depois que a fonte muda de zona.
+//! Este módulo é a tradução, e é deliberadamente a ÚNICA porta de cada
+//! espécie: `from_ability` devolve uma `ActivatedAbility` normal que percorre
+//! o encanamento que já existe (`cast::activate_ability`, `stack::push_activated`,
+//! `resolve::resolve_effect`); `triggered_from_ability` devolve uma
+//! `TriggeredAbility` pela mesma porta de `triggers::collect`; e
+//! `replacement_from_ability` devolve uma `ReplacementAbility` pela mesma
+//! porta de `replacement::candidates`. O índice da tradução é sempre o índice
+//! da própria palavra-chave na lista de habilidades da carta, então
+//! `StackItemKind::{ActivatedAbility,TriggeredAbility}` e
+//! `replacement::Applicable` continuam apontando para o lugar certo depois
+//! que a fonte muda de zona.
 //!
-//! O que **não** mora aqui: Flashback. Flashback não é habilidade ativada, é
-//! permissão de lançar uma mágica de outra zona por outro custo (CR 702.34a),
-//! e por isso vive em `cast` (enumeração/custo) e em `stack` (destino).
-use crate::card::{Ability, ActivatedAbility, TriggerCondition, TriggeredAbility};
+//! O que **não** mora aqui: Flashback, Cascade e Storm. Flashback não é
+//! habilidade ativada, é permissão de lançar uma mágica de outra zona por
+//! outro custo (CR 702.34a), e por isso vive em `cast` (enumeração/custo) e em
+//! `stack` (destino). Cascade e Storm disparam "quando você lança esta
+//! mágica" — a fonte é a própria mágica, na PILHA, não no campo de batalha —
+//! e o procedimento de cada uma (exilar até achar carta mais barata; copiar N
+//! vezes por uma contagem capturada no instante do lançamento) não cabe no
+//! vocabulário de `Effect` de hoje. As duas são resolvidas direto em
+//! `stack::push_spell`/`stack::resolve_triggered`, sem passar por este módulo
+//! nem por `resolve::resolve_effect` — ver a nota lá.
+use crate::card::{
+    Ability, ActivatedAbility, ReplacementAbility, ReplacementEvent, TriggerCondition,
+    TriggeredAbility,
+};
 use crate::ir::{
     Condition, Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, Selector, TargetKind,
     TargetSpec, TimingRestriction, Value, ZoneScope,
@@ -240,6 +254,33 @@ fn ward(cost: &Cost) -> TriggeredAbility {
         },
         "Ward",
     )
+}
+
+/// Traduz uma palavra-chave em habilidade de SUBSTITUIÇÃO. Mesmo contrato de
+/// [`from_ability`] e [`triggered_from_ability`]: pura, sem estado de jogo, e
+/// o índice da tradução é o índice da própria palavra-chave em `abilities` —
+/// é o que deixa `replacement::Applicable { source, index }` continuar
+/// apontando para o lugar certo.
+///
+/// `None` para toda palavra-chave que não é habilidade de substituição.
+pub fn replacement_from_ability(ab: &Ability) -> Option<ReplacementAbility> {
+    let Ability::Keyword(keyword) = ab else { return None };
+    match keyword {
+        Keyword::Riot => Some(riot()),
+        _ => None,
+    }
+}
+
+/// CR 702.153a — "Riot" significa "este permanente entra no campo de batalha
+/// com sua escolha de um marcador +1/+1 ou ímpeto." A escolha em si (CR
+/// 614.12) mora inteira em `ReplacementEvent::AsEntersChooseCounterOrHaste` —
+/// ver a nota lá para os dois ramos.
+fn riot() -> ReplacementAbility {
+    ReplacementAbility {
+        event: ReplacementEvent::AsEntersChooseCounterOrHaste,
+        replacement: Effect::Nothing,
+        text: "Riot".to_string(),
+    }
 }
 
 /// Custo de flashback desta carta, se ela tiver a palavra-chave (CR 702.34a).

@@ -22,7 +22,7 @@ use crate::ir::{
     Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest, StaticModRuntime,
     TokenSpec, Value,
 };
-use crate::mana::{Color, ManaSymbol};
+use crate::mana::{Color, ColorSet, ManaSymbol};
 use crate::state::{ContinuousEffect, ObjectState, StackItem, StackItemKind};
 use crate::types::CounterKind;
 use crate::view::MatchEvent;
@@ -84,6 +84,7 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             let targets = damage_targets_of(game, target, ctx);
             let batch = damage_batch(game, ctx.source, targets.into_iter(), n);
             damage::deal(game, &batch);
+            note_produced(ctx, n);
         }
         Effect::DealDamageToPlayer { amount, player } => {
             let n = value_of(game, amount, ctx);
@@ -93,6 +94,7 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             let targets = players_of(game, player, ctx);
             let batch = damage_batch(game, ctx.source, targets.into_iter().map(DamageTarget::Player), n);
             damage::deal(game, &batch);
+            note_produced(ctx, n);
         }
         Effect::DivideDamage { total, targets } => divide_damage(game, total, targets, ctx),
         Effect::GainLife { amount, player } => {
@@ -100,12 +102,14 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             for p in players_of(game, player, ctx) {
                 gain_life(game, p, n);
             }
+            note_produced(ctx, n);
         }
         Effect::LoseLife { amount, player } => {
             let n = value_of(game, amount, ctx);
             for p in players_of(game, player, ctx) {
                 lose_life(game, p, n);
             }
+            note_produced(ctx, n);
         }
         Effect::SetLife { amount, player } => {
             let n = value_of(game, amount, ctx);
@@ -117,7 +121,9 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
         // --- cartas ------------------------------------------------------
         Effect::DrawCards { count, player } => {
             let n = count_of(game, count, ctx);
+            let mut drawn = 0usize;
             for p in players_of(game, player, ctx) {
+                drawn = 0;
                 for _ in 0..n {
                     // CR 121.2 — "compre N cartas" é uma sequência de N eventos
                     // de compra, não um evento só. Compra substituída
@@ -127,20 +133,29 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                     if matches!(turn::draw(game, p), turn::DrawOutcome::EmptyLibrary) {
                         break;
                     }
+                    drawn += 1;
                 }
             }
+            note_produced(ctx, clamp_count(drawn));
         }
         Effect::Discard { count, player, filter, random } => {
             let n = count_of(game, count, ctx);
+            let mut discarded = 0usize;
             for p in players_of(game, player, ctx) {
-                discard(game, p, n, filter, *random, ctx);
+                discarded = discard(game, p, n, filter, *random, ctx);
             }
+            // O numero DESCARTADO, nao o pedido: "descarte todas as cartas da
+            // sua mao, entao compre aquela quantidade" com a mao vazia compra
+            // zero, e e o descarte que sabe disso.
+            note_produced(ctx, clamp_count(discarded));
         }
         Effect::Mill { count, player } => {
             let n = count_of(game, count, ctx);
+            let mut milled = 0usize;
             for p in players_of(game, player, ctx) {
-                mill(game, p, n);
+                milled = mill(game, p, n);
             }
+            note_produced(ctx, clamp_count(milled));
         }
         Effect::Scry { count, player } => {
             let n = count_of(game, count, ctx);
@@ -231,9 +246,11 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
         }
         Effect::Sacrifice { player, count, filter } => {
             let n = count_of(game, count, ctx);
+            let mut sacrificed = 0usize;
             for p in players_of(game, player, ctx) {
-                sacrifice(game, p, n, filter, ctx);
+                sacrificed = sacrifice(game, p, n, filter, ctx);
             }
+            note_produced(ctx, clamp_count(sacrificed));
         }
         Effect::Tap { target } => {
             for obj in objects_of(game, target, ctx) {
@@ -304,6 +321,7 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                     }
                 }
             }
+            note_produced(ctx, n);
         }
 
         // --- modificações contínuas --------------------------------------
@@ -334,6 +352,7 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             for obj in objects_of(game, target, ctx) {
                 change_counters(game, obj, kind, n);
             }
+            note_produced(ctx, n);
         }
         Effect::RemoveCounters { target, kind, count } => {
             let n = value_of(game, count, ctx);
@@ -370,6 +389,30 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             for p in players_of(game, player, ctx) {
                 for symbol in symbols {
                     add_mana_symbol(game, p, *symbol);
+                }
+            }
+        }
+        Effect::AddManaRestricted { count, player, pool } => {
+            let n = value_of(game, count, ctx).clamp(0, MAX_ANY_COLOR_MANA);
+            // O cardapio e calculado com o controlador do efeito como "voce":
+            // o "oponente" de Fellwar Stone e oponente de quem a ativou.
+            let allowed = query::color_pool(game, pool, ctx);
+            // CR 106.1b - sem cor no cardapio nao ha mana a adicionar. Exotic
+            // Orchard sem terreno do oponente na mesa produz nada, e devolver
+            // "qualquer cor" aqui seria dar mana que a carta nao produz.
+            if allowed.is_colorless() {
+                game.state.push_log(
+                    "nenhuma cor disponivel: nenhum mana adicionado",
+                    Some(ctx.controller),
+                );
+                return;
+            }
+            for p in players_of(game, player, ctx) {
+                for _ in 0..n {
+                    let Some(color) = ask_color_from(game, p, allowed) else { continue };
+                    if let Some(state) = game.state.players.get_mut(p.index()) {
+                        state.mana_pool.add(Some(color), 1);
+                    }
                 }
             }
         }
@@ -538,6 +581,54 @@ fn value_of(game: &Game, v: &Value, ctx: &EvalCtx) -> i32 {
 /// Valor usado como quantidade de repetições: nunca negativo, sempre limitado.
 fn count_of(game: &Game, v: &Value, ctx: &EvalCtx) -> usize {
     value_of(game, v, ctx).clamp(0, REPEAT_GUARD) as usize
+}
+
+fn clamp_count(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// Grava a quantidade que o passo recém-executado produziu, para o passo
+/// SEGUINTE da mesma resolução ler como [`Value::ChosenNumber`] ("aquela
+/// quantidade", "aquele tanto").
+///
+/// **Gravar aqui, e não recalcular na leitura, é o ponto inteiro.** Em
+/// "descarte todas as cartas da sua mão, então compre aquela quantidade"
+/// (Heartwarming Redemption) a fonte do número — a mão — está vazia quando o
+/// segundo passo roda; um `Value` reavaliado ali devolve zero e a mágica não
+/// compra nada, sem erro nenhum aparecer.
+///
+/// Produzem quantidade: comprar, descartar, moer, sacrificar, causar dano,
+/// ganhar e perder vida, pôr marcadores e criar fichas. Onde o número pedido e
+/// o realizado podem divergir (compra, descarte, moagem, sacrifício), o gravado
+/// é o **realizado**: é dele que a carta fala.
+///
+/// Limite conhecido, e é contrato com quem compila: o valor é UM número, então
+/// só é fiel quando o passo produtor afeta um jogador só. "Cada jogador
+/// descarta a mão, então cria aquela quantidade de fichas" (Awaken the
+/// Erstwhile) precisa de um número por jogador e **não deve ser compilado**
+/// para esta forma — com vários jogadores sobra aqui o do último.
+fn note_produced(ctx: &mut EvalCtx, n: i32) {
+    ctx.chosen_number = n;
+}
+
+/// Pergunta a cor ao jogador dentro de um cardápio fechado.
+///
+/// `Request::ChooseColor` não carrega o conjunto permitido, então o cardápio
+/// entra no texto da pergunta (para a interface poder mostrá-lo) e a resposta é
+/// conferida na volta. Cor de fora vira a primeira do cardápio em vez de ser
+/// aceita: agente que responde errado não pode produzir mana que a carta não
+/// produz.
+fn ask_color_from(game: &mut Game, player: PlayerId, allowed: ColorSet) -> Option<Color> {
+    let first = allowed.iter().next()?;
+    // Uma cor só não é escolha: perguntar seria pedir decisão inexistente ao
+    // agente, e um passo a mais no roteiro de todo teste que passe por aqui.
+    if allowed.is_monocolored() {
+        return Some(first);
+    }
+    let menu: Vec<String> = allowed.iter().map(|c| format!("{c:?}")).collect();
+    let prompt = format!("escolha a cor do mana ({})", menu.join(", "));
+    let chosen = ask_color(game, player, &prompt);
+    Some(if allowed.contains(chosen) { chosen } else { first })
 }
 
 fn owner_of(game: &Game, obj: ObjectId) -> Option<PlayerId> {
@@ -748,6 +839,8 @@ fn divide_damage(game: &mut Game, total: &Value, targets: &[u8], ctx: &mut EvalC
 // Cartas e zonas
 // ---------------------------------------------------------------------------
 
+/// Devolve quantas cartas foram de fato descartadas — é o que
+/// [`Value::ChosenNumber`] guarda depois de "descarte ..., então ...".
 fn discard(
     game: &mut Game,
     player: PlayerId,
@@ -755,9 +848,9 @@ fn discard(
     filter: &Filter,
     random: bool,
     ctx: &EvalCtx,
-) {
+) -> usize {
     if count == 0 {
-        return;
+        return 0;
     }
     let hand = turn::zone_objects(game, ZoneId::hand(player));
     let candidates: Vec<ObjectId> = hand
@@ -765,7 +858,7 @@ fn discard(
         .filter(|o| query::matches_filter(game, *o, filter, ctx))
         .collect();
     if candidates.is_empty() {
-        return;
+        return 0;
     }
     let n = count.min(candidates.len());
     let picked = if random {
@@ -784,18 +877,25 @@ fn discard(
         let cap = n.min(u8::MAX as usize) as u8;
         ask_select(game, player, "descarte cartas", &candidates, cap, cap)
     };
+    let mut done = 0usize;
     for card in picked {
         turn::discard_card(game, player, card);
+        done += 1;
     }
+    done
 }
 
-fn mill(game: &mut Game, player: PlayerId, count: usize) {
+/// Devolve quantas cartas foram de fato moídas: biblioteca curta moe menos.
+fn mill(game: &mut Game, player: PlayerId, count: usize) -> usize {
     let library = turn::zone_objects(game, ZoneId::library(player));
+    let mut done = 0usize;
     for card in library.into_iter().take(count) {
+        done += 1;
         turn::move_object(game, card, ZoneId::graveyard(player));
         game.state
             .emit(GameEvent::CardMilled { player, object: card });
     }
+    done
 }
 
 /// Scry (CR 701.18) e surveil (CR 701.42) só diferem no destino alternativo.
@@ -983,9 +1083,16 @@ fn destroy(game: &mut Game, obj: ObjectId, no_regeneration: bool) {
     turn::move_object(game, obj, ZoneId::graveyard(owner));
 }
 
-fn sacrifice(game: &mut Game, player: PlayerId, count: usize, filter: &Filter, ctx: &EvalCtx) {
+/// Devolve quantos permanentes foram de fato sacrificados.
+fn sacrifice(
+    game: &mut Game,
+    player: PlayerId,
+    count: usize,
+    filter: &Filter,
+    ctx: &EvalCtx,
+) -> usize {
     if count == 0 {
-        return;
+        return 0;
     }
     let candidates: Vec<ObjectId> = game
         .state
@@ -997,16 +1104,19 @@ fn sacrifice(game: &mut Game, player: PlayerId, count: usize, filter: &Filter, c
         .filter(|o| query::matches_filter(game, *o, filter, ctx))
         .collect();
     if candidates.is_empty() {
-        return;
+        return 0;
     }
     let n = count.min(candidates.len()).min(u8::MAX as usize) as u8;
     let picked = ask_select(game, player, "sacrifique", &candidates, n, n);
+    let mut done = 0usize;
     for obj in picked {
         let owner = owner_of(game, obj).unwrap_or(player);
         game.state
             .emit(GameEvent::Sacrificed { object: obj, controller: player });
         turn::move_object(game, obj, ZoneId::graveyard(owner));
+        done += 1;
     }
+    done
 }
 
 fn set_tapped(game: &mut Game, obj: ObjectId, tapped: bool) {

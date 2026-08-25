@@ -14,9 +14,11 @@
 //!
 //! ## Escopo
 //!
-//! O enum `ReplacementEvent` está **fechado**: as sete variantes chegam aqui e
-//! nenhuma é descartada em silêncio. Quatro pontos de entrada, um por evento
-//! observável, e nenhum deles é opcional:
+//! O enum `ReplacementEvent` está **fechado**: todas as variantes chegam aqui
+//! e nenhuma é descartada em silêncio (contagem desatualizada desde
+//! `AsEntersChooseCreatureType`; hoje são nove, contando
+//! `AsEntersChooseCounterOrHaste` — CR 702.153a, Riot). Quatro pontos de
+//! entrada, um por evento observável, e nenhum deles é opcional:
 //!
 //!   - [`entering_battlefield`], chamada por `turn::move_object_inner`. Aquele
 //!     é o único lugar do motor que escreve zona, então é o único lugar em que
@@ -66,11 +68,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::damage::{Damage, DamageTarget};
 use super::query::EvalCtx;
-use super::{cast, commander, query, resolve, turn, Game};
+use super::{cast, commander, derived, query, resolve, turn, Game};
 use crate::action::{Action, Request};
 use crate::card::{Ability, ReplacementAbility, ReplacementEvent};
 use crate::ids::{ObjectId, PlayerId};
-use crate::ir::{Cost, Effect};
+use crate::ir::{Cost, Duration, Effect, Keyword, ObjRef};
 use crate::state::Chosen;
 use crate::types::CounterKind;
 use crate::zone::{ZoneId, ZoneKind};
@@ -190,7 +192,15 @@ fn chosen_ability(game: &Game, chosen: Applicable) -> Option<(ReplacementAbility
     let controller = game.state.object(chosen.source)?.controller;
     match game.abilities_of(chosen.source).get(chosen.index as usize) {
         Some(Ability::Replacement(ability)) => Some((ability.clone(), controller)),
-        _ => None,
+        // CR 702.153a — Riot é palavra-chave, não `Ability::Replacement`
+        // impressa; a tradução é a mesma porta que `derived::from_ability` abre
+        // para Equipar/Ciclar e `derived::triggered_from_ability` para
+        // Ward/Ímpeto/Exaltar/Aflição. Sem este braço, `candidates` (abaixo)
+        // encontraria Riot mas a releitura aqui devolveria `None`, e a
+        // substituição eleita não se aplicaria a nada — o mesmo apagão
+        // silencioso que Ward tinha antes de 24/08/2026.
+        Some(other) => derived::replacement_from_ability(other).map(|a| (a, controller)),
+        None => None,
     }
 }
 
@@ -258,10 +268,32 @@ fn candidates(
     // Auto-substituição: o único candidato a fonte é quem está entrando. Ver a
     // nota de módulo sobre por que o campo inteiro não é varrido.
     let source = event.object;
-    crate::card::replacement_abilities(game.abilities_of(source))
-        .filter(|(_, ability)| applies_to_entry(&ability.event))
-        .map(|(index, _)| Applicable { source, index: index as u16 })
+    replacement_events_of(game, source)
+        .into_iter()
+        .filter(|(_, ev)| applies_to_entry(ev))
+        .map(|(index, _)| Applicable { source, index })
         .filter(|c| !applied.contains(&(c.source, c.index)))
+        .collect()
+}
+
+/// Eventos de substituição do objeto: os impressos como `Ability::Replacement`
+/// (lidos direto de `crate::card::replacement_abilities`) e os que nascem de
+/// palavra-chave traduzida (Riot, CR 702.153a) por `derived::replacement_from_ability`
+/// — a mesma porta que `triggers.rs` abriu para `Ability::Keyword` disparado e
+/// `stack.rs` para ativado.
+///
+/// Sem este leque, `Ability::Keyword(Keyword::Riot)` nunca aparece aqui: o
+/// iterador de `card.rs` só lê `Ability::Replacement` direto, e Riot ficaria
+/// tão invisível para `replacement.rs` quanto Ward ficava para `triggers.rs`
+/// antes de 24/08/2026.
+fn replacement_events_of(game: &Game, source: ObjectId) -> Vec<(u16, ReplacementEvent)> {
+    game.abilities_of(source)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| match a {
+            Ability::Replacement(r) => Some((i as u16, r.event.clone())),
+            other => derived::replacement_from_ability(other).map(|r| (i as u16, r.event)),
+        })
         .collect()
 }
 
@@ -273,6 +305,7 @@ fn applies_to_entry(event: &ReplacementEvent) -> bool {
             | ReplacementEvent::EntersTappedUnlessPay(_)
             | ReplacementEvent::EntersWithCounters(_, _)
             | ReplacementEvent::AsEntersChooseCreatureType
+            | ReplacementEvent::AsEntersChooseCounterOrHaste
     )
 }
 
@@ -369,6 +402,31 @@ fn apply_one(game: &mut Game, event: &mut EntersBattlefield, chosen: Applicable)
             // `applied` de `plan_entry` tira esta habilidade da lista depois da
             // primeira aplicação.
             event.chosen = choose_creature_type(game, chosen.source, controller);
+        }
+        ReplacementEvent::AsEntersChooseCounterOrHaste => {
+            // CR 702.153a / CR 614.12 — mesma hora de escolha de
+            // `AsEntersChooseCreatureType`, acima.
+            if choose_riot(game, chosen.source, controller) {
+                // O marcador É campo do evento de entrada, igual a
+                // `EntersWithCounters`: o permanente nunca existiu sem ele.
+                event.counters.push((CounterKind::PlusOnePlusOne, 1));
+            } else {
+                // Ímpeto não tem campo no evento de entrada — CR 614 só
+                // descreve "virar" e "marcadores" — então é efeito
+                // ACOMPANHANTE, resolvido por `run_entry_effects` depois que o
+                // permanente já está totalmente em jogo. `WhileSourcePresent`
+                // dura o tempo certo (enquanto ele for ESTE permanente) sem
+                // exigir campo novo em `ObjectState`.
+                event.extra.push(ExtraEffect {
+                    source: chosen.source,
+                    controller,
+                    effect: Effect::GrantKeywords {
+                        target: ObjRef::SelfObject,
+                        keywords: vec![Keyword::Haste],
+                        duration: Duration::WhileSourcePresent,
+                    },
+                });
+            }
         }
         // Filtrados por `applies_to_entry`; o ramo existe para o `match` ficar
         // exaustivo e o compilador cobrar quando um evento novo for ligado.
@@ -491,6 +549,31 @@ fn creature_types_in_game(game: &Game) -> Vec<String> {
     // contagem decrescente preserva esse desempate sem precisar repeti-lo.
     out.sort_by(|a, b| b.1.cmp(&a.1));
     out.into_iter().take(MAX_TYPE_OPTIONS).map(|(s, _)| s).collect()
+}
+
+/// Pergunta ao controlador a escolha de CR 702.153a (Riot): marcador +1/+1 ou
+/// ímpeto. `true` = marcador. Mesmo molde de [`choose_creature_type`], com
+/// duas opções fixas em vez de uma lista calculada.
+fn choose_riot(game: &mut Game, source: ObjectId, player: PlayerId) -> bool {
+    let name = game.card_name(source);
+    let prompt = format!("{name}: escolha um marcador +1/+1 ou ímpeto (CR 702.153a — Riot)");
+    let action = game.ask(Request::ChooseModes {
+        player,
+        prompt: prompt.clone(),
+        options: vec!["marcador +1/+1".to_string(), "ímpeto".to_string()],
+        choose: 1,
+    });
+    // Sem resposta utilizável fica a opção 0 (marcador) — mesma degradação de
+    // `choose_creature_type`: a escolha é obrigatória, então "não escolher"
+    // não é resultado possível, e o padrão é o primeiro item da lista.
+    let counter = match action {
+        Action::ChooseModes { modes } => modes.first().copied().unwrap_or(0) == 0,
+        _ => true,
+    };
+    let escolha = if counter { "marcador +1/+1" } else { "ímpeto" };
+    game.state
+        .push_log(format!("{name}: Riot escolhe {escolha} (CR 702.153a)"), Some(player));
+    counter
 }
 
 /// Oferece ao controlador o custo opcional de uma entrada (CR 614.12) e devolve

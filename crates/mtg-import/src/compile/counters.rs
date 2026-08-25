@@ -10,10 +10,10 @@
 //! (`+1/+1`, `-1/-1` nas camadas; `stun` no desvirar) mais os marcadores de
 //! contabilidade pura, que em Magic também não fazem nada sozinhos.
 
-use mtg_core::ir::Effect;
+use mtg_core::ir::{Cost, Effect};
 use mtg_core::types::CounterKind;
 
-use crate::parse::{Parsed, Unsupported};
+use crate::parse::{parse_word_number, Parsed, Unsupported};
 
 use super::amount::parse_amount;
 use super::selector::parse_object_phrase;
@@ -112,4 +112,101 @@ pub(super) fn split_counter_phrase<'a>(rest: &'a str, sep: &str) -> Option<(&'a 
     let plural = format!(" counters{sep}");
     let singular = format!(" counter{sep}");
     rest.split_once(plural.as_str()).or_else(|| rest.split_once(singular.as_str()))
+}
+
+/// "remove a +1/+1 counter from ~", "remove four charge counters from ~" —
+/// parcela de CUSTO de ativação (CR 118.2) que remove marcador contável do
+/// PRÓPRIO permanente. `super::cost::remove_plus_one_counter` só reconhecia
+/// +1/+1; as outras famílias de marcador de contagem (carga, óleo, javelina,
+/// ...) caíam na parcela desconhecida e derrubavam o custo inteiro. Medido em
+/// 24/08/2026: 117 cartas travadas nesta forma de custo no catálogo, das quais
+/// esta função cobre a fatia de contagem FIXA.
+///
+/// Só a forma FIXA. "remove any number of storage counters" e "remove x
+/// storage counters" pedem custo variável que `Cost::RemoveCounters(u8, _)`
+/// não representa — `parse_word_number` já devolve `None` para "any number of"
+/// e "x", então a recusa é automática, não uma checagem à parte.
+///
+/// PONTO DE COSTURA (fora deste arquivo, não mexi): `compile/cost.rs` só
+/// registra `remove_plus_one_counter` (fixo em +1/+1) em `COST_RULES`
+/// (`compile/registry.rs`). Para ligar esta função: adicionar uma regra em
+/// `cost.rs` que chame `super::counters::remove_counters_cost` e registrá-la
+/// em `COST_RULES` — antes ou depois de `remove_plus_one_counter` tanto faz,
+/// porque o caso de +1/+1 também casa aqui e devolveria o mesmo `Cost`. Sem
+/// essa linha, esta função fica pronta e desconectada, a mesma armadilha que
+/// o HANDOFF já descreveu para `Effect::UnlessPays`.
+///
+/// `allow(dead_code)`: sem chamador ainda, porque o chamador mora em
+/// `cost.rs` (fora do escopo desta sessão). Remover este atributo junto da
+/// primeira chamada, para o compilador voltar a vigiar.
+#[allow(dead_code)]
+pub(super) fn remove_counters_cost(s: &str) -> Option<Cost> {
+    let rest = s.strip_prefix("remove ")?;
+    let (count_part, where_part) = split_counter_phrase(rest, " from ~")?;
+    if !where_part.is_empty() {
+        return None;
+    }
+    let (count_word, kind_word) = count_part.rsplit_once(' ')?;
+    let kind = counter_kind(kind_word)?;
+    let n = parse_word_number(count_word)?;
+    let n = u8::try_from(n).ok()?;
+    Some(Cost::RemoveCounters(n, kind))
+}
+
+#[cfg(test)]
+mod remove_counters_cost_tests {
+    use super::*;
+
+    /// Forma dominante da família de óleo: Bladed Ambassador, Rustvine
+    /// Cultivator — custo de UM marcador nomeado.
+    #[test]
+    fn um_marcador_nomeado_passa() {
+        assert_eq!(
+            remove_counters_cost("remove an oil counter from ~"),
+            Some(Cost::RemoveCounters(1, CounterKind::Named("oil".to_string())))
+        );
+    }
+
+    /// Vat of Rebirth: contagem por extenso maior que um.
+    #[test]
+    fn contagem_por_extenso_passa() {
+        assert_eq!(
+            remove_counters_cost("remove four oil counters from ~"),
+            Some(Cost::RemoveCounters(4, CounterKind::Named("oil".to_string())))
+        );
+    }
+
+    /// +1/+1 continua funcionando por esta função — não é regressão, é o
+    /// mesmo caso que `remove_plus_one_counter` já cobria.
+    #[test]
+    fn mais_um_mais_um_passa() {
+        assert_eq!(
+            remove_counters_cost("remove a +1/+1 counter from ~"),
+            Some(Cost::RemoveCounters(1, CounterKind::PlusOnePlusOne))
+        );
+    }
+
+    /// Fountain of Cho / Mage-Ring Network: contagem variável. Sem `Value` no
+    /// `Cost::RemoveCounters`, aceitar daria custo errado sem o motor
+    /// reclamar — por isso a recusa, não um valor arbitrário.
+    #[test]
+    fn quantidade_variavel_e_recusada() {
+        assert_eq!(remove_counters_cost("remove any number of storage counters from ~"), None);
+        assert_eq!(remove_counters_cost("remove x storage counters from ~"), None);
+    }
+
+    /// Power Conduit / Fain: o alvo não é o PRÓPRIO permanente ("~"), é
+    /// escolhido entre outros. Fora do escopo desta função — o custo pede
+    /// alvo, que `Cost::RemoveCounters` não carrega.
+    #[test]
+    fn alvo_que_nao_e_o_proprio_e_recusado() {
+        assert_eq!(remove_counters_cost("remove a counter from a permanent you control"), None);
+        assert_eq!(remove_counters_cost("remove a counter from a creature you control"), None);
+    }
+
+    /// Marcador fora do léxico fechado de `counter_kind`: continua caindo.
+    #[test]
+    fn marcador_desconhecido_e_recusado() {
+        assert_eq!(remove_counters_cost("remove a shield counter from ~"), None);
+    }
 }

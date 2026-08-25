@@ -5,13 +5,15 @@
 //! que `viewgen` inverte para desenhar. Só este módulo empilha e desempilha.
 use std::sync::Arc;
 
+use rand::Rng;
+
 use super::query::EvalCtx;
 use super::{derived, layers, query, resolve, turn, Game};
 use crate::action::{Action, Request, TargetChoice};
 use crate::card::{Ability, ActivatedAbility, CardDef, TriggeredAbility};
 use crate::event::GameEvent;
 use crate::ids::{ObjectId, PlayerId};
-use crate::ir::TargetSpec;
+use crate::ir::{Effect, Keyword, ObjRef, TargetSpec, Value};
 use crate::state::{StackItem, StackItemKind, TriggerContext};
 use crate::view::MatchEvent;
 use crate::zone::ZoneId;
@@ -74,6 +76,81 @@ pub fn push_spell(
         optional_confirmed: true,
     });
     emit_became_target(game, object, controller, &targets, true);
+    push_cast_triggered_keywords(game, object, controller);
+}
+
+/// CR 702.40a (Storm) e CR 702.85a (Cascade) — duas palavras-chave que
+/// disparam "quando você lança esta mágica" e vão para a pilha ACIMA da
+/// própria mágica, antes de qualquer jogador receber prioridade.
+///
+/// Não passam pela coleta genérica de `triggers::collect`: aquela só observa
+/// fonte no campo de batalha (`triggers::zone_allows`, CR 603.6), e a fonte
+/// aqui é a própria mágica, que acabou de entrar na PILHA. Este ponto — o
+/// único cano que sabe, sem ambiguidade, que a mágica acabou de ser lançada —
+/// é quem constrói e empurra o item diretamente, do mesmo jeito que
+/// `triggers::fire` faz para o caminho genérico.
+///
+/// Chamada dos DOIS produtores de mágica na pilha: aqui (`cast::cast_spell`,
+/// via `push_spell`) e `resolve_cascade` (quando ela mesma lança uma carta de
+/// graça) — cascade dentro de cascade, ou storm somando uma mágica lançada por
+/// cascade, funcionam pela mesma porta.
+fn push_cast_triggered_keywords(game: &mut Game, object: ObjectId, controller: PlayerId) {
+    let hits: Vec<(u16, bool)> = game
+        .abilities_of(object)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| match a {
+            Ability::Keyword(Keyword::Cascade) => Some((i as u16, false)),
+            Ability::Keyword(Keyword::Storm) => Some((i as u16, true)),
+            _ => None,
+        })
+        .collect();
+    if hits.is_empty() {
+        return;
+    }
+    // CR 702.40a — a contagem de Storm é de TODAS as mágicas lançadas no turno
+    // (não só as suas), e a fonte é `spells_cast_this_turn`, incrementado por
+    // `cast::cast_spell` (e por `cast_without_paying`, abaixo) ANTES de chamar
+    // `push_spell` — então já soma esta mágica, e o total menos um é
+    // exatamente "lançadas antes dela".
+    let total_spells: u32 = game.state.players.iter().map(|p| p.spells_cast_this_turn).sum();
+    let storm_count = total_spells.saturating_sub(1) as i32;
+    for (index, is_storm) in hits {
+        push_cast_trigger(game, object, controller, index, if is_storm { storm_count } else { 0 });
+    }
+}
+
+/// Constrói e empurra o item de Cascade/Storm — mesma forma de `StackItem`
+/// que um gatilho comum recebe (`StackItemKind::TriggeredAbility`), mas sem
+/// alvo e sem passar pela reserva de ordem de `put_triggers_on_stack` (CR
+/// 603.3b não se aplica: não há "próxima vez que alguém receberia
+/// prioridade" a esperar, a habilidade já nasce na pilha).
+///
+/// `amount` viaja em `trigger_ctx` porque é o único carona que `StackItem`
+/// oferece para um número capturado no INSTANTE do disparo — Storm usa (a
+/// contagem, fixada agora porque um oponente pode responder antes de a
+/// habilidade resolver); Cascade ignora, sempre 0.
+fn push_cast_trigger(game: &mut Game, source: ObjectId, controller: PlayerId, index: u16, amount: i32) {
+    let Some((card, face)) = game.state.object(source).map(|o| (o.card, o.face)) else {
+        return;
+    };
+    let id = reserve_stack_id(game);
+    game.state.stack.push(StackItem {
+        id,
+        kind: StackItemKind::TriggeredAbility { source, index },
+        controller,
+        card,
+        face,
+        targets: Vec::new(),
+        x_value: 0,
+        modes: Vec::new(),
+        trigger_ctx: TriggerContext { amount, ..Default::default() },
+        remembered: Vec::new(),
+        optional_confirmed: true,
+    });
+    let name = game.card_name(source);
+    game.state
+        .push_log(format!("{name}: gatilho de lançamento vai para a pilha"), Some(controller));
 }
 
 /// CR 115.7 — anuncia que cada alvo escolhido passou a ser alvo deste item.
@@ -612,6 +689,25 @@ fn resolve_triggered(
     index: u16,
     ctx: &mut EvalCtx,
 ) {
+    // Cascade e Storm resolvem por caminho próprio (ver `push_cast_trigger`):
+    // o procedimento de cada uma não cabe no vocabulário de `Effect`, então a
+    // tradução não passa por `derived::triggered_from_ability` nem pelo `match`
+    // genérico abaixo. A checagem lê a palavra-chave IMPRESSA — antes de
+    // qualquer tradução — porque é ela, e só ela, que diz qual das duas é.
+    if let Some(Ability::Keyword(keyword)) = ability_of_item(game, item, source, index) {
+        match keyword {
+            Keyword::Cascade => {
+                resolve_cascade(game, item, source);
+                return;
+            }
+            Keyword::Storm => {
+                resolve_storm(game, item, ctx);
+                return;
+            }
+            _ => {}
+        }
+    }
+
     let Some(ability) = triggered_ability(game, item, source, index) else {
         game.state.push_log(
             format!("gatilho {index} de {source} não existe mais: nada resolve"),
@@ -650,6 +746,192 @@ fn resolve_triggered(
     resolve::resolve_effect(game, &effect, ctx);
     game.state
         .push_log(format!("resolve gatilho: {text}"), Some(item.controller));
+}
+
+/// CR 702.40a — Storm: copia a mágica uma vez por mágica lançada ANTES dela
+/// neste turno (de qualquer jogador). A contagem foi capturada no INSTANTE do
+/// lançamento (`push_cast_triggered_keywords`, dentro de `push_spell`) e
+/// viaja em `item.trigger_ctx.amount` — recalcular aqui, na resolução, seria
+/// tarde demais: um oponente pode ter lançado um instante em resposta ao
+/// gatilho, e essa mágica não "estava lançada antes" da que tem storm.
+///
+/// Delega para `Effect::CopySpell` (já implementado em `resolve.rs`) porque a
+/// cópia em si — criar o item, copiar alvos ou perguntar novos — não é nada
+/// específico de Storm; o que É específico é só a contagem, e essa já chegou
+/// pronta em `n`.
+fn resolve_storm(game: &mut Game, item: &StackItem, ctx: &mut EvalCtx) {
+    let n = item.trigger_ctx.amount.max(0);
+    let source_name = game.card_name(item.kind.source());
+    game.state.push_log(
+        format!("Storm de {source_name}: {n} cópia(s) (CR 702.40a)"),
+        Some(item.controller),
+    );
+    if n == 0 {
+        return;
+    }
+    let effect = Effect::CopySpell {
+        target: ObjRef::SelfObject,
+        count: Value::Const(n),
+        may_choose_new_targets: true,
+    };
+    resolve::resolve_effect(game, &effect, ctx);
+}
+
+/// CR 702.85a — Cascade: exila cartas do topo da biblioteca até achar uma
+/// carta não-terreno com valor de mana MENOR que o desta mágica; você PODE
+/// lançar aquela carta sem pagar o custo de mana; o resto vai para o fundo da
+/// biblioteca em ordem aleatória.
+///
+/// Não passa por `resolve::resolve_effect`: não há vocabulário de `Effect`
+/// para "exile até achar" nem para "lance sem pagar o custo" — os dois
+/// pedem `Value`/`Effect` novos, mudança de `ir.rs` fora do escopo desta
+/// rodada (ver a nota de módulo em `derived.rs`). O procedimento é escrito
+/// aqui, direto, reusando o mesmo encanamento que uma mágica lançada pelo
+/// jogador usa — `turn::move_object` para zona, `query::legal_targets` +
+/// `pick_targets` para alvo (a mesma dupla de `prepare_trigger`, abaixo) e
+/// `push_spell` para a pilha —, só sem o pagamento.
+fn resolve_cascade(game: &mut Game, item: &StackItem, source: ObjectId) {
+    let controller = item.controller;
+    let limit = layers::characteristics(game, source).map(|c| c.mana_value).unwrap_or(0);
+    let mut exiled: Vec<ObjectId> = Vec::new();
+    let mut hit: Option<ObjectId> = None;
+
+    // A biblioteca encolhe a cada volta (cada uma tira um objeto dela), então
+    // o laço termina sozinho — sem teto explícito como em `replacement.rs`,
+    // onde a MESMA habilidade poderia reaparecer para o mesmo evento.
+    loop {
+        let Some(top) = turn::zone_objects(game, ZoneId::library(controller)).into_iter().next()
+        else {
+            // CR 702.85a não diz nada sobre perder a partida aqui: exilar a
+            // biblioteca inteira sem achar nada só termina a busca vazia.
+            break;
+        };
+        turn::move_object(game, top, ZoneId::EXILE);
+        let qualifies = layers::characteristics(game, top)
+            .is_some_and(|c| !c.type_line.is_land() && c.mana_value < limit);
+        exiled.push(top);
+        if qualifies {
+            hit = Some(top);
+            break;
+        }
+    }
+
+    if let Some(card) = hit {
+        if let Some(targets) = free_cast_targets(game, controller, card) {
+            let name = game.card_name(card);
+            let prompt = format!("lançar {name} sem pagar o custo de mana (Cascade, CR 702.85a)");
+            let accepted = matches!(
+                game.ask(Request::ConfirmOptional { player: controller, prompt }),
+                Action::Confirm { yes: true }
+            );
+            if accepted {
+                cast_without_paying(game, controller, card, targets);
+                exiled.retain(|&o| o != card);
+            }
+        }
+        // `free_cast_targets` devolvendo `None` significa que a carta achada
+        // não tem alvo legal para um spec obrigatório (CR 601.2c): ela não
+        // pode ser lançada, então Cascade nem oferece a escolha — a carta cai
+        // no monte que volta ao fundo, junto com o que foi exilado e pulado.
+    }
+    bottom_in_random_order(game, controller, exiled);
+}
+
+/// Alvos para uma mágica lançada sem passar por `cast::cast_spell` — mesma
+/// dupla `query::legal_targets` + `pick_targets` que [`prepare_trigger`] usa
+/// para gatilho, aplicada a `spell_targets`. `None` quando algum spec
+/// obrigatório não tem alvo legal: aí a carta não pode ser lançada (CR
+/// 601.2c), e quem chama sabe que a oferta de Cascade não deve nem existir.
+///
+/// Limitação conhecida, documentada e não escondida: `ModalTargeted` não é
+/// tratado — a carta achada por Cascade que for modal lançaria sem modo
+/// escolhido (a mesma simplificação que `resolve_top` aceitaria de um item
+/// sem `modes`). Nenhuma das 26 cartas do catálogo com Cascade cascateia
+/// PARA um modal — Cascade olha a biblioteca, não o próprio efeito — então
+/// isto não tira fidelidade de carta nenhuma hoje; é limite do que pode ser
+/// achado, registrado para quando aparecer.
+fn free_cast_targets(
+    game: &mut Game,
+    controller: PlayerId,
+    object: ObjectId,
+) -> Option<Vec<TargetChoice>> {
+    let (card_id, face) = game.state.object(object).map(|o| (o.card, o.face))?;
+    let specs = game.db.face(card_id, face)?.spell_targets.clone();
+    let mut chosen: Vec<TargetChoice> = Vec::with_capacity(crate::ir::target_slot_count(&specs));
+    for spec in &specs {
+        let ctx = EvalCtx {
+            source: Some(object),
+            controller,
+            targets: chosen.clone(),
+            ..Default::default()
+        };
+        let candidates: Vec<TargetChoice> = query::legal_targets(game, spec, &ctx)
+            .into_iter()
+            .filter(|c| !chosen.contains(c))
+            .collect();
+        match pick_targets(game, controller, spec, &candidates) {
+            Some(group) => chosen.extend(group),
+            None => return None,
+        }
+    }
+    Some(chosen)
+}
+
+/// Move o objeto (já exilado por Cascade) para a pilha e o lança sem cobrar
+/// custo algum — é literalmente o que "sem pagar o custo de mana" significa:
+/// nenhum `cast::pay_cost_from` roda.
+///
+/// Ainda assim é um LANÇAMENTO de verdade, não uma cópia: emite
+/// `GameEvent::SpellCast` (é o que faz Ímpeto/heroísmo reagir a ela) e soma em
+/// `spells_cast_this_turn` (é o que faz um Storm cascateado ver esta mágica
+/// como "lançada antes"). `push_spell` cuida do resto — inclusive de rodar
+/// `push_cast_triggered_keywords` de novo, então uma carta achada por Cascade
+/// que TAMBÉM tenha Cascade ou Storm encadeia pela mesma porta.
+fn cast_without_paying(
+    game: &mut Game,
+    controller: PlayerId,
+    object: ObjectId,
+    targets: Vec<TargetChoice>,
+) {
+    turn::move_object(game, object, ZoneId::STACK);
+    game.state.player_mut(controller).spells_cast_this_turn += 1;
+    let name = game.card_name(object);
+    game.state
+        .push_log(format!("lança {name} sem pagar o custo (Cascade)"), Some(controller));
+    game.state.emit(GameEvent::SpellCast { object, controller });
+    let target_ids: Vec<ObjectId> = targets
+        .iter()
+        .filter_map(|t| match t {
+            TargetChoice::Object(o) => Some(*o),
+            TargetChoice::Player(_) => None,
+        })
+        .collect();
+    game.push_event(MatchEvent::SpellCast { card: object, player: controller, targets: target_ids });
+    push_spell(game, object, controller, targets, 0, Vec::new());
+}
+
+/// Embaralha e move para o fundo da biblioteca — CR 702.85a, "in a random
+/// order". `game.rng` é o gerador determinístico da partida (mesma fonte que
+/// `resolve::ask_color` e a mistura de baralho usam), então a mesma semente
+/// reproduz a mesma ordem.
+///
+/// Diferente da ordem fixa que `replacement.rs::choose`/`choose_zone`
+/// documentam para CR 616.1: ali nenhuma ordem muda o ESTADO final e por isso
+/// a regra fixa (impressão na carta) substitui a pergunta. Aqui a ORDEM É o
+/// resultado que a regra pede — "em ordem aleatória" — então o embaralho tem
+/// de ser de verdade (Fisher-Yates), não uma convenção determinística.
+fn bottom_in_random_order(game: &mut Game, controller: PlayerId, mut objects: Vec<ObjectId>) {
+    if objects.len() > 1 {
+        for i in (1..objects.len()).rev() {
+            let j = game.rng.gen_range(0..=i);
+            objects.swap(i, j);
+        }
+    }
+    for obj in objects {
+        // Biblioteca não é `Stack`/`Graveyard`: `turn::move_object` empurra
+        // para o FUNDO por padrão (ver a nota de `move_object_inner`).
+        turn::move_object(game, obj, ZoneId::library(controller));
+    }
 }
 
 /// CR 608.2b — mágica sem alvo legal não resolve e vai direto ao cemitério.

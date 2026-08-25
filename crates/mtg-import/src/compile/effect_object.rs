@@ -315,6 +315,38 @@ pub(super) fn counter_spell(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> 
     Ok(Some(Effect::CounterSpell { target, unless_pays }))
 }
 
+/// "Copy target instant or sorcery spell." (Reverberate, Dualcaster Mage,
+/// Twincast) — CR 707.10: a cópia é um objeto NOVO na pilha, não um segundo
+/// lançamento. `resolve::copy_spell` (o consumidor de `Effect::CopySpell`,
+/// já existente) faz essa distinção; aqui só falta o parser.
+///
+/// O rider "You may choose new targets for the copy." que quase sempre segue
+/// esta frase é OUTRA frase para `split_sentences` (só tem ". " entre elas,
+/// sem vírgula) — quem o lê é `effect::parse_effect_block`, que marca
+/// `may_choose_new_targets` na `CopySpell` que já está na sequência; ver
+/// `effect::NEW_TARGETS_RIDER`. Por isso esta função nasce sempre com
+/// `may_choose_new_targets: false`.
+///
+/// Só a forma sem qualificador de controlador e sem cláusula extra. "you
+/// control" ("copy target instant or sorcery spell you control") cairia em
+/// `Err` porque `spell_filter` reprova sintagma com dono dito — a mesma
+/// recusa que `counter_spell` já toma, e pela mesma razão (nota ali). "except
+/// that the copy is red" (Fork) e "with mana value X or less" (League
+/// Guildmage) não têm campo nenhum no IR: `Effect::CopySpell` só carrega
+/// alvo, contagem e se pode trocar alvo — aceitar essas cláusulas imprimiria
+/// uma cópia diferente da carta.
+pub(super) fn copy_spell(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(what) = s.strip_prefix("copy ") else {
+        return Ok(None);
+    };
+    // O motivo reportado é a frase inteira — como em `counter_spell`, é o que
+    // o relatório de cobertura agrega.
+    let reason = || Unsupported::new(format!("copiar mágica '{}'", trim_for_reason(what)));
+    let filter = spell_filter(what).ok_or_else(reason)?;
+    let target = t.spell(filter, what)?;
+    Ok(Some(Effect::CopySpell { target, count: Value::Const(1), may_choose_new_targets: false }))
+}
+
 /// CR 118.5 — o controlador da mágica escolhe pagar; `resolve::counter_spell`
 /// já pergunta e cobra.
 const UNLESS_PAYS: &str = " unless its controller pays ";
@@ -1161,6 +1193,31 @@ mod tests {
             Some(Effect::CounterSpell {
                 target: ObjRef::Target(0),
                 unless_pays: Some(Cost::PayLife(Value::Const(3))),
+            })
+        );
+    }
+
+    /// Reverberate (catálogo real, medido em 24/08/2026): "Copy target instant
+    /// or sorcery spell. You may choose new targets for the copy." — as duas
+    /// frases têm de virar UMA `Effect::CopySpell` com o rider marcado, não
+    /// duas efeitos em sequência. `resolve::copy_spell` (motor já existente)
+    /// é quem executa; aqui só se prova que o parser entrega o IR certo.
+    #[test]
+    fn copiar_magica_com_rider_de_novo_alvo() {
+        let out = super::super::compile_card(
+            &instant(
+                "Reverberate",
+                "Copy target instant or sorcery spell. You may choose new targets for the copy.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::CopySpell {
+                target: ObjRef::Target(0),
+                count: Value::Const(1),
+                may_choose_new_targets: true,
             })
         );
     }

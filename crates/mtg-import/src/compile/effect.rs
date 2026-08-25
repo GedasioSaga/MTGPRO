@@ -27,6 +27,16 @@ use super::text::{capitalize, split_sentences, trim_for_reason};
 /// outro começa depois que a quebra de linha se perdeu.
 pub(super) const MODE_BULLET: char = '\u{2022}';
 
+/// "You may choose new targets for the copy." — CR 707.10c. `split_sentences`
+/// já separou este período do "Copy target ..." que ele qualifica (os dois só
+/// têm ". " entre si, sem vírgula), então pela hora que a frase chega ao
+/// laço abaixo, `Effect::CopySpell` já foi empurrado em `effects` e não tem
+/// mais como carregar o próprio qualificador. Em vez de uma regra de frase
+/// nova (que teria de reconstruir a `CopySpell` anterior de fora, sem acesso
+/// a ela), o laço trata este período como RIDER do anterior — o mesmo papel
+/// que `then_sequence`/`optional` cumprem por vírgula, aqui por ponto.
+const NEW_TARGETS_RIDER: &str = "you may choose new targets for the copy";
+
 /// Um bloco pode ter várias frases; viram `Sequence` na ordem escrita.
 pub(super) fn parse_effect_block(lower: &str, targets: &mut Targets) -> Parsed<Effect> {
     // O modal vem antes do fatiamento em frases porque um modo pode ter mais
@@ -37,6 +47,16 @@ pub(super) fn parse_effect_block(lower: &str, targets: &mut Targets) -> Parsed<E
     }
     let mut effects = Vec::new();
     for sentence in split_sentences(lower) {
+        // Ver `NEW_TARGETS_RIDER`: não é frase própria, é qualificador da
+        // `CopySpell` que acabou de entrar em `effects`. Sem uma cópia
+        // anterior para marcar, a frase cai no motivo genérico como
+        // qualquer outra desconhecida — não vira `Effect::Nothing` silencioso.
+        if sentence == NEW_TARGETS_RIDER {
+            if let Some(Effect::CopySpell { may_choose_new_targets, .. }) = effects.last_mut() {
+                *may_choose_new_targets = true;
+                continue;
+            }
+        }
         effects.push(parse_sentence(&sentence, targets)?);
     }
     match effects.len() {

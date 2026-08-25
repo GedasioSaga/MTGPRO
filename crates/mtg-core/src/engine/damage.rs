@@ -55,13 +55,15 @@
 //! ter mais o que prevenir.
 use std::collections::BTreeMap;
 
-use super::{commander, layers, replacement, resolve, Characteristics, Game};
+use super::query::{self, EvalCtx};
+use super::{commander, layers, replacement, resolve, turn, Characteristics, Game};
 use crate::event::{DamageKind, GameEvent};
 use crate::ids::{ObjectId, PlayerId};
-use crate::ir::Keyword;
+use crate::ir::{DamageKindScope, DamageMultiplier, Keyword};
 use crate::mana::ColorSet;
 use crate::types::{CardType, CounterKind};
 use crate::view::MatchEvent;
+use crate::zone::ZoneId;
 
 /// Quem recebe o dano. CR 119.1 — só permanente e jogador recebem dano.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,9 +147,17 @@ pub fn deal(game: &mut Game, batch: &[Damage]) {
         if damage.amount <= 0 {
             continue;
         }
+        // CR 614 — multiplicador ("ela causa o dobro daquele dano em vez
+        // disso") é substituição como qualquer outra, e por isso mora antes da
+        // marcação. Vem antes de `damage_would_be_dealt` porque aquele caminho
+        // é o "em vez de" que **consome** o evento: aplicado primeiro, não
+        // sobraria evento para multiplicar. A ordem entre as duas é escolha do
+        // jogador afetado por CR 616.1, e esta é a que preserva o sentido —
+        // ver a nota de módulo sobre CR 614 × CR 615.
+        let multiplied = multiply(game, damage);
         // CR 614.1 — a substituição vem antes de tudo: se ela consumir o
         // evento, o dano original nunca aconteceu e não há o que aplicar.
-        let Some(damage) = replacement::damage_would_be_dealt(game, damage) else {
+        let Some(damage) = replacement::damage_would_be_dealt(game, &multiplied) else {
             continue;
         };
         let dealt = match damage.target {
@@ -163,6 +173,108 @@ pub fn deal(game: &mut Game, batch: &[Damage]) {
 
     for (player, amount) in lifelink {
         resolve::gain_life(game, player, amount);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Multiplicador (CR 614)
+// ---------------------------------------------------------------------------
+
+/// Aplica todos os [`DamageMultiplier`] que valem para este evento e devolve o
+/// dano já escalado.
+///
+/// **Produto, não soma.** CR 614.5 deixa cada habilidade se aplicar uma vez ao
+/// mesmo evento, mas cada uma se aplica ao resultado da anterior: dois Furnace
+/// of Rath fazem `×4`, não `×3`, e Furnace of Rath com Fiery Emancipation faz
+/// `×6`. Somar os fatores (`1 + 1 + 2`) daria 4 nos dois casos e ninguém
+/// notaria — é o erro clássico da família, e é por isso que ela nunca pode ser
+/// modelada como bandeira booleana.
+///
+/// A ordem de aplicação é escolha do jogador afetado (CR 616.1) e aqui é fixa,
+/// o que **não** muda o resultado: multiplicação é comutativa. Só faria
+/// diferença se algum multiplicador dependesse do valor corrente do dano, e
+/// nenhum da família depende.
+fn multiply(game: &mut Game, damage: &Damage) -> Damage {
+    let factor = total_factor(game, damage);
+    if factor <= 1 {
+        return *damage;
+    }
+    let mut out = *damage;
+    out.amount = damage.amount.saturating_mul(factor);
+    let source_name = game.card_name(damage.source);
+    game.state.push_log(
+        format!(
+            "dano de {source_name} multiplicado por {factor}: {} vira {} (CR 614)",
+            damage.amount, out.amount
+        ),
+        damage.controller,
+    );
+    out
+}
+
+/// Produto dos fatores de todos os multiplicadores no campo que se aplicam.
+fn total_factor(game: &Game, damage: &Damage) -> i32 {
+    let mut factor: i32 = 1;
+    // CR 614.1 — habilidade estática de substituição vale do campo de batalha.
+    for src in turn::zone_objects(game, ZoneId::BATTLEFIELD) {
+        // Pré-filtro pelas habilidades **impressas**, que é uma leitura de
+        // fatia sem alocação, antes de pagar `layers::characteristics` — que
+        // reavalia condição e seletor de todo efeito estático da mesa. Sem
+        // ele, `deal` custaria uma varredura de camadas por permanente a cada
+        // ponto de dano de cada combate.
+        //
+        // O preço, medido e aceito: multiplicador **concedido** por outro
+        // efeito não é visto. Nenhuma carta impressa concede um, e o caminho
+        // inverso (perder a habilidade, via Humility) continua funcionando,
+        // porque a confirmação abaixo é pelas camadas.
+        let printed = game
+            .abilities_of(src)
+            .iter()
+            .any(|a| matches!(a.as_keyword(), Some(Keyword::DamageMultiplier(_))));
+        if !printed {
+            continue;
+        }
+        let Some(ch) = layers::characteristics(game, src) else { continue };
+        // `You` do IR é o controlador do multiplicador, não o de quem causa o
+        // dano: é ele quem define de quem é "uma fonte que você controla".
+        let ctx = EvalCtx::for_source(src, ch.controller);
+        for kw in &ch.keywords {
+            let Keyword::DamageMultiplier(m) = kw else { continue };
+            if !applies(game, m, damage, &ctx) {
+                continue;
+            }
+            // Fator malformado (0 ou 1) é neutro: ver o doc de
+            // `ir::DamageMultiplier`.
+            factor = factor.saturating_mul(i32::from(m.factor).max(1));
+        }
+    }
+    factor
+}
+
+/// Este multiplicador fala deste evento de dano?
+fn applies(game: &Game, m: &DamageMultiplier, damage: &Damage, ctx: &EvalCtx) -> bool {
+    let kind_ok = match m.kind {
+        DamageKindScope::All => true,
+        DamageKindScope::Combat => damage.kind == DamageKind::Combat,
+        DamageKindScope::Noncombat => damage.kind == DamageKind::Noncombat,
+    };
+    if !kind_ok {
+        return false;
+    }
+    // Dano sem fonte no jogo não casa nem com `Filter::Any` (CR 400.7), e é o
+    // que impede um `ObjectId::NONE` de ser multiplicado por engano.
+    if !query::matches_filter(game, damage.source, &m.sources, ctx) {
+        return false;
+    }
+    match damage.target {
+        DamageTarget::Object(id) => m
+            .affected_objects
+            .as_ref()
+            .is_some_and(|f| query::matches_filter(game, id, f, ctx)),
+        DamageTarget::Player(p) => m
+            .affected_players
+            .as_ref()
+            .is_some_and(|r| query::resolve_players(game, r, ctx).contains(&p)),
     }
 }
 

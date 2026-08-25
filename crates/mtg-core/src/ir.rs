@@ -26,6 +26,22 @@ pub enum PlayerRef {
     ControllerOf(Box<ObjRef>),
     OwnerOf(Box<ObjRef>),
     ActivePlayer,
+    /// O jogador do evento que disparou o gatilho — o jogador defensor de
+    /// "sempre que esta criatura ataca", quem controlava a criatura que morreu,
+    /// quem lançou a mágica.
+    ///
+    /// Não é açúcar de `ControllerOf(TriggerObject)`, e a diferença aparece em
+    /// mesa de mais de dois: "o jogador defensor sacrifica dois permanentes"
+    /// (Aniquilador) escrito como `Opponents` cobraria dos TRÊS oponentes, e
+    /// escrito como `ControllerOf(TriggerObject)` cobraria do próprio atacante.
+    /// O único lugar que sabe quem é esse jogador é o contexto capturado no
+    /// instante do disparo (`TriggerContext::trigger_player`), e é de lá que
+    /// esta variante lê.
+    ///
+    /// Fora de gatilho não resolve para ninguém: efeito de mágica não tem
+    /// evento disparador, e inventar um jogador aí seria pior que não fazer
+    /// nada (CR 608.2).
+    TriggerPlayer,
 }
 
 /// A que objeto um efeito se refere.
@@ -174,7 +190,18 @@ pub enum Value {
     LifeOf(PlayerRef),
     CardsInHandOf(PlayerRef),
     CountersOn(ObjRef, CounterKind),
-    /// Número escolhido por efeito anterior.
+    /// "aquela quantidade" / "aquele tanto": o número **produzido** pelo passo
+    /// anterior da mesma resolução.
+    ///
+    /// Quem grava é `engine/resolve.rs::note_produced` — ver a lista de passos
+    /// que produzem quantidade lá. Quem lê é `engine/query.rs::eval_value`.
+    ///
+    /// A gravação acontece no instante em que a quantidade é produzida, e não
+    /// na hora da leitura, porque a fonte do número quase sempre deixa de valer
+    /// no meio da resolução: em "descarte todas as cartas da sua mão, então
+    /// compre aquela quantidade de cartas" (Heartwarming Redemption) recalcular
+    /// `CardsInHandOf(You)` depois do descarte devolveria zero, e a mágica
+    /// compraria nada sem sinal nenhum de erro.
     ChosenNumber,
     Add(Box<Value>, Box<Value>),
     Sub(Box<Value>, Box<Value>),
@@ -225,6 +252,61 @@ pub enum Condition {
 }
 
 // ---------------------------------------------------------------------------
+// Multiplicador de dano
+// ---------------------------------------------------------------------------
+
+/// Recorte de dano por tipo. Existe porque a família se divide de verdade:
+/// Solphim, Mayhem Dominus só dobra dano **que não seja de combate**, e ler o
+/// texto dele como "todo dano" faria o comandante dobrar o próprio combate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DamageKindScope {
+    #[default]
+    All,
+    Combat,
+    Noncombat,
+}
+
+/// CR 614 — "se uma fonte *S* causaria dano a *T*, ela causa N vezes aquele
+/// dano em vez disso" (Furnace of Rath, Angrath's Marauders, Fiery
+/// Emancipation, Gratuitous Violence, Calamity Bearer, Twinflame Tyrant…).
+///
+/// **Não é um booleano "dobra dano".** Três coisas variam de carta para carta e
+/// tratar a família como bandeira erra as três:
+///
+///   - o **fator** — Fiery Emancipation e City on Fire triplicam;
+///   - a **fonte** afetada — "uma fonte" (Furnace of Rath) é diferente de "uma
+///     fonte que você controla" (Angrath's Marauders), de "uma criatura que
+///     você controla" (Gratuitous Violence) e de "uma fonte Gigante que você
+///     controla" (Calamity Bearer);
+///   - o **alvo** afetado — Twinflame Tyrant só dobra o dano que vai para o
+///     lado do oponente, e Goldnight Castigator só o que vem na direção dele
+///     mesmo.
+///
+/// Por isso as três variam em campo, e por isso `sources`/`affected_*` são
+/// `Filter`/`PlayerRef` avaliados com o **controlador do multiplicador** como
+/// `You`: é ele quem define de quem é "você".
+///
+/// `factor` de 0 ou 1 é neutro, nunca apagador de dano: carta que multiplica
+/// por zero não existe, e um IR malformado tem de virar "nada acontece" em vez
+/// de silenciar o dano do jogo inteiro.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DamageMultiplier {
+    /// 2 para "o dobro", 3 para "o triplo".
+    pub factor: u8,
+    /// Quais fontes de dano. `Filter::Any` é "uma fonte".
+    pub sources: Filter,
+    /// Quais permanentes afetados. `None` é "nenhum permanente" — o lado de
+    /// Fiendish Duo, que só fala de jogador.
+    #[serde(default)]
+    pub affected_objects: Option<Filter>,
+    /// Quais jogadores afetados. `None` é "nenhum jogador".
+    #[serde(default)]
+    pub affected_players: Option<PlayerRef>,
+    #[serde(default)]
+    pub kind: DamageKindScope,
+}
+
+// ---------------------------------------------------------------------------
 // Palavras-chave
 // ---------------------------------------------------------------------------
 
@@ -266,6 +348,22 @@ pub enum Keyword {
     Annihilator(u8),
     Afflict(u8),
     Split(u8),
+    /// CR 614 — multiplicador de dano; ver [`DamageMultiplier`].
+    ///
+    /// Mora em `Keyword`, e não em `StaticMod`, porque `StaticMod` descreve
+    /// modificação de **característica** de outro objeto (poder, cor, tipo,
+    /// habilidade) e passa pelo sistema de camadas de CR 613. Um multiplicador
+    /// de dano não muda característica nenhuma: ele modifica um **evento**
+    /// (CR 614), e não tem camada em que se aplicar. O que ele é, do ponto de
+    /// vista do motor, é uma habilidade intrínseca do permanente — e é isso que
+    /// `Keyword` modela: a lista lida por `Characteristics::keywords`, que a
+    /// camada 6 dá e tira. Assim "perde todas as habilidades" desliga o
+    /// multiplicador de graça, o que é a regra certa.
+    ///
+    /// Em `Box` porque `Keyword` é clonado em toda leitura de características e
+    /// esta é a única variante grande: sem o `Box` o enum inteiro cresceria
+    /// para o tamanho dela.
+    DamageMultiplier(Box<DamageMultiplier>),
 }
 
 impl Keyword {
@@ -287,6 +385,7 @@ impl Keyword {
             Keyword::Protection(c) => format!("Protection from {c:?}"),
             Keyword::Landwalk(s) => format!("{s}walk"),
             Keyword::Annihilator(n) => format!("Annihilator {n}"),
+            Keyword::DamageMultiplier(m) => format!("Damage x{}", m.factor),
             Keyword::Afflict(n) => format!("Afflict {n}"),
             Keyword::Split(n) => format!("Split {n}"),
             other => format!("{other:?}")
@@ -426,6 +525,46 @@ pub fn normalize_modes(modes: &[u8], choose: u8, count: usize) -> Vec<u8> {
     out
 }
 
+// ---------------------------------------------------------------------------
+// Conjunto de cores disponível
+// ---------------------------------------------------------------------------
+
+/// De onde sai o conjunto de cores de "adicione um mana de qualquer cor **que
+/// ...**" — Fellwar Stone, Exotic Orchard, Mox Amber, Path of Ancestry.
+///
+/// Existe porque compilar essas cartas como "qualquer cor" é errado de um jeito
+/// que o motor não acusa: Fellwar Stone passaria a produzir mana que a carta
+/// não produz, e o jogador lançaria mágica que não poderia lançar. A restrição
+/// tem de estar no IR; quem a calcula é `engine/query.rs::color_pool`.
+///
+/// A escolha continua sendo do jogador (CR 106.1b) — isto só diz **entre
+/// quais** cores. Conjunto vazio produz mana nenhum, que é exatamente o que
+/// acontece com Exotic Orchard quando o oponente não controla terreno.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColorPool {
+    /// As cinco cores. É o `AddManaAnyColor` de sempre, escrito como pool.
+    Any,
+    /// Cores que os permanentes casados pelo seletor **poderiam produzir**
+    /// (Fellwar Stone, Exotic Orchard, Reflecting Pool, Star Compass).
+    ///
+    /// Leva um [`Selector`] inteiro, e não um `PlayerRef`, porque o recorte
+    /// real das cartas não é só "de quem": em 24/08/2026 o catálogo tem
+    /// "a land an opponent controls" (4 cartas), "a land you control" e
+    /// "a **basic** land you control" — esta última é um filtro de tipo, que um
+    /// `PlayerRef` sozinho não sabe escrever. Com `Selector` as três são a
+    /// mesma variante com `filter` diferente, e o dia em que aparecer
+    /// "um artefato que ... poderia produzir" já está coberto.
+    CouldProduce(Selector),
+    /// Cores **dos objetos** que casam com o seletor — "entre as criaturas
+    /// lendárias e planeswalkers que você controla" (Mox Amber).
+    ///
+    /// Note a diferença para a variante acima: aqui a cor é característica do
+    /// permanente, não o que ele produz. Mox Amber ao lado de uma lenda verde
+    /// dá verde mesmo que ela não tenha habilidade de mana nenhuma, e um
+    /// Pântano — que produz preto — não dá preto nenhum por ser incolor.
+    ColorsOf(Selector),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Effect {
     Nothing,
@@ -488,6 +627,13 @@ pub enum Effect {
     // --- mana ---
     AddMana { symbols: Vec<ManaSymbol>, player: PlayerRef },
     AddManaAnyColor { count: Value, player: PlayerRef },
+    /// "adicione N mana de qualquer cor **que ...**" — ver [`ColorPool`].
+    ///
+    /// Separado de `AddManaAnyColor` de propósito: aquele já está no catálogo
+    /// serializado com centenas de cartas, e transformá-lo em variante com
+    /// campo novo obrigaria a migrar o banco. Com `pool: ColorPool::Any` os
+    /// dois fazem a mesma coisa, e o compilador escolhe qual emitir.
+    AddManaRestricted { count: Value, player: PlayerRef, pool: ColorPool },
 
     // --- combate ---
     Fight { a: ObjRef, b: ObjRef },
