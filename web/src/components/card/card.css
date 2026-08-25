@@ -1483,3 +1483,30 @@
   right: calc(var(--cw) * 0.05);
   bottom: calc(var(--cw) * 0.03);
 }
+
+/* --------------------------------------------------------------------- */
+/* Nome fora do giro (modo compacto)                                     */
+/* --------------------------------------------------------------------- */
+
+/*
+ * `.mtgc__nameplate` reaproveita TODAS as regras de `.mtgc__bar`/`.mtgc__title`
+ * (placa, cor, corpo, container query da pilha estreita) — a única coisa nova
+ * aqui é tirar o elemento do fluxo do flex para pousar por cima da arte,
+ * exatamente como `.mtgc__ptbar`/`.mtgc__kws` já fazem. Precisa vir DEPOIS de
+ * `.mtgc__bar` no arquivo: as duas regras disputam `position`
+ * (relative vs. absolute) e a ordem de declaração decide, já que a
+ * especificidade é igual.
+ */
+.mtgc__nameplate {
+  position: absolute;
+  top: calc(var(--bezel) + var(--cw) * 0.026);
+  left: calc(var(--bezel) + var(--cw) * 0.026);
+  right: calc(var(--bezel) + var(--cw) * 0.026);
+  padding-block: calc(var(--cw) * 0.018);
+}
+
+.mtgc--board .mtgc__nameplate {
+  top: calc(var(--cw) * 0.05);
+  left: calc(var(--cw) * 0.05);
+  right: calc(var(--cw) * 0.05);
+}

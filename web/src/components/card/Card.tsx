@@ -139,12 +139,15 @@ export function Card({
       <div className="mtgc__tilt">
         <div className="mtgc__bezel">
           <div className="mtgc__frame">
-            <div className="mtgc__bar mtgc__title">
-              <span className="mtgc__name">{card.name}</span>
-              {size === 'micro' || size === 'board' ? null : (
+            {/* No modo compacto o nome sai da placa que gira — ver `mtgc__nameplate`
+                logo abaixo, fora de `__tilt`. Aqui dentro ele só sobrevive para o
+                layout completo (medium/large), que nunca aparece virado em campo. */}
+            {compact ? null : (
+              <div className="mtgc__bar mtgc__title">
+                <span className="mtgc__name">{card.name}</span>
                 <ManaCost cost={card.manaCost} />
-              )}
-            </div>
+              </div>
+            )}
 
             <div className="mtgc__artwin">
               <CardArt card={card} paint={paint} eager={size === 'large'} />
@@ -209,7 +212,18 @@ export function Card({
       {/* Fora de `__tilt` de propósito: a carta virada gira 90 graus, e um P/T
           deitado obriga a inclinar a cabeça para ler a informação mais
           consultada da mesa. Aqui ele fica horizontal e no rodapé em qualquer
-          orientação. */}
+          orientação. Pelo mesmo motivo o NOME sai do giro no modo compacto: é
+          a única identificação da carta ali (sem tipo, sem texto de regras),
+          e um terreno virado — o estado mais comum em campo, ele paga mana o
+          jogo inteiro — ficava de lado e vazando para fora do próprio slot. */}
+      {compact ? (
+        <div className="mtgc__bar mtgc__title mtgc__nameplate">
+          <span className="mtgc__name">{card.name}</span>
+          {size === 'micro' || size === 'board' ? null : (
+            <ManaCost cost={card.manaCost} />
+          )}
+        </div>
+      ) : null}
       {showKeywords ? <KeywordBadges keywords={card.keywords} /> : null}
       {pt !== null ? <PtBox pt={pt} incoming={incoming} doomed={doomed} /> : null}
       {pt === null && card.loyalty !== null ? (

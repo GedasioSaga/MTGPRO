@@ -150,6 +150,17 @@ export function translateEvent(event: MatchEvent, ctx: FxTranslateContext): FxSp
 
   switch (type) {
     case 'turnStart': {
+      // A faixa cinematica assume o SEAM de duas mesas empilhadas (BoardLayout,
+      // `TurnBanner.tsx`: `top: 34%`) — na mesa de 3-4 (`TableLayout`) essa
+      // altura cai dentro da grade de assentos e a faixa pousa por cima das
+      // cartas de um jogador (medido: `.fx-node` a 34% da viewport cruza o
+      // retangulo de `SeatPanel` do assento 1 em qualquer partida com >2
+      // jogadores). `TableLayout` já escreve "turno" no cabecalho do proprio
+      // assento ativo (`TableLayout.tsx`, badge junto ao nome) — a faixa seria
+      // redundante ali mesmo sem o defeito de posicao, entao a mesa de 3-4 fica
+      // sem ela em vez de ganhar uma posicao nova e não testada.
+      if (ctx.view !== null && ctx.view.players.length > 2) return []
+
       const player = num(raw.player)
       return [
         {

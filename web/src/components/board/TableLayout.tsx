@@ -89,7 +89,18 @@ export function TableLayout({
       <CombatStrip attacks={attacks} players={view.players} />
 
       <div className="flex flex-wrap items-center gap-3">
+        {/* `flex-1 min-w-0`: sem flex-basis explicito a regua herdava
+            `flex-basis: auto`, e o CONTEUDO dela (`.phase-rail__marks`) usa
+            `grid-template-columns: minmax(0, 1fr) ...` de proposito, para
+            poder encolher abaixo do texto quando o espaco aperta. Sem largura
+            do pai para calcular contra, esse `minmax(0, ...)` colapsava para
+            0 e a regua inteira virava ~22px — medido: `.phase-rail__marks`
+            com `width: 0` e sete marcos ("UNT" "UPK" "DRW" "M1" …) empilhados
+            no MESMO x, o borrao que a captura de tela mostrava. `flex-1` fixa
+            `flex-basis: 0%`, que da a regua uma largura real para o grid
+            resolver ANTES de aplicar o `minmax(0, ...)`. */}
         <PhaseTrack
+          className="flex-1 min-w-0"
           turn={view.turn}
           step={view.step}
           activePlayer={view.activePlayer}
@@ -235,28 +246,39 @@ function SeatPanel({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-wrap content-start gap-1.5 overflow-y-auto">
+      <div
+        className="grid min-h-0 flex-1 content-start justify-center gap-1.5 overflow-y-auto grid-cols-[repeat(auto-fit,minmax(74px,150px))]"
+      >
         {board.length === 0 ? (
           <p className="text-[12px] text-ink-faint">campo vazio</p>
         ) : (
           board.map((card) => (
-            // `shrink-0`: sem ele o flex comprime a largura da carta e as artes
-            // se sobrepõem — o `Card` deriva tudo de `--cw`, então encolher a
-            // caixa não encolhe o desenho. `detailOnHover` fica no padrão
-            // (ligado): é o mesmo caminho que `BattlefieldRow`/`CardSlot` usa
-            // no duelo — a carta na mesa é sempre miniatura compacta (mesmo
-            // `size="board"` do duelo já esconde tipo e texto, ver
-            // `cardVisuals.ts`), e o zoom de hover é onde o texto de regras
-            // mora nos dois caminhos. Quem assiste passa o mouse para ler, não
-            // clica para abrir um painel — não há `onSelect`/`CardModal` aqui
-            // de propósito.
+            // Grade responsiva, não fileira: com poucas permanentes (o caso
+            // comum logo no início da partida) cada coluna cresce até 150px —
+            // o mesmo `size="board"` que o duelo usa — em vez de empilhar sete
+            // cartas de 102px no canto e devolver o resto do painel vazio.
+            // `minmax(74px,150px)` é o teto; `auto-fit` colapsa as colunas sem
+            // conteúdo e `justify-content:center` centra a fileira em vez de
+            // grudá-la na borda esquerda. `size="board"` já é compacto (esconde
+            // tipo e texto, ver `cardVisuals.ts`) — isto não é "carta gigante",
+            // é a MESMA miniatura do duelo, só com fôlego pra não truncar o
+            // nome. `fill`: a largura vem da coluna do grid, não do nominal do
+            // tamanho — testado à parte (headless, fora do app) que trocar o
+            // teto fixo por `min(150px, 1fr)` para a carta também ESTICAR até
+            // sobrar espaço colapsa a coluna inteira pra 0px: `fr` não é uma
+            // entrada válida de `min()`, e o Chromium não avisa, só desenha
+            // nada. `detailOnHover` fica no padrão (ligado): mesmo caminho que
+            // `BattlefieldRow`/`CardSlot` usa no duelo — o texto de regras mora
+            // no zoom de hover, não na miniatura. Quem assiste passa o mouse
+            // para ler, não clica para abrir um painel — não há
+            // `onSelect`/`CardModal` aqui de propósito.
             <Card
               key={card.id}
               card={card}
-              size="small"
+              size="board"
+              fill
               doomed={plan.doomed.has(card.id)}
               incoming={plan.incoming.get(card.id) ?? 0}
-              className="shrink-0"
             />
           ))
         )}

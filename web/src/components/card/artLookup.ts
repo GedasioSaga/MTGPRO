@@ -1,0 +1,175 @@
+/**
+ * Resolve nome de carta -> URL de arte, em LOTE, contra `POST /api/cards/lookup`.
+ *
+ * Existe porque `CardView.artKey` (o que o motor manda por WS) é o NOME da
+ * carta, não a URL — `art_key` no catálogo curado em Lua é validado como
+ * igual ao nome (`crates/mtg-cards/src/lib.rs`), e o motor não enxerga o
+ * catálogo amplo do Scryfall (`data/catalog.db`, coluna `image_art_crop`),
+ * que é onde a URL realmente mora. Pedir a URL carta a carta ao Scryfall
+ * bateria no limite de taxa dele numa mesa de Commander de quatro; o servidor
+ * já expõe `/api/cards/lookup` para o editor de decks resolver nomes em lote
+ * contra o catálogo local, e é a mesma rota que este módulo reaproveita aqui.
+ *
+ * Carta oculta nunca chega aqui: `CardView.artKey` já vem `null` do motor
+ * para objeto que o observador não pode ver (mão do oponente, biblioteca) —
+ * ver `viewgen.rs`. Este módulo só resolve nome que a UI já tinha permissão
+ * de mostrar.
+ */
+import { useEffect, useSyncExternalStore } from 'react'
+import { API_BASE } from '../../net/api'
+import type { CardView } from '../../types/protocol'
+import { scryfallArtUrl } from './cardVisuals'
+
+type Estado =
+  | { tipo: 'url'; url: string }
+  /** Nome ausente do catálogo local — cai no Scryfall carta a carta, como
+   *  último recurso. É raro (cobertura do catálogo é ~99%), então não reabre
+   *  o problema de limite de taxa que o lote existe para evitar. */
+  | { tipo: 'fallback'; url: string | null }
+
+const cache = new Map<string, Estado>()
+const pendentes = new Set<string>()
+let fila: string[] = []
+let temporizador: ReturnType<typeof setTimeout> | null = null
+const ouvintes = new Set<() => void>()
+
+/** Nomes por requisição de lote. Bem abaixo do teto do servidor (300): uma
+ *  mesa de Commander de 4 nunca tem tantos nomes novos de uma vez. */
+const LOTE_MAX = 80
+/** Junta pedidos que cheguem juntos (várias cartas montando na mesma
+ *  renderização) numa só requisição, sem atrasar a primeira carta visível. */
+const ESPERA_MS = 30
+
+function normalizar(nome: string): string {
+  return nome.trim().toLowerCase()
+}
+
+function notificar(): void {
+  for (const fn of ouvintes) fn()
+}
+
+async function despachar(nomes: string[]): Promise<void> {
+  if (nomes.length === 0) return
+  try {
+    const res = await fetch(`${API_BASE}/api/cards/lookup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ names: nomes }),
+    })
+    if (!res.ok) throw new Error(`lookup respondeu ${res.status}`)
+    const corpo: unknown = await res.json()
+    const achados = new Set<string>()
+    if (typeof corpo === 'object' && corpo !== null && Array.isArray((corpo as { items?: unknown }).items)) {
+      for (const item of (corpo as { items: unknown[] }).items) {
+        if (typeof item !== 'object' || item === null) continue
+        const r = item as Record<string, unknown>
+        if (typeof r.name !== 'string' || r.name.length === 0) continue
+        const chave = normalizar(r.name)
+        const url =
+          typeof r.image_art_crop === 'string' && r.image_art_crop.length > 0
+            ? r.image_art_crop
+            : null
+        cache.set(chave, url !== null ? { tipo: 'url', url } : { tipo: 'fallback', url: null })
+        achados.add(chave)
+      }
+    }
+    for (const nome of nomes) {
+      const chave = normalizar(nome)
+      if (!achados.has(chave)) {
+        cache.set(chave, { tipo: 'fallback', url: null })
+      }
+      pendentes.delete(chave)
+    }
+  } catch {
+    // Rede caiu: não grava nada no cache, então a próxima carta que pedir
+    // este nome tenta de novo em vez de ficar presa em falha permanente.
+    for (const nome of nomes) pendentes.delete(normalizar(nome))
+  }
+  notificar()
+}
+
+function agendarDespacho(): void {
+  if (temporizador !== null) return
+  temporizador = setTimeout(() => {
+    temporizador = null
+    const lote = fila
+    fila = []
+    void despachar(lote)
+  }, ESPERA_MS)
+}
+
+/** Enfileira um nome para resolução em lote. Sem efeito se já em cache ou
+ *  já pendente — cada nome entra na fila uma única vez por sessão. */
+export function pedirArtePorNome(nome: string): void {
+  const chave = normalizar(nome)
+  if (chave.length === 0 || cache.has(chave) || pendentes.has(chave)) return
+  pendentes.add(chave)
+  fila.push(nome)
+  if (fila.length >= LOTE_MAX) {
+    if (temporizador !== null) {
+      clearTimeout(temporizador)
+      temporizador = null
+    }
+    const lote = fila
+    fila = []
+    void despachar(lote)
+    return
+  }
+  agendarDespacho()
+}
+
+/** Leitura síncrona do cache, para o hook de `useSyncExternalStore`. */
+export function urlEmCache(nome: string): string | null {
+  const entrada = cache.get(normalizar(nome))
+  if (entrada === undefined) return null
+  if (entrada.tipo === 'url') return entrada.url
+  // Nome confirmadamente ausente do catálogo local: último recurso é o
+  // Scryfall direto, que resolve pelo nome exato sem gastar lote nenhum.
+  return scryfallArtUrl({ artKey: nome, name: null })
+}
+
+export function assinarArte(ouvinte: () => void): () => void {
+  ouvintes.add(ouvinte)
+  return () => {
+    ouvintes.delete(ouvinte)
+  }
+}
+
+const SEM_URL = (): string | null => null
+
+/**
+ * URL de arte para uma carta da mesa. `artKey` (ou, na falta, `name`) já vem
+ * do motor só quando a carta é visível ao observador — hook nunca pede nem
+ * mostra arte de carta oculta. Passthrough imediato quando a chave já é uma
+ * URL (é o caso do editor de deck e do seletor de tapete, cujo `artKey` já
+ * chega pronto do catálogo); nome vira lote contra `/api/cards/lookup`.
+ */
+export function useCardArtUrl(card: Pick<CardView, 'artKey' | 'name'>): string | null {
+  const chave = card.artKey ?? card.name ?? null
+  const ehUrlDireta = chave !== null && chave.startsWith('https://')
+  const nome = chave !== null && !ehUrlDireta ? chave : null
+
+  useEffect(() => {
+    if (nome !== null) pedirArtePorNome(nome)
+  }, [nome])
+
+  const urlPorNome = useSyncExternalStore(
+    assinarArte,
+    () => (nome !== null ? urlEmCache(nome) : null),
+    SEM_URL,
+  )
+
+  if (ehUrlDireta) return chave
+  return urlPorNome
+}
+
+/** Só para teste: zera cache e fila entre casos. */
+export function limparCacheDeArteParaTeste(): void {
+  cache.clear()
+  pendentes.clear()
+  fila = []
+  if (temporizador !== null) {
+    clearTimeout(temporizador)
+    temporizador = null
+  }
+}

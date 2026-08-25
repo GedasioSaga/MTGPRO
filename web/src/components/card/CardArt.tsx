@@ -3,7 +3,8 @@ import clsx from 'clsx'
 import type { ReactElement } from 'react'
 import type { CardView } from '../../types/protocol'
 import type { FramePaint } from './cardVisuals'
-import { proceduralArt, scryfallArtUrl } from './cardVisuals'
+import { proceduralArt } from './cardVisuals'
+import { useCardArtUrl } from './artLookup'
 import './card.css'
 
 type ArtState = 'loading' | 'ready' | 'failed'
@@ -34,7 +35,7 @@ export interface CardArtProps {
  * produzir uma caixa vazia na mesa.
  */
 export function CardArt({ card, paint, eager = false, className }: CardArtProps): ReactElement {
-  const url = scryfallArtUrl(card)
+  const url = useCardArtUrl(card)
   const [state, setState] = useState<ArtState>(() => initialState(url))
   const imgRef = useRef<HTMLImageElement | null>(null)
   const gradientId = useId()
