@@ -67,7 +67,11 @@ export function TableLayout({
             plan={plan}
             graveyardIds={view.graveyards[player.id] ?? []}
             exileIds={view.exiles[player.id] ?? []}
-            commandIds={view.command[player.id] ?? []}
+            // `command` é o campo mais novo do GameView. Os vizinhos acima
+            // dispensam o `?.` porque o servidor sempre os mandou; este não.
+            // Um cliente à frente do servidor lia `undefined[player.id]` e
+            // derrubava a MESA INTEIRA — tela em branco, não zona faltando.
+            commandIds={view.command?.[player.id] ?? []}
             // O assento de cima da grade abre a pilha para baixo; o de baixo,
             // para cima — mesma regra de `zone-pile__sheet` que o tapete usa,
             // só que aqui a "metade de cima" é a linha 0 do grid de 2 colunas.

@@ -103,7 +103,7 @@ export function BoardLayout() {
           side="top"
           underFire={damageTo(top.id)}
           cards={cards}
-          commandIds={view.command[top.id] ?? []}
+          commandIds={view.command?.[top.id] ?? []}
         />
       </div>
 
@@ -141,7 +141,7 @@ export function BoardLayout() {
           side="bottom"
           underFire={damageTo(bottom.id)}
           cards={cards}
-          commandIds={view.command[bottom.id] ?? []}
+          commandIds={view.command?.[bottom.id] ?? []}
         />
       </div>
 
