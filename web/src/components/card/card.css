@@ -737,6 +737,79 @@
 }
 
 /*
+ * A CARTA VIRADA NA MESA DE COMMANDER: a vaga deita junto com ela.
+ *
+ * `--fill` é o marcador da mesa de 3-4 (`TableLayout.tsx` é o único lugar que
+ * passa `fill`), então tudo aqui é invisível para o duelo — que tem fileira
+ * flex, não grade de colunas fixas, e não sofre deste problema.
+ *
+ * O problema era de RAZÃO DE ASPECTO, não de escala. Uma carta 5:7 girada 90
+ * graus ocupa 7:5. Com a vaga travada em 5:7, a girada cabe em no máximo 5/7
+ * da largura e (5/7)² ≈ 51% da altura: quase metade da vaga fica vazia DENTRO
+ * da carta, e um terreno virado — o estado mais comum em campo — lia como
+ * carta quebrada, faixa de nome em cima e uma lasca de arte solta embaixo.
+ * Medido: janela de arte 130×88 dentro de um footprint 152×208.
+ *
+ * Nenhum valor de `--tapped-scale` conserta isso, porque a sobra não vem da
+ * escala. Aqui a vaga vira 7:5 e a camada que gira ganha caixa PRÓPRIA de
+ * 5:7 (em vez de `inset: 0`, que a fazia herdar a razão da vaga e girar para
+ * o lado errado). Girada, essa caixa mede exatamente a vaga — preenchimento
+ * perfeito por construção, sem fator de escala e sem transbordo possível.
+ */
+.mtgc.mtgc--fill.mtgc--tapped {
+  /* Largura da VAGA, guardada antes de `--cw` ser reescrito lá dentro. Ler
+     `--cw-slot` (e não `--cw`) na regra de baixo é o que impede a referência
+     cíclica, que o CSS invalida em silêncio. */
+  --cw-slot: var(--cw);
+
+  /*
+   * `height: auto` NÃO é redundante, e foi o que fez a primeira tentativa
+   * desta regra não surtir efeito nenhum: `.mtgc--fill` (linha 1406) declara
+   * `height: 100%`, e `aspect-ratio` não é override de dimensionamento — ele
+   * só preenche a dimensão que FALTA. Com altura já definida, o
+   * `aspect-ratio` abaixo é simplesmente ignorado, e subir especificidade
+   * nele não muda nada: é a `height` que precisa sair do caminho.
+   *
+   * Daí também o seletor de três classes (0,3,0): `.board-card-slot .mtgc`
+   * (mesma regra, linha 1407) empata em 0,2,0 com `.mtgc--fill.mtgc--tapped`
+   * e venceria por vir depois no arquivo.
+   */
+  height: auto;
+  aspect-ratio: 7 / 5;
+  /* A grade estica o item por padrão (`align-items: stretch`), e altura
+     esticada é altura DEFINIDA — pelo mesmo motivo acima, devolveria a vaga
+     em pé. */
+  align-self: start;
+}
+
+.mtgc--fill.mtgc--tapped .mtgc__tilt {
+  /* Dentro do giro, "largura da carta" é o lado curto. Todo o interior
+     (moldura, janela de arte, contadores) dimensiona em `--cw`, então ele
+     precisa acompanhar — senão o miolo fica 7/5 grande demais para a carta
+     que o contém. */
+  --cw: calc(var(--cw-slot) * 5 / 7);
+
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  width: var(--cw);
+  height: var(--cw-slot);
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+/* O P/T e as palavras-chave vivem FORA do giro e tinham deslocamento afinado
+   para a geometria antiga, em que a carta girada boiava no meio da vaga.
+   Agora ela preenche a vaga, e o rodapé da vaga É o rodapé da carta. */
+.mtgc--fill.mtgc--tapped .mtgc__ptbar {
+  bottom: calc(var(--cw) * 0.03);
+}
+
+.mtgc--fill.mtgc--tapped .mtgc__kws {
+  top: calc(var(--cw) * 0.05);
+  left: calc(var(--cw) * 0.05);
+}
+
+/*
  * A luz não gira junto com a carta: a sombra é reescrita no eixo local para
  * continuar caindo para baixo no mundo depois da rotação de 90 graus.
  */
@@ -945,6 +1018,19 @@
 .mtgc--interactive.mtgc--tapped:hover .mtgc__tilt,
 .mtgc--interactive.mtgc--tapped:focus-visible .mtgc__tilt {
   transform: rotate(90deg) scale(var(--tapped-scale));
+}
+
+/*
+ * A regra acima é mais específica que `.mtgc--fill.mtgc--tapped .mtgc__tilt`
+ * (0,4,0 contra 0,3,0), então sem esta ela reescreveria o `transform` da
+ * carta virada da mesa no hover — e como o `translate(-50%, -50%)` sumiria
+ * junto, a carta PULARIA de posição ao passar o mouse. Repetir a geometria
+ * de repouso aqui mantém o hover sem crescer E sem mover, que é o que as
+ * duas regras querem, cada uma na sua tela.
+ */
+.mtgc--fill.mtgc--interactive.mtgc--tapped:hover .mtgc__tilt,
+.mtgc--fill.mtgc--interactive.mtgc--tapped:focus-visible .mtgc__tilt {
+  transform: translate(-50%, -50%) rotate(90deg);
 }
 
 .mtgc--interactive:focus-visible {
