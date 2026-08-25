@@ -3,12 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>O tabuleiro tem duas metades — MTGPRO</title>
+<title>As duas metades do tabuleiro — MTGPRO</title>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   :root {
     --paper: #f5f5f5;
-    --paper-2: #ececec;
     --ink: #2d3142;
     --muted: #4f5d75;
     --soft: #7a8399;
@@ -17,51 +16,27 @@
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0;
-    padding: 3rem 2rem 4rem;
-    background: var(--paper);
-    color: var(--ink);
+    margin: 0; padding: 3rem 2rem 4rem;
+    background: var(--paper); color: var(--ink);
     font-family: 'Geist', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 1180px; margin: 0 auto; }
+  .wrap { max-width: 1240px; margin: 0 auto; }
   .eyebrow {
-    font-family: 'Geist Mono', monospace;
-    font-size: 8px;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--soft);
-    margin: 0 0 0.75rem;
+    font-family: 'Geist Mono', monospace; font-size: 8px;
+    letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--soft); margin: 0 0 0.75rem;
   }
   h1 {
     font-family: 'Instrument Serif', Georgia, serif;
-    font-size: 1.75rem;
-    font-weight: 400;
-    line-height: 1.15;
-    margin: 0 0 0.5rem;
+    font-size: 1.75rem; font-weight: 400; line-height: 1.15; margin: 0 0 0.5rem;
   }
-  .sub {
-    font-size: 12px;
-    color: var(--muted);
-    margin: 0 0 2.5rem;
-    max-width: 62ch;
-    line-height: 1.6;
-  }
+  .sub { font-size: 12px; color: var(--muted); margin: 0 0 2.5rem; max-width: 66ch; line-height: 1.6; }
   .diagram { overflow-x: auto; margin-bottom: 3rem; }
-  svg { display: block; min-width: 1000px; }
-  .cards {
-    display: grid;
-    grid-template-columns: 1.1fr 1fr 0.9fr;
-    gap: 1.25rem;
-    margin-bottom: 3rem;
-  }
-  @media (max-width: 860px) { .cards { grid-template-columns: 1fr; } }
-  .card {
-    background: #ffffff;
-    border: 1px solid var(--rule);
-    border-radius: 6px;
-    padding: 1.25rem;
-  }
+  svg { display: block; min-width: 1100px; }
+  .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1.25rem; margin-bottom: 3rem; }
+  @media (max-width: 900px) { .cards { grid-template-columns: 1fr; } }
+  .card { background: #ffffff; border: 1px solid var(--rule); border-radius: 6px; padding: 1.25rem; }
   .card-header { display: flex; align-items: center; gap: 0.5rem; margin: 0.5rem 0 0.75rem; }
   .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
   .dot-accent { background: var(--accent); }
@@ -71,49 +46,37 @@
   .card ul { margin: 0; padding-left: 1.1rem; }
   .card li { font-size: 12px; color: var(--muted); line-height: 1.7; margin-bottom: 0.35rem; }
   code {
-    font-family: 'Geist Mono', monospace;
-    font-size: 10px;
-    color: var(--ink);
-    background: rgba(45,49,66,0.05);
-    padding: 1px 4px;
-    border-radius: 3px;
+    font-family: 'Geist Mono', monospace; font-size: 10px; color: var(--ink);
+    background: rgba(45,49,66,0.05); padding: 1px 4px; border-radius: 3px;
   }
   .aside {
-    font-family: 'Instrument Serif', Georgia, serif;
-    font-style: italic;
-    font-size: 14px;
-    color: var(--muted);
-    line-height: 1.6;
-    border-left: 2px solid var(--accent);
-    padding-left: 1rem;
-    margin: 0 0 3rem;
-    max-width: 68ch;
+    font-family: 'Instrument Serif', Georgia, serif; font-style: italic;
+    font-size: 14px; color: var(--muted); line-height: 1.6;
+    border-left: 2px solid var(--accent); padding-left: 1rem;
+    margin: 0 0 3rem; max-width: 70ch;
   }
   footer {
-    border-top: 1px solid var(--rule);
-    padding-top: 1rem;
-    font-family: 'Geist Mono', monospace;
-    font-size: 8px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--soft);
+    border-top: 1px solid var(--rule); padding-top: 1rem;
+    font-family: 'Geist Mono', monospace; font-size: 8px;
+    letter-spacing: 0.14em; text-transform: uppercase; color: var(--soft);
   }
 </style>
 </head>
 <body>
 <div class="wrap">
 
-  <p class="eyebrow">MTGPRO · CAMPO DE BATALHA · PÓS-41B2168</p>
-  <h1>O tabuleiro tem duas metades</h1>
+  <p class="eyebrow">MTGPRO · CAMPO DE BATALHA · PÓS-24DEC74</p>
+  <h1>As duas metades do tabuleiro</h1>
   <p class="sub">
-    <code>BoardLayout</code> roteia por contagem de jogadores. Duas ou menos vai para o caminho do duelo;
-    três ou mais cai em <code>TableLayout</code>, um segundo caminho de código. O commit 41b2168 ligou as
-    fatias que a mesa de Commander descartava. O que continua preso é o estado de Commander do motor.
+    <code>BoardLayout</code> roteia por contagem de jogadores: duas ou menos vai para o caminho do duelo,
+    três ou mais cai em <code>TableLayout</code>, um segundo caminho de código. As duas metades se
+    aproximaram muito — o estado de Commander já atravessa, e a mesa lê o que antes descartava.
+    O que ainda não cruza é a costura do combate.
   </p>
 
   <div class="diagram">
-  <svg viewBox="0 0 1120 484" xmlns="http://www.w3.org/2000/svg" role="img"
-       aria-label="Arquitetura do campo de batalha do MTGPRO: viewgen projeta o GameView, BoardLayout roteia por número de jogadores para o caminho do duelo ou para a mesa de Commander, e o estado de Commander nunca sai do motor.">
+  <svg viewBox="0 0 1400 484" xmlns="http://www.w3.org/2000/svg" role="img"
+       aria-label="Arquitetura do campo de batalha: viewgen projeta o GameView incluindo o estado de Commander, BoardLayout roteia por número de jogadores, e as setas de alvo e a costura de combate só funcionam no caminho do duelo.">
     <defs>
       <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
         <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
@@ -128,69 +91,72 @@
 
     <rect width="100%" height="100%" fill="#f5f5f5"/>
 
-    <!-- ZONES (drawn before arrows and nodes) -->
+    <!-- ZONAS -->
     <rect x="32" y="56" width="224" height="304" rx="8"
           fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
     <rect x="96" y="60" width="96" height="12" rx="2" fill="#f5f5f5"/>
     <text x="144" y="69" fill="rgba(45,49,66,0.40)" font-size="7"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">MOTOR · RUST</text>
 
-    <rect x="560" y="16" width="520" height="344" rx="8"
+    <rect x="560" y="16" width="784" height="344" rx="8"
           fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-    <rect x="760" y="20" width="120" height="12" rx="2" fill="#f5f5f5"/>
-    <text x="820" y="29" fill="rgba(45,49,66,0.40)" font-size="7"
+    <rect x="892" y="20" width="120" height="12" rx="2" fill="#f5f5f5"/>
+    <text x="952" y="29" fill="rgba(45,49,66,0.40)" font-size="7"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">CLIENTE · REACT</text>
 
-    <!-- ARROWS (before boxes so z-order puts them behind) -->
+    <!-- ARESTAS -->
 
-    <!-- viewgen -> GameView -->
     <line x1="240" y1="120" x2="320" y2="120" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
     <rect x="262" y="94" width="36" height="12" rx="2" fill="#f5f5f5"/>
     <text x="280" y="103" fill="#7a8399" font-size="8"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">PROJETA</text>
 
-    <!-- GameView -> BoardLayout -->
+    <!-- Estado de Commander -> GameView: a seta que antes morria num X -->
+    <path d="M 240,308 H 288 Q 296,308 296,300 V 148 Q 296,140 304,140 H 320"
+          fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+    <rect x="228" y="216" width="76" height="12" rx="2" fill="#f5f5f5"/>
+    <text x="266" y="225" fill="#7a8399" font-size="8"
+          font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">8DE18B9</text>
+
     <line x1="496" y1="120" x2="576" y2="120" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
     <rect x="516" y="94" width="40" height="12" rx="2" fill="#f5f5f5"/>
     <text x="536" y="103" fill="#2e5aa8" font-size="8"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">WEBSOCKET</text>
 
-    <!-- Estado de Commander -> DEAD END -->
-    <line x1="240" y1="308" x2="292" y2="308" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="4,3"/>
-    <line x1="298" y1="302" x2="310" y2="314" stroke="#eb6c36" stroke-width="1.6"/>
-    <line x1="310" y1="302" x2="298" y2="314" stroke="#eb6c36" stroke-width="1.6"/>
-    <rect x="240" y="282" width="88" height="12" rx="2" fill="#f5f5f5"/>
-    <text x="284" y="291" fill="#eb6c36" font-size="8"
-          font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">NUNCA SAI</text>
-
-    <!-- BoardLayout -> Duelo (fan point 1 of 2 on right edge) -->
-    <path d="M 752,108 H 796 Q 804,108 804,100 V 84 Q 804,76 812,76 H 856"
+    <path d="M 752,108 H 784 Q 792,108 792,100 V 84 Q 792,76 800,76 H 832"
           fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-    <rect x="768" y="48" width="32" height="12" rx="2" fill="#f5f5f5"/>
-    <text x="784" y="57" fill="#7a8399" font-size="8"
+    <rect x="756" y="48" width="32" height="12" rx="2" fill="#f5f5f5"/>
+    <text x="772" y="57" fill="#7a8399" font-size="8"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">= 2</text>
 
-    <!-- BoardLayout -> Mesa (fan point 2 of 2) -->
-    <path d="M 752,132 H 796 Q 804,132 804,140 V 260 Q 804,268 812,268 H 856"
+    <path d="M 752,132 H 784 Q 792,132 792,140 V 260 Q 792,268 800,268 H 832"
           fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-    <rect x="744" y="176" width="32" height="12" rx="2" fill="#f5f5f5"/>
-    <text x="760" y="185" fill="#7a8399" font-size="8"
+    <rect x="736" y="180" width="32" height="12" rx="2" fill="#f5f5f5"/>
+    <text x="752" y="189" fill="#7a8399" font-size="8"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">&gt; 2</text>
 
-    <!-- combatPlan -> Duelo (bridges over the router->Mesa horizontal at y=268) -->
-    <path d="M 752,292 H 820 Q 828,292 828,284 V 276 a 8,8 0 0,0 0,-16 V 120 Q 828,112 836,112 H 856"
+    <!-- combatPlan -> Duelo, com ponte no unico cruzamento -->
+    <path d="M 752,292 H 808 Q 816,292 816,284 V 276 a 8,8 0 0,0 0,-16 V 120 Q 816,112 824,112 H 832"
           fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
 
-    <!-- combatPlan -> Mesa -->
-    <path d="M 752,316 H 796 Q 804,316 804,308 V 300 Q 804,292 812,292 H 856"
+    <path d="M 752,316 H 784 Q 792,316 792,308 V 300 Q 792,292 800,292 H 832"
           fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-    <rect x="748" y="336" width="76" height="12" rx="2" fill="#f5f5f5"/>
-    <text x="786" y="345" fill="#7a8399" font-size="8"
+    <rect x="732" y="336" width="76" height="12" rx="2" fill="#f5f5f5"/>
+    <text x="770" y="345" fill="#7a8399" font-size="8"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">41B2168</text>
+
+    <line x1="1024" y1="92" x2="1120" y2="92" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+    <!-- Setas/costura -> Mesa: a seta que NAO chega -->
+    <line x1="1224" y1="136" x2="1224" y2="192" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="1218" y1="198" x2="1230" y2="210" stroke="#eb6c36" stroke-width="1.6"/>
+    <line x1="1230" y1="198" x2="1218" y2="210" stroke="#eb6c36" stroke-width="1.6"/>
+    <rect x="1240" y="192" width="132" height="12" rx="2" fill="#f5f5f5"/>
+    <text x="1306" y="201" fill="#eb6c36" font-size="8"
+          font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SEM ÂNCORA DE ASSENTO</text>
 
     <!-- NODES -->
 
-    <!-- viewgen.rs -->
     <rect x="48" y="88" width="192" height="64" rx="6" fill="#f5f5f5"/>
     <rect x="48" y="88" width="192" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
     <rect x="56" y="94" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -199,14 +165,13 @@
     <text x="144" y="126" fill="#2d3142" font-size="12" font-weight="600"
           font-family="'Geist', sans-serif" text-anchor="middle">Projeção do estado</text>
     <text x="144" y="142" fill="#4f5d75" font-size="9"
-          font-family="'Geist Mono', monospace" text-anchor="middle">viewgen.rs :36-77</text>
+          font-family="'Geist Mono', monospace" text-anchor="middle">viewgen.rs</text>
 
-    <!-- Estado de Commander (FOCAL) -->
     <rect x="48" y="272" width="192" height="72" rx="6" fill="#f5f5f5"/>
-    <rect x="48" y="272" width="192" height="72" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
-    <rect x="56" y="278" width="44" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
-    <text x="78" y="287" fill="#eb6c36" font-size="7"
-          font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ÓRFÃO</text>
+    <rect x="48" y="272" width="192" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+    <rect x="56" y="278" width="44" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.40)" stroke-width="0.8"/>
+    <text x="78" y="287" fill="rgba(79,93,117,0.90)" font-size="7"
+          font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CHEGA</text>
     <text x="144" y="310" fill="#2d3142" font-size="12" font-weight="600"
           font-family="'Geist', sans-serif" text-anchor="middle">Estado de Commander</text>
     <text x="144" y="326" fill="#4f5d75" font-size="9"
@@ -214,7 +179,6 @@
     <text x="144" y="338" fill="#4f5d75" font-size="9"
           font-family="'Geist Mono', monospace" text-anchor="middle">cast_tax · zona</text>
 
-    <!-- GameView -->
     <rect x="320" y="88" width="176" height="64" rx="6" fill="#f5f5f5"/>
     <rect x="320" y="88" width="176" height="64" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
     <rect x="328" y="94" width="32" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.40)" stroke-width="0.8"/>
@@ -225,7 +189,6 @@
     <text x="408" y="142" fill="#4f5d75" font-size="9"
           font-family="'Geist Mono', monospace" text-anchor="middle">protocol.ts</text>
 
-    <!-- BoardLayout ROTEADOR (FOCAL) -->
     <rect x="576" y="88" width="176" height="64" rx="6" fill="#f5f5f5"/>
     <rect x="576" y="88" width="176" height="64" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
     <rect x="584" y="94" width="40" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
@@ -236,7 +199,6 @@
     <text x="664" y="142" fill="#4f5d75" font-size="9"
           font-family="'Geist Mono', monospace" text-anchor="middle">players.length &gt; 2 ?</text>
 
-    <!-- combatPlan -->
     <rect x="576" y="272" width="176" height="64" rx="6" fill="#f5f5f5"/>
     <rect x="576" y="272" width="176" height="64" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
     <rect x="584" y="278" width="28" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.40)" stroke-width="0.8"/>
@@ -247,38 +209,50 @@
     <text x="664" y="326" fill="#4f5d75" font-size="9"
           font-family="'Geist Mono', monospace" text-anchor="middle">combatPlan.ts</text>
 
-    <!-- Duelo 2p -->
-    <rect x="856" y="48" width="208" height="88" rx="6" fill="#f5f5f5"/>
-    <rect x="856" y="48" width="208" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-    <rect x="864" y="54" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-    <text x="884" y="63" fill="rgba(45,49,66,0.80)" font-size="7"
+    <rect x="832" y="48" width="192" height="88" rx="6" fill="#f5f5f5"/>
+    <rect x="832" y="48" width="192" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+    <rect x="840" y="54" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+    <text x="860" y="63" fill="rgba(45,49,66,0.80)" font-size="7"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DUELO</text>
-    <text x="960" y="86" fill="#2d3142" font-size="12" font-weight="600"
+    <text x="928" y="86" fill="#2d3142" font-size="12" font-weight="600"
           font-family="'Geist', sans-serif" text-anchor="middle">Dois jogadores</text>
-    <text x="960" y="102" fill="#4f5d75" font-size="9"
+    <text x="928" y="102" fill="#4f5d75" font-size="9"
           font-family="'Geist Mono', monospace" text-anchor="middle">Playmat · MatZone</text>
-    <text x="960" y="114" fill="#4f5d75" font-size="9"
-          font-family="'Geist Mono', monospace" text-anchor="middle">CombatSeam</text>
-    <text x="960" y="126" fill="#4f5d75" font-size="9"
-          font-family="'Geist Mono', monospace" text-anchor="middle">TargetArrows</text>
+    <text x="928" y="114" fill="#4f5d75" font-size="9"
+          font-family="'Geist Mono', monospace" text-anchor="middle">PlayerBar</text>
+    <text x="928" y="126" fill="#4f5d75" font-size="9"
+          font-family="'Geist Mono', monospace" text-anchor="middle">tapete serigrafado</text>
 
-    <!-- Mesa 3-4p -->
-    <rect x="856" y="248" width="208" height="88" rx="6" fill="#f5f5f5"/>
-    <rect x="856" y="248" width="208" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-    <rect x="864" y="254" width="60" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-    <text x="894" y="263" fill="rgba(45,49,66,0.80)" font-size="7"
+    <rect x="832" y="248" width="192" height="88" rx="6" fill="#f5f5f5"/>
+    <rect x="832" y="248" width="192" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+    <rect x="840" y="254" width="60" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+    <text x="870" y="263" fill="rgba(45,49,66,0.80)" font-size="7"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">COMMANDER</text>
-    <text x="960" y="286" fill="#2d3142" font-size="12" font-weight="600"
+    <text x="928" y="286" fill="#2d3142" font-size="12" font-weight="600"
           font-family="'Geist', sans-serif" text-anchor="middle">Três ou quatro</text>
-    <text x="960" y="302" fill="#4f5d75" font-size="9"
-          font-family="'Geist Mono', monospace" text-anchor="middle">TableLayout</text>
-    <text x="960" y="314" fill="#4f5d75" font-size="9"
-          font-family="'Geist Mono', monospace" text-anchor="middle">grade 2x2</text>
-    <text x="960" y="326" fill="#4f5d75" font-size="9"
-          font-family="'Geist Mono', monospace" text-anchor="middle">sem tapete · sem setas</text>
+    <text x="928" y="302" fill="#4f5d75" font-size="9"
+          font-family="'Geist Mono', monospace" text-anchor="middle">TableLayout · grade 2x2</text>
+    <text x="928" y="314" fill="#4f5d75" font-size="9"
+          font-family="'Geist Mono', monospace" text-anchor="middle">carta legível · perigo</text>
+    <text x="928" y="326" fill="#4f5d75" font-size="9"
+          font-family="'Geist Mono', monospace" text-anchor="middle">sem tapete</text>
 
-    <!-- LEGEND -->
-    <line x1="32" y1="404" x2="1088" y2="404" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+    <rect x="1120" y="48" width="208" height="88" rx="6" fill="#f5f5f5"/>
+    <rect x="1120" y="48" width="208" height="88" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+    <rect x="1128" y="54" width="40" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+    <text x="1148" y="63" fill="#eb6c36" font-size="7"
+          font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FALTA</text>
+    <text x="1224" y="86" fill="#2d3142" font-size="12" font-weight="600"
+          font-family="'Geist', sans-serif" text-anchor="middle">Setas e costura</text>
+    <text x="1224" y="102" fill="#4f5d75" font-size="9"
+          font-family="'Geist Mono', monospace" text-anchor="middle">TargetArrows</text>
+    <text x="1224" y="114" fill="#4f5d75" font-size="9"
+          font-family="'Geist Mono', monospace" text-anchor="middle">CombatSeam</text>
+    <text x="1224" y="126" fill="#4f5d75" font-size="9"
+          font-family="'Geist Mono', monospace" text-anchor="middle">só no duelo</text>
+
+    <!-- LEGENDA -->
+    <line x1="32" y1="404" x2="1368" y2="404" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
     <text x="32" y="420" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace"
           letter-spacing="0.14em">LEGENDA</text>
 
@@ -299,34 +273,36 @@
 
     <line x1="828" y1="411" x2="840" y2="423" stroke="#eb6c36" stroke-width="1.6"/>
     <line x1="840" y1="411" x2="828" y2="423" stroke="#eb6c36" stroke-width="1.6"/>
-    <text x="852" y="420" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">NÃO CHEGA AO CONTRATO</text>
+    <text x="852" y="420" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">NÃO ALCANÇA A MESA DE 4</text>
   </svg>
   </div>
 
   <p class="aside">
-    O motor sabe quem é o comandante, cobra o imposto e mata com 21 de dano. Nada disso atravessa
-    <code>viewgen</code>: <code>grep -in commander</code> em <code>view.rs</code> e <code>viewgen.rs</code>
-    devolve zero nos dois. O formato que dá nome ao produto é o único cujo estado não chega à tela.
+    O X mudou de lugar. Ele marcava o estado de Commander, que o motor rastreava e nunca entregava;
+    hoje aquela seta chega. Agora ele marca as setas de alvo e a costura atacante-bloqueador, que
+    procuram <code>[data-player-id]</code> e <code>[data-player-portrait]</code> — âncoras que só o
+    <code>PlayerBar</code> do duelo desenha. A mesa de quatro monta o cabeçalho inline e por isso
+    fica invisível para elas.
   </p>
 
   <div class="cards">
     <div class="card">
-      <p class="eyebrow">O QUE 41B2168 FECHOU</p>
-      <div class="card-header"><span class="card-dot dot-ink"></span><h3>Oito das nove fatias</h3></div>
+      <p class="eyebrow">O QUE JÁ ATRAVESSA</p>
+      <div class="card-header"><span class="card-dot dot-ink"></span><h3>Verificado no navegador</h3></div>
       <ul>
-        <li><code>buildCombatPlan</code> passou a ser chamado na mesa — halo de morte e barra de dano funcionam</li>
-        <li>Texto da carta volta pelo zoom: <code>detailOnHover</code> estava desligado só ali</li>
-        <li>Cemitério e exílio viraram pilha clicável; mana, prioridade, terrenos e <code>prompt</code> aparecem</li>
-        <li>Sobrou <code>view.hands</code>, recusada por espaço</li>
+        <li>Dano de comandante por fonte — um jogador mostrou <code>2 2</code>, dois comandantes contados em separado</li>
+        <li>Zona de comando, coroa e imposto, nos dois caminhos</li>
+        <li>Previsão de morte em combate e texto da carta por zoom</li>
+        <li>Oito das nove fatias do <code>GameView</code> que a mesa descartava</li>
       </ul>
     </div>
     <div class="card">
-      <p class="eyebrow">O QUE CONTINUA ABERTO</p>
-      <div class="card-header"><span class="card-dot dot-accent"></span><h3>Commander não chega</h3></div>
+      <p class="eyebrow">O QUE AINDA NÃO CRUZA</p>
+      <div class="card-header"><span class="card-dot dot-accent"></span><h3>Âncoras de assento</h3></div>
       <ul>
-        <li>Campo novo em <code>CardView</code> e <code>PlayerView</code></li>
-        <li>Popular em <code>viewgen.rs</code>, espelhar em <code>protocol.ts</code></li>
-        <li><code>ZoneKind.Command</code> existe no protocolo, mas o motor nunca emite carta nessa zona</li>
+        <li><code>TargetArrows.tsx:161,215</code> procuram atributos que só existem em <code>PlayerBar.tsx:100,129</code></li>
+        <li>Sem eles não há seta de alvo nem pareamento atacante-bloqueador na mesa de quatro</li>
+        <li>Combate em 3-4 continua sendo uma lista de texto</li>
       </ul>
     </div>
     <div class="card">
@@ -340,7 +316,7 @@
     </div>
   </div>
 
-  <footer>MTGPRO · DIAGNÓSTICO DE 10 AGENTES · COMMIT 41B2168 · 25 AGO 2026</footer>
+  <footer>MTGPRO · COMMITS 41B2168 · 8DE18B9 · 24DEC74 · AB2CA2A · 25 AGO 2026</footer>
 
 </div>
 </body>
