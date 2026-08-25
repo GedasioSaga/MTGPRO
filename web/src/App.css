@@ -1964,6 +1964,51 @@
     0 0 18px color-mix(in oklab, var(--accent) 22%, transparent);
 }
 
+/*
+ * A CARTA POUSA NO FELTRO — na mesa de 3-4 ela estava RECORTADA sobre ele.
+ *
+ * Medido antes: a luminância 4px abaixo da borda de baixo da carta contra 24px
+ * abaixo dela dava 3,9 / 3,3 / 4,1 / 1,6 de 255 nos quatro assentos, ou seja
+ * ~1,5% da escala — nada.
+ *
+ * O diagnóstico fácil era "sombra preta sobre feltro quase preto não gera
+ * contraste", e ele está ERRADO. O que há é mais simples e mais grave: as duas
+ * regras de sombra do projeto são `.board-card-slot` (App.css:537) e
+ * `.mat-zone .board-card-slot::after` (App.css:554), e `TableLayout.tsx` não
+ * usa NENHUMA das duas classes — só `CardSlot.tsx`, que é o duelo, usa. Não
+ * era sombra invisível: era sombra AUSENTE. Ler a regra prova que ela existe,
+ * não que ela casa com alguma coisa.
+ *
+ * Os números vêm de `.board-card-slot`, com a projetada encurtada: lá a carta
+ * flutua sobre meia mesa, aqui são quatro poços rasos e uma sombra longa
+ * atravessaria a vaga vizinha.
+ */
+.seat-card-slot {
+  filter:
+    drop-shadow(0 6px 9px rgba(0, 0, 0, 0.62)) drop-shadow(0 2px 2px rgba(0, 0, 0, 0.6));
+}
+
+/*
+ * A elipse de contato é o que o olho usa para decidir que existe um plano
+ * embaixo da carta — a projetada sozinha lê como "flutuando", não "pousada".
+ * `z-index: -1` pinta atrás do conteúdo do slot e ainda assim sobre o feltro:
+ * o `filter` acima já faz do slot um contexto de empilhamento próprio, então
+ * o -1 não escapa dele para trás do tapete.
+ */
+.seat-card-slot::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: -8%;
+  right: -8%;
+  bottom: -9px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.98), transparent 68%);
+  filter: blur(5px);
+  pointer-events: none;
+}
+
 /* Costura: tracejado de máquina por dentro do debrum. O mesmo detalhe que
    diz "tecido" no tapete de duelo (`playmat.css`, `.playmat::before`), só que
    o inset é menor — o poço é bem mais raso que meia mesa. */

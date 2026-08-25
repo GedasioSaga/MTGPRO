@@ -113,7 +113,15 @@
     font-synthesis-weight: none;
   }
 
-  /* Vinheta global, acima da mesa e abaixo do HUD. */
+  /*
+   * Vinheta global, acima da mesa e abaixo do HUD.
+   *
+   * O centro em `42%` e assimetrico DE PROPOSITO para o duelo: quem joga senta
+   * embaixo, e a metade de baixo escurecer um pouco mais emoldura a mao e o
+   * proprio tapete. `--vinheta-y` existe so para a mesa de Commander desfazer
+   * isso (regra abaixo) — o alfa continua sendo a preferencia do usuario
+   * (`preferenciasStore.ts:151`) e nao e tocado aqui.
+   */
   body::after {
     content: '';
     position: fixed;
@@ -121,10 +129,27 @@
     pointer-events: none;
     z-index: 1;
     background: radial-gradient(
-      130% 105% at 50% 42%,
+      130% 105% at 50% var(--vinheta-y, 42%),
       transparent 46%,
       rgba(0, 0, 0, var(--vinheta-alfa)) 100%
     );
+  }
+
+  /*
+   * Na mesa de Commander a assimetria vira DEFEITO: sao quatro quadrantes
+   * iguais numa grade 2x2, e com o centro em 42% a fileira de baixo fica a
+   * 58% do centro contra 42% da de cima. Medido em `luz.js`: o feltro logo
+   * abaixo das cartas dava 19,3 e 21,0 nos assentos de cima contra 4,0 e 2,3
+   * nos de baixo — a mesma mesa lida como duas. Centrando, as quatro vagas
+   * recebem a mesma luz.
+   *
+   * `:has()` em vez de uma variavel escrita na raiz por React: a vinheta e
+   * `body::after` e ninguem la dentro alcanca o `body`, e escrever na raiz
+   * exigiria lembrar de LIMPAR ao sair da mesa — o tipo de estado que fica
+   * pendurado e some com a moldura do duelo na proxima partida.
+   */
+  body:has(.seat-mat) {
+    --vinheta-y: 50%;
   }
 
   h1,

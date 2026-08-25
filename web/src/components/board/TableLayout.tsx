@@ -577,7 +577,12 @@ function SeatPanel({
               // ausente, não vetor torto.
               data-card-id={slot.card.id}
               data-fx-card={slot.card.id}
-              className="relative"
+              // `seat-card-slot` (App.css) é a sombra. NÃO dá para reusar
+              // `.board-card-slot` do duelo: ele traz junto `width` calculada
+              // de `--slot-natural`/`--slot-factor` e `aspect-ratio: 5/7`
+              // fixo, e esta mesa dimensiona a vaga por `fitCardWidth` e a
+              // deita em 7:5 quando a carta está virada. Só a sombra viaja.
+              className="seat-card-slot relative"
               // A vaga deita junto com a carta. `card.css` já faz a CARTA
               // virada medir 7:5; sem o mesmo aqui, a vaga continuava 5:7 e
               // a badge `×N` (posicionada contra ESTA caixa, logo abaixo)
