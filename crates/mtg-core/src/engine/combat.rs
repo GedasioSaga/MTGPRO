@@ -644,6 +644,22 @@ pub fn block_options(
     }
     push_block(game, &mut out, greedy);
 
+    // Espalhamento guloso: ao contrário do caso "todos" acima — que empilha
+    // tudo no mesmo atacante quando não há evasão — aqui cada atacante recebe
+    // um bloqueador DIFERENTE, o mais forte ainda livre que consegue bloqueá-lo,
+    // do atacante mais ameaçador para o menos. Achado de 25/08/2026: sem isto
+    // não existia NENHUMA forma na lista que bloqueasse dois ou mais atacantes
+    // distintos — "A bloqueia o atacante 1, B bloqueia o atacante 2" não era
+    // uma jogada oferecida, apesar de legal. Custo O(atacantes × bloqueadores):
+    // sempre gerado, mesmo em 6×6, nunca cortado pelo teto.
+    if let Some(spread) = greedy_full_spread(game, &pairs, &targets) {
+        push_block(game, &mut out, spread);
+        if out.len() >= MAX_COMBAT_OPTIONS {
+            out.truncate(MAX_COMBAT_OPTIONS);
+            return out;
+        }
+    }
+
     // Bloqueios simples: um bloqueador contra um atacante sem Ameaçar.
     for (b, legal) in &pairs {
         for a in legal {
@@ -676,8 +692,99 @@ pub fn block_options(
         }
     }
 
+    // Bloqueios espalhados: dois bloqueadores, dois atacantes DIFERENTES —
+    // "A bloqueia o atacante 1, B bloqueia o atacante 2". Espelha o par de
+    // laços dos duplos logo acima (mesmos pares de bloqueador), mas custa mais
+    // — O(pares² × legal²), não O(pares² × legal) — porque `a` e `c` variam
+    // independentemente em vez de um confirmar o outro. Um só laço já cobre as
+    // duas "direções" (b1 no atacante forte / b2 no fraco e vice-versa): `a`
+    // percorre TODO o legal de b1 e `c` TODO o legal de b2, então o produto
+    // cartesiano já contém as duas. Um segundo laço com os papéis trocados só
+    // devolveria os mesmos pares em ordem de vetor invertida — `push_block`
+    // deduplica por igualdade exata de `Vec` (`out.contains`) e não enxerga
+    // essa reordenação como repetição, então esse segundo laço foi escrito,
+    // medido e removido: gastava o teto reoferecendo o mesmo bloqueio.
+    //
+    // Vem por ÚLTIMO de propósito — poda declarada:
+    //   - singles e duplos sobre o MESMO atacante (acima) cobrem Ameaçar e
+    //     trocas simples, e têm prioridade: não podem ser espremidos pelo
+    //     volume combinatório do espalhamento;
+    //   - o espalhamento guloso completo (acima, antes dos singles) já garante
+    //     que existe UMA opção cobrindo todo atacante bloqueável, mesmo que o
+    //     teto zere este loop inteiro;
+    //   - este loop cobre só PARES de atacantes (2 de N), nunca trincas ou
+    //     mais — combinação de "quais K de N atacantes bloquear, com qual
+    //     bloqueador em cada" para K≥3 é problema de emparelhamento completo e
+    //     explode combinatorialmente; não é enumerada aqui.
+    // Em 6 atacantes × 6 bloqueadores sem evasão, o teto de MAX_COMBAT_OPTIONS
+    // é atingido dentro deste loop — a maioria dos pares cruzados fica de fora,
+    // e nenhuma opção de "bloquear exatamente 3 destes 6 atacantes" aparece.
+    for i in 0..pairs.len() {
+        for j in (i + 1)..pairs.len() {
+            let (b1, legal1) = &pairs[i];
+            let (b2, legal2) = &pairs[j];
+            for a in legal1 {
+                for c in legal2 {
+                    if a == c {
+                        continue; // isso é o duplo de cima, não espalhamento.
+                    }
+                    push_block(game, &mut out, vec![(*b1, *a), (*b2, *c)]);
+                    if out.len() >= MAX_COMBAT_OPTIONS {
+                        out.truncate(MAX_COMBAT_OPTIONS);
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+
     out.truncate(MAX_COMBAT_OPTIONS);
     out
+}
+
+/// Um bloqueador por atacante, em atacantes diferentes: o atacante mais forte
+/// primeiro recebe o melhor bloqueador ainda livre que consegue bloqueá-lo.
+/// "Melhor" é poder, desempatado por id — o mesmo critério do caso guloso
+/// empilhado logo acima, só que aqui cada atacante é servido por um
+/// bloqueador DIFERENTE em vez de todos irem para o mesmo.
+/// Devolve `None` quando cobre menos de dois atacantes: isso não é
+/// "espalhado", é um single comum que já sai do loop de singles.
+fn greedy_full_spread(
+    game: &Game,
+    pairs: &[(ObjectId, Vec<ObjectId>)],
+    targets: &[ObjectId],
+) -> Option<Vec<(ObjectId, ObjectId)>> {
+    if pairs.len() < 2 || targets.len() < 2 {
+        return None;
+    }
+    let mut ranked_attackers: Vec<ObjectId> = targets.to_vec();
+    ranked_attackers.sort_by(|x, y| {
+        power_of(game, *y)
+            .cmp(&power_of(game, *x))
+            .then_with(|| x.cmp(y))
+    });
+
+    let mut used: Vec<ObjectId> = Vec::new();
+    let mut assignments: Vec<(ObjectId, ObjectId)> = Vec::new();
+    for attacker in ranked_attackers {
+        let best = pairs
+            .iter()
+            .filter(|(b, legal)| !used.contains(b) && legal.contains(&attacker))
+            .max_by(|(b1, _), (b2, _)| {
+                power_of(game, *b1)
+                    .cmp(&power_of(game, *b2))
+                    .then_with(|| b2.cmp(b1))
+            });
+        if let Some((b, _)) = best {
+            used.push(*b);
+            assignments.push((*b, attacker));
+        }
+    }
+    if assignments.len() < 2 {
+        None
+    } else {
+        Some(assignments)
+    }
 }
 
 /// Adiciona um bloqueio se ele for legal como conjunto (inclui Ameaçar).
@@ -1892,6 +1999,174 @@ mod tests {
             second.state.log.len(),
             first.state.log.len(),
             "mesma semente, mesmo log"
+        );
+    }
+
+    /// Achado medido em 25/08/2026: com três atacantes de poderes distintos e
+    /// três bloqueadores iguais, a enumeração antiga só produzia "todos
+    /// empilhados no mesmo atacante", pares simples e duplos sobre um único
+    /// atacante — nunca uma forma que bloqueasse dois ou mais atacantes
+    /// DIFERENTES ao mesmo tempo. "A bloqueia o atacante 1, B bloqueia o
+    /// atacante 2" é jogada legal de Magic que o motor nunca oferecia.
+    #[test]
+    fn bloqueio_espalhado_entre_atacantes_diferentes_esta_na_lista() {
+        let mut game = build(vec![
+            creature(0, "Grande", 5, 5, &[]),
+            creature(1, "Media", 4, 4, &[]),
+            creature(2, "Pequena", 3, 3, &[]),
+            creature(3, "Guarda", 2, 3, &[]),
+        ]);
+        let a1 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let a2 = deploy(&mut game, PlayerId::P0, CardDefId(1));
+        let a3 = deploy(&mut game, PlayerId::P0, CardDefId(2));
+        let b1 = deploy(&mut game, PlayerId::P1, CardDefId(3));
+        let b2 = deploy(&mut game, PlayerId::P1, CardDefId(3));
+        let b3 = deploy(&mut game, PlayerId::P1, CardDefId(3));
+        set_attacking(&mut game, a1, PlayerId::P1);
+        set_attacking(&mut game, a2, PlayerId::P1);
+        set_attacking(&mut game, a3, PlayerId::P1);
+
+        let options = block_options(&game, PlayerId::P1, &[b1, b2, b3], &[a1, a2, a3]);
+        // Medido: 39 opções (era 20 antes desta rodada) — cabem sob o teto de
+        // 60 sem cortar nada; ver `bloqueio_espalhado_respeita_teto_em_6x6`
+        // para o cenário onde o teto de fato entra em ação.
+        assert_eq!(
+            options.len(),
+            39,
+            "cenário medido do achado: 3 atacantes × 3 bloqueadores sem evasão"
+        );
+
+        let spread_count = options
+            .iter()
+            .filter(|a| match a {
+                Action::Block { assignments } => {
+                    let mut attacked: Vec<ObjectId> =
+                        assignments.iter().map(|(_, atk)| *atk).collect();
+                    attacked.sort_unstable();
+                    attacked.dedup();
+                    attacked.len() >= 2
+                }
+                _ => false,
+            })
+            .count();
+        assert!(
+            spread_count > 0,
+            "achado medido: nenhuma das {} opções bloqueava 2+ atacantes distintos; \
+             sem isso o jogador não consegue dividir bloqueadores entre atacantes diferentes",
+            options.len()
+        );
+
+        // A forma canônica esperada: os três atacantes cobertos, cada um por
+        // um bloqueador diferente (guloso completo). Os blocos são idênticos
+        // em poder/resistência, então não se fixa QUAL bloqueador vai em qual
+        // atacante — só que os três pares existem e ninguém repete.
+        let full_spread = options.iter().any(|a| match a {
+            Action::Block { assignments } => {
+                if assignments.len() != 3 {
+                    return false;
+                }
+                let mut blockers: Vec<ObjectId> =
+                    assignments.iter().map(|(b, _)| *b).collect();
+                let mut attackers: Vec<ObjectId> =
+                    assignments.iter().map(|(_, atk)| *atk).collect();
+                blockers.sort_unstable();
+                attackers.sort_unstable();
+                let mut expect_blockers = vec![b1, b2, b3];
+                let mut expect_attackers = vec![a1, a2, a3];
+                expect_blockers.sort_unstable();
+                expect_attackers.sort_unstable();
+                blockers == expect_blockers && attackers == expect_attackers
+            }
+            _ => false,
+        });
+        assert!(
+            full_spread,
+            "o espalhamento guloso completo (um bloqueador por atacante) tem de estar na lista"
+        );
+    }
+
+    /// Poda declarada: com 6 atacantes × 6 bloqueadores sem evasão, a
+    /// enumeração ingênua de espalhamento (todas as formas de "qual K de 6
+    /// atacantes bloquear, com qual bloqueador em cada") estouraria o teto por
+    /// larga margem. `MAX_COMBAT_OPTIONS` continua sendo o limite duro, e
+    /// mesmo saturado o guloso completo (uma opção cobrindo os 6 atacantes,
+    /// um bloqueador cada) sobrevive — ele é gerado antes de qualquer
+    /// combinação e nunca depende do que resta de orçamento.
+    #[test]
+    fn bloqueio_espalhado_respeita_teto_em_6x6() {
+        // `build` só põe 4 cópias de cada definição no deck; 6 atacantes e 6
+        // bloqueadores idênticos por estatística pedem defs distintas.
+        let mut defs = Vec::new();
+        for i in 0..6 {
+            defs.push(creature(i, "Atacante", 3, 3, &[]));
+        }
+        for i in 6..12 {
+            defs.push(creature(i, "Defensor", 2, 2, &[]));
+        }
+        let mut game = build(defs);
+        let mut attackers = Vec::new();
+        for i in 0..6 {
+            let a = deploy(&mut game, PlayerId::P0, CardDefId(i));
+            set_attacking(&mut game, a, PlayerId::P1);
+            attackers.push(a);
+        }
+        let mut blockers = Vec::new();
+        for i in 6..12 {
+            blockers.push(deploy(&mut game, PlayerId::P1, CardDefId(i)));
+        }
+
+        let options = block_options(&game, PlayerId::P1, &blockers, &attackers);
+        assert_eq!(
+            options.len(),
+            MAX_COMBAT_OPTIONS,
+            "6×6 sem evasão estoura o teto — a poda tem de entrar em ação"
+        );
+
+        let mut sorted_attackers = attackers.clone();
+        sorted_attackers.sort_unstable();
+        let full_spread_covers_all_six = options.iter().any(|a| match a {
+            Action::Block { assignments } => {
+                if assignments.len() != 6 {
+                    return false;
+                }
+                let mut covered: Vec<ObjectId> =
+                    assignments.iter().map(|(_, atk)| *atk).collect();
+                covered.sort_unstable();
+                covered.dedup();
+                covered == sorted_attackers
+            }
+            _ => false,
+        });
+        assert!(
+            full_spread_covers_all_six,
+            "o espalhamento guloso completo (custo O(n²), sempre gerado) tem de sobreviver ao corte \
+             mesmo quando o resto do espaço combinatório é descartado"
+        );
+
+        // O que a poda de fato descarta: nem toda combinação "bloquear
+        // exatamente 3 destes 6 atacantes, um bloqueador cada, deixando os
+        // outros 3 passar" está na lista — o espaço completo para K=3 de 6 é
+        // C(6,3) × 3! = 120 combinações só para essa fatia, e não cabe nos 60
+        // do teto ao lado de tudo o mais. Não é bug: é a poda declarada.
+        let three_of_six_count = options
+            .iter()
+            .filter(|a| match a {
+                Action::Block { assignments } => {
+                    if assignments.len() != 3 {
+                        return false;
+                    }
+                    let mut covered: Vec<ObjectId> =
+                        assignments.iter().map(|(_, atk)| *atk).collect();
+                    covered.sort_unstable();
+                    covered.dedup();
+                    covered.len() == 3
+                }
+                _ => false,
+            })
+            .count();
+        assert!(
+            three_of_six_count < 120,
+            "a poda tem de estar cortando o espaço combinatório completo de K=3, não reproduzindo-o"
         );
     }
 

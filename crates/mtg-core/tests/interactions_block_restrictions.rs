@@ -18,6 +18,7 @@ mod common;
 
 use common::*;
 
+use mtg_core::action::Action;
 use mtg_core::card::{Ability, CardDef, StaticAbility, StaticMod};
 use mtg_core::engine::{combat, Game};
 use mtg_core::event::{Defender, Step};
@@ -209,6 +210,59 @@ fn restricao_de_outro_permanente_segue_o_seletor() {
     assert!(
         combat::can_block(&g2, ground2, mine2),
         "sem o encantamento não existe restrição nenhuma"
+    );
+}
+
+/// Regressão da rodada de espalhamento de bloqueio (25/08/2026): antes só
+/// existiam quatro formas em `block_options` — vazia, guloso empilhado,
+/// simples e duplo sobre o mesmo atacante — e nenhuma delas conseguia
+/// combinar dois atacantes distintos numa mesma ação, então uma restrição de
+/// bloqueio nunca era testada nesse caminho. Com dois atacantes e dois
+/// bloqueadores, o novo espalhamento cruzado (`legal1 × legal2`, atacantes
+/// diferentes) tem de continuar filtrando pelo mesmo `can_block`/
+/// `legalize_block` de sempre — nenhuma opção pode colar o bloqueador
+/// terrestre no atacante "só bloqueada por voadora".
+#[test]
+fn bloqueio_espalhado_nao_ignora_restricao_de_voo_com_dois_atacantes() {
+    let mut g = game();
+    let runner = put_ready(&mut g, "Cloud Runner", P0); // só voadora bloqueia
+    let bear_atk = put_ready(&mut g, "Vanilla Bear", P0); // sem restrição
+    let ground = put_ready(&mut g, "Vanilla Bear", P1);
+    let flyer = put_ready(&mut g, "Sky Serpent", P1);
+    attack_with(&mut g, runner);
+    attack_with(&mut g, bear_atk);
+
+    let options = combat::block_options(&g, P1, &[ground, flyer], &[runner, bear_atk]);
+    assert!(!options.is_empty());
+
+    for option in &options {
+        let Action::Block { assignments } = option else {
+            continue;
+        };
+        for (blocker, attacker) in assignments {
+            if *attacker == runner {
+                assert_eq!(
+                    *blocker, flyer,
+                    "CR 509.1b — nenhuma opção espalhada pode encostar o bloqueador terrestre \
+                     no atacante que só aceita voadora: {assignments:?}"
+                );
+            }
+        }
+    }
+
+    // Contraprova: o espalhamento legal (voadora no restrito, terrestre no
+    // comum) tem de existir — senão a asserção acima seria vácua.
+    let has_legal_split = options.iter().any(|a| match a {
+        Action::Block { assignments } => {
+            assignments.len() == 2
+                && assignments.contains(&(flyer, runner))
+                && assignments.contains(&(ground, bear_atk))
+        }
+        _ => false,
+    });
+    assert!(
+        has_legal_split,
+        "o espalhamento legal (voadora no restrito, terrestre no comum) tem de estar na lista"
     );
 }
 
