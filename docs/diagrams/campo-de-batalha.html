@@ -147,13 +147,13 @@
 
     <line x1="1024" y1="92" x2="1120" y2="92" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
 
-    <!-- Setas/costura -> Mesa: a seta que NAO chega -->
+    <!-- Costura de combate -> Mesa: a unica que ainda NAO chega -->
     <line x1="1224" y1="136" x2="1224" y2="192" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="4,3"/>
     <line x1="1218" y1="198" x2="1230" y2="210" stroke="#eb6c36" stroke-width="1.6"/>
     <line x1="1230" y1="198" x2="1218" y2="210" stroke="#eb6c36" stroke-width="1.6"/>
-    <rect x="1240" y="192" width="132" height="12" rx="2" fill="#f5f5f5"/>
-    <text x="1306" y="201" fill="#eb6c36" font-size="8"
-          font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SEM ÂNCORA DE ASSENTO</text>
+    <rect x="1240" y="192" width="120" height="12" rx="2" fill="#f5f5f5"/>
+    <text x="1300" y="201" fill="#eb6c36" font-size="8"
+          font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">RAIA COLAPSA EM 4</text>
 
     <!-- NODES -->
 
@@ -243,11 +243,11 @@
     <text x="1148" y="63" fill="#eb6c36" font-size="7"
           font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FALTA</text>
     <text x="1224" y="86" fill="#2d3142" font-size="12" font-weight="600"
-          font-family="'Geist', sans-serif" text-anchor="middle">Setas e costura</text>
+          font-family="'Geist', sans-serif" text-anchor="middle">Costura de combate</text>
     <text x="1224" y="102" fill="#4f5d75" font-size="9"
-          font-family="'Geist Mono', monospace" text-anchor="middle">TargetArrows</text>
-    <text x="1224" y="114" fill="#4f5d75" font-size="9"
           font-family="'Geist Mono', monospace" text-anchor="middle">CombatSeam</text>
+    <text x="1224" y="114" fill="#4f5d75" font-size="9"
+          font-family="'Geist Mono', monospace" text-anchor="middle">recusada com motivo</text>
     <text x="1224" y="126" fill="#4f5d75" font-size="9"
           font-family="'Geist Mono', monospace" text-anchor="middle">só no duelo</text>
 
@@ -278,11 +278,19 @@
   </div>
 
   <p class="aside">
-    O X mudou de lugar. Ele marcava o estado de Commander, que o motor rastreava e nunca entregava;
-    hoje aquela seta chega. Agora ele marca as setas de alvo e a costura atacante-bloqueador, que
-    procuram <code>[data-player-id]</code> e <code>[data-player-portrait]</code> — âncoras que só o
-    <code>PlayerBar</code> do duelo desenha. A mesa de quatro monta o cabeçalho inline e por isso
-    fica invisível para elas.
+    O X mudou de lugar duas vezes, e encolheu nas duas. Marcava o estado de Commander, que o motor
+    rastreava e nunca entregava; depois as setas de alvo, que procuravam âncoras que só o
+    <code>PlayerBar</code> do duelo desenhava. As duas atravessam hoje: <code>SeatPanel</code>
+    desenha <code>[data-player-id]</code> e <code>[data-player-portrait]</code>, e a causa das setas
+    ausentes nem era âncora — era <code>BoardLayout</code> retornar a mesa <em>antes</em> da linha
+    que monta <code>TargetArrows</code>, então o componente nunca existia para mais de dois
+    jogadores.
+    <br><br>
+    Sobra o <code>CombatSeam</code>, e ele está aqui como <strong>recusa fundamentada</strong>, não
+    como pendência esquecida: as raias dele são de coluna única por construção, e o
+    <code>defender</code> colapsa numa mesa de quatro. Plugar assim entregaria uma leitura errada de
+    combate. Feio-correto vence bonito-errado — a mesa mostra quem ataca quem em texto
+    (<code>CombatStrip</code>) até a raia saber contar até quatro.
   </p>
 
   <div class="cards">
@@ -298,11 +306,11 @@
     </div>
     <div class="card">
       <p class="eyebrow">O QUE AINDA NÃO CRUZA</p>
-      <div class="card-header"><span class="card-dot dot-accent"></span><h3>Âncoras de assento</h3></div>
+      <div class="card-header"><span class="card-dot dot-accent"></span><h3>Costura de combate</h3></div>
       <ul>
-        <li><code>TargetArrows.tsx:161,215</code> procuram atributos que só existem em <code>PlayerBar.tsx:100,129</code></li>
-        <li>Sem eles não há seta de alvo nem pareamento atacante-bloqueador na mesa de quatro</li>
-        <li>Combate em 3-4 continua sendo uma lista de texto</li>
+        <li>As âncoras <strong>cruzam</strong> hoje — <code>SeatPanel</code> desenha as quatro, medidas em (153,176) (1097,176) (153,643) (1097,643)</li>
+        <li>Falta o pareamento atacante-bloqueador: as raias do <code>CombatSeam</code> são de coluna única e o <code>defender</code> colapsa</li>
+        <li>Combate em 3-4 continua sendo lista de texto, e isso é escolha, não esquecimento</li>
       </ul>
     </div>
     <div class="card">
