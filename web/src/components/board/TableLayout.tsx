@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { clsx } from 'clsx'
+import { useReducedMotion } from 'motion/react'
 import type { CardView, Color, GameView, ObjectId, PlayerId, PlayerView } from '../../types/protocol'
 import { colorsOf, defenderObject, defenderPlayer } from '../../types/protocol'
 import { Card } from '../card/Card'
@@ -393,6 +394,10 @@ function SeatPanel({
     BOARD_CARD_CEIL_PX,
   )
   const ink = seatInk(commanderColors(player.id, cards))
+  const reduceMotion = useReducedMotion()
+  // Mesmo piso que `PlayerLife` usa no tapete de duelo (`PlayerBar.tsx`) —
+  // vida crítica pulsa para chamar atenção, sem depender de cor nova.
+  const critical = player.life <= 5 && !player.hasLost
 
   return (
     <section
@@ -455,14 +460,18 @@ function SeatPanel({
         {/* Âncora da seta de alvo (`TargetArrows.tsx`'s `playerAnchor`, que lê
             `data-player-id`): mesmo par `data-player-id`/`data-fx-player`
             que `PlayerLife` desenha na vida serigrafada do duelo — é onde o
-            dano de mágica e a vida flutuante do `FxLayer` pousam. */}
+            dano de mágica e a vida flutuante do `FxLayer` pousam.
+            `.seat-life`: pílula com moldura própria (App.css) — o número que
+            decide a partida não pode ler como texto solto ao lado dos pips
+            de mana e das miniaturas de zona. */}
         <span
           data-player-id={player.id}
           data-fx-player={player.id}
-          className="font-display text-[30px] leading-none tabular-nums text-life"
+          data-critical={critical ? '' : undefined}
+          className={clsx('seat-life', critical && !reduceMotion && 'board-life-pulse')}
           title="Pontos de vida"
         >
-          {player.life}
+          <span className="seat-life__value">{player.life}</span>
         </span>
         {player.poison > 0 ? (
           <span className="text-[12px] tabular-nums text-poison" title="Contadores de veneno">
