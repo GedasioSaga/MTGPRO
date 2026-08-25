@@ -1,9 +1,15 @@
+import { useMemo } from 'react'
 import { clsx } from 'clsx'
 import type { CardView, GameView, ObjectId, PlayerView } from '../../types/protocol'
 import { defenderObject, defenderPlayer } from '../../types/protocol'
 import { Card } from '../card/Card'
+import { ExilePile } from './ExilePile'
+import { GraveyardPile } from './GraveyardPile'
+import { ManaPool } from './PlayerBar'
 import { PhaseTrack } from './PhaseTrack'
 import { StackPanel } from './StackPanel'
+import { buildCombatPlan } from './combatPlan'
+import type { CombatPlan } from './combatPlan'
 
 /**
  * A mesa de TRÊS e QUATRO jogadores.
@@ -29,11 +35,26 @@ export function TableLayout({
   cards: Record<ObjectId, CardView>
 }) {
   const attacks = collectAttacks(view, cards)
+  // Mesmo cálculo que o caminho de dois jogadores usa (`BoardLayout.tsx:54`).
+  // `incoming`/`doomed` são por-carta e não dependem de quantos jogadores estão
+  // na mesa — só `defender`/`breachDamage` colapsam para um jogador só, e por
+  // isso este arquivo continua lendo quem-ataca-quem de `collectAttacks`
+  // (abaixo), que já resolve um defensor por ataque.
+  const plan = useMemo(() => buildCombatPlan(cards), [cards])
 
   return (
     <div className="flex h-full w-full flex-col gap-3 p-4">
+      {/* A legenda que o motor escreve de propósito para quem assiste
+          (`view.rs:110`): o que está pendente agora, sem precisar decifrar
+          pelo estado da mesa. */}
+      {view.prompt !== null ? (
+        <p className="metal-well caps text-hud rounded-lg px-3 py-1.5 text-ink-muted">
+          {view.prompt}
+        </p>
+      ) : null}
+
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-3">
-        {view.players.map((player) => (
+        {view.players.map((player, index) => (
           <SeatPanel
             key={player.id}
             player={player}
@@ -41,6 +62,13 @@ export function TableLayout({
             permanents={view.battlefield[player.id] ?? []}
             cards={cards}
             incoming={attacks.filter((attack) => attack.defenderPlayer === player.id)}
+            plan={plan}
+            graveyardIds={view.graveyards[player.id] ?? []}
+            exileIds={view.exiles[player.id] ?? []}
+            // O assento de cima da grade abre a pilha para baixo; o de baixo,
+            // para cima — mesma regra de `zone-pile__sheet` que o tapete usa,
+            // só que aqui a "metade de cima" é a linha 0 do grid de 2 colunas.
+            pileSide={index < 2 ? 'top' : 'bottom'}
           />
         ))}
       </div>
@@ -91,12 +119,20 @@ function SeatPanel({
   permanents,
   cards,
   incoming,
+  plan,
+  graveyardIds,
+  exileIds,
+  pileSide,
 }: {
   player: PlayerView
   active: boolean
   permanents: readonly ObjectId[]
   cards: Record<ObjectId, CardView>
   incoming: readonly Attack[]
+  plan: CombatPlan
+  graveyardIds: readonly ObjectId[]
+  exileIds: readonly ObjectId[]
+  pileSide: 'top' | 'bottom'
 }) {
   const board = permanents
     .map((id) => cards[id])
@@ -124,11 +160,17 @@ function SeatPanel({
           <span className="caps text-[10px] tracking-wide-caps text-accent-bright">turno</span>
         ) : null}
 
+        {player.hasPriority ? (
+          <span className="caps text-[10px] tracking-wide-caps text-ink-muted">prioridade</span>
+        ) : null}
+
         {incoming.length > 0 ? (
           <span className="caps text-[10px] tracking-wide-caps text-danger">
             sob ataque ({incoming.length})
           </span>
         ) : null}
+
+        <ManaPool player={player} />
 
         <span
           className="font-display text-[30px] leading-none tabular-nums text-life"
@@ -143,10 +185,28 @@ function SeatPanel({
         ) : null}
       </header>
 
-      <p className="caps text-hud text-ink-faint">
-        mão {player.handCount} · deck {player.libraryCount} · cemitério {player.graveyardCount} ·
-        exílio {player.exileCount}
-      </p>
+      <div className="flex items-center gap-2">
+        <p className="caps text-hud text-ink-faint">
+          mão {player.handCount} · deck {player.libraryCount} · terrenos{' '}
+          {player.landsPlayedThisTurn}/{player.maxLandsPerTurn}
+        </p>
+        {/* Cemitério e exílio como pilhas de verdade, não texto: mesmo par que
+            o tapete usa (`GraveyardPile`/`ExilePile` sobre `ZonePile`), só que
+            aqui o quadro não vem serigrafado — a caixa de tamanho fixo abaixo
+            faz esse papel para o `height:100%`/`width:100%` do `ZonePile`. A
+            mão em leque (`HandRow`) ficou de fora desta rodada: com até quatro
+            assentos na grade, um leque de sete a dez cartas por jogador não
+            cabe sem espremer o campo de batalha, que é a zona que decide a
+            partida. */}
+        <div className="ml-auto flex items-center gap-1.5">
+          <div className="h-[54px] w-[38px] shrink-0" title="Cemitério">
+            <GraveyardPile ids={[...graveyardIds]} cards={cards} count={player.graveyardCount} side={pileSide} />
+          </div>
+          <div className="h-[54px] w-[38px] shrink-0" title="Exílio">
+            <ExilePile ids={[...exileIds]} cards={cards} count={player.exileCount} side={pileSide} />
+          </div>
+        </div>
+      </div>
 
       <div className="flex min-h-0 flex-1 flex-wrap content-start gap-1.5 overflow-y-auto">
         {board.length === 0 ? (
@@ -155,12 +215,20 @@ function SeatPanel({
           board.map((card) => (
             // `shrink-0`: sem ele o flex comprime a largura da carta e as artes
             // se sobrepõem — o `Card` deriva tudo de `--cw`, então encolher a
-            // caixa não encolhe o desenho.
+            // caixa não encolhe o desenho. `detailOnHover` fica no padrão
+            // (ligado): é o mesmo caminho que `BattlefieldRow`/`CardSlot` usa
+            // no duelo — a carta na mesa é sempre miniatura compacta (mesmo
+            // `size="board"` do duelo já esconde tipo e texto, ver
+            // `cardVisuals.ts`), e o zoom de hover é onde o texto de regras
+            // mora nos dois caminhos. Quem assiste passa o mouse para ler, não
+            // clica para abrir um painel — não há `onSelect`/`CardModal` aqui
+            // de propósito.
             <Card
               key={card.id}
               card={card}
               size="small"
-              detailOnHover={false}
+              doomed={plan.doomed.has(card.id)}
+              incoming={plan.incoming.get(card.id) ?? 0}
               className="shrink-0"
             />
           ))

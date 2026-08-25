@@ -1,35 +1,26 @@
-import { clsx } from 'clsx'
 import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Divider } from '../ui/Divider'
 import { Panel } from '../ui/Panel'
-import { seatAccent } from '../../design/tokens'
+import { seatSwatch } from '../board/boardVisuals'
 import { useMatchStore } from '../../state/matchStore'
-import type { GameView, MatchEvent, PlayerId } from '../../types/protocol'
-
-/** Vida dos dois jogadores num instante da partida. */
-interface LifeSample {
-  turn: number
-  life: [number, number]
-}
-
-/** Dano que cada jogador causou ao oponente dentro de um turno. */
-interface TurnDamage {
-  turn: number
-  dealt: [number, number]
-}
-
-interface MatchStats {
-  samples: LifeSample[]
-  damage: TurnDamage[]
-}
-
-const EMPTY_STATS: MatchStats = { samples: [], damage: [] }
+import {
+  currentLives,
+  damageTotals,
+  EMPTY_STATS,
+  handCounts,
+  permanentCounts,
+  playerNames,
+  reduceStats,
+  REFERENCE_LIFE,
+  seatCountOf,
+} from './matchStats'
+import type { LifeSample, MatchStats, TurnDamage } from './matchStats'
+import type { GameView } from '../../types/protocol'
 
 const SPARK_HEIGHT = 92
 const SPARK_PAD = 8
-const REFERENCE_LIFE = 20
 const VISIBLE_TURNS = 6
 
 /**
@@ -37,15 +28,20 @@ const VISIBLE_TURNS = 6
  * que está. O store guarda a `GameView` corrente mas não o passado, então o
  * histórico de vida e o dano por turno são acumulados aqui, a partir dos
  * `MatchEvent` que passam pela fila.
+ *
+ * Commander de 2 a 4 jogadores é o formato principal do produto, então cada
+ * leitura abaixo é por assento (`seatCount`), não uma dupla fixa — uma mesa
+ * de 4 não perde os assentos 2 e 3 silenciosamente.
  */
 export function StatsPanel({ className }: { className?: string }) {
   const view = useMatchStore((s) => s.view)
   const stats = useMatchStats(view)
   const reduceMotion = useReducedMotion()
 
-  const names = playerNames(view)
-  const lives = currentLives(view, stats.samples)
-  const totals = damageTotals(stats.damage)
+  const seatCount = seatCountOf(view)
+  const names = playerNames(view, seatCount)
+  const lives = currentLives(view, stats.samples, seatCount)
+  const totals = damageTotals(stats.damage, seatCount)
 
   return (
     <motion.div
@@ -65,14 +61,14 @@ export function StatsPanel({ className }: { className?: string }) {
           <span className="caps text-hud text-ink-faint">Turno {view?.turn ?? 0}</span>
         </header>
 
-        <LifeChart samples={stats.samples} names={names} lives={lives} />
+        <LifeChart samples={stats.samples} names={names} lives={lives} seatCount={seatCount} />
 
         <Divider />
 
         <div className="flex flex-col gap-2.5">
           <VersusRow label="Vida" values={lives} names={names} />
-          <VersusRow label="Mão" values={handCounts(view)} names={names} />
-          <VersusRow label="Permanentes" values={permanentCounts(view)} names={names} />
+          <VersusRow label="Mão" values={handCounts(view, seatCount)} names={names} />
+          <VersusRow label="Permanentes" values={permanentCounts(view, seatCount)} names={names} />
           <VersusRow label="Dano causado" values={totals} names={names} />
         </div>
 
@@ -106,11 +102,12 @@ function useMatchStats(view: GameView | null): MatchStats {
       const event = state.currentEvent
       if (event === null || event === prev.currentEvent) return
       const turn = state.view?.turn ?? 0
-      setStats((current) => reduceStats(current, event, turn))
+      setStats((current) => reduceStats(current, event, turn, state.view))
     })
   }, [])
 
-  // Linha de base: sem ela a curva começaria no primeiro dano, e não nos 20.
+  // Linha de base: sem ela a curva começaria no primeiro dano, e não na vida
+  // inicial de cada assento.
   useEffect(() => {
     if (view === null || view.players.length < 2) return
     setStats((current) =>
@@ -118,78 +115,12 @@ function useMatchStats(view: GameView | null): MatchStats {
         ? current
         : {
             ...current,
-            samples: [{ turn: view.turn, life: [view.players[0].life, view.players[1].life] }],
+            samples: [{ turn: view.turn, life: view.players.map((player) => player.life) }],
           },
     )
   }, [view])
 
   return stats
-}
-
-function reduceStats(current: MatchStats, event: MatchEvent, turn: number): MatchStats {
-  switch (event.type) {
-    case 'lifeChanged': {
-      if (!isSeat(event.player)) return current
-      const last = current.samples[current.samples.length - 1]
-      const life: [number, number] = last ? [last.life[0], last.life[1]] : [event.total, event.total]
-      life[event.player] = event.total
-      return { ...current, samples: [...current.samples, { turn, life }] }
-    }
-
-    case 'damageToPlayer': {
-      if (!isSeat(event.player)) return current
-      // Duelo: quem levou dano define quem o causou.
-      const dealer = event.player === 0 ? 1 : 0
-      const damage = current.damage.slice()
-      const index = damage.findIndex((entry) => entry.turn === turn)
-      if (index === -1) {
-        const dealt: [number, number] = [0, 0]
-        dealt[dealer] = event.amount
-        damage.push({ turn, dealt })
-      } else {
-        const dealt: [number, number] = [damage[index].dealt[0], damage[index].dealt[1]]
-        dealt[dealer] += event.amount
-        damage[index] = { turn, dealt }
-      }
-      return { ...current, damage }
-    }
-
-    default:
-      return current
-  }
-}
-
-function isSeat(player: PlayerId): player is 0 | 1 {
-  return player === 0 || player === 1
-}
-
-// ---------------------------------------------------------------------------
-// Leitura da view
-// ---------------------------------------------------------------------------
-
-function playerNames(view: GameView | null): [string, string] {
-  return [view?.players[0]?.name ?? 'Jogador I', view?.players[1]?.name ?? 'Jogador II']
-}
-
-function currentLives(view: GameView | null, samples: LifeSample[]): [number, number] {
-  if (view && view.players.length >= 2) return [view.players[0].life, view.players[1].life]
-  const last = samples[samples.length - 1]
-  return last ? last.life : [REFERENCE_LIFE, REFERENCE_LIFE]
-}
-
-function handCounts(view: GameView | null): [number, number] {
-  return [view?.players[0]?.handCount ?? 0, view?.players[1]?.handCount ?? 0]
-}
-
-function permanentCounts(view: GameView | null): [number, number] {
-  return [view?.battlefield[0]?.length ?? 0, view?.battlefield[1]?.length ?? 0]
-}
-
-function damageTotals(damage: TurnDamage[]): [number, number] {
-  return damage.reduce<[number, number]>(
-    (acc, entry) => [acc[0] + entry.dealt[0], acc[1] + entry.dealt[1]],
-    [0, 0],
-  )
 }
 
 // ---------------------------------------------------------------------------
@@ -219,16 +150,16 @@ function LifeChart({
   samples,
   names,
   lives,
+  seatCount,
 }: {
   samples: LifeSample[]
-  names: [string, string]
-  lives: [number, number]
+  names: string[]
+  lives: number[]
+  seatCount: number
 }) {
   const [ref, width] = useElementWidth()
-  const ceiling = Math.max(
-    REFERENCE_LIFE,
-    ...samples.map((sample) => Math.max(sample.life[0], sample.life[1])),
-  )
+  const seats = Array.from({ length: seatCount }, (_, seat) => seat)
+  const ceiling = Math.max(REFERENCE_LIFE, ...samples.flatMap((sample) => sample.life))
 
   const toY = (life: number): number =>
     SPARK_PAD + (1 - clamp01(life / ceiling)) * (SPARK_HEIGHT - SPARK_PAD * 2)
@@ -245,14 +176,16 @@ function LifeChart({
         height={SPARK_HEIGHT}
         viewBox={`0 0 ${Math.max(width, 1)} ${SPARK_HEIGHT}`}
         role="img"
-        aria-label={`Vida ao longo da partida: ${names[0]} com ${lives[0]}, ${names[1]} com ${lives[1]}`}
+        aria-label={`Vida ao longo da partida: ${seats
+          .map((seat) => `${names[seat]} com ${lives[seat]}`)
+          .join(', ')}`}
         className="block"
       >
         <defs>
-          {[0, 1].map((seat) => (
+          {seats.map((seat) => (
             <linearGradient key={seat} id={`life-fill-${seat}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={seatAccent[seat].core} stopOpacity="0.28" />
-              <stop offset="100%" stopColor={seatAccent[seat].core} stopOpacity="0" />
+              <stop offset="0%" stopColor={seatSwatch(seat).core} stopOpacity="0.28" />
+              <stop offset="100%" stopColor={seatSwatch(seat).core} stopOpacity="0" />
             </linearGradient>
           ))}
         </defs>
@@ -276,10 +209,10 @@ function LifeChart({
         />
 
         {width > 0 && samples.length > 0
-          ? [0, 1].map((seat) => {
+          ? seats.map((seat) => {
               const points = samples.map((sample, index) => ({
                 x: toX(index),
-                y: toY(sample.life[seat]),
+                y: toY(sample.life[seat] ?? 0),
               }))
               const line = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
               const area = `M0 ${toY(0).toFixed(1)} ${points
@@ -292,28 +225,28 @@ function LifeChart({
                   <path
                     d={line}
                     fill="none"
-                    stroke={seatAccent[seat].core}
+                    stroke={seatSwatch(seat).core}
                     strokeWidth={2}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                  <circle cx={last.x} cy={last.y} r={3} fill={seatAccent[seat].bright} />
+                  <circle cx={last.x} cy={last.y} r={3} fill={seatSwatch(seat).bright} />
                 </g>
               )
             })
           : null}
       </svg>
 
-      <div className="flex items-center justify-between gap-2 px-3 pb-2.5">
-        {[0, 1].map((seat) => (
-          <div key={seat} className={clsx('flex min-w-0 items-center gap-2', seat === 1 && 'flex-row-reverse')}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pb-2.5">
+        {seats.map((seat) => (
+          <div key={seat} className="flex min-w-0 items-center gap-2">
             <span
               aria-hidden="true"
               className="size-2 shrink-0 rounded-full"
-              style={{ backgroundColor: seatAccent[seat].core }}
+              style={{ backgroundColor: seatSwatch(seat).core }}
             />
             <span className="truncate text-[12px] text-ink-muted">{names[seat]}</span>
-            <span className="numeral text-[18px] leading-none">{lives[seat]}</span>
+            <span className="numeral text-[18px] leading-none">{lives[seat] ?? 0}</span>
           </div>
         ))}
       </div>
@@ -325,77 +258,45 @@ function LifeChart({
 // Comparativos
 // ---------------------------------------------------------------------------
 
-/** Duas barras espelhadas a partir do centro: a vantagem se lê sem ler número. */
-function VersusRow({
-  label,
-  values,
-  names,
-}: {
-  label: string
-  values: [number, number]
-  names: [string, string]
-}) {
-  const peak = Math.max(1, values[0], values[1])
+/** Uma barra por assento, colorida por identidade: a vantagem se lê sem ler número. */
+function VersusRow({ label, values, names }: { label: string; values: number[]; names: string[] }) {
+  const total = Math.max(1, values.reduce((sum, value) => sum + value, 0))
   return (
     <div>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="numeral text-[15px] leading-none" style={{ color: seatAccent[0].bright }}>
-          {values[0]}
-        </span>
+      <div className="flex items-center justify-between gap-2">
         <span className="caps text-hud text-ink-muted">{label}</span>
-        <span className="numeral text-[15px] leading-none" style={{ color: seatAccent[1].bright }}>
-          {values[1]}
-        </span>
+        <div className="flex flex-wrap items-baseline justify-end gap-x-2.5 gap-y-1">
+          {values.map((value, seat) => (
+            <span
+              key={seat}
+              className="numeral text-[15px] leading-none"
+              style={{ color: seatSwatch(seat).bright }}
+            >
+              {value}
+            </span>
+          ))}
+        </div>
       </div>
-      <div className="mt-1.5 flex items-center gap-1">
-        <Bar
-          ratio={values[0] / peak}
-          color={seatAccent[0].core}
-          align="right"
-          label={`${label}, ${names[0]}: ${values[0]}`}
-        />
-        <span aria-hidden="true" className="h-3 w-px bg-edge-strong" />
-        <Bar
-          ratio={values[1] / peak}
-          color={seatAccent[1].core}
-          align="left"
-          label={`${label}, ${names[1]}: ${values[1]}`}
-        />
+      <div className="metal-well mt-1.5 flex h-2 overflow-hidden rounded-full">
+        {values.map((value, seat) => (
+          <div
+            key={seat}
+            title={`${label}, ${names[seat]}: ${value}`}
+            className="h-full transition-[width] duration-[var(--duration-slow)] ease-out"
+            style={{ width: `${clamp01(value / total) * 100}%`, backgroundColor: seatSwatch(seat).core }}
+          />
+        ))}
       </div>
     </div>
   )
 }
 
-function Bar({
-  ratio,
-  color,
-  align,
-  label,
-}: {
-  ratio: number
-  color: string
-  align: 'left' | 'right'
-  label: string
-}) {
-  return (
-    <div
-      className={clsx('metal-well h-2 flex-1 overflow-hidden rounded-full', align === 'right' && 'flex justify-end')}
-      title={label}
-    >
-      <div
-        className="h-full rounded-full transition-[width] duration-[var(--duration-slow)] ease-out"
-        style={{ width: `${clamp01(ratio) * 100}%`, backgroundColor: color }}
-      />
-    </div>
-  )
-}
-
-function DamageByTurn({ damage, names }: { damage: TurnDamage[]; names: [string, string] }) {
+function DamageByTurn({ damage, names }: { damage: TurnDamage[]; names: string[] }) {
   const recent = damage.slice(-VISIBLE_TURNS)
   if (recent.length === 0) {
     return <p className="py-1 text-center text-[12px] text-ink-faint">Nenhum dano ainda.</p>
   }
-  const peak = Math.max(1, ...recent.map((entry) => Math.max(entry.dealt[0], entry.dealt[1])))
+  const peak = Math.max(1, ...recent.flatMap((entry) => entry.dealt))
 
   return (
     <ul className="flex flex-col gap-1.5">
@@ -403,21 +304,21 @@ function DamageByTurn({ damage, names }: { damage: TurnDamage[]; names: [string,
         <li key={entry.turn} className="flex items-center gap-2">
           <span className="caps text-hud w-8 shrink-0 text-ink-faint">T{entry.turn}</span>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            {[0, 1].map((seat) => (
+            {entry.dealt.map((amount, seat) => (
               <div
                 key={seat}
                 className="h-1.5 rounded-full transition-[width] duration-[var(--duration-base)] ease-out"
                 style={{
-                  width: `${clamp01(entry.dealt[seat] / peak) * 100}%`,
-                  backgroundColor: seatAccent[seat].core,
-                  opacity: entry.dealt[seat] === 0 ? 0.15 : 1,
+                  width: `${clamp01(amount / peak) * 100}%`,
+                  backgroundColor: seatSwatch(seat).core,
+                  opacity: amount === 0 ? 0.15 : 1,
                 }}
-                title={`${names[seat]} causou ${entry.dealt[seat]} no turno ${entry.turn}`}
+                title={`${names[seat]} causou ${amount} no turno ${entry.turn}`}
               />
             ))}
           </div>
-          <span className="w-12 shrink-0 text-right font-mono text-[11px] tabular-nums text-ink-muted">
-            {entry.dealt[0]}–{entry.dealt[1]}
+          <span className="shrink-0 text-right font-mono text-[11px] tabular-nums text-ink-muted">
+            {entry.dealt.join('–')}
           </span>
         </li>
       ))}

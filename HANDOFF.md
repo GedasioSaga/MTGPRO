@@ -1,8 +1,47 @@
-# HANDOFF — MTGPRO (simulador automático de Magic)
+# HANDOFF — MTGPRO (simulador de Magic)
 
-**Atualizado:** 2026-08-24 (gauntlet-loop, alvo 10k-15k jogáveis — rodadas 4 a 8)
+**Atualizado:** 2026-08-24, noite (rodadas 4 a 11 + virada de objetivo)
 **Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
+
+---
+
+## Objetivo
+
+Chegar a um jogo de **Commander jogável de verdade**: o usuário monta o baralho,
+senta na mesa e joga contra uma IA forte, num campo de batalha à altura do
+MTGO/Arena.
+
+## Critério de pronto
+
+**A condição de saída mudou em 24/08 e esta é a que vale.** A antiga —
+`select count(*) from cards where playable=1` entre 10.000 e 15.000 — virou
+**meio, não fim**. Passar de 10k sem poder jogar não encerra nada.
+
+Pronto quando **as cinco** valerem, cada uma verificável por terceiro:
+
+| # | Frente | Como saber que acabou |
+|---|---|---|
+| 1 | **Commander jogável** | Uma partida de Commander 1×3 roda do começo ao fim: zona de comando, imposto de comandante, 21 de dano de comandante, identidade de cor validando o baralho. Sem pânico, sem trava. |
+| 2 | **Montar baralho** | O usuário monta um dos 11 baralhos dele no editor e a partida aceita a lista. |
+| 3 | **Jogar contra a IA** | Existe `HumanAgent` e o usuário toma decisões pelo WebSocket. Hoje **não existe** — o jogo é 100% automático. |
+| 4 | **IA forte** | Winrate medido contra baseline, e nenhuma jogada obviamente burra em revisão manual de partida. **Falta definir a barra numericamente.** |
+| 5 | **Campo de batalha** | Vence comparação cega contra `docs/bar/arena-board-01.jpg` e `spelltable-commander.png`. |
+
+**A decisão de 20/08 que adiava "jogar de verdade" até os 10k está REVERTIDA
+pelo usuário em 24/08.** A seção mais abaixo com esse título guarda a
+investigação técnica, que continua válida — só o "por que ainda não" caiu.
+
+## Evidência
+
+| Afirmação | Prova |
+|---|---|
+| 8.554 jogáveis de 33.518 | python+sqlite3 em `data/catalog.db` pós-`sync`, commit `84abe76` |
+| r10 deu +38, **zero regressões** | diff carta a carta **por ID**, snapshot do "antes" preservado |
+| Suíte verde | **44 arquivos, 939 testes, 0 falhas, 0 pânicos** (`--no-fail-fast`) |
+| Costuras da r10 ligadas | `ChosenNumber` 5, `TriggerPlayer` 11, `DamageMultiplier` 12, `AddManaRestricted` 10, `Annihilator` 2 |
+| Costura solta achada | **`PreventAllDamage` = 0** cartas emitindo, construção viva em `ir.rs:975` |
+| Grafo em dia | `built_at_commit` = HEAD, 5.917 nodes, 17.336 arestas |
 
 ---
 
@@ -763,14 +802,23 @@ não `git blame`.
 
 ---
 
-## Jogar de verdade: o caminho, e por que ainda não
+## Jogar de verdade: o caminho — AGORA É O OBJETIVO
 
-**Decisão do usuário em 20/08: adiada.** A prioridade é chegar a 10.000 cartas
-jogáveis primeiro; jogar entra depois. As duas frentes disputam o mesmo
-`mtg-core`, e ele não comporta as duas ao mesmo tempo sem a árvore ficar
-instável.
+**Decisão do usuário em 24/08: DESADIADA.** A decisão de 20/08 que mandava
+chegar a 10.000 cartas antes de jogar foi revertida pelo próprio usuário. Jogar
+contra a IA virou critério de pronto (ver "Critério de pronto" no topo).
 
-Esta seção existe para o trabalho de investigação não se perder.
+O receio de 20/08 era que as duas frentes disputassem o mesmo `mtg-core` e
+deixassem a árvore instável. O que mudou: as rodadas 9, 10 e 11 mostraram que o
+trabalho de cobertura vive quase todo em `crates/mtg-import/src/compile/`
+(parser) e em pontos pequenos e nomeados do motor. **Jogar mexe em outro lugar**
+— `Agent`, `sim`, `mtg-server`, protocolo. A disputa era menor do que parecia,
+e a regra de agente-dono-da-costura-inteira já dá a disciplina que faltava.
+
+O investimento em cobertura **não foi desperdiçado e continua**: sem cartas não
+há baralho para montar. Só deixou de ser o critério de parada.
+
+Esta seção guarda a investigação técnica, que segue válida palavra por palavra.
 
 ### Não é limitação de arquitetura
 

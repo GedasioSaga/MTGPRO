@@ -165,7 +165,8 @@ function Badge({ accent, children }: { accent: string; children: string }) {
   )
 }
 
-function ManaPool({ player }: { player: PlayerView }) {
+/** Exportado para `TableLayout`, que reusa o mesmo bloco de pips fora da faixa. */
+export function ManaPool({ player }: { player: PlayerView }) {
   const pips: { key: string; color: string; count: number }[] = []
   player.manaPool.colored.forEach((count, index) => {
     if (count > 0) pips.push({ key: `c${index}`, color: MANA_HEX[index], count })
