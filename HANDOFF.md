@@ -42,6 +42,38 @@ investigação técnica, que continua válida — só o "por que ainda não" cai
 | Costuras da r10 ligadas | `ChosenNumber` 5, `TriggerPlayer` 11, `DamageMultiplier` 12, `AddManaRestricted` 10, `Annihilator` 2 |
 | Costura solta achada | **`PreventAllDamage` = 0** cartas emitindo, construção viva em `ir.rs:975` |
 | Grafo em dia | `built_at_commit` = HEAD, 5.917 nodes, 17.336 arestas |
+| Commander chega na tela | medido ao vivo em mesa de 4: `.commander-dmg` em 3 jogadores, um deles **"2 2"** (dois comandantes contados em separado) |
+| **Força da IA** | **Heurístico × Aleatório 88,5%**; **Heurístico × Ganancioso 50,0% × 45,5%** — 200 partidas por par |
+
+## A IA, medida pela primeira vez (25/08)
+
+Duelo, 200 partidas por par, mesmo deck dos dois lados para isolar decisão,
+cadeira alternando por semente. Erro-padrão ±3,5pp no pior caso.
+
+| Confronto | Resultado |
+|---|---|
+| Heurístico × Aleatório | **88,5%** × 4,5% (14 empates) |
+| **Heurístico × Ganancioso** | **50,0% × 45,5%** (9 empates) |
+| Ganancioso × Aleatório | 83,5% × 7,5% |
+
+**A heurística funciona** — 88,5% contra o acaso, acima do piso de 65% que o
+próprio projeto já exige em `crates/mtg-server/src/bot.rs:213`.
+
+**Mas a escada de dificuldade é falsa.** Heurístico e Ganancioso diferem
+4,5pp com erro-padrão de 3,5pp: indistinguível de moeda honesta. A tela de
+montar partida oferece três níveis e só o Aleatório é de fato mais fraco.
+O código já dizia — `greedy.rs:44-50` remove a correção de papel em apenas 3
+tipos de decisão e delega ao Heurístico no resto — e ninguém tinha medido.
+
+**E a IA não fecha jogo em Commander.** Quatro Heurísticos em mesa espelhada:
+**4 de 4 empataram no teto de 160 turnos**, 100%. Quarenta rodadas completas
+sem vencedor. Amostra pequena (N=4, ~137s por mesa), mas é execução real, não
+suposição — e bate com a lacuna mapeada por leitura: busca de 1 ply, sem
+modelo de curva de mana futura.
+
+Custo medido: duelo 0,67–1,22s por partida; mesa de 4 de Commander
+**48–137s por mesa**, ~100× mais cara. Medir força multijogador de verdade
+custa horas.
 
 ---
 
