@@ -1,4 +1,5 @@
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { clsx } from 'clsx'
 import type { CardView, GameView, ObjectId, PlayerView } from '../../types/protocol'
 import { defenderObject, defenderPlayer } from '../../types/protocol'
@@ -137,6 +138,151 @@ function collectAttacks(view: GameView, cards: Record<ObjectId, CardView>): Atta
   return out
 }
 
+// ---------------------------------------------------------------------------
+// Campo de batalha que NUNCA corta carta
+// ---------------------------------------------------------------------------
+//
+// Medido em mesa de 4, turno ~30 (`tools/antes-corte.png`): o assento mais
+// cheio chegou a 19 permanentes. Com `overflow-y-auto` e coluna presa em
+// 150px, o painel (min-h-0 flex-1, ~campo com 300-330px de altura) só cabia
+// 1,5 fileira — a fileira de baixo saía cortada pela metade, e quem assiste
+// não rola quatro painéis enquanto os bots jogam a 4x. O painel não pode
+// rolar; ele tem que caber.
+//
+// A correção é a combinação (d) do relatório: agrupar terreno repetido numa
+// pilha com contador (função `groupBattlefield`, abaixo) — cinco Mountains
+// viram um slot, não cinco — e encolher a carta em função de quantos slots
+// sobraram (`fitCardWidth`), com piso de legibilidade em 74px (o mesmo piso
+// que já existia no código antigo: abaixo disso a carta vira confete, pior
+// que cortada porque finge estar visível). Fileiras por altura variável
+// (opção c do relatório) foi descartada: uma vez que (a)+(b) já garantem que
+// TUDO cabe, separar terreno/criatura em duas alturas só complicaria o grid
+// sem resolver nada que a pilha e o encolhimento não resolvam sozinhos.
+
+/** Mede a caixa de conteúdo real do elemento — não o nominal do CSS. */
+function useElementSize<T extends HTMLElement>(): [RefObject<T | null>, { width: number; height: number }] {
+  const ref = useRef<T | null>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (node === null) return
+    setSize({ width: node.clientWidth, height: node.clientHeight })
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setSize({ width: entry.contentRect.width, height: entry.contentRect.height })
+      }
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  return [ref, size]
+}
+
+/**
+ * Maior largura de carta (entre `floor` e `ceil`) tal que `count` cartas de
+ * proporção 5:7 (a mesma de `cardVisuals.ts`, `aspect-ratio: 5 / 7`) cabem em
+ * grade dentro de `containerW`×`containerH` sem transbordar verticalmente.
+ *
+ * Busca por força bruta todo número de colunas de 1 a `count` — o problema
+ * clássico de encaixar N caixas de razão fixa numa caixa maior não tem
+ * fórmula fechada simples, mas `count` nunca passa de umas poucas dezenas,
+ * então o laço é imperceptível. Para cada `cols` testado, `rows` é o que
+ * sobra; a largura que cabe é o menor entre "o que a largura do contêiner
+ * permite para `cols` colunas" e "o que a altura do contêiner permite para
+ * `rows` fileiras, convertido de volta pra largura pela razão 5:7". Fica-se
+ * com o `cols` que dá a MAIOR carta entre todos — o encaixe ótimo.
+ */
+function fitCardWidth(
+  containerW: number,
+  containerH: number,
+  count: number,
+  gap: number,
+  floor: number,
+  ceil: number,
+): number {
+  if (count <= 0 || containerW <= 0 || containerH <= 0) return ceil
+  const HEIGHT_OVER_WIDTH = 7 / 5
+  let best = floor
+  for (let cols = 1; cols <= count; cols += 1) {
+    const rows = Math.ceil(count / cols)
+    const widthByCols = (containerW - gap * (cols - 1)) / cols
+    const heightByRows = (containerH - gap * (rows - 1)) / rows
+    const widthByRows = heightByRows / HEIGHT_OVER_WIDTH
+    const width = Math.min(widthByCols, widthByRows)
+    if (width > best) best = width
+  }
+  // `- 2`: folga de segurança contra o arredondamento sub-pixel do navegador.
+  // `Math.floor` sozinho não basta — o Chromium resolve
+  // `repeat(auto-fit, Npx)` com fração própria, e a última carta da fileira
+  // absorve a sobra. MEDIDO num teste de estresse no turno 72: Radiant
+  // Fountain no assento 2 ultrapassava a caixa do campo em `+1,02px`, cortada
+  // pelo `overflow-hidden`. Era invisível a olho nu — o zoom em pixel real
+  // mostrava borda, arte e nome inteiros — mas 1px de corte é corte, e dois
+  // pixels de folga custam menos que a dúvida.
+  return Math.min(ceil, Math.max(floor, Math.floor(best) - 2))
+}
+
+/** Um slot do campo: uma carta avulsa, ou uma pilha de terreno repetido. */
+interface BoardSlot {
+  key: string
+  card: CardView
+  /** >1 só numa pilha de terreno — o contador que a badge mostra. */
+  stackCount: number
+}
+
+/**
+ * Agrupa terreno IDÊNTICO (mesmo nome) numa pilha só, com contador — cinco
+ * Mountains ocupam um slot, não cinco. Terreno básico é o único permanente
+ * onde "quantos e de que cor" já É toda a informação que importa (CR 305);
+ * ele não tem dano, P/T nem ataque para esconder atrás da pilha.
+ *
+ * Criatura, artefato e encantamento NUNCA agrupam aqui, de propósito: cada
+ * um carrega dano marcado, contadores, estado de ataque/bloqueio e virada
+ * PRÓPRIOS — uma pilha escondia exatamente o que decide o jogo.
+ *
+ * Não-terreno vem primeiro na lista devolvida, terreno (já compactado) por
+ * último — a mesma ordenação por importância que "fileiras por altura
+ * diferente" buscava, sem precisar de duas alturas de linha no grid.
+ */
+function groupBattlefield(board: readonly CardView[]): BoardSlot[] {
+  const nonland: BoardSlot[] = []
+  const landGroups = new Map<string, CardView[]>()
+  const landOrder: string[] = []
+
+  for (const card of board) {
+    const isLand = (card.typeLine ?? '').toLowerCase().includes('land')
+    if (!isLand) {
+      nonland.push({ key: `c:${card.id}`, card, stackCount: 1 })
+      continue
+    }
+    const name = card.name ?? `id:${card.id}`
+    const group = landGroups.get(name)
+    if (group === undefined) {
+      landGroups.set(name, [card])
+      landOrder.push(name)
+    } else {
+      group.push(card)
+    }
+  }
+
+  const landSlots: BoardSlot[] = landOrder.map((name) => {
+    const group = landGroups.get(name) as CardView[]
+    // A carta destapada representa a pilha: é a que "está disponível", a
+    // leitura que mais importa numa pilha de mana.
+    const representative = group.find((card) => !card.tapped) ?? group[0]
+    return { key: `land:${name}`, card: representative, stackCount: group.length }
+  })
+
+  return [...nonland, ...landSlots]
+}
+
+const BOARD_GAP_PX = 6
+/** Mesmo piso que o código anterior já usava (`minmax(74px, …)`). */
+const BOARD_CARD_FLOOR_PX = 74
+const BOARD_CARD_CEIL_PX = 150
+
 function SeatPanel({
   player,
   active,
@@ -163,6 +309,19 @@ function SeatPanel({
   const board = permanents
     .map((id) => cards[id])
     .filter((card): card is CardView => card !== undefined)
+
+  // Terreno repetido vira pilha (ver `groupBattlefield` acima); o que sobra
+  // decide quantos slots o campo realmente precisa caber.
+  const slots = groupBattlefield(board)
+  const [fieldRef, fieldSize] = useElementSize<HTMLDivElement>()
+  const cardWidth = fitCardWidth(
+    fieldSize.width,
+    fieldSize.height,
+    slots.length,
+    BOARD_GAP_PX,
+    BOARD_CARD_FLOOR_PX,
+    BOARD_CARD_CEIL_PX,
+  )
 
   return (
     <section
@@ -227,59 +386,77 @@ function SeatPanel({
             mão em leque (`HandRow`) ficou de fora desta rodada: com até quatro
             assentos na grade, um leque de sete a dez cartas por jogador não
             cabe sem espremer o campo de batalha, que é a zona que decide a
-            partida. */}
+            partida. Caixa em `h-16 w-[46px]` (era `h-[54px] w-[38px]`): bônus
+            desta rodada — a miniatura de ~38px estava pequena demais pra
+            reconhecer a carta. O campo de batalha mede a própria caixa em
+            tempo real (`useElementSize`) e encolhe sozinho se sobrar menos
+            altura, então crescer aqui não reabre o corte que este arquivo
+            resolve. */}
         <div className="ml-auto flex items-center gap-1.5">
           {/* CR 903.6 — só aparece com carta dentro: some sozinha assim que o
               comandante é lançado (a coroa em campo assume dali em diante) e
               nunca aparece fora de Commander, onde a zona fica sempre vazia. */}
           {commandIds.length > 0 ? (
-            <div className="h-[54px] w-[38px] shrink-0" title="Zona de comando">
+            <div className="h-16 w-[46px] shrink-0" title="Zona de comando">
               <CommandZonePile ids={[...commandIds]} cards={cards} count={commandIds.length} side={pileSide} />
             </div>
           ) : null}
-          <div className="h-[54px] w-[38px] shrink-0" title="Cemitério">
+          <div className="h-16 w-[46px] shrink-0" title="Cemitério">
             <GraveyardPile ids={[...graveyardIds]} cards={cards} count={player.graveyardCount} side={pileSide} />
           </div>
-          <div className="h-[54px] w-[38px] shrink-0" title="Exílio">
+          <div className="h-16 w-[46px] shrink-0" title="Exílio">
             <ExilePile ids={[...exileIds]} cards={cards} count={player.exileCount} side={pileSide} />
           </div>
         </div>
       </div>
 
       <div
-        className="grid min-h-0 flex-1 content-start justify-center gap-1.5 overflow-y-auto grid-cols-[repeat(auto-fit,minmax(74px,150px))]"
+        ref={fieldRef}
+        // SEM `overflow-y-auto`: quem assiste não rola quatro painéis ao
+        // mesmo tempo enquanto os bots jogam a 4x — rolar é esconder. A
+        // largura de coluna sai de `fitCardWidth` (medida contra a caixa
+        // real do elemento via `useElementSize`/ResizeObserver), não de um
+        // teto fixo em CSS: por isso não é mais `minmax(74px,150px)`, que
+        // prendia a coluna em até 150px não importa quantos slots existiam
+        // — era exatamente por isso que a fileira de baixo saía cortada.
+        // `overflow-hidden` fica só de rede de segurança para arredondamento
+        // de sub-pixel; `fitCardWidth` já calcula para não precisar dele.
+        // `size="board"` continua compacto (esconde tipo e texto, ver
+        // `cardVisuals.ts`) — isto não é "carta gigante", é a MESMA
+        // miniatura do duelo. `fill`: a largura vem do wrapper do slot, não
+        // do nominal do tamanho — testado à parte (headless, fora do app)
+        // que trocar isso por `min(150px, 1fr)` para a carta ESTICAR sozinha
+        // colapsa a coluna inteira pra 0px: `fr` não é entrada válida de
+        // `min()`, e o Chromium não avisa, só desenha nada. `detailOnHover`
+        // fica no padrão (ligado): mesmo caminho que `BattlefieldRow`/
+        // `CardSlot` usa no duelo — o texto de regras mora no zoom de hover,
+        // não na miniatura. Quem assiste passa o mouse para ler, não clica
+        // para abrir um painel — não há `onSelect`/`CardModal` aqui de
+        // propósito.
+        className="grid min-h-0 flex-1 content-start justify-center gap-1.5 overflow-hidden"
+        style={{ gridTemplateColumns: `repeat(auto-fit, ${cardWidth}px)` }}
       >
-        {board.length === 0 ? (
+        {slots.length === 0 ? (
           <p className="text-[12px] text-ink-faint">campo vazio</p>
         ) : (
-          board.map((card) => (
-            // Grade responsiva, não fileira: com poucas permanentes (o caso
-            // comum logo no início da partida) cada coluna cresce até 150px —
-            // o mesmo `size="board"` que o duelo usa — em vez de empilhar sete
-            // cartas de 102px no canto e devolver o resto do painel vazio.
-            // `minmax(74px,150px)` é o teto; `auto-fit` colapsa as colunas sem
-            // conteúdo e `justify-content:center` centra a fileira em vez de
-            // grudá-la na borda esquerda. `size="board"` já é compacto (esconde
-            // tipo e texto, ver `cardVisuals.ts`) — isto não é "carta gigante",
-            // é a MESMA miniatura do duelo, só com fôlego pra não truncar o
-            // nome. `fill`: a largura vem da coluna do grid, não do nominal do
-            // tamanho — testado à parte (headless, fora do app) que trocar o
-            // teto fixo por `min(150px, 1fr)` para a carta também ESTICAR até
-            // sobrar espaço colapsa a coluna inteira pra 0px: `fr` não é uma
-            // entrada válida de `min()`, e o Chromium não avisa, só desenha
-            // nada. `detailOnHover` fica no padrão (ligado): mesmo caminho que
-            // `BattlefieldRow`/`CardSlot` usa no duelo — o texto de regras mora
-            // no zoom de hover, não na miniatura. Quem assiste passa o mouse
-            // para ler, não clica para abrir um painel — não há
-            // `onSelect`/`CardModal` aqui de propósito.
-            <Card
-              key={card.id}
-              card={card}
-              size="board"
-              fill
-              doomed={plan.doomed.has(card.id)}
-              incoming={plan.incoming.get(card.id) ?? 0}
-            />
+          slots.map((slot) => (
+            <div key={slot.key} className="relative" style={{ width: cardWidth, aspectRatio: '5 / 7' }}>
+              <Card
+                card={slot.card}
+                size="board"
+                fill
+                doomed={plan.doomed.has(slot.card.id)}
+                incoming={plan.incoming.get(slot.card.id) ?? 0}
+              />
+              {slot.stackCount > 1 ? (
+                // Mesma badge de contagem que `ZonePile` usa no cemitério e
+                // no exílio (`.zone-pile__count`, `App.css`) — é só um selo
+                // numérico, não precisa de CSS novo para isso.
+                <span className="zone-pile__count" aria-hidden="true">
+                  ×{slot.stackCount}
+                </span>
+              ) : null}
+            </div>
           ))
         )}
       </div>
