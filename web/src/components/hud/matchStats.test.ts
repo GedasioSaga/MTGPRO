@@ -28,6 +28,7 @@ function player(id: number, overrides: Partial<PlayerView> = {}): PlayerView {
     hasLost: false,
     isActive: id === 0,
     hasPriority: false,
+    commanderDamage: [],
     ...overrides,
   }
 }
@@ -67,6 +68,8 @@ function card(id: number, controller: number, overrides: Partial<CardView> = {})
     setCode: null,
     isLegalTarget: false,
     isActionable: false,
+    isCommander: false,
+    commanderTax: null,
     ...overrides,
   }
 }
@@ -87,6 +90,7 @@ function viewOf(seatCount: number, overrides: Partial<GameView> = {}): GameView 
     hands: Array.from({ length: seatCount }, () => []),
     graveyards: Array.from({ length: seatCount }, () => []),
     exiles: Array.from({ length: seatCount }, () => []),
+    command: Array.from({ length: seatCount }, () => []),
     stack: [],
     prompt: null,
     logTail: [],

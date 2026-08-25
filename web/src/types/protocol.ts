@@ -268,6 +268,10 @@ export interface CardView {
   setCode: string | null
   isLegalTarget: boolean
   isActionable: boolean
+  /** CR 903.3 — verdadeiro em qualquer zona quando é o comandante do dono. */
+  isCommander: boolean
+  /** CR 903.8 — {2} a mais por lançamento anterior. `null` fora de Commander. */
+  commanderTax: number | null
 }
 
 export interface PlayerView {
@@ -285,6 +289,8 @@ export interface PlayerView {
   hasLost: boolean
   isActive: boolean
   hasPriority: boolean
+  /** CR 903.10 — dano de combate já recebido de cada comandante, por objeto-fonte. */
+  commanderDamage: [ObjectId, number][]
 }
 
 export interface StackItemView {
@@ -314,6 +320,8 @@ export interface GameView {
   hands: ObjectId[][]
   graveyards: ObjectId[][]
   exiles: ObjectId[][]
+  /** CR 903.6 — zona de comando, por jogador. Zona pública. */
+  command: ObjectId[][]
   stack: StackItemView[]
   prompt: string | null
   logTail: string[]

@@ -5,7 +5,7 @@
 //! se dá para agir com ela agora — sai pronto daqui. E nada que o observador
 //! não pode ver atravessa a fronteira: zona oculta vira `None`, não vira dado
 //! escondido no JSON que um cliente curioso leria.
-use super::{cast, layers, turn, Game};
+use super::{cast, commander, layers, turn, Game};
 use crate::action::{Action, Request, TargetChoice};
 use crate::card::CardDef;
 use crate::event::Phase;
@@ -32,6 +32,7 @@ pub fn build_view(game: &Game, observer: Observer) -> GameView {
     let mut hands: Vec<Vec<ObjectId>> = vec![Vec::new(); count];
     let mut graveyards: Vec<Vec<ObjectId>> = vec![Vec::new(); count];
     let mut exiles: Vec<Vec<ObjectId>> = vec![Vec::new(); count];
+    let mut command: Vec<Vec<ObjectId>> = vec![Vec::new(); count];
 
     for id in turn::zone_objects(game, ZoneId::BATTLEFIELD) {
         let Some(obj) = state.object(id) else { continue };
@@ -55,6 +56,15 @@ pub fn build_view(game: &Game, observer: Observer) -> GameView {
         for id in turn::zone_objects(game, ZoneId::graveyard(player.id)) {
             let Some(obj) = state.object(id) else { continue };
             if let Some(slot) = graveyards.get_mut(player.id.index()) {
+                slot.push(id);
+            }
+            cards.push(card_view(game, obj, true, &highlights, &actionable));
+        }
+        // CR 903.6 — a zona de comando é pública como o campo de batalha: todo
+        // observador vê o comandante nela, não só a contagem.
+        for id in turn::zone_objects(game, ZoneId::command(player.id)) {
+            let Some(obj) = state.object(id) else { continue };
+            if let Some(slot) = command.get_mut(player.id.index()) {
                 slot.push(id);
             }
             cards.push(card_view(game, obj, true, &highlights, &actionable));
@@ -100,6 +110,7 @@ pub fn build_view(game: &Game, observer: Observer) -> GameView {
             has_lost: p.has_lost,
             is_active: p.id == state.active_player,
             has_priority: state.pending.player() == Some(p.id),
+            commander_damage: p.commander_damage.iter().map(|(id, dmg)| (*id, *dmg)).collect(),
         })
         .collect();
 
@@ -131,6 +142,7 @@ pub fn build_view(game: &Game, observer: Observer) -> GameView {
         hands,
         graveyards,
         exiles,
+        command,
         stack,
         prompt: prompt_for(game, &state.pending),
         log_tail,
@@ -316,6 +328,12 @@ fn card_view(
         },
         is_legal_target: highlights.contains(&obj.id),
         is_actionable: actionable.contains(&obj.id),
+        is_commander: obj.is_commander,
+        commander_tax: if obj.is_commander {
+            Some(commander::cast_tax(&game.state, obj.id))
+        } else {
+            None
+        },
     }
 }
 

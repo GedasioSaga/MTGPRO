@@ -6,7 +6,7 @@ import type { CardView, ObjectId } from '../../types/protocol'
 import { CardBack } from './CardBack'
 import { CardSlot } from './CardSlot'
 
-export type ZoneTone = 'grave' | 'exile' | 'library'
+export type ZoneTone = 'grave' | 'exile' | 'library' | 'command'
 
 export interface ZonePileProps {
   label: string

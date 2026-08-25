@@ -3,6 +3,8 @@ import { clsx } from 'clsx'
 import type { CardView, GameView, ObjectId, PlayerView } from '../../types/protocol'
 import { defenderObject, defenderPlayer } from '../../types/protocol'
 import { Card } from '../card/Card'
+import { CommanderDamage } from './CommanderDamage'
+import { CommandZonePile } from './CommandZonePile'
 import { ExilePile } from './ExilePile'
 import { GraveyardPile } from './GraveyardPile'
 import { ManaPool } from './PlayerBar'
@@ -65,6 +67,7 @@ export function TableLayout({
             plan={plan}
             graveyardIds={view.graveyards[player.id] ?? []}
             exileIds={view.exiles[player.id] ?? []}
+            commandIds={view.command[player.id] ?? []}
             // O assento de cima da grade abre a pilha para baixo; o de baixo,
             // para cima — mesma regra de `zone-pile__sheet` que o tapete usa,
             // só que aqui a "metade de cima" é a linha 0 do grid de 2 colunas.
@@ -122,6 +125,7 @@ function SeatPanel({
   plan,
   graveyardIds,
   exileIds,
+  commandIds,
   pileSide,
 }: {
   player: PlayerView
@@ -132,6 +136,7 @@ function SeatPanel({
   plan: CombatPlan
   graveyardIds: readonly ObjectId[]
   exileIds: readonly ObjectId[]
+  commandIds: readonly ObjectId[]
   pileSide: 'top' | 'bottom'
 }) {
   const board = permanents
@@ -190,6 +195,10 @@ function SeatPanel({
           mão {player.handCount} · deck {player.libraryCount} · terrenos{' '}
           {player.landsPlayedThisTurn}/{player.maxLandsPerTurn}
         </p>
+        {/* CR 903.10 — os 21 de dano de um mesmo comandante que decidem a
+            partida sem depender da vida. Até 3 fontes por jogador numa mesa de
+            4, então fica na linha de contagens, não no cabeçalho já cheio. */}
+        <CommanderDamage damage={player.commanderDamage} cards={cards} />
         {/* Cemitério e exílio como pilhas de verdade, não texto: mesmo par que
             o tapete usa (`GraveyardPile`/`ExilePile` sobre `ZonePile`), só que
             aqui o quadro não vem serigrafado — a caixa de tamanho fixo abaixo
@@ -199,6 +208,14 @@ function SeatPanel({
             cabe sem espremer o campo de batalha, que é a zona que decide a
             partida. */}
         <div className="ml-auto flex items-center gap-1.5">
+          {/* CR 903.6 — só aparece com carta dentro: some sozinha assim que o
+              comandante é lançado (a coroa em campo assume dali em diante) e
+              nunca aparece fora de Commander, onde a zona fica sempre vazia. */}
+          {commandIds.length > 0 ? (
+            <div className="h-[54px] w-[38px] shrink-0" title="Zona de comando">
+              <CommandZonePile ids={[...commandIds]} cards={cards} count={commandIds.length} side={pileSide} />
+            </div>
+          ) : null}
           <div className="h-[54px] w-[38px] shrink-0" title="Cemitério">
             <GraveyardPile ids={[...graveyardIds]} cards={cards} count={player.graveyardCount} side={pileSide} />
           </div>

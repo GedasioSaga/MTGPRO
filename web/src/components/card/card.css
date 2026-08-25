@@ -58,6 +58,18 @@
   transition: box-shadow 380ms ease;
 }
 
+/* CR 903.3 — o comandante ganha um fio dourado na borda que já carrega a
+   identidade de cor. Fixo, não pulsa: é identidade permanente da carta, não
+   um evento de combate para o olho perseguir. */
+.mtgc--commander .mtgc__bezel {
+  box-shadow:
+    0 calc(var(--cw) * 0.018) calc(var(--cw) * 0.05) rgba(3, 2, 8, 0.55),
+    0 calc(var(--cw) * 0.004) calc(var(--cw) * 0.012) rgba(3, 2, 8, 0.5),
+    inset 0 0 0 1px color-mix(in srgb, var(--edge-a, #fff) 55%, rgba(255, 255, 255, 0.16)),
+    0 0 0 calc(var(--cw) * 0.012) #f5c451,
+    0 0 calc(var(--cw) * 0.05) rgba(245, 196, 81, 0.4);
+}
+
 /* --------------------------------------------------------------------- */
 /* Moldura                                                               */
 /* --------------------------------------------------------------------- */
@@ -628,6 +640,15 @@
 
 .mtgc__badge--sick svg {
   opacity: 0.85;
+}
+
+/* CR 903.3 — coroa fixa, sem animação: é identidade, não evento de combate,
+   então não pode competir com ataque/bloqueio pela atenção. */
+.mtgc__badge--commander {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 0 0 1px #f5c451,
+    0 0 calc(var(--cw) * 0.05) rgba(245, 196, 81, 0.55);
 }
 
 /* --------------------------------------------------------------------- */
@@ -1263,6 +1284,10 @@
 
 .mtgc__badge--sick {
   color: #9ec9f2;
+}
+
+.mtgc__badge--commander {
+  color: #f5c451;
 }
 
 /* --------------------------------------------------------------------- */

@@ -79,6 +79,14 @@ export function CardDetail({ card, anchor }: CardDetailProps): ReactElement | nu
           {card.rarity ? <span className="mtgc-detail__chip">{card.rarity}</span> : null}
           {card.setCode ? <span className="mtgc-detail__chip">{card.setCode}</span> : null}
           {card.isToken ? <span className="mtgc-detail__chip">Ficha</span> : null}
+          {card.isCommander ? (
+            <span className="mtgc-detail__chip mtgc-detail__chip--accent">Comandante</span>
+          ) : null}
+          {/* CR 903.8 — só faz sentido enquanto ela ainda está para ser
+              relançada da zona de comando; em campo a pergunta não se coloca. */}
+          {card.isCommander && card.zone === 'Command' && (card.commanderTax ?? 0) > 0 ? (
+            <span className="mtgc-detail__chip">+{card.commanderTax} de imposto</span>
+          ) : null}
         </div>
 
         {keywords.length > 0 ? (

@@ -113,6 +113,7 @@ export function Card({
         fill && 'mtgc--fill',
         paint.secondKind !== null && 'mtgc--dual',
         card.isToken && 'mtgc--token',
+        card.isCommander && 'mtgc--commander',
         card.tapped && 'mtgc--tapped',
         card.summoningSick && 'mtgc--sick',
         card.isLegalTarget && 'mtgc--target',
@@ -177,7 +178,12 @@ export function Card({
           {card.isToken ? <span className="mtgc__fold" aria-hidden="true" /> : null}
           {card.summoningSick ? <span className="mtgc__sickWash" aria-hidden="true" /> : null}
 
-          <StateBadges attacking={role === 'attacking'} blocking={role === 'blocking'} sick={card.summoningSick} />
+          <StateBadges
+            attacking={role === 'attacking'}
+            blocking={role === 'blocking'}
+            sick={card.summoningSick}
+            commander={card.isCommander}
+          />
 
           {counters.length > 0 ? (
             <div className="mtgc__counters">
@@ -290,14 +296,22 @@ function StateBadges({
   attacking,
   blocking,
   sick,
+  commander,
 }: {
   attacking: boolean
   blocking: boolean
   sick: boolean
+  /** CR 903.3 — este objeto é o comandante do dono, em qualquer zona. */
+  commander: boolean
 }): ReactElement | null {
-  if (!attacking && !blocking && !sick) return null
+  if (!attacking && !blocking && !sick && !commander) return null
   return (
     <div className="mtgc__badges">
+      {commander ? (
+        <span className="mtgc__badge mtgc__badge--commander" title="Comandante">
+          <CrownIcon />
+        </span>
+      ) : null}
       {attacking ? (
         <span className="mtgc__badge mtgc__badge--attack" title="Atacando">
           <SwordIcon />
@@ -329,6 +343,14 @@ function ShieldIcon(): ReactElement {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
       <path d="M12 2.2 4.2 5v6.4c0 4.7 3.2 8.6 7.8 10.4 4.6-1.8 7.8-5.7 7.8-10.4V5L12 2.2Zm0 2.3 5.6 2v4.9c0 3.5-2.2 6.5-5.6 8.1V4.5Z" />
+    </svg>
+  )
+}
+
+function CrownIcon(): ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+      <path d="M3.6 8.4 7 11l3.4-5.4L12 8.2l1.6-2.6L17 11l3.4-2.6-1.3 9.8H4.9L3.6 8.4Zm1.5 11.4h13.8v1.8H5.1v-1.8Z" />
     </svg>
   )
 }
@@ -371,6 +393,7 @@ function nameFit(
 
 function describe(card: CardView, pt: PtDisplay | null): string {
   const parts: string[] = [card.name ?? 'carta']
+  if (card.isCommander) parts.push('comandante')
   if (card.manaCost) parts.push(card.manaCost)
   if (card.typeLine) parts.push(card.typeLine)
   if (pt !== null) {

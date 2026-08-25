@@ -48,6 +48,8 @@ function makeCard(overrides: Partial<CardView> & { id: number; name: string }): 
     setCode: 'GAL',
     isLegalTarget: false,
     isActionable: false,
+    isCommander: false,
+    commanderTax: null,
     ...overrides,
   }
 }

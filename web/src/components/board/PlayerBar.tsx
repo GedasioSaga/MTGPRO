@@ -1,9 +1,11 @@
 import clsx from 'clsx'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import type { PlayerView } from '../../types/protocol'
+import type { CardView, ObjectId, PlayerView } from '../../types/protocol'
 import { hashString, withAlpha } from '../../design/color'
 import { COLORLESS_HEX, MANA_HEX, cssVars, initialsOf, seatSwatch } from './boardVisuals'
 import { HandIcon, PoisonIcon } from './BoardIcons'
+import { CommanderDamage } from './CommanderDamage'
+import { CommandZonePile } from './CommandZonePile'
 
 const STARTING_LIFE = 20
 const LETHAL_POISON = 10
@@ -13,6 +15,10 @@ export interface PlayerBarProps {
   side: 'top' | 'bottom'
   /** Dano de combate que vai chegar neste jogador agora. 0 fora de combate. */
   underFire?: number
+  /** Para resolver o nome do comandante-fonte no dano de comandante (CR 903.10). */
+  cards?: Record<ObjectId, CardView>
+  /** CR 903.6 — `GameView.command[player.id]`. Vazia fora de Commander. */
+  commandIds?: readonly ObjectId[]
 }
 
 /**
@@ -23,7 +29,13 @@ export interface PlayerBarProps {
  * está jogando, se é a vez dele, quanta mana flutua e quantos terrenos já
  * caíram. Por isso a faixa perdeu altura: ela é a beira da mesa, não um HUD.
  */
-export function PlayerBar({ player, side, underFire = 0 }: PlayerBarProps) {
+export function PlayerBar({
+  player,
+  side,
+  underFire = 0,
+  cards = {},
+  commandIds = [],
+}: PlayerBarProps) {
   const accent = seatSwatch(player.id).core
   const reduceMotion = useReducedMotion()
 
@@ -48,6 +60,8 @@ export function PlayerBar({ player, side, underFire = 0 }: PlayerBarProps) {
       <div className="player-strip__meters">
         <ManaPool player={player} />
 
+        <CommanderDamage damage={player.commanderDamage} cards={cards} />
+
         <AnimatePresence>
           {player.poison > 0 ? (
             <motion.span
@@ -68,6 +82,19 @@ export function PlayerBar({ player, side, underFire = 0 }: PlayerBarProps) {
         </AnimatePresence>
 
         <LandGauge player={player} />
+
+        {/* CR 903.6 — só aparece com o comandante ainda dentro; some sozinha
+            quando ele é lançado, e nunca aparece fora de Commander. */}
+        {commandIds.length > 0 ? (
+          <div className="player-strip__command" title="Zona de comando">
+            <CommandZonePile
+              ids={[...commandIds]}
+              cards={cards}
+              count={commandIds.length}
+              side={side}
+            />
+          </div>
+        ) : null}
 
         <div className="player-strip__count" title={`Mão: ${player.handCount}`}>
           <span aria-hidden="true">

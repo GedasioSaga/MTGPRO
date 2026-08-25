@@ -53,6 +53,13 @@ pub struct CardView {
     pub is_legal_target: bool,
     /// Verdadeiro quando o observador pode agir com esta carta agora.
     pub is_actionable: bool,
+    /// CR 903.3 — verdadeiro quando este objeto é o comandante do dono, em
+    /// qualquer zona. `false` fora de Commander.
+    pub is_commander: bool,
+    /// CR 903.8 — {2} genérico a mais por já ter sido lançado da zona de
+    /// comando este tanto de vezes nesta partida. `None` quando não é
+    /// comandante; `Some(0)` é comandante que ainda não pagou taxa.
+    pub commander_tax: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,6 +79,10 @@ pub struct PlayerView {
     pub has_lost: bool,
     pub is_active: bool,
     pub has_priority: bool,
+    /// CR 903.10 — dano de combate recebido de cada comandante que já feriu
+    /// este jogador, por objeto-fonte. 21 do MESMO comandante derrota,
+    /// independente da vida. Vazio fora de Commander.
+    pub commander_damage: Vec<(ObjectId, i32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -105,6 +116,9 @@ pub struct GameView {
     pub hands: Vec<Vec<ObjectId>>,
     pub graveyards: Vec<Vec<ObjectId>>,
     pub exiles: Vec<Vec<ObjectId>>,
+    /// CR 903.6 — zona de comando, por jogador. Zona pública: quem olha vê
+    /// sempre a carta, não só a contagem. Vazia fora de Commander.
+    pub command: Vec<Vec<ObjectId>>,
     pub stack: Vec<StackItemView>,
     /// Descrição da decisão pendente, para a UI legendar.
     pub prompt: Option<String>,

@@ -352,6 +352,8 @@ export function toCardView(
     setCode: template.setCode,
     isLegalTarget: false,
     isActionable: false,
+    isCommander: false,
+    commanderTax: null,
   }
 }
 

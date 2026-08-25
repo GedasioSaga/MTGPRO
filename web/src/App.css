@@ -1261,6 +1261,74 @@
   color: #ff8f83;
 }
 
+/*
+ * CR 903.6/903.8 — zona de comando. `CommandZonePile` embrulha `ZonePile` só
+ * para pousar o selo de imposto por cima; a pilha em si é o componente
+ * reaproveitado, sem marcação paralela.
+ */
+.command-pile {
+  position: relative;
+  height: 100%;
+  width: 100%;
+}
+
+.command-pile__tax {
+  position: absolute;
+  left: calc(-4px * var(--board-scale, 1));
+  bottom: calc(-4px * var(--board-scale, 1));
+  z-index: 26;
+  display: grid;
+  place-items: center;
+  height: calc(15px * var(--board-scale, 1));
+  min-width: calc(15px * var(--board-scale, 1));
+  padding-inline: 3px;
+  border-radius: 999px;
+  background: #241c0a;
+  box-shadow: inset 0 0 0 1px #f5c451;
+  color: #f5c451;
+  font-size: calc(9px * var(--board-scale, 1));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/*
+ * CR 903.10 — dano de comandante. Mesmo componente (`CommanderDamage.tsx`) em
+ * `PlayerBar` (duelo) e `TableLayout` (mesa de 3-4); só o wrapper muda. Usa
+ * `--board-scale` com fallback 1, então escala no duelo e cai num tamanho fixo
+ * sensato onde a variável não existe (a mesa de 3-4 não a publica).
+ */
+.commander-dmg {
+  display: flex;
+  align-items: center;
+  gap: calc(4px * var(--board-scale, 1));
+}
+
+.commander-dmg__pip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3px * var(--board-scale, 1));
+  border-radius: 999px;
+  padding: 1px calc(6px * var(--board-scale, 1));
+  background: rgba(245, 196, 81, 0.14);
+  color: #e8c374;
+  font-size: calc(9.5px * var(--board-scale, 1));
+  font-variant-numeric: tabular-nums;
+}
+
+.commander-dmg__icon {
+  width: calc(10px * var(--board-scale, 1));
+  height: calc(10px * var(--board-scale, 1));
+}
+
+/* Um único acento perto do letal — vermelho, o mesmo do veneno letal e da
+   vida crítica — em vez de uma escala de cor por pip. */
+.commander-dmg__pip--critical {
+  background: rgba(242, 104, 94, 0.2);
+  color: #ff8f83;
+  animation: glow-pulse 1.6s var(--ease-in-out) infinite;
+}
+
 .player-strip__lands {
   display: flex;
   align-items: center;
@@ -1284,6 +1352,16 @@
   gap: calc(4px * var(--board-scale, 1));
   color: var(--color-ink-faint);
   font-size: calc(10px * var(--board-scale, 1));
+}
+
+/* CR 903.6 — a faixa não tem quadro serigrafado como o mat, então a pilha
+   precisa da própria caixa de tamanho fixo (mesma ideia da mesa de 3-4, ver
+   `TableLayout.tsx`). */
+.player-strip__command {
+  position: relative;
+  height: calc(30px * var(--board-scale, 1));
+  width: calc(21px * var(--board-scale, 1));
+  flex-shrink: 0;
 }
 
 .player-strip__count-value {
@@ -1575,6 +1653,12 @@
 
 .zone-pile--exile .zone-pile__layer {
   background: rgba(14, 16, 26, 0.9);
+}
+
+/* CR 903.6 — mesmo componente do cemitério/exílio, tom dourado para combinar
+   com a coroa do comandante em campo (`.mtgc--commander`). */
+.zone-pile--command .zone-pile__layer {
+  background: rgba(26, 21, 10, 0.9);
 }
 
 .zone-pile__icon {

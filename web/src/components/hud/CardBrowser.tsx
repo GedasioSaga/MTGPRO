@@ -87,6 +87,8 @@ export function toCardView(card: CardSummary, id: number): CardView {
     setCode: card.setCode,
     isLegalTarget: false,
     isActionable: false,
+    isCommander: false,
+    commanderTax: null,
   }
 }
 

@@ -98,7 +98,13 @@ export function BoardLayout() {
       <ArenaFrame />
 
       <div className="board-area board-area--foe-strip" data-seat={top.id}>
-        <PlayerBar player={top} side="top" underFire={damageTo(top.id)} />
+        <PlayerBar
+          player={top}
+          side="top"
+          underFire={damageTo(top.id)}
+          cards={cards}
+          commandIds={view.command[top.id] ?? []}
+        />
       </div>
 
       <div className="board-area board-area--foe-hand">
@@ -130,7 +136,13 @@ export function BoardLayout() {
       </div>
 
       <div className="board-area board-area--own-strip" data-seat={bottom.id}>
-        <PlayerBar player={bottom} side="bottom" underFire={damageTo(bottom.id)} />
+        <PlayerBar
+          player={bottom}
+          side="bottom"
+          underFire={damageTo(bottom.id)}
+          cards={cards}
+          commandIds={view.command[bottom.id] ?? []}
+        />
       </div>
 
       {/* Rodapé: motor da partida, não manchete. Fica rente à borda de baixo,

@@ -77,6 +77,7 @@ function buildDemoMatch(): { init: InitFrame; frames: EventsFrame[] } {
       hasLost: false,
       isActive: id === 0,
       hasPriority: id === 0,
+      commanderDamage: [],
     }
   }
 
@@ -400,6 +401,7 @@ function buildDemoMatch(): { init: InitFrame; frames: EventsFrame[] } {
       hands: [hands[0].slice(), hands[1].slice()],
       graveyards: [graveyards[0].slice(), graveyards[1].slice()],
       exiles: [exiles[0].slice(), exiles[1].slice()],
+      command: [[], []],
       stack: stack.slice(),
       prompt: null,
       logTail: [...logTail],
