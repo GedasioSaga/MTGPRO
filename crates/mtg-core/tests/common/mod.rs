@@ -952,9 +952,23 @@ pub fn cast_onto_stack(
     controller: PlayerId,
     targets: Vec<TargetChoice>,
 ) -> ObjectId {
+    cast_onto_stack_x(game, card_name, controller, targets, 0)
+}
+
+/// Como [`cast_onto_stack`], mas com X escolhido — necessário para testar
+/// mágica de custo `{X}` sem montar mana de verdade (Mindswipe, Clash of
+/// Wills e o preço `Cost::Mana([ManaSymbol::X])` de "unless its controller
+/// pays {X}", que lê o mesmo X do lançamento por CR 601.2b).
+pub fn cast_onto_stack_x(
+    game: &mut Game,
+    card_name: &str,
+    controller: PlayerId,
+    targets: Vec<TargetChoice>,
+    x: u32,
+) -> ObjectId {
     let id = take_named_from_library(game, card_name, controller);
     turn::move_object(game, id, ZoneId::STACK);
-    stack::push_spell(game, id, controller, targets, 0, Vec::new());
+    stack::push_spell(game, id, controller, targets, x, Vec::new());
     id
 }
 

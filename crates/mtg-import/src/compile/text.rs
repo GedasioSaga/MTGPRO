@@ -142,6 +142,25 @@ pub(super) fn split_duration(text: &str) -> Option<(&str, Duration)> {
     None
 }
 
+/// "until end of turn, target creature gets +3/+3" -> "target creature gets
+/// +3/+3 until end of turn".
+///
+/// O oráculo abre a frase pela cláusula de duração quando ela vale para a
+/// frase inteira (CR 118.9 não tem preferência de ordem), mas todo
+/// reconhecedor de bônus daqui pra frente só sabe achar a duração no FIM da
+/// frase, via [`split_duration`]. Sem esta troca a frase inteira caía no
+/// motivo genérico "frase não reconhecida" — o sujeito de `" gets "` virava
+/// "until end of turn, target creature", que não é sintagma de objeto
+/// nenhum.
+///
+/// Só a forma com vírgula depois de "until end of turn" é reescrita: sem a
+/// vírgula a frase não tem essa forma (é outra coisa, ou já erro de
+/// reconhecimento mais adiante) e reescrever daria falso positivo.
+pub(super) fn move_leading_until_end_of_turn(s: &str) -> Option<String> {
+    let rest = s.strip_prefix("until end of turn, ")?;
+    Some(format!("{rest} until end of turn"))
+}
+
 pub(super) fn color_by_name(name: &str) -> Option<Color> {
     match name.trim() {
         "white" => Some(Color::White),

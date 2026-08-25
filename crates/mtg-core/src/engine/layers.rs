@@ -119,6 +119,8 @@ enum ModKind {
     CantBeBlocked,
     CantAttackOrBlock,
     PreventAllDamage,
+    PreventCombatDamage,
+    PreventNoncombatDamage,
     DoesNotUntap,
     CharacteristicPT(i32, i32),
     SetPT(i32, i32),
@@ -138,6 +140,8 @@ impl ModKind {
             | ModKind::CantBeBlocked
             | ModKind::CantAttackOrBlock
             | ModKind::PreventAllDamage
+            | ModKind::PreventCombatDamage
+            | ModKind::PreventNoncombatDamage
             | ModKind::DoesNotUntap => LAYER_ABILITY,
             ModKind::CharacteristicPT(_, _) => LAYER_CHARACTERISTIC_PT,
             ModKind::SetPT(_, _) => LAYER_SET_PT,
@@ -357,6 +361,8 @@ fn collect_runtime_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
             StaticModRuntime::CantBeBlocked => ModKind::CantBeBlocked,
             StaticModRuntime::CantAttackOrBlock => ModKind::CantAttackOrBlock,
             StaticModRuntime::PreventAllDamage => ModKind::PreventAllDamage,
+            StaticModRuntime::PreventCombatDamage => ModKind::PreventCombatDamage,
+            StaticModRuntime::PreventNoncombatDamage => ModKind::PreventNoncombatDamage,
             StaticModRuntime::DoesNotUntap => ModKind::DoesNotUntap,
             StaticModRuntime::SetPT(p, t) => ModKind::SetPT(*p, *t),
             StaticModRuntime::ModifyPT(p, t) => ModKind::ModifyPT(*p, *t),
@@ -458,6 +464,8 @@ fn collect_static_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
                 StaticMod::CantBlock => ModKind::CantBlock,
                 StaticMod::CantBeBlocked => ModKind::CantBeBlocked,
                 StaticMod::PreventAllDamage => ModKind::PreventAllDamage,
+                StaticMod::PreventCombatDamage => ModKind::PreventCombatDamage,
+                StaticMod::PreventNoncombatDamage => ModKind::PreventNoncombatDamage,
                 // Ver comentário gêmeo em `collect_runtime_mods`.
                 StaticMod::CantBeBlockedExceptBy(_) => continue,
                 // Camada 7a é intrínseca e vale fora do campo de batalha:
@@ -620,6 +628,8 @@ fn apply(ch: &mut Characteristics, kind: &ModKind) {
             ch.cant_block = true;
         }
         ModKind::PreventAllDamage => ch.prevent_all_damage = true,
+        ModKind::PreventCombatDamage => ch.prevent_combat_damage = true,
+        ModKind::PreventNoncombatDamage => ch.prevent_noncombat_damage = true,
         ModKind::DoesNotUntap => ch.does_not_untap = true,
         // Camada 7a — característico. Define, e por vir primeiro é o valor
         // sobre o qual 7b, 7c e os marcadores trabalham.
@@ -675,6 +685,8 @@ fn blank(controller: PlayerId) -> Characteristics {
         cant_block: false,
         cant_be_blocked: false,
         prevent_all_damage: false,
+        prevent_combat_damage: false,
+        prevent_noncombat_damage: false,
         does_not_untap: false,
     }
 }

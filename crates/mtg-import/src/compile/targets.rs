@@ -95,6 +95,33 @@ impl Targets {
         let i = self.push(TargetKind::Object(selector), description)?;
         Ok(ObjRef::Target(i))
     }
+    /// Igual a [`Self::objects_count`], mas para "target" SEM substantivo
+    /// depois — "deals 2 damage to each of two targets" (CR 115.1: qualquer
+    /// alvo legal, o mesmo cardápio de [`Self::any_target`], só que contado).
+    /// `objects_count` não serve aqui porque não há sintagma nenhum para
+    /// `parse_filter_phrase` ler; o "filtro" é fixo, não vem do texto.
+    pub(super) fn any_targets_count(
+        &mut self,
+        min: u8,
+        max: u8,
+        description: &str,
+    ) -> Parsed<Vec<ObjRef>> {
+        let objects = Selector::battlefield(Filter::Or(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::HasType(CardType::Planeswalker),
+        ]));
+        let spec =
+            TargetSpec::count(min, max, TargetKind::ObjectOrPlayer(objects, PlayerRef::Each), description);
+        let slots = spec.slots();
+        let base = self.push_spec(spec)?;
+        (0..slots)
+            .map(|k| {
+                u8::try_from(base as usize + k)
+                    .map(ObjRef::Target)
+                    .map_err(|_| Unsupported::new("habilidade com alvos demais"))
+            })
+            .collect()
+    }
     pub(super) fn player(&mut self, who: PlayerRef, description: &str) -> Parsed<PlayerRef> {
         let i = self.push(TargetKind::Player(who), description)?;
         Ok(PlayerRef::Target(i))

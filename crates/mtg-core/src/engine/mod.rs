@@ -100,6 +100,8 @@ pub struct Characteristics {
     pub cant_block: bool,
     pub cant_be_blocked: bool,
     pub prevent_all_damage: bool,
+    pub prevent_combat_damage: bool,
+    pub prevent_noncombat_damage: bool,
     pub does_not_untap: bool,
 }
 

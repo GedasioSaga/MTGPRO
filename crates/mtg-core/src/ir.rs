@@ -973,6 +973,8 @@ pub enum StaticModRuntime {
     CantBeBlockedExceptBy(Filter),
     CantAttackOrBlock,
     PreventAllDamage,
+    PreventCombatDamage,
+    PreventNoncombatDamage,
     /// Não desvira no próximo passo de desvirar.
     DoesNotUntap,
 }
@@ -993,6 +995,8 @@ impl StaticModRuntime {
             | StaticModRuntime::CantBeBlockedExceptBy(_)
             | StaticModRuntime::CantAttackOrBlock
             | StaticModRuntime::PreventAllDamage
+            | StaticModRuntime::PreventCombatDamage
+            | StaticModRuntime::PreventNoncombatDamage
             | StaticModRuntime::DoesNotUntap => 6,
             // 7b: define P/T; 7c: modifica P/T.
             StaticModRuntime::SetPT(_, _) => 7,

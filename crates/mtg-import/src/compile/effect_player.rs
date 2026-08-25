@@ -369,4 +369,24 @@ mod tests {
             }
         );
     }
+
+    /// Recorte de Run Afoul e Clip Wings: "of their choice" também aparece no
+    /// MEIO do sintagma, com um qualificador depois dela ("with flying") — não
+    /// só no fim, que era o único caso que `parse_filter_phrase` já cortava.
+    /// Antes de 24/08/2026 a frase inteira reprovava com o motivo absurdo
+    /// `substantivo 'of'`.
+    #[test]
+    fn escolha_no_meio_do_sintagma_com_qualificador_depois() {
+        assert_eq!(
+            efeito("defending player sacrifices a creature of their choice with flying"),
+            Effect::Sacrifice {
+                player: PlayerRef::TriggerPlayer,
+                count: Value::Const(1),
+                filter: Filter::And(vec![
+                    Filter::HasType(mtg_core::types::CardType::Creature),
+                    Filter::HasKeyword(mtg_core::ir::Keyword::Flying),
+                ]),
+            }
+        );
+    }
 }

@@ -73,6 +73,30 @@ fn bolt_compiles_to_damage_with_any_target() {
     assert!(matches!(out.def.spell_targets[0].kind, TargetKind::ObjectOrPlayer(_, _)));
 }
 
+/// "Target creature you control deals damage equal to its power to another
+/// target creature." (Fall of the Hammer) — a fonte do dano é o PRIMEIRO
+/// alvo, não a mágica: `Value::PowerOf` tem de apontar para `Target(0)`, o
+/// mesmo índice que `~'s power` apontaria para `SelfObject` em `damage()`.
+#[test]
+fn fall_of_the_hammer_fights_with_the_first_target_as_source() {
+    let c = card(
+        "Fall of the Hammer",
+        "Instant",
+        "{2}{G}",
+        "Target creature you control deals damage equal to its power to another target creature.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::DealDamage {
+            amount: Value::PowerOf(ObjRef::Target(0)),
+            target: ObjRef::Target(1),
+        })
+    );
+    assert_eq!(out.def.spell_targets.len(), 2);
+}
+
 #[test]
 fn giant_growth_pumps_target_creature() {
     let gg = card(
@@ -92,6 +116,112 @@ fn giant_growth_pumps_target_creature() {
             duration: Duration::EndOfTurn,
         })
     );
+}
+
+/// "Until end of turn, target creature gets +3/+3" — a mesma frase de
+/// `giant_growth_pumps_target_creature`, só com a cláusula de duração no
+/// COMEÇO em vez do fim. `text::move_leading_until_end_of_turn` reescreve
+/// para a forma que os reconhecedores de bônus entendem antes de qualquer
+/// um deles ver a frase.
+#[test]
+fn leading_until_end_of_turn_clause_is_moved_to_the_end() {
+    let c = card(
+        "Late Growth",
+        "Instant",
+        "{G}",
+        "Until end of turn, target creature gets +3/+3.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::ModifyPT {
+            target: ObjRef::Target(0),
+            power: Value::Const(3),
+            toughness: Value::Const(3),
+            duration: Duration::EndOfTurn,
+        })
+    );
+}
+
+/// "Target creature gets -X/-X until end of turn" (Death Wind) — sem
+/// cláusula "where X is", o X só pode ser o X pago no lançamento (CR
+/// 107.3h). Prova o lado NEGATIVO do bônus simbólico: `Value::Neg`.
+#[test]
+fn death_wind_shrinks_by_the_paid_x() {
+    let c = card(
+        "Death Wind",
+        "Instant",
+        "{X}{B}",
+        "Target creature gets -X/-X until end of turn.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::ModifyPT {
+            target: ObjRef::Target(0),
+            power: Value::Neg(Box::new(Value::X)),
+            toughness: Value::Neg(Box::new(Value::X)),
+            duration: Duration::EndOfTurn,
+        })
+    );
+}
+
+/// "{3}{G}: Target creature gets +X/+X until end of turn, where X is the
+/// number of creatures you control." (Elder of Laurels) — o X de escopo
+/// LOCAL, definido pela própria cláusula "where X is", diferente do X pago
+/// no lançamento do teste anterior.
+#[test]
+fn elder_of_laurels_pumps_by_creature_count() {
+    let c = creature(
+        "Elder of Laurels",
+        "2",
+        "2",
+        "{3}{G}: Target creature gets +X/+X until end of turn, where X is the number of creatures you control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let ability = out
+        .def
+        .abilities
+        .iter()
+        .find_map(|a| match a {
+            Ability::Activated(act) => Some(act),
+            _ => None,
+        })
+        .expect("esperava uma habilidade ativada");
+    let Effect::ModifyPT { power, toughness, duration, .. } = &ability.effect else {
+        panic!("esperava ModifyPT, veio {:?}", ability.effect);
+    };
+    let expected = Value::Count(Selector {
+        zone: ZoneScope::Battlefield,
+        filter: Filter::HasType(CardType::Creature),
+        owner_scope: Some(PlayerRef::You),
+        max: None,
+    });
+    assert_eq!(power, &expected);
+    assert_eq!(toughness, &expected);
+    assert_eq!(*duration, Duration::EndOfTurn);
+}
+
+/// Regressão: "where X is its power" sem antecedente de gatilho (mágica, não
+/// habilidade disparada) continua reprovando. `characteristic_of` só resolve
+/// "its" dentro do escopo de um gatilho (`TriggerAntecedent`) — sem essa
+/// guarda ligada, "its power" não tem de onde vir, e aceitar um valor errado
+/// aqui seria PIOR que reprovar. Prova que `parse_pt_bonus_with_duration` não
+/// afrouxou o parser para aceitar frase que o resto do compilador não
+/// resolve.
+#[test]
+fn where_x_is_its_power_without_trigger_antecedent_stays_unsupported() {
+    let c = card(
+        "Rush of Blood",
+        "Instant",
+        "{2}{R}",
+        "Target creature gets +X/+0 until end of turn, where X is its power.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "deveria continuar não jogável, mas compilou: {:?}", out.def.spell_effect);
 }
 
 #[test]
@@ -2524,4 +2654,318 @@ fn seu_controlador_retoma_o_alvo_da_frase_anterior() {
 fn aquele_jogador_sem_antecedente_nao_vira_voce() {
     let out = compile_card(&card("Solto Mock", "Sorcery", "{B}", "That player discards a card."), 0);
     assert!(!out.playable, "anafora sem antecedente nao pode virar 'voce'");
+}
+
+// ---------------------------------------------------------------------------
+// "~ can't be blocked" (24/08/2026) — CR 509.1b, evasão estática.
+// ---------------------------------------------------------------------------
+
+/// Phantom Warrior: forma absoluta, sem exceção nenhuma.
+#[test]
+fn cant_be_blocked_absoluto() {
+    let out = compile_card(&creature("Phantom Warrior", "2", "2", "This creature can't be blocked."), 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(st.modification, StaticMod::CantBeBlocked);
+}
+
+/// Steel Leaf Champion: "by creatures with power N or less" é a NEGAÇÃO do
+/// qualificador — quem bloqueia é quem NÃO casa com ele.
+#[test]
+fn cant_be_blocked_by_power_vira_negacao() {
+    let out = compile_card(
+        &creature(
+            "Steel Leaf Champion",
+            "5",
+            "4",
+            "This creature can't be blocked by creatures with power 2 or less.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        st.modification,
+        StaticMod::CantBeBlockedExceptBy(Filter::Not(Box::new(Filter::PowerAtMost(2))))
+    );
+}
+
+/// Treetop Scout: "except by creatures with X" é o filtro DIRETO, sem negar.
+#[test]
+fn cant_be_blocked_except_by_flying() {
+    let out = compile_card(
+        &creature(
+            "Treetop Scout",
+            "3",
+            "3",
+            "This creature can't be blocked except by creatures with flying.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        st.modification,
+        StaticMod::CantBeBlockedExceptBy(Filter::HasKeyword(Keyword::Flying))
+    );
+}
+
+/// Elven Riders: "Walls and/or creatures with flying" é um "ou" entre DOIS
+/// substantivos, não o qualificador de um só — a árvore certa é
+/// `Or(Wall, Flying)`, nunca `And(Or(Wall, Creature), Flying)`.
+#[test]
+fn cant_be_blocked_except_by_and_or_disjuncao() {
+    let out = compile_card(
+        &creature(
+            "Elven Riders",
+            "3",
+            "3",
+            "This creature can't be blocked except by Walls and/or creatures with flying.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        st.modification,
+        StaticMod::CantBeBlockedExceptBy(Filter::Or(vec![
+            Filter::HasSubtype("Wall".to_string()),
+            Filter::HasKeyword(Keyword::Flying),
+        ]))
+    );
+}
+
+/// Sacred Knight: "black and/or red creatures" empresta o substantivo
+/// "creatures" pra parcela "black", que sozinha não é sintagma.
+#[test]
+fn cant_be_blocked_by_and_or_cor_sem_substantivo_repetido() {
+    let out = compile_card(
+        &creature(
+            "Sacred Knight",
+            "3",
+            "3",
+            "This creature can't be blocked by black and/or red creatures.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        st.modification,
+        StaticMod::CantBeBlockedExceptBy(Filter::Not(Box::new(Filter::Or(vec![
+            Filter::HasColor(Color::Black),
+            Filter::HasColor(Color::Red),
+        ]))))
+    );
+}
+
+/// Norwood Riders: "can't be blocked by more than one creature" é restrição
+/// de QUANTIDADE de bloqueadores, não de filtro sobre quem bloqueia — o motor
+/// não tem essa construção (é o oposto de Ameaçar) e a carta tem de continuar
+/// reprovando, não virar uma "can't be blocked" absoluta por engano.
+#[test]
+fn cant_be_blocked_by_quantidade_nao_e_aceito() {
+    let out = compile_card(
+        &creature(
+            "Norwood Riders",
+            "3",
+            "3",
+            "This creature can't be blocked by more than one creature.",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "restrição de quantidade de bloqueadores não é filtro — não devia compilar: {:?}",
+        out.def.abilities
+    );
+}
+
+// ---------------------------------------------------------------------------
+// "Prevent all [combat/noncombat] damage that would be dealt to X" (24/08/2026)
+// — CR 615, sabor "(a)": escudo TOTAL e CONTÍNUO. `StaticMod::PreventAllDamage`
+// já existia em `ir.rs` sem regra de parser nenhuma que o emitisse — zero
+// cartas do catálogo o usavam antes desta função. `PreventCombatDamage` e
+// `PreventNoncombatDamage` são novos, para que "prevent all COMBAT damage"
+// não barre dano de mágica (ver `DamageKindScope`, já usado pelo
+// multiplicador de dano em `engine/damage.rs::multiply`).
+// ---------------------------------------------------------------------------
+
+/// Bubble Matrix: sem escopo de combate, sem fonte — o caso mais largo da
+/// família.
+#[test]
+fn bubble_matrix_previne_todo_dano_as_criaturas() {
+    let out = compile_card(
+        &card(
+            "Bubble Matrix",
+            "Artifact",
+            "{5}",
+            "Prevent all damage that would be dealt to creatures.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(st.modification, StaticMod::PreventAllDamage);
+}
+
+/// Cho-Manno, Revolutionary: a carta fala do próprio nome, que `text.rs` já
+/// normaliza para `~` antes de qualquer reconhecedor rodar.
+#[test]
+fn cho_manno_previne_todo_dano_a_si_mesmo() {
+    let out = compile_card(
+        &creature(
+            "Cho-Manno, Revolutionary",
+            "2",
+            "4",
+            "Prevent all damage that would be dealt to Cho-Manno.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(st.modification, StaticMod::PreventAllDamage);
+    assert_eq!(st.affects.filter, Filter::IsSelf);
+}
+
+/// Everdawn Champion: só dano de COMBATE — dano de mágica não pode ser
+/// barrado por esta estática (é o que distingue `PreventCombatDamage` de
+/// `PreventAllDamage`, e o que `DamageKindScope` já separa no multiplicador).
+#[test]
+fn everdawn_champion_previne_so_dano_de_combate() {
+    let out = compile_card(
+        &creature(
+            "Everdawn Champion",
+            "3",
+            "4",
+            "Prevent all combat damage that would be dealt to this creature.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(st.modification, StaticMod::PreventCombatDamage);
+    assert_eq!(st.affects.filter, Filter::IsSelf);
+}
+
+/// Mark of Asylum: só dano FORA de combate.
+#[test]
+fn mark_of_asylum_previne_so_dano_fora_de_combate() {
+    let out = compile_card(
+        &card(
+            "Mark of Asylum",
+            "Enchantment",
+            "{2}{W}",
+            "Prevent all noncombat damage that would be dealt to creatures you control.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(st.modification, StaticMod::PreventNoncombatDamage);
+}
+
+/// Emmara Tandris: o sujeito não é `~` nem "creatures" puro — "creature
+/// tokens you control" precisa do adjetivo "token" que `selector.rs` já lê
+/// (`Filter::Token`), sem eu precisar mexer em `selector.rs`.
+#[test]
+fn emmara_tandris_previne_dano_as_fichas_de_criatura_que_controla() {
+    let out = compile_card(
+        &creature(
+            "Emmara Tandris",
+            "2",
+            "4",
+            "Prevent all damage that would be dealt to creature tokens you control.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(st.modification, StaticMod::PreventAllDamage);
+}
+
+/// Dolmen Gate: "attacking creatures you control" — outro adjetivo que
+/// `selector.rs` já lê (`Filter::Attacking`).
+#[test]
+fn dolmen_gate_previne_dano_de_combate_as_atacantes_que_controla() {
+    let out = compile_card(
+        &card(
+            "Dolmen Gate",
+            "Artifact",
+            "{3}",
+            "Prevent all combat damage that would be dealt to attacking creatures you control.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Static(st)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(st.modification, StaticMod::PreventCombatDamage);
+}
+
+/// Argothian Treefolk: "by artifact sources" pede um filtro de FONTE que
+/// `StaticMod::PreventAllDamage`/`Characteristics::prevent_all_damage` não
+/// carregam — a característica é lida de quem RECEBE o dano, cega para quem
+/// causou. Negativo deliberado: prova que o parser recusa em vez de emitir
+/// uma estática que ignora silenciosamente a restrição de fonte (o que
+/// preveniria dano de MAIS fontes do que a carta diz).
+#[test]
+fn argothian_treefolk_com_fonte_nao_compila() {
+    let out = compile_card(
+        &creature(
+            "Argothian Treefolk",
+            "2",
+            "4",
+            "Prevent all damage that would be dealt to this creature by artifact sources.",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "escopo de FONTE ainda não existe no motor — não devia compilar: {:?}",
+        out.def.abilities
+    );
+}
+
+/// Fog: "this turn" pede um efeito contínuo TEMPORÁRIO criado por um
+/// instante, não uma estática impressa num permanente — `StaticAbility` dura
+/// enquanto o permanente durar, nunca só até o fim do turno. Negativo
+/// deliberado, pelo mesmo motivo do teste acima.
+#[test]
+fn fog_com_this_turn_nao_compila_como_estatica() {
+    let out = compile_card(
+        &card(
+            "Fog",
+            "Instant",
+            "{G}",
+            "Prevent all combat damage that would be dealt this turn.",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "\"this turn\" pede efeito temporário de mágica, que a estática não modela: {:?}",
+        out.def.abilities
+    );
 }

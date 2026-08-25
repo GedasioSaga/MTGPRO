@@ -12,12 +12,11 @@
 //! Efeito novo = uma função aqui + uma linha em `OBJECT_RULES`.
 
 use mtg_core::ir::{Cost, Effect, Filter, ObjRef, PlayerRef, Selector, TokenSpec, Value, ZoneScope};
-use mtg_core::mana::ManaSymbol;
 use mtg_core::types::{CardType, CounterKind, TypeLine};
 
 use crate::parse::{parse_mana_cost, parse_word_number, Parsed, Unsupported};
 
-use super::amount::{parse_amount, parse_whole_pt_bonus, signed};
+use super::amount::{parse_amount, parse_pt_bonus_with_duration, signed};
 use super::keyword::parse_keyword_line;
 use super::registry;
 use super::selector::{parse_filter_phrase, parse_object_phrase};
@@ -153,6 +152,40 @@ pub(super) fn counted_battlefield(
     // sintagma de alvo e não coleção aberta — ver `effect::merge_collections`.
     selector.max = Some(1);
     t.objects_count(counted.min, counted.max, selector, phrase).map(Some)
+}
+
+/// Faixa de "target" SEM substantivo depois: "N targets", "up to N targets",
+/// "one or two targets" — CR 115.1, qualquer alvo legal (criatura,
+/// planeswalker ou jogador), não um filtro de permanente. `split_counted` não
+/// serve aqui porque ele EXIGE `.strip_prefix("target ")` seguido de sintagma;
+/// "targets" sozinho não tem sintagma nenhum depois — é a palavra inteira.
+///
+/// `None` pelo mesmo motivo de `split_counted`: "X targets" (contagem só
+/// conhecida no lançamento) fica de fora porque `TargetSpec::max` é fixo no
+/// catálogo.
+fn split_counted_bare(phrase: &str) -> Option<(u8, u8)> {
+    let phrase = phrase.trim();
+    let count_phrase =
+        phrase.strip_suffix(" targets").or_else(|| phrase.strip_suffix(" target"))?;
+    if let Some(word) = count_phrase.strip_prefix("up to ") {
+        return Some((0, counted_slots(word)?));
+    }
+    if let Some(word) = count_phrase.strip_prefix("one or ") {
+        return Some((1, counted_slots(word)?));
+    }
+    let n = counted_slots(count_phrase)?;
+    (n >= 2).then_some((n, n))
+}
+
+/// As posições de um "target" contado e sem substantivo — ver
+/// [`split_counted_bare`]. Espelha [`counted_battlefield`] para a mesma
+/// família de chamador (hoje só [`super::effect::deal_to`]: "deals 2 damage to
+/// each of two targets").
+pub(super) fn counted_any_target(phrase: &str, t: &mut Targets) -> Parsed<Option<Vec<ObjRef>>> {
+    let Some((min, max)) = split_counted_bare(phrase) else {
+        return Ok(None);
+    };
+    t.any_targets_count(min, max, phrase).map(Some)
 }
 
 /// O mesmo para carta de cemitério: "up to two target creature cards from your
@@ -381,21 +414,45 @@ fn spell_filter(what: &str) -> Option<Filter> {
 
 /// O preço de "unless its controller pays X", quando o motor sabe cobrá-lo.
 ///
-/// **`{X}` fica de fora de propósito.** `resolve::counter_spell` cobra por
-/// `cast::can_pay`, que resolve o custo com X igual a zero: um `{X}` aqui
-/// viraria preço de graça e a contramágica nunca contramagicaria nada. Preço
-/// que o motor não sabe cobrar direito é pior do que a carta não existir.
+/// **`{X}` agora ENTRA.** Não é um `{X}` novo escolhido por quem paga: CR
+/// 601.2b fixa o valor de X quando a mágica que faz a pergunta (a
+/// contramágica) é lançada, e esse é o MESMO valor que "Mindswipe deals X
+/// damage" ou "You gain X life" leem via `Value::X` na mesma carta —
+/// `engine/query.rs::eval_value` tira o número de `ctx.x`, que é o
+/// `StackItem::x_value` gravado no lançamento. `resolve::counter_spell`
+/// (24/08/2026) passa esse mesmo `ctx.x` para `offer_cost` em vez do `0`
+/// fixo de antes — por isso cobrar por `Cost::Mana([ManaSymbol::X])` aqui não
+/// é mais preço de graça. (Antes dessa correção era: `can_pay_from` recebia
+/// `x = 0` do chamador, não do custo, e X sempre virava zero pips.)
 ///
-/// Preço com contagem por dentro ("{1} for each card in your graveyard") também
-/// fica de fora: `Cost::Mana` guarda símbolos fixos, não uma expressão.
+/// Preço com contagem por dentro ("{1} for each card in your graveyard") continua
+/// de fora: `Cost::Mana` guarda símbolos fixos, não uma expressão, e não há
+/// `Value` nenhum a que amarrar. Preço alternativo ("{B} or {3}") também: não
+/// existe `Cost::Or` no IR.
+///
+/// "{1} and 1 life" (Mundungu) é o único preço composto desta família — mana
+/// e vida em partes separadas por " and " — e vira `Cost::Composite`, que
+/// `cast::can_pay_from`/`pay_cost_from` já sabem somar (cada parte do
+/// `Composite` é cobrada por si).
 fn payable_price(price: &str) -> Option<Cost> {
     let price = price.trim().trim_end_matches('.');
+    if let Some((first, second)) = price.split_once(" and ") {
+        return Some(Cost::Composite(vec![
+            payable_price_part(first)?,
+            payable_price_part(second)?,
+        ]));
+    }
+    payable_price_part(price)
+}
+
+/// Uma parcela de [`payable_price`] — mana OU vida, nunca as duas.
+fn payable_price_part(price: &str) -> Option<Cost> {
+    let price = price.trim();
     if let Some(life) = price.strip_suffix(" life") {
         return parse_word_number(life).map(|n| Cost::PayLife(Value::Const(n)));
     }
     let cost = parse_mana_cost(price).ok()?;
-    let fixed = !cost.symbols.iter().any(|s| matches!(s, ManaSymbol::X));
-    fixed.then_some(Cost::Mana(cost.symbols))
+    Some(Cost::Mana(cost.symbols))
 }
 
 pub(super) fn fight(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
@@ -517,7 +574,12 @@ fn counter_effect(count_part: &str, where_part: &str, t: &mut Targets) -> Parsed
         other => CounterKind::Named(other.to_string()),
     };
     let count = parse_amount(count_word)?;
-    if let Some(refs) = counted_battlefield(where_part, t)? {
+    // "each of up to two target creatures": a mesma leitura de `deal_to` para
+    // dano — "each of" só distribui, o marcador vai inteiro em cada alvo
+    // escolhido. Sem o strip aqui `split_counted` nunca casa, porque a frase
+    // começa com "each of ", não com "up to "/"N "/"one or ". (24/08/2026)
+    let counted_phrase = where_part.strip_prefix("each of ").unwrap_or(where_part);
+    if let Some(refs) = counted_battlefield(counted_phrase, t)? {
         // O marcador é posto em CADA alvo escolhido, não repartido entre eles:
         // a contagem vai inteira em todo ramo.
         return Ok(one_per_position(refs, |target| Effect::AddCounters {
@@ -535,27 +597,20 @@ pub(super) fn pump(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     let distributed = distribute_each(s);
     let s: &str = distributed.as_deref().unwrap_or(s);
     if let Some((subject, rest)) = s.split_once(" gets ") {
-        let Some((bonus, duration)) = split_duration(rest) else {
-            return Ok(None);
-        };
-        let Some((p, q)) = parse_whole_pt_bonus(bonus) else {
+        let Some((power, toughness, duration)) = parse_pt_bonus_with_duration(rest).transpose()?
+        else {
             return Ok(None);
         };
         if let Some(effect) = spread_counted(subject, t, |target| Effect::ModifyPT {
             target,
-            power: Value::Const(p),
-            toughness: Value::Const(q),
+            power: power.clone(),
+            toughness: toughness.clone(),
             duration,
         })? {
             return Ok(Some(effect));
         }
         let target = parse_object_phrase(subject, t)?;
-        return Ok(Some(Effect::ModifyPT {
-            target,
-            power: Value::Const(p),
-            toughness: Value::Const(q),
-            duration,
-        }));
+        return Ok(Some(Effect::ModifyPT { target, power, toughness, duration }));
     }
     for verb in [" gains ", " gain "] {
         if let Some((subject, rest)) = s.split_once(verb) {
@@ -599,16 +654,14 @@ fn plural_pt_bonus(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     let Some((subject, rest)) = s.split_once(" get ") else {
         return Ok(None);
     };
-    let Some((bonus, duration)) = split_duration(rest) else {
-        return Ok(None);
-    };
-    let Some((p, q)) = parse_whole_pt_bonus(bonus) else {
+    let Some((power, toughness, duration)) = parse_pt_bonus_with_duration(rest).transpose()?
+    else {
         return Ok(None);
     };
     let bonus_of = |target| Effect::ModifyPT {
         target,
-        power: Value::Const(p),
-        toughness: Value::Const(q),
+        power: power.clone(),
+        toughness: toughness.clone(),
         duration,
     };
     if let Some(effect) = spread_counted(subject, t, bonus_of)? {
@@ -890,10 +943,19 @@ mod tests {
     use crate::scryfall::ScryfallCard;
 
     fn instant(name: &str, text: &str) -> ScryfallCard {
+        instant_costed(name, "{1}{U}", text)
+    }
+
+    /// Como [`instant`], mas com custo de mana escolhido — necessário para
+    /// "Counter target spell unless its controller pays {X}." (Clash of
+    /// Wills, Mindswipe...): o `{X}` do preço só é pagável porque a MÁGICA
+    /// tem `{X}` no próprio custo (CR 601.2b), e `instant`'s "{1}{U}" fixo
+    /// não teria X nenhum a fixar.
+    fn instant_costed(name: &str, mana_cost: &str, text: &str) -> ScryfallCard {
         ScryfallCard {
             oracle_id: Some("id".to_string()),
             name: Some(name.to_string()),
-            mana_cost: Some("{1}{U}".to_string()),
+            mana_cost: Some(mana_cost.to_string()),
             type_line: Some("Instant".to_string()),
             oracle_text: Some(text.to_string()),
             rarity: Some("common".to_string()),
@@ -923,22 +985,58 @@ mod tests {
         );
     }
 
-    /// `cast::can_pay` resolve o custo com X igual a zero, então um `{X}` aqui
-    /// seria preço de graça e a carta não contramagicaria nada.
-    ///
-    /// Este é o único teste do arquivo que chama a função por dentro, e o
-    /// motivo é que a porta da frente não enxerga a rejeição: quando
-    /// `compile_card` reprova, `mod::oracle_second_pass` chama o compilador de
-    /// `mtg-oracle`, que aceita a mesma carta com `Some(Mana([X]))`. Pela porta
-    /// da frente o teste mediria a decisão do outro compilador, não a desta
-    /// função. (21/08/2026 — ver a nota sobre `{X}` no relatório da rodada.)
+    /// Clash of Wills de verdade: "{X}{U}", "Counter target spell unless its
+    /// controller pays {X}." — a carta inteira, pelo compilador da porta da
+    /// frente, não só `payable_price` isolada. Prova que o `{X}` do preço
+    /// entra no catálogo como jogável e não é mais desviado para a segunda
+    /// passada de `mtg-oracle`.
     #[test]
-    fn counter_unless_pays_x_is_rejected() {
-        assert_eq!(super::payable_price("{x}"), None);
+    fn counter_unless_pays_x_becomes_a_cost() {
+        let out = super::super::compile_card(
+            &instant_costed(
+                "Clash of Wills",
+                "{X}{U}",
+                "Counter target spell unless its controller pays {X}.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(!out.second_pass, "a família {{X}} é da PRIMEIRA passada agora");
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::CounterSpell {
+                target: ObjRef::Target(0),
+                unless_pays: Some(Cost::Mana(vec![ManaSymbol::X])),
+            })
+        );
+    }
+
+    /// `{X}` agora é aceito — `resolve::counter_spell` cobra com `ctx.x`, o
+    /// mesmo X do lançamento da contramágica (24/08/2026, ver o comentário de
+    /// `payable_price`). O que continua de fora é preço com contagem por
+    /// dentro (nenhum `Value` a que amarrar) e preço alternativo ("A or B",
+    /// sem `Cost::Or` no IR).
+    #[test]
+    fn counter_unless_pays_x_is_accepted() {
+        assert_eq!(super::payable_price("{x}"), Some(Cost::Mana(vec![ManaSymbol::X])));
         assert_eq!(super::payable_price("{1} for each card in your graveyard"), None);
+        assert_eq!(super::payable_price("{B} or {3}"), None);
         assert_eq!(
             super::payable_price("{2}"),
             Some(Cost::Mana(vec![ManaSymbol::Generic(2)]))
+        );
+    }
+
+    /// Mundungu: "unless its controller pays {1} and 1 life" — mana e vida em
+    /// partes separadas, `Cost::Composite` das duas.
+    #[test]
+    fn counter_unless_pays_mana_and_life() {
+        assert_eq!(
+            super::payable_price("{1} and 1 life"),
+            Some(Cost::Composite(vec![
+                Cost::Mana(vec![ManaSymbol::Generic(1)]),
+                Cost::PayLife(Value::Const(1)),
+            ]))
         );
     }
 
@@ -1218,6 +1316,69 @@ mod tests {
                 target: ObjRef::Target(0),
                 count: Value::Const(1),
                 may_choose_new_targets: true,
+            })
+        );
+    }
+
+    /// Gavony Silversmith, Reap What Is Sown, Thrive, Nissa's Judgment: o
+    /// marcador (`AddCounters`) nunca tirava "each of" antes de chamar
+    /// `counted_battlefield`, ao contrário de `effect::deal_to` — a mesma
+    /// frase que já funcionava para dano ficava sem produtor aqui.
+    /// `split_counted` só casa "up to "/"N "/"one or "; a frase inteira
+    /// começa com "each of ", e sem o strip em `counter_effect` nunca
+    /// alcançava essas três formas. (24/08/2026)
+    #[test]
+    fn each_of_up_to_n_target_creatures_puts_a_counter_on_every_chosen_one() {
+        let out = super::super::compile_card(
+            &instant(
+                "Reap What Is Sown",
+                "Put a +1/+1 counter on each of up to three target creatures.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(out.def.spell_targets.len(), 1);
+        assert_eq!(out.def.spell_targets[0].min, 0);
+        assert_eq!(out.def.spell_targets[0].max, 3);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::AddCounters {
+                    target: ObjRef::Target(0),
+                    kind: mtg_core::types::CounterKind::PlusOnePlusOne,
+                    count: Value::Const(1),
+                },
+                Effect::AddCounters {
+                    target: ObjRef::Target(1),
+                    kind: mtg_core::types::CounterKind::PlusOnePlusOne,
+                    count: Value::Const(1),
+                },
+                Effect::AddCounters {
+                    target: ObjRef::Target(2),
+                    kind: mtg_core::types::CounterKind::PlusOnePlusOne,
+                    count: Value::Const(1),
+                },
+            ]))
+        );
+    }
+
+    /// "target creature" sozinho (sem "each of") não pode virar `Sequence` de
+    /// um elemento — continua sendo o `AddCounters` direto de sempre. Prova
+    /// que o strip de "each of " não muda a forma comum, que não tem o
+    /// prefixo.
+    #[test]
+    fn single_target_counter_placement_is_unaffected() {
+        let out = super::super::compile_card(
+            &instant("Bear's Companion", "Put a +1/+1 counter on target creature."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::AddCounters {
+                target: ObjRef::Target(0),
+                kind: mtg_core::types::CounterKind::PlusOnePlusOne,
+                count: Value::Const(1),
             })
         );
     }

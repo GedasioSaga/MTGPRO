@@ -20,7 +20,7 @@ use super::effect_object;
 use super::registry;
 use super::selector::{parse_filter_phrase, parse_object_phrase, parse_player_phrase};
 use super::targets::Targets;
-use super::text::{capitalize, split_sentences, trim_for_reason};
+use super::text::{capitalize, move_leading_until_end_of_turn, split_sentences, trim_for_reason};
 
 /// Separador de modo. `compile_text` junta as linhas de bala no parágrafo do
 /// cabeçalho preservando este caractere: é ele que diz onde um modo acaba e o
@@ -140,6 +140,13 @@ fn strip_mode_label(body: &str) -> &str {
 }
 
 pub(super) fn parse_sentence(s: &str, t: &mut Targets) -> Parsed<Effect> {
+    // "Until end of turn, target creature gets +3/+3" abre pela duração; todo
+    // reconhecedor de bônus abaixo só acha a duração no FIM da frase (ver
+    // `split_duration`). Reescreve e recompila UMA vez — a string devolvida
+    // nunca tem o mesmo prefixo de novo, então a recursão não repete.
+    if let Some(rewritten) = move_leading_until_end_of_turn(s) {
+        return parse_sentence(&rewritten, t);
+    }
     // "a menos que você pague" envolve a frase INTEIRA e recompila o resto por
     // dentro, como `optional` e `then_sequence`; por isso é tentada antes da
     // tabela, pelo mesmo motivo que o modal é tentado antes do fatiamento em
@@ -352,6 +359,9 @@ fn produces_chosen_number(effect: &Effect) -> bool {
 /// Não está em [`super::effect_player`] nem em [`super::effect_object`] porque
 /// a vítima pode ser qualquer um dos dois — é a única frase assim.
 pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    if let Some(effect) = creature_source_damage(s, t)? {
+        return Ok(Some(effect));
+    }
     let Some(rest) = s.strip_prefix("~ deals ") else {
         return Ok(None);
     };
@@ -382,6 +392,34 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     deal_to(amount, victim, t).map(Some)
 }
 
+/// "target creature you control deals damage equal to its power to <vítima>"
+/// (Bite Down, Fall of the Hammer, Rabid Bite...) — mesma família de
+/// `damage()` acima, mas com a fonte do dano sendo o ALVO escolhido, não a
+/// mágica: "its power" fala do sujeito da própria frase, e não de `~`.
+///
+/// Só "equal to its power" é reconhecido — é a única quantidade que o
+/// catálogo usa com este sujeito, e nenhuma carta real pede número fixo aqui.
+/// A vítima reaproveita [`deal_to`] inteira: "any target", jogador,
+/// coleção contada ("each of two other target creatures") e a cadeia
+/// composta ("each other creature and each opponent") já valem para esta
+/// forma exatamente como valem para "~ deals ... to Y". (24/08/2026)
+fn creature_source_damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(victim) =
+        s.strip_prefix("target creature you control deals damage equal to its power to ")
+    else {
+        return Ok(None);
+    };
+    let mark = t.specs.len();
+    let source = match parse_object_phrase("target creature you control", t) {
+        Ok(obj) => obj,
+        Err(_) => {
+            t.specs.truncate(mark);
+            return Ok(None);
+        }
+    };
+    deal_to(Value::PowerOf(source), victim, t).map(Some)
+}
+
 /// A vítima de dano pode ser "any target", jogador ou permanente — e pode ser
 /// mais de uma, ligada por " and ".
 ///
@@ -409,6 +447,16 @@ fn deal_to(amount: Value, victim: &str, t: &mut Targets) -> Parsed<Effect> {
     // dano, não marca vínculo com a vida e não entra no log.
     let counted = victim.strip_prefix("each of ").unwrap_or(victim);
     if let Some(refs) = effect_object::counted_battlefield(counted, t)? {
+        return Ok(effect_object::one_per_position(refs, |target| Effect::DealDamage {
+            amount: amount.clone(),
+            target,
+        }));
+    }
+    // "each of two targets", "each of up to three targets": "target" sem
+    // substantivo depois é QUALQUER alvo legal (CR 115.1) — o mesmo cardápio
+    // de "any target", só que contado. `counted_battlefield` não casa porque
+    // não há sintagma de permanente para `parse_filter_phrase` ler.
+    if let Some(refs) = effect_object::counted_any_target(counted, t)? {
         return Ok(effect_object::one_per_position(refs, |target| Effect::DealDamage {
             amount: amount.clone(),
             target,
@@ -768,6 +816,59 @@ mod tests {
             0,
         );
         assert!(!out.playable, "meia frase não pode compilar: {:?}", out.def.spell_effect);
+    }
+
+    /// Furious Reprisal: "target" SEM substantivo depois de "each of" é
+    /// QUALQUER alvo legal (CR 115.1), contado — não um sintagma de
+    /// permanente. `counted_battlefield` não casa (não há núcleo para
+    /// `parse_filter_phrase` ler); `counted_any_target` é quem produz.
+    /// (24/08/2026)
+    #[test]
+    fn each_of_n_bare_targets_is_any_target_counted() {
+        let out = super::super::compile_card(
+            &spell("Furious Reprisal", "Furious Reprisal deals 2 damage to each of two targets."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(out.def.spell_targets.len(), 1);
+        assert_eq!(out.def.spell_targets[0].min, 2);
+        assert_eq!(out.def.spell_targets[0].max, 2);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::DealDamage { amount: Value::Const(2), target: ObjRef::Target(0) },
+                Effect::DealDamage { amount: Value::Const(2), target: ObjRef::Target(1) },
+            ]))
+        );
+    }
+
+    /// Storm of Steel: "one or two targets" é a faixa `1..=2` sem substantivo
+    /// — mesma leitura de "one or two target creatures", só que para "target"
+    /// bare.
+    #[test]
+    fn each_of_one_or_two_bare_targets_reads_the_range() {
+        let out = super::super::compile_card(
+            &spell("Storm of Steel", "Storm of Steel deals 2 damage to each of one or two targets."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(out.def.spell_targets.len(), 1);
+        assert_eq!(out.def.spell_targets[0].min, 1);
+        assert_eq!(out.def.spell_targets[0].max, 2);
+    }
+
+    /// Meteor Blast: "each of X targets" continua reprovando de propósito —
+    /// `TargetSpec::max` é número fixo gravado no catálogo, e um X que só
+    /// existe no lançamento não cabe nele (mesma exclusão de `split_counted`
+    /// para "X target creatures"). Prova que o fallback novo não afrouxou essa
+    /// fronteira.
+    #[test]
+    fn each_of_x_bare_targets_still_rejects() {
+        let out = super::super::compile_card(
+            &spell("Meteor Blast", "Meteor Blast deals 4 damage to each of X targets."),
+            0,
+        );
+        assert!(!out.playable, "X não é contagem fixa: {:?}", out.def.spell_effect);
     }
 }
 

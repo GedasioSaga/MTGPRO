@@ -6,11 +6,11 @@ Gerado por `mtg-import sync --coverage`. Não editar à mão.
 - Linhas lidas: 38626
 - Descartadas na entrada: 5108
 - No catálogo: 33518
-- Jogáveis: 8500 (25.4%)
-- Não jogáveis: 25018 (74.6%)
-- Travadas com trecho de texto: 18858 · sem trecho, só com motivo: 6160
-- Tempo de importação: 18.6s
-- SQLite gerado: 148.8 MB
+- Jogáveis: 8538 (25.5%)
+- Não jogáveis: 24980 (74.5%)
+- Travadas com trecho de texto: 18819 · sem trecho, só com motivo: 6161
+- Tempo de importação: 126.3s
+- SQLite gerado: 148.9 MB
 
 ## Cobertura por pool
 
@@ -18,11 +18,11 @@ A porcentagem crua do catálogo mede mal: ninguém monta deck com o catálogo in
 
 | Pool | No catálogo | Jogáveis | % jogável |
 |---|---|---|---|
-| Catálogo inteiro | 33518 | 8500 | 25.4% |
-| Pauper | 10791 | 4836 | 44.8% |
-| Standard | 4885 | 1055 | 21.6% |
-| Modern | 22447 | 6406 | 28.5% |
-| Comuns e incomuns | 20908 | 7146 | 34.2% |
+| Catálogo inteiro | 33518 | 8538 | 25.5% |
+| Pauper | 10791 | 4849 | 44.9% |
+| Standard | 4885 | 1057 | 21.6% |
+| Modern | 22447 | 6435 | 28.7% |
+| Comuns e incomuns | 20908 | 7166 | 34.3% |
 
 ## O que implementar agora
 
@@ -36,15 +36,15 @@ O vocabulário do IR **já tem** a construção; falta o compilador reconhecer o
 
 | # | Capacidade | Cartas | Pauper | Standard | Modern | Construção do IR que resolve | Exemplo |
 |---|---|---|---|---|---|---|---|
-| 1 | Substantivo, objeto ou sintagma de alvo não reconhecido | 2264 | 584 | 362 | 1490 | 'Selector' e 'Filter' já descrevem estes alvos; falta o parser mapear a palavra | "Brims" Barone, Midway Mobster |
-| 2 | Condição de gatilho não reconhecida | 1769 | 241 | 319 | 1024 | 'TriggerCondition' já tem as variantes de gatilho; falta o parser casar a frase | A Girl and Her Dogs |
-| 3 | P/T que depende do estado do jogo | 784 | 157 | 101 | 476 | 'StaticAbility { condition, modification: StaticMod::ModifyPT(Value, Value) }' com 'Value::Count' | Aang, A Lot to Learn |
-| 4 | Pôr e tirar marcadores | 639 | 143 | 169 | 460 | 'Effect::AddCounters' e 'Effect::RemoveCounters' | Abomination, Terrifying Titan |
-| 5 | Quantidade não reconhecida | 615 | 167 | 101 | 423 | 'Value::Fixed' e 'Value::Count' já expressam a quantidade; falta o parser lê-la | Abolish |
+| 1 | Substantivo, objeto ou sintagma de alvo não reconhecido | 2265 | 584 | 362 | 1491 | 'Selector' e 'Filter' já descrevem estes alvos; falta o parser mapear a palavra | "Brims" Barone, Midway Mobster |
+| 2 | Condição de gatilho não reconhecida | 1771 | 241 | 319 | 1026 | 'TriggerCondition' já tem as variantes de gatilho; falta o parser casar a frase | A Girl and Her Dogs |
+| 3 | P/T que depende do estado do jogo | 785 | 157 | 101 | 476 | 'StaticAbility { condition, modification: StaticMod::ModifyPT(Value, Value) }' com 'Value::Count' | Aang, A Lot to Learn |
+| 4 | Pôr e tirar marcadores | 640 | 143 | 169 | 461 | 'Effect::AddCounters' e 'Effect::RemoveCounters' | Abomination, Terrifying Titan |
+| 5 | Quantidade não reconhecida | 612 | 167 | 102 | 422 | 'Value::Fixed' e 'Value::Count' já expressam a quantidade; falta o parser lê-la | Abolish |
 | 6 | Redução e aumento de custo de lançamento | 478 | 127 | 115 | 346 | 'StaticAbility' com 'StaticMod::CostReduction' / 'StaticMod::CostIncrease' (aplicadas em 'engine/cast.rs') | Academy Journeymage |
 | 7 | Entra virado, entra com marcadores, substituição de entrada | 415 | 92 | 70 | 271 | 'ReplacementEvent::EntersTapped'/'EntersTappedUnless'/'EntersWithCounters' são executados por 'engine/replacement.rs'; o que sobra é variante de sintagma não parseada | Abandoned Campground |
 | 8 | Causar dano | 396 | 120 | 56 | 280 | 'Effect::DealDamage', 'Effect::DealDamageToPlayer', 'Effect::DivideDamage' | Acidic Sliver |
-| 9 | Sacrificar e descartar | 348 | 69 | 46 | 207 | 'Effect::Sacrifice' e 'Effect::Discard' | Abomination of Gudul |
+| 9 | Sacrificar e descartar | 337 | 66 | 46 | 201 | 'Effect::Sacrifice' e 'Effect::Discard' | Abomination of Gudul |
 | 10 | Não pode bloquear nem atacar até o fim do turno | 233 | 114 | 36 | 188 | 'Effect::CantBeBlocked' e 'Effect::CantAttackOrBlock', com 'Duration::EndOfTurn' | Abandon the Post |
 | 11 | Ficha com habilidade ativada (Clue, Treasure, Food, …) | 215 | 45 | 59 | 125 | 'TokenSpec::abilities' carrega o corpo da ficha e o motor o executa; falta o produtor reconhecer a ficha predefinida | Academy Manufactor |
 | 12 | Pump em alvo somado a palavra-chave, até o fim do turno | 196 | 95 | 42 | 156 | 'Effect::Sequence([Effect::ModifyPT, Effect::GrantKeywords])' com 'Duration::EndOfTurn' | Abnormal Endurance |
@@ -52,8 +52,8 @@ O vocabulário do IR **já tem** a construção; falta o compilador reconhecer o
 | 14 | Exilar | 168 | 40 | 24 | 138 | 'Effect::Exile { until_source_leaves }' | Agate Assault |
 | 15 | Devolver do cemitério para a mão ou para o campo | 151 | 25 | 27 | 97 | 'Effect::ReturnToHand' e 'Effect::ReturnFromGraveyardToBattlefield' | A Good Day to Pie |
 | 16 | Buscar na biblioteca e pôr direto no campo | 148 | 13 | 21 | 96 | 'Effect::SearchLibrary { dest: SearchDest::Battlefield { tapped } }' — o IR existe e o motor executa; falta o produtor | Aang's Journey |
-| 17 | Scry, surveil, moer | 130 | 35 | 35 | 105 | 'Effect::Scry', 'Effect::Surveil', 'Effect::Mill' | Anchor to Reality |
-| 18 | Mana de qualquer cor | 115 | 27 | 25 | 76 | 'ManaProduction::AnyColor' e 'Effect::AddManaAnyColor' | A Realm Reborn |
+| 17 | Scry, surveil, moer | 128 | 35 | 35 | 104 | 'Effect::Scry', 'Effect::Surveil', 'Effect::Mill' | Anchor to Reality |
+| 18 | Mana de qualquer cor | 107 | 22 | 25 | 70 | 'ManaProduction::AnyColor' e 'Effect::AddManaAnyColor' | A Realm Reborn |
 | 19 | Pump ou debuff de massa | 103 | 21 | 17 | 73 | 'Effect::ModifyPT { target: ObjRef::All(Selector), … }' — 'ObjRef::All' já é resolvido em 'engine/query.rs' | Aardwolf's Advantage |
 | 20 | Ganhar controle de permanente | 88 | 12 | 11 | 64 | 'Effect::GainControl { duration }' | Admiral Beckett Brass |
 | 21 | Virar e desvirar | 75 | 17 | 8 | 55 | 'Effect::Tap', 'Effect::Untap', 'Effect::Freeze' | Aboshan, Cephalid Emperor |
@@ -91,13 +91,13 @@ Não sai sem vocabulário novo no motor. São os **pedidos de IR**: enquanto nã
 
 ### Ainda sem nome: o buraco da própria taxonomia
 
-**10951 cartas** (2461 em Pauper, 1546 em Standard, 6860 em Modern) travaram num texto que          nenhuma regra de `mtg_oracle::coverage` reconheceu. Elas NÃO são pedido de IR nem          padrão de parser: são cartas de que ainda não se sabe de quem é o trabalho. Exemplo:          "Ach! Hans, Run!".
+**10932 cartas** (2456 em Pauper, 1543 em Standard, 6841 em Modern) travaram num texto que          nenhuma regra de `mtg_oracle::coverage` reconheceu. Elas NÃO são pedido de IR nem          padrão de parser: são cartas de que ainda não se sabe de quem é o trabalho. Exemplo:          "Ach! Hans, Run!".
 
 Enquanto esta for a maior linha do relatório, a hora de trabalho mais valiosa é          **classificar**, não implementar — a tabela de prioridade só vale o que a taxonomia          cobre. As tabelas de padrão literal logo abaixo são a matéria-prima para isso.
 
 ## Evidência: os padrões literais por trás dos números
 
-`~` é o nome da própria carta, `N` é qualquer número, `<tipo>` é subtipo de criatura, `<cor>` é cor e `<terreno>` é tipo de terreno básico. 11617 padrões distintos, 285 subtipos de criatura no vocabulário. Estas tabelas servem para **conferir** o agrupamento acima, não para priorizar.
+`~` é o nome da própria carta, `N` é qualquer número, `<tipo>` é subtipo de criatura, `<cor>` é cor e `<terreno>` é tipo de terreno básico. 11595 padrões distintos, 285 subtipos de criatura no vocabulário. Estas tabelas servem para **conferir** o agrupamento acima, não para priorizar.
 
 ### 20 padrões não suportados mais frequentes
 
@@ -124,7 +124,7 @@ Enquanto esta for a maior linha do relatório, a hora de trabalho mais valiosa �
 | 19 | 42 | `you may look at the top card of your library any time` | All-You-Can-Eat Buffet |
 | 20 | 40 | `as ~ enters, choose a color` | Alloy Golem |
 
-### Por começo de frase (6 primeiras palavras, 7704 distintos)
+### Por começo de frase (6 primeiras palavras, 7697 distintos)
 
 | # | Cartas | Padrão normalizado | Exemplo |
 |---|---|---|---|

@@ -22,7 +22,10 @@ use super::amount::parse_whole_pt_bonus;
 use super::counters::counter_kind;
 use super::keyword::parse_keyword_line;
 use super::registry;
-use super::selector::{parse_filter_phrase, parse_selector_phrase, subtype_of};
+use super::selector::{
+    parse_filter_phrase, parse_selector_phrase, qualifier_keyword, qualifier_power_or_toughness,
+    subtype_of,
+};
 use super::text::{color_by_name, trim_for_reason};
 
 pub(super) fn parse_static(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
@@ -194,6 +197,163 @@ pub(super) fn cant_attack(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
     }
     let affects = Selector::battlefield(Filter::IsSelf);
     Ok(vec![build(affects, StaticMod::CantAttack, original)])
+}
+
+/// "~ can't be blocked." / "~ can't be blocked by X." / "~ can't be blocked
+/// except by X." — CR 509.1b, evasão estática impressa na própria criatura.
+///
+/// As duas últimas formas só mudam a polaridade do MESMO filtro: "by X" fecha
+/// a porta pra quem casa com X (`Not(X)`), "except by X" abre exclusivamente
+/// pra quem casa (`X` direto). O motor já lê as duas variantes de `StaticMod`
+/// — ver o comentário em `card.rs` sobre por que `CantBeBlocked` (a forma
+/// absoluta) não é açúcar de `CantBeBlockedExceptBy(Not(Any))`.
+///
+/// 24/08/2026 — medido no catálogo: motor com 20 ocorrências de
+/// `CantBeBlocked` e parser com ZERO regra pra frase nenhuma da família antes
+/// desta função. Bloqueio#1 de 32 cartas de uma frase.
+pub(super) fn cant_be_blocked(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    let affects = Selector::battlefield(Filter::IsSelf);
+    if lower == "~ can't be blocked" {
+        return Ok(vec![build(affects, StaticMod::CantBeBlocked, original)]);
+    }
+    if let Some(tail) = lower.strip_prefix("~ can't be blocked except by ") {
+        return Ok(match block_restriction_filter(tail) {
+            Some(f) => vec![build(affects, StaticMod::CantBeBlockedExceptBy(f), original)],
+            None => Vec::new(),
+        });
+    }
+    if let Some(tail) = lower.strip_prefix("~ can't be blocked by ") {
+        return Ok(match block_restriction_filter(tail) {
+            Some(f) => vec![build(
+                affects,
+                StaticMod::CantBeBlockedExceptBy(Filter::Not(Box::new(f))),
+                original,
+            )],
+            None => Vec::new(),
+        });
+    }
+    Ok(Vec::new())
+}
+
+/// Sintagma depois de "by"/"except by": cor, subtipo, tipo, marcador de
+/// poder, palavra-chave, ou "and/or"/" or " entre eles.
+///
+/// Vocabulário PRÓPRIO, não `parse_filter_phrase`: aquela família resolve
+/// " with " antes de " and/or "/" or ", e "Walls and/or creatures with
+/// flying" sairia como `(Wall or Creature) and Flying` — Walls que também
+/// precisam de voar não existem, e a carta bloquearia MENOS do que o oráculo
+/// diz (regressão silenciosa, não erro de compilação). Aqui o conectivo mais
+/// externo é sempre "and/or"/" or " entre substantivos, nunca o qualificador
+/// de dentro de um "with" só.
+fn block_restriction_filter(tail: &str) -> Option<Filter> {
+    let tail = tail.trim();
+    // "creatures with flying or reach": o "or" é do qualificador de UM
+    // substantivo só ("with ..."), não separa dois substantivos — por isso
+    // não entra na divisão de baixo.
+    if !tail.starts_with("creatures with ") {
+        for sep in [" and/or ", " or "] {
+            let Some((a, b)) = tail.split_once(sep) else { continue };
+            let fb = block_restriction_leaf(b)?;
+            // "black and/or red creatures": "black" sozinho não é sintagma —
+            // empresta o substantivo "creatures" que só a segunda parcela diz.
+            let fa = block_restriction_leaf(a)
+                .or_else(|| block_restriction_leaf(&format!("{a} creatures")))?;
+            return Some(Filter::Or(vec![fa, fb]));
+        }
+    }
+    block_restriction_leaf(tail)
+}
+
+fn block_restriction_leaf(tail: &str) -> Option<Filter> {
+    let tail = tail.trim();
+    if let Some(rest) = tail.strip_prefix("creatures with ") {
+        return block_creature_qualifier(rest);
+    }
+    if tail == "creature tokens" {
+        return Some(Filter::Token);
+    }
+    if let Some(color_word) = tail.strip_suffix(" creatures") {
+        if color_word == "artifact" {
+            return Some(Filter::HasType(CardType::Artifact));
+        }
+        return color_by_name(color_word).map(Filter::HasColor);
+    }
+    subtype_of(tail).map(Filter::HasSubtype)
+}
+
+/// Cauda de "creatures with ...": poder/resistência ("power 2 or less"),
+/// palavra-chave simples ("defender"), ou disjunção de palavra-chave
+/// ("flying or reach"). Checa poder/resistência ANTES de dividir por " or ",
+/// senão "power 2 or less" partiria em "power 2" e "less" pela própria
+/// palavra "or" do qualificador de comparação.
+fn block_creature_qualifier(rest: &str) -> Option<Filter> {
+    if let Some(found) = qualifier_power_or_toughness(rest) {
+        return found.ok();
+    }
+    if let Some((a, b)) = rest.split_once(" or ") {
+        return Some(Filter::Or(vec![
+            qualifier_keyword(a)?.ok()?,
+            qualifier_keyword(b)?.ok()?,
+        ]));
+    }
+    qualifier_keyword(rest).and_then(|r| r.ok())
+}
+
+// ---------------------------------------------------------------------------
+// Prevenção total e contínua (CR 615)
+// ---------------------------------------------------------------------------
+
+/// "Prevent all damage that would be dealt to X." / "Prevent all combat
+/// damage that would be dealt to X." / "Prevent all noncombat damage that
+/// would be dealt to X."
+///
+/// Sabor "(a)" da família PREVENÇÃO DE DANO — escudo TOTAL e CONTÍNUO, o
+/// único que o motor sabe executar hoje (`StaticMod::PreventAllDamage` já
+/// existia, sem regra de parser nenhuma que o emitisse — zero cartas o
+/// usavam; ver `engine/damage.rs::prevention_reason`). `PreventCombatDamage`
+/// e `PreventNoncombatDamage` são novos, para respeitar o escopo de dano que
+/// `DamageKindScope` já modela no multiplicador (CR 614) — "prevent all
+/// COMBAT damage" não pode barrar dano de mágica.
+///
+/// Só a forma SEM fonte e SEM "this turn" cai aqui: `rest` vira o sujeito
+/// inteiro que sobra depois do prefixo, e qualquer sobra depois dele (" by
+/// artifact sources", " this turn") faz `parse_selector_phrase` reprovar o
+/// parágrafo — o que é o comportamento certo, porque:
+///   - "by <fonte>" pede um filtro de FONTE que a característica-booleana do
+///     alvo não carrega (ela é lida de quem RECEBE o dano, não sabe nada de
+///     quem o causou) — precisaria virar campo do `StaticMod`/`Characteristics`
+///     e de checagem em `prevention_reason` contra `damage.source`/`colors`.
+///   - "this turn" pede um efeito CONTÍNUO TEMPORÁRIO criado pela resolução
+///     de uma mágica (a maioria destas frases é Fog/Darkness/Divine Light —
+///     instante ou feitiço, não permanente com estática), e o motor hoje só
+///     tem `StaticAbility` (dura enquanto o permanente durar) e
+///     `game.state.continuous` para efeito TRAVADO na resolução — nenhum dos
+///     dois representa "vale só até o fim deste turno, mas foi criado por uma
+///     mágica, não por uma característica impressa de permanente".
+/// As duas lacunas acima são o mapa exato do que falta para destravar o
+/// resto da família (sabores (b)/(c) do briefing têm a mesma lacuna de
+/// fonte, mais o estado que decrementa).
+pub(super) fn prevent_damage(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    let (scope, rest) = if let Some(r) =
+        lower.strip_prefix("prevent all combat damage that would be dealt to ")
+    {
+        (DamageKindScope::Combat, r)
+    } else if let Some(r) =
+        lower.strip_prefix("prevent all noncombat damage that would be dealt to ")
+    {
+        (DamageKindScope::Noncombat, r)
+    } else if let Some(r) = lower.strip_prefix("prevent all damage that would be dealt to ") {
+        (DamageKindScope::All, r)
+    } else {
+        return Ok(Vec::new());
+    };
+    let affects = parse_selector_phrase(rest)?;
+    let modification = match scope {
+        DamageKindScope::Combat => StaticMod::PreventCombatDamage,
+        DamageKindScope::Noncombat => StaticMod::PreventNoncombatDamage,
+        DamageKindScope::All => StaticMod::PreventAllDamage,
+    };
+    Ok(vec![build(affects, modification, original)])
 }
 
 // ---------------------------------------------------------------------------
@@ -627,7 +787,9 @@ fn filtro_mora_em_affects(modification: &StaticMod) -> bool {
         | StaticMod::CantAttack
         | StaticMod::CantBlock
         | StaticMod::CantBeBlocked
-        | StaticMod::PreventAllDamage => true,
+        | StaticMod::PreventAllDamage
+        | StaticMod::PreventCombatDamage
+        | StaticMod::PreventNoncombatDamage => true,
         StaticMod::CharacteristicPT(_, _)
         | StaticMod::CantBeBlockedExceptBy(_)
         | StaticMod::CostReduction(_, _)

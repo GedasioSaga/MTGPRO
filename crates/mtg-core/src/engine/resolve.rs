@@ -1403,7 +1403,15 @@ fn counter_spell(game: &mut Game, stack_id: ObjectId, unless_pays: Option<&Cost>
         // anulada, e a fonte do efeito é a contramágica, que é de OUTRO
         // jogador. Passá-la deixaria o pagador virar ou tirar marcador de um
         // permanente que não é dele.
-        if offer_cost(game, owner, cost, None, 0, "pagar para não anular") {
+        //
+        // `ctx.x`, não `0`: quando o preço é "{X}" (Mindswipe, Clash of
+        // Wills, Overrule...), CR 601.2b já fixou X no lançamento da
+        // CONTRAMÁGICA, e `ctx.x` é o mesmo `StackItem::x_value` que
+        // `Value::X` lê para "deals X damage"/"gain X life" na mesma carta
+        // (ver `query::eval_value`). Passar `0` aqui SEMPRE zerava os pips de
+        // `{X}` em `build_reqs`, e "pagar {X}" virava pagar nada — a
+        // contramágica nunca contramagicava. (24/08/2026)
+        if offer_cost(game, owner, cost, None, ctx.x, "pagar para não anular") {
             game.state
                 .push_log("pagou o custo e a mágica não foi anulada", Some(owner));
             return;

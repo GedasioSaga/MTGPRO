@@ -233,8 +233,16 @@ pub enum StaticMod {
     /// Reduz custo genérico de lançamento.
     CostReduction(Value, Filter),
     CostIncrease(Value, Filter),
-    /// Substitui dano: previne todo dano ao alvo.
+    /// CR 615 — escudo contínuo: previne QUALQUER dano ao alvo (não é
+    /// substituição CR 614; ver a nota de módulo em `engine/damage.rs` sobre
+    /// por que as duas são efeitos diferentes).
     PreventAllDamage,
+    /// Como `PreventAllDamage`, mas só dano de combate (CR 510.2) — "Prevent
+    /// all combat damage that would be dealt to ~".
+    PreventCombatDamage,
+    /// Como `PreventAllDamage`, mas só dano que NÃO é de combate — "Prevent
+    /// all noncombat damage that would be dealt to ~".
+    PreventNoncombatDamage,
 }
 
 /// Efeito de substituição (CR 614). Aplicado antes do evento acontecer.

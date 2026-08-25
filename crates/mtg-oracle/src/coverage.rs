@@ -465,9 +465,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // --- prevenção ---------------------------------------------------------
     cap(
         "prevencao-de-dano",
-        "Prevenir dano (parcial, de combate, do próximo)",
+        "Prevenir dano (com fonte, do próximo N, this turn)",
         Gap::Ir,
-        "só existe `StaticMod::PreventAllDamage`, contínua e total — falta escudo com quantidade e prevenção de uma vez só",
+        "sabor \"total e contínuo\" (`PreventAllDamage`/`PreventCombatDamage`/`PreventNoncombatDamage`) já compila (24/08/2026) — falta escopo de FONTE (\"by artifact sources\"), escudo com QUANTIDADE (\"prevent the next N damage\", precisa de estado que decrementa) e efeito CONTÍNUO TEMPORÁRIO criado por mágica (\"this turn\", a maioria de Fog/Darkness/Circle of Protection)",
         &[],
         &["prevent the next", "prevent all damage", "prevent all combat damage", "prevent that damage"],
         &[],

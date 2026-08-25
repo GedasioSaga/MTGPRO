@@ -6,7 +6,7 @@
 //! módulo, senão "two" passa a valer 2 num efeito e 1 em outro.
 
 use mtg_core::card::{Ability, StaticAbility, StaticMod};
-use mtg_core::ir::{Condition, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
+use mtg_core::ir::{Condition, Duration, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
 
 use crate::parse::{parse_word_number, Parsed, Unsupported};
 
@@ -314,6 +314,78 @@ pub(super) fn parse_whole_pt_bonus(text: &str) -> Option<(i32, i32)> {
         return None;
     }
     parse_pt_bonus(t)
+}
+
+/// Sinal isolado de um bônus de P/T em X: "+x" e "-x" apontam para a
+/// magnitude escolhida em algum lugar da frase; "+0"/"-0" não têm X nenhum e
+/// valem zero (Rookie Mistake tem os dois lados assim: "+0/+2").
+#[derive(Clone, Copy)]
+enum PtSign {
+    Plus,
+    Minus,
+    Zero,
+}
+
+fn parse_pt_sign(tok: &str) -> Option<PtSign> {
+    match tok {
+        "+x" => Some(PtSign::Plus),
+        "-x" => Some(PtSign::Minus),
+        "+0" | "-0" => Some(PtSign::Zero),
+        _ => None,
+    }
+}
+
+fn signed_pt_value(sign: PtSign, magnitude: &Value) -> Value {
+    match sign {
+        PtSign::Zero => Value::Const(0),
+        PtSign::Plus => magnitude.clone(),
+        PtSign::Minus => Value::Neg(Box::new(magnitude.clone())),
+    }
+}
+
+/// Igual a `parse_whole_pt_bonus`, mas para o lado simbólico: "+x/+x",
+/// "+x/-x", "+0/+x" — sempre a frase inteira, pelo mesmo motivo do numérico.
+fn parse_symbolic_pt_bonus(text: &str) -> Option<(PtSign, PtSign)> {
+    let t = text.trim();
+    if t.split_whitespace().count() != 1 {
+        return None;
+    }
+    let (p, q) = t.split_once('/')?;
+    Some((parse_pt_sign(p)?, parse_pt_sign(q)?))
+}
+
+/// "+3/+3 until end of turn" -> `(Const(3), Const(3), EndOfTurn)`.
+/// "+x/+x until end of turn, where x is the number of creatures you control"
+/// -> `(Count(...), Count(...), EndOfTurn)`.
+/// "+x/+0 until end of turn" (sem "where") -> `(X, Const(0), EndOfTurn)`: sem
+/// cláusula local o "x" só pode ser o X pago no lançamento (CR 107.3h) — é o
+/// único X que uma frase sem "where x is" tem como citar.
+///
+/// `None` = a frase não tem esta forma (nem duração, nem bônus reconhecível).
+/// `Some(Err(_))` = tem a forma, mas a cláusula "where x is" descreve uma
+/// contagem que o IR não expressa — reprovar aqui é o comportamento certo:
+/// devolver `None` deixaria outro reconhecedor ler a mesma frase pela metade.
+pub(super) fn parse_pt_bonus_with_duration(text: &str) -> Option<Parsed<(Value, Value, Duration)>> {
+    let (head, magnitude_phrase) = match text.split_once(" until end of turn, where x is ") {
+        Some((head, mag)) => (head, Some(mag)),
+        None => (text.strip_suffix(" until end of turn")?, None),
+    };
+    if let Some((p, q)) = parse_whole_pt_bonus(head) {
+        return Some(Ok((Value::Const(p), Value::Const(q), Duration::EndOfTurn)));
+    }
+    let (sign_p, sign_q) = parse_symbolic_pt_bonus(head)?;
+    let magnitude = match magnitude_phrase {
+        Some(phrase) => match parse_amount(phrase) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        },
+        None => Value::X,
+    };
+    Some(Ok((
+        signed_pt_value(sign_p, &magnitude),
+        signed_pt_value(sign_q, &magnitude),
+        Duration::EndOfTurn,
+    )))
 }
 
 // ---------------------------------------------------------------------------

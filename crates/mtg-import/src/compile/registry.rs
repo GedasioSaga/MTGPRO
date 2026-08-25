@@ -146,6 +146,8 @@ pub(super) const STATIC_RULES: &[StaticRule] = &[
     static_ability::grant_keywords,
     static_ability::cant_block,
     static_ability::cant_attack,
+    static_ability::cant_be_blocked,
+    static_ability::prevent_damage,
     static_ability::spell_cost_modifier,
 ];
 

@@ -284,14 +284,37 @@ fn applies(game: &Game, m: &DamageMultiplier, damage: &Damage, ctx: &EvalCtx) ->
 
 /// Por que este dano não vai ser causado, se for o caso.
 ///
-/// As duas prevenções que o motor modela hoje são característica do alvo, não
-/// habilidade com fonte: `StaticMod::PreventAllDamage` vira
-/// `Characteristics::prevent_all_damage` na camada 6, e Proteção é
-/// palavra-chave. Por isso a leitura é de `layers::characteristics` e não da
-/// varredura de `replacement` — ver a nota de módulo sobre CR 614 × CR 615.
+/// As prevenções que o motor modela hoje são característica do alvo, não
+/// habilidade com fonte: `StaticMod::PreventAllDamage` (e as duas variantes
+/// de escopo, `PreventCombatDamage`/`PreventNoncombatDamage`) viram
+/// `Characteristics::prevent_*` na camada 6, e Proteção é palavra-chave. Por
+/// isso a leitura é de `layers::characteristics` e não da varredura de
+/// `replacement` — ver a nota de módulo sobre CR 614 × CR 615.
+///
+/// Chamada de `to_object`/`to_player`, isto é, **depois** de `multiply` em
+/// `deal`: CR 615.6 manda o jogador afetado decidir prevenção depois de o
+/// evento já ter os modificadores de quantidade aplicados — "the next N
+/// damage" conta N do dano JÁ dobrado por Furnace of Rath, não N do dano
+/// impresso. `PreventAllDamage`/`PreventCombatDamage`/
+/// `PreventNoncombatDamage` são o escudo TOTAL (CR 615, sabor "(a)" — vale
+/// qualquer quantidade, então a ordem com `multiply` não muda o resultado
+/// aqui: dano dobrado ou não, um escudo total ainda barra tudo). A ordem só
+/// passa a importar de verdade no escudo de QUANTIDADE ("prevent the next N
+/// damage", sabor "(b)" da família) — Furnace of Rath + escudo de 2 dá
+/// `4 - 2 = 2` prevenindo depois de dobrar, e `(2 - 2) * 2 = 0` prevenindo
+/// antes. Esse escudo ainda não existe no motor (precisa de estado que
+/// decrementa por turno) — ver o mapa da rodada de PREVENÇÃO DE DANO. Este
+/// comentário fixa a decisão JÁ para quando ele for construído: entra no
+/// mesmo lugar que este `prevention_reason`, depois de `multiply`.
 fn prevention_reason(damage: &Damage, target: &Characteristics) -> Option<&'static str> {
     if target.prevent_all_damage {
         return Some("prevenido");
+    }
+    if target.prevent_combat_damage && damage.kind == DamageKind::Combat {
+        return Some("prevenido (dano de combate)");
+    }
+    if target.prevent_noncombat_damage && damage.kind == DamageKind::Noncombat {
+        return Some("prevenido (dano fora de combate)");
     }
     // CR 702.16c — Proteção previne o dano de uma fonte da cor nomeada.
     let protected = target.keywords.iter().any(|kw| match kw {

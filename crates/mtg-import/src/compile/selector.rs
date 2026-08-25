@@ -279,7 +279,22 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
     // o padrão do efeito — a frase não muda o conjunto, só o diz por extenso.
     // "of an opponent's choice" fica de fora de propósito: ali quem escolhe é
     // outro jogador, e o IR não carrega quem escolhe.
-    let phrase = phrase.strip_suffix(" of their choice").unwrap_or(phrase);
+    //
+    // "a creature of their choice with flying" (Run Afoul, Clip Wings): a
+    // marca também aparece no MEIO do sintagma, com um qualificador depois
+    // dela — não só no fim. Ela é ruído em qualquer posição, então sai como
+    // infixo quando não for sufixo; só aloca quando de fato casa infixo,
+    // para não pagar o custo na frase comum que não tem a marca no meio.
+    // (24/08/2026)
+    let owned_choice;
+    let phrase = if let Some(rest) = phrase.strip_suffix(" of their choice") {
+        rest
+    } else if phrase.contains(" of their choice ") {
+        owned_choice = phrase.replacen(" of their choice ", " ", 1);
+        owned_choice.as_str()
+    } else {
+        phrase
+    };
 
     // "creature you control that's a Wolf or a Werewolf": a oração relativa
     // restringe o conjunto que veio antes dela, e o corte tem de ser aqui,
