@@ -83,6 +83,54 @@ investigação técnica, que continua válida — só o "por que ainda não" cai
 | Commander chega na tela | medido ao vivo em mesa de 4: `.commander-dmg` em 3 jogadores, um deles **"2 2"** (dois comandantes contados em separado) |
 | **Força da IA** | **Heurístico × Aleatório 88,5%**; **Heurístico × Ganancioso 50,0% × 45,5%** — 200 partidas por par |
 
+## PLANO — `HumanAgent`: o usuário sentar na mesa (proposto 25/08, NÃO implementado)
+
+Frente 3 do critério de pronto. Hoje o jogo é **100% automático**; este é o
+maior buraco contra o que o usuário pediu. Regra 1 do `CLAUDE.md` exige plano
+antes de mudança arquitetural, e este é o plano — **falta aprovação**.
+
+### A costura já existe e não precisa ser reformada
+
+| Peça | Onde | O que já faz |
+|---|---|---|
+| `trait Agent` | `engine/mod.rs:61` | `decide(&Game, &Request, &[Action]) -> Action`, **síncrono** |
+| `SeededBot` | `mtg-server/src/bot.rs:17` | embrulha um `Box<dyn Agent>` por assento, resolvido por nome |
+| `sim::run_table_blocking` | chamado em `routes.rs:765` | roda em `spawn_blocking` — **thread própria, não o executor async** |
+| `sim_tx` | `routes.rs:729` | mpsc de `ServerFrame` que uma task async encaminha ao WebSocket |
+
+`decide` ser síncrono e a simulação rodar em `spawn_blocking` é o que torna
+isto barato: um `HumanAgent` cujo `decide` **bloqueia** num `recv()` não trava
+o executor, porque não está nele.
+
+### O que falta construir
+
+1. **Canal de volta.** Hoje o WebSocket é mão única depois do frame `start`.
+   Criar `mpsc::channel::<Escolha>` e dar o `Receiver` ao `HumanAgent`; a task
+   que já lê o socket vira produtora.
+2. **`HumanAgent::decide`** — emite `ServerFrame::Escolha { request, legal }`
+   por um clone do `sim_tx`, depois `blocking_recv()` até o cliente responder.
+3. **O cliente responde ÍNDICE, nunca uma `Action` reconstruída.** O servidor
+   valida `0 <= i < legal.len()` e usa `legal[i]`. Entrada de cliente é
+   hostil; um índice fora da faixa é rejeitado, não interpretado. Reconstruir
+   `Action` no cliente abriria uma segunda fonte de verdade das regras.
+4. **Auto-passar, e é aqui que mora o problema de verdade.** O motor chama
+   `decide` a cada passagem de prioridade — dezenas de vezes por turno. Sem
+   filtro o humano afoga em "passar? passar? passar?". É o mesmo problema que
+   o MTGO resolve com *stops*: só perguntar quando a escolha é não-trivial
+   (mais de uma opção com consequência), auto-passar no resto.
+5. **Desconexão e tempo limite.** `blocking_recv()` sem teto pendura a thread
+   para sempre se o socket morrer. Timeout que cai numa ação de bot, e o jogo
+   segue.
+
+### Riscos que eu levantaria antes de codar
+
+- **(4) é design de produto, não de engenharia**, e é o que decide se jogar é
+  agradável ou insuportável. Merece rodada própria com barra própria.
+- A partida deixa de ser determinística por semente quando um humano entra —
+  o replay por semente, que hoje é a base dos testes, só vale para mesa de
+  bots. Não é regressão, mas precisa ficar escrito.
+- Nada disto toca o motor. `mtg-core` não ganha dependência de rede.
+
 ## A IA, medida pela primeira vez (25/08)
 
 Duelo, 200 partidas por par, mesmo deck dos dois lados para isolar decisão,
