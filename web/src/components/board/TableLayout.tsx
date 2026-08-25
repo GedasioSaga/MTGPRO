@@ -437,7 +437,33 @@ function SeatPanel({
         >
           {player.id + 1}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[14px] text-ink-strong">{player.name}</span>
+        <span className="min-w-0 truncate text-[14px] text-ink-strong">{player.name}</span>
+
+        {/* `data-fx-hand`: a âncora de onde o `CastBeam` faz a mágica sair ao
+            ser conjurada. Sem ela, `fxAnchors.ts::handPoint` cai no fallback
+            `{x: w*0.5, y: h*0.1|0.9}` — metade da TELA, geometria de duelo —
+            e o feixe atravessa três quadrantes saindo do topo-centro em vez
+            do assento de quem conjurou. Medido: era o objeto MAIS brilhante
+            e maior da tela quando disparava, e em Commander dispara o tempo
+            todo.
+            A mão não é desenhada aqui (não cabe com quatro assentos), mas ela
+            TEM representação: esta contagem. É de onde a carta sai, do ponto
+            de vista de quem assiste.
+            Vive no cabeçalho, e não numa segunda linha: medido em `chrome.js`,
+            a linha própria custava 125px de um painel de 434 (28,8% do
+            quadrante) antes da primeira carta aparecer. O `flex-1` saiu do
+            nome e veio para cá — o nome trunca, esta contagem não, porque
+            "deck 8" e "deck 86" mudam a decisão de quem assiste. */}
+        <p className="caps text-hud flex-1 truncate text-ink-faint" data-fx-hand={player.id}>
+          mão {player.handCount} · deck {player.libraryCount} · terrenos{' '}
+          {player.landsPlayedThisTurn}/{player.maxLandsPerTurn}
+        </p>
+
+        {/* CR 903.10 — os 21 de dano de um mesmo comandante que decidem a
+            partida sem depender da vida. Até 3 fontes por jogador numa mesa
+            de 4, e cada uma é um selo curto, então cabe aqui: a segunda linha
+            onde isto morava deixou de existir. */}
+        <CommanderDamage damage={player.commanderDamage} cards={cards} />
 
         {player.hasLost ? (
           <span className="caps text-[10px] tracking-wide-caps text-danger">eliminado</span>
@@ -480,58 +506,22 @@ function SeatPanel({
         ) : null}
       </header>
 
-      <div className="flex items-center gap-2">
-        {/* `data-fx-hand`: a âncora de onde o `CastBeam` faz a mágica sair ao
-            ser conjurada. Sem ela, `fxAnchors.ts::handPoint` cai no fallback
-            `{x: w*0.5, y: h*0.1|0.9}` — metade da TELA, geometria de duelo —
-            e o feixe atravessa três quadrantes saindo do topo-centro em vez
-            do assento de quem conjurou. Medido: era o objeto MAIS brilhante
-            e maior da tela quando disparava, e em Commander dispara o tempo
-            todo.
-            A mão não é desenhada aqui (ficou de fora por espaço), mas ela TEM
-            representação: esta contagem. É de onde a carta sai, do ponto de
-            vista de quem assiste. */}
-        <p className="caps text-hud text-ink-faint" data-fx-hand={player.id}>
-          mão {player.handCount} · deck {player.libraryCount} · terrenos{' '}
-          {player.landsPlayedThisTurn}/{player.maxLandsPerTurn}
-        </p>
-        {/* CR 903.10 — os 21 de dano de um mesmo comandante que decidem a
-            partida sem depender da vida. Até 3 fontes por jogador numa mesa de
-            4, então fica na linha de contagens, não no cabeçalho já cheio. */}
-        <CommanderDamage damage={player.commanderDamage} cards={cards} />
-        {/* Cemitério e exílio como pilhas de verdade, não texto: mesmo par que
-            o tapete usa (`GraveyardPile`/`ExilePile` sobre `ZonePile`), só que
-            aqui o quadro não vem serigrafado — a caixa de tamanho fixo abaixo
-            faz esse papel para o `height:100%`/`width:100%` do `ZonePile`. A
-            mão em leque (`HandRow`) ficou de fora desta rodada: com até quatro
-            assentos na grade, um leque de sete a dez cartas por jogador não
-            cabe sem espremer o campo de batalha, que é a zona que decide a
-            partida. Caixa em `h-16 w-[46px]` (era `h-[54px] w-[38px]`): bônus
-            desta rodada — a miniatura de ~38px estava pequena demais pra
-            reconhecer a carta. O campo de batalha mede a própria caixa em
-            tempo real (`useElementSize`) e encolhe sozinho se sobrar menos
-            altura, então crescer aqui não reabre o corte que este arquivo
-            resolve. */}
-        <div className="ml-auto flex items-center gap-1.5">
-          {/* CR 903.6 — só aparece com carta dentro: some sozinha assim que o
-              comandante é lançado (a coroa em campo assume dali em diante) e
-              nunca aparece fora de Commander, onde a zona fica sempre vazia. */}
-          {commandIds.length > 0 ? (
-            <div className="h-16 w-[46px] shrink-0" title="Zona de comando">
-              <CommandZonePile ids={[...commandIds]} cards={cards} count={commandIds.length} side={pileSide} />
-            </div>
-          ) : null}
-          <div className="h-16 w-[46px] shrink-0" title="Cemitério">
-            <GraveyardPile ids={[...graveyardIds]} cards={cards} count={player.graveyardCount} side={pileSide} />
-          </div>
-          <div className="h-16 w-[46px] shrink-0" title="Exílio">
-            <ExilePile ids={[...exileIds]} cards={cards} count={player.exileCount} side={pileSide} />
-          </div>
-        </div>
-      </div>
-
-      <div
-        ref={fieldRef}
+      {/*
+        AS PILHAS DE ZONA VIRARAM COLUNA, NÃO LINHA.
+        Elas moravam numa segunda linha de `h-16` entre o cabeçalho e o campo.
+        Medido em `chrome.js`: do topo do painel até o topo da grade eram 125px
+        de um painel de 434 — 28,8% do quadrante gasto antes da primeira carta
+        aparecer, nos quatro assentos. Na barra (`docs/bar/`) essa informação
+        vive numa faixa fina de canto (SpellTable) ou numa tira central
+        compartilhada (Arena), nunca empilhada dentro de cada metade.
+        Coluna e não linha porque ALTURA é o recurso escasso aqui: a carta é
+        5:7, então cada pixel vertical vale 1,4 horizontal, e o painel tem
+        ~940px de largura contra ~434 de altura. Trocar 72px de altura por
+        ~54px de largura é troca boa por construção.
+      */}
+      <div className="flex min-h-0 flex-1 gap-2">
+        <div
+          ref={fieldRef}
         // SEM `overflow-y-auto`: quem assiste não rola quatro painéis ao
         // mesmo tempo enquanto os bots jogam a 4x — rolar é esconder. A
         // largura de coluna sai de `fitCardWidth` (medida contra a caixa
@@ -560,7 +550,12 @@ function SeatPanel({
         // nada muda — as fileiras já ocupam a altura toda.
         // `items-start`: a vaga da carta VIRADA é mais baixa (7:5, ver
         // `aspectRatio` abaixo) e a grade a esticaria de volta.
-        className="grid min-h-0 flex-1 content-center items-start justify-center gap-1.5 overflow-hidden"
+        // `min-w-0`: o pai virou flex-ROW (a coluna de pilhas ficou ao lado),
+        // então o `flex-1` daqui cresce na HORIZONTAL. Sem `min-w-0` o
+        // conteúdo da grade seria o piso de largura e o painel transbordaria
+        // em vez de a carta encolher — o mesmo `min-w-0` que a régua de fases
+        // precisou, pelo mesmo motivo. A altura vem do `stretch` da linha.
+        className="grid min-h-0 min-w-0 flex-1 content-center items-start justify-center gap-1.5 overflow-hidden"
         style={{ gridTemplateColumns: `repeat(auto-fit, ${cardWidth}px)` }}
       >
         {slots.length === 0 ? (
@@ -608,6 +603,36 @@ function SeatPanel({
             </div>
           ))
         )}
+        </div>
+
+        {/* Cemitério, exílio e zona de comando como pilhas de verdade, não
+            texto: mesmo par que o tapete usa (`GraveyardPile`/`ExilePile`
+            sobre `ZonePile`), só que aqui o quadro não vem serigrafado — a
+            caixa de tamanho fixo faz esse papel para o `height:100%`/
+            `width:100%` do `ZonePile`. A mão em leque (`HandRow`) continua
+            fora: com quatro assentos na grade, um leque de sete a dez cartas
+            por jogador não cabe sem espremer o campo, que é a zona que decide
+            a partida.
+            `w-[46px]`: a miniatura de ~38px estava pequena demais pra
+            reconhecer a carta. O campo mede a própria caixa em tempo real
+            (`useElementSize`), então esta coluna sair da altura e entrar na
+            largura não reabre o corte — `fitCardWidth` recalcula sozinho. */}
+        <aside className="flex w-[46px] shrink-0 flex-col justify-start gap-1.5">
+          {/* CR 903.6 — só aparece com carta dentro: some sozinha assim que o
+              comandante é lançado (a coroa em campo assume dali em diante) e
+              nunca aparece fora de Commander, onde a zona fica sempre vazia. */}
+          {commandIds.length > 0 ? (
+            <div className="h-16 w-[46px] shrink-0" title="Zona de comando">
+              <CommandZonePile ids={[...commandIds]} cards={cards} count={commandIds.length} side={pileSide} />
+            </div>
+          ) : null}
+          <div className="h-16 w-[46px] shrink-0" title="Cemitério">
+            <GraveyardPile ids={[...graveyardIds]} cards={cards} count={player.graveyardCount} side={pileSide} />
+          </div>
+          <div className="h-16 w-[46px] shrink-0" title="Exílio">
+            <ExilePile ids={[...exileIds]} cards={cards} count={player.exileCount} side={pileSide} />
+          </div>
+        </aside>
       </div>
     </section>
   )
