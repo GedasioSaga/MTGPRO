@@ -6,6 +6,7 @@ import { Hud } from '../hud/Hud'
 import { MatchSetup } from '../hud/MatchSetup'
 import { StatsPanel } from '../hud/StatsPanel'
 import { VoltarAoMenu } from '../nav/VoltarAoMenu'
+import { ChoicePanel } from './ChoicePanel'
 import { FxLayer } from '../../fx/FxLayer'
 import { useMatchStore } from '../../state/matchStore'
 
@@ -97,6 +98,10 @@ export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement 
 
       <Hud />
       <FxLayer />
+      {/* Depois do `FxLayer` e antes do `MatchSetup`: a pergunta cobre a mesa
+          e os efeitos, mas nao a tela de abertura, que so aparece quando nao
+          ha partida — e sem partida nao ha pergunta. */}
+      <ChoicePanel />
       <MatchSetup onVoltarAoMenu={onVoltarAoMenu} />
 
       {/* Enquanto a tela de abertura está em cena ela tem a própria saída; aqui

@@ -5,6 +5,7 @@ import { registrarFimDePartida } from '../components/profile/historico'
 import { suggestedDurationMs } from '../types/protocol'
 import type {
   CardView,
+  ChoiceFrame,
   DoneFrame,
   GameView,
   MatchEvent,
@@ -62,8 +63,18 @@ export interface MatchStore {
   outcome: Outcome
   turnsPlayed: number
   durationMs: number
+  /**
+   * A pergunta em aberto para o assento humano, ou `null`.
+   *
+   * So aparece depois que a fila de eventos esvazia: o motor manda o `choice`
+   * logo atras dos eventos que o antecedem, e revelar antes faria voce decidir
+   * sem ter visto o que aconteceu. Ver `revelarEscolha`.
+   */
+  choice: ChoiceFrame | null
 
   start: (setup: TableSetup) => void
+  /** Responde a pergunta em aberto. `index` e posicao em `choice.options`. */
+  answerChoice: (index: number) => void
   pause: () => void
   resume: () => void
   setSpeed: (speed: number) => void
@@ -82,6 +93,9 @@ let socket: MatchSocket | null = null
 let timer: ReturnType<typeof setTimeout> | null = null
 let queue: QueuedEvent[] = []
 let pendingDone: DoneFrame | null = null
+// Fora da store pelo mesmo motivo que `pendingDone`: enquanto a fila de
+// eventos nao esvazia, isto nao e estado renderizavel — e um recado guardado.
+let pendingChoice: ChoiceFrame | null = null
 
 export const useMatchStore = create<MatchStore>((set, get) => ({
   view: null,
@@ -100,12 +114,14 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
   outcome: 'Ongoing',
   turnsPlayed: 0,
   durationMs: 0,
+  choice: null,
 
   start: (setup) => {
     const { format, seats, seed, speed } = setup
     clearTimer()
     queue = []
     pendingDone = null
+    pendingChoice = null
     socket?.close()
 
     set({
@@ -125,6 +141,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
       outcome: 'Ongoing',
       turnsPlayed: 0,
       durationMs: 0,
+      choice: null,
     })
 
     socket = new MatchSocket({
@@ -138,6 +155,26 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
       seed,
       speed: clampSpeed(speed),
     })
+  },
+
+  answerChoice: (index) => {
+    const aberta = get().choice
+    if (aberta === null) return
+    // `seq` volta igual ao que veio. Sem ele, uma resposta atrasada seria
+    // consumida pela pergunta seguinte — voce clicaria numa e veria o efeito
+    // na outra. Quem descarta e o servidor (`human.rs`); aqui so se devolve
+    // o numero que ele mandou.
+    socket?.send({ type: 'choice', seq: aberta.seq, index })
+    // `playing: true` NAO e redundante. `revelarEscolha` poe `false` para
+    // parar a animacao enquanto voce decide, e `kick` retorna cedo quando
+    // `playing` e falso — sem devolver o `true` aqui, responder destravava o
+    // MOTOR e deixava a TELA parada para sempre. Medido no navegador: turno
+    // travado em 1 depois de responder o mulligan, com backend e frontend
+    // ambos de testes verdes.
+    set({ choice: null, playing: true })
+    // A fila estava parada esperando voce. Sem isto o proximo lote de eventos
+    // ficaria enfileirado sem ninguem consumindo.
+    kick(set, get)
   },
 
   pause: () => {
@@ -175,6 +212,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
     socket = null
     queue = []
     pendingDone = null
+    pendingChoice = null
   },
 }))
 
@@ -211,6 +249,13 @@ function handleFrame(frame: ServerFrame, set: SetState, get: GetState): void {
 
     case 'done':
       pendingDone = frame
+      break
+
+    case 'choice':
+      // Guardado, nao mostrado. O motor manda o `choice` logo atras dos
+      // eventos que o antecedem, e a fila ainda esta drenando: revelar agora
+      // faria voce decidir sem ter visto o que aconteceu.
+      pendingChoice = frame
       break
 
     case 'error':
@@ -256,6 +301,7 @@ function kick(set: SetState, get: GetState): void {
   if (!get().playing) return
   if (queue.length === 0) {
     finalizeIfDone(set, get)
+    revelarEscolha(set, get)
     return
   }
   timer = setTimeout(() => tick(set, get), MIN_FRAME_MS)
@@ -267,6 +313,7 @@ function tick(set: SetState, get: GetState): void {
   const consumed = consumeOne(set, get)
   if (consumed === null) {
     finalizeIfDone(set, get)
+    revelarEscolha(set, get)
     return
   }
   const hold = Math.max(MIN_FRAME_MS, suggestedDurationMs(consumed) / get().speed)
@@ -295,8 +342,29 @@ function consumeOne(set: SetState, get: GetState): MatchEvent | null {
   }
 
   set(patch)
-  if (queue.length === 0) finalizeIfDone(set, get)
+  if (queue.length === 0) {
+    finalizeIfDone(set, get)
+    revelarEscolha(set, get)
+  }
   return head.event
+}
+
+/**
+ * Revela a pergunta guardada quando a fila de eventos acaba.
+ *
+ * Chamada nos mesmos pontos que `finalizeIfDone` porque as duas respondem a
+ * mesma condicao — "a animacao acabou de contar o que aconteceu" — e por isso
+ * `kick`, `tick` e `consumeOne` chamam as duas. Uma pergunta que ficasse presa
+ * aqui travaria a partida INTEIRA: a thread do servidor esta bloqueada
+ * esperando, e os outros jogadores esperam junto.
+ */
+function revelarEscolha(set: SetState, get: GetState): void {
+  if (pendingChoice === null || queue.length > 0) return
+  const pergunta = pendingChoice
+  pendingChoice = null
+  clearTimer()
+  set({ choice: pergunta, playing: false })
+  void get
 }
 
 function finalizeIfDone(set: SetState, get: GetState): void {

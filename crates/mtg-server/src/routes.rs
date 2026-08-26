@@ -32,9 +32,10 @@ use mtg_cards::Format;
 use mtg_format::{validate_with, CatalogLegality, LegalitySource, ScryfallLegality, Violation};
 
 use crate::catalog::DeckInfo;
+use crate::human::{LigacaoHumana, Resposta};
 use crate::protocol::{
-    ClientMessage, DeckLegality, DeckSummary, FormatSummary, HealthResponse, SeatRequest,
-    ServerFrame,
+    ClientMessage, DeckLegality, DeckSummary, FormatSummary, HealthResponse, Perspective,
+    SeatRequest, ServerFrame,
 };
 use crate::sim::{self, MatchRequest, Seat, TableRequest, MAX_SEATS, MIN_SEATS};
 
@@ -715,6 +716,13 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
 
     let control = Arc::new(PlaybackControl::new());
     let mut playback: Option<tokio::task::JoinHandle<()>> = None;
+    // Lado de escrita do canal de volta, vivo entre iterações do laço: o frame
+    // `start` cria o par e guarda o `Sender` aqui, e os frames `choice` que
+    // chegam depois empurram por ele. `std::sync::mpsc` e não o do tokio
+    // porque o outro lado precisa de `recv_timeout` — o do tokio tem
+    // `blocking_recv`, mas sem prazo, e sem prazo uma aba fechada segura a
+    // thread da partida para sempre.
+    let mut respostas: Option<std::sync::mpsc::Sender<Resposta>> = None;
 
     while let Some(Ok(msg)) = ws_rx.next().await {
         let Message::Text(text) = msg else { continue };
@@ -754,15 +762,33 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                         seed,
                     };
                     tokio::task::spawn_blocking(move || sim::run_match_blocking(db, req, sim_tx));
+                    respostas = None;
                 } else {
-                    let req = match build_table(&state, &seats, format.as_deref(), observer, seed) {
-                        Ok(req) => req,
-                        Err(message) => {
-                            send_error(&out_tx, &message).await;
-                            continue;
-                        }
-                    };
-                    tokio::task::spawn_blocking(move || sim::run_table_blocking(db, req, sim_tx));
+                    let (req, assento_humano) =
+                        match build_table(&state, &seats, format.as_deref(), observer, seed) {
+                            Ok(par) => par,
+                            Err(message) => {
+                                send_error(&out_tx, &message).await;
+                                continue;
+                            }
+                        };
+                    // O par só nasce quando alguém pediu o assento. Sem
+                    // humano na mesa, `ligacao` é `None` e a partida roda
+                    // exatamente como antes — nenhum caminho novo.
+                    let ligacao = assento_humano.map(|assento| {
+                        let (tx, rx) = std::sync::mpsc::channel::<Resposta>();
+                        respostas = Some(tx);
+                        LigacaoHumana { assento, respostas: rx }
+                    });
+                    if ligacao.is_none() {
+                        // Partida anterior podia ter humano; esta não tem.
+                        // Deixar o `Sender` velho vivo faria um `choice`
+                        // atrasado cair num canal que ninguém lê.
+                        respostas = None;
+                    }
+                    tokio::task::spawn_blocking(move || {
+                        sim::run_table_blocking(db, req, sim_tx, ligacao)
+                    });
                 }
 
                 control.reset();
@@ -774,6 +800,25 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             Ok(ClientMessage::Pause) => control.pause(),
             Ok(ClientMessage::Resume) => control.resume(),
             Ok(ClientMessage::Step) => control.step(),
+            Ok(ClientMessage::Choice { seq, index }) => {
+                // Sem validar índice aqui de propósito: quem sabe quantas
+                // opções a pergunta em aberto tinha é o agente, que também
+                // sabe qual `seq` está esperando. Duplicar a checagem em dois
+                // lugares é como as duas versões divergem — a do agente é a
+                // que manda porque é a que tem o contexto.
+                match &respostas {
+                    Some(tx) => {
+                        if tx.send(Resposta { seq, index }).is_err() {
+                            // A partida acabou e o agente foi dropado.
+                            // Silêncio: o cliente clicou tarde, não errou.
+                            respostas = None;
+                        }
+                    }
+                    None => {
+                        send_error(&out_tx, "não há assento humano nesta partida").await;
+                    }
+                }
+            }
             Err(err) => {
                 send_error(&out_tx, &format!("mensagem inválida: {err}")).await;
             }
@@ -791,6 +836,19 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
 /// `MatchEvent::suggested_duration_ms` dividido pela velocidade pedida.
 /// `Init`/`Error` passam direto; só `Events` é pausável — pausar antes da
 /// partida começar ou depois que ela termina não faz sentido.
+///
+/// `Choice` também passa direto, e tem que passar: ele é a pergunta ao humano,
+/// e a thread da simulação está BLOQUEADA esperando a resposta. Atrasá-lo pelo
+/// ritmo de animação seria atrasar o próprio jogador. A ordem continua certa
+/// porque ele vem pelo mesmo canal, atrás dos eventos que o antecedem — o
+/// jogador vê o que aconteceu antes de decidir.
+///
+/// Consequência de pausar com humano na mesa: `gate()` segura os `Events`, o
+/// canal enche, e o `blocking_send` do `Choice` fica preso atrás deles. Ou
+/// seja, pausar congela a sua própria vez também. É o comportamento certo
+/// para quem assiste e estranho para quem joga, e fica anotado porque a
+/// correção (não deixar pausar quando o assento é humano) é decisão de
+/// produto, não de código.
 async fn playback_loop(
     mut rx: mpsc::Receiver<ServerFrame>,
     out: mpsc::Sender<Message>,
@@ -830,7 +888,11 @@ fn build_table(
     format: Option<&str>,
     observer: mtg_core::view::Observer,
     seed: u64,
-) -> Result<TableRequest, String> {
+    // `Option<usize>` no retorno: o índice do assento que pediu `human`. Sai
+    // daqui junto com a mesa, e não num campo de `TableRequest`, porque quem
+    // liga o assento ao socket é `handle_socket` — `TableRequest` atravessa
+    // para a thread bloqueante e não sabe o que é um WebSocket.
+) -> Result<(TableRequest, Option<usize>), String> {
     let slug = format.unwrap_or_else(|| Format::Casual.slug());
     let Some(format) = Format::from_slug(slug) else {
         return Err(format!("formato desconhecido: {slug}"));
@@ -849,6 +911,7 @@ fn build_table(
     let mut problems: Vec<String> = Vec::new();
     let mut built: Vec<Seat> = Vec::new();
     let mut taken: Vec<String> = Vec::new();
+    let mut humano: Option<usize> = None;
 
     for (index, request) in seats.iter().enumerate() {
         let position = index + 1;
@@ -873,7 +936,21 @@ fn build_table(
             None => deck.commander_id,
         };
 
+        // O bot do assento humano NÃO é ignorado: ele vira a reserva que
+        // decide quando o jogador desconecta ou deixa o prazo passar (ver
+        // `human.rs`). Por isso a linha abaixo é a mesma nos dois casos.
         let bot = request.bot.clone().unwrap_or_else(|| mtg_ai::DEFAULT_BOT.to_string());
+        if request.human {
+            if humano.is_some() {
+                problems.push(
+                    "só um assento pode ser humano: a conexão é uma só e não haveria \
+                     como saber de quem é a resposta que chega"
+                        .to_string(),
+                );
+            } else {
+                humano = Some(built.len());
+            }
+        }
         let mut seat =
             Seat::new(unique_name(&deck.name, &mut taken), deck.cards.clone()).with_bot(bot);
         if let Some(id) = commander {
@@ -891,11 +968,21 @@ fn build_table(
         return Err(problems.join("\n"));
     }
 
+    // Com humano na mesa, a transmissão é DELE, não a que o frame pediu.
+    // Não é preferência: `perspective` decide qual mão vem aberta no
+    // `GameView`, e alguém jogando o assento 3 enquanto recebe a visão do
+    // jogador 1 não veria as próprias cartas e veria as de outro. O cliente
+    // não precisa mandar nada — o certo é derivável, e derivar é melhor que
+    // pedir para o cliente acertar.
+    let observer = match humano {
+        Some(index) => Perspective::for_seat(index).observer(),
+        None => observer,
+    };
     let table = TableRequest { seats: built, format, seed, observer };
     // Cinto e suspensório: `run_table_blocking` revalida, mas responder aqui
     // dá a mensagem antes de gastar uma thread bloqueante.
     table.validate().map_err(|err| err.to_string())?;
-    Ok(table)
+    Ok((table, humano))
 }
 
 /// Nome de assento único. Dois assentos com o mesmo deck teriam o mesmo nome, e
@@ -1183,12 +1270,106 @@ mod tests {
     }
 
     fn seat(deck: &str) -> SeatRequest {
-        SeatRequest { deck: deck.to_string(), bot: None, commander: None }
+        SeatRequest { deck: deck.to_string(), bot: None, commander: None, human: false }
     }
 
+    /// Descarta o assento humano de propósito: os testes de montagem de mesa
+    /// perguntam sobre a MESA, e quem cuida do humano é `mesa_com_humano`
+    /// logo abaixo. Espalhar `.0` por vinte asserções só ia esconder o que
+    /// cada uma checa.
     fn commander_table(state: &AppState, count: usize) -> Result<TableRequest, String> {
+        mesa_com_humano(state, count).map(|(table, _)| table)
+    }
+
+    fn mesa_com_humano(
+        state: &AppState,
+        count: usize,
+    ) -> Result<(TableRequest, Option<usize>), String> {
         let seats: Vec<SeatRequest> = (0..count).map(|_| seat("conclave-of-emmara")).collect();
         build_table(state, &seats, Some("commander"), Observer::Spectator, 7)
+    }
+
+    #[test]
+    fn assento_humano_e_achado_pelo_indice() {
+        let state = table_state();
+        let mut seats: Vec<SeatRequest> =
+            (0..4).map(|_| seat("conclave-of-emmara")).collect();
+        seats[2].human = true;
+        let (_, humano) =
+            build_table(&state, &seats, Some("commander"), Observer::Spectator, 7)
+                .expect("mesa de quatro em Commander devia montar");
+        assert_eq!(humano, Some(2));
+    }
+
+    #[test]
+    fn sem_pedido_nenhum_assento_e_humano() {
+        let state = table_state();
+        let (_, humano) = mesa_com_humano(&state, 4).expect("mesa devia montar");
+        assert_eq!(humano, None, "mesa só de bots não pode nascer com humano");
+    }
+
+    /// Duas respostas chegando pela mesma conexão não teriam como ser
+    /// atribuídas ao assento certo. Recusar é a única saída honesta — o
+    /// contrário seria adivinhar.
+    #[test]
+    fn dois_assentos_humanos_sao_recusados() {
+        let state = table_state();
+        let mut seats: Vec<SeatRequest> =
+            (0..4).map(|_| seat("conclave-of-emmara")).collect();
+        seats[0].human = true;
+        seats[3].human = true;
+        let erro = build_table(&state, &seats, Some("commander"), Observer::Spectator, 7)
+            .expect_err("dois humanos deviam ser recusados");
+        assert!(erro.contains("só um assento pode ser humano"), "mensagem foi: {erro}");
+    }
+
+    /// Quem senta no assento 3 tem que ver a MÃO DELE.
+    ///
+    /// `perspective` decide qual mão vem aberta no `GameView`. Com o padrão
+    /// (`player0`) e o humano no assento 3, ele jogaria sem ver as próprias
+    /// cartas e vendo as de outro — pior que não ver mão nenhuma. Por isso o
+    /// observador é derivado do assento e ignora o que o frame pediu.
+    #[test]
+    fn a_transmissao_segue_o_assento_humano() {
+        let state = table_state();
+        for assento in 0..4usize {
+            let mut seats: Vec<SeatRequest> =
+                (0..4).map(|_| seat("conclave-of-emmara")).collect();
+            seats[assento].human = true;
+            let (table, humano) = build_table(
+                &state,
+                &seats,
+                Some("commander"),
+                // De propósito o "errado": mesmo pedindo espectador, a mesa
+                // com humano transmite a visão dele.
+                Observer::Spectator,
+                7,
+            )
+            .expect("mesa devia montar");
+            assert_eq!(humano, Some(assento));
+            assert_eq!(
+                table.observer,
+                Observer::Player(mtg_core::ids::PlayerId(assento as u8)),
+                "assento {assento} não recebeu a própria visão",
+            );
+        }
+    }
+
+    /// O bot pedido para o assento humano não é descartado: ele vira a
+    /// reserva que decide se o jogador cair. Sem isto, uma desconexão
+    /// prenderia também os OUTROS jogadores da mesa.
+    #[test]
+    fn assento_humano_mantem_o_bot_como_reserva() {
+        let state = table_state();
+        let mut seats: Vec<SeatRequest> =
+            (0..4).map(|_| seat("conclave-of-emmara")).collect();
+        seats[1].human = true;
+        seats[1].bot = Some("greedy".to_string());
+        let (table, humano) =
+            build_table(&state, &seats, Some("commander"), Observer::Spectator, 7)
+                .expect("mesa devia montar");
+        assert_eq!(humano, Some(1));
+        assert_eq!(table.seats[1].bot, "greedy");
     }
 
     /// Cliente antigo manda `deckA`/`deckB` e mais nada. Se isto quebrar, a
@@ -1300,7 +1481,7 @@ mod tests {
         let state = table_state();
         let seats = vec![seat("goblin-onslaught"), seat("azorius-control")];
         let table = match build_table(&state, &seats, None, Observer::Spectator, 1) {
-            Ok(t) => t,
+            Ok((t, _)) => t,
             Err(err) => panic!("duelo casual devia montar: {err}"),
         };
         assert_eq!(table.format, Format::Casual);
@@ -1339,7 +1520,7 @@ mod tests {
         let mut seats = vec![seat("conclave-of-emmara"), seat("conclave-of-emmara")];
         seats[0].commander = Some("Adeliz, the Cinder Wind".to_string());
         let table = match build_table(&state, &seats, Some("commander"), Observer::Spectator, 1) {
-            Ok(t) => t,
+            Ok((t, _)) => t,
             Err(err) => panic!("troca de comandante devia montar: {err}"),
         };
         let esperado = state.db.id_by_name("Adeliz, the Cinder Wind");
@@ -1361,7 +1542,7 @@ mod tests {
         let mut seats = vec![seat("conclave-of-emmara"), seat("storm-of-adeliz")];
         seats[0].bot = Some("greedy".to_string());
         let table = match build_table(&state, &seats, Some("commander"), Observer::Spectator, 1) {
-            Ok(t) => t,
+            Ok((t, _)) => t,
             Err(err) => panic!("mesa devia montar: {err}"),
         };
         assert_eq!(table.seats[0].bot, "greedy");

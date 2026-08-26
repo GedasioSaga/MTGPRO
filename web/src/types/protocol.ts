@@ -507,7 +507,41 @@ export interface ErrorFrame {
   message: string
 }
 
-export type ServerFrame = InitFrame | EventsFrame | DoneFrame | ErrorFrame
+/**
+ * Uma opção legal, já rotulada pelo servidor.
+ *
+ * O rótulo vem pronto de propósito (`human.rs`): só o motor consegue resolver
+ * `ObjectId` para nome de carta COM as camadas aplicadas — uma criatura
+ * copiada ou encantada se chama outra coisa. O cliente desenha texto; ele não
+ * interpreta regra.
+ */
+export interface ChoiceOption {
+  index: number
+  label: string
+  /** Objetos que a opção toca, para destacar as cartas no campo. */
+  objects: number[]
+}
+
+/**
+ * O motor parou e está esperando você.
+ *
+ * A thread da simulação fica BLOQUEADA até chegar a resposta ou estourar
+ * `timeoutMs`, quando um bot decide no seu lugar. Responder é `sendChoice`.
+ */
+export interface ChoiceFrame {
+  type: 'choice'
+  /** Número da pergunta. Tem que voltar igual, senão o servidor descarta —
+   *  é o que impede uma resposta atrasada virar resposta da pergunta
+   *  seguinte. */
+  seq: number
+  /** Assento de quem decide. */
+  player: number
+  prompt: string
+  options: ChoiceOption[]
+  timeoutMs: number
+}
+
+export type ServerFrame = InitFrame | EventsFrame | DoneFrame | ErrorFrame | ChoiceFrame
 
 /** Um assento pedido no frame `start`. */
 export interface SeatFrame {
@@ -515,6 +549,10 @@ export interface SeatFrame {
   bot: string
   /** CR 903.3 — só em Commander; ausente usa o comandante da própria lista. */
   commander?: string
+  /** Quem senta aqui é o usuário. Só um assento por partida — o servidor
+   *  recusa o segundo, porque a conexão é uma só e não haveria como saber de
+   *  quem é a resposta que chega. */
+  human?: boolean
 }
 
 /**
@@ -539,12 +577,22 @@ export type ClientFrame =
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'step' }
+  /** Resposta a um `ChoiceFrame`. `index` é posição na lista `options` que o
+   *  servidor mandou — nunca uma ação remontada aqui. O cliente não decide o
+   *  que é legal; se decidisse, as regras teriam duas fontes de verdade. */
+  | { type: 'choice'; seq: number; index: number }
 
 /** Guarda de runtime: JSON de rede não é confiável só porque tem tipo. */
 export function isServerFrame(value: unknown): value is ServerFrame {
   if (typeof value !== 'object' || value === null) return false
   const tag = (value as { type?: unknown }).type
   if (tag === 'error') return typeof (value as { message?: unknown }).message === 'string'
+  if (tag === 'choice') {
+    // Checa o que a tela vai INDEXAR. Um `choice` sem `options` derrubaria o
+    // painel no `.map`, e o frame vem da rede — tipo não é garantia.
+    const f = value as { options?: unknown; seq?: unknown }
+    return Array.isArray(f.options) && typeof f.seq === 'number'
+  }
   return tag === 'init' || tag === 'events' || tag === 'done'
 }
 

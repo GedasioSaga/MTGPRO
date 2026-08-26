@@ -11,6 +11,7 @@
 //! "Protocolo de rede".
 
 mod bot;
+mod human;
 // `catalog` e `protocol` são públicos porque seus tipos aparecem na assinatura
 // de `AppState` e das rotas: mantê-los privados num crate de biblioteca dispara
 // `private_interfaces`.

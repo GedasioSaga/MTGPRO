@@ -32,6 +32,7 @@ use tokio::sync::mpsc::Sender;
 use tracing::warn;
 
 use crate::bot::SeededBot;
+use crate::human::{HumanAgent, LigacaoHumana};
 use crate::protocol::ServerFrame;
 
 /// CR 100.4a — duelo é o mínimo; quatro é o teto que a mesa de Commander
@@ -244,7 +245,18 @@ fn seat_seed(seed: u64, index: usize) -> u64 {
 /// Roda a mesa do início ao fim, mandando `Init`, `Events*` e `Done` pelo
 /// canal. Chamar de dentro de `tokio::task::spawn_blocking` — a função em si
 /// bloqueia a thread até a partida acabar.
-pub fn run_table_blocking(db: Arc<CardDatabase>, req: TableRequest, tx: Sender<ServerFrame>) {
+///
+/// `humano` liga UM assento ao WebSocket em vez de a um bot. Vem por
+/// parâmetro, e não dentro de `TableRequest`, porque ele carrega um
+/// `Receiver`, que não é `Clone` nem `Debug` — e `TableRequest` é as duas
+/// coisas, das quais os testes dependem. Assento fora da faixa é ignorado (o
+/// assento vira bot) em vez de derrubar a partida: o índice vem do cliente.
+pub fn run_table_blocking(
+    db: Arc<CardDatabase>,
+    req: TableRequest,
+    tx: Sender<ServerFrame>,
+    humano: Option<LigacaoHumana>,
+) {
     if let Err(err) = req.validate() {
         let _ = tx.blocking_send(ServerFrame::Error { message: err.to_string() });
         return;
@@ -253,6 +265,10 @@ pub fn run_table_blocking(db: Arc<CardDatabase>, req: TableRequest, tx: Sender<S
     let config = req.config();
     let names = req.player_names();
     let cursor = Arc::new(AtomicUsize::new(0));
+
+    // `Option::take` porque o `Receiver` não é clonável: ele sai daqui e entra
+    // no agente do assento certo, uma vez só.
+    let mut humano = humano.filter(|l| l.assento < req.seats.len());
 
     let mut players = Vec::with_capacity(req.seats.len());
     let mut agents: Vec<Box<dyn Agent>> = Vec::with_capacity(req.seats.len());
@@ -267,9 +283,23 @@ pub fn run_table_blocking(db: Arc<CardDatabase>, req: TableRequest, tx: Sender<S
             &seat.bot,
             seat_seed(req.seed, index),
         );
+        let e_o_humano = humano.as_ref().is_some_and(|l| l.assento == index);
+        let decisor: Box<dyn Agent> = match e_o_humano.then(|| humano.take()).flatten() {
+            // O bot do assento vira a RESERVA do humano, não desaparece: se
+            // ele desconectar ou não responder no prazo, alguém tem que
+            // decidir — senão os OUTROS jogadores também ficam presos.
+            Some(ligacao) => Box::new(HumanAgent::new(
+                seat.name.clone(),
+                index,
+                tx.clone(),
+                ligacao.respostas,
+                Box::new(bot),
+            )),
+            None => Box::new(bot),
+        };
         agents.push(Box::new(StreamingAgent {
             observer: req.observer,
-            inner: Box::new(bot),
+            inner: decisor,
             tx: tx.clone(),
             cursor: cursor.clone(),
         }));
@@ -313,7 +343,7 @@ pub fn run_table_blocking(db: Arc<CardDatabase>, req: TableRequest, tx: Sender<S
 
 /// Atalho de duelo, que é o que `routes.rs` chama hoje.
 pub fn run_match_blocking(db: Arc<CardDatabase>, req: MatchRequest, tx: Sender<ServerFrame>) {
-    run_table_blocking(db, req.into_table(), tx);
+    run_table_blocking(db, req.into_table(), tx, None);
 }
 
 #[cfg(test)]

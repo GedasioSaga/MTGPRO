@@ -104,6 +104,16 @@ interface SeatChoice {
   deck: string
   bot: BotKind
   commander: string
+  /**
+   * Voce senta aqui. So UM assento por mesa: a conexao e uma so, e duas
+   * respostas chegando por ela nao teriam como ser atribuidas ao assento
+   * certo. O servidor tambem recusa (`build_table`), mas a tela nao deixa
+   * chegar la — marcar o segundo desmarca o primeiro.
+   *
+   * O bot do assento continua escolhido e importa: ele vira a RESERVA que
+   * decide se voce desconectar ou deixar o prazo passar.
+   */
+  human: boolean
 }
 
 /** O que impede um assento de entrar na mesa, já em texto de tela. */
@@ -156,6 +166,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
     FALLBACK_DECKS.slice(0, MAX_SEATS).map((deck) => ({
       deck: deck.id,
       bot: 'heuristic' as BotKind,
+      human: false,
       commander: '',
     })),
   )
@@ -261,7 +272,14 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
 
   const patchSeat = useCallback((index: number, patch: Partial<SeatChoice>) => {
     setSeats((current) =>
-      current.map((seat, i) => (i === index ? { ...seat, ...patch } : seat)),
+      current.map((seat, i) => {
+        if (i === index) return { ...seat, ...patch }
+        // Marcar um assento como seu DESMARCA os outros. A exclusividade vive
+        // aqui, e nao numa validacao que reprova depois: a mesa nunca chega a
+        // um estado invalido, entao nao ha o que explicar ao usuario.
+        if (patch.human === true) return { ...seat, human: false }
+        return seat
+      }),
     )
   }, [])
 
@@ -290,6 +308,9 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
       const frames: SeatFrame[] = activeSeats.map((seat) => {
         const frame: SeatFrame = { deck: seat.deck, bot: seat.bot }
         if (seat.commander.length > 0) frame.commander = seat.commander
+        // So vai no fio quando e verdade: `human: false` em quatro assentos
+        // seria ruido num frame que o cliente antigo tambem manda.
+        if (seat.human) frame.human = true
         return frame
       })
       start({ format: formatSlug, seats: frames, seed, speed })
@@ -711,7 +732,22 @@ function SeatColumn({
         />
       ) : null}
 
-      <div className="mt-3" role="radiogroup" aria-label={`Bot do jogador ${index + 1}`}>
+      {/* Quem senta. Fica ACIMA da escolha de bot de proposito: marcado, o
+          bot deixa de ser o adversario e vira a sua reserva, e a ordem de
+          leitura tem que contar essa historia na ordem certa. */}
+      <button
+        type="button"
+        aria-pressed={seat.human}
+        className={clsx(
+          'metal-plate accent-ring mt-3 w-full rounded-md px-3 py-2 text-[13px]',
+          seat.human ? 'text-accent-bright' : 'text-ink-muted',
+        )}
+        onClick={() => onPatch(index, { human: !seat.human })}
+      >
+        {seat.human ? 'Voce joga neste assento' : 'Eu jogo neste assento'}
+      </button>
+
+      <div className="mt-3" role="radiogroup" aria-label={seat.human ? `Reserva do jogador ${index + 1}` : `Bot do jogador ${index + 1}`}>
         <div className="metal-well flex gap-1 rounded-md p-1">
           {BOTS.map((option) => (
             <Segment
@@ -725,7 +761,9 @@ function SeatColumn({
           ))}
         </div>
         <p className="mt-2 text-[12px] leading-4 text-ink-faint">
-          {BOTS.find((option) => option.kind === seat.bot)?.blurb}
+          {seat.human
+            ? 'Decide por voce se a conexao cair ou o prazo passar.'
+            : BOTS.find((option) => option.kind === seat.bot)?.blurb}
         </p>
       </div>
 

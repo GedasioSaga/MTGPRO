@@ -354,3 +354,41 @@ Cliente envia:
 
 REST: `GET /api/decks` lista decks disponíveis; `GET /api/cards` devolve o catálogo
 (`CardDef[]`) para a UI renderizar texto e arte.
+
+### O assento humano
+
+Um assento do frame `start` pode pedir `"human": true`. **Só um por partida** — a
+conexão é uma só, e duas respostas chegando por ela não teriam como ser
+atribuídas ao assento certo; o servidor recusa a segunda com `error`.
+
+Com humano na mesa o motor **para** e pergunta:
+
+```jsonc
+{ "type": "choice", "seq": 7, "player": 2, "prompt": "Sua vez de agir",
+  "options": [ { "index": 0, "label": "Passar", "objects": [] },
+               { "index": 1, "label": "Conjurar Volcanic Hammer em Goblin", "objects": [41] } ],
+  "timeoutMs": 120000 }
+```
+
+```jsonc
+{ "type": "choice", "seq": 7, "index": 1 }
+```
+
+Quatro regras que não são detalhe de implementação:
+
+1. **A resposta é ÍNDICE, nunca uma ação remontada pelo cliente.** Remontar
+   daria ao cliente voz sobre o que é legal, e as regras passariam a ter duas
+   fontes de verdade — sendo a mais fácil de corromper justamente a que o
+   usuário controla.
+2. **`seq` volta igual.** Sem ele, uma resposta que chega depois do prazo fica
+   no canal e é consumida pela pergunta seguinte: você clica numa e vê o efeito
+   na outra.
+3. **Nem toda decisão vira pergunta.** O motor pede prioridade dezenas de vezes
+   por turno; perguntar sempre é insuportável. Só há pergunta quando há mais de
+   uma opção distinguível, e um passe já dado não é reperguntado enquanto turno,
+   passo, pilha e opções continuarem os mesmos (`human.rs`, `Cena`).
+4. **`timeoutMs` é real.** Passado o prazo, o bot do assento decide. Sem isso
+   uma aba fechada prenderia a partida — e junto dela os outros jogadores.
+
+Com humano na mesa, `perspective` é **derivado do assento** e ignora o que o
+frame pediu: quem senta no assento 3 precisa ver a mão dele.

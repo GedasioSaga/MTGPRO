@@ -21,6 +21,12 @@ pub struct SeatRequest {
     pub bot: Option<String>,
     #[serde(default)]
     pub commander: Option<String>,
+    /// Quem senta aqui é o usuário, não um bot. Só UM assento pode pedir isto
+    /// numa partida: a conexão é uma só, e dois assentos humanos na mesma
+    /// conexão não teriam como distinguir de quem é a resposta que chega.
+    /// `routes.rs` recusa o segundo.
+    #[serde(default)]
+    pub human: bool,
 }
 
 /// Mensagem recebida do cliente em `/ws/match`.
@@ -58,6 +64,24 @@ pub enum ClientMessage {
     Pause,
     Resume,
     Step,
+    /// Resposta do humano a um `ServerFrame::Choice`.
+    ///
+    /// `index` é posição na lista `options` que o servidor mandou — **nunca**
+    /// uma `Action` remontada pelo cliente. Duas razões, e as duas importam:
+    /// remontar abriria uma segunda fonte de verdade das regras (o cliente
+    /// passaria a decidir o que é legal), e um índice é trivial de validar
+    /// contra a faixa, enquanto uma `Action` arbitrária exigiria revalidar o
+    /// jogo inteiro contra entrada hostil.
+    ///
+    /// `seq` é o número da pergunta. Sem ele, uma resposta que chega DEPOIS
+    /// do tempo limite ficaria no canal e seria consumida pela pergunta
+    /// seguinte — o jogador clicaria em "passar" numa pergunta e veria o
+    /// efeito na próxima. O agente descarta o que não bate com a pergunta em
+    /// aberto.
+    Choice {
+        seq: u64,
+        index: usize,
+    },
 }
 
 fn default_speed() -> f64 {
@@ -72,6 +96,13 @@ pub enum Perspective {
     #[default]
     Player0,
     Player1,
+    /// Assentos 3 e 4 da mesa de Commander. Existiam só dois enquanto a
+    /// transmissão era sempre de duelo; com um humano na mesa passaram a ser
+    /// necessários, porque quem senta no assento 3 precisa ver a MÃO DELE —
+    /// sem isto ele jogaria olhando a mão do jogador 1, que é a única coisa
+    /// pior do que não ver mão nenhuma.
+    Player2,
+    Player3,
     Spectator,
     Omniscient,
 }
@@ -82,8 +113,26 @@ impl Perspective {
         match self {
             Perspective::Player0 => Observer::Player(mtg_core::ids::PlayerId(0)),
             Perspective::Player1 => Observer::Player(mtg_core::ids::PlayerId(1)),
+            Perspective::Player2 => Observer::Player(mtg_core::ids::PlayerId(2)),
+            Perspective::Player3 => Observer::Player(mtg_core::ids::PlayerId(3)),
             Perspective::Spectator => Observer::Spectator,
             Perspective::Omniscient => Observer::Omniscient,
+        }
+    }
+
+    /// A perspectiva do assento `index`, para o humano ver a própria mão.
+    ///
+    /// Fora da faixa cai em `Spectator`, e não em `Player0`: um índice
+    /// inesperado virando "veja a mão do jogador 1" seria vazamento de
+    /// informação oculta por engano de digitação. Espectador não vê mão
+    /// nenhuma, que é o erro seguro.
+    pub fn for_seat(index: usize) -> Perspective {
+        match index {
+            0 => Perspective::Player0,
+            1 => Perspective::Player1,
+            2 => Perspective::Player2,
+            3 => Perspective::Player3,
+            _ => Perspective::Spectator,
         }
     }
 }
@@ -115,6 +164,37 @@ pub enum ServerFrame {
     Error {
         message: String,
     },
+    /// O motor parou e está esperando o humano. A thread da simulação fica
+    /// bloqueada até chegar um `ClientMessage::Choice` com o mesmo `seq`, ou
+    /// até o tempo limite — ver `human.rs`.
+    Choice {
+        seq: u64,
+        /// Assento de quem decide. O cliente só desenha o painel se for o
+        /// assento dele; os outros assentos nunca recebem `Choice`.
+        player: usize,
+        /// O que está sendo perguntado, em português e já pronto para a tela.
+        prompt: String,
+        options: Vec<ChoiceOption>,
+        /// Milissegundos até o servidor decidir sozinho por um bot. O cliente
+        /// usa para desenhar o relógio; quem manda é o servidor.
+        timeout_ms: u64,
+    },
+}
+
+/// Uma opção legal, já rotulada pelo servidor.
+///
+/// O rótulo é montado onde há `&Game` (`human.rs`), e não no cliente, porque
+/// só ali dá para resolver `ObjectId` para nome de carta com as camadas
+/// aplicadas — um Grizzly Bears encantado se chama outra coisa. O cliente
+/// desenha texto; ele não interpreta regra.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChoiceOption {
+    pub index: usize,
+    pub label: String,
+    /// Objetos que a opção toca, para o cliente poder destacar as cartas
+    /// correspondentes no campo. Vazio quando a ação não fala de objeto.
+    pub objects: Vec<u32>,
 }
 
 // ---------------------------------------------------------------------------
