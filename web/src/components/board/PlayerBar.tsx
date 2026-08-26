@@ -28,6 +28,14 @@ export interface PlayerBarProps {
  * moram nos quadros serigrafados do mat. Aqui fica só o que não é zona — quem
  * está jogando, se é a vez dele, quanta mana flutua e quantos terrenos já
  * caíram. Por isso a faixa perdeu altura: ela é a beira da mesa, não um HUD.
+ *
+ * ORDEM: nome à esquerda, medidores e retrato à direita. Na referência
+ * (DotP) o retrato do jogador mora na mesma aresta que o quadro VIDA do mat
+ * — a coluna externa em `playmatZones.ts` — então "tudo sobre VOCÊ" lê como
+ * um bloco só na borda direita, em vez de nome e vida em pontas opostas da
+ * tela. `.player-strip` é `display: flex` puro sem regra de ordem por
+ * posição (conferido em `App.css`), então mudar QUEM vem depois de quem no
+ * JSX já move o retrato — nenhum CSS precisou mudar.
  */
 export function PlayerBar({
   player,
@@ -46,8 +54,6 @@ export function PlayerBar({
       style={cssVars({ '--seat': accent, '--seat-soft': withAlpha(accent, 0.2) })}
       aria-label={`${player.name}: ${player.life} de vida`}
     >
-      <Portrait player={player} accent={accent} underFire={underFire} />
-
       <div className="player-strip__name-block">
         <p className="player-strip__name">{player.name}</p>
         <div className="player-strip__tags">
@@ -104,6 +110,8 @@ export function PlayerBar({
           <span className="sr-only">cartas na mão</span>
         </div>
       </div>
+
+      <Portrait player={player} accent={accent} underFire={underFire} />
     </aside>
   )
 }

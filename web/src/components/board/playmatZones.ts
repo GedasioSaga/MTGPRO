@@ -112,6 +112,23 @@ type ZoneTable = Record<PlaymatZoneId, PlaymatZone>
  * alinhada nas MESMAS bandas. O alinhamento é o que faz a impressão ler como
  * uma grade gravada e não como seis caixas soltas.
  */
+/*
+ * REAGRUPAMENTO DA COLUNA LATERAL — a referência (DotP) empilha deck e
+ * cemitério como um par, adjacentes, e deixa a vida sozinha na aresta mais
+ * externa, ao lado do retrato do jogador.
+ *
+ * O que NÃO mudou aqui, de propósito: `SIDEBAR_X`, `SIDE_COL_W`,
+ * `SIDE_OUTER_X`, `PAD_X` e `MAIN_W` — a largura e a origem X do campo de
+ * batalha continuam exatamente onde estavam. `CombatSeam` (App.css, fora da
+ * minha lista de arquivos) replica `PAD_X`/`MAIN_W` como PORCENTAGEM
+ * CODIFICADA À MÃO (`inset: 0 28.41% 0 2.11%`, com comentário próprio
+ * admitindo a sincronia manual) para alinhar o placar de combate com as
+ * colunas de criatura. Mover a origem do campo — o que puxar deck para a
+ * borda ESQUERDA da tela exigiria — desalinha esse placar sem eu poder
+ * corrigir o arquivo que o desenha. Por isso o reagrupamento troca só QUAL
+ * zona cai em qual quadro da coluna 2×2 já reservada; nenhuma caixa muda de
+ * largura ou de posição X.
+ */
 const SEAT_0: ZoneTable = {
   battlefield: {
     id: 'battlefield',
@@ -125,27 +142,32 @@ const SEAT_0: ZoneTable = {
     rect: { x: PAD_X, y: BAND_BOTTOM_Y, w: MAIN_W, h: BAND_BOTTOM_H },
     labelAnchor: 'bottom',
   },
+  // Coluna interna (mais perto do campo): deck EM CIMA do cemitério, como um
+  // par empilhado — a mesma leitura da referência, só que na coluna que já
+  // existia em vez de recortar uma nova na borda esquerda da mesa.
   library: {
     id: 'library',
     label: 'Deck',
     rect: { x: SIDEBAR_X, y: BAND_TOP_Y, w: SIDE_COL_W, h: BAND_TOP_H },
     labelAnchor: 'bottom',
   },
-  exile: {
-    id: 'exile',
-    label: 'Exílio',
+  graveyard: {
+    id: 'graveyard',
+    label: 'Cemitério',
     rect: { x: SIDEBAR_X, y: BAND_BOTTOM_Y, w: SIDE_COL_W, h: BAND_BOTTOM_H },
     labelAnchor: 'bottom',
   },
+  // Coluna externa (a aresta de verdade do tapete): vida no quadro maior — é
+  // o número que precisa ser lido de relance —, exílio embaixo dela.
   life: {
     id: 'life',
     label: 'Vida',
     rect: { x: SIDE_OUTER_X, y: BAND_TOP_Y, w: SIDE_COL_W, h: BAND_TOP_H },
     labelAnchor: 'bottom',
   },
-  graveyard: {
-    id: 'graveyard',
-    label: 'Cemitério',
+  exile: {
+    id: 'exile',
+    label: 'Exílio',
     rect: { x: SIDE_OUTER_X, y: BAND_BOTTOM_Y, w: SIDE_COL_W, h: BAND_BOTTOM_H },
     labelAnchor: 'bottom',
   },

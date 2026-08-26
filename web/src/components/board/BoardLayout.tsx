@@ -77,6 +77,11 @@ export function BoardLayout() {
         ? 'bottom'
         : 'top'
 
+  // De quem é a vez, para a faixa central. Não é o mesmo dado que
+  // `attackerSide`: a vez é sempre do jogador ativo, mesmo quando é o
+  // defensor quem está com prioridade no momento.
+  const turnSide: 'top' | 'bottom' = view.activePlayer === bottom.id ? 'bottom' : 'top'
+
   const damageTo = (id: PlayerView['id']): number =>
     plan.defender === id ? plan.breachDamage : 0
 
@@ -119,7 +124,25 @@ export function BoardLayout() {
 
       <SeatMat player={top} side="top" view={view} cards={cards} plan={plan} />
 
-      <div className="board-area board-area--seam" aria-hidden="true">
+      {/* A FAIXA CENTRAL. `PhaseTrack` já sabia desenhar fase — o que faltava
+          era o lugar: a costura entre os dois tapetes, sempre visível, e não
+          escondida no rodapé. `aria-hidden` saiu daqui porque agora há
+          conteúdo de verdade (de quem é a vez, a régua de fases com seu
+          `aria-label` próprio); só `CombatSeam` continua decorativo, e ele
+          já carrega o próprio `aria-hidden`. */}
+      <div className="board-area board-area--seam">
+        <div className="seam-band" data-turn-side={turnSide}>
+          <span className="seam-band__turn">
+            {turnSide === 'bottom' ? 'Seu turno' : 'Turno do oponente'}
+          </span>
+          <PhaseTrack
+            turn={view.turn}
+            step={view.step}
+            activePlayer={view.activePlayer}
+            players={view.players}
+            className="seam-band__phase"
+          />
+        </div>
         <CombatSeam plan={plan} cards={cards} attackerSide={attackerSide} />
       </div>
 
@@ -145,15 +168,10 @@ export function BoardLayout() {
         />
       </div>
 
-      {/* Rodapé: motor da partida, não manchete. Fica rente à borda de baixo,
-          num tom abaixo da mesa, para o olho passar por ele só quando procura. */}
+      {/* Rodapé: motor da partida, não manchete. `PhaseTrack` se mudou para a
+          costura central (ver acima) — aqui fica só a pilha, rente à borda de
+          baixo, num tom abaixo da mesa. */}
       <div className="board-area board-area--footer">
-        <PhaseTrack
-          turn={view.turn}
-          step={view.step}
-          activePlayer={view.activePlayer}
-          players={view.players}
-        />
         <StackPanel stack={view.stack} cards={cards} players={view.players} />
       </div>
 

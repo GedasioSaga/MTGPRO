@@ -1,0 +1,79 @@
+/*
+ * A mão que se joga.
+ *
+ * Duas camadas de luz, para duas perguntas diferentes:
+ *  - o halo DOURADO é permanente enquanto a carta é jogável AGORA, sem
+ *    precisar passar o mouse. É a resposta a "o que eu posso jogar?" — a
+ *    pergunta que o menu de texto antigo (`PROBLEMA-menu-em-vez-de-mao.png`)
+ *    obrigava a ler letra por letra.
+ *  - o anel BRANCO só existe sob o cursor (ou na carta com o leque de alvos
+ *    aberto), igual ao Duels of the Planeswalkers
+ *    (`docs/bar/dotp-mao-e-terrenos.png`): sobe, acende, e é nela que o
+ *    clique vai bater.
+ * As duas nunca competem: o halo é fraco e constante, o anel é forte e
+ * temporário.
+ */
+
+.board-hand__card--playable .board-card-slot__pivot {
+  filter: drop-shadow(0 0 calc(9px * var(--board-scale, 1)) rgba(240, 197, 90, 0.55));
+}
+
+.board-hand__card--playable {
+  cursor: pointer;
+}
+
+.board-hand__card--playable:hover .board-card-slot__pivot,
+.board-hand__card--playable:focus-visible .board-card-slot__pivot,
+.board-hand__card--expanded .board-card-slot__pivot {
+  filter:
+    drop-shadow(0 0 calc(3px * var(--board-scale, 1)) rgba(255, 255, 255, 0.95))
+    drop-shadow(0 0 calc(15px * var(--board-scale, 1)) rgba(255, 255, 255, 0.6));
+}
+
+.board-hand__card--playable:focus-visible {
+  outline: none;
+}
+
+/* Não é a vez desta carta: ela recua, mas continua legível — ainda é a mão
+   do jogador, só não é a jogada de agora. */
+.board-hand__card--dim .board-card-slot__pivot {
+  opacity: 0.5;
+  filter: saturate(0.55);
+}
+
+/* --------------------------------------------------------------------------
+ * Leque de alvos
+ *
+ * Quando a MESMA carta tem mais de uma jogada legal (dois alvos possíveis
+ * para o mesmo feitiço, por exemplo), o primeiro clique não decide sozinho —
+ * ele abre este leque curto pousado sobre a própria carta, e o segundo
+ * clique desempata. Continua sendo "decisão feita na carta": só ganhou um
+ * segundo passo, porque a carta sozinha não sabe qual alvo você quis.
+ * ----------------------------------------------------------------------- */
+.board-hand__flyout {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: max-content;
+  max-width: min(72vw, 320px);
+  padding: 6px;
+  border-radius: 10px;
+}
+
+.board-hand__flyout-option {
+  white-space: normal;
+  text-align: left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-hand__card--playable .board-card-slot__pivot,
+  .board-hand__card--playable:hover .board-card-slot__pivot,
+  .board-hand__card--expanded .board-card-slot__pivot {
+    transition: none;
+  }
+}

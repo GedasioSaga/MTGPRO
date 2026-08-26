@@ -6,6 +6,7 @@ import { suggestedDurationMs } from '../types/protocol'
 import type {
   CardView,
   ChoiceFrame,
+  ChoiceOption,
   DoneFrame,
   GameView,
   MatchEvent,
@@ -448,4 +449,63 @@ function cap(entries: string[]): string[] {
 function clampSpeed(speed: number): number {
   if (!Number.isFinite(speed)) return 1
   return Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed))
+}
+
+// ---------------------------------------------------------------------------
+// Ligação entre a pergunta e a mão
+// ---------------------------------------------------------------------------
+
+/**
+ * Cruza `choice.options` com os ids da mão de quem decide.
+ *
+ * Uma opção de `PlayLand`/`CastSpell` chega com `objects: [idDaCartaNaMao]` —
+ * um objeto só (`human.rs::objetos_de`). É essa forma que distingue "ação da
+ * carta" de ação de campo (`ActivateAbility` aponta pra um permanente já em
+ * jogo, `Attack`/`Block` apontam pra criaturas): não é rótulo que se lê, é
+ * `objects.length === 1` mais aquele objeto estar na mão.
+ *
+ * Uma carta pode aparecer em MAIS de uma opção — dois alvos legais para o
+ * mesmo feitiço, por exemplo. Por isso o valor é a lista inteira, não um
+ * índice: quem desempata é quem clica, não um palpite desta função. Opção com
+ * dois ou mais objetos (descarte em bloco, por exemplo) fica de fora do mapa
+ * de propósito — ligar um clique a UM objeto quando a ação mexe em vários
+ * seria a tela inventando qual dos dois foi o clicado.
+ */
+export function linkChoiceToHand(
+  choice: ChoiceFrame | null,
+  handIds: readonly ObjectId[],
+): Map<ObjectId, ChoiceOption[]> {
+  const links = new Map<ObjectId, ChoiceOption[]>()
+  if (choice === null || handIds.length === 0) return links
+  const inHand = new Set(handIds)
+  for (const option of choice.options) {
+    if (option.objects.length !== 1) continue
+    const [object] = option.objects
+    if (!inHand.has(object)) continue
+    const existing = links.get(object)
+    if (existing !== undefined) existing.push(option)
+    else links.set(object, [option])
+  }
+  return links
+}
+
+/**
+ * Rótulo exato que `human.rs::rotular` devolve para `Action::PassPriority` —
+ * a única ação que produz este texto (`rotular`, linha "PassPriority =>
+ * \"Passar\""). Não é um chute em cima de texto solto: é o valor que o motor
+ * sempre manda para essa ação específica, então casar por igualdade é seguro.
+ */
+const PASS_LABEL = 'Passar'
+
+/**
+ * A opção que passa a vez, dentro da pergunta em aberto — ou `null` quando
+ * esta pergunta não tem uma (mulligan, cor, ordem de bloqueio: essas não se
+ * "passam", se decidem, e ficam inteiras no painel).
+ *
+ * Existe para que "Passar" saia da lista de botões e vire o botão flutuante
+ * de Continuar — DotP nunca mistura os dois no mesmo lugar.
+ */
+export function findPassOption(choice: ChoiceFrame | null): ChoiceOption | null {
+  if (choice === null) return null
+  return choice.options.find((o) => o.label === PASS_LABEL && o.objects.length === 0) ?? null
 }
