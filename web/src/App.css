@@ -297,7 +297,26 @@
   padding: calc(9px * var(--board-scale, 1)) calc(13px * var(--board-scale, 1));
   gap: var(--board-gap);
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr) auto minmax(0, 1fr) auto auto auto;
+  /*
+   * ALTURA É O RECURSO DISPUTADO, e o campo de batalha estava perdendo.
+   *
+   * Medido a 1920x1080: cada tapete ficava com 270px. Dentro dele
+   * `BAND_SPLIT` (playmatZones.ts) dá 70% às criaturas e 30% aos terrenos, e
+   * a carta é dimensionada pela ALTURA da faixa — daí terreno renderizando a
+   * 40px de largura e criatura a ~68px, contra 218px da carta na mão. A carta
+   * em jogo tinha 0,31 do tamanho da carta na mão: hierarquia invertida, já
+   * que é no campo que a partida se decide.
+   *
+   * Duas linhas devolvidas ao tapete:
+   *  - `footer` sumiu. Ela existia para a pilha, que se mudou para o centro
+   *    da mesa; ficou uma faixa vazia consumindo altura e um `gap`.
+   *  - `own-hand` deixou de ser `auto`. Em `auto` ela pedia a altura inteira
+   *    da carta (218px de largura = 305px de altura) e comia um terço da
+   *    tela. Agora é uma faixa fixa e a carta TRANSBORDA para baixo, que é o
+   *    que o Duels of the Planeswalkers faz: vê-se a metade de cima de cada
+   *    carta, e a que está sob o cursor sobe inteira.
+   */
+  grid-template-rows: auto auto minmax(0, 1fr) auto minmax(0, 1fr) var(--own-hand-h) auto;
   grid-template-areas:
     "foe-strip"
     "foe-hand"
@@ -305,8 +324,11 @@
     "seam"
     "own-mat"
     "own-hand"
-    "own-strip"
-    "footer";
+    "own-strip";
+
+  /* Quanto da mão fica visível em repouso. O resto desce para fora da faixa —
+     ver `.board-area--own-hand`. */
+  --own-hand-h: calc(148px * var(--board-scale, 1));
 
   border-radius: var(--table-round);
   box-shadow:
@@ -350,11 +372,42 @@
 .board-area--own-strip {
   grid-area: own-strip;
 }
+/*
+ * A mao do OPONENTE e so verso de carta: ela nao carrega informacao alguma
+ * alem da contagem, que ja esta na faixa dele. Em `auto` ela pedia a altura
+ * inteira da carta e roubava do tapete — a altura que o campo de batalha
+ * estava perdendo saiu em boa parte daqui. Faixa curta: ve-se que ha cartas,
+ * quantas, e nada mais, que e tudo o que ha para ver.
+ */
 .board-area--foe-hand {
   grid-area: foe-hand;
+  height: calc(58px * var(--board-scale, 1));
+  overflow: hidden;
 }
+/*
+ * A MÃO TRANSBORDA PARA BAIXO, de propósito.
+ *
+ * A faixa tem altura fixa (`--own-hand-h`) e a carta é mais alta que ela, então
+ * a metade de baixo desce para fora — exatamente o que
+ * `docs/bar/dotp-mao-e-terrenos.png` mostra. O que se perde ali é a borda
+ * inferior da carta, que não carrega informação: nome, custo, tipo e o começo
+ * do texto de regras ficam todos na metade de cima.
+ *
+ * `overflow: visible` porque a carta sob o cursor sobe e precisa passar por
+ * cima da faixa; `align-items: start` para ela crescer para BAIXO e não
+ * empurrar o tapete.
+ */
 .board-area--own-hand {
+  position: relative;
+  z-index: 8;
   grid-area: own-hand;
+  /*
+   * SEM `display: flex` aqui. Impor flex neste contêiner desmontou o leque que
+   * `HandRow` monta por dentro: as cartas empilharam umas sobre as outras no
+   * centro e cobriram o tabuleiro. Quem sabe distribuir a mão é o componente;
+   * esta caixa só reserva altura e deixa transbordar.
+   */
+  overflow: visible;
 }
 .board-area--mat-top {
   grid-area: foe-mat;

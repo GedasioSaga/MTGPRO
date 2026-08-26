@@ -74,13 +74,35 @@ const PAD_Y = 0.034
 const GUTTER_X = 0.012
 const GUTTER_Y = 0.026
 
-/** Onde a coluna lateral (deck, exílio, vida, cemitério) começa. */
-const SIDEBAR_X = 0.735
+/** Onde a coluna lateral (deck, exílio, vida, cemitério) começa.
+ *
+ * Era 0,735: as quatro caixas laterais ficavam com 26,5% da largura do tapete
+ * para segurar um baralho, um contador de vida e duas zonas quase sempre
+ * vazias, enquanto o campo de batalha — que é onde a partida acontece —
+ * dividia o resto. Em 0,80 a lateral continua cabendo tudo (a carta do deck e
+ * o numeral de vida sao pequenos por natureza) e o campo ganha 6,5% de
+ * largura, que vira largura de carta.
+ */
+const SIDEBAR_X = 0.8
 /** Divisa entre a faixa de batalha e a de terrenos.
  *  A batalha ficou com a fatia maior porque é lá que o nome da carta precisa
  *  caber inteiro: a carta é 5/7, então largura de leitura só vem de altura de
  *  faixa. O terreno aguenta ser menor — ele é identificado pela arte. */
-const BAND_SPLIT = 0.7
+/*
+ * Quanto do tapete vai para a faixa de CRIATURAS contra a de terrenos.
+ *
+ * Era 0,7, e a carta em jogo saia a 68px de largura contra 218px da carta na
+ * mao — razao 0,31, hierarquia invertida, porque e no campo que a partida se
+ * decide. A carta e dimensionada pela ALTURA da faixa, entao esta fracao e o
+ * botao que manda no tamanho dela.
+ *
+ * 0,78 levou a criatura a 161px mas espremeu o terreno a 35px, e a 35px nao se
+ * distingue Floresta de Montanha. 0,74 e o ponto onde os dois ainda se leem:
+ * medido, criatura ~150px e terreno ~42px, com o terreno agrupado em pilha
+ * (varios iguais viram um slot com contador), que e o que permite ele ser o
+ * menor dos dois sem custar leitura.
+ */
+const BAND_SPLIT = 0.74
 
 const MAIN_W = SIDEBAR_X - GUTTER_X - PAD_X
 const SIDE_COL_W = (1 - PAD_X - SIDEBAR_X - GUTTER_X) / 2
