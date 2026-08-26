@@ -5,7 +5,13 @@
     "target": "es2023",
     "lib": ["ES2023", "DOM"],
     "module": "esnext",
-    "types": ["vite/client"],
+    // `node` porque `src/**/*.test.ts` importa `node:test` e
+    // `node:assert/strict`. Sem ele o `npm run build` (que roda `tsc -b`,
+    // build mode, e portanto compila os testes junto) falhava com TS2591,
+    // enquanto `npx tsc --noEmit` passava — duas checagens de tipo com
+    // escopos diferentes davam respostas diferentes sobre o mesmo repo.
+    // `@types/node` já era dependência; só faltava declará-lo aqui.
+    "types": ["vite/client", "node"],
     "allowArbitraryExtensions": true,
     "skipLibCheck": true,
 
