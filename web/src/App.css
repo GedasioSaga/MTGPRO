@@ -1181,15 +1181,33 @@
   gap: calc(7px * var(--board-scale, 1));
 }
 
+/*
+ * NOME PRÓPRIO É DADO, NÃO RÓTULO DE HUD — e por isso saiu da serifa.
+ *
+ * Isto era `--font-display` (Cinzel) a 12,5px, em caixa alta e com a entreletra
+ * alargada de `--tracking-caps`. Cinzel é serifa inscricional romana: o C dela
+ * tem esporão nos dois terminais, e nesse corpo, com esse espaçamento e sobre
+ * fundo escuro, o esporão fecha e o C vira G. Medido na captura: "Conclave of
+ * Emmara" era desenhado na tela como "GONGLAVE OF EMMARA", nos dois assentos.
+ *
+ * A classe `.caps` documenta o próprio limite dela — "rotulo de HUD, nome de
+ * fase" (`design/theme.css`). Um nome de baralho não é nenhum dos dois: é
+ * conteúdo que vem do usuário, pode ser qualquer palavra, e não dá para
+ * escolher fonte confiando que a palavra não tem C.
+ *
+ * Sans, no tamanho um passo acima, e sem forçar caixa alta: "Conclave of
+ * Emmara" na caixa em que a lista foi escrita. Continua truncando com
+ * reticências, que é o comportamento que a largura exige.
+ */
 .player-strip__name {
   overflow: hidden;
   max-width: calc(220px * var(--board-scale, 1));
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-display);
-  font-size: calc(12.5px * var(--board-scale, 1));
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
+  font-family: var(--font-sans);
+  font-size: calc(13.5px * var(--board-scale, 1));
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--color-ink-strong);
 }
 
