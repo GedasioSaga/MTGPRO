@@ -1012,12 +1012,18 @@
  * deslocamento negativo ele saia da zona impressa e flutuava por cima da linha
  * serigrafada da faixa TERRENOS — uma ficha de interface boiando sobre o mat,
  * que e exatamente o que a serigrafia existe para nao ser.
+ *
+ * CANTO DE BAIXO, nao de cima. A placa do nome (`.mtgc__title`) e uma barra
+ * que atravessa a carta INTEIRA por cima — um badge no canto de CIMA cai em
+ * cima dela e esconde metade do nome impresso ("Pla" e o resto sumia atras do
+ * circulo). O canto de baixo, onde mora a ilustracao, tem folga: o badge
+ * sobrepoe arte, nunca texto.
  */
 .mat-lands__count {
   position: absolute;
-  /* 4% da caixa da pilha e exatamente a aresta de cima da carta, que ocupa 92%
-     dela: o badge encosta na carta sem sair da zona. */
-  top: 4%;
+  /* 4% da caixa da pilha e exatamente a aresta de baixo da carta, que ocupa
+     92% dela: o badge encosta na carta sem sair da zona. */
+  bottom: 4%;
   right: 0;
   z-index: 20;
   display: grid;
@@ -1480,11 +1486,40 @@
   border: 1px solid var(--color-edge-hair);
 }
 
-/* Pilha vazia não anuncia o próprio vazio: encolhe até virar rótulo. */
+/*
+ * A pilha flutua sobre o CENTRO da mesa, em cima da costura, e não no rodapé.
+ * Ver o comentário em `BoardLayout.tsx` para o porquê — em resumo, a âncora do
+ * feixe de conjuração (`data-fx-stack`) mora nela, e no rodapé ela fazia o
+ * feixe do oponente cortar a tela de cima a baixo.
+ *
+ * `pointer-events: none` no envelope: a pilha é leitura, não alvo de clique, e
+ * flutuando sobre o tabuleiro ela engoliria o clique nas cartas embaixo.
+ */
+.board-stack-center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  justify-content: center;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/*
+ * Pilha vazia some de vez — mas o ELEMENTO continua no DOM.
+ *
+ * `visibility: hidden` e não `display: none` de propósito: `data-fx-stack`
+ * está neste nó, e `fxAnchors.ts::stackPoint` faz `getBoundingClientRect` nele.
+ * Removido do fluxo, o retângulo vira zero e o feixe cai no fallback
+ * `{x: w*0.72, y: h*0.5}` — que é justamente o tipo de "âncora que sumiu e
+ * ninguém percebeu" que já custou caro nesta base. Escondido, ele continua
+ * medindo o lugar certo.
+ */
 .stack-panel[data-empty="true"] {
   border-color: transparent;
   background: transparent;
-  opacity: 0.7;
+  visibility: hidden;
 }
 
 .stack-panel[data-empty="true"] .stack-panel__body {

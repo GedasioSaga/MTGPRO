@@ -114,6 +114,54 @@
   opacity: 0.5;
 }
 
+/* --------------------------------------------------------------------------
+ * Placas das zonas
+ *
+ * A zona era só a linha da serigrafia (`ZonePrint`, sem fill) sobre o MESMO
+ * fundo do resto do tapete — por isso lia como contorno de wireframe, não
+ * como objeto. Aqui cada zona ganha painel próprio: luz raspando o topo
+ * (a mesma direção de luz do resto do mat), trama de feltro em relevo e uma
+ * aresta chanfrada (clara em cima, funda embaixo) que é o que o olho lê como
+ * "recortado no tecido".
+ *
+ * Translúcida em toda camada, de propósito: nada aqui é cor sólida. Quem dá o
+ * TOM continua sendo `__art`/`__wash` por baixo — a arte do jogador ou o
+ * gradiente do deck. O painel só acrescenta relevo sobre esse tom, nunca o
+ * substitui. É por isso que a zona do assento 1 (arte diferente) e a do
+ * assento 0 recebem o mesmo painel e ainda assim parecem tapetes distintos.
+ * ----------------------------------------------------------------------- */
+.playmat__zones {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.playmat__zone {
+  position: absolute;
+  overflow: hidden;
+  border-radius: calc(5px * var(--board-scale, 1));
+  background-image: radial-gradient(120% 74% at 50% 0%, rgba(238, 248, 255, 0.13), transparent 64%);
+  box-shadow:
+    /* friso claro por dentro da aresta de cima: onde a luz da sala pega */
+    inset 0 calc(1px * var(--board-scale, 1)) 0 rgba(238, 248, 255, 0.16),
+    /* funda por baixo: o painel está recortado no tecido, não colado nele */
+    inset 0 calc(-2px * var(--board-scale, 1)) calc(6px * var(--board-scale, 1)) rgba(0, 0, 0, 0.62),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.42);
+}
+
+/* Trama própria do painel, no mesmo material do resto do mat — só que aqui,
+   confinada à caixa da zona, ela finalmente lê como textura e não como ruído
+   uniforme espalhado pelo tapete inteiro. */
+.playmat__zone::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--mat-felt);
+  background-size: var(--mat-felt-tile) var(--mat-felt-tile);
+  mix-blend-mode: soft-light;
+  opacity: 0.62;
+}
+
 /* Linhas impressas. `currentColor` para que a tinta do mat seja um valor só. */
 .playmat__print {
   position: absolute;

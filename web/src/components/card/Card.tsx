@@ -395,9 +395,15 @@ function nameFit(
   size: CardSize,
 ): { '--name-fit': string } {
   const symbols = (manaCost?.match(/\{/g) ?? []).length
-  // A placa da mesa usa corpo maior, então cabe menos nome antes de apertar.
-  const base = size === 'board' ? 12 : 15
-  const budget = Math.max(8, base - symbols)
+  // A placa da mesa usa corpo 52% maior que o da mão (0.108 vs 0.071 de
+  // `--cw`, em `card.css`), então cabe BEM menos nome ali antes de precisar
+  // apertar — o "12" antigo vinha de olhômetro; medido ao vivo no próprio
+  // slot (`.mtgc__name`, scrollWidth vs clientWidth), a placa só comporta
+  // ~7-8 caracteres no corpo natural antes de estourar, não 12. É essa conta
+  // errada, não o piso de `fit`, que fazia "Elite Vanguard" e "Healer's
+  // Hawk" caírem no `text-overflow: ellipsis` do CSS mesmo já encolhendo.
+  const base = size === 'board' ? 7 : 15
+  const budget = Math.max(size === 'board' ? 6 : 8, base - symbols)
   const length = name?.length ?? 0
   // Piso baixo de propósito: nome inteiro em corpo pequeno se lê; nome cortado
   // em corpo grande não se lê, e "Wall of Blosso…" é assinatura de protótipo.

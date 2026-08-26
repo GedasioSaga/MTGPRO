@@ -168,10 +168,26 @@ export function BoardLayout() {
         />
       </div>
 
-      {/* Rodapé: motor da partida, não manchete. `PhaseTrack` se mudou para a
-          costura central (ver acima) — aqui fica só a pilha, rente à borda de
-          baixo, num tom abaixo da mesa. */}
-      <div className="board-area board-area--footer">
+      {/* A PILHA FICA NO CENTRO DA MESA, não no rodapé.
+
+          Ela morava em `board-area--footer`, rente à borda de baixo, e isso
+          produzia dois defeitos que pareciam separados e eram o mesmo:
+
+          1. `StackPanel` carrega `data-fx-stack`, que é onde `fxAnchors.ts`
+             faz o feixe de conjuração pousar. Com a pilha no rodapé e a mão do
+             oponente no topo, o feixe do adversário conjurando virava uma
+             linha dourada de ALTURA TOTAL cortando a tela inteira. Foi
+             diagnosticado medindo o pixel (x≈957, RGB≈193,170,91, núcleo 6px)
+             e casando com o elemento vivo — não era seta de alvo, como a
+             primeira leitura dizia.
+          2. Com a pilha vazia sobrava um "pilha 0" solto na aresta inferior,
+             desligado de tudo.
+
+          No DotP a mágica conjurada flutua sobre o MEIO da mesa, que é para
+          onde os dois jogadores já estão olhando. Trazendo a pilha para cá, o
+          feixe encurta para um trecho curto dentro do tabuleiro e o rótulo
+          órfão sai da borda. Um lugar certo conserta os dois. */}
+      <div className="board-stack-center">
         <StackPanel stack={view.stack} cards={cards} players={view.players} />
       </div>
 

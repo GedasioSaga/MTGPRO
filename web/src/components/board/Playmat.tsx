@@ -32,9 +32,12 @@ import './playmat.css'
  *   0. o próprio elemento: gradiente procedural das cores do deck (o "chão")
  *   1. `__art`: a imagem escolhida, `cover`, escurecida e dessaturada
  *   2. `__wash`: véu escuro + vinheta + a trama do feltro em `soft-light`
- *   3. `__print`: as linhas serigrafadas, em SVG
- *   4. `__labels` e `__pips`: tipografia e símbolos, em HTML, SEMPRE em pé
- *   5. `::before`/`::after`: costura e aresta do mat
+ *   3. `__zones`: uma placa por zona — luz raspando o topo, trama própria,
+ *      aresta chanfrada. É o que separa "zona" de "contorno vazio sobre o
+ *      mesmo fundo do resto do mat".
+ *   4. `__print`: as linhas serigrafadas, em SVG
+ *   5. `__labels` e `__pips`: tipografia e símbolos, em HTML, SEMPRE em pé
+ *   6. `::before`/`::after`: costura e aresta do mat
  *
  * O chão vive no elemento raiz, e não numa camada própria, de propósito: assim
  * uma `artUrl` quebrada não tem como produzir caixa vazia — a imagem some e o
@@ -144,6 +147,16 @@ export function Playmat({
     >
       {art !== undefined && <div className="playmat__art" style={art} />}
       <div className="playmat__wash" />
+
+      {/* A placa de cada zona: matéria própria (luz + trama + chanfro) por
+          cima do véu, embaixo da linha serigrafada. Translúcida de propósito
+          — quem dá a COR continua sendo `__art`/`__wash` embaixo; aqui só
+          entra relevo. */}
+      <div className="playmat__zones">
+        {zones.map((zone) => (
+          <div key={zone.id} className="playmat__zone" style={rectStyle(zone.rect)} />
+        ))}
+      </div>
 
       {/* `preserveAspectRatio="none"` estica o viewBox na caixa do mat, que é
           muito mais larga que alta. `non-scaling-stroke` é o que impede a linha

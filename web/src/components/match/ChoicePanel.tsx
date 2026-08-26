@@ -173,6 +173,12 @@ interface PassButtonProps {
  * "Continue" com seta, canto inferior direito, longe da mão — a mesma régua
  * do DotP (`docs/bar/dotp-mao-e-terrenos.png`, `dotp-bloqueio.png`): passar a
  * vez e jogar uma carta são DUAS ações, e ficam em dois lugares.
+ *
+ * `bottom-12` (48px), não `bottom-6`: o MESMO canto tem a pastilha de
+ * playback fechada (`Hud.tsx`, `right-3 bottom-2`) — medido ao vivo, ela
+ * ocupa até 38px de altura a partir da borda. Em `bottom-6` (24px) as duas
+ * caixas se cravavam (14px de sobreposição vertical); 48px deixa ~10px de
+ * folga acima da pastilha em qualquer estado dela.
  */
 function PassButton({ onClick, segundos, apertado }: PassButtonProps): ReactElement {
   return (
@@ -180,7 +186,7 @@ function PassButton({ onClick, segundos, apertado }: PassButtonProps): ReactElem
       type="button"
       onClick={onClick}
       title="Passar a vez"
-      className="metal-plate accent-ring pointer-events-auto fixed bottom-6 right-6 z-[94] flex items-center gap-2 rounded-full px-4 py-2.5 text-ink-strong shadow-2xl transition-transform hover:scale-105 hover:text-accent-bright focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="metal-plate accent-ring pointer-events-auto fixed bottom-12 right-6 z-[94] flex items-center gap-2 rounded-full px-4 py-2.5 text-ink-strong shadow-2xl transition-transform hover:scale-105 hover:text-accent-bright focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <span className="caps text-hud text-[13px]">Continuar</span>
       <ArrowIcon className="size-4" />
