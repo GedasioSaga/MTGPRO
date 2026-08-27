@@ -309,7 +309,9 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding: 0 6px;
+  /* `padding-left` maior que a largura do icone: e o que garante que o numero
+     nunca comeca antes de o icone terminar, com qualquer quantidade de digitos. */
+  padding: 0 6px 0 26px;
   overflow: hidden;
   border: none;
   background: transparent;
@@ -337,16 +339,24 @@
 /* Ícone como FUNDO da célula — `iconInBackground()`, `PlayerDetailsPanel.java:187-191`. */
 .forge-detail-cell__icon {
   position: absolute;
-  inset: 0;
+  /* Encostado a ESQUERDA, nao centralizado.
+     Centralizado, o icone ocupava o meio da celula e o numero — alinhado a
+     direita — entrava por cima dele assim que passava de um digito: "51" saia
+     escrito DENTRO do desenho do baralho. Na referencia do Forge o par se le
+     `[icone] 3  [icone] 51`, com o icone a esquerda e o numero a direita, sem
+     sobreposicao nenhuma. O `right` reserva a faixa onde o numero mora. */
+  inset: 0 auto 0 0;
+  width: 22px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  opacity: 0.38;
+  justify-content: flex-start;
+  opacity: 0.55;
   pointer-events: none;
   /* Base quadrada para o disco de mana (`ManaSymbol size="1em"`): `em` vale o
      mesmo em largura e altura, ao contrário de `%`, que distorceria o
-     círculo porque a célula não é quadrada. */
-  font-size: 26px;
+     círculo porque a célula não é quadrada. Cabe nos 22px da faixa reservada
+     acima — maior que isso e o ícone vaza para dentro do número de novo. */
+  font-size: 20px;
 }
 
 .forge-detail-cell__icon svg {

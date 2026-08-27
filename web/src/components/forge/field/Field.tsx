@@ -127,7 +127,14 @@ export function Field({
       </div>
 
       <div className="forge-field__phases" style={{ width: `${FIELD.PHASE_W * 100}%` }}>
-        <PhaseTrack currentStep={currentStep} armedStops={armedStops} onToggleStop={onToggleStop} />
+        <PhaseTrack
+          currentStep={currentStep}
+          // Só a trilha de quem está na vez acende o degrau atual — ver o
+          // comentário de `isActiveTurn` em `PhaseTrack.tsx`.
+          isActiveTurn={seat.isActive}
+          armedStops={armedStops}
+          onToggleStop={onToggleStop}
+        />
       </div>
 
       <div className="forge-field__table" style={{ width: `${FIELD.TABLE_W * 100}%` }}>

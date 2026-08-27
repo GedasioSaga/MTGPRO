@@ -28,6 +28,7 @@ export type DocId =
   | 'REPORT_COMBAT'
   | 'REPORT_LOG'
   | 'REPORT_DEPENDENCIES'
+  | 'REPORT_STATS'
   | 'BUTTON_DOCK'
   | 'REPORT_MESSAGE'
   | 'DEV_MODE'
@@ -83,7 +84,11 @@ export const DEFAULT_MATCH_LAYOUT: DockLayout = [
   {
     id: 'c-reports',
     rect: { x: 0.0, y: 0.0, w: 0.2, h: 0.617 },
-    docs: ['REPORT_STACK', 'REPORT_COMBAT', 'REPORT_LOG', 'REPORT_DEPENDENCIES'],
+    // `REPORT_STATS` não é do `match.xml`: é nosso. A leitura de partida vivia
+    // num trilho flutuante na borda direita da tela, fora do dock — um painel
+    // que o dock não conhecia, não podia mover e não podia empilhar com os
+    // outros. Como ela É um relatório, o lugar dela é junto dos relatórios.
+    docs: ['REPORT_STACK', 'REPORT_COMBAT', 'REPORT_LOG', 'REPORT_DEPENDENCIES', 'REPORT_STATS'],
     active: 'REPORT_STACK',
   },
   {
@@ -142,6 +147,7 @@ const STATIC_TITLES: Partial<Record<DocId, string>> = {
   REPORT_COMBAT: 'Combat',
   REPORT_LOG: 'Log',
   REPORT_DEPENDENCIES: 'Dependencies',
+  REPORT_STATS: 'Leitura',
   BUTTON_DOCK: 'Dock',
   REPORT_MESSAGE: 'Prompt',
   DEV_MODE: 'Dev Mode',

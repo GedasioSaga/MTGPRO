@@ -19,6 +19,7 @@ import type { CardView, ChoiceFrame, ChoiceOption, GameView, ObjectId, PlayerId 
 import { findPassOption, useMatchStore } from '../../state/matchStore'
 import { TargetArrows } from '../board/TargetArrows'
 import { CardBrowser } from '../hud/CardBrowser'
+import { StatsPanel } from '../hud/StatsPanel'
 import { AutoSize } from './AutoSize'
 import { Dock } from './dock/Dock'
 import { Field } from './field/Field'
@@ -384,6 +385,11 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       case 'REPORT_COMBAT': return <CombatPanel {...painel} />
       case 'REPORT_LOG': return <LogPanel {...painel} />
       case 'REPORT_DEPENDENCIES': return <DependenciesPanel {...painel} />
+      // A leitura de partida vivia num trilho flutuante na borda da tela.
+      // Ela E um relatorio, entao mora com os relatorios — e assim o dock
+      // passa a poder move-la, empilha-la e redimensiona-la como qualquer
+      // outro painel, o que um trilho flutuante nunca permitiu.
+      case 'REPORT_STATS': return <StatsPanel />
       case 'CARD_DETAIL': return <CardDetailPanel {...painel} />
       case 'CARD_PICTURE': return <CardPicturePanel {...painel} />
       case 'DEV_MODE': return <DevPanel {...painel} />
