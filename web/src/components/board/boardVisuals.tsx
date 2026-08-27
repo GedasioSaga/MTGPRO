@@ -10,6 +10,10 @@ import type { SeatSwatch } from '../../design/tokens'
  * noutro.
  */
 export function seatSwatch(player: number): SeatSwatch {
+  // `seatAccent` tem quatro entradas desde 27/08/2026, uma por assento da maior
+  // mesa que existe aqui. O resto da divisão continua no lugar como rede: um
+  // `PlayerId` fora de faixa devolve cor errada, que é feio, em vez de
+  // `undefined`, que quebraria a tela inteira num acesso a `.core`.
   return seatAccent[player % seatAccent.length]
 }
 

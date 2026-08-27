@@ -9,7 +9,7 @@
 import { AnimatePresence } from 'motion/react'
 import { useMemo, type ReactElement } from 'react'
 import clsx from 'clsx'
-import type { CardView } from '../../../types/protocol'
+import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
 import type { CardGrouping } from '../types'
 import { CardPanel } from './CardPanel'
 import { packPlayArea } from './empacotarCampo'
@@ -25,6 +25,13 @@ export interface PlayAreaProps {
   maxStackDepth: number
   grouping: CardGrouping
   className?: string
+  /** Objeto → opções da pergunta em aberto que o tocam (`ForgeMatch`,
+   *  `linkChoiceToObjects`). `undefined` fora de uma pergunta. */
+  choiceLinks?: ReadonlyMap<ObjectId, ChoiceOption[]>
+  /** Carta com o menuzinho de desempate aberto — no máximo uma na mesa. */
+  pickerCardId?: ObjectId | null
+  /** Resposta a um clique numa carta jogável. */
+  onCardChoice?: (card: CardView, options: ChoiceOption[]) => void
 }
 
 export function PlayArea({
@@ -35,6 +42,9 @@ export function PlayArea({
   maxStackDepth,
   grouping,
   className,
+  choiceLinks,
+  pickerCardId = null,
+  onCardChoice,
 }: PlayAreaProps): ReactElement {
   const result = useMemo(
     () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping }),
@@ -51,7 +61,13 @@ export function PlayArea({
       <div className="forgePlayArea__canvas" style={{ width, height: canvasHeight }}>
         <AnimatePresence>
           {result.placed.map((placed) => (
-            <CardPanel key={placed.card.id} placed={placed} />
+            <CardPanel
+              key={placed.card.id}
+              placed={placed}
+              choiceOptions={choiceLinks?.get(placed.card.id)}
+              pickerOpen={pickerCardId === placed.card.id}
+              onCardChoice={onCardChoice}
+            />
           ))}
         </AnimatePresence>
       </div>

@@ -438,9 +438,25 @@ export interface SeatSwatch {
  * indigo frio no de cima. De quem e o turno vira percepcao de cor, e nao
  * leitura de texto.
  */
-export const seatAccent: readonly [SeatSwatch, SeatSwatch] = [
+/**
+ * Cor de identidade de cada assento — QUATRO, que é o limite de mesa.
+ *
+ * Eram duas, de quando a mesa era só de duelo, e quem indexava fazia
+ * `seatAccent[player % 2]`. Com quatro jogadores isso não estourava: fazia
+ * pior, dava a MESMA cor ao assento 0 e ao 2, e ao 1 e ao 3. Dois jogadores
+ * viravam um só no gráfico de vida, na legenda e no registro, e nada acusava —
+ * a conta continuava certa, só a identidade colapsava.
+ *
+ * Os quatro valores são os mesmos de `--color-seat-0..3` em `index.css`, copiados
+ * e não reinventados. Este projeto já pagou por duas tabelas de cor divergentes
+ * (ver o comentário de `seatSwatch` em `components/board/boardVisuals.tsx`):
+ * mudou aqui, mude lá.
+ */
+export const seatAccent: readonly [SeatSwatch, SeatSwatch, SeatSwatch, SeatSwatch] = [
   { core: '#f0b23f', bright: '#ffd685', deep: '#8a5f10', bg: 'rgba(240, 178, 63, 0.14)' },
   { core: '#7c6ef2', bright: '#b3a9ff', deep: '#3c318f', bg: 'rgba(124, 110, 242, 0.16)' },
+  { core: '#3fc9a8', bright: '#8ff0d8', deep: '#146b56', bg: 'rgba(63, 201, 168, 0.15)' },
+  { core: '#ef6f8e', bright: '#ffaec1', deep: '#8f2542', bg: 'rgba(239, 111, 142, 0.16)' },
 ]
 
 export const status = {

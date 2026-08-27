@@ -77,6 +77,30 @@
   line-height: 1.3;
 }
 
+/*
+ * O relogio do prazo: fora do corpo rolavel, colado nos botoes.
+ *
+ * Ele estava dentro do corpo e, com a mesa cheia, caia abaixo da dobra e
+ * aparecia cortado ao meio na borda de rolagem. Prazo que exige rolar para ser
+ * lido nao cumpre a funcao de prazo.
+ */
+.forgePrompt__timer {
+  flex: none;
+  margin: 0;
+  padding: 0 12px 6px;
+  font-size: 12px;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.55);
+  /* Numeral tabular: sem isto o relogio muda de largura a cada segundo e a
+     linha inteira treme. */
+  font-variant-numeric: tabular-nums;
+}
+
+.forgePrompt__timer--tight {
+  color: #ffb4a8;
+  font-weight: 600;
+}
+
 .forgePrompt__actions {
   flex: none;
   display: flex;
@@ -105,6 +129,58 @@
 
 .forgePrompt__btn--secondary {
   background: linear-gradient(180deg, #2f8fa8 0%, #2c869e 100%);
+}
+
+/* Sem decisão pendente os dois botões ficam inertes — mesmo alfa que o
+   Forge usa para botão desabilitado em `VDock.java:663`, reaproveitado aqui
+   para a mesma leitura em toda a tela: apagado é "não faz nada agora". */
+.forgePrompt__btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.forgePrompt__question {
+  font-weight: 700;
+}
+
+/* Lista rolável para quando sobra mais de uma opção fora dos dois botões
+   principais (escolher cor, ordenar bloqueadores) — fica ACIMA das ações,
+   nunca um painel cobrindo a mesa. */
+.forgePrompt__optionList {
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.forgePrompt__optionBtn {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.forgePrompt__optionBtn:hover,
+.forgePrompt__optionBtn:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.forgePrompt__optionNum {
+  flex: none;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
 }
 
 /* --------------------------------------------------------------------- */
@@ -352,6 +428,13 @@
   background: var(--forge-active);
   border-color: var(--forge-active);
   font-weight: 700;
+}
+
+/* Mesmo alfa de botão desabilitado do resto da tela (VDock.java:663) — sem
+   despachante de ação nenhum no protocolo hoje, o painel inteiro nasce assim. */
+.forgeDev__btn:disabled {
+  opacity: 0.38;
+  cursor: default;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -3,7 +3,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Divider } from '../ui/Divider'
 import { Panel } from '../ui/Panel'
-import { seatSwatch } from '../board/boardVisuals'
 import { useMatchStore } from '../../state/matchStore'
 import {
   currentLives,
@@ -14,6 +13,7 @@ import {
   playerNames,
   reduceStats,
   REFERENCE_LIFE,
+  seatColor as statSeatColor,
   seatCountOf,
 } from './matchStats'
 import type { LifeSample, MatchStats, TurnDamage } from './matchStats'
@@ -184,8 +184,8 @@ function LifeChart({
         <defs>
           {seats.map((seat) => (
             <linearGradient key={seat} id={`life-fill-${seat}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={seatSwatch(seat).core} stopOpacity="0.28" />
-              <stop offset="100%" stopColor={seatSwatch(seat).core} stopOpacity="0" />
+              <stop offset="0%" stopColor={statSeatColor(seat).core} stopOpacity="0.28" />
+              <stop offset="100%" stopColor={statSeatColor(seat).core} stopOpacity="0" />
             </linearGradient>
           ))}
         </defs>
@@ -225,12 +225,12 @@ function LifeChart({
                   <path
                     d={line}
                     fill="none"
-                    stroke={seatSwatch(seat).core}
+                    stroke={statSeatColor(seat).core}
                     strokeWidth={2}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                  <circle cx={last.x} cy={last.y} r={3} fill={seatSwatch(seat).bright} />
+                  <circle cx={last.x} cy={last.y} r={3} fill={statSeatColor(seat).bright} />
                 </g>
               )
             })
@@ -243,7 +243,7 @@ function LifeChart({
             <span
               aria-hidden="true"
               className="size-2 shrink-0 rounded-full"
-              style={{ backgroundColor: seatSwatch(seat).core }}
+              style={{ backgroundColor: statSeatColor(seat).core }}
             />
             <span className="truncate text-[12px] text-ink-muted">{names[seat]}</span>
             <span className="numeral text-[18px] leading-none">{lives[seat] ?? 0}</span>
@@ -270,7 +270,7 @@ function VersusRow({ label, values, names }: { label: string; values: number[]; 
             <span
               key={seat}
               className="numeral text-[15px] leading-none"
-              style={{ color: seatSwatch(seat).bright }}
+              style={{ color: statSeatColor(seat).bright }}
             >
               {value}
             </span>
@@ -283,7 +283,7 @@ function VersusRow({ label, values, names }: { label: string; values: number[]; 
             key={seat}
             title={`${label}, ${names[seat]}: ${value}`}
             className="h-full transition-[width] duration-[var(--duration-slow)] ease-out"
-            style={{ width: `${clamp01(value / total) * 100}%`, backgroundColor: seatSwatch(seat).core }}
+            style={{ width: `${clamp01(value / total) * 100}%`, backgroundColor: statSeatColor(seat).core }}
           />
         ))}
       </div>
@@ -310,7 +310,7 @@ function DamageByTurn({ damage, names }: { damage: TurnDamage[]; names: string[]
                 className="h-1.5 rounded-full transition-[width] duration-[var(--duration-base)] ease-out"
                 style={{
                   width: `${clamp01(amount / peak) * 100}%`,
-                  backgroundColor: seatSwatch(seat).core,
+                  backgroundColor: statSeatColor(seat).core,
                   opacity: amount === 0 ? 0.15 : 1,
                 }}
                 title={`${names[seat]} causou ${amount} no turno ${entry.turn}`}

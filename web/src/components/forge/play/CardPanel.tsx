@@ -15,14 +15,28 @@
  * não existe — a mesa do Forge não tem grade, tem pixel absoluto.
  */
 
+import clsx from 'clsx'
 import { motion, useReducedMotion } from 'motion/react'
 import type { CSSProperties, ReactElement } from 'react'
+import type { CardView, ChoiceOption } from '../../../types/protocol'
 import { Card } from '../../card/Card'
 import type { PlacedCard } from '../types'
 import './play.css'
 
 export interface CardPanelProps {
   placed: PlacedCard
+  /**
+   * Opções da pergunta em aberto que tocam ESTA carta (`ChoiceOption.objects`,
+   * `protocol.ts:521` — "para destacar as cartas no campo"). `undefined` ou
+   * lista vazia: carta comum, sem realce e sem clique.
+   */
+  choiceOptions?: ChoiceOption[]
+  /** Verdadeiro quando o menuzinho de desempate desta carta está aberto —
+   *  decidido em `ForgeMatch` (uma carta só pode ter UM menu aberto na mesa). */
+  pickerOpen?: boolean
+  /** Resposta a um clique nesta carta. `options` tem 1 item (resposta direta)
+   *  ou mais (o próprio `ForgeMatch` decide abrir o menu em vez de escolher). */
+  onCardChoice?: (card: CardView, options: ChoiceOption[]) => void
 }
 
 // emil-kowalski-ui-craft: entrada em ease-out pronunciado (elemento aparecendo
@@ -31,7 +45,12 @@ export interface CardPanelProps {
 const ENTER_EASE = [0.16, 1, 0.3, 1] as const
 const MOVE_EASE = [0.4, 0, 0.2, 1] as const
 
-export function CardPanel({ placed }: CardPanelProps): ReactElement {
+export function CardPanel({
+  placed,
+  choiceOptions,
+  pickerOpen = false,
+  onCardChoice,
+}: CardPanelProps): ReactElement {
   const reduceMotion = useReducedMotion()
   const { card, rect, stackIndex, stackSize, hidden } = placed
 
@@ -43,11 +62,34 @@ export function CardPanel({ placed }: CardPanelProps): ReactElement {
     '--cw-nominal': `${rect.w}px`,
   }
 
+  const playable = choiceOptions !== undefined && choiceOptions.length > 0
+  const showPicker = pickerOpen && playable && choiceOptions.length > 1
+
+  function handleSelect(): void {
+    if (!playable) return
+    onCardChoice?.(card, choiceOptions)
+  }
+
+  // O cliente NUNCA escolhe por conta própria quando a mesma carta toca mais
+  // de uma opção (regra dura da tarefa) — o título já avisa as duas em vez de
+  // fingir que só existe uma, para o clique não parecer adivinhação.
+  const pickTitle = !playable
+    ? undefined
+    : choiceOptions.length === 1
+      ? choiceOptions[0].label
+      : `Escolher: ${choiceOptions.map((option) => option.label).join(' / ')}`
+
   return (
     <motion.div
       className="forgePlaySlot"
       data-card-id={card.id}
       style={{ width: rect.w, height: rect.h, zIndex: stackSize - stackIndex }}
+      // `Card` (components/card/Card.tsx, fora do meu diretório) não expõe
+      // `title`/passthrough de `aria-label` — o `aria-label` dela já é fixo,
+      // descrevendo a carta em si (`describe()`). O `title` de dica de
+      // clique fica aqui, no wrapper, que é o que a tarefa pede: hover
+      // mostra o rótulo da opção em vez do jogador ter que adivinhar.
+      title={pickTitle}
       // Chega com escala reduzida e uma leve subida a partir da PRÓPRIA vaga
       // final (rect.y + 8), não de um ponto fixo da tela — senão uma carta
       // que nasce no fundo da mesa "voaria" de cima até lá.
@@ -76,7 +118,14 @@ export function CardPanel({ placed }: CardPanelProps): ReactElement {
       // carta da frente, que ocupa o mesmo ponto com z-index maior.
       aria-hidden={hidden}
     >
-      <Card card={card} size="board" style={cardStyle} className="forgePlayCard" />
+      <Card
+        card={card}
+        size="board"
+        style={cardStyle}
+        className={clsx('forgePlayCard', playable && 'forgePlayable')}
+        interactive={playable}
+        onSelect={playable ? handleSelect : undefined}
+      />
       {stackSize > 1 && stackIndex === 0 ? (
         <span
           className="forgePlayGroupBadge"
@@ -85,6 +134,25 @@ export function CardPanel({ placed }: CardPanelProps): ReactElement {
         >
           ×{stackSize}
         </span>
+      ) : null}
+      {showPicker ? (
+        <div
+          className="forgePlayPicker"
+          role="menu"
+          aria-label={`Escolher ação para ${card.name ?? 'carta'}`}
+        >
+          {choiceOptions.map((option) => (
+            <button
+              key={option.index}
+              type="button"
+              role="menuitem"
+              className="forgePlayPicker__item"
+              onClick={() => onCardChoice?.(card, [option])}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
       ) : null}
     </motion.div>
   )

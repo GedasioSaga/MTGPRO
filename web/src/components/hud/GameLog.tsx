@@ -258,8 +258,10 @@ export function GameLog() {
 }
 
 function LogRow({ entry }: { entry: LogEntry }) {
-  // `seatSwatch` dá a volta na paleta (só há duas cores de assento). Indexar
-  // direto quebrava a mesa de três e quatro: o jogador 2 caía em `undefined`.
+  // Desde 27/08/2026 `seatAccent` tem uma cor por assento até quatro, então
+  // cada jogador do registro sai com a própria. Antes eram duas cores e a volta
+  // pela paleta dava ao assento 2 a cor do 0 — dois jogadores liam como um só
+  // numa mesa de quatro, sem nada acusar.
   const accent = entry.player !== null ? seatSwatch(entry.player).core : undefined
   return (
     <div

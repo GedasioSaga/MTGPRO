@@ -27,6 +27,9 @@
  * quadro.
  */
 .forge-hand__card {
+  /* Contém o menuzinho de desempate abaixo (`.forge-hand__picker`), que se
+     posiciona em absoluto relativo a este nó. */
+  position: relative;
   width: 100%;
   height: 100%;
   transition: transform 140ms ease-out;
@@ -42,6 +45,76 @@
   transform: translateY(-14px);
 }
 
+/*
+ * Carta jogável — o id dela aparece em `objects` de alguma opção da
+ * pergunta em aberto (`ChoiceOption.objects`, `protocol.ts:521`; ligação em
+ * `ForgeMatch.tsx`, `linkChoiceToObjects`). Mesmo contrato de `play.css`
+ * (`.forgePlayable`) — arquivo próprio, e não import cruzado, porque cada
+ * um dos dois já é "só ADITAR sobre `.mtgc`" no seu próprio escopo; a
+ * keyframe duplicada é intencional, não descuido (as duas são idênticas).
+ */
+.forgePlayable::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--cw) * -0.025);
+  border-radius: var(--r);
+  pointer-events: none;
+  box-shadow:
+    0 0 0 calc(var(--cw) * 0.014) #6be36b,
+    0 0 calc(var(--cw) * 0.16) rgba(107, 227, 107, 0.55);
+  animation: forgePlayablePulse 1.4s ease-in-out infinite;
+}
+
+@keyframes forgePlayablePulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Menuzinho de desempate — mesma carta tocando duas opções (dois caminhos
+   para lançar o mesmo feitiço, por exemplo). O cliente nunca escolhe
+   sozinho nesse caso; só abre a lista para o jogador decidir. */
+.forge-hand__picker {
+  position: absolute;
+  z-index: 20;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  min-width: max-content;
+  border-radius: 8px;
+  background: rgba(12, 10, 18, 0.96);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 8px 20px rgba(0, 0, 0, 0.55);
+}
+
+.forge-hand__pickerItem {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.forge-hand__pickerItem:hover,
+.forge-hand__pickerItem:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .forge-hand__card {
     transition: none;
@@ -49,5 +122,9 @@
 
   .forge-hand__card--hover {
     transform: none;
+  }
+
+  .forgePlayable::after {
+    animation: none;
   }
 }

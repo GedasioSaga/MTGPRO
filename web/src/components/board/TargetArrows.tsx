@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GameView, ObjectId } from '../../types/protocol'
 import { defenderObject, defenderPlayer } from '../../types/protocol'
 import { EMPTY_COMBAT_PLAN } from './combatPlan'
@@ -39,8 +39,19 @@ const LABEL_OFFSET = 34
 const EDGE_INSET = 0.44
 /** Quanto a curva arqueia em relação ao comprimento do vão. */
 const BOW = 0.16
-/** Janela de reassentamento: cobre transições de tap, leque e entrada de carta. */
+/**
+ * Teto da janela de reassentamento: cobre transições de tap, leque e entrada de
+ * carta. É teto, não duração — o laço para antes quando a medição estabiliza.
+ */
 const SETTLE_MS = 900
+
+/**
+ * Quantos quadros seguidos sem mudança encerram o reassentamento.
+ *
+ * Três, e não um: uma animação com mola passa pelo valor final e volta, então
+ * um único quadro estável pode ser o pico da oscilação e não o repouso.
+ */
+const QUADROS_ESTAVEIS = 3
 
 export interface TargetArrowsProps {
   view: GameView
@@ -63,27 +74,59 @@ export interface TargetArrowsProps {
 export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN }: TargetArrowsProps) {
   const [arrows, setArrows] = useState<Arrow[]>([])
 
-  const measure = useCallback(() => {
+  /**
+   * Assinatura da última medição aceita.
+   *
+   * Num ref, e não lida de dentro do atualizador de `setArrows`: o atualizador
+   * roda na fase de render, não no ato da chamada, então uma variável escrita
+   * lá dentro ainda estaria falsa quando o laço a lesse. O ref é síncrono e
+   * responde na hora.
+   */
+  const ultima = useRef('')
+
+  /** Remede e diz se alguma coisa mudou de lugar. */
+  const measure = useCallback((): boolean => {
     const next = collectArrows(view, plan)
-    setArrows((prev) => (signature(prev) === signature(next) ? prev : next))
+    const assinatura = signature(next)
+    if (assinatura === ultima.current) return false
+    ultima.current = assinatura
+    setArrows(next)
+    return true
   }, [view, plan])
 
   useEffect(() => {
     measure()
     // O tabuleiro ainda está animando quando a view chega; remedir por alguns
-    // frames é o que impede a seta de apontar para onde a carta estava.
+    // quadros é o que impede a seta de apontar para onde a carta ESTAVA.
+    //
+    // Mas o laço para quando a medição ASSENTA, não quando o relógio acaba.
+    // Antes ele rodava os 900ms inteiros — cerca de 54 quadros — e cada quadro
+    // fazia um `querySelector` mais um `getBoundingClientRect` por seta. Com
+    // quatro atacantes isso dava umas 540 leituras forçadas de layout a cada
+    // evento do motor, e `getBoundingClientRect` foi o item mais caro do perfil
+    // de produção. As setas assentam em três ou quatro quadros; o resto era
+    // trabalho jogado fora.
+    //
+    // `SETTLE_MS` continua existindo como TETO, para o caso de uma animação
+    // longa nunca estabilizar dentro da janela.
     let frame = 0
+    let estaveis = 0
     const started = performance.now()
     const loop = (): void => {
-      measure()
-      if (performance.now() - started < SETTLE_MS) frame = requestAnimationFrame(loop)
+      estaveis = measure() ? 0 : estaveis + 1
+      if (estaveis < QUADROS_ESTAVEIS && performance.now() - started < SETTLE_MS) {
+        frame = requestAnimationFrame(loop)
+      }
     }
     frame = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(frame)
   }, [measure])
 
   useEffect(() => {
-    const onResize = (): void => measure()
+    // `measure` agora devolve se mudou; aqui o retorno não interessa.
+    const onResize = (): void => {
+      measure()
+    }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [measure])

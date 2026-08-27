@@ -9,6 +9,7 @@ import {
   permanentCounts,
   playerNames,
   reduceStats,
+  seatColor,
   seatCountOf,
 } from './matchStats.ts'
 
@@ -193,4 +194,18 @@ test('caso de 2 jogadores continua funcionando (regressão)', () => {
   assert.deepEqual(stats.damage[0].dealt, [3, 0])
   assert.deepEqual(damageTotals(stats.damage, 2), [3, 0])
   assert.deepEqual(currentLives(view, stats.samples, 2), [40, 40])
+})
+
+test('seatColor: os 4 assentos de uma mesa de Commander têm cores distintas (regressão)', () => {
+  // `seatSwatch` de `board/boardVisuals.tsx` só define 2 tons e colide via
+  // `% seatAccent.length`: o assento 2 herdava a cor do 0 e o 3 a do 1, e o
+  // StatsPanel de uma mesa de 4 lia como mesa de 2 nas cores. `seatColor` usa
+  // as 7 cores de mana e não pode repetir dentro dos 4 assentos de Commander.
+  const cores = [0, 1, 2, 3].map((seat) => seatColor(seat).core)
+  assert.equal(new Set(cores).size, 4)
+})
+
+test('seatColor é determinística e chaveada só pelo índice do assento', () => {
+  assert.deepEqual(seatColor(2), seatColor(2))
+  assert.notDeepEqual(seatColor(0), seatColor(1))
 })

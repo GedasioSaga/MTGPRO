@@ -2,17 +2,15 @@ import { clsx } from 'clsx'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { fetchCardCatalog, fetchDecks, fetchFormats } from '../../net/api'
+import { fetchDecks, fetchFormats } from '../../net/api'
 import type { DeckInfo, FormatInfo } from '../../net/api'
-import { MOCK_CARDS, toCardDef } from '../../mock/mockCards'
 import { useMatchStore } from '../../state/matchStore'
 import { usePreferenciasStore } from '../../state/preferenciasStore'
-import type { CardDef, SeatFrame } from '../../types/protocol'
+import type { SeatFrame } from '../../types/protocol'
 import { CardBrowser } from './CardBrowser'
 import { VoltarAoMenu } from '../nav/VoltarAoMenu'
 import { Divider } from '../ui/Divider'
 import { IconButton } from '../ui/IconButton'
-import { PlaymatPicker } from './PlaymatPicker'
 
 /**
  * Os decks de `crates/mtg-cards/src/decks.rs`, com o id no formato que o
@@ -81,9 +79,6 @@ const FORMAT_LABEL: Readonly<Record<string, string>> = { casual: 'Duelo' }
 
 /** Ordem de exibição dos formatos, independente da ordem que o servidor mande. */
 const FORMAT_ORDER: readonly string[] = ['casual', 'commander', 'standard', 'modern', 'pauper']
-
-/** Catálogo de reserva quando `GET /api/cards` não responde. */
-const FALLBACK_CATALOG: readonly CardDef[] = Object.values(MOCK_CARDS).map(toCardDef)
 
 type BotKind = 'random' | 'heuristic' | 'greedy'
 
@@ -158,7 +153,6 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
 
   const [decks, setDecks] = useState<readonly DeckInfo[]>(FALLBACK_DECKS)
   const [formats, setFormats] = useState<readonly FormatInfo[]>(FALLBACK_FORMATS)
-  const [catalog, setCatalog] = useState<readonly CardDef[]>(FALLBACK_CATALOG)
   const [live, setLive] = useState(false)
   const [formatSlug, setFormatSlug] = useState('casual')
   const [seatCount, setSeatCount] = useState(2)
@@ -212,21 +206,8 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
       }
     }
 
-    // O catálogo só alimenta as miniaturas do tapete: falhar aqui não pode
-    // impedir a escolha dos baralhos, então vai numa promessa separada.
-    const loadCatalog = async (): Promise<void> => {
-      try {
-        const cards = await fetchCardCatalog(controller.signal)
-        if (cancelled || cards.length === 0) return
-        setCatalog(cards)
-      } catch {
-        // Fica o catálogo embutido.
-      }
-    }
-
     void load()
     void loadFormats()
-    void loadCatalog()
     return () => {
       cancelled = true
       controller.abort()
@@ -388,7 +369,6 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                     formatSlug={formatSlug}
                     requiresCommander={format.requiresCommander}
                     commanderNames={commanderNames}
-                    catalog={catalog}
                     onPatch={patchSeat}
                     reduceMotion={reduceMotion === true}
                   />
@@ -652,7 +632,6 @@ interface SeatColumnProps {
   formatSlug: string
   requiresCommander: boolean
   commanderNames: readonly string[]
-  catalog: readonly CardDef[]
   onPatch: (index: number, patch: Partial<SeatChoice>) => void
   reduceMotion: boolean
 }
@@ -680,7 +659,6 @@ function SeatColumn({
   formatSlug,
   requiresCommander,
   commanderNames,
-  catalog,
   onPatch,
   reduceMotion,
 }: SeatColumnProps) {
@@ -766,12 +744,6 @@ function SeatColumn({
             : BOTS.find((option) => option.kind === seat.bot)?.blurb}
         </p>
       </div>
-
-      {/* O tapete só existe para os dois assentos que o `playmatStore` conhece;
-          a mesa de três e quatro ainda não desenha tapete próprio. */}
-      {index < 2 && selectedDeck !== undefined ? (
-        <PlaymatPicker seat={index === 0 ? 0 : 1} deck={selectedDeck} catalog={catalog} />
-      ) : null}
     </motion.fieldset>
   )
 }

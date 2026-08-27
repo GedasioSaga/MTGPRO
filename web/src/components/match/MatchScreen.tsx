@@ -5,7 +5,6 @@ import { GameLog } from '../hud/GameLog'
 import { Hud } from '../hud/Hud'
 import { MatchSetup } from '../hud/MatchSetup'
 import { StatsPanel } from '../hud/StatsPanel'
-import { ChoicePanel } from './ChoicePanel'
 import { FxLayer } from '../../fx/FxLayer'
 import { useMatchStore } from '../../state/matchStore'
 
@@ -92,10 +91,10 @@ export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement 
 
       <Hud />
       <FxLayer />
-      {/* Depois do `FxLayer` e antes do `MatchSetup`: a pergunta cobre a mesa
-          e os efeitos, mas nao a tela de abertura, que so aparece quando nao
-          ha partida — e sem partida nao ha pergunta. */}
-      <ChoicePanel />
+      {/* A pergunta do jogador não é mais um painel flutuante por cima da
+          mesa — mora no `PromptPanel` do Forge (`forge/panels/PromptPanel.tsx`),
+          que é onde ela sempre devia estar. O `ChoicePanel` que cobria a mão
+          foi apagado. */}
       <MatchSetup onVoltarAoMenu={onVoltarAoMenu} />
 
       {/* A saída da partida agora é o `x` da aba na barra de menu, como no

@@ -109,12 +109,34 @@ export function buildMatchState(
  * ordem de turno, a aba vizinha à sua é sempre a de quem joga em seguida.
  */
 export function seatsInDisplayOrder(state: MatchState): Seat[] {
-  const n = state.seats.length
-  if (n === 0) return []
-  const start = state.seats.findIndex((s) => s.id === state.localSeat)
-  const from = start < 0 ? 0 : start
+  const ordem = seatOrderFrom(state.seats.map((s) => s.id), state.localSeat)
+  const porId = new Map(state.seats.map((s) => [s.id, s]))
   const out: Seat[] = []
-  for (let i = 0; i < n; i++) out.push(state.seats[(from + i) % n])
+  for (const id of ordem) {
+    const assento = porId.get(id)
+    if (assento !== undefined) out.push(assento)
+  }
+  return out
+}
+
+/**
+ * A mesma rotação, sobre identificadores crus.
+ *
+ * Existe separada porque o dock precisa da ordem ANTES de o `MatchState`
+ * existir: quem monta as abas de campo roda antes de os assentos serem
+ * resolvidos, e passar o estado inteiro só para tirar dele uma lista de números
+ * inverteria a dependência à toa.
+ */
+export function seatOrderFrom(
+  ids: readonly PlayerId[],
+  localSeat: PlayerId,
+): PlayerId[] {
+  const n = ids.length
+  if (n === 0) return []
+  const start = ids.indexOf(localSeat)
+  const from = start < 0 ? 0 : start
+  const out: PlayerId[] = []
+  for (let i = 0; i < n; i++) out.push(ids[(from + i) % n])
   return out
 }
 

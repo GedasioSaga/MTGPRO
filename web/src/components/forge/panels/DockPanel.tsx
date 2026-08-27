@@ -41,6 +41,10 @@ export interface DockPanelProps extends PanelProps {
   toggled?: Partial<Record<DockButtonId, boolean>>
   /** Opacidade 0.38, mesmo valor de `VDock.java:663`. */
   disabled?: Partial<Record<DockButtonId, boolean>>
+  /** Por que cada botão desabilitado está desligado — vira o `title`. Botão
+   *  que parece ativo e não faz nada é pior que ausente; o motivo escrito
+   *  evita o jogador clicar de novo achando que travou. */
+  disabledReason?: Partial<Record<DockButtonId, string>>
   /** Estado corrente do ciclo de "Targeting Arcs". */
   targetingArcs?: TargetingArcsState
   /** Concede/Offer Draw ficam ocultos por padrão (VDock.java:314-315). */
@@ -74,6 +78,7 @@ const BUTTON_GAP = 10
 export function DockPanel({
   toggled = {},
   disabled = {},
+  disabledReason = {},
   targetingArcs = 'off',
   showHiddenButtons = false,
   onAction,
@@ -102,8 +107,8 @@ export function DockPanel({
               className="forgeDock__btn"
               style={isOn ? { background: SKIN.ACTIVE.css, borderColor: SKIN.ACTIVE.css } : undefined}
               disabled={isDisabled}
-              title={dockTooltip(button, targetingArcs)}
-              aria-label={dockTooltip(button, targetingArcs)}
+              title={dockTooltip(button, targetingArcs, disabledReason[button.id])}
+              aria-label={dockTooltip(button, targetingArcs, disabledReason[button.id])}
               aria-pressed={button.id === 'targetingArcs' || isOn ? isOn : undefined}
               onClick={() => onAction?.(button.id)}
             >
@@ -116,9 +121,13 @@ export function DockPanel({
   )
 }
 
-function dockTooltip(button: DockButtonSpec, targetingArcs: TargetingArcsState): string {
-  if (button.id !== 'targetingArcs') return button.label
-  return `${button.label} (${targetingArcs})`
+function dockTooltip(
+  button: DockButtonSpec,
+  targetingArcs: TargetingArcsState,
+  reason: string | undefined,
+): string {
+  const base = button.id === 'targetingArcs' ? `${button.label} (${targetingArcs})` : button.label
+  return reason === undefined ? base : `${base} — ${reason}`
 }
 
 /** Bridge tipado para as duas custom properties que `panels.css` lê — mesmo

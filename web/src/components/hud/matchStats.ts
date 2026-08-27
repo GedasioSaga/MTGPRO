@@ -1,3 +1,8 @@
+// `.ts` explícito: este arquivo roda tanto pelo bundler (Vite) quanto direto
+// pelo `node --experimental-strip-types` no teste — o resolvedor ESM nativo
+// do Node exige extensão em import de valor (import `type` é apagado antes de
+// resolver, por isso `types/protocol` abaixo não precisa).
+import { seatAccent } from '../../design/tokens.ts'
 import type { GameView, MatchEvent, PlayerId } from '../../types/protocol'
 
 /** Vida de cada jogador num instante da partida, indexada por assento. */
@@ -121,4 +126,27 @@ export function damageTotals(damage: TurnDamage[], seatCount: number): number[] 
     (acc, entry) => acc.map((value, seat) => value + (entry.dealt[seat] ?? 0)),
     Array<number>(seatCount).fill(0),
   )
+}
+
+/**
+ * Cor de identidade do assento, para o gráfico de vida e a legenda.
+ *
+ * Lê `seatAccent`, que é a ÚNICA tabela de cor de assento do projeto.
+ * Existiu por um tempo uma segunda tabela aqui, montada com as cores de mana,
+ * porque `seatAccent` tinha só dois tons e `% 2` fazia o assento 2 repetir a
+ * cor do 0 — dois jogadores liam como um só numa mesa de quatro. A raiz foi
+ * corrigida em 27/08/2026 (`seatAccent` passou a ter quatro), e a segunda
+ * tabela saiu junto: duas tabelas de cor divergindo é exatamente o defeito que
+ * o comentário de `seatSwatch` documenta ter custado caro antes.
+ *
+ * A função continua existindo, e não foi substituída por uma chamada direta,
+ * porque ela é o ponto onde os testes travam a regressão: cor distinta por
+ * assento e determinística pelo índice.
+ */
+export function seatColor(seat: number): { core: string; bright: string } {
+  // Indexa `seatAccent` direto, e nao `seatSwatch` de `board/boardVisuals.tsx`:
+  // aquele arquivo tem JSX, e o `node --test --experimental-strip-types` que roda
+  // estes testes nao processa JSX. Mesma tabela, caminho que o teste alcanca.
+  const swatch = seatAccent[seat % seatAccent.length]
+  return { core: swatch.core, bright: swatch.bright }
 }

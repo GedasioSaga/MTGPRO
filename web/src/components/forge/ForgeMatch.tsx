@@ -13,11 +13,12 @@
  * o portão de validade meça contra ela e não contra o viewport.
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import type { CardView, PlayerId } from '../../types/protocol'
-import { useMatchStore } from '../../state/matchStore'
+import type { CardView, ChoiceFrame, ChoiceOption, ObjectId, PlayerId } from '../../types/protocol'
+import { findPassOption, useMatchStore } from '../../state/matchStore'
 import { TargetArrows } from '../board/TargetArrows'
+import { CardBrowser } from '../hud/CardBrowser'
 import { AutoSize } from './AutoSize'
 import { Dock } from './dock/Dock'
 import { Field } from './field/Field'
@@ -34,13 +35,67 @@ import {
   PromptPanel,
   StackPanel,
 } from './panels'
+import type { DockButtonId, TargetingArcsState } from './panels'
 import { DEFAULT_MATCH_LAYOUT, docTitle, seatLayout, seatOfDoc } from './layout'
 import type { DockLayout, DocId } from './layout'
 import { MENU_BAR_H, MenuBar } from './MenuBar'
-import { buildMatchState, defaultFocus, UnseenTracker } from './matchState'
+import { buildMatchState, defaultFocus, seatOrderFrom, UnseenTracker } from './matchState'
 import { PLAY_AREA, SKIN } from './skin'
 import type { MatchState } from './types'
 import './forge.css'
+
+/**
+ * Botões do dock sem despachante de ação no protocolo hoje. `human.rs` não
+ * expõe macro, auto-yield, alpha strike, concede nem offer draw — desenhar
+ * o botão como se funcionasse seria a UI mentindo. `VDock.java:663` usa
+ * alfa 0.38 para "existe, mas está desligado"; `DockPanel` já aplica isso
+ * sozinho quando `disabled[id]` é `true`.
+ */
+const DOCK_DISABLED_STATIC: Partial<Record<DockButtonId, boolean>> = {
+  autoPass: true,
+  yieldSettings: true,
+  macroRecord: true,
+  macroPlay: true,
+  alphaStrike: true,
+  autoYieldsAndTriggers: true,
+  concede: true,
+  offerDraw: true,
+}
+
+const NO_PROTOCOL_REASON: Partial<Record<DockButtonId, string>> = {
+  autoPass: 'Sem suporte no protocolo hoje',
+  yieldSettings: 'Sem suporte no protocolo hoje',
+  macroRecord: 'Sem suporte no protocolo hoje',
+  macroPlay: 'Sem suporte no protocolo hoje',
+  alphaStrike: 'Sem suporte no protocolo hoje',
+  autoYieldsAndTriggers: 'Sem suporte no protocolo hoje',
+  concede: 'Sem suporte no protocolo hoje',
+  offerDraw: 'Sem suporte no protocolo hoje',
+}
+
+/**
+ * Cruza `choice.options` com os objetos que cada uma toca — mão OU campo,
+ * de qualquer assento. `ChoiceOption.objects` já vem pronto para isto
+ * (`protocol.ts:521`: "para destacar as cartas no campo") — não precisamos
+ * adivinhar qual carta representa qual opção, o servidor já disse.
+ *
+ * Uma carta pode aparecer em mais de uma opção (dois caminhos para lançar o
+ * mesmo feitiço, por exemplo); por isso o valor é a lista inteira. Quem
+ * decide o que fazer com mais de uma é `handleCardChoice` abaixo — o
+ * cliente nunca escolhe sozinho entre elas.
+ */
+function linkChoiceToObjects(choice: ChoiceFrame | null): ReadonlyMap<ObjectId, ChoiceOption[]> {
+  const links = new Map<ObjectId, ChoiceOption[]>()
+  if (choice === null) return links
+  for (const option of choice.options) {
+    for (const object of option.objects) {
+      const existing = links.get(object)
+      if (existing !== undefined) existing.push(option)
+      else links.set(object, [option])
+    }
+  }
+  return links
+}
 
 export interface ForgeMatchProps {
   onVoltarAoMenu: () => void
@@ -58,12 +113,93 @@ type StopsPorAssento = Readonly<Record<PlayerId, ReadonlySet<string>>>
 
 const SEM_PARADAS: ReadonlySet<string> = new Set()
 
+/**
+ * O assento que este cliente controla.
+ *
+ * Fixo em 0 hoje: quem assiste é sempre o primeiro jogador, e o servidor só
+ * aceita UM assento humano por conexão (`protocol.rs:24-29`). Existe como
+ * constante nomeada, e não como `0` solto em três lugares, porque no dia em que
+ * o servidor disser qual assento é o seu, este é o único ponto que muda — e
+ * porque `0` espalhado pelo arquivo não se distingue de um índice qualquer.
+ */
+const LOCAL_SEAT: PlayerId = 0
+
 export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | null {
   const view = useMatchStore((s) => s.view)
   const cards = useMatchStore((s) => s.cards)
+  const choice = useMatchStore((s) => s.choice)
+  const answerChoice = useMatchStore((s) => s.answerChoice)
 
   const [focused, setFocused] = useState<CardView | null>(null)
   const onFocus = useCallback((card: CardView | null) => setFocused(card), [])
+
+  // A opção que passa a prioridade — mesma conta que o botão "End Turn" do
+  // dock usa (handleDockAction abaixo). Uma só fonte de verdade.
+  const passOption = useMemo(() => findPassOption(choice), [choice])
+  const choiceLinks = useMemo(() => linkChoiceToObjects(choice), [choice])
+
+  // Carta com o menuzinho de desempate aberto — no máximo uma na mesa, por
+  // isso mora aqui e não em cada `Hand`/`PlayArea` (evitaria duas abertas ao
+  // mesmo tempo sem um dono central coordenando).
+  const [pickerCardId, setPickerCardId] = useState<ObjectId | null>(null)
+  // Pergunta nova (ou respondida): o menu de uma pergunta anterior não pode
+  // sobreviver para a próxima, senão reabriria sozinho sem clique nenhum.
+  useEffect(() => setPickerCardId(null), [choice])
+
+  const handleCardChoice = useCallback(
+    (card: CardView, options: ChoiceOption[]) => {
+      if (options.length === 1) {
+        answerChoice(options[0].index)
+        return
+      }
+      // Mesma carta tocando mais de uma opção: o cliente NUNCA escolhe
+      // sozinho (regra dura da tarefa) — só abre/fecha o menuzinho.
+      setPickerCardId((current) => (current === card.id ? null : card.id))
+    },
+    [answerChoice],
+  )
+
+  // OFF/MOUSEOVER/ON — puramente local, não é preferência do Forge real
+  // (`FPref.UI_TARGETING_OVERLAY`) porque não há onde persistir isso ainda.
+  const [targetingArcs, setTargetingArcs] = useState<TargetingArcsState>('off')
+  // Navegador de cartas existente (`hud/CardBrowser.tsx`) reaproveitado para
+  // "View Deck List" — não é o deck do jogador especificamente, é o que já
+  // existe; a tarefa aceita essa leitura ("abra o que já existir").
+  const [deckBrowserOpen, setDeckBrowserOpen] = useState(false)
+
+  const dockDisabled = useMemo<Partial<Record<DockButtonId, boolean>>>(
+    () => ({ ...DOCK_DISABLED_STATIC, endTurn: passOption === null }),
+    [passOption],
+  )
+  const dockDisabledReason = useMemo<Partial<Record<DockButtonId, string>>>(() => {
+    if (passOption !== null) return NO_PROTOCOL_REASON
+    return { ...NO_PROTOCOL_REASON, endTurn: 'Nenhuma prioridade para passar agora' }
+  }, [passOption])
+
+  const handleDockAction = useCallback(
+    (id: DockButtonId) => {
+      switch (id) {
+        case 'endTurn':
+          if (passOption !== null) answerChoice(passOption.index)
+          return
+        case 'targetingArcs':
+          setTargetingArcs((current) =>
+            current === 'off' ? 'mouseover' : current === 'mouseover' ? 'on' : 'off',
+          )
+          return
+        case 'viewDeckList':
+          setDeckBrowserOpen(true)
+          return
+        default:
+          // autoPass, yieldSettings, macroRecord, macroPlay, alphaStrike,
+          // autoYieldsAndTriggers, concede, offerDraw: `dockDisabled` já
+          // desenha estes desligados — este clique não deveria nem chegar
+          // aqui. Sobra só como rede de segurança.
+          return
+      }
+    },
+    [answerChoice, passOption],
+  )
 
   const [stops, setStops] = useState<StopsPorAssento>({})
   const toggleStop = useCallback((seat: PlayerId, phaseKey: string) => {
@@ -81,23 +217,34 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const unseen = useRef(new UnseenTracker())
 
   const seats = view?.players.length ?? 2
-  const [layout, setLayout] = useState<DockLayout>(() =>
-    seatLayout(DEFAULT_MATCH_LAYOUT, seats),
+
+  // A ordem em que os assentos aparecem: o local primeiro, e os oponentes em
+  // ordem de TURNO a partir dele. Não é ordem de identificador — com um humano
+  // no assento 2 as duas divergem, e é a de turno que faz a aba vizinha à sua
+  // ser a de quem joga em seguida.
+  const ordemDeAssentos = useMemo(
+    () => seatOrderFrom(view?.players.map((p) => p.id) ?? [0, 1], LOCAL_SEAT),
+    [view],
   )
 
-  // O layout acompanha a contagem de assentos: quando um jogador perde e sai da
-  // mesa, a aba dele some. Sem isto sobraria uma aba apontando para um assento
-  // que não existe mais, e clicar nela mostraria um campo vazio.
-  const layoutParaAssentos = useMemo(() => seatLayout(layout, seats), [layout, seats])
+  const [layout, setLayout] = useState<DockLayout>(() =>
+    seatLayout(DEFAULT_MATCH_LAYOUT, ordemDeAssentos),
+  )
+
+  // O layout acompanha os assentos: quando um jogador perde e sai da mesa, a
+  // aba dele some. Sem isto sobraria uma aba apontando para um assento que não
+  // existe mais, e clicar nela mostraria um campo vazio.
+  const layoutParaAssentos = useMemo(
+    () => seatLayout(layout, ordemDeAssentos),
+    [layout, ordemDeAssentos],
+  )
 
   const match: MatchState | null = useMemo(() => {
     if (view === null) return null
     // Sem cursor sobre carta nenhuma, os painéis de detalhe e imagem mostram o
     // que importa agora em vez de "nada em foco" — ver `defaultFocus`.
     const emFoco = focused ?? defaultFocus(view, cards)
-    // O assento local é sempre 0 hoje: o cliente que assiste é o do primeiro
-    // jogador. Quando existir jogador humano em rede isto vem do servidor.
-    return buildMatchState(view, cards, 0, emFoco)
+    return buildMatchState(view, cards, LOCAL_SEAT, emFoco)
   }, [view, cards, focused])
 
   const title = useCallback(
@@ -133,7 +280,15 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         return (
           <AutoSize>
             {({ width, height }) => (
-              <Hand cards={assento.hand} width={width} height={height} onFocus={onFocus} />
+              <Hand
+                cards={assento.hand}
+                width={width}
+                height={height}
+                onFocus={onFocus}
+                choiceLinks={choiceLinks}
+                pickerCardId={pickerCardId}
+                onCardChoice={handleCardChoice}
+              />
             )}
           </AutoSize>
         )
@@ -161,6 +316,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
                 mirror={!assento.isLocal}
                 maxStackDepth={PLAY_AREA.DEFAULT_STACK_DEPTH}
                 grouping="stack"
+                choiceLinks={choiceLinks}
+                pickerCardId={pickerCardId}
+                onCardChoice={handleCardChoice}
               />
             )}
           </AutoSize>
@@ -177,9 +335,21 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             // `VPrompt.java:80`: o rótulo do botão da direita vira "End Turn"
             // quando a ação pendente é passar o turno.
             cancelLabel={match.view.priorityPlayer === match.localSeat ? 'End Turn' : 'Cancel'}
+            choice={choice}
+            passOption={passOption}
+            onAnswer={answerChoice}
           />
         )
-      case 'BUTTON_DOCK': return <DockPanel {...painel} />
+      case 'BUTTON_DOCK':
+        return (
+          <DockPanel
+            {...painel}
+            disabled={dockDisabled}
+            disabledReason={dockDisabledReason}
+            targetingArcs={targetingArcs}
+            onAction={handleDockAction}
+          />
+        )
       case 'REPORT_STACK': return <StackPanel {...painel} />
       case 'REPORT_COMBAT': return <CombatPanel {...painel} />
       case 'REPORT_LOG': return <LogPanel {...painel} />
@@ -208,9 +378,20 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         />
 
         {/* Por cima de tudo e sem capturar clique: as setas ancoram em
-            `data-card-id` e `data-player-id`, que campo e mão emitem. */}
-        <TargetArrows view={match.view} />
+            `data-card-id` e `data-player-id`, que campo e mão emitem.
+            `targetingArcs` (botão do dock) controla quando elas aparecem:
+            sempre em "on", só com algo em foco em "mouseover" (`focused`,
+            não `match.focused` — este último cai num padrão quando nada
+            está sob o cursor, ver `defaultFocus`, e "mouseover" precisa
+            saber quando NADA está sob o cursor). Hoje só a mão dispara
+            foco (`Hand.tsx`); passar o mouse sobre uma carta do campo ainda
+            não muda `focused` — fora do alcance desta tarefa. */}
+        {targetingArcs === 'on' || (targetingArcs === 'mouseover' && focused !== null) ? (
+          <TargetArrows view={match.view} />
+        ) : null}
       </div>
+
+      <CardBrowser open={deckBrowserOpen} onClose={() => setDeckBrowserOpen(false)} />
     </div>
   )
 }

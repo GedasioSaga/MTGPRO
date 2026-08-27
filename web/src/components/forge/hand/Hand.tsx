@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { ReactElement } from 'react'
 import { clsx } from 'clsx'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import type { CardView } from '../../../types/protocol'
+import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
 import { Card } from '../../card/Card'
 import { packHand } from './handArea'
 import './hand.css'
@@ -19,6 +19,13 @@ export interface HandProps {
    * zoom-on-hover aqui — isso é o que `detailOnHover={false}` desliga abaixo.
    */
   onFocus: (card: CardView | null) => void
+  /** Objeto → opções da pergunta em aberto que o tocam (`ForgeMatch`,
+   *  `linkChoiceToObjects`). `undefined` fora de uma pergunta. */
+  choiceLinks?: ReadonlyMap<ObjectId, ChoiceOption[]>
+  /** Carta com o menuzinho de desempate aberto — no máximo uma na mesa. */
+  pickerCardId?: ObjectId | null
+  /** Resposta a um clique numa carta jogável. */
+  onCardChoice?: (card: CardView, options: ChoiceOption[]) => void
 }
 
 /** `[0.16, 1, 0.3, 1]` — mesma curva de saída já em uso em `hud/Toast.tsx`. */
@@ -40,7 +47,15 @@ const INSTANT = { duration: 0 }
  * que o empacotador calculou e anima as transições — comprar, jogar, reflow e
  * hover — que são a única diferença deliberada em relação ao Forge original.
  */
-export function Hand({ cards, width, height, onFocus }: HandProps): ReactElement {
+export function Hand({
+  cards,
+  width,
+  height,
+  onFocus,
+  choiceLinks,
+  pickerCardId = null,
+  onCardChoice,
+}: HandProps): ReactElement {
   const reduceMotion = useReducedMotion() ?? false
   const [hoveredId, setHoveredId] = useState<number | null>(null)
   const { placed } = packHand({ cards, width, height })
@@ -60,6 +75,25 @@ export function Hand({ cards, width, height, onFocus }: HandProps): ReactElement
       <AnimatePresence initial={false}>
         {placed.map(({ card, rect, order }) => {
           const hovered = hoveredId === card.id
+          const linked = choiceLinks?.get(card.id)
+          const playable = linked !== undefined && linked.length > 0
+          const showPicker = pickerCardId === card.id && linked !== undefined && linked.length > 1
+
+          function handleSelect(): void {
+            if (linked === undefined || linked.length === 0) return
+            onCardChoice?.(card, linked)
+          }
+
+          // `Card` não expõe `title`/passthrough de `aria-label` (o dela já é
+          // fixo, descrevendo a carta em si) — a dica de clique fica no
+          // wrapper, que é o que a tarefa pede: hover mostra o rótulo da
+          // opção em vez do jogador ter que adivinhar.
+          const pickTitle = !playable
+            ? undefined
+            : linked.length === 1
+              ? linked[0].label
+              : `Escolher: ${linked.map((option) => option.label).join(' / ')}`
+
           return (
             <motion.div
               key={card.id}
@@ -88,10 +122,38 @@ export function Hand({ cards, width, height, onFocus }: HandProps): ReactElement
               <div
                 className={clsx('forge-hand__card', hovered && 'forge-hand__card--hover')}
                 data-card-id={card.id}
+                title={pickTitle}
                 onPointerEnter={() => handleEnter(card)}
                 onPointerLeave={handleLeave}
               >
-                <Card card={card} size="medium" fill detailOnHover={false} />
+                <Card
+                  card={card}
+                  size="medium"
+                  fill
+                  detailOnHover={false}
+                  className={clsx(playable && 'forgePlayable')}
+                  interactive={playable}
+                  onSelect={playable ? handleSelect : undefined}
+                />
+                {showPicker && linked !== undefined ? (
+                  <div
+                    className="forge-hand__picker"
+                    role="menu"
+                    aria-label={`Escolher ação para ${card.name ?? 'carta'}`}
+                  >
+                    {linked.map((option) => (
+                      <button
+                        key={option.index}
+                        type="button"
+                        role="menuitem"
+                        className="forge-hand__pickerItem"
+                        onClick={() => onCardChoice?.(card, [option])}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             </motion.div>
           )

@@ -85,10 +85,20 @@ const BUTTONS: readonly DevButtonSpec[] = [
 
 export interface DevPanelProps extends PanelProps {
   toggled?: Partial<Record<DevActionId, boolean>>
+  /**
+   * Sem despachante de ação nenhum no protocolo hoje — gerar mana, mudar
+   * vida, adicionar carta ao campo são mutações que só o motor pode fazer, e
+   * `human.rs` não expõe nenhuma delas ainda. O painel inteiro nasce
+   * desabilitado por isso; ligar de verdade é mudança de protocolo, não
+   * algo que esta peça de UI decide sozinha.
+   */
+  disabled?: boolean
   onAction?: (id: DevActionId) => void
 }
 
-export function DevPanel({ toggled = {}, onAction }: DevPanelProps): ReactElement {
+const DISABLED_REASON = 'Sem suporte no protocolo hoje'
+
+export function DevPanel({ toggled = {}, disabled = true, onAction }: DevPanelProps): ReactElement {
   const chrome: CSSProperties & { '--forge-hover'?: string; '--forge-active'?: string } = {
     background: SKIN.THEME.css,
     color: SKIN.TEXT.css,
@@ -108,6 +118,8 @@ export function DevPanel({ toggled = {}, onAction }: DevPanelProps): ReactElemen
               key={button.id}
               type="button"
               className={isOn ? 'forgeDev__btn forgeDev__btn--on' : 'forgeDev__btn'}
+              disabled={disabled}
+              title={disabled ? `${button.label} — ${DISABLED_REASON}` : button.label}
               aria-pressed={button.toggle === true ? isOn : undefined}
               onClick={() => onAction?.(button.id)}
             >

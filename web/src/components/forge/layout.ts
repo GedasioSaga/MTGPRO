@@ -213,10 +213,20 @@ export function docTitle(
  * porque o Forge também refaz essa conta a cada `populate()` e limpa o que
  * sobrou antes (`cleanupDynamicCells`, `VMatchUI.java:98-135`).
  */
-export function seatLayout(base: DockLayout, seats: number): DockLayout {
-  const n = Math.max(2, Math.min(MAX_SEATS, seats))
-  const opponents: DocId[] = []
-  for (let seat = 1; seat < n; seat++) opponents.push(fieldDoc(seat))
+export function seatLayout(base: DockLayout, ordem: readonly PlayerId[]): DockLayout {
+  // `ordem[0]` é o assento local; o resto são os oponentes em ordem de turno a
+  // partir dele. Quem produz essa lista é `seatsInDisplayOrder`
+  // (`matchState.ts`), e ela reproduz o `Collections.rotate(turnOrder,
+  // -localIndex)` de `CMatchUI.sortPlayersForMultiplayer` — rotaciona até o
+  // local cair no índice 0, PRESERVANDO a ordem de turno.
+  //
+  // Antes esta função recebia só a CONTAGEM e montava as abas por id crescente.
+  // Dava o mesmo resultado enquanto o assento local fosse o 0, que é o caso
+  // hoje — e quebraria calado no dia em que um humano sentasse no assento 2:
+  // as abas sairiam fora da ordem de turno, e a aba vizinha à sua deixaria de
+  // ser a de quem joga em seguida, que é a razão de a ordem existir.
+  const assentos = ordem.slice(0, MAX_SEATS)
+  const opponents: DocId[] = assentos.slice(1).map((seat) => fieldDoc(seat))
 
   return base.map((cell) => {
     // A célula do oponente hospeda TODOS os oponentes, um por aba.
