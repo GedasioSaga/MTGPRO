@@ -1,3 +1,14 @@
+// `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando a
+// premissa falha, e a mensagem de panico E o relatorio. O gate de clippy do
+// projeto liga `unwrap_used`/`expect_used`, que sao lints da categoria
+// `restriction`, pensados para producao. Sem esta isencao o gate nunca fecha,
+// e quem roda o gate reporta falha que nao e dele.
+//
+// Precisa estar AQUI e nao no lib.rs: teste de integracao em tests/ e crate
+// separado, compilado sem cfg(test) ativo no crate da lib, entao
+// #![cfg_attr(test, allow(...))] no lib.rs nao alcanca este arquivo.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 //! Ferramental compartilhado de **todos** os testes de integração do motor.
 //!
 //! Módulo único: `interactions_core`, `interactions_combat` e `fuzz` importam
@@ -165,8 +176,15 @@ impl Agent for FixedAgent {
 /// por teste.
 pub struct ScriptedAgent {
     name: String,
-    decide: Box<dyn FnMut(&Game, &Request, &[Action]) -> Action + Send>,
+    decide: Decisao,
 }
+
+/// A closure que um `ScriptedAgent` roda no lugar de pensar.
+///
+/// Existe como alias porque o tipo cru tem quatro parâmetros e um bound de
+/// `Send`, e escrito inline ele some dentro da declaração do campo — quem lê a
+/// struct quer saber que aquilo é "a decisão", não decorar a assinatura.
+type Decisao = Box<dyn FnMut(&Game, &Request, &[Action]) -> Action + Send>;
 
 impl ScriptedAgent {
     pub fn new(
@@ -566,7 +584,7 @@ pub fn game_with_defs_seeded(
     let mut db = CardDatabase::new(defs);
     db.reindex();
     let deck: Vec<CardDefId> = (0..db.cards.len() as u32)
-        .flat_map(|i| std::iter::repeat(CardDefId(i)).take(DECK_COPIES))
+        .flat_map(|i| std::iter::repeat_n(CardDefId(i), DECK_COPIES))
         .collect();
     let players = vec![
         PlayerConfig {

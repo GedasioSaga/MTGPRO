@@ -203,7 +203,7 @@ impl Capability {
         if self.unless.iter().any(|n| pattern.contains(n)) {
             return false;
         }
-        if self.exact.iter().any(|e| pattern == *e) {
+        if self.exact.contains(&pattern) {
             return true;
         }
         self.needles.iter().any(|n| pattern.contains(n))
@@ -806,13 +806,17 @@ pub fn classify_reason(reason: &str) -> &'static Capability {
             if c.unless.iter().any(|n| reason.starts_with(n)) {
                 return false;
             }
-            c.exact.iter().any(|e| reason == *e) || c.needles.iter().any(|n| reason.starts_with(n))
+            c.exact.contains(&reason) || c.needles.iter().any(|n| reason.starts_with(n))
         })
         .unwrap_or(&UNCLASSIFIED)
 }
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use std::collections::BTreeSet;
 

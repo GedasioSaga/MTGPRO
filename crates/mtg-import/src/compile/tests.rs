@@ -4,6 +4,7 @@
 //! continuar valendo é a carta compilada, não o caminho que a compilou, e é o
 //! que deixa a tabela de `super::registry` livre para ser reordenada quando o
 //! reconhecimento melhorar.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use mtg_core::card::{Ability, FaceLayout, ManaProduction, ReplacementEvent, StaticMod, TriggerCondition};
 use mtg_core::ir::{
     Cmp, Condition, Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest,

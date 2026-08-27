@@ -747,6 +747,7 @@ fn percent(part: u64, total: u64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     fn creature_line(subtypes: &[&str]) -> TypeLine {

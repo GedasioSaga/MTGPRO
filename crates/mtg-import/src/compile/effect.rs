@@ -699,6 +699,10 @@ fn parse_damage_value(phrase: &str) -> Option<Value> {
 /// (21/08/2026)
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use mtg_core::ir::{Effect, Filter, ObjRef, PlayerRef, Selector, Value};
     use mtg_core::types::CardType;
 
@@ -879,6 +883,10 @@ mod tests {
 /// depois. (21/08/2026)
 #[cfg(test)]
 mod tests_unless_pays {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use mtg_core::card::Ability;
     use mtg_core::ir::{Cost, Effect, Filter, PlayerRef, Value};
     use mtg_core::mana::{Color, ManaSymbol};
@@ -1085,6 +1093,10 @@ mod tests_unless_pays {
 /// um jogador produzindo o número na mesma resolução).
 #[cfg(test)]
 mod tests_that_many {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use mtg_core::ir::{Effect, PlayerRef, Value};
 
     use crate::compile::compile_card;

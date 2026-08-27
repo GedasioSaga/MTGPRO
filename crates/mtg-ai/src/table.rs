@@ -147,6 +147,10 @@ impl OppRef<'_> {
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use mtg_core::ids::ObjectId;
 

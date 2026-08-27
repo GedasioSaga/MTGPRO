@@ -155,6 +155,10 @@ pub(super) fn remove_counters_cost(s: &str) -> Option<Cost> {
 
 #[cfg(test)]
 mod remove_counters_cost_tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     /// Forma dominante da família de óleo: Bladed Ambassador, Rustvine

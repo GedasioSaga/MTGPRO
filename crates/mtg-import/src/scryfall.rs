@@ -771,6 +771,7 @@ fn exists_on_paper(card: &ScryfallCard, paper: Option<&PaperOracles>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     // `Write` já vem de `use super::*`; o módulo o importa no topo.
     use super::*;
 

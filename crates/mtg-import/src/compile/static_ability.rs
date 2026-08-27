@@ -330,9 +330,9 @@ fn block_creature_qualifier(rest: &str) -> Option<Filter> {
 ///     `game.state.continuous` para efeito TRAVADO na resolução — nenhum dos
 ///     dois representa "vale só até o fim deste turno, mas foi criado por uma
 ///     mágica, não por uma característica impressa de permanente".
-/// As duas lacunas acima são o mapa exato do que falta para destravar o
-/// resto da família (sabores (b)/(c) do briefing têm a mesma lacuna de
-/// fonte, mais o estado que decrementa).
+///     As duas lacunas acima são o mapa exato do que falta para destravar o
+///     resto da família (sabores (b)/(c) do briefing têm a mesma lacuna de
+///     fonte, mais o estado que decrementa).
 pub(super) fn prevent_damage(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
     let (scope, rest) = if let Some(r) =
         lower.strip_prefix("prevent all combat damage that would be dealt to ")
@@ -1127,6 +1127,10 @@ fn counter_condition(obj: ObjRef, rest: &str) -> Option<Condition> {
 
 #[cfg(test)]
 mod as_long_as_tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use mtg_core::ir::Keyword;
     use mtg_core::mana::Color;

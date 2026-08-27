@@ -63,6 +63,7 @@ pub(super) fn parse_permanent_paragraph(lower: &str, original: &str) -> Parsed<V
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     /// O parágrafo já chega normalizado por `text.rs`: sem texto-lembrete, sem

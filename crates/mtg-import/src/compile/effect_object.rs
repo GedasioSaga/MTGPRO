@@ -936,6 +936,10 @@ pub(super) fn freeze(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
 /// quem integra. A porta continua sendo `compile_card`. (21/08/2026)
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use mtg_core::ir::{Cost, Effect, Filter, ObjRef, TargetKind, Value};
     use mtg_core::mana::ManaSymbol;
     use mtg_core::types::CardType;

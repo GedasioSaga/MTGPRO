@@ -448,10 +448,9 @@ pub(super) fn self_becomes_target(lower: &str) -> Option<(TriggerCondition, &str
         .or_else(|| lower.strip_prefix("when ~ becomes the target of "))?;
     let (spells_only, body) = if let Some(rest) = body.strip_prefix("a spell or ability") {
         (false, rest)
-    } else if let Some(rest) = body.strip_prefix("a spell") {
-        (true, rest)
     } else {
-        return None;
+        let rest = body.strip_prefix("a spell")?;
+        (true, rest)
     };
     let (by, rest) = target_owner_clause(body)?;
     let cond = TriggerCondition::BecomesTarget { targeted: self_sel(), by, spells_only };
@@ -1014,6 +1013,7 @@ pub(super) fn casts_spell(lower: &str) -> Option<(TriggerCondition, &str, bool)>
 
 #[cfg(test)]
 mod lexico_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use mtg_core::types::CounterKind;
 

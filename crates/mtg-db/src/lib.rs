@@ -1407,6 +1407,10 @@ fn type_line_mask(card: &CardDef) -> u16 {
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use mtg_core::{CardDefId, ManaCost, ManaSymbol, Supertype, TypeLine};
 
@@ -1885,7 +1889,7 @@ mod tests {
     fn find_by_oracle_id_round_trips_definition() {
         let store = CardStore::open_in_memory().expect("abrir banco em memória");
         let card = imported(3, false);
-        store.import_cards(&[card.clone()]).expect("import_cards");
+        store.import_cards(std::slice::from_ref(&card)).expect("import_cards");
 
         let found = store
             .find_by_oracle_id("oracle-000003")

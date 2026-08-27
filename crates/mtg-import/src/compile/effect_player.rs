@@ -314,6 +314,7 @@ pub(super) fn lose_game(player: PlayerRef, rest: &str, _t: &mut Targets) -> Pars
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     //! `parse_player_sentence` é a porta da frente da família inteira — os
     //! testes entram por ela, não pelos reconhecedores, pela mesma razão de
     //! `compile::tests`: o que tem de continuar valendo é a frase, não o

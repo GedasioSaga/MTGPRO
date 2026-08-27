@@ -115,7 +115,7 @@ thread_local! {
     /// natural deste campo é o [`Targets`], que já viaja por esse caminho;
     /// enquanto ele não o carrega, esta célula evita mexer em quatro arquivos
     /// para uma capacidade só. (21/08/2026)
-    static TRIGGER_ANTECEDENT: RefCell<Option<String>> = RefCell::new(None);
+    static TRIGGER_ANTECEDENT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Enquanto viver, um antecedente de gatilho está ligado. O anterior volta no
@@ -759,6 +759,7 @@ const DEFAULT_ZONE: ZoneScope = ZoneScope::Battlefield;
 
 #[cfg(test)]
 mod posse_e_disjuncao_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     fn filtro(phrase: &str) -> Filter {

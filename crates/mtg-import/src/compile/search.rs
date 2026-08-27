@@ -199,6 +199,9 @@ pub(super) fn search_library(
         sequencia.push(Effect::ShuffleLibrary { player });
     }
     Ok(Some(if sequencia.len() == 1 {
+        // `sequencia.len() == 1` acabou de ser checado na condição do `if`
+        // acima; nada entre a checagem e o `pop()` muta `sequencia`.
+        #[allow(clippy::expect_used)]
         sequencia.pop().expect("sequencia tem ao menos a busca")
     } else {
         Effect::Sequence(sequencia)

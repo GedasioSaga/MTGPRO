@@ -207,6 +207,7 @@ pub fn imported_card(card: &ScryfallCard, compiled: Compiled) -> ImportedCard {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::compile::compile_card;
 

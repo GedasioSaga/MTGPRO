@@ -513,6 +513,7 @@ pub(super) fn signed(text: &str) -> Option<i32> {
 /// fim do mesmo `tests.rs` de 80 KB é conflito garantido. (24/08/2026)
 #[cfg(test)]
 mod quantidade_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use mtg_core::types::CardType;
 

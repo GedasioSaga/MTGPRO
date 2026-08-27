@@ -786,7 +786,7 @@ pub fn predict_effect(
             count,
             controller: who,
         } => {
-            let n = value_of(count, x).max(0).min(8);
+            let n = value_of(count, x).clamp(0, 8);
             for owner in target_players(s, targets, who, controller) {
                 for k in 0..n {
                     // Id sintético fora da faixa real: só existe na simulação.
@@ -840,6 +840,10 @@ fn merge_traits(base: Traits, extra: Traits) -> Traits {
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::eval::Snapshot;
     use mtg_core::ids::PlayerId;

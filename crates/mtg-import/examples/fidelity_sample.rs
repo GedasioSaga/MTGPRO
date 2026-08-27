@@ -18,6 +18,9 @@ impl Rng {
     }
 }
 
+// Agrupamento por AAAA_MM_DD (data em que a amostra foi fixada), não por
+// magnitude — por isso o `allow`, em vez de aceitar o `20_260_818` do clippy.
+#[allow(clippy::inconsistent_digit_grouping)]
 const SEED: u64 = 2026_08_18;
 
 fn main() {
@@ -58,7 +61,7 @@ fn main() {
         }
         let ir = format!(
             "type_line={:?}\n  mana_cost={:?}\n  pt={:?}/{:?}\n  abilities={:#?}\n  spell_effect={:#?}\n  spell_targets={:#?}",
-            &c.def.type_line,
+            c.def.type_line,
             c.def.mana_cost,
             c.def.power,
             c.def.toughness,

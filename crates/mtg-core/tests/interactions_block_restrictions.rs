@@ -1,3 +1,14 @@
+// `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando a
+// premissa falha, e a mensagem de panico E o relatorio. O gate de clippy do
+// projeto liga `unwrap_used`/`expect_used`, que sao lints da categoria
+// `restriction`, pensados para producao. Sem esta isencao o gate nunca fecha,
+// e quem roda o gate reporta falha que nao e dele.
+//
+// Precisa estar AQUI e nao no lib.rs: teste de integracao em tests/ e crate
+// separado, compilado sem cfg(test) ativo no crate da lib, entao
+// #![cfg_attr(test, allow(...))] no lib.rs nao alcanca este arquivo.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 //! Restrições de bloqueio impressas na carta (CR 509.1b).
 //!
 //! O motor já sabia recusar bloqueio por Voar, Medo, Intimidar, Esgueirar,
