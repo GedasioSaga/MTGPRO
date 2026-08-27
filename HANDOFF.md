@@ -983,55 +983,27 @@ first-blockers a fechar — mais do que os 27.675 que existem. Logo o rendimento
 
 ## Dívidas e defeitos conhecidos
 
-- **`PlaymatPicker` órfão — REMOVIDO (27/08).** Confirmado por grep no
-  projeto inteiro que `usePlaymatStore`/`playmatStore`/`PlaymatPicker` só
-  tinham 3 consumidores (`MatchSetup.tsx`, o próprio `PlaymatPicker.tsx` e
-  `playmatStore.ts`) e nenhum deles no dock do Forge. Removidos os dois
-  arquivos e a montagem em `MatchSetup.tsx:773`, junto com o `catalog` de
-  reserva que só existia para alimentar o seletor (`fetchCardCatalog`,
-  `FALLBACK_CATALOG`, o estado e o efeito que o buscava). Não "ganhou função
-  nova": a regra do projeto é não deixar código morto, e função nova é
-  feature que ninguém pediu.
-- **Ordem das abas de oponente não foi conferida contra o Forge.**
-  `seatsInDisplayOrder` (`components/forge/matchState.ts`) põe o assento local
-  primeiro e depois os demais por id crescente. O Forge tem um
-  `sortPlayersForMultiplayer` (chamado em `CMatchUI.java:1223`) cujo corpo não
-  foi lido — a ordem dele pode ser outra, provavelmente ordem de turno a partir
-  do local. Nenhum juiz cego citou isso, então não foi atacado; se algum dia a
-  ordem das abas parecer estranha numa mesa de 4, é aqui.
-- **`docs/UI_BAR_SPEC.md` REESCRITO (27/08)** para descrever a mesa que existe
-  — dock em 8 células (`forge/layout.ts`), skin medido (`forge/skin.ts`),
-  trilha de 12 fases em 4 estados, painéis, tipografia. Fontes: os dois
-  arquivos citados, `docs/diagrams/mesa-de-duelo-forge.html` e a seção
-  "Evidência — a mesa virou a tela do Forge desktop" acima. A especificação de
-  forma dos símbolos de mana foi preservada — continuava verdadeira.
+Só o que está ABERTO. O que fechou vive nos commits e na seção de evidência —
+lista de dívida que acumula item resolvido deixa de ser lista de dívida e vira
+changelog, e aí ninguém mais lê.
+
 - **`docs/ORACLE_COVERAGE.md` está desatualizado** — afirma que o motor não lê
   substituição, o que deixou de ser verdade.
-- **`StatsPanel` fixo em 2 cores — CORRIGIDO (27/08).** Os números por assento
-  (`matchStats.ts`) sempre estiveram corretos para N assentos, com teste
-  cobrindo mesa de 3 e 4. O defeito era só de apresentação: `seatSwatch`
-  (`board/boardVisuals.tsx`) usa `seatAccent`, um par fixo âmbar/índigo
-  (`design/tokens.ts`, calibrado para "quem é a vez" num duelo de 2), e
-  `% seatAccent.length` fazia o assento 2 repetir a cor do 0 e o 3 repetir a
-  do 1 — numa mesa de 4 dois assentos ficavam com a mesma cor no gráfico de
-  vida, na legenda e nas barras. Corrigido com `matchStats.ts::seatColor`,
-  chaveado pelo `seat` (não pelo nome — ver a lição logo abaixo, "Identidade
-  derivada de dado pode colapsar") nas 7 cores de mana já calibradas, sem
-  repetir nos 4 assentos de Commander. Teste de regressão:
-  `matchStats.test.ts` — "os 4 assentos... têm cores distintas". Ficou de
-  fora do escopo: `seatSwatch`/`seatAccent` em si (`board/boardVisuals.tsx`,
-  `design/tokens.ts`) não foram tocados — são de outro agente — então
-  qualquer outro consumidor deles ainda colide acima de 2 assentos.
+- **`seatSwatch`/`seatAccent` ainda dão a volta na paleta acima de 4 assentos.**
+  A tabela tem quatro cores desde 27/08/2026, uma por assento da maior mesa que
+  existe aqui, e `% seatAccent.length` continua no lugar como rede: um
+  `PlayerId` fora de faixa devolve cor errada, que é feio, em vez de
+  `undefined`, que quebraria a tela. Só vira problema se a mesa passar de 4.
 - **Só 2 decks de Commander**, então "vitórias por assento" mede força de deck.
 - **Multijogador só em Commander** (`AppState::seat_range`).
-- `GameState::player/zone` entram em pânico com `PlayerId` fora de faixa.
-- `web/tsconfig` **não tem `"strict": true`** em lugar nenhum.
-- **25** warnings de clippy no workspace, nao 20 — numero medido em 27/08/2026
-  com o comando exato do gate, que **ja nao fecha** por causa deles
-  (`could not compile mtg-core (lib) due to 25 previous errors`). Zerar isso e
-  tarefa propria; o que se exige por ora e nao ACRESCENTAR nenhum.
-
----
+- **25 warnings de clippy no workspace** — número medido em 27/08/2026 com o
+  comando exato do gate, que **já não fecha** por causa deles
+  (`could not compile mtg-core (lib) due to 25 previous errors`). Zerar isso é
+  tarefa própria; o que se exige por ora é não ACRESCENTAR nenhum.
+- **O menuzinho de desempate nunca foi visto rodando.** Ele aparece quando a
+  mesma carta aparece em duas opções da pergunta (dois caminhos para lançar o
+  mesmo feitiço). A lógica está escrita e tipada, mas nenhuma partida jogada até
+  agora ofereceu esse caso no turno em que se olhou.
 
 ## Arte local: como trocar a arte do menu por uma melhor
 
