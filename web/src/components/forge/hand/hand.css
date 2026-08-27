@@ -49,9 +49,10 @@
  * Carta jogável — o id dela aparece em `objects` de alguma opção da
  * pergunta em aberto (`ChoiceOption.objects`, `protocol.ts:521`; ligação em
  * `ForgeMatch.tsx`, `linkChoiceToObjects`). Mesmo contrato de `play.css`
- * (`.forgePlayable`) — arquivo próprio, e não import cruzado, porque cada
- * um dos dois já é "só ADITAR sobre `.mtgc`" no seu próprio escopo; a
- * keyframe duplicada é intencional, não descuido (as duas são idênticas).
+ * (`.forgePlayable`, sobre o `--cw`/`--r` que `.forgeCardFace` declara,
+ * `CardFace.tsx`) — arquivo próprio, e não import cruzado, porque
+ * `Hand.tsx` já importa `play.css` de qualquer forma (via `CardFace`) e a
+ * regra é idêntica; a keyframe duplicada é intencional, não descuido.
  */
 .forgePlayable::after {
   content: '';

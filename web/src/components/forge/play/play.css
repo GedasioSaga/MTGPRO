@@ -1,12 +1,15 @@
 /*
  * Cromo do campo de batalha (Forge `PlayArea`/`CardPanel`).
  *
- * Regra do arquivo: só ADITAR sobre `.mtgc` (definida em
- * `components/card/card.css`, fora do meu diretório), nunca editar aquele
- * arquivo. `.forgePlayCard` é a className extra que `Card.tsx` aceita e
- * aplica no MESMO elemento raiz `.mtgc` — é o gancho que dá a este escopo
- * especificidade suficiente para vencer as regras de `card.css` sem tocar
- * nelas.
+ * Duas famílias de regra convivem aqui:
+ *  - `.forgeCardFace*`: a estrutura NOVA (`CardFace.tsx`) — imagem impressa
+ *    do Scryfall com as camadas de jogo por cima. Raiz própria (`--cw`/`--r`
+ *    definidas nela mesma), não depende de `.mtgc` (`card.css`, fora do meu
+ *    diretório) em nada.
+ *  - `.forgePlayCard*` (sem "Face"): cromo específico da VAGA de campo que
+ *    ainda ADITA sobre `.mtgc` — só sobra em `.forgePlayGroupBadge` e
+ *    `.forgePlayPicker`, que continuam vivos porque `CardPanel.tsx` os
+ *    desenha como IRMÃOS de `CardFace`, fora dela.
  */
 
 .forgePlayArea {
@@ -29,40 +32,196 @@
 }
 
 /*
- * Carta virada no campo do Forge: gira INTEIRA 90°, sem encolher.
- *
- * `card.css` usa `--tapped-scale: 0.66` por padrão porque foi desenhado para
- * caber numa VAGA DE GRADE FIXA (a mesa de Commander em `TableLayout`, onde
- * `repeat(auto-fit, Npx)` trava a largura da coluna). Aqui não existe grade:
- * a vaga É o footprint que `playArea.ts` já reservou com folga extra para
- * exatamente este caso (`cardSpacingX = cardHeight - cardWidth +
- * extraCardSpacingX`, ver comentário no topo daquele arquivo) — então a
- * carta pode girar no tamanho real, como o Forge desktop faz
- * (`CardPanel.java`, `paint()`: `g2d.rotate(...)` sem escala nenhuma).
- *
- * O pivô fica em (largura/2, altura − largura/2), não no centro
- * (`CardPanel.java:306-308`). Em fração da própria caixa 5:7
- * (`--cw` × `--cw`×1.4): y = (altura − largura/2) / altura
- * = 1 − (largura/2)/altura = 1 − 5/14 = 9/14 ≈ 64.2857% a partir do topo.
- * É uma fração FIXA — não depende do `--cw` de cada carta, porque a
- * proporção 5:7 é sempre a mesma.
+ * `.forgeCardFace` — raiz da carta NOVA (`CardFace.tsx`): imagem impressa do
+ * Scryfall (`/png/`, cantos arredondados e fundo transparente já vindos do
+ * CDN) com as camadas de jogo por cima. Mesma receita de `--cw`/`--r` que
+ * `.mtgc` usa em `card.css` (fora do meu diretório) — replicada aqui, não
+ * importada de lá, porque esta raiz não é `.mtgc` e não deve depender da
+ * estrutura interna daquele componente para se dimensionar.
  */
-.forgePlayCard .mtgc__tilt {
+.forgeCardFace {
+  --cw: var(--cw-nominal, 170px);
+  --r: calc(var(--cw) * 0.048);
+  position: relative;
+  display: block;
+  width: var(--cw);
+  aspect-ratio: 5 / 7;
+  flex: 0 0 auto;
+  cursor: default;
+}
+
+.forgeCardFace--interactive {
+  cursor: pointer;
+}
+
+/* Preenche o contêiner do pai em vez da largura nominal — mesmo contrato de
+   `.mtgc--fill` em `card.css`, usado pela mão e pelos painéis do dock. */
+.forgeCardFace--fill {
+  --cw: 100cqw;
+  container-type: inline-size;
+  width: 100%;
+  height: 100%;
+}
+
+.forgeCardFace__fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Camada que gira: separada do footprint para que virar não empurre layout —
+   mesma ideia de `.mtgc__tilt` em `card.css`. */
+.forgeCardFace__tilt {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  transition: transform 380ms cubic-bezier(0.34, 1.28, 0.5, 1);
+}
+
+.forgeCardFace--tapped .forgeCardFace__tilt {
+  transform: rotate(90deg);
+}
+
+.forgeCardFace__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: var(--r);
+  opacity: 0;
+  transition: opacity 220ms ease;
+  pointer-events: none;
+}
+
+.forgeCardFace__img--ready {
+  opacity: 1;
+}
+
+/*
+ * Carta virada no CAMPO do Forge (`forgePlayCardFace`, aplicada por
+ * `CardPanel.tsx`): gira INTEIRA 90°, sem encolher, com o pivô em
+ * (largura/2, altura − largura/2), não no centro (`CardPanel.java:306-308`).
+ * Em fração da própria caixa 5:7: y = 1 − (largura/2)/altura = 1 − 5/14 =
+ * 9/14 ≈ 64.2857% a partir do topo — fração FIXA, não depende do `--cw` de
+ * cada carta, porque a proporção 5:7 é sempre a mesma. Ver o comentário
+ * histórico equivalente que existia aqui para `.mtgc__tilt`, antes da troca
+ * pela imagem real: mesma conta, mesma vaga com folga reservada em
+ * `playArea.ts` (`cardSpacingX`).
+ *
+ * Só a MÃO e os painéis não usam este seletor — lá a carta nunca está numa
+ * vaga de campo com essa folga reservada, então o pivô central genérico de
+ * `.forgeCardFace__tilt` acima (e, em modo `--fill`, a regra logo abaixo)
+ * já basta.
+ */
+.forgePlayCardFace .forgeCardFace__tilt {
   transform-origin: 50% 64.2857%;
 }
 
-.forgePlayCard.mtgc--tapped .mtgc__tilt {
-  transform: rotate(90deg);
+/*
+ * Giro em modo `--fill` (mão nunca vira; miniatura de Stack/Log e o painel
+ * grande PODEM referenciar uma carta virada) — mesma matemática de
+ * `.mtgc--fill.mtgc--tapped` em `card.css`: gira no tamanho real da carta
+ * (5:7 de `--cw-slot`, a largura da própria vaga), não no footprint quadrado
+ * do container, senão a carta ficaria fina demais ou vazaria da caixa.
+ */
+.forgeCardFace--fill.forgeCardFace--tapped {
+  --cw-slot: var(--cw);
 }
 
-/* Nunca passamos `interactive` a este `Card`, então as variantes de
-   hover/foco de `card.css` (que reescreveriam o transform acima com o scale
-   antigo) nunca ficam ativas. A regra abaixo é só uma trava: se algum dia
-   este componente passar a aceitar interação, o resultado continua certo
-   em vez de voltar a encolher no hover. */
-.forgePlayCard.mtgc--interactive.mtgc--tapped:hover .mtgc__tilt,
-.forgePlayCard.mtgc--interactive.mtgc--tapped:focus-visible .mtgc__tilt {
-  transform: rotate(90deg);
+.forgeCardFace--fill.forgeCardFace--tapped .forgeCardFace__tilt {
+  --cw: calc(var(--cw-slot) * 5 / 7);
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  width: var(--cw);
+  height: var(--cw-slot);
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+/* Enjoo de invocação: lavado azulado no pé da carta, mesma leitura de
+   `.mtgc__sickWash` em `card.css` (não reaproveitada dali — raiz diferente). */
+.forgeCardFace__sickWash {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r);
+  background: linear-gradient(180deg, rgba(90, 170, 255, 0) 55%, rgba(90, 170, 255, 0.32) 100%);
+  pointer-events: none;
+}
+
+/*
+ * Distintivo de P/T — só aparece quando `CardFace.tsx` decide que o valor
+ * atual difere do impresso, ou há dano marcado (a imagem nunca mostra dano).
+ * Repetir o valor impresso seria ruído: a imagem já diz isso.
+ */
+.forgeCardFace__pt {
+  position: absolute;
+  right: calc(var(--cw) * 0.04);
+  bottom: calc(var(--cw) * 0.04);
+  z-index: 5;
+  display: flex;
+  align-items: baseline;
+  gap: 1px;
+  padding: 0 0.4em;
+  border-radius: 999px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-weight: 700;
+  font-size: calc(var(--cw) * 0.09);
+  line-height: 1.6;
+  color: #fff;
+  background: rgba(8, 6, 14, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+.forgeCardFace__pt--mod {
+  color: #ffd76b;
+}
+
+.forgeCardFace__pt--hurt {
+  color: #ff6a5c;
+}
+
+/* Contadores (+1/+1, veneno, carga...) — canto oposto ao P/T, mesma
+   linguagem visual do distintivo de contagem de pilha logo abaixo. */
+.forgeCardFace__counters {
+  position: absolute;
+  left: calc(var(--cw) * 0.04);
+  bottom: calc(var(--cw) * 0.04);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.forgeCardFace__counter {
+  padding: 0 0.4em;
+  border-radius: 999px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-weight: 700;
+  font-size: calc(var(--cw) * 0.07);
+  line-height: 1.6;
+  color: #fff;
+  background: rgba(8, 6, 14, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.forgeCardFace__counter--plus {
+  color: #9dfca0;
+}
+
+.forgeCardFace__counter--minus {
+  color: #ff8f85;
+}
+
+.forgeCardFace__counter--loyalty {
+  color: #c9a8ff;
 }
 
 /*
@@ -95,11 +254,11 @@
  * pergunta em aberto (`ChoiceOption.objects`, `protocol.ts:521`; ligação em
  * `ForgeMatch.tsx`, `linkChoiceToObjects`).
  *
- * Pseudo-elemento no PRÓPRIO `.mtgc`, não em `.mtgc__halo` (`card.css`, fora
- * do meu diretório): `className` de `Card` cai no MESMO nó raiz que declara
- * `--cw`/`--r`, então o pseudo-elemento herda os dois sem precisar tocar em
- * nada daquele arquivo nem depender de uma marcação interna que eu não
- * controlo.
+ * Pseudo-elemento no PRÓPRIO `.forgeCardFace` (className extra que
+ * `CardFace.tsx` aceita e aplica no mesmo nó raiz que já declara `--cw`/`--r`
+ * acima) — o pseudo-elemento herda os dois sem precisar de marcação interna
+ * nenhuma. Reaproveitado por `hand.css` como cópia (não import cruzado — ver
+ * o comentário lá) para a MESMA classe funcionar na mão.
  */
 .forgePlayable::after {
   content: '';
@@ -169,5 +328,10 @@
 @media (prefers-reduced-motion: reduce) {
   .forgePlayable::after {
     animation: none;
+  }
+
+  .forgeCardFace__tilt,
+  .forgeCardFace__img {
+    transition: none;
   }
 }

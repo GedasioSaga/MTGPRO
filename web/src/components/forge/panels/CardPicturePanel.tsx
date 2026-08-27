@@ -2,15 +2,16 @@
  * A imagem grande da carta em foco (`VPicture.java`).
  *
  * Centralizada, preenchendo o painel menos 6px de respiro. Clique vira; roda
- * do mouse amplia. Reaproveita `card/Card` em vez de desenhar arte própria —
- * é a mesma carta que o resto da tela já sabe pintar.
+ * do mouse amplia. Reaproveita `forge/play/CardFace` — a carta impressa de
+ * verdade, com fallback pra carta montada enquanto a imagem não chega — em
+ * vez de desenhar arte própria; é o caso onde essa troca mais rende, porque
+ * é a carta GRANDE.
  *
  * A caixa de 5:7 dentro do painel usa `container-type: size` +
  * `min(100%, 100cqh * 5/7)` (`panels.css`) para escolher a maior largura que
- * ainda cabe nas duas dimensões — sem isso `Card` com `fill` (que preenche
- * 100%x100% do pai sem olhar para a proporção; ver comentário em `card.css`
- * sobre quem "já reservou a geometria") esticaria fora de 5:7 sempre que o
- * painel não for, ele mesmo, um retângulo 5:7.
+ * ainda cabe nas duas dimensões — sem isso `CardFace` com `fill` (que
+ * preenche 100%x100% do pai sem olhar para a proporção) esticaria fora de
+ * 5:7 sempre que o painel não for, ele mesmo, um retângulo 5:7.
  *
  * Sobre "clicar vira quando tem duas faces": mesma limitação de dado que
  * `CardDetailPanel.tsx` documenta — `CardView` não carrega uma segunda face,
@@ -25,7 +26,7 @@ import type { CSSProperties, ReactElement, WheelEvent as ReactWheelEvent } from 
 import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { EASE, clamp } from '../../../fx/fxMotion'
-import { Card } from '../../card/Card'
+import { CardFace } from '../play/CardFace'
 import type { CardView } from '../../../types/protocol'
 import { useFocusStore } from '../focusStore'
 import { defaultFocus } from '../matchState'
@@ -97,7 +98,7 @@ export function CardPicturePanel({ match, onFlip }: CardPicturePanelProps): Reac
             transition={{ duration: reduceMotion ? 0.1 : 0.16, ease: EASE.out }}
             onClick={() => onFlip?.(card)}
           >
-            <Card card={card} size="large" fill detailOnHover={false} />
+            <CardFace card={card} size="large" fill detailOnHover={false} />
           </motion.div>
         )}
       </AnimatePresence>

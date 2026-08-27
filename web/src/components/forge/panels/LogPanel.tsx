@@ -19,7 +19,7 @@ import type { CSSProperties, ReactElement } from 'react'
 import { useEffect, useMemo, useRef } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { EASE } from '../../../fx/fxMotion'
-import { Card } from '../../card/Card'
+import { CardFace } from '../play/CardFace'
 import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import type { PanelProps } from '../types'
 import './panels.css'
@@ -125,7 +125,7 @@ function LogRow({
     >
       {card !== undefined ? (
         <div className="forgeThumb">
-          <Card card={card} size="micro" fill />
+          <CardFace card={card} size="micro" fill />
         </div>
       ) : null}
       <span className="forgeLog__text">{line}</span>

@@ -1,10 +1,12 @@
 /**
  * Uma carta posicionada no campo de batalha — a "carta em jogo" do Forge.
  *
- * Reaproveita `Card` (`components/card/Card.tsx`) para a moldura/arte; este
- * componente só cuida do POSICIONAMENTO (o `rect` que `playArea.ts` já
- * calculou) e do cromo que é específico de campo e que `Card` não tem: o
- * distintivo de contagem de pilha (`CardPanel.java:579-598`).
+ * Reaproveita `CardFace` (`./CardFace.tsx`) para a imagem impressa + camadas
+ * de jogo (a carta MONTADA de `card/Card.tsx` some pra segundo plano, só
+ * como fallback enquanto a imagem real não chega); este componente só cuida
+ * do POSICIONAMENTO (o `rect` que `playArea.ts` já calculou) e do cromo que
+ * é específico de campo e que `CardFace` não tem: o distintivo de contagem
+ * de pilha (`CardPanel.java:579-598`).
  *
  * A rotação de carta virada é reescrita em `play.css`, NÃO em `card.css`
  * (fora do meu diretório): o Forge gira a carta INTEIRA 90° sem encolher,
@@ -19,7 +21,7 @@ import clsx from 'clsx'
 import { motion, useReducedMotion } from 'motion/react'
 import type { CSSProperties, ReactElement } from 'react'
 import type { CardView, ChoiceOption } from '../../../types/protocol'
-import { Card } from '../../card/Card'
+import { CardFace } from './CardFace'
 import type { PlacedCard } from '../types'
 import './play.css'
 
@@ -55,7 +57,8 @@ export function CardPanel({
   const { card, rect, stackIndex, stackSize, hidden } = placed
 
   // `--cw-nominal` é o gancho que `card.css` já expõe para escalar a carta
-  // por um pixel só (`CardBack.tsx` usa o mesmo padrão) — sem ele a carta
+  // por um pixel só (`CardBack.tsx` usa o mesmo padrão; `play.css` repete o
+  // mesmo nome para `.forgeCardFace`, ver `CardFace.tsx`) — sem ele a carta
   // ficaria presa no tamanho nominal de `CARD_SIZES.board` (150px) em vez da
   // largura que a busca binária de `playArea.ts` escolheu para ESTA mesa.
   const cardStyle: CSSProperties & { '--cw-nominal'?: string } = {
@@ -118,11 +121,11 @@ export function CardPanel({
       // carta da frente, que ocupa o mesmo ponto com z-index maior.
       aria-hidden={hidden}
     >
-      <Card
+      <CardFace
         card={card}
         size="board"
         style={cardStyle}
-        className={clsx('forgePlayCard', playable && 'forgePlayable')}
+        className={clsx('forgePlayCardFace', playable && 'forgePlayable')}
         interactive={playable}
         onSelect={playable ? handleSelect : undefined}
       />

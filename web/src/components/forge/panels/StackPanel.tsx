@@ -13,7 +13,7 @@
 import type { CSSProperties, ReactElement } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { EASE } from '../../../fx/fxMotion'
-import { Card } from '../../card/Card'
+import { CardFace } from '../play/CardFace'
 import type { CardView, StackItemView } from '../../../types/protocol'
 import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import type { PanelProps } from '../types'
@@ -89,7 +89,7 @@ function StackRow({
     >
       <div className="forgeThumb">
         {source !== undefined ? (
-          <Card card={source} size="micro" fill />
+          <CardFace card={source} size="micro" fill />
         ) : (
           // O item ainda referencia um objeto que já saiu de `byId` — janela
           // curta entre o evento de resolução e o próximo `GameView`. Sem

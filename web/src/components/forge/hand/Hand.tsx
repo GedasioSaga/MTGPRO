@@ -3,7 +3,7 @@ import type { ReactElement } from 'react'
 import { clsx } from 'clsx'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
-import { Card } from '../../card/Card'
+import { CardFace } from '../play/CardFace'
 import { packHand } from './handArea'
 import './hand.css'
 
@@ -152,7 +152,7 @@ export function Hand({
                 onPointerEnter={() => handleEnter(card)}
                 onPointerLeave={handleLeave}
               >
-                <Card
+                <CardFace
                   card={card}
                   size="medium"
                   fill
