@@ -28,6 +28,37 @@ Pronto quando **as cinco** valerem, cada uma verificável por terceiro:
 | 4 | **IA forte** | Winrate medido contra baseline, e nenhuma jogada obviamente burra em revisão manual de partida. **Falta definir a barra numericamente.** |
 | 5 | **Campo de batalha** | Vence comparação cega contra `docs/ref/forge/interface-overview.png` (Forge desktop, 3 jogadores). **A bar mudou em 27/08** — ver abaixo. |
 
+## Evidência — o jogador passou a jogar (27/08, frente 3)
+
+`gauntlet vs docs/ref/forge/interface-overview.png`: 3 rodadas, saída
+**PERDEU**. O crítico cego escolheu o Forge. Gap nomeado, dentro da tela:
+*"o campo de batalha é um retângulo preto liso sem nenhuma arte de fundo,
+deixando área morta enorme sempre que há poucas cartas"*. A textura da mesa
+existia e foi apagada no porte para o dock, junto com `Playmat` e os outros
+20 arquivos — é o alvo da próxima rodada.
+
+Ledger: `~/.claude/jobs/8d9a5030/tmp/gauntlet-jogabilidade.jsonl`.
+
+| Verificação | Resultado |
+|---|---|
+| Suíte | **1032 testes, 0 falhas** (era 998) |
+| `cargo clippy` com os `-W` do gate | exit 0 — **primeira vez que fecha** |
+| `tsc` · `npm run build` · `oxlint` | exit 0 nos três |
+| Portão de aceitação, medindo na TELA com motor real | **7 de 7 medidos passam**, 0 regressões, 0 erro de console |
+| Defeito 8 (tapar terreno) | `tapped: false → true`, pool `[0,0,0,0,0] → [0,0,0,1,0]` |
+| Fio 10 (cemitério) | `ZoneModal` abriu com Lightning Bolt real |
+| Fio 11 (parada de fase) | parada em M2 armada e respeitada |
+| Defeitos 7 e 9 | **PARCIAIS** — máquina e ligação com teste, fluxo ao vivo não capturado |
+
+**O erro de medição que custou três rodadas** está em `docs/JOGABILIDADE.md`:
+o instrumento lia o `aria-label` procurando "virada", e o rótulo de terreno
+traz "com enjoo de invocação". Mediu-se uma terceira representação — nem o
+estado, nem o pixel. Os instrumentos agora leem `CardView.tapped` e
+`PlayerView.manaPool`, e `ForgeMatch` expõe `window.__mtgpro` sob
+`import.meta.env.DEV`.
+
+---
+
 ## Evidência — a mesa virou a tela do Forge desktop (27/08, frente 5)
 
 **A bar da frente 5 mudou.** O usuário rejeitou o layout próprio e mandou copiar
