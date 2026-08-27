@@ -52,27 +52,55 @@ conflito com a GPL do Forge foi levantado e ele reafirmou a decisão.
 | Verificação | Comando | Resultado |
 |---|---|---|
 | Tipos | `npx tsc -p tsconfig.app.json --noEmit --incremental false` | exit 0 |
-| Build | `npm run build` | exit 0 |
-| Testes | `node --test --experimental-strip-types` (3 arquivos) | 21/21 |
-| Geometria | `node tools/gauntlet/medirTela.cjs` | `VALIDADE: OK`, 8 células dentro de ±2px |
+| Build | `npm run build` | exit 0, CSS 171,80 kB |
+| Lint | `./node_modules/.bin/oxlint` | exit 0, 6 avisos pré-existentes, **zero em `forge/`** |
+| Testes | `node --test --experimental-strip-types` (3 arquivos) | 22/22 |
+| Geometria 3 jogadores | `node tools/gauntlet/medirTela.cjs docs/cmp/nosso.png forge3p` | `VALIDADE: OK` |
+| Geometria 4 jogadores | `node tools/gauntlet/medirTela.cjs docs/cmp/nosso-4p.png forge4p` | `VALIDADE: OK`, 3 abas de oponente |
+| Dock interativo | `node tools/gauntlet/provarDock.cjs` | `DOCK: OK` — divisória +90px moveu a coluna inteira (341→431), centro cedeu 90 (1022→932), aba migrou de célula |
+| Animação | `node tools/gauntlet/provarMovimento.cjs` | `MOVIMENTO: OK` — 10 assinaturas distintas em 10 quadros; **1** com `prefers-reduced-motion` |
 | Paleta | pixels de `sprite_icons.png` × amostra do screenshot | 10 de 10 cores idênticas |
 
-**Gauntlet — 2 rodadas de julgamento, ledger em
-`~/.claude/jobs/8d9a5030/tmp/gauntlet-mesa-forge.jsonl`:**
+**Cuidado com o `npm run lint`:** o proxy RTK tenta ler a saída do `oxlint` como
+JSON do ESLint e falha com `JSON parse failed`, devolvendo exit 1 mesmo sem erro
+de lint. Chame `./node_modules/.bin/oxlint` direto para ter o código real.
 
-- Rodada 1: **INVALIDADA por mim.** A bar era o screenshot *anotado* do wiki (13
-  distintivos numerados sobre a interface). O juiz escolheu o nosso, mas citou
-  artefato de anotação no argumento. Vitória sobre bar contaminada não conta.
-- Rodada 2, com os 13 distintivos mascarados nas duas imagens nas mesmas
-  coordenadas: **o Forge venceu.** O veredito inverteu quando a bar ficou limpa
-  — que é a prova de que a rodada 1 media contaminação.
-- Gap nomeado pelo juiz: *"a faixa direita não converte espaço em informação"*.
-  Localizado por medição no DOM: carta de **76px** no campo do oponente e 81px
-  no do jogador, numa célula de 430px de altura. `430 ÷ 106 = 4,06` — o
-  empacotador gasta QUATRO faixas onde o Forge usa duas.
+**Gauntlet — encerrado em VENCE com swap confirmado.** Ledger completo em
+`~/.claude/jobs/8d9a5030/tmp/gauntlet-mesa-forge.jsonl` (14 linhas).
 
-**Aberto:** fechar a densidade do campo (alvo: carta acima de 120px) e refazer o
-julgamento. O loop não terminou.
+| Rodada | Veredito | Gap nomeado |
+|---|---|---|
+| 1 | **INVALIDADA por mim** | bar contaminada: era o screenshot *anotado* do wiki, 13 distintivos numerados sobre a interface. O juiz escolheu o nosso, mas citou artefato de anotação. Vitória sobre bar suja não conta. |
+| 2 | Forge venceu | *"a faixa direita não converte espaço em informação"* |
+| 4 | Forge venceu | *"não existe indicador ligando atacante ao oponente atacado"* |
+| 5 | **Nosso venceu** | (no Forge) rótulo de nome solto sobre a arte, quebrando linha e colidindo em pilha |
+| 5-swap | **Nosso venceu**, ordem invertida | (no Forge) nome de carta em pilha girado 90° sobre a própria arte |
+
+O veredito da rodada 1 **inverteu** assim que os distintivos foram mascarados
+nas duas imagens — que é a prova de que ela media contaminação, não qualidade.
+E o fato de os juízes terem escolhido o Forge duas vezes antes é o que dá peso à
+vitória final: eles demonstravelmente conseguiam votar contra nós.
+
+**Os dois gaps foram fechados por medição, não por opinião:**
+
+- *Densidade*: as fichas ganhavam faixa própria, mas `PlayArea.java:426` lê
+  `UI_TOKENS_IN_SEPARATE_ROW` (padrão falso) e `:443-457` redistribui ficha para
+  criatura ou "outros". Eram 4 faixas onde o Forge usa 2, e a busca binária
+  escolhia 76px. Agora 2 faixas, carta a **108px / 116px** — acima dos **85px**
+  que a carta do Forge tem na referência, medidos na própria bar.
+- *Quem ataca quem*: `TargetArrows` não desenhava seta de combate por uma
+  decisão que estava certa na mesa de duelo (a coluna pareava atacante e
+  bloqueador). Na mesa do Forge a coluna não pareia e há até 3 oponentes.
+  Agora é um arco translúcido por atacante, como o `TargetingOverlay` original.
+
+**Ressalva honesta:** a própria skill do gauntlet registra que o viés de
+auto-preferência sobrevive ao contexto fresco (magnitude 0,520) e que se deve
+desconfiar de vitória apertada contra bar de autoria humana. Aqui os dois juízes
+ancoraram em defeito concreto e localizável (`x≈980-1260, y≈470-700`), e ambos
+haviam votado contra nós em rodadas anteriores — mas a ressalva fica registrada.
+
+**Aberto:** nada bloqueando. `PlaymatPicker` órfão e `docs/UI_BAR_SPEC.md`
+desatualizado estão em *Dívidas*.
 
 ## Evidência — rodada visual de 25/08 (frente 5)
 
