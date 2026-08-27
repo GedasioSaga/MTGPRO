@@ -176,17 +176,93 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // sobreviver para a próxima, senão reabriria sozinho sem clique nenhum.
   useEffect(() => setPickerCardId(null), [choice])
 
+  // Estado do fim de turno.
+  //
+  // O motor não tem uma ação de "encerrar turno" — `crates/mtg-core/src/
+  // action.rs:145` só declara `PassPriority`. "Pular para o turno do
+  // oponente" é, portanto, responder "Passar" repetidamente em nome do
+  // jogador, até `view.turn` mudar ou até aparecer uma pergunta que não
+  // tenha essa opção (aí o modo solta o controle em vez de travar uma
+  // decisão obrigatória).
+  //
+  // Uma fonte de verdade para os DOIS botões "End Turn" (o do `PromptPanel`
+  // e o do `DockPanel`): os dois chamam `handleEndTurnRequest` abaixo, e o
+  // dock mostra o estado via `toggled`/`disabledReason` — props que já
+  // existiam, sem precisar mexer em `DockPanel.tsx`.
+  const [endTurnArmed, setEndTurnArmed] = useState(false)
+  const [skipMode, setSkipMode] = useState(false)
+  const skipStartTurnRef = useRef<number | null>(null)
+
+  // Pergunta nova: a confirmação de uma pergunta anterior não sobrevive para
+  // a próxima — senão um "tem certeza?" armado ficaria pendurado numa
+  // pergunta totalmente diferente da que o armou.
+  useEffect(() => setEndTurnArmed(false), [choice])
+
+  // O motor da máquina: enquanto `skipMode` estiver ligado, toda pergunta que
+  // chegar é respondida sozinha com a opção de passar. Sem opção de passar
+  // (decisão obrigatória no meio do caminho, ex.: ordenar bloqueadores), o
+  // modo desliga e devolve o controle — em vez de travar o jogo.
+  useEffect(() => {
+    if (!skipMode || choice === null) return
+    const pass = findPassOption(choice)
+    if (pass === null) {
+      setSkipMode(false)
+      return
+    }
+    answerChoice(pass.index)
+  }, [skipMode, choice, answerChoice])
+
+  // O turno virou: chegamos no turno do oponente, que era o objetivo — o
+  // modo desliga sozinho.
+  useEffect(() => {
+    if (!skipMode || skipStartTurnRef.current === null) return
+    if (view !== null && view.turn !== skipStartTurnRef.current) setSkipMode(false)
+  }, [skipMode, view])
+
+  // Toda resposta que o JOGADOR deu — OK, uma carta, um item da lista —
+  // desarma a confirmação e desliga o modo de pular ("desligue o modo também
+  // se o jogador clicar em qualquer coisa", regra 2 da tarefa). Só o efeito
+  // acima (a máquina respondendo por conta própria) chama `answerChoice`
+  // direto, sem passar por aqui — senão a própria resposta automática se
+  // desligaria a cada pergunta.
+  const handleAnswer = useCallback(
+    (index: number) => {
+      setSkipMode(false)
+      setEndTurnArmed(false)
+      answerChoice(index)
+    },
+    [answerChoice],
+  )
+
+  // Primeiro clique arma o aviso ("tem certeza?"); segundo clique confirma e
+  // liga o modo; clique com o modo já ligado desliga. As três fases cabem no
+  // mesmo botão — dock e prompt chamam esta função, nunca respondem sozinhos.
+  const handleEndTurnRequest = useCallback(() => {
+    if (skipMode) {
+      setSkipMode(false)
+      return
+    }
+    if (passOption === null) return
+    if (!endTurnArmed) {
+      setEndTurnArmed(true)
+      return
+    }
+    setEndTurnArmed(false)
+    skipStartTurnRef.current = view?.turn ?? null
+    setSkipMode(true)
+  }, [skipMode, passOption, endTurnArmed, view])
+
   const handleCardChoice = useCallback(
     (card: CardView, options: ChoiceOption[]) => {
       if (options.length === 1) {
-        answerChoice(options[0].index)
+        handleAnswer(options[0].index)
         return
       }
       // Mesma carta tocando mais de uma opção: o cliente NUNCA escolhe
       // sozinho (regra dura da tarefa) — só abre/fecha o menuzinho.
       setPickerCardId((current) => (current === card.id ? null : card.id))
     },
-    [answerChoice],
+    [handleAnswer],
   )
 
   // OFF/MOUSEOVER/ON — puramente local, não é preferência do Forge real
@@ -197,20 +273,34 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // existe; a tarefa aceita essa leitura ("abra o que já existir").
   const [deckBrowserOpen, setDeckBrowserOpen] = useState(false)
 
+  // Enquanto `skipMode` está ligado o botão fica clicável mesmo sem
+  // `passOption` — é o único jeito de o jogador PARAR o modo no meio de uma
+  // janela sem pergunta pendente (eventos ainda escoando entre um "Passar" e
+  // o próximo).
   const dockDisabled = useMemo<Partial<Record<DockButtonId, boolean>>>(
-    () => ({ ...DOCK_DISABLED_STATIC, endTurn: passOption === null }),
-    [passOption],
+    () => ({ ...DOCK_DISABLED_STATIC, endTurn: !skipMode && passOption === null }),
+    [passOption, skipMode],
   )
   const dockDisabledReason = useMemo<Partial<Record<DockButtonId, string>>>(() => {
-    if (passOption !== null) return NO_PROTOCOL_REASON
-    return { ...NO_PROTOCOL_REASON, endTurn: 'Nenhuma prioridade para passar agora' }
-  }, [passOption])
+    const base =
+      passOption !== null ? NO_PROTOCOL_REASON : { ...NO_PROTOCOL_REASON, endTurn: 'Nenhuma prioridade para passar agora' }
+    if (skipMode) return { ...base, endTurn: 'Pulando até o turno do oponente — clique para parar' }
+    if (endTurnArmed) return { ...base, endTurn: 'Clique de novo para confirmar' }
+    return base
+  }, [passOption, skipMode, endTurnArmed])
+  // Realce ligado/desligado (mesma cor de aba ativa do skin) para o botão
+  // mostrar que a confirmação está armada ou que o modo está rodando —
+  // requisito 4 da tarefa, sem precisar de estado novo em `DockPanel`.
+  const dockToggled = useMemo<Partial<Record<DockButtonId, boolean>>>(
+    () => ({ endTurn: endTurnArmed || skipMode }),
+    [endTurnArmed, skipMode],
+  )
 
   const handleDockAction = useCallback(
     (id: DockButtonId) => {
       switch (id) {
         case 'endTurn':
-          if (passOption !== null) answerChoice(passOption.index)
+          handleEndTurnRequest()
           return
         case 'targetingArcs':
           setTargetingArcs((current) =>
@@ -228,7 +318,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
           return
       }
     },
-    [answerChoice, passOption],
+    [handleEndTurnRequest],
   )
 
   const [stops, setStops] = useState<StopsPorAssento>({})
@@ -381,13 +471,17 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             cancelLabel={match.view.priorityPlayer === match.localSeat ? 'End Turn' : 'Cancel'}
             choice={choice}
             passOption={passOption}
-            onAnswer={answerChoice}
+            onAnswer={handleAnswer}
+            endTurnArmed={endTurnArmed}
+            skipMode={skipMode}
+            onRequestEndTurn={handleEndTurnRequest}
           />
         )
       case 'BUTTON_DOCK':
         return (
           <DockPanel
             {...painel}
+            toggled={dockToggled}
             disabled={dockDisabled}
             disabledReason={dockDisabledReason}
             targetingArcs={targetingArcs}

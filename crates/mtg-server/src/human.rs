@@ -169,18 +169,29 @@ impl Agent for HumanAgent {
         // `index` guardado é o da PRIMEIRA, e continua sendo posição na
         // `legal` original, então a validação de faixa não muda.
         //
-        // Isto só é seguro porque o rótulo agora carrega o que distingue
-        // (alvo, X, modo — ver `detalhe`): rótulos iguais passaram a
-        // significar ações de fato intercambiáveis. Dobrar antes disso teria
-        // escondido alvos diferentes atrás de um botão só.
-        let mut vistos: Vec<String> = Vec::new();
+        // A chave de dobra NÃO é só o rótulo: é `(rótulo, alvos_de(ação))`.
+        // Rótulo sozinho dobrava demais — três Stone Rain contra três
+        // Mountains geravam três `CastSpell` com rótulo IDÊNTICO ("Conjurar
+        // Stone Rain em Mountain"), porque `detalhe` nomeia o alvo pelo NOME
+        // da carta, não pelo objeto. Duas dessas eram descartadas e o
+        // jogador nunca via a escolha de qual Mountain destruir — apesar de
+        // destruir uma ou outra NÃO dar no mesmo (uma pode estar virada, ser
+        // a única fonte de uma cor). `alvos_de` (abaixo) só entra na chave
+        // para `CastSpell`/`ActivateAbility` e só considera os ALVOS
+        // escolhidos — não a fonte — então conjurar a cópia A ou a cópia B
+        // do mesmo feitiço no MESMO alvo continua dobrando (são de fato
+        // intercambiáveis), e jogar a Mountain A ou a B continua dobrando
+        // (não têm alvo). Só quando o alvo em si difere é que a chave
+        // difere.
+        let mut vistos: Vec<(String, Vec<u32>)> = Vec::new();
         let mut opcoes: Vec<ChoiceOption> = Vec::with_capacity(legal.len());
         for (index, acao) in legal.iter().enumerate() {
             let label = rotular(game, acao);
-            if vistos.iter().any(|v| v == &label) {
+            let chave = (label.clone(), alvos_de(acao));
+            if vistos.iter().any(|v| v == &chave) {
                 continue;
             }
-            vistos.push(label.clone());
+            vistos.push(chave);
             opcoes.push(ChoiceOption { index, label, objects: objetos_de(acao) });
         }
         // Dobrar pode ter deixado uma opção só — três Mountains e nada mais
@@ -188,6 +199,25 @@ impl Agent for HumanAgent {
         // `vale_perguntar`, só que aplicada depois de saber os rótulos.
         if opcoes.len() <= 1 {
             return legal.first().cloned().unwrap_or(Action::PassPriority);
+        }
+        // Sobreviventes com o MESMO rótulo ainda são possíveis: dois alvos
+        // diferentes podem ter o mesmo nome (duas Mountains). O clique já
+        // resolve — `objects` aponta o alvo certo — mas quem lê a lista de
+        // texto via não vê diferença nenhuma entre botões idênticos.
+        // Numera as cópias na ordem em que aparecem para desempatar o texto
+        // também.
+        let mut ocorrencias: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for o in &opcoes {
+            *ocorrencias.entry(o.label.clone()).or_insert(0) += 1;
+        }
+        let mut vistas_ate_agora: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for o in &mut opcoes {
+            if ocorrencias.get(&o.label).copied().unwrap_or(0) > 1 {
+                let n = vistas_ate_agora.entry(o.label.clone()).or_insert(0);
+                *n += 1;
+                o.label = format!("{} ({})", o.label, n);
+            }
         }
 
         let cena = Cena {
@@ -421,11 +451,57 @@ fn cor(c: &mtg_core::Color) -> &'static str {
     }
 }
 
+/// Ids dos alvos de objeto escolhidos (`TargetChoice::Object`), na ordem em
+/// que aparecem. Alvo de jogador não entra: não tem `ObjectId` para destacar
+/// no campo nem para desempatar dobra por objeto.
+fn ids_de_alvos(targets: &[TargetChoice]) -> Vec<u32> {
+    targets
+        .iter()
+        .filter_map(|t| match t {
+            TargetChoice::Object(id) if *id != ObjectId::NONE => Some(id.0),
+            _ => None,
+        })
+        .collect()
+}
+
+/// O que desempata a dobra de `CastSpell`/`ActivateAbility` além do rótulo:
+/// só os ALVOS, nunca a fonte (carta conjurada ou permanente que ativa).
+///
+/// De propósito não usa `objetos_de`: aquela função inclui a fonte, e a
+/// fonte varia entre cópias idênticas da mesma carta (duas Lightning Bolt na
+/// mão, dois `object` diferentes) e entre permanentes idênticos (duas
+/// Mountain, dois `object` diferentes) — incluí-la na chave de dobra
+/// destravaria de novo o ruído que a dobra existe para evitar. O alvo é a
+/// única coisa que, quando difere, torna as ações genuinamente diferentes.
+fn alvos_de(acao: &Action) -> Vec<u32> {
+    match acao {
+        Action::CastSpell { targets, .. } | Action::ActivateAbility { targets, .. } => {
+            ids_de_alvos(targets)
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Objetos que a ação toca, para o cliente destacar as cartas no campo.
+///
+/// Para `CastSpell`/`ActivateAbility` com alvo, inclui a FONTE e os ALVOS —
+/// sem os alvos aqui, o clique-para-escolher não tem em que se ancorar: o
+/// cliente destaca `objects` no campo para o jogador clicar, e antes desta
+/// correção só a fonte (a carta lançada, a habilidade ativada) vinha nesta
+/// lista, nunca o alvo que a distingue de outra opção com o mesmo rótulo.
 fn objetos_de(acao: &Action) -> Vec<u32> {
     match acao {
-        Action::PlayLand { object, .. } | Action::CastSpell { object, .. } => vec![object.0],
-        Action::ActivateAbility { source, .. } => vec![source.0],
+        Action::PlayLand { object, .. } => vec![object.0],
+        Action::CastSpell { object, targets, .. } => {
+            let mut v = vec![object.0];
+            v.extend(ids_de_alvos(targets));
+            v
+        }
+        Action::ActivateAbility { source, targets, .. } => {
+            let mut v = vec![source.0];
+            v.extend(ids_de_alvos(targets));
+            v
+        }
         Action::PutOnBottom { objects } | Action::SelectObjects { objects } => {
             objects.iter().map(|o| o.0).collect()
         }
@@ -461,6 +537,62 @@ fn objetos_de(acao: &Action) -> Vec<u32> {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    /// Monta um `CastSpell` da mesma carta em alvos diferentes.
+    fn conjurar(fonte: u32, alvo: u32) -> Action {
+        Action::CastSpell {
+            object: ObjectId(fonte),
+            face: 0,
+            targets: vec![TargetChoice::Object(ObjectId(alvo))],
+            x: 0,
+            modes: Vec::new(),
+            mana_plan: Vec::new(),
+        }
+    }
+
+    /// O bug que este teste tranca: `Stone Rain` contra duas Montanhas gerava
+    /// dois `CastSpell` com rotulo IDENTICO ("Conjurar Stone Rain em
+    /// Mountain"), porque `detalhe` nomeia o alvo pelo NOME da carta. A dobra
+    /// era por rotulo, entao uma das duas era descartada e o jogador nunca
+    /// escolhia qual Montanha destruir — apesar de destruir uma ou outra nao
+    /// dar no mesmo.
+    #[test]
+    fn alvos_diferentes_nao_dobram() {
+        let a = conjurar(10, 20);
+        let b = conjurar(10, 21);
+        assert_ne!(
+            alvos_de(&a),
+            alvos_de(&b),
+            "mesma carta em alvos diferentes tem que gerar chaves de dobra diferentes"
+        );
+        assert_eq!(alvos_de(&a), vec![20]);
+        assert_eq!(alvos_de(&b), vec![21]);
+    }
+
+    /// O contrapeso: duas COPIAS da mesma carta no mesmo alvo continuam
+    /// dobrando. Sao de fato intercambiaveis, e mostrar as duas seria dois
+    /// botoes que fazem a mesma coisa. Por isso `alvos_de` ignora a fonte.
+    #[test]
+    fn copias_no_mesmo_alvo_continuam_dobrando() {
+        assert_eq!(alvos_de(&conjurar(10, 20)), alvos_de(&conjurar(11, 20)));
+    }
+
+    /// Sem os alvos em `objects` o clique-para-escolher nao tem em que se
+    /// ancorar: o cliente destaca `objects` no campo para o jogador clicar.
+    #[test]
+    fn objetos_incluem_fonte_e_alvo() {
+        let objetos = objetos_de(&conjurar(10, 20));
+        assert!(objetos.contains(&10), "a fonte tem que estar em objects");
+        assert!(objetos.contains(&20), "o ALVO tem que estar em objects");
+    }
+
+    /// Acao sem alvo nao ganha chave nenhuma — jogar a Montanha A ou a B
+    /// continua sendo a mesma jogada.
+    #[test]
+    fn acao_sem_alvo_nao_desempata() {
+        let terreno = Action::PlayLand { object: ObjectId(30), face: 0 };
+        assert!(alvos_de(&terreno).is_empty());
+    }
 
     #[test]
     fn uma_acao_legal_nao_pergunta() {

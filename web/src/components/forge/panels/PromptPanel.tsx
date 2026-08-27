@@ -36,6 +36,19 @@ import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import './panels.css'
 
 export interface PromptPanelProps extends PanelProps {
+  /**
+   * O botão "End Turn" está armado, esperando confirmação.
+   *
+   * Pular o turno inteiro é irreversível dentro daquele turno, então ele pede
+   * confirmação — no MESMO botão, como `nav/VoltarAoMenu.tsx` já faz para
+   * abandonar o duelo. É o vocabulário de confirmação que a aplicação tem.
+   */
+  endTurnArmed?: boolean
+  /** O modo de pular está ligado: a tela está respondendo "passar" sozinha. */
+  skipMode?: boolean
+  /** Pede o fim do turno. Quem arma, confirma e liga o modo é `ForgeMatch` —
+   *  uma fonte de verdade para este botão e para o do dock. */
+  onRequestEndTurn?: () => void
   /** Rótulo da barra cinza (VPrompt.java:130). Ver nota acima. */
   title?: string
   /** Rótulo do botão da direita quando ele é a opção de PASSAR a prioridade
@@ -71,6 +84,9 @@ export function PromptPanel({
   choice,
   passOption,
   onAnswer,
+  endTurnArmed = false,
+  skipMode = false,
+  onRequestEndTurn,
 }: PromptPanelProps): ReactElement {
   // Opções que NÃO são a de passar e NÃO tocam nenhuma carta (objects vazio)
   // — essas duas categorias já têm representação própria (o botão da
@@ -84,40 +100,73 @@ export function PromptPanel({
   // Binário puro: exatamente duas opções, nenhuma delas "passar" — cabem
   // inteiras nos dois botões principais (ex.: mulligan "Ficar"/"Mulligar").
   const isBinary = passOption === null && panelOptions.length === 2
-  const okOption = panelOptions[0] ?? null
-  const cancelOption = isBinary ? panelOptions[1] : passOption
+  // OK É O BOTÃO DE SEGUIR EM FRENTE.
+  //
+  // Antes ele era a primeira opção que NÃO fosse passar, e quando a única
+  // coisa a fazer era passar ele aparecia DESABILITADO — justamente no momento
+  // em que ele mais serve. O jogador acabava usando "End Turn" para avançar de
+  // fase, que é outra coisa: End Turn pula o turno inteiro.
+  //
+  // Agora: havendo uma decisão de verdade em aberto (mulligan, escolher modo),
+  // OK é a primeira/afirmativa dela. Não havendo, OK é PASSAR — avança a fase.
+  const okOption = panelOptions[0] ?? passOption
+  // O botão da direita só é uma segunda opção quando a decisão é binária pura
+  // (Ficar/Mulligan). Fora disso ele é "End Turn", que NÃO responde a pergunta:
+  // ele liga o modo de pular, via `onRequestEndTurn`.
+  const cancelOption = isBinary ? panelOptions[1] : null
+  const mostraEndTurn = !isBinary && passOption !== null
   // "Muitas opções" (escolher cor, ordenar bloqueadores): sobra pra lista
   // rolável ACIMA dos botões — nunca um painel cobrindo a mesa.
   const listOptions = !isBinary && panelOptions.length > 1 ? panelOptions : []
 
-  const okLabel = okOption?.label ?? 'OK'
+  // Quando OK é só "passar", ele se chama OK — não "Passar".
+  //
+  // O rótulo vem do servidor e para toda decisão de verdade ele é melhor que um
+  // "OK" genérico ("Ficar com a mão", "Não atacar"). Mas quando a única coisa a
+  // fazer é seguir em frente, o nome do botão de seguir em frente é OK: é assim
+  // no Forge, e é assim que o jogador se refere a ele.
+  const okEhPassar = okOption !== null && okOption.index === passOption?.index
+  const okLabel = okEhPassar ? 'OK' : (okOption?.label ?? 'OK')
   // A opção de passar usa o rótulo Forge (End Turn/Cancel) que `ForgeMatch`
   // decide; qualquer outra decisão binária usa o texto que o servidor mandou
   // para ELA, que é mais específico que um "Cancel" genérico.
-  const cancelLabelResolved =
-    cancelOption === null
-      ? cancelLabel
-      : cancelOption.index === passOption?.index
-        ? cancelLabel
-        : cancelOption.label
+  const cancelLabelResolved = cancelOption !== null
+    ? cancelOption.label
+    : skipMode
+      ? 'Pulando… (clique para parar)'
+      : endTurnArmed
+        ? 'Tem certeza? · clique de novo'
+        : cancelLabel
 
   const okDisabled = okOption === null
-  const cancelDisabled = cancelOption === null
+  const cancelDisabled = cancelOption === null && !mostraEndTurn
 
   function handleOk(): void {
     if (okOption !== null) onAnswer(okOption.index)
   }
 
   function handleCancel(): void {
-    if (cancelOption !== null) onAnswer(cancelOption.index)
+    // Decisão binária: o botão da direita é a segunda opção, e responde.
+    if (cancelOption !== null) {
+      onAnswer(cancelOption.index)
+      return
+    }
+    // Fora disso ele é "End Turn": não responde nada aqui, só pede o modo.
+    // Quem arma a confirmação e liga o modo é `ForgeMatch`.
+    onRequestEndTurn?.()
   }
 
   // Atalho de teclado: 1..9 escolhe a opção correspondente na posição em que
   // ela está em `choice.options` — a MESMA posição que o número ao lado de
   // cada botão da lista mostra (herdado do antigo `ChoicePanel`, que já
   // fazia isto para não obrigar o mouse numa pergunta que se repete a
-  // partida inteira). Enter confirma a opção do botão OK; Escape aciona o
-  // da direita (VPrompt.java:74-85).
+  // partida inteira). Enter confirma o botão OK — que agora é "seguir em
+  // frente", então Enter avança a fase quando não há mais nada a fazer.
+  //
+  // Escape aciona o botão da direita SÓ quando ele é uma segunda opção de
+  // verdade (decisão binária, como Ficar/Mulligan). Quando ele é "End Turn",
+  // Escape não faz nada de propósito: pular o turno inteiro por tecla, sem
+  // querer, é o tipo de acidente que não tem desfazer.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent): void {
       if (isTyping(event.target)) return
