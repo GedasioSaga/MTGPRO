@@ -1,10 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { clsx } from 'clsx'
 import { useReducedMotion } from 'motion/react'
 import type { CardView, Color, GameView, ObjectId, PlayerId, PlayerView } from '../../types/protocol'
 import { colorsOf, defenderObject, defenderPlayer } from '../../types/protocol'
 import { Card } from '../card/Card'
+import { CARD_SIZES } from '../card/cardVisuals'
+import { ArenaFrame } from './ArenaFrame'
 import { CommanderDamage } from './CommanderDamage'
 import { CommandZonePile } from './CommandZonePile'
 import { COLORLESS_INK, DECK_INK } from './deckInk'
@@ -70,7 +72,29 @@ export function TableLayout({
         </p>
       ) : null}
 
-      <div className="grid min-h-0 flex-1 grid-cols-2 gap-3">
+      {/* `commander-table`: âncora da luz de mesa única (App.css) — UMA luz e
+          UMA sombra por cima do grid INTEIRO, não um tratamento repetido por
+          `.seat-mat`. Ver o comentário grande em App.css para o porquê.
+
+          `ArenaFrame` monta aqui com `variant="felt"` (RODADA 8) — não mais
+          `"leather"`, o padrão do duelo. Medido em `r7-cheia.png`
+          (`tools/olho/zoom.js` na costura central): o couro escuro do duelo
+          (~L4-8%) pintando o `gap` entre os quatro assentos lia como corte
+          preto contra a ardosia do feltro (~L20-27%) — a queixa "gutters
+          pretos sólidos" que três rodadas de crítico repetiram, mesmo depois
+          da rodada 5/6 já terem posto ESTE elemento aqui. `variant="felt"`
+          pinta o mesmo tampo com a família de cor da ardosia, e `.seat-mat`
+          (App.css) parou de repintar feltro por conta própria — então este é
+          o ÚNICO lugar que pinta a superfície de jogo na mesa de Commander:
+          um material, uma luz, atravessando os quatro assentos sem
+          descontinuidade. `gap-2` (era `gap-3`): o vão lê como costura entre
+          tapetes da MESMA mesa, não como painel de UI separado — a mesma
+          ordem de grandeza que `--board-gap` já usa na costura do duelo
+          (`App.css`). */}
+      <div className="commander-table grid min-h-0 flex-1 grid-cols-2 gap-2">
+        <ArenaFrame variant="felt" />
+        <div className="commander-table__light" aria-hidden="true" />
+        <div className="commander-table__shadow" aria-hidden="true" />
         {view.players.map((player, index) => (
           <SeatPanel
             key={player.id}
@@ -191,34 +215,55 @@ function useElementSize<T extends HTMLElement>(): [RefObject<T | null>, { width:
 }
 
 /**
- * Maior largura de carta (entre `floor` e `ceil`) tal que `count` cartas de
- * proporção 5:7 (a mesma de `cardVisuals.ts`, `aspect-ratio: 5 / 7`) cabem em
- * grade dentro de `containerW`×`containerH` sem transbordar verticalmente.
+ * Largura de carta que os slots cabem em grade dentro de
+ * `containerW`×`containerH` sem transbordar verticalmente — mas NUNCA acima
+ * de `nominal`: essa é a largura confortável fixa de design (mesmo
+ * `CARD_SIZES.board.width` que `CardSlot` usa), não um teto a perseguir. Com
+ * poucos slots a carta fica exatamente em `nominal` (campo vazio deve LER
+ * como campo vazio, não como carta gigante boiando em feltro); só quando a
+ * grade não fecha em `nominal` é que ela ENCOLHE, até o piso `floor`.
  *
- * Busca por força bruta todo número de colunas de 1 a `count` — o problema
- * clássico de encaixar N caixas de razão fixa numa caixa maior não tem
- * fórmula fechada simples, mas `count` nunca passa de umas poucas dezenas,
- * então o laço é imperceptível. Para cada `cols` testado, `rows` é o que
- * sobra; a largura que cabe é o menor entre "o que a largura do contêiner
- * permite para `cols` colunas" e "o que a altura do contêiner permite para
- * `rows` fileiras, convertido de volta pra largura pela razão 5:7". Fica-se
- * com o `cols` que dá a MAIOR carta entre todos — o encaixe ótimo.
+ * Em BANDAS: `bandCounts` é uma contagem por faixa (ex.: `[não-terreno,
+ * terreno]`), cada faixa é o próprio grid `auto-fit` empilhado sob a
+ * anterior, com `bandGap` entre elas. Bandas vazias (`count === 0`) não
+ * entram na conta — sem faixa fantasma cobrando altura por nada.
+ *
+ * A generalização do algoritmo antigo (uma faixa só) é direta: para um dado
+ * número de colunas, cada faixa fecha suas PRÓPRIAS fileiras (`Math.ceil`
+ * por faixa, não do total combinado) — duas faixas de 3 numa grade de 4
+ * colunas gastam 2 fileiras (1+1), não 1 (`Math.ceil(6/4)`), porque a
+ * segunda faixa começa numa fileira nova por definição de banda. É estrito
+ * ao lado seguro: nunca subestima a altura necessária, então a garantia de
+ * "nunca corta carta" sobrevive à separação em bandas.
+ *
+ * Busca por força bruta todo número de colunas de 1 ao total de slots — o
+ * mesmo raciocínio do algoritmo anterior, e pela mesma razão (`count` nunca
+ * passa de umas poucas dezenas, o laço é imperceptível).
  */
 function fitCardWidth(
   containerW: number,
   containerH: number,
-  count: number,
+  bandCounts: readonly number[],
   gap: number,
+  bandGap: number,
   floor: number,
-  ceil: number,
+  nominal: number,
 ): number {
-  if (count <= 0 || containerW <= 0 || containerH <= 0) return ceil
+  const bands = bandCounts.filter((count) => count > 0)
+  const total = bands.reduce((sum, count) => sum + count, 0)
+  if (total <= 0 || containerW <= 0 || containerH <= 0) return nominal
   const HEIGHT_OVER_WIDTH = 7 / 5
+  const seams = Math.max(0, bands.length - 1) * bandGap
   let best = floor
-  for (let cols = 1; cols <= count; cols += 1) {
-    const rows = Math.ceil(count / cols)
+  for (let cols = 1; cols <= total; cols += 1) {
+    const rowsPerBand = bands.map((count) => Math.ceil(count / cols))
+    const rows = rowsPerBand.reduce((sum, r) => sum + r, 0)
+    // Gaps VERTICAIS internos a cada faixa somam `linhas da faixa - 1`; a
+    // costura ENTRE faixas (`seams`) é separada porque só existe uma vez por
+    // par de faixas adjacentes, não uma vez por fileira.
+    const innerGaps = gap * (rows - rowsPerBand.length)
     const widthByCols = (containerW - gap * (cols - 1)) / cols
-    const heightByRows = (containerH - gap * (rows - 1)) / rows
+    const heightByRows = (containerH - innerGaps - seams) / rows
     const widthByRows = heightByRows / HEIGHT_OVER_WIDTH
     const width = Math.min(widthByCols, widthByRows)
     if (width > best) best = width
@@ -231,7 +276,7 @@ function fitCardWidth(
   // pelo `overflow-hidden`. Era invisível a olho nu — o zoom em pixel real
   // mostrava borda, arte e nome inteiros — mas 1px de corte é corte, e dois
   // pixels de folga custam menos que a dúvida.
-  return Math.min(ceil, Math.max(floor, Math.floor(best) - 2))
+  return Math.min(nominal, Math.max(floor, Math.floor(best) - 2))
 }
 
 /** Um slot do campo: uma carta avulsa, ou uma pilha de terreno repetido. */
@@ -240,6 +285,14 @@ interface BoardSlot {
   card: CardView
   /** >1 só numa pilha de terreno — o contador que a badge mostra. */
   stackCount: number
+}
+
+/** As duas bandas do campo — ver `BoardBands` (o "porquê" de bandar mora lá). */
+interface BoardBands {
+  /** Criaturas, artefatos, encantamentos, planeswalkers — a banda de cima. */
+  nonland: BoardSlot[]
+  /** Terreno já compactado em pilha — a banda de baixo. */
+  land: BoardSlot[]
 }
 
 /**
@@ -252,11 +305,12 @@ interface BoardSlot {
  * um carrega dano marcado, contadores, estado de ataque/bloqueio e virada
  * PRÓPRIOS — uma pilha escondia exatamente o que decide o jogo.
  *
- * Não-terreno vem primeiro na lista devolvida, terreno (já compactado) por
- * último — a mesma ordenação por importância que "fileiras por altura
- * diferente" buscava, sem precisar de duas alturas de linha no grid.
+ * Devolve as duas bandas SEPARADAS (não uma lista achatada): terreno e
+ * não-terreno vivem em fileiras próprias — a mesma separação que a barra
+ * (MTGO, Arena) sempre faz, e que esconder numa grade única apagava (ver
+ * `SeatPanel`, onde as duas bandas empilham com uma costura entre elas).
  */
-function groupBattlefield(board: readonly CardView[]): BoardSlot[] {
+function groupBattlefield(board: readonly CardView[]): BoardBands {
   const nonland: BoardSlot[] = []
   const landGroups = new Map<string, CardView[]>()
   const landOrder: string[] = []
@@ -277,7 +331,7 @@ function groupBattlefield(board: readonly CardView[]): BoardSlot[] {
     }
   }
 
-  const landSlots: BoardSlot[] = landOrder.map((name) => {
+  const land: BoardSlot[] = landOrder.map((name) => {
     const group = landGroups.get(name) as CardView[]
     // A carta destapada representa a pilha: é a que "está disponível", a
     // leitura que mais importa numa pilha de mana.
@@ -285,7 +339,7 @@ function groupBattlefield(board: readonly CardView[]): BoardSlot[] {
     return { key: `land:${name}`, card: representative, stackCount: group.length }
   })
 
-  return [...nonland, ...landSlots]
+  return { nonland, land }
 }
 
 // ---------------------------------------------------------------------------
@@ -350,9 +404,27 @@ function seatInk(colors: readonly Color[]): { primary: string; secondary: string
 }
 
 const BOARD_GAP_PX = 6
+/** A costura ENTRE a banda de não-terreno e a de terreno — ver `BoardBands`. */
+const BOARD_BAND_GAP_PX = 12
 /** Mesmo piso que o código anterior já usava (`minmax(74px, …)`). */
 const BOARD_CARD_FLOOR_PX = 74
-const BOARD_CARD_CEIL_PX = 150
+// REGRESSÃO da rodada anterior: subir isto para 210 (de 150) fez a carta
+// CRESCER para preencher o vazio — um assento com UM Island virava ~290px de
+// altura, mais da metade do quadrante, maior que a própria mão do jogador
+// (medido em `docs/shots/r2-mesa.png`, turno 11, assento 1). O raciocínio de
+// então ("teto raso deixa campo esparso com cartas minúsculas") tratava o
+// teto como alvo a perseguir; o comportamento certo — o dos jogos da bar,
+// que já venceram a comparação cega duas vezes — é o OPOSTO: a carta tem um
+// tamanho NOMINAL confortável e só ENCOLHE quando o campo enche, nunca
+// cresce para comer espaço vazio. Campo vazio deve LER como campo vazio.
+//
+// O valor volta a ser o mesmo `CARD_SIZES.board.width` do design system
+// (`cardVisuals.ts`) que `CardSlot`/`CardBack` já usam como largura nominal
+// de carta em mesa — não um número novo, o MESMO nominal em dois lugares.
+// `fitCardWidth` continua podendo ENCOLHER abaixo disto até `FLOOR_PX`
+// quando o assento lota (20+ permanentes no turno 25, ver `misto5.js` e
+// `corte.js`); ele só deixou de ter licença para crescer além disto.
+const BOARD_CARD_NOMINAL_PX = CARD_SIZES.board.width
 
 function SeatPanel({
   player,
@@ -382,16 +454,20 @@ function SeatPanel({
     .filter((card): card is CardView => card !== undefined)
 
   // Terreno repetido vira pilha (ver `groupBattlefield` acima); o que sobra
-  // decide quantos slots o campo realmente precisa caber.
-  const slots = groupBattlefield(board)
+  // decide quantos slots o campo realmente precisa caber — agora em DUAS
+  // bandas (não-terreno em cima, terreno embaixo), a separação que a barra
+  // sempre faz e que uma grade única escondia.
+  const bands = groupBattlefield(board)
+  const totalSlots = bands.nonland.length + bands.land.length
   const [fieldRef, fieldSize] = useElementSize<HTMLDivElement>()
   const cardWidth = fitCardWidth(
     fieldSize.width,
     fieldSize.height,
-    slots.length,
+    [bands.nonland.length, bands.land.length],
     BOARD_GAP_PX,
+    BOARD_BAND_GAP_PX,
     BOARD_CARD_FLOOR_PX,
-    BOARD_CARD_CEIL_PX,
+    BOARD_CARD_NOMINAL_PX,
   )
   const ink = seatInk(commanderColors(player.id, cards))
   const reduceMotion = useReducedMotion()
@@ -425,85 +501,128 @@ function SeatPanel({
       })}
       aria-label={`Jogador ${player.id + 1}: ${player.name}`}
     >
-      <header className="flex items-center gap-3">
-        {/* Âncora do dano de arrombamento (`TargetArrows.tsx:161`) — mesmo
-            atributo que `Portrait` desenha em `PlayerBar.tsx` para o duelo.
-            O assento de 3-4 não monta `CombatSeam`, então esta âncora só vira
-            alvo de vetor se o combate ganhar leitura própria aqui um dia; até
-            lá é barata e não muda nada visível. */}
-        <span
-          data-player-portrait={player.id}
-          className="metal-plate accent-ring numeral grid size-8 shrink-0 place-items-center rounded-full text-[14px] text-accent-bright"
-        >
-          {player.id + 1}
-        </span>
-        <span className="min-w-0 truncate text-[14px] text-ink-strong">{player.name}</span>
-
-        {/* `data-fx-hand`: a âncora de onde o `CastBeam` faz a mágica sair ao
-            ser conjurada. Sem ela, `fxAnchors.ts::handPoint` cai no fallback
-            `{x: w*0.5, y: h*0.1|0.9}` — metade da TELA, geometria de duelo —
-            e o feixe atravessa três quadrantes saindo do topo-centro em vez
-            do assento de quem conjurou. Medido: era o objeto MAIS brilhante
-            e maior da tela quando disparava, e em Commander dispara o tempo
-            todo.
-            A mão não é desenhada aqui (não cabe com quatro assentos), mas ela
-            TEM representação: esta contagem. É de onde a carta sai, do ponto
-            de vista de quem assiste.
-            Vive no cabeçalho, e não numa segunda linha: medido em `chrome.js`,
-            a linha própria custava 125px de um painel de 434 (28,8% do
-            quadrante) antes da primeira carta aparecer. O `flex-1` saiu do
-            nome e veio para cá — o nome trunca, esta contagem não, porque
-            "deck 8" e "deck 86" mudam a decisão de quem assiste. */}
-        <p className="caps text-hud flex-1 truncate text-ink-faint" data-fx-hand={player.id}>
-          mão {player.handCount} · deck {player.libraryCount} · terrenos{' '}
-          {player.landsPlayedThisTurn}/{player.maxLandsPerTurn}
-        </p>
-
-        {/* CR 903.10 — os 21 de dano de um mesmo comandante que decidem a
-            partida sem depender da vida. Até 3 fontes por jogador numa mesa
-            de 4, e cada uma é um selo curto, então cabe aqui: a segunda linha
-            onde isto morava deixou de existir. */}
-        <CommanderDamage damage={player.commanderDamage} cards={cards} />
-
-        {player.hasLost ? (
-          <span className="caps text-[10px] tracking-wide-caps text-danger">eliminado</span>
-        ) : active ? (
-          <span className="caps text-[10px] tracking-wide-caps text-accent-bright">turno</span>
-        ) : null}
-
-        {player.hasPriority ? (
-          <span className="caps text-[10px] tracking-wide-caps text-ink-muted">prioridade</span>
-        ) : null}
-
-        {incoming.length > 0 ? (
-          <span className="caps text-[10px] tracking-wide-caps text-danger">
-            sob ataque ({incoming.length})
+      {/*
+        CABEÇALHO EM DUAS LINHAS, NÃO UMA.
+        Linha 1 é IDENTIDADE — quem, se é a vez dele, quanta vida tem: as três
+        respostas que a bar (MTGO, Arena) entrega no primeiro olhar, e que a
+        versão de uma linha só espremia ao lado de sete outros elementos. A
+        vida em particular estava presa em `height:32px`/`font-size:20px` —
+        "fonte pequena num canto" era o diagnóstico certo. Ela agora tem a
+        linha praticamente só para si.
+        Linha 2 é MEDIDOR — mana flutuante, mão/deck/terrenos, dano de
+        comandante: informação que importa mas não decide o olhar em dois
+        segundos, então desce um andar. Custa uma linha de texto (~22px) do
+        painel; a linha de leque completo que o comentário antigo recusava
+        (125px) é outra coisa — isto aqui nunca foi essa opção.
+      */}
+      <header className="flex flex-col gap-1">
+        <div className="flex items-center gap-2.5">
+          {/* Âncora do dano de arrombamento (`TargetArrows.tsx:161`) — mesmo
+              atributo que `Portrait` desenha em `PlayerBar.tsx` para o duelo.
+              O assento de 3-4 não monta `CombatSeam`, então esta âncora só vira
+              alvo de vetor se o combate ganhar leitura própria aqui um dia; até
+              lá é barata e não muda nada visível. */}
+          <span
+            data-player-portrait={player.id}
+            className="metal-plate accent-ring numeral grid size-8 shrink-0 place-items-center rounded-full text-[14px] text-accent-bright"
+          >
+            {player.id + 1}
           </span>
-        ) : null}
+          <span className="min-w-0 truncate text-[14px] text-ink-strong">{player.name}</span>
 
-        <ManaPool player={player} />
+          {/* `seat-pile-label`: só nos dois rótulos que um crítico cego
+              apontou como os últimos escritos direto sobre o grão do
+              feltro, sem chapa atrás — "turno" e "prioridade" (ver
+              comentário grande acima de `seat-pile-label`, App.css). O
+              mesmo crítico elogiou vida/CEMITÉRIO/régua de fases, que já
+              têm chapa; isto fecha o conjunto. "eliminado" e "sob ataque"
+              não entraram no apontamento e ficam como estão, fora de
+              escopo desta rodada. */}
+          {player.hasLost ? (
+            <span className="caps text-[10px] tracking-wide-caps text-danger">eliminado</span>
+          ) : active ? (
+            <span className="seat-pile-label caps text-[10px] tracking-wide-caps text-accent-bright">
+              turno
+            </span>
+          ) : null}
 
-        {/* Âncora da seta de alvo (`TargetArrows.tsx`'s `playerAnchor`, que lê
-            `data-player-id`): mesmo par `data-player-id`/`data-fx-player`
-            que `PlayerLife` desenha na vida serigrafada do duelo — é onde o
-            dano de mágica e a vida flutuante do `FxLayer` pousam.
-            `.seat-life`: pílula com moldura própria (App.css) — o número que
-            decide a partida não pode ler como texto solto ao lado dos pips
-            de mana e das miniaturas de zona. */}
-        <span
-          data-player-id={player.id}
-          data-fx-player={player.id}
-          data-critical={critical ? '' : undefined}
-          className={clsx('seat-life', critical && !reduceMotion && 'board-life-pulse')}
-          title="Pontos de vida"
-        >
-          <span className="seat-life__value">{player.life}</span>
-        </span>
-        {player.poison > 0 ? (
-          <span className="text-[12px] tabular-nums text-poison" title="Contadores de veneno">
-            ☠ {player.poison}
+          {player.hasPriority ? (
+            <span className="seat-pile-label caps text-[10px] tracking-wide-caps text-ink-muted">
+              prioridade
+            </span>
+          ) : null}
+
+          {incoming.length > 0 ? (
+            <span className="caps text-[10px] tracking-wide-caps text-danger">
+              sob ataque ({incoming.length})
+            </span>
+          ) : null}
+
+          <span className="min-w-0 flex-1" aria-hidden="true" />
+
+          {/* Âncora da seta de alvo (`TargetArrows.tsx`'s `playerAnchor`, que lê
+              `data-player-id`): mesmo par `data-player-id`/`data-fx-player`
+              que `PlayerLife` desenha na vida serigrafada do duelo — é onde o
+              dano de mágica e a vida flutuante do `FxLayer` pousam.
+              `.seat-life`: pílula com moldura própria (App.css) — o número que
+              decide a partida não pode ler como texto solto ao lado dos pips
+              de mana e das miniaturas de zona. */}
+          <span
+            data-player-id={player.id}
+            data-fx-player={player.id}
+            data-critical={critical ? '' : undefined}
+            className={clsx('seat-life', critical && !reduceMotion && 'board-life-pulse')}
+            title="Pontos de vida"
+          >
+            <span className="seat-life__value">{player.life}</span>
           </span>
-        ) : null}
+          {player.poison > 0 ? (
+            <span className="text-[12px] tabular-nums text-poison" title="Contadores de veneno">
+              ☠ {player.poison}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <ManaPool player={player} />
+
+          {/* CR 903.10 — os 21 de dano de um mesmo comandante que decidem a
+              partida sem depender da vida. Até 3 fontes por jogador numa mesa
+              de 4, e cada uma é um selo curto. */}
+          <CommanderDamage damage={player.commanderDamage} cards={cards} />
+
+          {/* `data-fx-hand`: a âncora de onde o `CastBeam` faz a mágica sair ao
+              ser conjurada. Sem ela, `fxAnchors.ts::handPoint` cai no fallback
+              `{x: w*0.5, y: h*0.1|0.9}` — metade da TELA, geometria de duelo —
+              e o feixe atravessa três quadrantes saindo do topo-centro em vez
+              do assento de quem conjurou. Medido: era o objeto MAIS brilhante
+              e maior da tela quando disparava, e em Commander dispara o tempo
+              todo.
+              A mão não é desenhada aqui (não cabe com quatro assentos), mas ela
+              TEM representação: esta contagem. É de onde a carta sai, do ponto
+              de vista de quem assiste.
+              `text-ink` (era `text-ink-faint`) — RODADA 8: medido com
+              `tools/contraste.mjs` contra o feltro da mesa, `ink-faint`
+              (`#4f5a73`) dava 1,6-2,1:1, bem abaixo dos 4,5:1 da WCAG; a
+              rota é a mesma que `PhaseTrack` levou (ver `phaseTrack.css`).
+              `seat-pile-label`: mesma chapa escura que CEMITÉRIO/EXÍLIO/
+              COMANDO já usam (App.css) — sem ela esta linha era a única do
+              cabeçalho ainda escrita direto sobre o grão do feltro, sem
+              nenhum pixel sólido atrás; um crítico cego apontou o
+              tratamento como não-sistemático contra o resto da própria
+              tela. `flex-1` saiu: a chapa é pílula que abraça o TEXTO —
+              esticada por `flex-1` ela virava uma barra vazia do tamanho
+              da linha inteira. `min-w-0` também saiu por ser inútil sem
+              `flex-1` (nada aqui cresce, então nada precisa do piso
+              zerado pra poder encolher). */}
+          <p
+            className="seat-pile-label caps text-hud truncate text-ink"
+            data-fx-hand={player.id}
+          >
+            mão {player.handCount} · deck {player.libraryCount} · terrenos{' '}
+            {player.landsPlayedThisTurn}/{player.maxLandsPerTurn}
+          </p>
+        </div>
       </header>
 
       {/*
@@ -522,119 +641,261 @@ function SeatPanel({
       <div className="flex min-h-0 flex-1 gap-2">
         <div
           ref={fieldRef}
-        // SEM `overflow-y-auto`: quem assiste não rola quatro painéis ao
-        // mesmo tempo enquanto os bots jogam a 4x — rolar é esconder. A
-        // largura de coluna sai de `fitCardWidth` (medida contra a caixa
-        // real do elemento via `useElementSize`/ResizeObserver), não de um
-        // teto fixo em CSS: por isso não é mais `minmax(74px,150px)`, que
-        // prendia a coluna em até 150px não importa quantos slots existiam
-        // — era exatamente por isso que a fileira de baixo saía cortada.
-        // `overflow-hidden` fica só de rede de segurança para arredondamento
-        // de sub-pixel; `fitCardWidth` já calcula para não precisar dele.
-        // `size="board"` continua compacto (esconde tipo e texto, ver
-        // `cardVisuals.ts`) — isto não é "carta gigante", é a MESMA
-        // miniatura do duelo. `fill`: a largura vem do wrapper do slot, não
-        // do nominal do tamanho — testado à parte (headless, fora do app)
-        // que trocar isso por `min(150px, 1fr)` para a carta ESTICAR sozinha
-        // colapsa a coluna inteira pra 0px: `fr` não é entrada válida de
-        // `min()`, e o Chromium não avisa, só desenha nada. `detailOnHover`
-        // fica no padrão (ligado): mesmo caminho que `BattlefieldRow`/
-        // `CardSlot` usa no duelo — o texto de regras mora no zoom de hover,
-        // não na miniatura. Quem assiste passa o mouse para ler, não clica
-        // para abrir um painel — não há `onSelect`/`CardModal` aqui de
-        // propósito.
-        // `content-center` (era `content-start`): as fileiras se centram na
-        // vertical do poço. Ancoradas no topo, um campo com poucas cartas
-        // deixava dois terços do quadrante em feltro morto, e a mesa inteira
-        // lia como vazia mesmo com 19 permanentes em jogo. Com o campo cheio
-        // nada muda — as fileiras já ocupam a altura toda.
-        // `items-start`: a vaga da carta VIRADA é mais baixa (7:5, ver
-        // `aspectRatio` abaixo) e a grade a esticaria de volta.
-        // `min-w-0`: o pai virou flex-ROW (a coluna de pilhas ficou ao lado),
-        // então o `flex-1` daqui cresce na HORIZONTAL. Sem `min-w-0` o
-        // conteúdo da grade seria o piso de largura e o painel transbordaria
-        // em vez de a carta encolher — o mesmo `min-w-0` que a régua de fases
-        // precisou, pelo mesmo motivo. A altura vem do `stretch` da linha.
-        className="grid min-h-0 min-w-0 flex-1 content-center items-start justify-center gap-1.5 overflow-hidden"
-        style={{ gridTemplateColumns: `repeat(auto-fit, ${cardWidth}px)` }}
-      >
-        {slots.length === 0 ? (
-          <p className="text-[12px] text-ink-faint">campo vazio</p>
-        ) : (
-          slots.map((slot) => (
-            <div
-              key={slot.key}
-              // `data-card-id`/`data-fx-card`: mesmo par que `CardSlot.tsx`
-              // desenha no duelo (ver comentário lá). Sem isto uma seta de
-              // alvo mirando uma criatura, ou o flash de dano do `FxLayer`,
-              // não achava onde pousar nesta mesa — `anchorRect` já recusa
-              // com segurança quando falta, então o sintoma era vetor
-              // ausente, não vetor torto.
-              data-card-id={slot.card.id}
-              data-fx-card={slot.card.id}
-              // `seat-card-slot` (App.css) é a sombra. NÃO dá para reusar
-              // `.board-card-slot` do duelo: ele traz junto `width` calculada
-              // de `--slot-natural`/`--slot-factor` e `aspect-ratio: 5/7`
-              // fixo, e esta mesa dimensiona a vaga por `fitCardWidth` e a
-              // deita em 7:5 quando a carta está virada. Só a sombra viaja.
-              className="seat-card-slot relative"
-              // A vaga deita junto com a carta. `card.css` já faz a CARTA
-              // virada medir 7:5; sem o mesmo aqui, a vaga continuava 5:7 e
-              // a badge `×N` (posicionada contra ESTA caixa, logo abaixo)
-              // ficava órfã, flutuando um terço de carta abaixo da carta que
-              // ela conta.
-              style={{ width: cardWidth, aspectRatio: slot.card.tapped ? '7 / 5' : '5 / 7' }}
-            >
-              <Card
-                card={slot.card}
-                size="board"
-                fill
-                doomed={plan.doomed.has(slot.card.id)}
-                incoming={plan.incoming.get(slot.card.id) ?? 0}
-              />
-              {slot.stackCount > 1 ? (
-                // Mesma badge de contagem que `ZonePile` usa no cemitério e
-                // no exílio (`.zone-pile__count`, `App.css`) — é só um selo
-                // numérico, não precisa de CSS novo para isso.
-                <span className="zone-pile__count" aria-hidden="true">
-                  ×{slot.stackCount}
-                </span>
+          // SEM `overflow-y-auto`: quem assiste não rola quatro painéis ao
+          // mesmo tempo enquanto os bots jogam a 4x — rolar é esconder. A
+          // largura de coluna sai de `fitCardWidth` (medida contra a caixa
+          // real do elemento via `useElementSize`/ResizeObserver), não de um
+          // teto fixo em CSS. `overflow-hidden` fica só de rede de segurança
+          // para arredondamento de sub-pixel; `fitCardWidth` já calcula para
+          // não precisar dele.
+          // `flex-col justify-center`: as DUAS bandas (não-terreno em cima,
+          // terreno embaixo — ver `groupBattlefield`) empilham e o BLOCO
+          // inteiro se centra na vertical do poço. Ancorado no topo, um
+          // campo com poucas cartas deixava dois terços do quadrante em
+          // feltro morto, e a mesa inteira lia como vazia mesmo cheia.
+          // `min-w-0`: o pai é flex-ROW (a coluna de pilhas ficou ao lado),
+          // então o `flex-1` daqui cresce na HORIZONTAL. Sem `min-w-0` o
+          // conteúdo seria o piso de largura e o painel transbordaria em vez
+          // de a carta encolher.
+          className="flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-hidden"
+          style={{ gap: BOARD_BAND_GAP_PX }}
+        >
+          {totalSlots === 0 ? (
+            <p className="text-center text-[12px] text-ink-faint">campo vazio</p>
+          ) : (
+            <>
+              {bands.nonland.length > 0 ? (
+                <div
+                  // `content-start`: dentro da banda as fileiras empilham do
+                  // topo dela para baixo — é o BLOCO das duas bandas, lá em
+                  // cima, que se centra no poço; a banda em si não precisa
+                  // centrar de novo.
+                  className="board-band grid content-start items-start justify-center gap-1.5"
+                  style={{ gridTemplateColumns: `repeat(auto-fit, ${cardWidth}px)` }}
+                >
+                  {bands.nonland.map((slot) => (
+                    <BoardCardSlot key={slot.key} slot={slot} cardWidth={cardWidth} plan={plan} />
+                  ))}
+                </div>
               ) : null}
-            </div>
-          ))
-        )}
+
+              {bands.land.length > 0 ? (
+                <div
+                  // `board-band--land`: costura fina no topo da banda
+                  // (App.css) — a mesma separação visual terreno/criatura que
+                  // a barra sempre faz, sem depender só da posição pra ler.
+                  // Só entra quando há banda de não-terreno ACIMA — sem ela a
+                  // linha flutuaria sozinha no meio do poço vazio, separando
+                  // terreno de nada.
+                  className={clsx(
+                    'board-band grid content-start items-start justify-center gap-1.5',
+                    bands.nonland.length > 0 && 'board-band--land',
+                  )}
+                  style={{ gridTemplateColumns: `repeat(auto-fit, ${cardWidth}px)` }}
+                >
+                  {bands.land.map((slot) => (
+                    <BoardCardSlot key={slot.key} slot={slot} cardWidth={cardWidth} plan={plan} />
+                  ))}
+                </div>
+              ) : null}
+            </>
+          )}
         </div>
 
         {/* Cemitério, exílio e zona de comando como pilhas de verdade, não
             texto: mesmo par que o tapete usa (`GraveyardPile`/`ExilePile`
             sobre `ZonePile`), só que aqui o quadro não vem serigrafado — a
             caixa de tamanho fixo faz esse papel para o `height:100%`/
-            `width:100%` do `ZonePile`. A mão em leque (`HandRow`) continua
-            fora: com quatro assentos na grade, um leque de sete a dez cartas
-            por jogador não cabe sem espremer o campo, que é a zona que decide
-            a partida.
+            `width:100%` do `ZonePile`, e `SeatPileSlot` (abaixo) escreve o
+            RÓTULO que o quadro impresso do duelo dispensava. A mão em leque
+            (`HandRow`) continua fora: com quatro assentos na grade, um leque
+            de sete a dez cartas por jogador não cabe sem espremer o campo,
+            que é a zona que decide a partida.
             `w-[46px]`: a miniatura de ~38px estava pequena demais pra
             reconhecer a carta. O campo mede a própria caixa em tempo real
             (`useElementSize`), então esta coluna sair da altura e entrar na
             largura não reabre o corte — `fitCardWidth` recalcula sozinho. */}
-        <aside className="flex w-[46px] shrink-0 flex-col justify-start gap-1.5">
+        <aside className="flex w-[46px] shrink-0 flex-col justify-start gap-2">
           {/* CR 903.6 — só aparece com carta dentro: some sozinha assim que o
               comandante é lançado (a coroa em campo assume dali em diante) e
               nunca aparece fora de Commander, onde a zona fica sempre vazia. */}
           {commandIds.length > 0 ? (
-            <div className="h-16 w-[46px] shrink-0" title="Zona de comando">
+            <SeatPileSlot label="comando" title="Zona de comando">
               <CommandZonePile ids={[...commandIds]} cards={cards} count={commandIds.length} side={pileSide} />
-            </div>
+            </SeatPileSlot>
           ) : null}
-          <div className="h-16 w-[46px] shrink-0" title="Cemitério">
+          <SeatPileSlot label="cemitério" title="Cemitério">
             <GraveyardPile ids={[...graveyardIds]} cards={cards} count={player.graveyardCount} side={pileSide} />
-          </div>
-          <div className="h-16 w-[46px] shrink-0" title="Exílio">
+          </SeatPileSlot>
+          <SeatPileSlot label="exílio" title="Exílio">
             <ExilePile ids={[...exileIds]} cards={cards} count={player.exileCount} side={pileSide} />
-          </div>
+          </SeatPileSlot>
         </aside>
       </div>
     </section>
+  )
+}
+
+/**
+ * Hash determinístico de uma string curta — sem dependência nova, sem estado:
+ * a mesma `key` sempre devolve o mesmo número, em qualquer render.
+ */
+function hashKey(key: string): number {
+  let hash = 0
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) | 0
+  }
+  return Math.abs(hash)
+}
+
+/**
+ * Pose de "carta pousada à mão", não de célula de planilha — a queixa de um
+ * crítico numa dimensão vizinha: "a grade perfeitamente alinhada precisaria
+ * de leve rotação/sobreposição para sugerir peças numa mesa em vez de células
+ * de planilha". `slot.key` (não `card.id` sozinho) porque uma pilha de
+ * terreno usa `land:<nome>` como chave estável — a MESMA pilha sempre com a
+ * MESMA pose, mesmo trocando qual carta destapada a representa.
+ *
+ * Determinístico por hash, não `Math.random()`: aleatório de verdade
+ * "tremeria" a cada re-render (a carta gira de novo toda vez que alguém
+ * ganha um contador).
+ *
+ * ±1.7°/±2px (rodada 5) mediu como reta: um crítico cego contou 13 de 14
+ * cartas sem NENHUMA indicação de pose, e o hash é uniforme — um terço das
+ * cartas cai perto de zero por sorteio de amostra, e o resto ficava fino
+ * demais pra ler contra o ruído de compressão do screenshot. ±3.5°/±4px é o
+ * dobro: ainda não compete com a leitura de P/T (a carta continua alinhada
+ * o bastante pra ler o número num relance) mas desloca o canto de uma carta
+ * de ~210px em ~13px a 3.5° — visível sem precisar de sorte no hash.
+ *
+ * `tapped`: a medição de ±3.5° de pose (rodada 5) que motivava travar em 0°
+ * era contra o sistema ANTIGO — carta girada e ESCALADA (`--tapped-scale`)
+ * boiando dentro de uma vaga que continuava 5:7, com folga sobrando nas
+ * bordas. Qualquer pose extra ali empurrava a caixa rotacionada (AABB) até
+ * 30px pra fora da coluna. Esse sistema não existe mais na mesa de
+ * Commander: a vaga hoje DEITA junto com a carta (`.mtgc--fill.mtgc--tapped`,
+ * `card.css`) e vira 7:5 sem escala nem folga — a rotação de 90° já enche a
+ * própria vaga por construção, sem sobra pra estourar.
+ *
+ * E travar em 0° criou um gap NOVO, medido por um crítico cego duas rodadas
+ * seguidas: uma vaga 7:5 perfeitamente encaixada, com o nome fora do giro
+ * (`mtgc__nameplate`) sempre horizontal por cima, lê como "carta desenhada
+ * mais larga" — não como "carta virada de lado". Sem ângulo nenhum, nada na
+ * silhueta diz "isto caiu". A carta ereta ao lado é 5:7; a virada passa a
+ * ser só outra caixa reta, só que 7:5.
+ *
+ * Por isso a virada AGORA ganha pose própria — mais forte que a da ereta
+ * (±12° contra ±3.5°, outra fatia do hash pra não correlacionar com
+ * `driftY`), porque aqui o ângulo faz um trabalho que a ereta não precisa
+ * fazer: ele é a ÚNICA pista de "isto está deitado" que sobrevive a um
+ * relance. Overflow de alguns pixels no gap entre colunas (6px,
+ * `gap-1.5`) — ou leve sobreposição na vizinha — deixou de ser bug: é
+ * exatamente a "sobreposição" que o mesmo crítico pediu ao lado da
+ * inclinação, e replica o que uma carta física faz ao ser virada sobre uma
+ * mesa apertada.
+ */
+function cardPose(key: string, tapped: boolean): { rotate: number; driftY: number } {
+  const h = hashKey(key)
+  return {
+    rotate: tapped ? ((h % 2401) / 100) - 12 : ((h % 701) / 100) - 3.5,
+    driftY: (((h >> 8) % 81) / 10) - 4,
+  }
+}
+
+/** Uma vaga do campo — carta avulsa ou pilha de terreno já compactada — dentro de uma banda. */
+function BoardCardSlot({
+  slot,
+  cardWidth,
+  plan,
+}: {
+  slot: BoardSlot
+  cardWidth: number
+  plan: CombatPlan
+}) {
+  const pose = cardPose(slot.key, slot.card.tapped)
+  return (
+    <div
+      // `data-card-id`/`data-fx-card`: mesmo par que `CardSlot.tsx` desenha
+      // no duelo (ver comentário lá). Sem isto uma seta de alvo mirando uma
+      // criatura, ou o flash de dano do `FxLayer`, não achava onde pousar
+      // nesta mesa — `anchorRect` já recusa com segurança quando falta,
+      // então o sintoma era vetor ausente, não vetor torto.
+      data-card-id={slot.card.id}
+      data-fx-card={slot.card.id}
+      // `seat-card-slot` (App.css) é a sombra. NÃO dá para reusar
+      // `.board-card-slot` do duelo: ele traz junto `width` calculada de
+      // `--slot-natural`/`--slot-factor` e `aspect-ratio: 5/7` fixo, e esta
+      // mesa dimensiona a vaga por `fitCardWidth` e a deita em 7:5 quando a
+      // carta está virada. Só a sombra viaja.
+      className="seat-card-slot relative"
+      // A vaga deita junto com a carta. `card.css` já faz a CARTA virada
+      // medir 7:5; sem o mesmo aqui, a vaga continuava 5:7 e a badge `×N`
+      // (posicionada contra ESTA caixa, logo abaixo) ficava órfã, flutuando
+      // um terço de carta abaixo da carta que ela conta.
+      // `transform`: a pose determinística acima — gira e desloca a caixa
+      // INTEIRA (sombra `::after` incluída, então a sombra acompanha a
+      // inclinação da carta, não fica reta debaixo de uma carta torta).
+      style={{
+        width: cardWidth,
+        aspectRatio: slot.card.tapped ? '7 / 5' : '5 / 7',
+        transform: `rotate(${pose.rotate}deg) translateY(${pose.driftY}px)`,
+      }}
+    >
+      <Card
+        card={slot.card}
+        size="board"
+        fill
+        doomed={plan.doomed.has(slot.card.id)}
+        incoming={plan.incoming.get(slot.card.id) ?? 0}
+      />
+      {slot.stackCount > 1 ? (
+        // Mesma badge de contagem que `ZonePile` usa no cemitério e no
+        // exílio (`.zone-pile__count`, `App.css`) — é só um selo numérico,
+        // não precisa de CSS novo para isso.
+        <span className="zone-pile__count" aria-hidden="true">
+          ×{slot.stackCount}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Uma pilha de zona (comando/cemitério/exílio) com RÓTULO visível abaixo.
+ * `ZonePile` de propósito NÃO desenha rótulo (ver `App.css`, comentário
+ * acima de `.zone-pile`): no tapete de duelo a palavra já vem IMPRESSA no
+ * quadro serigrafado do mat, e repeti-la ali devolveria a caixa de interface
+ * que o tapete veio tirar. Esta mesa não tem quadro impresso — são quatro
+ * poços de feltro liso (`.seat-mat`) — então sem rótulo aqui a pilha só se
+ * identificava pelo `title` do HTML: um tooltip que só aparece depois de
+ * passar o mouse e ficar parado, não uma leitura de relance como a barra
+ * (SpellTable, Cockatrice) sempre tem.
+ */
+function SeatPileSlot({
+  label,
+  title,
+  children,
+}: {
+  label: string
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <div className="flex w-[46px] shrink-0 flex-col items-center gap-[3px]" title={title}>
+      <div className="h-16 w-[46px] shrink-0">{children}</div>
+      {/* `text-ink-faint` (contraste ~2,7:1 contra o feltro escuro, medido) é o
+          MESMO cinza-escuro-sobre-escuro que já some no rótulo impresso do mat
+          de duelo (`--playmat-ink`, `playmat.css`) — aqui sem sequer o
+          `text-shadow` que lá dava um halo. `text-ink-muted` sobe para ~6,3:1
+          na mesma medida, e ainda lê como rótulo discreto, não como HUD.
+          RODADA 9: contraste de COR não bastava — no zoom 6-10x o texto
+          continuava borrado porque não havia PIXEL SÓLIDO atrás dele, só o
+          grão da pedra. `.seat-pile-label` (App.css) dá a mesma chapa que os
+          discos de vida grandes já têm — é o que o crítico pediu. */}
+      <span className="seat-pile-label caps text-[8px] leading-none tracking-wide-caps text-ink-muted">
+        {label}
+      </span>
+    </div>
   )
 }
 

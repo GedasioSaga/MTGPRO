@@ -27,6 +27,36 @@ type Estado =
    *  o problema de limite de taxa que o lote existe para evitar. */
   | { tipo: 'fallback'; url: string | null }
 
+/**
+ * Arte curada para as fichas de `cards/tokens.lua` (Soldier, Drake, Goblin,
+ * Beast, Treasure, Food) — o conjunto inteiro de fichas do jogo, fechado e
+ * pequeno. Ficha não é carta impressa: não tem entrada em `data/catalog.db`
+ * (`/api/cards/lookup` sempre devolve `missing` pra esses nomes), então SEMPRE
+ * caía no último recurso de `urlEmCache` — uma chamada a
+ * `cards/named?exact=` por ficha, carta a carta, contra o Scryfall.
+ *
+ * Isso é o motivo real da arte ausente que o comparador externo apontou, não
+ * falta de arte no Scryfall: (1) numa mesa com várias fichas em jogo essas
+ * chamadas OUTRAS sofrem o mesmo limite de taxa que o lote existe pra evitar,
+ * e uma falha vira o gradiente procedural; e (2) `exact=Goblin` (sem "Token"
+ * no nome) não bate em NENHUMA carta chamada literalmente "Goblin" — o
+ * Scryfall cai pra correspondência aproximada e devolve `_____ Goblin`, uma
+ * carta de piada do Unfinity, arte nenhuma a ver com a ficha.
+ *
+ * As URLs abaixo apontam pro art_crop real das fichas de fato impressas
+ * (`type:token`, buscado uma vez em `cards/search`), fixas e sem parâmetro de
+ * cache-bust — o CDN do Scryfall serve pelo UUID do path, não precisa da
+ * query string de versão.
+ */
+const ART_DE_FICHA: Readonly<Record<string, string>> = {
+  soldier: 'https://cards.scryfall.io/art_crop/front/3/7/37da5b54-ec55-46e3-9f0b-565cbbe1ac7a.jpg',
+  drake: 'https://cards.scryfall.io/art_crop/front/1/6/1659d2ee-1831-4ba1-a08d-03af31c9a043.jpg',
+  goblin: 'https://cards.scryfall.io/art_crop/front/6/1/6139a45d-ebc7-4bca-8c13-73c85ea5fe0d.jpg',
+  beast: 'https://cards.scryfall.io/art_crop/front/f/c/fc48bf5f-5fe1-41ef-a63d-85daacd941f7.jpg',
+  treasure: 'https://cards.scryfall.io/art_crop/front/c/6/c6e096bb-ad9e-4a8b-8b42-26852fa32c1d.jpg',
+  food: 'https://cards.scryfall.io/art_crop/front/e/2/e2b62092-57df-4d95-b2b9-961794e7c20b.jpg',
+}
+
 const cache = new Map<string, Estado>()
 const pendentes = new Set<string>()
 let fila: string[] = []
@@ -46,6 +76,13 @@ function normalizar(nome: string): string {
 
 function notificar(): void {
   for (const fn of ouvintes) fn()
+}
+
+/** Ficha conhecida vira `url` direto; senão cai no `fallback` de sempre
+ *  (Scryfall carta a carta, último recurso pra carta rara fora do catálogo). */
+function estadoDeAusencia(chave: string): Estado {
+  const arte = ART_DE_FICHA[chave]
+  return arte !== undefined ? { tipo: 'url', url: arte } : { tipo: 'fallback', url: null }
 }
 
 async function despachar(nomes: string[]): Promise<void> {
@@ -69,14 +106,14 @@ async function despachar(nomes: string[]): Promise<void> {
           typeof r.image_art_crop === 'string' && r.image_art_crop.length > 0
             ? r.image_art_crop
             : null
-        cache.set(chave, url !== null ? { tipo: 'url', url } : { tipo: 'fallback', url: null })
+        cache.set(chave, url !== null ? { tipo: 'url', url } : estadoDeAusencia(chave))
         achados.add(chave)
       }
     }
     for (const nome of nomes) {
       const chave = normalizar(nome)
       if (!achados.has(chave)) {
-        cache.set(chave, { tipo: 'fallback', url: null })
+        cache.set(chave, estadoDeAusencia(chave))
       }
       pendentes.delete(chave)
     }

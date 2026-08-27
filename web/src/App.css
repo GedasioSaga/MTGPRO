@@ -17,11 +17,19 @@
   --rail-stats: clamp(276px, 22vw, 368px);
 
   /* O TAMPO é mais escuro que o tapete: sem essa diferença o tapete não existe
-     como objeto, e a mesa volta a ser fundo chapado. */
-  --color-felt-deep: #0b0805;
-  --color-felt: #17110a;
-  --color-felt-light: #241a0f;
-  --color-felt-seam: #3d2c19;
+     como objeto, e a mesa volta a ser fundo chapado.
+     Rodada 7 — ACHADO: este bloco redefine `--color-felt-*` num escopo
+     (`.app-shell`) mais específico que o `:root` de `index.css`, e
+     `.app-shell` envolve a mesa inteira — então é ESTE valor, não o de
+     `design/tokens.ts`/`index.css`, que pintava a tela. Cinco rodadas
+     (1-4) afinaram um "verde de feltro" que o usuário nunca viu: o que
+     estava na tela era este pardo (#17110a, H~32°, S~39%), medido por
+     `tools/olho/paleta.js` como o pico de matiz 30-120° da queixa. Ardosia
+     azulada agora, igual ao `:root` — os dois lados deixam de divergir. */
+  --color-felt-deep: #31363f;
+  --color-felt: #373b43;
+  --color-felt-light: #3b3f48;
+  --color-felt-seam: #55647a;
 
   position: relative;
   height: 100dvh;
@@ -223,19 +231,28 @@
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  /* Rodada 7: o holofote central era verde-menta (206,255,230) e a luz de
+     cima era creme (255,246,220) — as duas empurravam o tampo para fora da
+     ardosia neutra. Holofote e luz de cima viram a MESMA familia fria da
+     ardosia (H~215-220), so variando em intensidade. */
   background-image:
-    radial-gradient(48% 32% at 50% 46%, rgba(206, 255, 230, 0.2), transparent 78%),
-    linear-gradient(180deg, rgba(255, 246, 220, 0.14), transparent 34%),
+    radial-gradient(48% 32% at 50% 46%, rgba(214, 224, 240, 0.16), transparent 78%),
+    linear-gradient(180deg, rgba(222, 230, 244, 0.12), transparent 34%),
     /* A vinheta fecha a composicao; ela nao pode APAGAR a composicao. A versao
        anterior tirava dois tercos da luz da borda e a mesa inteira lia como
        penumbra: a bar de referencia e saturada e de alto contraste, com a
        criatura como ponto mais claro do quadro. Aqui a queda comeca mais tarde
        e para na metade da profundidade de antes. */
+    /* Rodada 7b: 0.14/0.38 espalhava a luminancia do tampo por tres faixas
+       (L10-20/20-30/30-40) quase iguais — o alvo MTGO pede UM tom
+       dominante (85% num unico decil no cliente de referencia). Vinheta
+       mais rasa concentra o tampo em L20-30 sem apagar a queda de luz nas
+       bordas. */
     radial-gradient(
       92% 78% at 50% 48%,
-      transparent 46%,
-      rgba(0, 0, 0, 0.14) 78%,
-      rgba(0, 0, 0, 0.38) 100%
+      transparent 52%,
+      rgba(0, 0, 0, 0.08) 80%,
+      rgba(0, 0, 0, 0.24) 100%
     );
 }
 
@@ -265,7 +282,15 @@
   --card-land: calc(52px * var(--board-scale, 1));
   --card-other: calc(58px * var(--board-scale, 1));
   --card-hand-own: calc(62px * var(--board-scale, 1));
-  --card-hand-foe: calc(40px * var(--board-scale, 1));
+  /* Era 40px — medido (`tools/olho/medir-mao.js`) o verso renderizando a
+     ~42-50px de largura visível, ~56-70px de altura: menos que um ícone,
+     e ampliado 8x sem interpolação a borda e o selo central amoleciam
+     contra a referência (DotP), que renderiza a mesma região com muito mais
+     pixel nativo. 76px é quase o dobro — ainda claramente menor que a mão
+     PRÓPRIA (190px, `HandRow.tsx`, que carrega texto de regras), mas grande
+     o bastante pro verso (`CardBackFace`, geométrico e de traço grosso "para
+     nada sobrar a 40px") ler nítido sem upscale de tela. */
+  --card-hand-foe: calc(76px * var(--board-scale, 1));
 
   --board-gap: calc(7px * var(--board-scale, 1));
   --strip-h: calc(32px * var(--board-scale, 1));
@@ -378,10 +403,16 @@
  * inteira da carta e roubava do tapete — a altura que o campo de batalha
  * estava perdendo saiu em boa parte daqui. Faixa curta: ve-se que ha cartas,
  * quantas, e nada mais, que e tudo o que ha para ver.
+ *
+ * Altura escala junto com `--card-hand-foe` (App.css, `.board-grid`): a carta
+ * subiu de 40px para 76px de largura (~106px de altura nominal em 5:7), e a
+ * faixa precisa da mesma folga proporcional que já sobrava em 58px para
+ * 40px — 110px mantém a mesma margem de segurança contra o leque que sobe
+ * (`translateY` negativo nas pontas, `HandRow.tsx`) sem cortar o verso.
  */
 .board-area--foe-hand {
   grid-area: foe-hand;
-  height: calc(58px * var(--board-scale, 1));
+  height: calc(110px * var(--board-scale, 1));
   overflow: hidden;
 }
 /*
@@ -1964,21 +1995,136 @@
 }
 
 /* --------------------------------------------------------------------------
- * Mesa de 3-4 jogadores: o poço de feltro do assento
+ * A MESA TODA sob UMA luz — não quatro poças idênticas
+ *
+ * Rodada 5. Quatro rodadas seguidas um crítico cego bateu na mesma tecla:
+ * "sem fonte de luz", "textura repetida de canto a canto" — a MESMA frase
+ * depois que a rodada 4 já tinha somado luz macro (holofote + vinheta) DENTRO
+ * de `.table-felt`. O diagnóstico das três primeiras rodadas (afinar a
+ * textura) estava olhando o objeto errado: o holofote de `.table-felt` é do
+ * tapete de DUELO, que só existe uma vez na tela. A mesa de 3-4 nunca tinha
+ * holofote nenhum — cada `.seat-mat` (abaixo) só carrega um brilho de canto
+ * pequeno e uma vinheta interna, e como os QUATRO poços recebem o MESMO
+ * tratamento, quatro poças de luz iguais não leem como "uma mesa sob um
+ * abajur" — leem como ladrilho, que é literalmente a palavra que o crítico
+ * usou (docs/shots/teste-cheio.png).
+ *
+ * `.commander-table__light`/`__shadow` são UMA luz e UMA sombra, cada uma
+ * pousada por cima do GRID INTEIRO — filhos de `.commander-table`, não
+ * pseudo-elemento de cada `.seat-mat`. O mesmo gradiente atravessa os quatro
+ * poços e a costura entre eles sem se repetir: o assento mais perto do
+ * "abajur" fica mais claro, o mais longe mais escuro, e os quatro leem
+ * DIFERENTE porque a luz é uma só e a distância até ela muda quadrante a
+ * quadrante — a mesma lógica de `docs/bar/arena-ixalan-board.png`, onde o
+ * facho vem de um ponto só e cai desigual sobre o tabuleiro inteiro, inclusive
+ * por cima das cartas.
+ *
+ * Fora do centro nos DOIS eixos (44%/40% em x, ~4%/0% em y — não 50%/50%):
+ * luz perfeitamente centrada dava só DOIS tons (o par de cima mais claro, o
+ * de baixo mais escuro), o mesmo par que o xadrez de cor da rodada 3 já
+ * errava (ver comentário de `seatInk` em `TableLayout.tsx`). Fora do centro
+ * nos dois eixos, os QUATRO assentos recebem quantidades diferentes de luz.
+ *
+ * Duas camadas, dois `blend-mode`, pela mesma razão que `.table-felt` usa
+ * `screen` para o brilho e `multiply` para a vinheta: um elemento só tem UM
+ * `mix-blend-mode`, e `screen`+`multiply` não são a mesma operação — `screen`
+ * só clareia, `multiply` só escurece. Precisa dos dois filhos para fazer as
+ * duas coisas ao mesmo tempo sem lavar a cor do feltro nem da carta por
+ * baixo. `isolation: isolate` em `.commander-table` contém os dois blends a
+ * esta árvore — sem ela vazariam para o que estiver atrás da mesa na página.
+ *
+ * `z-index: 5` numa camada FILHA do grid, com valor positivo, basta para
+ * cobrir até a carta: `.seat-mat` é `position: relative` sem z-index próprio
+ * (fica no nível "z-index:auto" da pilha), e `.seat-card-slot` só cria
+ * contexto de empilhamento local via `filter` — nenhum dos dois escapa para
+ * CIMA de um irmão com z-index positivo no MESMO grid. `pointer-events: none`
+ * nos dois: é luz, não deve roubar clique de carta nem de HUD.
+ * ----------------------------------------------------------------------- */
+.commander-table {
+  position: relative;
+  isolation: isolate;
+}
+
+.commander-table__light,
+.commander-table__shadow {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.commander-table__light {
+  mix-blend-mode: screen;
+  /* Rodada 7: era rgba(255,238,205,0.58) — vela acesa em cima da mesa, a
+     maior fonte isolada de matiz quente da tela inteira (58% de alpha em
+     `screen`). Branco-frio de teto, bem mais contido.
+     Rodada 9 — MEDIDO (`tools/olho/paleta.js --corte`, quatro quadrantes
+     vazios): com o foco a 44% em x, quase no centro, os dois assentos de
+     CIMA saíam a L_médio 0,437/0,385 — só 0,05 de diferença, o par que lia
+     como "duas poças iguais" apesar da queda vertical já existir. O foco sai
+     do quase-centro (44%) para 28%: a mesma luz, deslocada o bastante para
+     que ESQUERDA e DIREITA parem de empatar, nos dois eixos ao mesmo tempo —
+     um holofote, não uma barra. */
+  background-image: radial-gradient(
+    62% 56% at 28% 10%,
+    rgba(222, 230, 244, 0.5),
+    transparent 72%
+  );
+}
+
+.commander-table__shadow {
+  mix-blend-mode: multiply;
+  /* Rodada 7b: 0.6 de alpha puxava a faixa de terrenos (perto do topo,
+     onde esta sombra e mais forte) para fora de L20-30. 0.42 mantem a
+     leitura "mais escuro na borda" sem derrubar o tom para L10-20.
+     Rodada 9: o centro segue a MESMA luz que `__light` agora usa (28%/10%),
+     senão a sombra cai contra um foco que a luz já abandonou e as duas
+     camadas voltam a ler como vinheta genérica, não como par luz+sombra da
+     mesma fonte. */
+  background-image: radial-gradient(
+    150% 130% at 28% 6%,
+    transparent 28%,
+    rgba(0, 0, 0, 0.46) 100%
+  );
+}
+
+/* --------------------------------------------------------------------------
+ * Mesa de 3-4 jogadores: UMA mesa, quatro poços de feltro pousados nela
+ *
+ * RODADA 6. Quatro rodadas afinando ruído e luz não mudaram o veredito porque
+ * miravam o objeto errado: o crítico não estava vendo textura ruim, estava
+ * vendo QUATRO OBJETOS. Cada `.seat-mat` pintava a PRÓPRIA base opaca
+ * (`linear-gradient` de feltro), a PRÓPRIA borda (`border: 1px solid`) e a
+ * PRÓPRIA sombra em anel (`box-shadow` de quatro camadas) — um retângulo
+ * completo, recortado e iluminado sozinho, quatro vezes. Quatro retângulos
+ * assim, por definição, leem como quatro painéis de UI ladrilhados, não
+ * importa o que aconteça dentro de cada um.
+ *
+ * A correção não é no FELTRO — é no que existe ENTRE os feltros. `TableLayout`
+ * agora monta `<ArenaFrame />` (App.css: `.arena-layer--table`, o MESMO tampo
+ * de couro do duelo) atrás do grid inteiro; o `gap-3` entre os quatro
+ * assentos deixa de ser vazio de tela e passa a mostrar essa mesma peça de
+ * couro, com a MESMA luz. Os quatro poços de feltro agora são objetos
+ * pousados sobre uma mesa contínua — a leitura muda de "quatro painéis lado a
+ * lado" para "uma mesa com quatro tapetes em cima dela", que é fisicamente o
+ * que uma mesa de Commander é.
+ *
+ * Por isso o próprio `.seat-mat` PERDEU a borda e o anel de sombra: um objeto
+ * pousado numa mesa não tem moldura de caixa em volta — ele tem BORDA DE
+ * TECIDO (o debrum abaixo, herdado do `.playmat` de duelo) e uma sombra de
+ * CONTATO leve contra o couro por baixo, não quatro linhas fechando um
+ * retângulo. `.seat-mat::before` (o pesponto tracejado) também saiu pelo
+ * mesmo motivo: um contorno tracejado no perímetro inteiro é a MESMA moldura
+ * com outra textura.
  *
  * `TableLayout` não tem os dois playmats do duelo — `playmatZones.ts` é
  * `Seat = 0 | 1` por construção, e esticar aquela geometria para um terceiro
  * ou quarto assento seria forçar um objeto de DUELO a virar outra coisa. Em
- * vez disso, cada assento ganha a MATERIALIDADE do mat (feltro, grão,
- * costura) sem a geometria dele: sem zona serigrafada, sem SVG de contorno,
- * sem arte por assento — a mesa de 3-4 não tem seleção de arte por jogador
- * (`playmatStore` também é `[Seat0, Seat1]`), e inventar uma capa de arte só
- * para este caso trocaria um problema pequeno por um grande.
- *
- * SÃO QUATRO POÇOS NA MESMA TELA, não um. Por isso a receita é mais contida
- * que `.playmat`: sem `__art`/`__wash` de imagem (não há imagem), sem SVG de
- * zona. O objeto que o olho deve achar primeiro continua sendo a carta — o
- * poço é chão, não palco.
+ * vez disso, cada assento ganha a MATERIALIDADE do mat (feltro, grão) sem a
+ * geometria dele: sem zona serigrafada, sem SVG de contorno, sem arte por
+ * assento — a mesa de 3-4 não tem seleção de arte por jogador (`playmatStore`
+ * também é `[Seat0, Seat1]`), e inventar uma capa de arte só para este caso
+ * trocaria um problema pequeno por um grande.
  *
  * O BRILHO DE CANTO já foi só `var(--accent)`, que `[data-seat]`
  * (`design/theme.css`) alterna em DUAS cores em xadrez — assento 1 e 3 saíam
@@ -1993,19 +2139,79 @@
  *
  * `position: relative` é seguro aqui: `.zone-pile` (App.css:1596) já é o
  * próprio ancestral posicionado da folha de cemitério/exílio, então isto não
- * muda onde aquele popover ancora.
+ * muda onde aquele popover ancora. `z-index: 1` garante que o feltro pinta
+ * ACIMA do `<ArenaFrame />` (`z-index: 0`) sem depender da ordem no DOM.
+ *
+ * RODADA 8 — a correção da rodada 6 não pegou. Medido em `r7-cheia.png`
+ * (`tools/olho/zoom.js` na costura central): o vão entre os quatro poços
+ * continuava uma cruz quase preta — não o couro contínuo que o comentário
+ * acima descreve. Duas causas, as duas neste mesmo bloco:
+ *
+ *   1. `<ArenaFrame />` pintava COURO (`--mat-leather`, base #0a0b0f a
+ *      #20242c) atrás do grid — um material bem mais escuro que a ardosia
+ *      do feltro (`--color-felt-*`, #31363f a #3b3f48), opaco, e por isso
+ *      visível em CHEIO no vão. A "peça de couro única" da rodada 6 lia
+ *      como vazio preto porque era escura demais para o resto da mesa.
+ *   2. Este `.seat-mat` continuava pintando o PRÓPRIO feltro — a
+ *      `linear-gradient(176deg, ...)` e o ladrilho `var(--mat-felt)` que
+ *      estavam aqui — DENTRO de cada quadrante, independente dos outros
+ *      três. Quatro gradientes computados cada um a partir do 0% do PRÓPRIO
+ *      quadrante são quatro luzes, não uma: é a frase exata que os
+ *      críticos repetiram por três rodadas ("cada quadrante carrega seu
+ *      próprio gradiente de luz").
+ *
+ * A correção: `ArenaFrame` ganhou `variant="felt"` (`ArenaFrame.tsx`) — a
+ * MESMA peça, mesma SVG, mesmo `z-index:0` atrás do grid inteiro, mas
+ * pintada com a família de cor da ardosia em vez de couro. E este
+ * `.seat-mat` PAROU de pintar feltro: sobram só os dois brilhos de canto
+ * (identidade do assento) sobre um fundo transparente. O resultado é UMA
+ * textura de feltro, computada uma vez pelo `ArenaFrame`, atravessando os
+ * quatro quadrantes E o vão entre eles sem descontinuidade — porque é
+ * literalmente o MESMO pixel de fundo em todo lugar, não quatro cópias.
+ * `o assento não pinta fundo, a mesa pinta`.
  * ----------------------------------------------------------------------- */
 
+/*
+ * RODADA 9 — a costura sobreviveu à ardósia (rodada 7) e ao material
+ * unificado (rodada 8) porque nenhuma das duas tocou o SUSPEITO certo: o
+ * `box-shadow: 0 10px 18px rgba(0,0,0,0.4)` que cada `.seat-mat` desenhava em
+ * TORNO DE SI MESMO. Um box-shadow sem `inset` cerca o retângulo inteiro —
+ * não só embaixo —, porque o `blur` de 18px espalha para os quatro lados a
+ * partir da borda. Medido (`tools/olho/perfil-luz.js`, zoom 8x na costura):
+ * onde dois `.seat-mat` se encontram no `gap` de 8px, as DUAS auras de 18px
+ * se somam e escurecem exatamente aquela faixa — uma linha reta e contínua,
+ * de ponta a ponta, nos dois eixos, porque a soma acontece em TODA a
+ * fronteira comum, não só onde há carta perto. Isso é literalmente desenhar
+ * a grade que a rodada 6 jurou ter apagado: quatro retângulos, cada um com
+ * seu próprio contorno de sombra, continuam sendo quatro retângulos por mais
+ * que o material embaixo seja um só.
+ *
+ * A saída não é diminuir o blur — qualquer blur>0 sem inset volta a acumular
+ * na fronteira, só que mais fraco. É tirar o assento de desenhar sombra de
+ * CAIXA. `commander-table__shadow` (abaixo) já escurece a mesa INTEIRA a
+ * partir de UM ponto; é essa camada, e só ela, que deve decidir onde o tampo
+ * fica mais escuro. O `.seat-mat` sobra sem box-shadow nenhum: nem o friso
+ * de 1px, que também desenhava aresta em volta do retângulo (mais fraca, mas
+ * mesma geometria fechada).
+ */
 .seat-mat {
   position: relative;
-  background-color: var(--color-felt);
+  z-index: 1;
   background-image:
     /* Acento do assento, um brilho de canto — não um mat inteiro tingido:
        quatro tapetes coloridos ao mesmo tempo brigam entre si antes de
-       brigar com a carta. */
+       brigar com a carta. Sem terceira/quarta camada de feltro aqui: quem
+       pinta o material agora é o `<ArenaFrame variant="felt" />` atrás do
+       grid inteiro (ver a nota RODADA 8 acima) — este elemento só tinge. */
+    /* Rodada 7c: 22%/18% de mistura mediam ~14% de OLIVA entre os pixels
+       coloridos do tampo (`tools/olho/paleta.js --corte`) mesmo depois do
+       feltro virar ardosia — a rota MTGO tira a cor do tampo e poe toda
+       ela na carta (ver `design/tokens.ts`), e este brilho de canto
+       reintroduzia um pouco dela. Metade da mistura mantém a
+       personalização por assento perceptível sem competir com a ardosia. */
     radial-gradient(
       60% 55% at 12% -6%,
-      color-mix(in oklab, var(--seat-ink, #2c3542) 22%, transparent),
+      color-mix(in oklab, var(--seat-ink, #2c3542) 11%, transparent),
       transparent 70%
     ),
     /* Segunda cor do baralho (dois-cor, a maioria dos comandantes de verdade
@@ -2014,29 +2220,10 @@
        um baralho monocor não desenha nada aqui. */
     radial-gradient(
       46% 40% at 32% -4%,
-      color-mix(in oklab, var(--seat-ink-2, transparent) 18%, transparent),
+      color-mix(in oklab, var(--seat-ink-2, transparent) 9%, transparent),
       transparent 70%
-    ),
-    /* Vinheta interna: fecha a composição do poço sem escurecer o centro,
-       onde o campo de batalha vive. */
-    radial-gradient(120% 100% at 50% 108%, rgba(0, 0, 0, 0.4), transparent 60%),
-    /* Trama do feltro — mesmo ladrilho do tapete de duelo, mesma escala, para
-       o material ler como o MESMO tecido em toda a mesa. */
-    var(--mat-felt),
-    linear-gradient(176deg, var(--color-felt-light) 0%, var(--color-felt) 46%, var(--color-felt-deep) 100%);
-  background-size:
-    auto,
-    auto,
-    auto,
-    var(--mat-felt-tile) var(--mat-felt-tile),
-    auto;
-  background-blend-mode: screen, screen, normal, soft-light, normal;
-  border: 1px solid color-mix(in oklab, var(--color-felt-seam) 55%, transparent);
-  box-shadow:
-    /* debrum: a mesma fita clara por dentro da borda que `.playmat` usa */
-    inset 0 0 0 1px rgba(226, 244, 255, 0.06),
-    inset 0 2px 10px rgba(0, 0, 0, 0.5),
-    0 1px 0 var(--color-edge-hair);
+    );
+  background-blend-mode: screen, screen;
 }
 
 /*
@@ -2054,44 +2241,67 @@
  */
 
 /*
- * De quem é a vez. Antes era `ring-1 ring-accent/60` na classe do React —
- * um fio de 1px que, contra quatro poços de feltro escuro, sumia. O anel
- * agora é do próprio tapete: acento cheio na borda, halo por fora e clareada
- * no feltro. Numa mesa de quatro, "de quem é a vez" é a pergunta que o olho
- * faz primeiro; ela não pode custar procura.
+ * De quem é a vez — um BRILHO, não uma borda.
+ *
+ * Era um anel de dois `inset` + dois externos, quatro camadas fechando um
+ * retângulo — exatamente a moldura que a rodada 6 tira do resto do
+ * `.seat-mat`, reaberta aqui só para o assento ativo. O sinal continua
+ * inconfundível (glow amplo, cor do assento) mas agora é queda de luz, sem
+ * linha reta: mancha suave que nasce do canto onde o brilho de identidade já
+ * mora e se espalha por cima do feltro, como se o assento estivesse sob um
+ * refletor extra — nunca um contorno fechado.
  */
 .seat-mat[data-active] {
-  border-color: color-mix(in oklab, var(--accent) 70%, transparent);
+  /* Só o glow de identidade sobrevive à rodada 9 — o `0 10px 18px black` que
+     estava aqui era o MESMO box-shadow de caixa fechada que a nota acima
+     (`.seat-mat`) tira do resto do assento. Reabri-lo só no ativo continuava
+     desenhando um retângulo, agora intermitente. */
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent),
-    inset 0 2px 10px rgba(0, 0, 0, 0.5),
-    inset 0 0 40px color-mix(in oklab, var(--accent) 12%, transparent),
-    0 0 0 1px color-mix(in oklab, var(--accent) 30%, transparent),
-    0 0 18px color-mix(in oklab, var(--accent) 22%, transparent);
+    inset 0 0 70px color-mix(in oklab, var(--accent) 22%, transparent),
+    0 0 26px color-mix(in oklab, var(--accent) 28%, transparent);
 }
 
 /*
- * A CARTA POUSA NO FELTRO — na mesa de 3-4 ela estava RECORTADA sobre ele.
+ * A CARTA POUSA NO FELTRO — rodada 7, terceira medição.
  *
- * Medido antes: a luminância 4px abaixo da borda de baixo da carta contra 24px
- * abaixo dela dava 3,9 / 3,3 / 4,1 / 1,6 de 255 nos quatro assentos, ou seja
- * ~1,5% da escala — nada.
+ * A rodada 6 diagnosticou CERTO que preto-sobre-quase-preto não contrasta, e
+ * tentou consertar com ÁREA (elipse maior, queda mais abrupta) — mas o
+ * remédio continuava sendo um `radial-gradient()` com stops em `%`, e essa
+ * receita renderiza TRANSPARENTE nesta base: medido injetando CSS ao vivo
+ * (`tools/olho/diag-shadow-ab2.js`) e comparando o MESMO card, no MESMO
+ * frame, três jeitos —
+ *   (a) o `radial-gradient(50% 50% at 50% 50%, ...)` de antes: zero pixels
+ *       visíveis, veredito do crítico confirmado, não é sutileza de gosto;
+ *   (b) `background:#000` sólido, sem filtro: elipse bem visível;
+ *   (c) `background:#000` sólido + `opacity` + `blur()` (a regra abaixo):
+ *       visível e SUAVE, não uma mancha dura.
+ * A causa exata do gradiente sumir não importa pro jogo — pode ser como o
+ * Chromium resolve `<length-percentage>{2}` de tamanho explícito num box
+ * 4:1 (114×28px) — o que importa é que (b)/(c) são a receita que o PIXEL
+ * confirma, e (a) é a que o crítico via também confirma que falha.
  *
- * O diagnóstico fácil era "sombra preta sobre feltro quase preto não gera
- * contraste", e ele está ERRADO. O que há é mais simples e mais grave: as duas
- * regras de sombra do projeto são `.board-card-slot` (App.css:537) e
- * `.mat-zone .board-card-slot::after` (App.css:554), e `TableLayout.tsx` não
- * usa NENHUMA das duas classes — só `CardSlot.tsx`, que é o duelo, usa. Não
- * era sombra invisível: era sombra AUSENTE. Ler a regra prova que ela existe,
- * não que ela casa com alguma coisa.
- *
- * Os números vêm de `.board-card-slot`, com a projetada encurtada: lá a carta
- * flutua sobre meia mesa, aqui são quatro poços rasos e uma sombra longa
- * atravessaria a vaga vizinha.
+ * A ROTAÇÃO (`cardPose`, `TableLayout.tsx`) não mudou nesta rodada: medida
+ * ao vivo ela SAI no `transform` computado (`getComputedStyle` mostrou
+ * `rotate(-1.24deg)` real, não zero) — o problema aqui era só a sombra
+ * apagada fazendo a carta ler chapada mesmo com o leve giro presente.
  */
 .seat-card-slot {
+  /* RODADA 9: 7px/10px lia como sombra em qualquer card isolado (Sylvan
+     Ranger, medido com `zoom.js`), mas some contra o vizinho quando duas
+     cartas encostam — a distância mais comum numa mesa cheia. Blur maior
+     estende a mancha até fora do contato direto entre cartas. */
   filter:
-    drop-shadow(0 6px 9px rgba(0, 0, 0, 0.62)) drop-shadow(0 2px 2px rgba(0, 0, 0, 0.6));
+    drop-shadow(0 9px 14px rgba(0, 0, 0, 0.82))
+    drop-shadow(0 3px 4px rgba(0, 0, 0, 0.75))
+    /* Contraluz: um brilho quase imperceptível na aresta de CIMA da carta,
+       na direção oposta à sombra. É a mesma fonte de luz do
+       `.commander-table__light` (vem de cima) batendo na borda de um
+       objeto levantado do feltro — luz clara contra feltro escuro tem a
+       ordem de grandeza de contraste que falta à sombra escura contra
+       feltro escuro, então é o contraluz que garante que TODA carta,
+       mesmo a que caiu numa sombra que se perdeu no ruído, tem alguma
+       pista visível de estar solta da superfície. */
+    drop-shadow(0 -1px 1px rgba(255, 240, 210, 0.22));
 }
 
 /*
@@ -2100,32 +2310,59 @@
  * `z-index: -1` pinta atrás do conteúdo do slot e ainda assim sobre o feltro:
  * o `filter` acima já faz do slot um contexto de empilhamento próprio, então
  * o -1 não escapa dele para trás do tapete.
+ *
+ * `background: #000` CHAPADO, não `radial-gradient()` — é a mudança desta
+ * rodada, e é a única que importa (ver o comentário grande acima de
+ * `.seat-card-slot`). `opacity` fecha a intensidade e `filter: blur()` funde
+ * a borda numa mancha só; as DUAS formas de suavizar continuam disponíveis
+ * com cor sólida, só o degradê de transparência embutido no `background` é
+ * que não sobrevive a este box 4:1 nesta engine. Medido lado a lado
+ * (`tools/olho/gt-*.png`): 0.85 de opacidade + 2px de blur já lê como sombra
+ * suave contra o grão do feltro, sem virar disco duro.
  */
 .seat-card-slot::after {
   content: "";
   position: absolute;
   z-index: -1;
-  left: -8%;
-  right: -8%;
-  bottom: -9px;
-  height: 22px;
+  left: -14%;
+  right: -14%;
+  bottom: -11px;
+  height: 28px;
   border-radius: 50%;
-  background: radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.98), transparent 68%);
-  filter: blur(5px);
+  background: #000;
+  opacity: 0.85;
+  filter: blur(2px);
   pointer-events: none;
 }
 
-/* Costura: tracejado de máquina por dentro do debrum. O mesmo detalhe que
-   diz "tecido" no tapete de duelo (`playmat.css`, `.playmat::before`), só que
-   o inset é menor — o poço é bem mais raso que meia mesa. */
-.seat-mat::before {
-  content: '';
-  position: absolute;
-  z-index: 0;
-  inset: 6px;
-  border: 1px dashed rgba(232, 246, 255, 0.13);
-  border-radius: calc(var(--radius-lg) - 4px);
-  pointer-events: none;
+/*
+ * SEM pesponto tracejado no perímetro inteiro — de propósito, a diferença
+ * central com `.playmat::before` (duelo).
+ *
+ * No duelo o tracejado diz "tecido" num objeto ÚNICO na tela. Aqui, repetido
+ * quatro vezes, ele é a MESMA moldura de caixa que a rodada 6 tirou da borda
+ * e do box-shadow — um contorno fechado inteiro por assento, só que
+ * pontilhado em vez de sólido. Quatro contornos fechados continuam sendo
+ * quatro objetos, com ou sem tracejado.
+ */
+
+/*
+ * A BANDA DE TERRENO GANHA UMA COSTURA PRÓPRIA — não é só posição.
+ * `TableLayout.tsx` já separa terreno de não-terreno em duas bandas
+ * (`groupBattlefield`/`SeatPanel`); esta linha fininha no topo da banda de
+ * baixo é o que faz a separação LER como banda, e não como acidente de
+ * quebra de linha do grid — a mesma leitura que MTGO e Arena dão de graça
+ * porque terreno sempre fica na fileira de baixo, junto do quadro de mana.
+ *
+ * SÓ `border-top`, sem `padding-top`: o orçamento vertical do campo inteiro
+ * vem de `fitCardWidth` (`TableLayout.tsx`), que já reserva `BOARD_BAND_GAP_PX`
+ * entre as duas bandas via `gap` do flex — um padding aqui SOMARIA altura
+ * fora dessa conta e reabriria o corte que todo o resto do arquivo evita. Um
+ * hairline de 1px cabe folgado dentro da margem de segurança que
+ * `fitCardWidth` já subtrai (`Math.floor(best) - 2`).
+ */
+.board-band--land {
+  border-top: 1px dashed rgba(232, 246, 255, 0.1);
 }
 
 /*
@@ -2143,37 +2380,62 @@
  * só que o anel aqui é o dobro da espessura e o brilho é maior: é o número
  * que decide a partida, tem que vencer os vizinhos no primeiro olhar.
  */
+/*
+ * Era `height: 32px` / `font-size: 20px` — pequena demais para o número que
+ * decide a partida. Diagnóstico medido (`estado-duelo.png`): a vida lia como
+ * o MESMO tamanho que os pips de mana e os selos de dano de comandante ao
+ * lado, quando na barra (MTGO, Arena) ela é um dos maiores elementos da
+ * tela. `header` de `SeatPanel` virou duas linhas (`TableLayout.tsx`)
+ * exatamente para abrir espaço aqui sem espremer o resto.
+ */
 .seat-life {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 32px;
-  min-width: 40px;
-  padding-inline: 10px;
+  height: 42px;
+  min-width: 52px;
+  padding-inline: 13px;
   border-radius: 999px;
   background: radial-gradient(120% 140% at 50% 20%, rgba(48, 24, 22, 0.85), rgba(9, 6, 6, 0.94));
   box-shadow:
-    inset 0 0 0 1.5px color-mix(in oklab, var(--color-life) 65%, transparent),
+    inset 0 0 0 2px color-mix(in oklab, var(--color-life) 65%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 0 16px -3px color-mix(in oklab, var(--color-life) 65%, transparent);
+    0 0 20px -3px color-mix(in oklab, var(--color-life) 65%, transparent);
 }
 
 .seat-life[data-critical] {
   box-shadow:
-    inset 0 0 0 1.5px var(--color-life),
+    inset 0 0 0 2px var(--color-life),
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 0 20px -2px color-mix(in oklab, var(--color-life) 85%, transparent);
+    0 0 26px -2px color-mix(in oklab, var(--color-life) 85%, transparent);
 }
 
 .seat-life__value {
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 27px;
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--color-life);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+/*
+ * RODADA 9 — a mesma chapa que `.seat-life` já dá ao número grande, agora nos
+ * rótulos pequenos (CEMITÉRIO/EXÍLIO/COMANDO, `SeatPileSlot` em
+ * `TableLayout.tsx`). Antes o texto caía direto sobre o grão de pedra do
+ * `ArenaFrame` — cor legível (`text-ink-muted`, ~6,3:1) mas sem PIXEL SÓLIDO
+ * atrás, então no zoom o traço fino da letra se perdia na textura. Um disco
+ * escuro atrás resolve os dois problemas com um elemento só: contraste de cor
+ * E contraste de borda.
+ */
+.seat-pile-label {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(8, 10, 15, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
 }
 
 /* --------------------------------------------------------------------------

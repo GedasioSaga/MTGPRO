@@ -42,3 +42,10 @@ cheia.png
 antes-corte.png
 antes.png
 tools/*.png
+
+# Material visual de terceiro e captura de comparacao do gauntlet: fica na
+# maquina, nao no repositorio. Mesma razao de `docs/ref/`.
+Referencias/
+docs/cmp/
+docs/tmp/
+tools/olho/

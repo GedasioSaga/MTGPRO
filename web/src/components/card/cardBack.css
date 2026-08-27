@@ -1,0 +1,233 @@
+/*
+ * Verso da carta — dimensionamento e volume. O DESENHO (óvalo, pips, placa)
+ * é a `CardBackFace` SVG em `CardBack.tsx`; este arquivo só resolve caixa e
+ * sombra, nas duas formas em que o verso aparece na mesa:
+ *
+ *  - `.mtg-back` / `.mtg-back--fill`: usado por `card/CardBack.tsx`, que se
+ *    autodimensiona por uma largura nominal (`--cw-nominal`, de `CardSize`)
+ *    ou preenche o pai quando `fill` está ligado — o mesmo par que
+ *    `card.css` já usa em `.mtgc`/`.mtgc--fill`, só que sem depender daquele
+ *    arquivo (é de outro agente).
+ *  - `.mtg-back-slot`: usado por `board/CardBack.tsx`, que nunca tem largura
+ *    nominal própria. Os dois lugares onde ela aparece têm formas de pai
+ *    diferentes — o slot da mesa (`board-card-slot`) já É 5:7, mas o quadro
+ *    do deck no tapete impresso (`mat-zone--pile`) é a caixa SERIGRAFADA, que
+ *    não tem por que ser 5:7. Por isso esta classe não confia no pai: ela
+ *    mesma se posiciona (`position: absolute; inset: 0; margin: auto`),
+ *    deriva a largura de `aspect-ratio` e centra a sobra — funciona igual
+ *    nos dois contextos, e não depende de vencer cascata nenhuma contra
+ *    `zone-pile__back` (`App.css`, de outro agente): mesmo que a ordem de
+ *    import mude, os dois concordam no mesmo valor.
+ *
+ * DOIS níveis de wrapper, não um. O de FORA (`.mtg-back`, `.mtg-back--fill`,
+ * `.mtg-back-slot`) só resolve tamanho e posição — nunca pinta nada. O de
+ * DENTRO (`.mtg-back__box`, novo) é quem pinta fundo, cantos e a sombra de
+ * espessura. Essa separação não é gosto, é a correção de um bug medido: um
+ * elemento com `container-type: inline-size` NÃO é container de si mesmo —
+ * a spec de Container Queries sempre sobe pro ancestral mais próximo. Antes,
+ * `--cw: 100cqw` era declarado e lido no MESMO elemento; sem nenhum
+ * ancestral-container acima dele, `100cqw` caía no fallback do viewport
+ * (1920px nesta tela), e a sombra "de espessura de baralho" — pensada pra
+ * deslocar 2-5px — media offset de 28-58px e blur de 134px: a mancha preta
+ * atrás da pilha, vazando pra dentro da coluna de vida. Com o wrapper de
+ * fora como ancestral de verdade, `.mtg-back__box` lê `100cqw` CONTRA ELE
+ * (que tem largura real, ~150-220px na mesa), e a sombra volta a ser sombra.
+ * Medido com Playwright antes/depois: `tools/olho/medir-verso.js`.
+ *
+ * O box-shadow de dentro repete duas cópias sólidas, sem blur, deslocadas na
+ * diagonal — como o próprio `box-shadow` sem `inset` segue o `border-radius`
+ * do elemento, o resultado são duas bordas de carta espiando atrás da carta
+ * do topo, sem precisar de mais nós de DOM. É o que dá volume mesmo quando
+ * só uma carta é renderizada (o resto da pilha, em `ZonePile.tsx`, empilha
+ * as próprias camadas por cima disso).
+ */
+
+.mtg-back,
+.mtg-back-slot {
+  container-type: inline-size;
+}
+
+.mtg-back {
+  --cw: var(--cw-nominal, 170px);
+
+  display: block;
+  /*
+   * `min(..., 100cqw)`, não `var(--cw)` sozinho — achado medindo o leque da
+   * mão do oponente (`tools/olho/check-ornament.js`): `Card.tsx` nunca passa
+   * `fill` pra este verso (não é escolha dele, é o padrão do parâmetro), então
+   * TODA carta virada para baixo passava a usar a largura NOMINAL do
+   * `size` (102px pro 'small' da mão), ignorando o slot de ~47px que
+   * `board-card-slot` (App.css) já tinha calculado pra ela. O verso
+   * simplesmente transbordava por cima dos vizinhos — 128px medidos onde só
+   * cabiam 47px — e isso, não só o desenho do miolo, é o que fazia o leque
+   * ler como faixa fundida de crescentes em vez de cartas individuais.
+   * `100cqw` aqui NÃO lê o próprio `.mtg-back` (que é container de si mesmo
+   * pros FILHOS, mas a spec o desqualifica como referência pra dimensionar
+   * a si próprio — evita ciclo): sobe pro primeiro ancestral com
+   * `container-type`, que é `.board-card-slot` (App.css), o mesmo slot que já
+   * manda no tamanho de toda carta REVELADA da mesa. Sem ancestral-container
+   * nenhum acima (ex.: `CardGallery.tsx`, onde o verso vive solto num
+   * `<figure>` sem container), `cqw` cai no fallback do viewport — enorme —
+   * e o `min()` devolve `var(--cw)` puro, ou seja, nominal como sempre foi.
+   */
+  width: min(var(--cw), 100cqw);
+  aspect-ratio: 5 / 7;
+  flex: 0 0 auto;
+}
+
+.mtg-back--fill {
+  --cw: 100cqw;
+
+  width: 100%;
+  height: 100%;
+}
+
+.mtg-back-slot {
+  --cw: 100cqw;
+
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  height: 100%;
+  width: auto;
+  aspect-ratio: 5 / 7;
+}
+
+/* A caixa que pinta de fato: fundo, cantos, sombra de espessura. Filha do
+   wrapper de fora — é ELA quem lê `var(--cw)` num contexto de `cqw` válido. */
+.mtg-back__box {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  background: #0b0603;
+  border-radius: calc(var(--cw) * 0.048);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
+    inset 0 0 calc(var(--cw) * 0.1) rgba(0, 0, 0, 0.85),
+    calc(var(--cw) * 0.015) calc(var(--cw) * 0.015) 0 0 #170e08,
+    calc(var(--cw) * 0.03) calc(var(--cw) * 0.03) 0 0 #0a0603,
+    0 calc(var(--cw) * 0.032) calc(var(--cw) * 0.07) rgba(0, 0, 0, 0.55);
+}
+
+.mtg-back__box svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/*
+ * Recorte estreito — leque de mão virada para baixo, ~40-63px medidos com
+ * `tools/olho/medir-mao.js` (mão do oponente, 8 cartas, overlap alto). Um
+ * juiz externo comparou contra mesa de jogo lançado e apontou exatamente
+ * isto: "faixa contínua de crescentes coladas, sem borda retangular
+ * individual visível entre as cartas". A causa é geométrica, não de cor —
+ * o óvalo do miolo cobre ~88% da largura da carta, e fatiar uma elipse
+ * enorme com o contorno reto do vizinho SEMPRE dá crescente, nunca aresta.
+ *
+ * Dois ajustes, só aqui dentro (o verso de 170px+ na mesa fica como estava):
+ *  1. `.mtg-back__ornament` (óvalo + wordmark + pips + placa, agrupados em
+ *     `CardBack.tsx`) encolhe pro centro — sobra margem de campo ESCURO e
+ *     RETO em volta, que lê como aresta de carta mesmo num recorte fino,
+ *     em vez de mais uma fatia de curva.
+ *  2. A moldura ganha um contorno de duas cores (escuro por dentro, dourado
+ *     por fora) que o box-shadow "de espessura" (linhas 86-92) não tinha:
+ *     aquele foi pensado pra UMA carta isolada, não pra sobrevivência de
+ *     contraste contra a PRÓPRIA carta vizinha, que é igualmente escura.
+ *
+ * Terceiro ajuste (26/08/2026), depois que um juiz cego comparou o leque
+ * ampliado 6x (`tools/olho/zoom.js`) contra um verso de referência: os dois
+ * de cima (encolher + contorno de duas cores) resolveram TRANSBORDO e
+ * CRESCENTE FUNDIDO, mas não resolveram BORRÃO — o miolo (wordmark de duas
+ * linhas + cinco pips de 6.9 unidades) é detalhe fino demais pra sobreviver
+ * a uma carta inteira de 40-50px. A correção daquele dia escondeu TAMBÉM os
+ * pips, deixando só `.mtg-back__medallion` (o losango) visível no leque.
+ *
+ * Isso criou um bug novo, achado por um segundo juiz cego em 27/08/2026:
+ * comparado lado a lado, o leque (só losango preto) e a pilha do deck (losango
+ * + wordmark + CINCO PIPS COLORIDOS + placa) liam como DOIS baralhos
+ * diferentes — porque a única coisa do verso que é colorida e reconhecível
+ * (os pips) nunca aparecia no leque. O losango sozinho é moldura genérica;
+ * quem carrega a identidade são os pips.
+ *
+ * Trocado: agora é `.mtg-back__medallion` que some no leque (junto com
+ * wordmark/placa/brilho, que continuam finos demais pra sobreviver), e
+ * `.mtg-back__pips` fica — ampliado por um `scale()` PRÓPRIO, maior que o
+ * encolhimento geral de `.mtg-back__ornament` (0.52), pra compensar o fato de
+ * um círculo de 6.9 unidades ter virado mancha na medição de 26/08. O fator
+ * (2.4, aplicado por cima do 0.52 do ornamento — efeito líquido ~1.25x o
+ * tamanho "cheio" do pip, mais que o dobro do espaço que os pips ocupavam
+ * quando ainda dividiam o recorte com wordmark e placa) escala o GRUPO
+ * inteiro a partir do centro do losango de pips (50, 90 nas unidades do
+ * `viewBox`), então as cinco bolinhas crescem mantendo a mesma proporção
+ * entre si — nenhuma risca a vizinha, porque a razão distância/raio não muda
+ * numa escala uniforme de grupo.
+ */
+@container (max-width: 90px) {
+  .mtg-back__ornament {
+    transform: scale(0.52);
+  }
+
+  .mtg-back__wordmark,
+  .mtg-back__medallion,
+  .mtg-back__plate,
+  .mtg-back__shine {
+    display: none;
+  }
+
+  .mtg-back__pips {
+    transform: scale(2.4);
+    transform-origin: 50px 90px;
+  }
+
+  .mtg-back__box {
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+      inset 0 0 calc(var(--cw) * 0.14) rgba(0, 0, 0, 0.85),
+      0 0 0 1.2px rgba(6, 3, 1, 0.95),
+      0 0 0 2.6px rgba(247, 210, 148, 0.8),
+      calc(var(--cw) * 0.05) calc(var(--cw) * 0.05) 0 0 #170e08,
+      0 calc(var(--cw) * 0.06) calc(var(--cw) * 0.12) rgba(0, 0, 0, 0.65);
+  }
+}
+
+/*
+ * A pilha do baralho (`.zone-pile__back`, classe que `ZonePile.tsx` aplica
+ * na carta do topo) tem DEZENAS de cartas, não uma — o degrau de espessura
+ * de `.mtg-back__box` sozinho lê como "uma carta grossa", não como pilha.
+ * Contra a referência (`docs/bar/arena-*-board.png`) dava pra CONTAR bordas
+ * empilhadas; a nossa lia como retângulo chapado com um número no canto.
+ * Curva: 5 degraus (era 4, era 3) com passo bem maior — a versão anterior
+ * (offsets 0.016 a 0.064cw) somava menos de 10px na largura real da pilha
+ * (~150-160px), e a essa distância um degrau some por antialiasing antes de
+ * virar aresta CONTÁVEL; visto de perto (`tools/olho/zoom.js` a 8x) lia
+ * como UM bisel contínuo, não como cartas empilhadas. Passo maior (até
+ * 0.15cw) e cor que ALTERNA clara/escura em vez de só escurecer — como o
+ * canto riffled de um baralho de verdade, onde cada aresta reflete luz e
+ * cada vão entre elas fica na sombra — e a sombra de contato mais funda e
+ * mais larga, pra pilha PESAR na mesa em vez de flutuar sobre ela. Cada
+ * degrau ainda tem o par cor+1px preto que já existia: sem isso a cor mais
+ * clara se funde no feltro escuro por trás e a borda some. Soma-se aos três
+ * `.zone-pile__layer` que `ZonePile.tsx` já desenha atrás (App.css, de outro
+ * agente, não tocado) — juntos dão até oito camadas visíveis em vez de duas.
+ * Selector alvo (não edição) de uma classe que já existe em
+ * `App.css`/`ZonePile.tsx`; nenhum dos dois é tocado.
+ */
+.zone-pile__back .mtg-back__box {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    inset 0 0 calc(var(--cw) * 0.1) rgba(0, 0, 0, 0.85),
+    calc(var(--cw) * 0.025) calc(var(--cw) * 0.025) 0 0 #9c6b38,
+    calc(var(--cw) * 0.025) calc(var(--cw) * 0.025) 0 1.4px rgba(0, 0, 0, 0.7),
+    calc(var(--cw) * 0.05) calc(var(--cw) * 0.05) 0 0 #4a2f18,
+    calc(var(--cw) * 0.05) calc(var(--cw) * 0.05) 0 1.4px rgba(0, 0, 0, 0.7),
+    calc(var(--cw) * 0.075) calc(var(--cw) * 0.075) 0 0 #8a5c2e,
+    calc(var(--cw) * 0.075) calc(var(--cw) * 0.075) 0 1.4px rgba(0, 0, 0, 0.7),
+    calc(var(--cw) * 0.1) calc(var(--cw) * 0.1) 0 0 #331f0f,
+    calc(var(--cw) * 0.1) calc(var(--cw) * 0.1) 0 1.4px rgba(0, 0, 0, 0.7),
+    calc(var(--cw) * 0.125) calc(var(--cw) * 0.125) 0 0 #150c05,
+    calc(var(--cw) * 0.125) calc(var(--cw) * 0.125) 0 1.4px rgba(0, 0, 0, 0.75),
+    calc(var(--cw) * 0.05) calc(var(--cw) * 0.16) calc(var(--cw) * 0.2) rgba(0, 0, 0, 0.85);
+}

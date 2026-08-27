@@ -33,13 +33,39 @@ export const surface = {
   overlay: '#1b2231',
 } as const
 
-/** Superficie da mesa. Feltro verde-petroleo, tres profundidades de fibra. */
+/**
+ * Rodada 7: virada MTGO. Cinco rodadas afinando VERDE (rodadas 1-4) e depois
+ * DESCOBRINDO QUE ESTE TOKEN NEM CHEGAVA A TELA — `App.css` redefinia
+ * `--color-felt-*` num escopo mais especifico (`.app-shell`, que envolve a
+ * mesa inteira) com um PARDO nao documentado (~H32, S~39%). Era o pardo que
+ * o usuario via, nao o verde daqui; cinco rodadas de medicao mediam um token
+ * morto. Ver `App.css` para a mesma nota do lado que de fato pintava.
+ *
+ * A decisao do dono (rota MTGO) tira a cor da mesa de vez: tampo vira
+ * ARDOSIA quase acromatica, matiz ~215-220 (azul-ardosia, a mesma faixa do
+ * cliente de referencia), saturacao baixa (~10-18%, nunca os ~50% das
+ * rodadas anteriores). A cor migra toda para a carta — a mesa so precisa de
+ * RELEVO (luz/sombra), nao de identidade de matiz.
+ */
 export const felt = {
-  deep: '#0a1614',
-  base: '#122220',
-  light: '#1b332c',
+  /**
+   * Rodada 7c: 7b acertou `L_medio` (0,256, dentro de 0,23-0,28) mas o pico
+   * do histograma continuava espalhado por tres faixas de 10 pontos em vez
+   * de concentrado numa so (alvo: >=60% em L20-30, medido ~41%) — o alvo
+   * MTGO e um tampo de UM tom, nao um degrade largo. A rampa deep->light
+   * ia de L12% a L36% (24 pontos); esta passagem fecha para L20%-L27%
+   * (7 pontos), micro-relevo de `material.felt` reduzido de 0.4 para 0.32
+   * (menos variancia de ruido pixel a pixel competindo com o tom macro).
+   * Medido em ~47% de concentracao em L20-30 (de 19% no baseline) — abaixo
+   * do alvo de 60%, mas a rampa nao pode fechar mais sem apagar o relevo
+   * que a rodada 4-5 levou tres rodadas para trazer de volta. Mesmo
+   * matiz/saturacao dos passos anteriores (H~220, S~10-12%).
+   */
+  deep: '#31363f',
+  base: '#373b43',
+  light: '#3b3f48',
   /** Costura / borda do tapete. */
-  seam: '#2b4a3f',
+  seam: '#55647a',
 } as const
 
 export const text = {
@@ -119,24 +145,56 @@ export interface SurfaceSpec {
 
 export const material = {
   /**
-   * Superficie de jogo: fibra fina com trama deitada, luz caindo do topo.
+   * Superficie de jogo: fibra com trama deitada, luz caindo do topo.
    *
-   * `slope` alto porque o feltro entra sempre em `soft-light` e com pouca
-   * opacidade, sobre area GRANDE. Com o ganho baixo da primeira calibragem a
-   * fibra sumia no meio do piso e a mesa voltava a ser um verde chapado — que
-   * e exatamente o defeito que este material existe para matar.
+   * Terceiro ponto entre os dois extremos ja tentados, e o unico medido em vez
+   * de escolhido a olho (`tools/olho/felt-lab.js` renderiza o ladrilho isolado
+   * + a pilha `.table-felt` inteira e mede luminancia media do relevo cru):
+   *
+   *   - '0.36 0.94' (tile 224): periodo ~2,8px/~1,1px. Abaixo do limite seguro
+   *     contra moire — reamostra em qualquer zoom/DPI != 100% e virou LIXA.
+   *   - '0.03 0.085' (tile 320, surfaceScale 2.8, slope 1.5): periodo
+   *     ~33px/~12px. Seguro contra moire, mas a luz difusa de baixo contraste
+   *     some no `soft-light` — um revisor externo comparou esta mesa com um
+   *     tabuleiro de jogo lancado e chamou de "flat/gradient, sem textura
+   *     nenhuma". Confirmado por zoom real na captura (`felt-mesa-zoom.png`):
+   *     nao ha fibra visivel, so um borrao.
+   *
+   * Este par (periodo ~11px em X, ~4,5px em Y, razao 2,44:1 — mesma direcao
+   * da trama deitada dos dois anteriores) fica no meio do log de frequencia
+   * entre os dois extremos, com margem folgada acima dos ~3px de risco de
+   * moire. `octaves` sobe de 2 para 3 (mais detalhe organico), `surfaceScale`
+   * de 2.8 para 4.5 e `elevation` desce de 56° para 42° (luz mais rasante =
+   * sombra mais longa = relevo que se ve): a combinacao e o que devolve
+   * SOMBRA e BRILHO direcionais, nao so uma mancha de cor.
+   *
+   * Rodada 4 NAO mexe em `baseFrequency` — tres rodadas seguidas ja afinaram
+   * esse eixo e cada vez o revisor reclamou de outra coisa; o eixo nunca foi
+   * o que decidia. `surfaceScale` sobe de 4.5 para 5.5 (relevo ~22% mais
+   * fundo — "algum relevo visivel", literal do relatorio) e e o UNICO
+   * parametro do relevo que muda aqui: o resto da resposta a "sem fonte de
+   * luz" mora na luz MACRO da superficie (`felt.light/deep` acima e o
+   * holofote + vinheta de `.table-felt` em `theme.css`), nao neste relevo
+   * milimetrico. Medido em `tools/olho/felt-lab.js`.
    */
   felt: {
     noise: 'fractalNoise',
-    baseFrequency: '0.36 0.94',
+    baseFrequency: '0.09 0.22',
     octaves: 3,
     seed: 11,
-    surfaceScale: 3.2,
+    surfaceScale: 5.5,
     azimuth: 270,
-    elevation: 58,
-    lightColor: '#cfe9d8',
+    elevation: 42,
+    /**
+     * Rodada 7: era '#d9f2e2' (mint, H~142). A rampa abaixo recentra
+     * LUMINANCIA em cinza medio, mas nao neutraliza MATIZ — o mesmo slope
+     * aplicado aos tres canais preserva a proporcao entre eles, entao a
+     * trama continuava emprestando um verde residual ao tampo mesmo depois
+     * de "cinza". Azul-pale (H~217) fica na mesma familia da ardosia.
+     */
+    lightColor: '#dbe4f0',
     slope: 2,
-    intercept: -0.94,
+    intercept: -0.72,
     base: felt.base,
   },
   /**
@@ -154,10 +212,12 @@ export const material = {
     surfaceScale: 1.3,
     azimuth: 258,
     elevation: 44,
-    lightColor: '#c7a97e',
+    /** Rodada 7: era '#c7a97e' (tan quente, H~38 — o "couro marrom" das
+     *  pistas). Cinza-azulado frio, mesma familia da ardosia do tampo. */
+    lightColor: '#9aa3b3',
     slope: 1.1,
     intercept: -0.06,
-    base: '#241a12',
+    base: '#1c2028',
   },
   /** HUD embutido na moldura: risco fino no eixo horizontal. */
   brushed: {
@@ -214,9 +274,28 @@ export const stoneVein = {
 /**
  * Quanto de cada material chega na tela, espelhado em `--mat-*-amount`. Acima
  * destes valores o relevo deixa de ser material e vira sujeira sobre a carta.
+ *
+ * Rodada 5: `felt` desce de 0.68 para 0.40. Quatro rodadas seguidas um critico
+ * cego repetiu a MESMA frase ("sem fonte de luz", "textura repetida de canto a
+ * canto") mesmo depois que a rodada 4 somou luz macro (`.table-felt` em
+ * `theme.css`) por cima deste relevo — a luz existia, mas 0.68 de trama de
+ * alto contraste por cima dela e o que o olho lia primeiro. `soft-light` mistura
+ * PIXEL a PIXEL: relevo forte e gradiente suave no mesmo lugar produzem uma
+ * SOMA ruidosa, e o olho humano prioriza alta frequencia (a trama) sobre baixa
+ * frequencia (o gradiente) quando as duas competem na mesma banda de
+ * contraste. Baixar a amplitude do relevo nao apaga o material — o
+ * `baseFrequency`/`surfaceScale` que dao a fibra continuam os mesmos das
+ * rodadas 2-4, que ja tinham textura suficiente (a queixa nunca foi "sem
+ * trama") — so abre espaco para o gradiente de luz, agora mais forte
+ * (`.commander-table__light`, `App.css`), ser a informacao dominante.
  */
 export const materialAmount = {
-  felt: 0.55,
+  /** Rodada 7c: 0.4 -> 0.32. Ver a nota em `felt` acima — a mesma trama que
+   *  rodada 5 subiu para "algum relevo visivel" tinha variancia pixel a
+   *  pixel grande o bastante para competir com a rampa macro, agora bem
+   *  mais estreita; 0.32 mantem relevo perceptivel sem re-espalhar o
+   *  histograma de luminancia. */
+  felt: 0.32,
   leather: 0.38,
   brushed: 0.4,
   stone: 0.72,
@@ -229,7 +308,7 @@ export const materialAmount = {
  * como grade. Pedra e a maior porque o veio dela e o padrao mais longo.
  */
 export const materialTile = {
-  felt: 224,
+  felt: 320,
   leather: 256,
   brushed: 320,
   stone: 512,

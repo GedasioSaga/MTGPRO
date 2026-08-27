@@ -154,6 +154,21 @@ export function MenuScreen({
     >
       <MenuBackdrop reduced={reduced} />
 
+      {/* A chapa: metal escovado real atrás da coluna, não texto solto sobre
+          a cena. Ver o bloco "A chapa da coluna" em menu.css para o porquê. */}
+      <span className="menu-plaque" aria-hidden="true" />
+
+      {/* A moldura: cantoneiras e legenda em volta da arte, para que ela leia
+          como ilustração composta e não como wallpaper sangrando na tela. */}
+      <div className="menu-art-frame" aria-hidden="true">
+        <span className="menu-art-frame__corner menu-art-frame__corner--tl" />
+        <span className="menu-art-frame__corner menu-art-frame__corner--tr" />
+        <span className="menu-art-frame__corner menu-art-frame__corner--bl" />
+        <span className="menu-art-frame__credit glass">
+          Nicol Bolas, Dragon-God · Raymond Swanland
+        </span>
+      </div>
+
       {/* Brasas acima da cena e abaixo da coluna: elas são atmosfera, não UI. */}
       <div className="menu-embers" aria-hidden="true">
         <ParticleCanvas />

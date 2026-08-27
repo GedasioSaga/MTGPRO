@@ -24,11 +24,14 @@
      carta depende — duas medidas separadas voltariam a cobrir o rótulo. O
      fallback mantém o mat desenhável fora da mesa. */
   --playmat-label: var(--mat-label, max(8px, calc(12px * var(--board-scale, 1))));
-  /* Tinta fraca de proposito. A carta pousa POR CIMA da serigrafia, como no mat
-     de verdade, e a metade que sobra nao pode competir com o nome da carta: em
-     tinta forte o rotulo cortado le como palavra quebrada ("...ATALHA"), que
-     parece defeito. Fraco, ele volta a ser textura impressa. */
-  --playmat-ink: rgba(238, 248, 255, 0.3);
+  /* Tinta fraca de proposito, mas "fraca" tinha ficado LITERALMENTE invisivel:
+     0.3 de alpha contra o feltro claro (o chao sem arte, cinza-azulado — ver
+     `GROUND_BASE`) somado ao `text-shadow` escuro abaixo dava contraste medido
+     abaixo de 2:1 — "DECK"/"VIDA"/"CEMITERIO"/"EXILIO" liam como ruido de
+     textura, nao como palavra (ver `docs/shots/r2-duelo1x1.png`). 0.52 ainda
+     e tinta — a carta que pousa por cima continua ganhando — mas cruza o piso
+     de legibilidade que 0.3 nao cruzava em nenhum tom de feltro do jogo. */
+  --playmat-ink: rgba(238, 248, 255, 0.52);
 
   position: relative;
   z-index: 0;
@@ -233,14 +236,21 @@
  * `ManaSymbol` pinta o disco por `style` inline (a cor oficial da cor), e estilo
  * inline só cede para `!important`. Aqui o disco pleno é justamente o que não
  * queremos: no tapete o símbolo é serigrafia, não peça.
- */
+ *
+ * Contorno subiu de 0.3/0.34 de alpha — medido em `zoom-pips.png`, os cinco
+ * discos WUBRG do topo do 1x1 desapareciam contra o feltro claro, a mesma
+ * falha de contraste do rótulo (`--playmat-ink`, acima). `drop-shadow` some
+ * porque `filter` é a única sombra que acompanha um `border` transparente —
+ * `box-shadow: none` continua de propósito (não é peça sólida), mas o traço
+ * agora carrega halo escuro embaixo, como o texto já tinha. */
 .playmat__pip .mtgc-sym {
   width: 100%;
   height: 100%;
   background: none !important;
   box-shadow: none;
-  border: 1px solid rgba(238, 248, 255, 0.3);
-  color: rgba(238, 248, 255, 0.34);
+  border: 1px solid rgba(238, 248, 255, 0.56);
+  color: rgba(238, 248, 255, 0.6);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
 }
 
 .playmat__pip .mtgc-sym__glyph {

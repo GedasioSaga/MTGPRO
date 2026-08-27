@@ -51,7 +51,7 @@
   }
 
   .frame { overflow-x: auto; margin-bottom: 2.5rem; }
-  svg { display: block; min-width: 1000px; }
+  svg { display: block; min-width: 960px; }
 
   .cards {
     display: grid;
@@ -122,8 +122,8 @@
   </p>
 
   <div class="frame">
-    <svg viewBox="0 0 1280 440" xmlns="http://www.w3.org/2000/svg" role="img"
-         aria-label="Arquitetura do MTGPRO: Scryfall e cartas Lua entram no mtg-import, que compila para o catalog.db; o motor mtg-core e a IA leem o catálogo; o mtg-server entrega para o cliente React e o app Tauri.">
+    <svg viewBox="0 0 1160 460" xmlns="http://www.w3.org/2000/svg" role="img"
+         aria-label="Arquitetura do MTGPRO: fontes de carta entram no mtg-import, que consulta mtg-oracle e grava o mtg-db; mtg-cards valida legalidade; mtg-ai decide jogadas; mtg-server serve o front web por HTTP e WebSocket; mtg-core é a fundação de que as oito crates acima dependem.">
 
       <defs>
         <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
@@ -139,255 +139,207 @@
 
       <rect width="100%" height="100%" fill="#f5f5f5"/>
 
-      <!-- ================= zonas (antes das setas) ================= -->
-      <rect x="24" y="56" width="608" height="272" rx="8"
-            fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-      <rect x="284" y="60" width="88" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="328" y="69" fill="rgba(45,49,66,0.40)" font-size="7"
-            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">CATÁLOGO</text>
-
-      <rect x="656" y="56" width="200" height="272" rx="8"
-            fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-      <rect x="724" y="60" width="64" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="756" y="69" fill="rgba(45,49,66,0.40)" font-size="7"
-            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">MOTOR</text>
-
-      <rect x="864" y="56" width="392" height="272" rx="8"
-            fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-      <rect x="1024" y="60" width="72" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="1060" y="69" fill="rgba(45,49,66,0.40)" font-size="7"
-            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ENTREGA</text>
-
       <!-- ================= setas (antes das caixas) ================= -->
 
-      <!-- Scryfall -> mtg-import -->
-      <path d="M 216,124 H 228 Q 236,124 236,132 V 160 Q 236,168 244,168 H 256"
-            fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-      <rect x="196" y="96" width="76" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="234" y="105" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
-            text-anchor="middle" letter-spacing="0.06em">38.626 LINHAS</text>
+      <!-- Fontes -> mtg-import -->
+      <line x1="192" y1="132" x2="248" y2="132" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <rect x="184" y="112" width="72" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="220" y="121" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
+            text-anchor="middle" letter-spacing="0.06em">TEXTO BRUTO</text>
 
-      <!-- cards/*.lua -> mtg-import -->
-      <path d="M 216,268 H 228 Q 236,268 236,260 V 208 Q 236,200 244,200 H 256"
-            fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-      <rect x="200" y="288" width="68" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="234" y="297" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
-            text-anchor="middle" letter-spacing="0.06em">174 CURADAS</text>
+      <!-- mtg-oracle -> mtg-import (policy de layout, lida na compilacao) -->
+      <line x1="324" y1="224" x2="324" y2="176" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"
+            marker-end="url(#arrow)"/>
+      <rect x="340" y="194" width="52" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="366" y="203" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
+            text-anchor="middle" letter-spacing="0.06em">LAYOUT</text>
 
-      <!-- mtg-import -> catalog.db  (foco) -->
-      <line x1="416" y1="184" x2="456" y2="184"
-            stroke="#eb6c36" stroke-width="1.6" marker-end="url(#arrow-accent)"/>
-      <rect x="418" y="164" width="36" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="436" y="173" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace"
+      <!-- mtg-import -> mtg-db (foco) -->
+      <line x1="400" y1="132" x2="464" y2="132" stroke="#eb6c36" stroke-width="1.6" marker-end="url(#arrow-accent)"/>
+      <rect x="414" y="112" width="36" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="432" y="121" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace"
             text-anchor="middle" letter-spacing="0.06em">IR</text>
 
-      <!-- catalog.db -> mtg-core -->
-      <path d="M 616,168 H 640 Q 648,168 648,160 V 140 Q 648,132 656,132 H 680"
-            fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-      <rect x="620" y="108" width="56" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="648" y="117" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
-            text-anchor="middle" letter-spacing="0.06em">CARDDEF</text>
+      <!-- mtg-cards -> mtg-db (legalidade e definicoes curadas) -->
+      <line x1="540" y1="224" x2="540" y2="176" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"
+            marker-end="url(#arrow)"/>
+      <rect x="556" y="194" width="76" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="594" y="203" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
+            text-anchor="middle" letter-spacing="0.06em">LEGALIDADE</text>
 
-      <!-- catalog.db -> mtg-server (rota inferior: busca do navegador nao passa pelo motor) -->
-      <path d="M 536,232 V 328 Q 536,336 544,336 H 952 Q 960,336 960,328 V 232"
-            fill="none" stroke="#2e5aa8" stroke-width="1.2" stroke-dasharray="4,3"
-            marker-end="url(#arrow-link)"/>
-      <rect x="700" y="316" width="96" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="748" y="325" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace"
-            text-anchor="middle" letter-spacing="0.06em">BUSCA · SEM MOTOR</text>
+      <!-- mtg-db -> mtg-server -->
+      <line x1="616" y1="132" x2="680" y2="132" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <rect x="614" y="112" width="68" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="648" y="121" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
+            text-anchor="middle" letter-spacing="0.06em">CATÁLOGO</text>
 
-      <!-- mtg-ai -> mtg-core -->
-      <line x1="760" y1="232" x2="760" y2="180"
-            stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-      <rect x="772" y="196" width="52" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="798" y="205" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
+      <!-- mtg-ai -> mtg-server -->
+      <line x1="756" y1="224" x2="756" y2="176" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"
+            marker-end="url(#arrow)"/>
+      <rect x="772" y="194" width="52" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="798" y="203" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
             text-anchor="middle" letter-spacing="0.06em">DECIDE</text>
 
-      <!-- mtg-core -> mtg-server -->
-      <path d="M 840,132 H 852 Q 860,132 860,140 V 160 Q 860,168 868,168 H 880"
-            fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-      <rect x="828" y="104" width="64" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="860" y="113" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
-            text-anchor="middle" letter-spacing="0.06em">SNAPSHOT</text>
-
-      <!-- mtg-server -> web -->
-      <path d="M 1040,168 H 1052 Q 1060,168 1060,160 V 140 Q 1060,132 1068,132 H 1080"
-            fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
-      <rect x="1024" y="104" width="72" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="1060" y="113" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace"
+      <!-- mtg-server -> web (protocolo) -->
+      <line x1="832" y1="132" x2="896" y2="132" stroke="#2e5aa8" stroke-width="1.6" marker-end="url(#arrow-link)"/>
+      <rect x="828" y="112" width="72" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="864" y="121" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace"
             text-anchor="middle" letter-spacing="0.06em">HTTP + WS</text>
 
-      <!-- mtg-server -> tauri (mesmo processo) -->
-      <path d="M 1040,200 H 1052 Q 1060,200 1060,208 V 260 Q 1060,268 1068,268 H 1080"
-            fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"
-            marker-end="url(#arrow)"/>
-      <rect x="976" y="288" width="96" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="1024" y="297" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
-            text-anchor="middle" letter-spacing="0.06em">MESMO PROCESSO</text>
+      <!-- ================= caixas · linha de cima (compila e guarda) ================= -->
 
-      <!-- web -> tauri -->
-      <line x1="1160" y1="176" x2="1160" y2="228"
-            stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
-      <rect x="1172" y="192" width="60" height="12" rx="2" fill="#f5f5f5"/>
-      <text x="1202" y="201" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace"
-            text-anchor="middle" letter-spacing="0.06em">WEB/DIST</text>
-
-      <!-- ================= caixas ================= -->
-
-      <!-- Scryfall -->
-      <rect x="40" y="88" width="176" height="88" rx="6" fill="#f5f5f5"/>
-      <rect x="40" y="88" width="176" height="88" rx="6"
+      <!-- Fontes -->
+      <rect x="40" y="88" width="152" height="88" rx="6" fill="#f5f5f5"/>
+      <rect x="40" y="88" width="152" height="88" rx="6"
             fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
       <rect x="48" y="94" width="52" height="12" rx="2" fill="transparent"
             stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
       <text x="74" y="103" fill="rgba(45,49,66,0.80)" font-size="7"
             font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">EXTERNO</text>
-      <text x="128" y="132" fill="#2d3142" font-size="12" font-weight="600"
-            font-family="'Geist', sans-serif" text-anchor="middle">Scryfall bulk</text>
-      <text x="128" y="148" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">oracle_cards</text>
-      <text x="128" y="162" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">default_cards</text>
-
-      <!-- cards/*.lua -->
-      <rect x="40" y="232" width="176" height="72" rx="6" fill="#f5f5f5"/>
-      <rect x="40" y="232" width="176" height="72" rx="6"
-            fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
-      <rect x="48" y="238" width="44" height="12" rx="2" fill="transparent"
-            stroke="rgba(122,131,153,0.60)" stroke-width="0.8"/>
-      <text x="70" y="247" fill="#4f5d75" font-size="7"
-            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FONTE</text>
-      <text x="128" y="274" fill="#2d3142" font-size="12" font-weight="600"
-            font-family="'Geist', sans-serif" text-anchor="middle">Cartas curadas</text>
-      <text x="128" y="290" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">mtg-script · lua</text>
+      <text x="116" y="132" fill="#2d3142" font-size="12" font-weight="600"
+            font-family="'Geist', sans-serif" text-anchor="middle">Scryfall + Lua</text>
+      <text x="116" y="148" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">oracle/default bulk</text>
+      <text x="116" y="162" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">cards/*.lua curadas</text>
 
       <!-- mtg-import (FOCO) -->
-      <rect x="256" y="136" width="160" height="96" rx="6" fill="#f5f5f5"/>
-      <rect x="256" y="136" width="160" height="96" rx="6"
+      <rect x="248" y="88" width="152" height="88" rx="6" fill="#f5f5f5"/>
+      <rect x="248" y="88" width="152" height="88" rx="6"
             fill="rgba(235,108,54,0.10)" stroke="#eb6c36" stroke-width="1"/>
-      <rect x="264" y="142" width="72" height="12" rx="2" fill="transparent"
+      <rect x="256" y="94" width="80" height="12" rx="2" fill="transparent"
             stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
-      <text x="300" y="151" fill="#eb6c36" font-size="7"
+      <text x="296" y="103" fill="#eb6c36" font-size="7"
             font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">COMPILADOR</text>
-      <text x="336" y="184" fill="#2d3142" font-size="12" font-weight="600"
+      <text x="324" y="132" fill="#2d3142" font-size="12" font-weight="600"
             font-family="'Geist', sans-serif" text-anchor="middle">mtg-import</text>
-      <text x="336" y="200" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">compile/ · 18</text>
-      <text x="336" y="216" fill="#eb6c36" font-size="9"
+      <text x="324" y="148" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">compile.rs · bin</text>
+      <text x="324" y="162" fill="#eb6c36" font-size="9"
             font-family="'Geist Mono', monospace" text-anchor="middle">decide playable</text>
 
-      <!-- catalog.db (FOCO) -->
-      <rect x="456" y="136" width="160" height="96" rx="6" fill="#f5f5f5"/>
-      <rect x="456" y="136" width="160" height="96" rx="6"
+      <!-- mtg-db (FOCO) -->
+      <rect x="464" y="88" width="152" height="88" rx="6" fill="#f5f5f5"/>
+      <rect x="464" y="88" width="152" height="88" rx="6"
             fill="rgba(235,108,54,0.10)" stroke="#eb6c36" stroke-width="1"/>
-      <rect x="464" y="142" width="48" height="12" rx="2" fill="transparent"
+      <rect x="472" y="94" width="48" height="12" rx="2" fill="transparent"
             stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
-      <text x="488" y="151" fill="#eb6c36" font-size="7"
+      <text x="496" y="103" fill="#eb6c36" font-size="7"
             font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ESTADO</text>
-      <text x="536" y="184" fill="#2d3142" font-size="12" font-weight="600"
-            font-family="'Geist', sans-serif" text-anchor="middle">catalog.db</text>
-      <text x="536" y="200" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">mtg-db · sqlite</text>
-      <text x="536" y="216" fill="#eb6c36" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">6.677 / 33.518</text>
-
-      <!-- mtg-core -->
-      <rect x="680" y="88" width="160" height="88" rx="6" fill="#f5f5f5"/>
-      <rect x="680" y="88" width="160" height="88" rx="6"
-            fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-      <rect x="688" y="94" width="48" height="12" rx="2" fill="transparent"
-            stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-      <text x="712" y="103" fill="rgba(45,49,66,0.80)" font-size="7"
-            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">REGRAS</text>
-      <text x="760" y="132" fill="#2d3142" font-size="12" font-weight="600"
-            font-family="'Geist', sans-serif" text-anchor="middle">mtg-core</text>
-      <text x="760" y="148" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">CR 613 · 614 · 704</text>
-      <text x="760" y="162" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">506-511 · 903</text>
-
-      <!-- mtg-ai -->
-      <rect x="680" y="232" width="160" height="72" rx="6" fill="#f5f5f5"/>
-      <rect x="680" y="232" width="160" height="72" rx="6"
-            fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-      <rect x="688" y="238" width="36" height="12" rx="2" fill="transparent"
-            stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-      <text x="706" y="247" fill="rgba(45,49,66,0.80)" font-size="7"
-            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">BOT</text>
-      <text x="760" y="274" fill="#2d3142" font-size="12" font-weight="600"
-            font-family="'Geist', sans-serif" text-anchor="middle">mtg-ai</text>
-      <text x="760" y="290" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">random · heur · greedy</text>
+      <text x="540" y="132" fill="#2d3142" font-size="12" font-weight="600"
+            font-family="'Geist', sans-serif" text-anchor="middle">mtg-db</text>
+      <text x="540" y="148" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">catalog.db · sqlite</text>
+      <text x="540" y="162" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">rusqlite bundled</text>
 
       <!-- mtg-server -->
-      <rect x="880" y="136" width="160" height="96" rx="6" fill="#f5f5f5"/>
-      <rect x="880" y="136" width="160" height="96" rx="6"
-            fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-      <rect x="888" y="142" width="36" height="12" rx="2" fill="transparent"
+      <rect x="680" y="88" width="152" height="88" rx="6" fill="#f5f5f5"/>
+      <rect x="680" y="88" width="152" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="688" y="94" width="36" height="12" rx="2" fill="transparent"
             stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-      <text x="906" y="151" fill="rgba(45,49,66,0.80)" font-size="7"
+      <text x="706" y="103" fill="rgba(45,49,66,0.80)" font-size="7"
             font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
-      <text x="960" y="184" fill="#2d3142" font-size="12" font-weight="600"
+      <text x="756" y="132" fill="#2d3142" font-size="12" font-weight="600"
             font-family="'Geist', sans-serif" text-anchor="middle">mtg-server</text>
-      <text x="960" y="200" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">axum · lib + bin</text>
-      <text x="960" y="216" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">2-4 assentos</text>
+      <text x="756" y="148" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">axum · ws + http</text>
+      <text x="756" y="162" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">lib + bin</text>
 
       <!-- web -->
-      <rect x="1080" y="88" width="160" height="88" rx="6" fill="#f5f5f5"/>
-      <rect x="1080" y="88" width="160" height="88" rx="6"
-            fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-      <rect x="1088" y="94" width="52" height="12" rx="2" fill="transparent"
+      <rect x="896" y="88" width="176" height="88" rx="6" fill="#f5f5f5"/>
+      <rect x="896" y="88" width="176" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="904" y="94" width="52" height="12" rx="2" fill="transparent"
             stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-      <text x="1114" y="103" fill="rgba(45,49,66,0.80)" font-size="7"
+      <text x="930" y="103" fill="rgba(45,49,66,0.80)" font-size="7"
             font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CLIENTE</text>
-      <text x="1160" y="132" fill="#2d3142" font-size="12" font-weight="600"
-            font-family="'Geist', sans-serif" text-anchor="middle">web/ React 19</text>
-      <text x="1160" y="148" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">so desenha</text>
-      <text x="1160" y="162" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">sem roteador</text>
+      <text x="984" y="132" fill="#2d3142" font-size="12" font-weight="600"
+            font-family="'Geist', sans-serif" text-anchor="middle">web · React 19</text>
+      <text x="984" y="148" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">Vite · TypeScript</text>
+      <text x="984" y="162" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">só desenha</text>
 
-      <!-- tauri -->
-      <rect x="1080" y="232" width="160" height="72" rx="6" fill="#f5f5f5"/>
-      <rect x="1080" y="232" width="160" height="72" rx="6"
-            fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1"
-            stroke-dasharray="4,3"/>
-      <rect x="1088" y="238" width="56" height="12" rx="2" fill="transparent"
-            stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
-      <text x="1116" y="247" fill="rgba(45,49,66,0.70)" font-size="7"
-            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DESKTOP</text>
-      <text x="1160" y="274" fill="#2d3142" font-size="12" font-weight="600"
-            font-family="'Geist', sans-serif" text-anchor="middle">src-tauri</text>
-      <text x="1160" y="290" fill="#4f5d75" font-size="9"
-            font-family="'Geist Mono', monospace" text-anchor="middle">28,1 MB · .exe</text>
+      <!-- ================= caixas · linha de baixo (regras de apoio) ================= -->
+
+      <!-- mtg-oracle -->
+      <rect x="248" y="224" width="152" height="72" rx="6" fill="#f5f5f5"/>
+      <rect x="248" y="224" width="152" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="256" y="230" width="52" height="12" rx="2" fill="transparent"
+            stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="282" y="239" fill="rgba(45,49,66,0.80)" font-size="7"
+            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">REGRAS</text>
+      <text x="324" y="266" fill="#2d3142" font-size="12" font-weight="600"
+            font-family="'Geist', sans-serif" text-anchor="middle">mtg-oracle</text>
+      <text x="324" y="282" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">abilities.rs · layout</text>
+
+      <!-- mtg-cards -->
+      <rect x="464" y="224" width="152" height="72" rx="6" fill="#f5f5f5"/>
+      <rect x="464" y="224" width="152" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="472" y="230" width="60" height="12" rx="2" fill="transparent"
+            stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="502" y="239" fill="rgba(45,49,66,0.80)" font-size="7"
+            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CURADAS</text>
+      <text x="540" y="266" fill="#2d3142" font-size="12" font-weight="600"
+            font-family="'Geist', sans-serif" text-anchor="middle">mtg-cards</text>
+      <text x="540" y="282" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">+ format · + script</text>
+
+      <!-- mtg-ai -->
+      <rect x="680" y="224" width="152" height="72" rx="6" fill="#f5f5f5"/>
+      <rect x="680" y="224" width="152" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="688" y="230" width="36" height="12" rx="2" fill="transparent"
+            stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="706" y="239" fill="rgba(45,49,66,0.80)" font-size="7"
+            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">BOT</text>
+      <text x="756" y="266" fill="#2d3142" font-size="12" font-weight="600"
+            font-family="'Geist', sans-serif" text-anchor="middle">mtg-ai</text>
+      <text x="756" y="282" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">random · heur · greedy</text>
+
+      <!-- ================= fundação ================= -->
+
+      <rect x="248" y="320" width="584" height="56" rx="6" fill="#f5f5f5"/>
+      <rect x="248" y="320" width="584" height="56" rx="6"
+            fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+      <rect x="256" y="326" width="64" height="12" rx="2" fill="transparent"
+            stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+      <text x="288" y="335" fill="#4f5d75" font-size="7"
+            font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FUNDAÇÃO</text>
+      <text x="540" y="352" fill="#2d3142" font-size="12" font-weight="600"
+            font-family="'Geist', sans-serif" text-anchor="middle">mtg-core · motor de regras</text>
+      <text x="540" y="368" fill="#4f5d75" font-size="9"
+            font-family="'Geist Mono', monospace" text-anchor="middle">CR 613 · 614 · 704 · 903 — as 8 crates acima linkam nele, setas omitidas</text>
 
       <!-- ================= legenda ================= -->
-      <line x1="24" y1="372" x2="1256" y2="372"
+      <line x1="24" y1="404" x2="1136" y2="404"
             stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-      <text x="24" y="392" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace"
+      <text x="24" y="424" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace"
             letter-spacing="0.14em">LEGENDA</text>
 
-      <rect x="112" y="382" width="12" height="12" rx="2"
+      <rect x="112" y="414" width="12" height="12" rx="2"
             fill="rgba(235,108,54,0.10)" stroke="#eb6c36" stroke-width="1"/>
-      <text x="132" y="392" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">FOCO · ONDE O NUMERO SOBE</text>
+      <text x="132" y="424" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">FOCO · GARGALO</text>
 
-      <rect x="360" y="382" width="12" height="12" rx="2"
+      <rect x="280" y="414" width="12" height="12" rx="2"
             fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-      <text x="380" y="392" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">CRATE RUST</text>
+      <text x="300" y="424" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">CRATE OU APP</text>
 
-      <rect x="500" y="382" width="12" height="12" rx="2"
+      <rect x="440" y="414" width="12" height="12" rx="2"
             fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
-      <text x="520" y="392" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">EXTERNO</text>
+      <text x="460" y="424" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">EXTERNO</text>
 
-      <line x1="620" y1="388" x2="648" y2="388" stroke="#2e5aa8" stroke-width="1.2"/>
-      <text x="656" y="392" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">HTTP · WEBSOCKET</text>
+      <rect x="580" y="414" width="12" height="12" rx="2"
+            fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+      <text x="600" y="424" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">FUNDAÇÃO</text>
 
-      <line x1="820" y1="388" x2="848" y2="388" stroke="#4f5d75" stroke-width="1"
-            stroke-dasharray="4,3"/>
-      <text x="856" y="392" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">EMPACOTAMENTO</text>
+      <line x1="740" y1="420" x2="768" y2="420" stroke="#2e5aa8" stroke-width="1.2"/>
+      <text x="776" y="424" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">HTTP · WEBSOCKET</text>
+
+      <line x1="944" y1="420" x2="972" y2="420" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+      <text x="980" y="424" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">LEITURA ENTRE CRATES</text>
     </svg>
   </div>
 
@@ -402,9 +354,9 @@
       <p class="eyebrow">O GARGALO</p>
       <div class="card-header"><span class="card-dot dot-accent"></span><h3>Jogável é decisão do compilador</h3></div>
       <p>
-        O catálogo tem <span class="num">33.518</span> cartas importadas, mas só
-        <span class="num">6.677</span> têm <code>playable=1</code> — as que
-        <code>compile.rs</code> conseguiu traduzir para IR que o motor executa.
+        O catálogo tem dezenas de milhares de cartas importadas, mas só uma fração tem
+        <code>playable=1</code> — as que <code>compile.rs</code> conseguiu traduzir para IR que
+        o motor executa.
       </p>
       <p>
         Corolário que já derrubou este projeto: mexer no parser <strong>não muda o banco</strong>.
@@ -416,12 +368,12 @@
       <p class="eyebrow">A COSTURA</p>
       <div class="card-header"><span class="card-dot dot-muted"></span><h3>Onde o trabalho paralelo falha</h3></div>
       <p>
-        Três vezes o defeito nasceu <em>entre</em> crates, não dentro de um:
-        import↔db, import↔oracle, Tauri↔db.
+        O defeito nasce quase sempre <em>entre</em> crates, não dentro de uma: import↔db,
+        import↔oracle, cards↔server.
       </p>
       <p>
-        A defesa que funcionou as três vezes foi a mesma — uma rota que reporta o estado real de
-        ponta a ponta. <code>/api/stats</code> denuncia em cinco segundos.
+        A defesa que funciona é a mesma sempre — uma rota que reporta o estado real de ponta a
+        ponta. <code>/api/stats</code> denuncia em cinco segundos.
       </p>
     </div>
 
@@ -429,15 +381,15 @@
       <p class="eyebrow">DÍVIDA CONHECIDA</p>
       <div class="card-header"><span class="card-dot dot-ink"></span><h3>Dois compiladores</h3></div>
       <p>
-        <code>mtg-import/compile.rs</code> e <code>mtg-oracle</code> resolvem o mesmo problema em
-        ~<span class="num">5.400</span> linhas. Concordam em 3.443 cartas, divergem em
-        <span class="num">388</span>.
+        <code>mtg-import/compile.rs</code> e <code>mtg-oracle</code> resolvem parte do mesmo
+        problema em paralelo — camadas de regras distintas que ainda divergem em casos de borda.
       </p>
-      <p><code>mtg-format</code> (legalidade) fica fora do desenho por densidade, não por irrelevância.</p>
+      <p><code>mtg-format</code> e <code>mtg-script</code> não somem do desenho: moram dentro da
+      caixa <code>mtg-cards</code>, que os linka de verdade.</p>
     </div>
   </div>
 
   <footer>
-    Grafo: 5.013 nodes · 14.279 edges · 191 communities — graphify, code-only
+    Grafo: 6.215 nodes · 18.054 edges · 246 communities — graphify, code-only · HEAD 48ace71
   </footer>
 </main>

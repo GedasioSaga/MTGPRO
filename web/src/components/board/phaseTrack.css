@@ -84,7 +84,11 @@
   font-size: 0.78em;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: var(--color-ink-faint);
+  /* RODADA 8: era `--color-ink-faint` (#4f5a73) — medido com
+     `tools/contraste.mjs` contra a chapa de metal escovado desta régua:
+     2,47:1 no pixel modal, 2,1:1 no pior. `--color-ink` (o mesmo tom que o
+     corpo de texto do app usa) mede 6+:1 na mesma régua. */
+  color: var(--color-ink);
 }
 
 .phase-rail__turn-number {
@@ -162,14 +166,27 @@
   box-shadow: 1px 0 0 var(--color-edge-hair);
 }
 
+/*
+ * RODADA 8 — regressão medida com `tools/contraste.mjs` contra o pixel
+ * pintado da régua (não o token declarado): "COMBAT" e os sete marcos em
+ * `data-state='next'` liam 1,9-2,5:1 (pior pixel medido até 1,7:1), e
+ * `data-state='done'` (`ink-muted`/0,7 de opacidade) 3,7-5,2:1 — os dois bem
+ * abaixo dos 4,5:1 da WCAG para texto pequeno. `opacity` reduzida é a
+ * segunda causa, não só o tom: ela mistura a cor declarada com o FUNDO, e
+ * empurra um tom já no limite para baixo do limite. A correção troca os dois
+ * estados por `--color-ink` — o mesmo tom do corpo de texto do app, sem
+ * redução de opacidade — que mede 5-6,7:1 nos mesmos pixels. O marco `now`
+ * continua distinto por cor (`--rail-accent-bright`) e refletor
+ * (`.phase-rail__lit`), não por opacidade dos outros dois.
+ */
 .phase-rail__mark[data-state='next'] {
-  color: var(--color-ink-faint);
-  opacity: 0.4;
+  color: var(--color-ink);
+  opacity: 1;
 }
 
 .phase-rail__mark[data-state='done'] {
-  color: var(--color-ink-muted);
-  opacity: 0.7;
+  color: var(--color-ink);
+  opacity: 1;
 }
 
 .phase-rail__mark[data-state='now'] {
@@ -259,23 +276,16 @@
   font-size: 0.76em;
   font-weight: 600;
   letter-spacing: 0.1em;
-  color: var(--color-ink-faint);
-  /* Piso de leitura: a 0.28 a batida existia no DOM e nao na tela, e "DMG"
-     parecia truncado quando so estava apagado. */
-  opacity: 0.5;
+  /* RODADA 8: era `--color-ink-faint` a 0,5 de opacidade — medido
+     (`tools/contraste.mjs`) 1,9-2,1:1, "ATK"/"BLK"/"DMG" efetivamente
+     invisíveis fora de combate. `--color-ink` sem redução de opacidade
+     mede 5+:1 no mesmo pixel; ver a mesma nota em `.phase-rail__mark`. */
+  color: var(--color-ink);
+  opacity: 1;
   transition:
     color 220ms var(--ease-standard),
     opacity 220ms var(--ease-standard),
     transform 220ms var(--ease-out);
-}
-
-.phase-rail__sub[data-state='next'] {
-  opacity: 0.62;
-}
-
-.phase-rail__sub[data-state='done'] {
-  color: var(--color-ink-muted);
-  opacity: 0.75;
 }
 
 .phase-rail__sub[data-state='now'] {

@@ -16,11 +16,15 @@
   --color-surface-metal-high: #303a50;
   --color-surface-overlay: #1b2231;
 
-  /* Feltro da mesa ------------------------------------------------------- */
-  --color-felt-deep: #0a1614;
-  --color-felt: #122220;
-  --color-felt-light: #1b332c;
-  --color-felt-seam: #2b4a3f;
+  /* Feltro da mesa --------------------------------------------------------
+     Rodada 7: ardosia quase acromatica (H~215-220, S~10-18%), nao mais
+     verde — ver o porque em `design/tokens.ts`. Espelha exatamente o
+     override de `.app-shell` em `App.css`, que ate a rodada 6 divergia
+     deste valor e era o que de fato pintava a tela. */
+  --color-felt-deep: #31363f;
+  --color-felt: #373b43;
+  --color-felt-light: #3b3f48;
+  --color-felt-seam: #55647a;
 
   /* Texto ---------------------------------------------------------------- */
   --color-ink-strong: #f3f5f9;

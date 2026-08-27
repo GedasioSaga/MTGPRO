@@ -6,7 +6,7 @@ import { CardArt } from './CardArt'
 import { CardBack } from './CardBack'
 import { CardDetail } from './CardDetail'
 import { KeywordBadges } from './KeywordBadges'
-import { ManaCost, ManaSymbol } from './ManaCost'
+import { ColorPips, ManaCost, ManaSymbol } from './ManaCost'
 import type { CardSize, PtDisplay, TextRun } from './cardVisuals'
 import {
   CARD_SIZES,
@@ -82,6 +82,7 @@ export function Card({
     // Na mesa o custo de mana já foi pago: esconder o custo devolve a largura
     // da placa ao nome, que é o que identifica a permanente.
     ...nameFit(card.name, size === 'board' ? null : card.manaCost, size),
+    ...typeFit(card.typeLine, card.isToken),
     ...style,
   }
 
@@ -219,7 +220,11 @@ export function Card({
       {compact ? (
         <div className="mtgc__bar mtgc__title mtgc__nameplate">
           <span className="mtgc__name">{card.name}</span>
-          {size === 'micro' || size === 'board' ? null : (
+          {size === 'micro' ? null : size === 'board' ? (
+            // A mesa esconde o custo pago, mas ainda precisa dizer "que cor é
+            // essa carta" sem exigir hover — ver `ColorPips`.
+            <ColorPips colors={paint.colors} />
+          ) : (
             <ManaCost cost={card.manaCost} />
           )}
         </div>
@@ -403,12 +408,35 @@ function nameFit(
   // errada, não o piso de `fit`, que fazia "Elite Vanguard" e "Healer's
   // Hawk" caírem no `text-overflow: ellipsis` do CSS mesmo já encolhendo.
   const base = size === 'board' ? 7 : 15
-  const budget = Math.max(size === 'board' ? 6 : 8, base - symbols)
+  // Cada pip de custo mede ~0.074cw de largura (ver `--sym` em `card.css`) e o
+  // caractere do nome, em corpo natural, mede bem menos que isso — ~2
+  // "caracteres" de espaço por pip, não 1. Contando 1 (versão anterior),
+  // "Day of Judgment" ({2}{W}{W}, 3 pips) media 12 de orçamento pra 15
+  // caracteres e ainda cortava em "…Judgm…" mesmo já encolhido: o desconto
+  // era pequeno demais pro tanto de placa que o custo de fato consome.
+  const budget = Math.max(size === 'board' ? 6 : 8, base - symbols * 2)
   const length = name?.length ?? 0
   // Piso baixo de propósito: nome inteiro em corpo pequeno se lê; nome cortado
   // em corpo grande não se lê, e "Wall of Blosso…" é assinatura de protótipo.
   const fit = length <= budget ? 1 : Math.max(0.5, budget / length)
   return { '--name-fit': fit.toFixed(3) }
+}
+
+/**
+ * A faixa de tipo tinha o mesmo problema que o `nameFit` acima resolveu para
+ * o nome: "Creature — Bird Soldier" batia no `text-overflow: ellipsis` do
+ * CSS e virava "Creature — Bird Sol…". Reticência em rótulo é assinatura de
+ * protótipo — mesma régua aplicada à barra de fases em `UI_BAR_SPEC.md`.
+ */
+function typeFit(typeLine: string | null, isToken: boolean): { '--type-fit': string } {
+  const length = typeLine?.length ?? 0
+  // Medido ao vivo em jogo: "Creature — Angel" (16) cabe inteiro, "Creature —
+  // Bird Soldier" (23) cortava em "…Bird Sol…" — a faixa comporta ~19
+  // caracteres no corpo natural antes de estourar. A etiqueta "FICHA" come o
+  // espaço de mais uns 6.
+  const budget = 19 - (isToken ? 6 : 0)
+  const fit = length <= budget ? 1 : Math.max(0.6, budget / length)
+  return { '--type-fit': fit.toFixed(3) }
 }
 
 function describe(card: CardView, pt: PtDisplay | null): string {

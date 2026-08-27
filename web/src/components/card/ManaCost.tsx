@@ -252,3 +252,36 @@ export function ManaCost({ cost, size, className }: ManaCostProps): ReactElement
     </span>
   )
 }
+
+/** Acima disso a placa da mesa fica pip-a-pip com um card de 5 cores; o resto
+ * já se lê pela moldura dourada. */
+const MAX_PIPS = 3
+
+export interface ColorPipsProps {
+  /** Identidade de cor da carta — não o custo: na mesa a mana já foi paga. */
+  colors: ManaColor[]
+  className?: string
+}
+
+/**
+ * Disco de cor na placa da mesa, o mesmo símbolo oficial do custo (ver
+ * `docs/reference-mana-symbols.png`), mas UM por cor da identidade em vez de
+ * um por símbolo pago. É o que devolve "que cor é essa carta?" a quem olha a
+ * miniatura sem reabrir o custo de mana, que a mesa esconde de propósito.
+ * Terreno e artefato incolor não pintam nada — igual à carta impressa, que
+ * também não estampa símbolo nenhum ali.
+ */
+export function ColorPips({ colors, className }: ColorPipsProps): ReactElement | null {
+  if (colors.length === 0) return null
+  const shown = colors.slice(0, MAX_PIPS)
+  return (
+    <span
+      className={clsx('mtgc-cost', 'mtgc-pips', className)}
+      aria-label={`cor ${colors.join('/')}`}
+    >
+      {shown.map((color) => (
+        <ManaSymbol key={color} token={{ kind: 'color', color }} />
+      ))}
+    </span>
+  )
+}

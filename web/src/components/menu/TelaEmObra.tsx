@@ -42,6 +42,17 @@ export function TelaEmObra({ onBack }: TelaEmObraProps): ReactElement {
     <div className="menu-screen" data-entered="true" data-reduced={reduced}>
       <MenuBackdrop reduced={reduced} />
 
+      {/* Mesma chapa e moldura do menu principal — ver menu.css. */}
+      <span className="menu-plaque" aria-hidden="true" />
+      <div className="menu-art-frame" aria-hidden="true">
+        <span className="menu-art-frame__corner menu-art-frame__corner--tl" />
+        <span className="menu-art-frame__corner menu-art-frame__corner--tr" />
+        <span className="menu-art-frame__corner menu-art-frame__corner--bl" />
+        <span className="menu-art-frame__credit glass">
+          Nicol Bolas, Dragon-God · Raymond Swanland
+        </span>
+      </div>
+
       <div className="menu-column">
         <p className="menu-kicker">MTGPRO</p>
         <h1 className="menu-wordmark menu-wordmark--sala">{room.title}</h1>

@@ -6,11 +6,11 @@ import type { Color } from '../../types/protocol'
  * de leitura.
  *
  * Compartilhado entre `Playmat.tsx` (o chão do tapete de duelo, que já usava
- * esta paleta) e `TableLayout.tsx` (o brilho de canto da mesa de 3-4, que
- * passou a usá-la nesta rodada): as duas telas pintam a MESMA identidade de
- * baralho, então leem do MESMO lugar — duas cópias do mesmo hexadecimal
- * divergem no primeiro ajuste de tom, e aí um tapete concorda consigo mesmo
- * e o outro não.
+ * esta paleta), `TableLayout.tsx` (o brilho de canto da mesa de 3-4) e
+ * `card/CardBack.tsx` (os cinco pips de mana do verso da carta): as telas
+ * pintam a MESMA identidade de cor, então leem do MESMO lugar — duas cópias
+ * do mesmo hexadecimal divergem no primeiro ajuste de tom, e aí um tapete
+ * concorda consigo mesmo e o verso da carta não.
  */
 export const DECK_INK: Record<Color, string> = {
   White: '#c9bd92',
