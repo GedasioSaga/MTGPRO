@@ -309,6 +309,19 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
 
       if (id.startsWith('HAND_')) {
         return (
+          // A mao NAO recua para alinhar com o campo de batalha, e isso foi
+          // decidido olhando o resultado, nao no papel.
+          //
+          // As duas celulas tem a mesma largura (`0.2..0.8` no `match.xml`), mas
+          // o campo gasta `FIELD.SIDE_W + FIELD.PHASE_W` da dele com avatar e
+          // trilha de fases antes de desenhar carta, entao a mao comeca 15% mais
+          // a esquerda. Recuar a mao alinha as duas — e foi testado: ela perde
+          // 15% de largura, sete cartas de 137px param de caber numa fileira, e
+          // o empacotador passa a preferir cartas grandes em DUAS fileiras
+          // sobrepostas. A ocupacao cai de 99% para 55%.
+          //
+          // Entre mao desalinhada e mao embrulhada, o dono do projeto escolheu
+          // desalinhada em 27/08/2026. Nao refaca sem medir de novo.
           <AutoSize>
             {({ width, height }) => (
               <Hand
