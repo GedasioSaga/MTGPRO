@@ -23,6 +23,13 @@
     "noEmit": true,
     "jsx": "react-jsx",
 
+    /* Verificacao de tipo -------------------------------------------------
+       Ligado em 27/08/2026. Nao houve migracao: `tsc --strict` ja passava com
+       ZERO erro antes de a opcao existir aqui — o codigo sempre esteve em
+       conformidade, so nunca declarou. Declarar e o que impede a proxima
+       linha de sair dela sem ninguem perceber. */
+    "strict": true,
+
     /* Linting */
     "noUnusedLocals": true,
     "noUnusedParameters": true,
