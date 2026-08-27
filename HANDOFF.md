@@ -371,13 +371,14 @@ O item 1 decide se existe jogo; os outros três só importam se ele passar.
 ```bash
 cd "C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic"
 git log --oneline | head -10
-cargo test --workspace -j 2                # esperado: verde, 0 falhando (864)
+cargo test --workspace -j 2                # esperado: verde, 0 falhando (998 em 27/08)
+cargo clippy --all-targets -j 2 -- -D warnings -W clippy::unwrap_used -W clippy::expect_used
 cargo test -p mtg-core --release --test fuzz -- --ignored   # a prova real: 8.508 cartas numa partida
 
 # Servidor: MATAR, CONSTRUIR, SUBIR — nessa ordem.
 # Reiniciar sem reconstruir regrava IR velho e tudo responde 200 com o banco errado.
 cargo build -p mtg-server
-MTG_PORT=8788 cargo run -p mtg-server      # http://localhost:8788 (Vite em 5176)
+MTG_PORT=8787 cargo run -p mtg-server      # 8787, e NÃO 8788 — ver abaixo
 cd web && npm run dev                      # http://localhost:5173, proxy para o motor
 
 # App desktop
@@ -385,6 +386,21 @@ cd web && npm run build && cd src-tauri && cargo run
 ```
 
 **`-j 2` não é preferência, é necessidade nesta máquina.** Ver "Armadilhas".
+
+**A porta é 8787, e esta linha já esteve errada.** `web/vite.config.ts:14` traz
+`process.env.MTG_SERVER ?? 'http://127.0.0.1:8787'`, e é esse proxy que serve
+`/api` e `/ws` em desenvolvimento. Subir o servidor em 8788 faz `localhost:5173`
+responder **502 em todo `/api`** — e o cliente cai no modo offline com baralhos
+embutidos, que é o pior sintoma possível: a tela sobe, a partida roda, e tudo
+que for medido ali mede o mock, não o motor. Em 27/08 esta receita dizia 8788 e
+custou uma rodada inteira de medição descartada. O próprio HANDOFF já
+documentava a porta certa mais abaixo, na seção do proxy — duas partes do mesmo
+arquivo discordando.
+
+**`LNK1104: não é possível abrir o arquivo ...exe`** no meio de um `cargo test`
+não é erro de código: o repositório mora dentro do **OneDrive**, e a
+sincronização segura o binário enquanto o linker tenta escrevê-lo. Apagar o
+`.exe` reclamado em `target/debug/deps/` e repetir resolve.
 
 Se algo aqui contradiz o código, **o código ganha**. Isto é retrato, não verdade.
 
