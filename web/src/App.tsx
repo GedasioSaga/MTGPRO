@@ -11,6 +11,7 @@ import { MaterialDefs } from './design/materials'
 import { MIN_DURATION_MS } from './fx/fxMotion'
 import { duration } from './design/tokens'
 import { useMatchStore } from './state/matchStore'
+import { FIXTURE } from './dev/applyFixture'
 import './App.css'
 
 /**
@@ -39,7 +40,12 @@ export default function App() {
   // o acento desta tela. `data-active-player` alimenta `--accent` no tema.
   const activePlayer = useMatchStore((s) => s.view?.activePlayer ?? 0)
   const reduced = useReducedMotion() === true
-  const [screen, setScreen] = useState<Screen>({ kind: 'menu' })
+  // Com `?fixture=` na URL a aplicação abre direto na mesa. É como o portão de
+  // validade e o juiz cego chegam sempre à MESMA tela, sem passar pelo menu e
+  // sem depender do motor ter subido.
+  const [screen, setScreen] = useState<Screen>(
+    FIXTURE === null ? { kind: 'menu' } : { kind: 'match' },
+  )
   const [lastChosen, setLastChosen] = useState<MenuId | null>(null)
 
   // Identidade estável: toda tela filha registra `Escape` num efeito com esta

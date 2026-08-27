@@ -1,0 +1,96 @@
+/**
+ * A imagem grande da carta em foco (`VPicture.java`).
+ *
+ * Centralizada, preenchendo o painel menos 6px de respiro. Clique vira; roda
+ * do mouse amplia. Reaproveita `card/Card` em vez de desenhar arte própria —
+ * é a mesma carta que o resto da tela já sabe pintar.
+ *
+ * A caixa de 5:7 dentro do painel usa `container-type: size` +
+ * `min(100%, 100cqh * 5/7)` (`panels.css`) para escolher a maior largura que
+ * ainda cabe nas duas dimensões — sem isso `Card` com `fill` (que preenche
+ * 100%x100% do pai sem olhar para a proporção; ver comentário em `card.css`
+ * sobre quem "já reservou a geometria") esticaria fora de 5:7 sempre que o
+ * painel não for, ele mesmo, um retângulo 5:7.
+ *
+ * Sobre "clicar vira quando tem duas faces": mesma limitação de dado que
+ * `CardDetailPanel.tsx` documenta — `CardView` não carrega uma segunda face,
+ * então o painel emite `onFlip` em vez de fabricar um verso.
+ */
+
+import type { CSSProperties, ReactElement, WheelEvent as ReactWheelEvent } from 'react'
+import { useEffect, useState } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { EASE, clamp } from '../../../fx/fxMotion'
+import { Card } from '../../card/Card'
+import type { CardView } from '../../../types/protocol'
+import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
+import type { PanelProps } from '../types'
+import './panels.css'
+
+const MIN_ZOOM = 0.6
+const MAX_ZOOM = 2.5
+/** Sensibilidade do scroll do mouse — testado por olho: um "clique" de roda
+ *  (~100 de `deltaY`) muda o zoom em ~15%. */
+const WHEEL_SENSITIVITY = 0.0015
+
+export interface CardPicturePanelProps extends PanelProps {
+  /** Emitido no clique quando a carta em foco tem duas faces. Ver nota do
+   *  arquivo sobre por que este painel não desenha a segunda face sozinho. */
+  onFlip?: (card: CardView) => void
+}
+
+export function CardPicturePanel({ match, onFlip }: CardPicturePanelProps): ReactElement {
+  const reduceMotion = useReducedMotion() === true
+  const card = match.focused
+  const [zoom, setZoom] = useState(1)
+
+  // Zoom é por carta: trocar o foco sem resetar deixaria a próxima carta
+  // nascendo do tamanho que a anterior tinha quando o mouse saiu de cima.
+  useEffect(() => {
+    setZoom(1)
+  }, [card?.id])
+
+  function handleWheel(event: ReactWheelEvent<HTMLDivElement>): void {
+    if (card === null) return
+    event.preventDefault()
+    setZoom((current) => clamp(current - event.deltaY * WHEEL_SENSITIVITY, MIN_ZOOM, MAX_ZOOM))
+  }
+
+  const chrome: CSSProperties = {
+    background: SKIN.THEME.css,
+    color: SKIN.TEXT.css,
+    fontFamily: FORGE_FONT_STACK,
+    fontSize: FONT_SIZE.default,
+  }
+
+  return (
+    <div className="forgePanel forgePicture" style={chrome} onWheel={handleWheel}>
+      <AnimatePresence initial={false}>
+        {card === null ? (
+          <motion.p
+            key="empty"
+            className="forgePanel__empty"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduceMotion ? 0.1 : 0.16, ease: EASE.out }}
+          >
+            Nenhuma carta em foco.
+          </motion.p>
+        ) : (
+          <motion.div
+            key={card.id}
+            className="forgePicture__stage"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, scale: reduceMotion ? 1 : zoom }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduceMotion ? 0.1 : 0.16, ease: EASE.out }}
+            onClick={() => onFlip?.(card)}
+          >
+            <Card card={card} size="large" fill detailOnHover={false} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}

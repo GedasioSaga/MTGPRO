@@ -1,0 +1,60 @@
+/**
+ * O campo de batalha do Forge: chama o empacotador puro (`playArea.ts`) e
+ * desenha o resultado. Não decide layout — só aplica o que `packPlayArea`
+ * já calculou, e cuida da animação de entrada/saída/reposicionamento
+ * (pedida explicitamente na tarefa, é a única diferença deliberada em
+ * relação ao Forge original, que não anima nada disso).
+ */
+
+import { AnimatePresence } from 'motion/react'
+import { useMemo, type ReactElement } from 'react'
+import clsx from 'clsx'
+import type { CardView } from '../../../types/protocol'
+import type { CardGrouping } from '../types'
+import { CardPanel } from './CardPanel'
+import { packPlayArea } from './empacotarCampo'
+import './play.css'
+
+export interface PlayAreaProps {
+  cards: CardView[]
+  /** Área útil já resolvida pelo dock — largura e altura em pixel. */
+  width: number
+  height: number
+  /** Campo do oponente, no topo da mesa — inverte a ordem das faixas. */
+  mirror: boolean
+  maxStackDepth: number
+  grouping: CardGrouping
+  className?: string
+}
+
+export function PlayArea({
+  cards,
+  width,
+  height,
+  mirror,
+  maxStackDepth,
+  grouping,
+  className,
+}: PlayAreaProps): ReactElement {
+  const result = useMemo(
+    () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping }),
+    [cards, width, height, mirror, maxStackDepth, grouping],
+  )
+
+  // Se nem a carta mínima coube (`isMinimalSize` em `playArea.ts`),
+  // `contentHeight` passa de `height` e a mesa precisa rolar na vertical em
+  // vez de cortar cartas — nunca encolher o canvas abaixo do que foi medido.
+  const canvasHeight = Math.max(height, result.contentHeight)
+
+  return (
+    <div className={clsx('forgePlayArea', className)} style={{ width, height }}>
+      <div className="forgePlayArea__canvas" style={{ width, height: canvasHeight }}>
+        <AnimatePresence>
+          {result.placed.map((placed) => (
+            <CardPanel key={placed.card.id} placed={placed} />
+          ))}
+        </AnimatePresence>
+      </div>
+    </div>
+  )
+}

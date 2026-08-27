@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mesa de duelo — composição do dock</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --paper: #f5f5f5;
+    --paper-2: #ececec;
+    --ink: #2d3142;
+    --muted: #4f5d75;
+    --soft: #7a8399;
+    --rule: rgba(45, 49, 66, 0.12);
+    --accent: #eb6c36;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 3rem 2rem 4rem;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: 'Geist', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1000px; margin: 0 auto; }
+  .eyebrow {
+    margin: 0 0 0.5rem;
+    font-family: 'Geist Mono', monospace;
+    font-size: 8px;
+    font-weight: 500;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--soft);
+  }
+  h1 {
+    margin: 0 0 0.5rem;
+    font-family: 'Instrument Serif', Georgia, serif;
+    font-size: 1.75rem;
+    font-weight: 400;
+    line-height: 1.15;
+  }
+  .sub { margin: 0 0 2rem; max-width: 62ch; color: var(--muted); font-size: 0.9rem; line-height: 1.6; }
+  .figure { overflow-x: auto; }
+  svg { display: block; width: 100%; height: auto; min-width: 720px; }
+  .cards {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr 0.85fr;
+    gap: 1rem;
+    margin-top: 2.5rem;
+  }
+  .card {
+    background: #fff;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 1.25rem;
+  }
+  .card h3 { margin: 0; font-size: 0.875rem; font-weight: 600; }
+  .card-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+  .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .dot-accent { background: var(--accent); }
+  .dot-ink { background: var(--ink); }
+  .dot-muted { background: var(--muted); }
+  .card ul { margin: 0; padding-left: 1.05rem; color: var(--muted); font-size: 0.8rem; line-height: 1.7; }
+  .card code {
+    font-family: 'Geist Mono', monospace;
+    font-size: 0.72rem;
+    color: var(--ink);
+  }
+  footer {
+    margin-top: 3rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--rule);
+    font-family: 'Geist Mono', monospace;
+    font-size: 8px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--soft);
+  }
+  @media (max-width: 760px) { .cards { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">MTGPRO · Camada visual</p>
+  <h1>A mesa de duelo, célula a célula</h1>
+  <p class="sub">
+    A tela de partida deixou de ser um tapete desenhado e passou a ser uma janela de painéis
+    encaixáveis, portada do Forge desktop. As oito células abaixo estão nas proporções exatas de
+    <code>forge-gui/res/defaults/match.xml</code> — o desenho está em escala, não é esquemático.
+  </p>
+
+  <div class="figure">
+  <svg viewBox="0 0 960 640" role="img" aria-label="Mapa em escala das oito células do dock da mesa de duelo">
+    <rect width="960" height="640" fill="#f5f5f5"/>
+
+    <!-- ================= barra de menu ================= -->
+    <rect x="40" y="64" width="880" height="28" rx="4" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+    <text x="52" y="82" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">MTGPRO</text>
+    <text x="480" y="82" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">BARRA DE MENU · 28PX FIXOS · FORA DAS FRAÇÕES</text>
+
+    <!-- ================= coluna esquerda ================= -->
+    <!-- relatorios -->
+    <rect x="40" y="100" width="176" height="284" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+    <rect x="48" y="106" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+    <text x="74" y="115" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4 ABAS</text>
+    <text x="128" y="228" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Relatórios</text>
+    <text x="128" y="248" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">stack · combat</text>
+    <text x="128" y="262" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">log · dependencies</text>
+    <text x="128" y="290" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">0,0 · .2 × .617</text>
+
+    <!-- dock de botoes -->
+    <rect x="40" y="384" width="176" height="52" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+    <text x="128" y="406" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Dock de ações</text>
+    <text x="128" y="424" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">9 botões · 0,.617 · .2 × .115</text>
+
+    <!-- prompt -->
+    <rect x="40" y="436" width="176" height="124" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+    <text x="128" y="486" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Prompt</text>
+    <text x="128" y="504" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">ok · end turn</text>
+    <text x="128" y="524" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">0,.732 · .2 × .268</text>
+
+    <!-- ================= centro ================= -->
+    <!-- campo dos oponentes — FOCAL -->
+    <rect x="216" y="100" width="528" height="168" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+    <!-- as tres abas de oponente, desenhadas na aresta de cima -->
+    <rect x="228" y="100" width="88" height="16" rx="3" fill="#eb6c36"/>
+    <text x="272" y="112" fill="#ffffff" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.04em">GOSFORD</text>
+    <rect x="320" y="100" width="88" height="16" rx="3" fill="rgba(235,108,54,0.28)"/>
+    <text x="364" y="112" fill="#8a3d18" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.04em">IVAN (3)</text>
+    <rect x="412" y="100" width="88" height="16" rx="3" fill="rgba(235,108,54,0.28)"/>
+    <text x="456" y="112" fill="#8a3d18" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.04em">CAIO</text>
+
+    <text x="480" y="176" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Campo dos oponentes</text>
+    <text x="480" y="196" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">field_1 · field_2 · field_3 — uma aba por assento</text>
+    <text x="480" y="224" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">.2,0 · .6 × .364</text>
+
+    <!-- seu campo -->
+    <rect x="216" y="268" width="528" height="168" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+    <text x="480" y="344" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Seu campo</text>
+    <text x="480" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">field_0 — avatar 10% · fases 5% · mesa 85%</text>
+    <text x="480" y="392" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">.2,.364 · .6 × .368</text>
+
+    <!-- sua mao -->
+    <rect x="216" y="436" width="528" height="124" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+    <text x="480" y="490" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Sua mão</text>
+    <text x="480" y="508" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">hand_0 — colunas retas, sobreposição ≤ 50%</text>
+    <text x="480" y="528" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">.2,.732 · .6 × .268</text>
+
+    <!-- ================= coluna direita ================= -->
+    <rect x="744" y="100" width="176" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+    <text x="832" y="196" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Card Detail</text>
+    <text x="832" y="214" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">texto de oráculo</text>
+    <text x="832" y="238" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">.8,0 · .2 × .466</text>
+
+    <rect x="744" y="316" width="176" height="244" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+    <text x="832" y="424" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Card Picture</text>
+    <text x="832" y="442" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">a carta em tamanho grande</text>
+    <text x="832" y="466" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">.8,.466 · .2 × .534</text>
+
+    <!-- ================= legenda ================= -->
+    <line x1="40" y1="592" x2="920" y2="592" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+    <text x="40" y="612" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">LEGENDA</text>
+
+    <rect x="132" y="602" width="12" height="12" rx="3" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+    <text x="152" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">célula com abas por assento</text>
+
+    <rect x="396" y="602" width="12" height="12" rx="3" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+    <text x="416" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">zona do jogador local</text>
+
+    <rect x="628" y="602" width="12" height="12" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+    <text x="648" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">painel de leitura</text>
+  </svg>
+  </div>
+
+  <div class="cards">
+    <div class="card">
+      <p class="eyebrow">Por que abas</p>
+      <div class="card-header"><span class="card-dot dot-accent"></span><h3>Três oponentes, uma célula</h3></div>
+      <ul>
+        <li>O <code>match.xml</code> declara só <code>FIELD_0</code> e <code>FIELD_1</code>; os assentos extras nascem em tempo de execução.</li>
+        <li>O padrão do Forge empilha os oponentes como abas na mesma célula — a carta não encolhe.</li>
+        <li>O preço é não ver a mesa que está atrás. O contador <code>(3 new)</code> na aba é o que paga essa dívida.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <p class="eyebrow">Geometria</p>
+      <div class="card-header"><span class="card-dot dot-ink"></span><h3>Frações, não pixels</h3></div>
+      <ul>
+        <li>As oito células são contíguas: o <code>x+w</code> de uma é o <code>x</code> da vizinha.</li>
+        <li>Arredonda-se a <em>borda</em>, nunca a largura — arredondar largura abre fresta entre vizinhas.</li>
+        <li>A faixa de 5px que parece margem é a alça de redimensionamento, desenhada por dentro.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <p class="eyebrow">Não é fixo</p>
+      <div class="card-header"><span class="card-dot dot-muted"></span><h3>O usuário remonta</h3></div>
+      <ul>
+        <li>Arrastar aba entre células; soltar a 30px da borda divide a célula.</li>
+        <li>Divisória arrasta, com mínimos de 100×50px.</li>
+        <li>Célula esvaziada some e os vizinhos se expandem para tapar o buraco.</li>
+      </ul>
+    </div>
+  </div>
+
+  <footer>Fonte: forge-gui/res/defaults/match.xml · web/src/components/forge/layout.ts · desenho em escala 880×460</footer>
+</div>
+</body>
+</html>

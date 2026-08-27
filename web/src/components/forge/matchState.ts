@@ -1,0 +1,157 @@
+/**
+ * Do `GameView` cru para o `MatchState` que a tela lê.
+ *
+ * O motor manda tudo em listas paralelas indexadas por assento
+ * (`battlefield: ObjectId[][]`, `hands`, `graveyards`, `exiles`, `command`) mais
+ * uma lista achatada de `cards`. Isso é ótimo para serializar e péssimo para
+ * desenhar: cada painel que precisasse do cemitério do assento 2 teria que
+ * refazer a mesma indexação, e bastaria um deles indexar por posição na lista
+ * enquanto outro indexa por `PlayerId` para a tela mostrar o cemitério do
+ * vizinho — um bug que só aparece quando alguém perde o jogo e sai da mesa.
+ *
+ * Então a indexação acontece UMA vez, aqui, e é função pura: mesmo `GameView`,
+ * mesmo resultado. Sem React, sem store, testável direto.
+ */
+
+import type { CardView, GameView, ObjectId, PlayerId } from '../../types/protocol'
+import type { MatchState, Seat } from './types'
+
+/** Índice `id -> carta`. O `GameView.cards` é lista; quase todo consumo é lookup. */
+export function indexCards(cards: readonly CardView[]): Record<ObjectId, CardView> {
+  const byId: Record<ObjectId, CardView> = {}
+  for (const card of cards) byId[card.id] = card
+  return byId
+}
+
+/**
+ * Resolve uma lista de identificadores em cartas, descartando o que não existe.
+ *
+ * Descartar em silêncio é deliberado: entre o motor mandar um `cardMoved` e
+ * mandar o `GameView` novo há uma janela em que uma zona cita uma carta que
+ * ainda não chegou. Estourar aí derrubaria a tela por causa de um quadro.
+ */
+function resolve(ids: readonly ObjectId[] | undefined, byId: Record<ObjectId, CardView>): CardView[] {
+  if (ids === undefined) return []
+  const out: CardView[] = []
+  for (const id of ids) {
+    const card = byId[id]
+    if (card !== undefined) out.push(card)
+  }
+  return out
+}
+
+/**
+ * O campo de batalha de um assento.
+ *
+ * Vem de `view.battlefield[seat]`, mas com uma correção que o Forge também faz:
+ * o que importa é quem CONTROLA a permanente, não quem é dono dela. Uma criatura
+ * roubada por `Mind Control` aparece no campo de quem roubou. O motor já emite
+ * `controller` em cada carta, então a lista por assento é conferida contra ele.
+ */
+function battlefieldOf(view: GameView, seat: PlayerId, byId: Record<ObjectId, CardView>): CardView[] {
+  return resolve(view.battlefield[seat], byId).filter((c) => c.controller === seat)
+}
+
+/**
+ * Monta os assentos na ordem em que eles sentam à mesa.
+ *
+ * `localSeat` é o assento do jogador deste cliente. Ele vem primeiro na lista
+ * porque o layout inteiro é escrito do ponto de vista dele: o `FIELD_0` do
+ * `match.xml` é a célula de baixo, e a célula de baixo é sempre a sua.
+ */
+export function buildMatchState(
+  view: GameView,
+  cards: Record<ObjectId, CardView>,
+  localSeat: PlayerId,
+  focused: CardView | null,
+): MatchState {
+  // O store já mantém um índice; se ele vier vazio, reconstrói do próprio view.
+  const byId = Object.keys(cards).length > 0 ? cards : indexCards(view.cards)
+
+  const seats: Seat[] = view.players.map((player) => {
+    const id = player.id
+    return {
+      id,
+      name: player.name,
+      life: player.life,
+      poison: player.poison,
+      isActive: player.isActive,
+      hasPriority: player.hasPriority,
+      hasLost: player.hasLost,
+      isLocal: id === localSeat,
+      handCount: player.handCount,
+      libraryCount: player.libraryCount,
+      graveyardCount: player.graveyardCount,
+      exileCount: player.exileCount,
+      commandCount: view.command[id]?.length ?? 0,
+      manaPool: [
+        player.manaPool.colored[0],
+        player.manaPool.colored[1],
+        player.manaPool.colored[2],
+        player.manaPool.colored[3],
+        player.manaPool.colored[4],
+        player.manaPool.colorless,
+      ] as const,
+      battlefield: battlefieldOf(view, id, byId),
+      hand: resolve(view.hands[id], byId),
+    }
+  })
+
+  return { view, seats, byId, localSeat, focused }
+}
+
+/**
+ * Os assentos na ordem de exibição: o local primeiro, depois os oponentes na
+ * ordem de turno a partir dele.
+ *
+ * O Forge reordena assim em multiplayer (`CMatchUI.sortPlayersForMultiplayer`,
+ * chamado em `CMatchUI.java:1223`) e a razão é prática: com os oponentes em
+ * ordem de turno, a aba vizinha à sua é sempre a de quem joga em seguida.
+ */
+export function seatsInDisplayOrder(state: MatchState): Seat[] {
+  const n = state.seats.length
+  if (n === 0) return []
+  const start = state.seats.findIndex((s) => s.id === state.localSeat)
+  const from = start < 0 ? 0 : start
+  const out: Seat[] = []
+  for (let i = 0; i < n; i++) out.push(state.seats[(from + i) % n])
+  return out
+}
+
+/**
+ * Quantas cartas mudaram no campo de um assento desde a última vez que o
+ * jogador olhou para ele.
+ *
+ * É o `(3 new)` que a aba de campo de oponente mostra. Com três oponentes em
+ * abas, sem esse contador o jogador não teria como saber que algo aconteceu na
+ * mesa que ele não está vendo — e "não saber que algo aconteceu" é a única
+ * desvantagem real de abas contra painéis lado a lado. O contador é o que paga
+ * essa dívida.
+ *
+ * Guarda os identificadores vistos por assento; a diferença é quantos são novos.
+ */
+export class UnseenTracker {
+  private seen = new Map<PlayerId, Set<ObjectId>>()
+
+  /** Chame quando o jogador passar a ver o campo do assento. */
+  markSeen(seat: PlayerId, cards: readonly CardView[]): void {
+    this.seen.set(seat, new Set(cards.map((c) => c.id)))
+  }
+
+  /** Quantas permanentes do assento ainda não foram vistas. */
+  count(seat: PlayerId, cards: readonly CardView[]): number {
+    const seen = this.seen.get(seat)
+    // Primeiro olhar não é novidade: a mesa inicial não deve piscar "12 new".
+    if (seen === undefined) {
+      this.markSeen(seat, cards)
+      return 0
+    }
+    let n = 0
+    for (const card of cards) if (!seen.has(card.id)) n++
+    return n
+  }
+
+  forget(seat: PlayerId): void {
+    this.seen.delete(seat)
+  }
+}

@@ -1,0 +1,91 @@
+/*
+ * Cromo do campo de batalha (Forge `PlayArea`/`CardPanel`).
+ *
+ * Regra do arquivo: só ADITAR sobre `.mtgc` (definida em
+ * `components/card/card.css`, fora do meu diretório), nunca editar aquele
+ * arquivo. `.forgePlayCard` é a className extra que `Card.tsx` aceita e
+ * aplica no MESMO elemento raiz `.mtgc` — é o gancho que dá a este escopo
+ * especificidade suficiente para vencer as regras de `card.css` sem tocar
+ * nelas.
+ */
+
+.forgePlayArea {
+  position: relative;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.forgePlayArea__canvas {
+  position: relative;
+}
+
+/* Vaga de uma carta: posicionada em pixel absoluto pelo `rect` que
+   `playArea.ts` calculou. `x`/`y` chegam como `transform: translate(...)`
+   via `motion` (CardPanel.tsx) — GPU, sem reflow a cada reposicionamento. */
+.forgePlaySlot {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/*
+ * Carta virada no campo do Forge: gira INTEIRA 90°, sem encolher.
+ *
+ * `card.css` usa `--tapped-scale: 0.66` por padrão porque foi desenhado para
+ * caber numa VAGA DE GRADE FIXA (a mesa de Commander em `TableLayout`, onde
+ * `repeat(auto-fit, Npx)` trava a largura da coluna). Aqui não existe grade:
+ * a vaga É o footprint que `playArea.ts` já reservou com folga extra para
+ * exatamente este caso (`cardSpacingX = cardHeight - cardWidth +
+ * extraCardSpacingX`, ver comentário no topo daquele arquivo) — então a
+ * carta pode girar no tamanho real, como o Forge desktop faz
+ * (`CardPanel.java`, `paint()`: `g2d.rotate(...)` sem escala nenhuma).
+ *
+ * O pivô fica em (largura/2, altura − largura/2), não no centro
+ * (`CardPanel.java:306-308`). Em fração da própria caixa 5:7
+ * (`--cw` × `--cw`×1.4): y = (altura − largura/2) / altura
+ * = 1 − (largura/2)/altura = 1 − 5/14 = 9/14 ≈ 64.2857% a partir do topo.
+ * É uma fração FIXA — não depende do `--cw` de cada carta, porque a
+ * proporção 5:7 é sempre a mesma.
+ */
+.forgePlayCard .mtgc__tilt {
+  transform-origin: 50% 64.2857%;
+}
+
+.forgePlayCard.mtgc--tapped .mtgc__tilt {
+  transform: rotate(90deg);
+}
+
+/* Nunca passamos `interactive` a este `Card`, então as variantes de
+   hover/foco de `card.css` (que reescreveriam o transform acima com o scale
+   antigo) nunca ficam ativas. A regra abaixo é só uma trava: se algum dia
+   este componente passar a aceitar interação, o resultado continua certo
+   em vez de voltar a encolher no hover. */
+.forgePlayCard.mtgc--interactive.mtgc--tapped:hover .mtgc__tilt,
+.forgePlayCard.mtgc--interactive.mtgc--tapped:focus-visible .mtgc__tilt {
+  transform: rotate(90deg);
+}
+
+/*
+ * Distintivo de contagem de pilha — `CardPanel.java:579-598`. Só aparece na
+ * carta da frente (`stackIndex === 0`) de uma pilha com mais de uma carta;
+ * `CardPanel.tsx` decide o QUANDO, este arquivo só o QUANTO (tamanho/cor).
+ * Fonte max(10, largura/5) vem calculada ali porque depende do `rect` de
+ * cada carta, não é constante de CSS.
+ */
+.forgePlayGroupBadge {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  z-index: 9;
+  padding: 0 0.4em;
+  border-radius: 999px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-weight: 700;
+  line-height: 1.6;
+  color: #fff;
+  background: rgba(8, 6, 14, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 1px 2px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}

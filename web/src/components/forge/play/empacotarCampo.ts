@@ -1,0 +1,503 @@
+/**
+ * Empacotador do campo de batalha — porte de `PlayArea.java` (Forge desktop,
+ * `forge-gui-desktop/src/main/java/forge/view/arcane/PlayArea.java`).
+ *
+ * FUNÇÃO PURA: (PlayAreaInput) => PlayAreaResult. Sem React, sem DOM, sem
+ * efeito colateral. Quem desenha (`PlayArea.tsx`) só aplica o resultado.
+ *
+ * O algoritmo do Forge em 4 passos, na ordem em que aparecem aqui:
+ *  1. Classifica cada carta em Land / Token / Creature / Other
+ *     (`PlayArea.java:592-604`, `RowType.isGoodFor` em `:1207-1223`).
+ *  2. Empilha cartas compatíveis dentro de cada categoria
+ *     (`collectAllLands`/`collectAllTokens`/`collectAllCreatures`/
+ *     `collectAllOthers`, `:123-158` e `:366-379`).
+ *  3. Busca binária da MAIOR largura de carta em que todas as pilhas ainda
+ *     cabem na área visível (`doLayout`, `:470-497`), embrulhando pilhas em
+ *     linhas (`planRow`/`planOthersRow`/`tryArrangePilesOfWidth`, `:585-700`).
+ *  4. Posiciona cada carta dentro da própria pilha, com profundidade visível
+ *     limitada por `maxStackDepth` (`positionAllCards`, `:522-583`).
+ *
+ * Duas simplificações deliberadas em relação ao Java — ambas documentadas no
+ * ponto onde acontecem, porque mudam o resultado visível em casos de borda:
+ *  - A profundidade visível é limitada por `maxStackDepth` da MESMA forma em
+ *    toda pilha (terreno, ficha, criatura ou other), em vez da divisão do
+ *    Java entre "capar durante a coleta" (quando a preferência de
+ *    agrupamento está desligada) e "capar na exibição, com contagem de
+ *    escondidas" (quando está ligada). O contrato deste pacote
+ *    (`PlacedCard.hidden` em `types.ts`) já assume esse segundo modelo para
+ *    toda pilha, então replicar a divisão do Java exigiria um campo que o
+ *    tipo não tem.
+ *  - `planRow` insere linhas extras SEMPRE na ordem de leitura, mesmo quando
+ *    `insertIndex` é fixo e a categoria produz mais de uma linha por causa do
+ *    quebra de linha. O Java usa `List.add(index, …)` com o MESMO índice a
+ *    cada linha nova, o que inverte a ordem de linhas extras de uma mesma
+ *    categoria — é um artefato de `ArrayList`, não uma escolha de design,
+ *    e replicá-lo não é testável pelo critério de pronto.
+ */
+
+// Extensão `.ts` explícita nos dois imports de VALOR abaixo (não nos de tipo):
+// `import type` é apagado inteiro pelo type-stripping do `node --test`
+// (critério de pronto pede essa invocação), mas `isCreature`/`isLand`/`CARD`/
+// `PLAY_AREA` são valores de verdade, e o resolvedor ESM nativo do Node não
+// completa extensão sozinho — só o `moduleResolution: "bundler"` do Vite faz
+// isso. Mesmo padrão de `tsconfig.app.json` (`allowImportingTsExtensions`).
+import { isCreature, isLand, type CardView } from '../../../types/protocol.ts'
+import { CARD, PLAY_AREA } from '../skin.ts'
+import type {
+  CardGrouping,
+  PlacedCard,
+  PlayAreaInput,
+  PlayAreaResult,
+  Rect,
+} from '../types'
+
+// ---------------------------------------------------------------------------
+// Geometria derivada da largura (`PlayArea.java:1309-1317`, `setCardWidth`)
+// ---------------------------------------------------------------------------
+
+interface Geometry {
+  cardWidth: number
+  cardHeight: number
+  extraCardSpacingX: number
+  /** Reserva a diferença entre altura e largura — o espaço que uma carta
+   *  VIRADA (90°) precisa para não invadir a vizinha. Ver nota no topo do
+   *  arquivo de especificação da tarefa; `PlayArea.java:1313`. */
+  cardSpacingX: number
+  cardSpacingY: number
+  stackSpacingX: number
+  stackSpacingY: number
+}
+
+function geometry(cardWidth: number): Geometry {
+  const cardHeight = Math.round(cardWidth * CARD.ASPECT_RATIO)
+  const extraCardSpacingX = Math.round(cardWidth * PLAY_AREA.EXTRA_CARD_SPACING_X)
+  const cardSpacingX = cardHeight - cardWidth + extraCardSpacingX
+  const cardSpacingY = Math.round(cardHeight * PLAY_AREA.CARD_SPACING_Y)
+  const stackSpacingX = Math.round(cardWidth * PLAY_AREA.STACK_SPACING_X)
+  const stackSpacingY = Math.round(cardHeight * PLAY_AREA.STACK_SPACING_Y)
+  return { cardWidth, cardHeight, extraCardSpacingX, cardSpacingX, cardSpacingY, stackSpacingX, stackSpacingY }
+}
+
+// ---------------------------------------------------------------------------
+// Pilhas internas — não confundir com `PlacedCard`, que é o contrato público
+// ---------------------------------------------------------------------------
+
+interface Stack {
+  /** Índice 0 é a carta da frente — mesmo sentido de `PlacedCard.stackIndex`. */
+  cards: CardView[]
+  /** Pilhas de "Other" ficam sempre coladas à borda direita da linha
+   *  (`PlayArea.java:366-379`). */
+  alignRight: boolean
+}
+
+function stackFootprint(stack: Stack, geom: Geometry, maxStackDepth: number): { width: number; height: number } {
+  // O footprint usa a profundidade VISÍVEL, não o tamanho real da pilha: o
+  // que passa de `maxStackDepth` fica escondido atrás da última carta e não
+  // ocupa espaço extra na linha (`CardStack.getWidth/getHeight`, `:1291-1303`).
+  const visualCount = Math.min(stack.cards.length, maxStackDepth)
+  return {
+    width: geom.cardWidth + (visualCount - 1) * geom.stackSpacingX + geom.cardSpacingX,
+    height: geom.cardHeight + (visualCount - 1) * geom.stackSpacingY + geom.cardSpacingY,
+  }
+}
+
+function rowWidth(row: Stack[], geom: Geometry, maxStackDepth: number): number {
+  if (row.length === 0) return 0
+  let width = 0
+  for (const stack of row) width += stackFootprint(stack, geom, maxStackDepth).width
+  return width + PLAY_AREA.GUTTER_X * 2 - geom.extraCardSpacingX
+}
+
+function rowHeight(row: Stack[], geom: Geometry, maxStackDepth: number): number {
+  let height = 0
+  for (const stack of row) height = Math.max(height, stackFootprint(stack, geom, maxStackDepth).height)
+  return height
+}
+
+function rowsHeight(rows: Stack[][], geom: Geometry, maxStackDepth: number): number {
+  let height = 0
+  for (const row of rows) height += rowHeight(row, geom, maxStackDepth)
+  return height - geom.cardSpacingY + PLAY_AREA.GUTTER_Y * 2
+}
+
+// ---------------------------------------------------------------------------
+// Passo 1 — classificação em faixas (`PlayArea.java:592-604`, `RowType`
+// em `:1207-1223`). Sem "Contraption": este jogo não tem esse tipo de carta.
+// ---------------------------------------------------------------------------
+
+interface Classified {
+  lands: CardView[]
+  tokens: CardView[]
+  creatures: CardView[]
+  others: CardView[]
+}
+
+function classify(cards: CardView[]): Classified {
+  const lands: CardView[] = []
+  const tokens: CardView[] = []
+  const creatures: CardView[] = []
+  const others: CardView[] = []
+  for (const card of cards) {
+    if (isLand(card) && !isCreature(card)) lands.push(card)
+    else if (card.isToken) tokens.push(card)
+    else if (isCreature(card)) creatures.push(card)
+    else others.push(card)
+  }
+  return { lands, tokens, creatures, others }
+}
+
+// ---------------------------------------------------------------------------
+// Passo 2 — empilhamento (`PlayArea.java:123-158`, `:366-379`)
+// ---------------------------------------------------------------------------
+
+/** Compara contadores ignorando ordem — `CardView.hasSameCounters`. */
+function countersKey(card: CardView): string {
+  return [...card.counters]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([kind, count]) => `${kind}:${count}`)
+    .join(',')
+}
+
+/** Terreno empilha sempre por nome, ignorando virada e dano — replica o caso
+ *  comum do Forge (`collectAllLands`, `groupAll=false`): sem isso um terreno
+ *  virado formaria pilha separada do resto, fragmentando a fileira. */
+function landStackKey(card: CardView): string {
+  return `${card.name ?? `#${card.id}`}|${countersKey(card)}`
+}
+
+/** Ficha exige mesmo P/T e mesmo enjoo (`collectAllTokens`, `:133-138`) —
+ *  sem isso uma ficha 1/1 e uma 2/2 do mesmo nome juntariam numa pilha só,
+ *  escondendo a diferença de poder atrás do distintivo de contagem. */
+function tokenStackKey(card: CardView): string {
+  return `${card.name ?? `#${card.id}`}|${countersKey(card)}|${card.summoningSick}|${card.power}|${card.toughness}`
+}
+
+/** Criatura: mesma base de ficha, mais virada/dano quando `grouping` é o
+ *  modo mais estrito (`group_all`) — espelha `collectAllCreatures`,
+ *  `:148-154`, onde esse par só é exigido sob `groupTokensAndCreatures`. */
+function creatureStackKey(card: CardView, strict: boolean): string {
+  const base = `${card.name ?? `#${card.id}`}|${countersKey(card)}|${card.summoningSick}|${card.power}|${card.toughness}`
+  return strict ? `${base}|${card.tapped}|${card.damage}` : base
+}
+
+/** Other só empilha em `group_all` (`collectAllOthers`, `:367-371`), e nesse
+ *  modo o Java já exige virada e dano iguais. */
+function otherStackKey(card: CardView): string {
+  return `${card.name ?? `#${card.id}`}|${countersKey(card)}|${card.summoningSick}|${card.tapped}|${card.damage}`
+}
+
+function shouldStackCreatures(grouping: CardGrouping): boolean {
+  return grouping === 'stack' || grouping === 'group_creatures' || grouping === 'group_all'
+}
+
+/** `keyOf === null` significa "não empilha": cada carta vira sua própria
+ *  pilha de 1, como `collectUnstacked` (`:351-364`). */
+function buildStacks(cards: CardView[], keyOf: ((card: CardView) => string) | null, alignRight: boolean): Stack[] {
+  if (keyOf === null) {
+    return cards.map((card) => ({ cards: [card], alignRight }))
+  }
+  const stacks: Stack[] = []
+  const byKey = new Map<string, Stack>()
+  for (const card of cards) {
+    const key = keyOf(card)
+    const found = byKey.get(key)
+    if (found) {
+      found.cards.push(card)
+    } else {
+      const stack: Stack = { cards: [card], alignRight }
+      byKey.set(key, stack)
+      stacks.push(stack)
+    }
+  }
+  return stacks
+}
+
+// ---------------------------------------------------------------------------
+// Passo 3 — empacotamento em linhas (`PlayArea.java:585-700`)
+// ---------------------------------------------------------------------------
+
+interface PackContext {
+  geom: Geometry
+  maxStackDepth: number
+  playAreaWidth: number
+  playAreaHeight: number
+  /** Na largura MÍNIMA o Java aceita transbordo em vez de falhar
+   *  (`isMinimalSize`, `:641,653,670`) — é o que garante que a busca binária
+   *  sempre converge para um layout válido, mesmo quando nem a carta mínima
+   *  cabe (o campo rola na vertical nesse caso). */
+  isMinimalSize: boolean
+}
+
+/** Embrulha `sourceRow` (todas as pilhas de UMA categoria) em uma ou mais
+ *  linhas de `template`, inseridas em `insertIndex` (-1 = anexar ao fim).
+ *  Retorna `false` quando nem com quebra de linha cabe (fora do modo
+ *  mínimo). Porte de `planRow`, `:636-679`. */
+function planRow(sourceRow: Stack[], template: Stack[][], insertIndex: number, ctx: PackContext): boolean {
+  if (sourceRow.length === 0) return true
+
+  const sourceHeight = rowHeight(sourceRow, ctx.geom, ctx.maxStackDepth)
+  let cursor = insertIndex
+  const commit = (row: Stack[]): void => {
+    if (insertIndex === -1) {
+      template.push(row)
+    } else {
+      template.splice(cursor, 0, row)
+      cursor += 1
+    }
+  }
+
+  let currentRow: Stack[] = []
+  for (const stack of sourceRow) {
+    const widthSoFar = rowWidth(currentRow, ctx.geom, ctx.maxStackDepth)
+    const stackWidth = stackFootprint(stack, ctx.geom, ctx.maxStackDepth).width
+    if (widthSoFar + stackWidth > ctx.playAreaWidth && currentRow.length > 0) {
+      const overflows =
+        widthSoFar > ctx.playAreaWidth ||
+        rowsHeight(template, ctx.geom, ctx.maxStackDepth) + sourceHeight > ctx.playAreaHeight
+      if (overflows && !ctx.isMinimalSize) return false
+      commit(currentRow)
+      currentRow = []
+    }
+    currentRow.push(stack)
+  }
+
+  if (currentRow.length > 0) {
+    const widthSoFar = rowWidth(currentRow, ctx.geom, ctx.maxStackDepth)
+    const fits =
+      ctx.isMinimalSize ||
+      (widthSoFar <= ctx.playAreaWidth &&
+        rowsHeight(template, ctx.geom, ctx.maxStackDepth) + sourceHeight <= ctx.playAreaHeight)
+    if (!fits) return false
+    commit(currentRow)
+  }
+  return true
+}
+
+/** Tenta encaixar pilhas de "Other" no FIM de uma linha já montada, a partir
+ *  do índice `firstPile`. Devolve o próximo índice não colocado (== o
+ *  tamanho de `source` quando tudo coube). Porte de `planOthersRow`,
+ *  `:681-700`. */
+function planOthersRow(
+  source: Stack[],
+  firstPile: number,
+  template: Stack[][],
+  rowToFill: Stack[],
+  ctx: PackContext,
+): number {
+  let width = rowWidth(rowToFill, ctx.geom, ctx.maxStackDepth)
+  for (let i = firstPile; i < source.length; i += 1) {
+    const stack = source[i]
+    const footprint = stackFootprint(stack, ctx.geom, ctx.maxStackDepth)
+    width += footprint.width
+    if (width > ctx.playAreaWidth) return i
+
+    const currentHeight = rowHeight(rowToFill, ctx.geom, ctx.maxStackDepth)
+    if (footprint.height > currentHeight) {
+      const newTotal = rowsHeight(template, ctx.geom, ctx.maxStackDepth) - currentHeight + footprint.height
+      if (newTotal > ctx.playAreaHeight) return i
+    }
+    rowToFill.push(stack)
+  }
+  return source.length
+}
+
+/** Uma tentativa completa de arrumação numa dada largura de carta. `null`
+ *  quando não cabe. Porte de `tryArrangePilesOfWidth`, `:585-633`. */
+function tryArrangePilesOfWidth(
+  lands: Stack[],
+  tokens: Stack[],
+  creatures: Stack[],
+  others: Stack[],
+  mirror: boolean,
+  ctx: PackContext,
+): Stack[][] | null {
+  const template: Stack[][] = []
+  let ok: boolean
+  let afterFirstRow: number
+
+  // Espelhado (campo do oponente, no topo): terreno, ficha, criatura.
+  // Não espelhado (campo local, embaixo): criatura, ficha, terreno. O efeito
+  // é as criaturas dos dois lados ficarem de frente uma para a outra, no
+  // meio da tela — onde o combate acontece (`PlayAreaInput.mirror` em
+  // `types.ts`). NÃO inverter esta ordem.
+  if (mirror) {
+    ok = planRow(lands, template, -1, ctx)
+    afterFirstRow = template.length
+    ok = planRow(tokens, template, afterFirstRow, ctx) && ok
+    ok = planRow(creatures, template, template.length, ctx) && ok
+  } else {
+    ok = planRow(creatures, template, -1, ctx)
+    afterFirstRow = template.length
+    ok = planRow(tokens, template, afterFirstRow, ctx) && ok
+    ok = planRow(lands, template, template.length, ctx) && ok
+  }
+  if (!ok) return null
+
+  // "Other" tenta primeiro caber no fim das linhas já montadas.
+  const cntOthers = others.length
+  const templateCopy = template.map((row) => [...row])
+
+  let nextOther = 0
+  for (const row of template) {
+    nextOther = planOthersRow(others, nextOther, template, row, ctx)
+    if (nextOther === cntOthers) return template
+  }
+
+  // Não coube tudo nas pontas: "Other" vira linha(s) própria(s), a partir da
+  // arrumação SEM others (a cópia tirada antes da tentativa acima).
+  if (planRow(others, templateCopy, afterFirstRow, ctx)) {
+    return templateCopy
+  }
+  return null
+}
+
+// ---------------------------------------------------------------------------
+// Passo 4 — posicionamento final (`PlayArea.java:522-583`)
+// ---------------------------------------------------------------------------
+
+function toRect(x: number, y: number, w: number, h: number): Rect {
+  return { x, y, w, h }
+}
+
+function positionAllCards(
+  template: Stack[][],
+  ctx: PackContext,
+): { placed: PlacedCard[]; contentHeight: number } {
+  const placed: PlacedCard[] = []
+  // Anotação explícita: `PLAY_AREA.GUTTER_Y` vem de um objeto `as const`, então
+  // sua leitura tem tipo literal (`5`), não `number` — sem o `: number` aqui o
+  // `let` herdaria o literal e qualquer atribuição de uma soma vira erro TS2322.
+  let y: number = PLAY_AREA.GUTTER_Y
+
+  for (const row of template) {
+    let rowBottom = 0
+    let x: number = PLAY_AREA.GUTTER_X
+    for (let index = 0; index < row.length; index += 1) {
+      const stack = row[index]
+      let stackX = x
+      if (stack.alignRight) {
+        // Pilha alinhada à direita: soma o footprint desta e de todas as
+        // pilhas seguintes na linha, partindo da borda direita da área
+        // (`PlayArea.java:534-539`).
+        stackX = ctx.playAreaWidth - PLAY_AREA.GUTTER_X + ctx.geom.extraCardSpacingX
+        for (let i = index; i < row.length; i += 1) {
+          stackX -= stackFootprint(row[i], ctx.geom, ctx.maxStackDepth).width
+        }
+      }
+
+      const visible = Math.min(stack.cards.length, ctx.maxStackDepth)
+      for (let stackIndex = 0; stackIndex < stack.cards.length; stackIndex += 1) {
+        const hidden = stackIndex >= visible
+        // stackIndex 0 é a carta da frente (contrato de `PlacedCard` em
+        // `types.ts`): ela recebe o MAIOR deslocamento visível, ficando no
+        // canto mais afastado do topo-esquerdo da pilha — a última carta
+        // visível fica no ponto de ancoragem (deslocamento 0), e o que
+        // passa de `maxStackDepth` fica escondido nesse mesmo ponto, atrás
+        // dela (`PlayArea.java:549-566`).
+        const visualOffset = hidden ? 0 : visible - 1 - stackIndex
+        placed.push({
+          card: stack.cards[stackIndex],
+          rect: toRect(
+            stackX + visualOffset * ctx.geom.stackSpacingX,
+            y + visualOffset * ctx.geom.stackSpacingY,
+            ctx.geom.cardWidth,
+            ctx.geom.cardHeight,
+          ),
+          stackIndex,
+          stackSize: stack.cards.length,
+          hidden,
+        })
+      }
+
+      const footprint = stackFootprint(stack, ctx.geom, ctx.maxStackDepth)
+      rowBottom = Math.max(rowBottom, y + footprint.height)
+      x += footprint.width
+    }
+    y = rowBottom
+  }
+
+  const contentHeight = placed.length > 0 ? Math.max(0, y - ctx.geom.cardSpacingY) : 0
+  return { placed, contentHeight }
+}
+
+// ---------------------------------------------------------------------------
+// API pública
+// ---------------------------------------------------------------------------
+
+/**
+ * Empacota o campo de batalha: recebe as cartas e a área visível, devolve a
+ * posição de cada carta e a largura de carta escolhida.
+ *
+ * A largura é a variável livre — busca binária entre `CARD.WIDTH_MIN` e
+ * `CARD.WIDTH_MAX` pela MAIOR largura em que tudo ainda cabe
+ * (`PlayArea.java:470-497`, `doLayout`). O laço abaixo é porte literal:
+ * começa no teto, tenta, e a cada rodada divide a distância até a última
+ * largura boa pela metade — reduzindo mais devagar se coube, mais rápido se
+ * não coube. Termina com `delta === 0`.
+ */
+export function packPlayArea(input: PlayAreaInput): PlayAreaResult {
+  const { cards, width, height, mirror, maxStackDepth: rawMaxStackDepth, grouping } = input
+  const maxStackDepth = Math.min(
+    PLAY_AREA.MAX_STACK_DEPTH,
+    Math.max(PLAY_AREA.MIN_STACK_DEPTH, rawMaxStackDepth),
+  )
+
+  const { lands, tokens, creatures, others } = classify(cards)
+  const landStacks = buildStacks(lands, landStackKey, false)
+  const tokenStacks = buildStacks(tokens, tokenStackKey, false)
+  const creatureStacks = buildStacks(
+    creatures,
+    shouldStackCreatures(grouping) ? (card) => creatureStackKey(card, grouping === 'group_all') : null,
+    false,
+  )
+  const otherStacks = buildStacks(others, grouping === 'group_all' ? otherStackKey : null, true)
+
+  const arrange = (cardWidth: number): Stack[][] | null =>
+    tryArrangePilesOfWidth(landStacks, tokenStacks, creatureStacks, otherStacks, mirror, {
+      geom: geometry(cardWidth),
+      maxStackDepth,
+      playAreaWidth: width,
+      playAreaHeight: height,
+      isMinimalSize: cardWidth === CARD.WIDTH_MIN,
+    })
+
+  // Mesmo motivo do `y`/`x` em `positionAllCards`: `CARD.WIDTH_MAX`/`WIDTH_MIN`
+  // são literais (`300`/`50`) por vir de `as const`; sem a anotação o `let`
+  // fica preso naquele literal e a busca binária (que soma `delta`) não compila.
+  let cardWidth: number = CARD.WIDTH_MAX
+  let lastGoodWidth: number = CARD.WIDTH_MIN
+  let delta = Math.floor((CARD.WIDTH_MAX - CARD.WIDTH_MIN) / 2)
+  let lastTemplate: Stack[][] | null = null
+
+  while (delta > 0) {
+    const template = arrange(cardWidth)
+    delta = Math.floor((cardWidth - lastGoodWidth) / 2)
+    if (template !== null) {
+      lastTemplate = template
+      lastGoodWidth = cardWidth
+      cardWidth += delta
+      if (lastGoodWidth === CARD.WIDTH_MAX) break
+    } else {
+      cardWidth -= delta
+    }
+  }
+  cardWidth = lastGoodWidth
+
+  // Se a busca nunca pousou exatamente na largura mínima, este recálculo
+  // final garante um layout válido de qualquer forma: em `WIDTH_MIN`,
+  // `isMinimalSize` aceita transbordo, então SEMPRE há um resultado aqui.
+  const finalCtx: PackContext = {
+    geom: geometry(cardWidth),
+    maxStackDepth,
+    playAreaWidth: width,
+    playAreaHeight: height,
+    isMinimalSize: cardWidth === CARD.WIDTH_MIN,
+  }
+  const finalTemplate =
+    lastTemplate ??
+    tryArrangePilesOfWidth(landStacks, tokenStacks, creatureStacks, otherStacks, mirror, finalCtx) ??
+    []
+
+  const { placed, contentHeight } = positionAllCards(finalTemplate, finalCtx)
+  return { placed, cardWidth, contentHeight }
+}

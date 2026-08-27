@@ -1,0 +1,365 @@
+/*
+ * O VField do Forge desktop: coluna de identidade (retrato + painel de
+ * detalhes) e trilha de fases.
+ *
+ * As cores e a fonte vêm de `skin.ts` (`FSkin.Colors`/`FORGE_FONT_STACK`) via
+ * custom property, aplicadas pelos componentes TSX na raiz de cada árvore
+ * (`Field.tsx`, `PlayerDetailsPanel.tsx`, `PhaseTrack.tsx`) — esta folha é CSS
+ * puro e não importa TypeScript, então skin.ts chega até aqui só assim. Todo
+ * `var()` abaixo tem um valor de reserva igual ao hex de `skin.ts`, para que
+ * cada peça continue legível se for montada isolada (teste, storybook) sem
+ * passar pela raiz que define a variável.
+ */
+
+.forge-field {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  font-family: var(--forge-font, 'Jost', system-ui, sans-serif);
+  color: var(--forge-text, #fff);
+}
+
+/* Assento que perdeu esmaece — CSS transition simples: é um estado binário e
+   raro, não precisa da camada `motion`. */
+.forge-field--lost {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+  transition:
+    opacity 260ms ease,
+    filter 260ms ease;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Coluna lateral: retrato em cima, painel de detalhes embaixo             */
+/* ---------------------------------------------------------------------- */
+
+.forge-field__side {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  height: 100%;
+  background: var(--forge-theme, rgb(26 26 26 / 0.878));
+}
+
+/* Campo do oponente: espelhado, o retrato desce para o meio da tela — os
+   dois avatares ficam de frente um para o outro. */
+.forge-field__side--mirror {
+  flex-direction: column-reverse;
+}
+
+.forge-field__avatar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+/* `VField.java:130-135` — retrato em `100%-6px` de largura. A altura sai do
+   espaço que sobra depois da faixa de vida (`FIELD.LIFE_BAR_H`), não do
+   `100%-23px` literal do Java: aqui a faixa de vida tem altura FIXA em px
+   dentro de uma coluna de altura FLUIDA (`%`), e descontar exatamente a
+   altura da faixa é o que faz as duas somarem 100% sem sobra nem buraco. */
+.forge-field__portrait {
+  flex: 1 1 auto;
+  width: calc(100% - 6px);
+  margin: 0 auto;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--forge-borders, rgb(255 255 255 / 0.388));
+  /* Referência para `4cqw` das iniciais logo abaixo — sem isso o `cqw`
+     resolveria contra o container ancestral mais próximo que declarar
+     `container-type` (fora deste diretório, imprevisível daqui). */
+  container-type: inline-size;
+}
+
+.forge-field__initials {
+  font-weight: 700;
+  font-size: clamp(20px, 4cqw, 42px);
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
+  user-select: none;
+}
+
+/* `FIELD.LIFE_BAR_H = 20px` — faixa fixa, largura total, logo abaixo do retrato. */
+.forge-field__life-bar {
+  flex: 0 0 auto;
+  width: 100%;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.55);
+  position: relative;
+}
+
+.forge-field__life-value {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1;
+  color: #fff;
+}
+
+/* Veneno/energia/experiência > 0: a vida encolhe para 50% e divide a linha —
+   `VField.java:250,269,288,307,326`. Só veneno existe no protocolo hoje (ver
+   nota de desvio em `Field.tsx`). */
+.forge-field__life-value--split {
+  flex: 1 1 50%;
+  border-right: 1px solid var(--forge-borders, rgb(255 255 255 / 0.388));
+}
+
+.forge-field__poison-value {
+  flex: 1 1 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--forge-poison, #8bc34a);
+}
+
+/* `CRITICAL.LIFE`/`CRITICAL.POISON` (`skin.ts`) — abaixo/igual do limite, vermelho. */
+.forge-field__life-bar--critical .forge-field__life-value {
+  color: var(--forge-life-loss, #e0574f);
+}
+
+.forge-field__poison-value--critical {
+  color: var(--forge-life-loss, #e0574f) !important;
+}
+
+/* Pulso curto ao mudar de vida — vermelho ao perder, verde-água ao ganhar.
+   `--forge-flash` muda por modificador; o keyframe é um só. */
+@keyframes forge-life-flash {
+  0% {
+    box-shadow: inset 0 0 0 0 transparent;
+  }
+  35% {
+    box-shadow: inset 0 0 0 3px var(--forge-flash, transparent);
+  }
+  100% {
+    box-shadow: inset 0 0 0 0 transparent;
+  }
+}
+
+.forge-field__life-bar--gain {
+  --forge-flash: var(--forge-life-gain, #3ecf8e);
+  animation: forge-life-flash 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.forge-field__life-bar--loss {
+  --forge-flash: var(--forge-life-loss, #e0574f);
+  animation: forge-life-flash 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .forge-field__life-bar--gain,
+  .forge-field__life-bar--loss {
+    animation: none;
+  }
+}
+
+/* `PlayerDetailsPanel.java:117-124` — 1px de gap à esquerda, citado na
+   especificação; o resto da altura (`FIELD.DETAILS_H`) chega por `style`
+   inline em `Field.tsx`, junto de `FIELD.AVATAR_H` no retrato acima. */
+.forge-field__details {
+  flex: 0 0 auto;
+  width: 100%;
+  margin-left: 1px;
+  overflow: hidden;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Trilha de fases                                                         */
+/* ---------------------------------------------------------------------- */
+
+.forge-field__phases {
+  flex: 0 0 auto;
+  height: 100%;
+}
+
+.forge-phase-track {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.forge-phase-chip {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  margin: 0;
+  padding: 0;
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  background: var(--forge-phase-inactive-disabled, #504c49);
+  color: #f2f2f2;
+  transition:
+    background-color 160ms cubic-bezier(0.65, 0, 0.35, 1),
+    color 160ms cubic-bezier(0.65, 0, 0.35, 1),
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.forge-phase-chip:not(:first-child) {
+  border-top: 1px solid var(--forge-borders, rgb(255 255 255 / 0.388));
+}
+
+.forge-phase-chip:active {
+  transform: scale(0.97);
+}
+
+/* As quatro cores de `SKIN.PHASE_*` — duas perguntas independentes (fase de
+   agora? parada armada?) cruzadas em quatro estados, não dois. Texto escuro
+   sobre os três claros, claro só sobre o cinza-castanho `inactive-disabled`. */
+.forge-phase-chip--active-enabled {
+  background: var(--forge-phase-active-enabled, #ffdd4a);
+  color: #1a1a1a;
+}
+
+.forge-phase-chip--active-disabled {
+  background: var(--forge-phase-active-disabled, #ffdc97);
+  color: #1a1a1a;
+}
+
+.forge-phase-chip--inactive-enabled {
+  background: var(--forge-phase-inactive-enabled, #3cabc7);
+  color: #0a1a1e;
+}
+
+.forge-phase-chip--inactive-disabled {
+  background: var(--forge-phase-inactive-disabled, #504c49);
+  color: #f2f2f2;
+}
+
+/* Realce deslizante: em vez da cor saltar de um degrau para o outro, este
+   selo (presente só no degrau ativo) tem o MESMO `layoutId` em toda
+   renderização — o `motion` anima o FLIP entre a posição antiga e a nova. */
+.forge-phase-chip__glow {
+  position: absolute;
+  inset: 2px;
+  border-radius: 3px;
+  background: var(--forge-phase-active-enabled, #ffdd4a);
+  opacity: 0.55;
+  mix-blend-mode: screen;
+  box-shadow: 0 0 10px 1px var(--forge-phase-active-enabled, #ffdd4a);
+  pointer-events: none;
+}
+
+.forge-phase-chip__label {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Campo de batalha — só reserva o espaço, quem desenha é `children`.      */
+/* ---------------------------------------------------------------------- */
+
+.forge-field__table {
+  flex: 1 1 auto;
+  height: 100%;
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Painel de detalhes: 7 linhas × 2 células                                */
+/* ---------------------------------------------------------------------- */
+
+.forge-details {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--forge-theme, rgb(26 26 26 / 0.878));
+}
+
+.forge-details__row {
+  flex: 1 1 0;
+  display: flex;
+  justify-content: space-between;
+}
+
+/* Linha alternada — `SKIN.ZEBRA`, visível no recorte de referência nas
+   linhas 2, 4 e 6 (cemitério/exílio, extra/sideboard, preto/vermelho). */
+.forge-details__row:nth-child(even) {
+  background: var(--forge-zebra, #213d49);
+}
+
+.forge-details__row:not(:first-child) {
+  border-top: 1px solid var(--forge-borders, rgb(255 255 255 / 0.388));
+}
+
+/* Cada célula é 50% menos 4px — `PlayerDetailsPanel.java:117-124`. */
+.forge-detail-cell {
+  position: relative;
+  flex: 0 0 calc(50% - 4px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 6px;
+  overflow: hidden;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  color: var(--forge-text, #fff);
+  text-align: right;
+  cursor: default;
+  transition:
+    background-color 160ms ease-out,
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.forge-detail-cell--clickable {
+  cursor: pointer;
+}
+
+.forge-detail-cell--clickable:hover {
+  background: rgb(255 255 255 / 0.07);
+}
+
+.forge-detail-cell--clickable:active {
+  transform: scale(0.97);
+}
+
+/* Ícone como FUNDO da célula — `iconInBackground()`, `PlayerDetailsPanel.java:187-191`. */
+.forge-detail-cell__icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.38;
+  pointer-events: none;
+  /* Base quadrada para o disco de mana (`ManaSymbol size="1em"`): `em` vale o
+     mesmo em largura e altura, ao contrário de `%`, que distorceria o
+     círculo porque a célula não é quadrada. */
+  font-size: 26px;
+}
+
+.forge-detail-cell__icon svg {
+  width: 68%;
+  height: 68%;
+}
+
+/* Número por cima do ícone, alinhado à direita — `fontAlign(RIGHT)`,
+   `FONT_SIZE.detailLabel = 14` (`skin.ts`). */
+.forge-detail-cell__count {
+  position: relative;
+  z-index: 1;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1;
+}

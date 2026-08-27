@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { CardView } from '../../../types/protocol.ts'
+import { CARD, PLAY_AREA } from '../skin.ts'
+import type { PlayAreaInput, PlayAreaResult } from '../types.ts'
+import { packPlayArea } from './empacotarCampo.ts'
+
+function card(id: number, overrides: Partial<CardView> = {}): CardView {
+  return {
+    id,
+    name: `Card${id}`,
+    manaCost: null,
+    manaValue: 0,
+    typeLine: null,
+    oracleText: null,
+    flavorText: null,
+    colors: 0,
+    power: null,
+    toughness: null,
+    basePower: null,
+    baseToughness: null,
+    loyalty: null,
+    damage: 0,
+    tapped: false,
+    faceDown: false,
+    summoningSick: false,
+    attacking: null,
+    blocking: [],
+    blockedBy: [],
+    counters: [],
+    keywords: [],
+    attachedTo: null,
+    attachments: [],
+    isToken: false,
+    controller: 0,
+    owner: 0,
+    zone: 'Battlefield',
+    artKey: null,
+    rarity: null,
+    setCode: null,
+    isLegalTarget: false,
+    isActionable: false,
+    isCommander: false,
+    commanderTax: null,
+    ...overrides,
+  }
+}
+
+function baseInput(overrides: Partial<PlayAreaInput> = {}): PlayAreaInput {
+  return {
+    cards: [],
+    width: 1200,
+    height: 800,
+    mirror: false,
+    maxStackDepth: PLAY_AREA.DEFAULT_STACK_DEPTH,
+    grouping: 'stack',
+    ...overrides,
+  }
+}
+
+function rectOf(result: PlayAreaResult, id: number) {
+  const placed = result.placed.find((p) => p.card.id === id)
+  assert.ok(placed, `carta ${id} deveria estar posicionada`)
+  return placed.rect
+}
+
+test('campo vazio nao estoura e devolve resultado valido', () => {
+  const result = packPlayArea(baseInput({ cards: [] }))
+  assert.equal(result.placed.length, 0)
+  assert.ok(result.contentHeight >= 0)
+  assert.ok(result.cardWidth >= CARD.WIDTH_MIN)
+  assert.ok(result.cardWidth <= CARD.WIDTH_MAX)
+})
+
+test('mirror inverte a ordem das faixas: terreno acima da criatura quando espelhado', () => {
+  const land = card(1, { typeLine: 'Basic Land — Island', name: 'Island' })
+  const creature = card(2, { typeLine: 'Creature — Bird', name: 'Crow', power: 1, toughness: 1 })
+
+  const notMirrored = packPlayArea(baseInput({ cards: [land, creature], mirror: false, width: 2000, height: 1200 }))
+  const mirrored = packPlayArea(baseInput({ cards: [land, creature], mirror: true, width: 2000, height: 1200 }))
+
+  // Nao espelhado (campo local): criatura vem antes de terreno -> criatura mais acima (y menor).
+  assert.ok(rectOf(notMirrored, 2).y < rectOf(notMirrored, 1).y)
+  // Espelhado (campo do oponente): terreno vem antes de criatura -> terreno mais acima.
+  assert.ok(rectOf(mirrored, 1).y < rectOf(mirrored, 2).y)
+})
+
+test('profundidade da pilha respeita maxStackDepth e marca o excedente como hidden', () => {
+  const lands = [1, 2, 3, 4, 5].map((id) => card(id, { typeLine: 'Basic Land — Forest', name: 'Forest' }))
+  const result = packPlayArea(baseInput({ cards: lands, maxStackDepth: 2, width: 2000, height: 1200 }))
+
+  assert.equal(result.placed.length, 5)
+  const visible = result.placed.filter((p) => !p.hidden)
+  const hidden = result.placed.filter((p) => p.hidden)
+  assert.equal(visible.length, 2)
+  assert.equal(hidden.length, 3)
+  for (const p of result.placed) assert.equal(p.stackSize, 5)
+})
+
+test('a largura escolhida cabe na area visivel quando ha espaco de sobra', () => {
+  const cards = [1, 2, 3].map((id) => card(id, { typeLine: 'Artifact', name: `Relic${id}` }))
+  const width = 2000
+  const height = 1200
+  const result = packPlayArea(baseInput({ cards, width, height }))
+
+  // Com folga generosa a busca binaria deve convergir para a largura maxima.
+  assert.equal(result.cardWidth, CARD.WIDTH_MAX)
+  for (const p of result.placed) {
+    assert.ok(p.rect.x + p.rect.w <= width)
+    assert.ok(p.rect.y + p.rect.h <= height)
+  }
+})
+
+test('pilhas de Other ficam alinhadas a direita da linha', () => {
+  const artifact = card(1, { typeLine: 'Artifact', name: 'Sol Ring' })
+  const width = 1000
+  const result = packPlayArea(baseInput({ cards: [artifact], width, height: 800 }))
+
+  const rect = rectOf(result, 1)
+  assert.ok(rect.x + rect.w <= width)
+  // Colada a direita: fica no metade direita da area, longe da margem esquerda.
+  assert.ok(rect.x > width / 2)
+})

@@ -1,0 +1,235 @@
+/*
+ * O dock do Forge desktop: células absolutas dentro de um container relativo,
+ * cabeçalho de abas, alça de redimensionamento e a prévia de drop.
+ *
+ * Os números (`--dock-head-h`, `--dock-tab-radius`, ...) e as cores
+ * (`--dock-color-*`) chegam via `style` inline em `Dock.tsx`, lidos direto de
+ * `skin.ts` — nenhum valor aqui é reescrito à mão. Mude um, mude só lá.
+ */
+
+.dock {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans, system-ui, sans-serif);
+}
+
+/*
+ * Corpo da célula: fundo NÃO opaco (`SKIN.THEME` a 224/255) para a textura da
+ * mesa passar por baixo, sem canto arredondado (`DragCell.java:86`). A borda é
+ * um fio de luz (`SKIN.BORDERS` a 99/255), não uma linha branca — por isso
+ * `border` normal (que soma opacidade errada com o fundo) dá lugar a
+ * `box-shadow` inset, que fica por cima sem se misturar com o preenchimento.
+ */
+.dock-cell {
+  position: absolute;
+  background-color: var(--dock-color-theme);
+  box-shadow: inset 0 0 0 1px var(--dock-color-borders);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dock-cell__body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dock-cell__panel {
+  position: absolute;
+  inset: 0;
+}
+
+/*
+ * Alça de redimensionamento: DENTRO da célula (`DOCK.BORDER_T` a partir da
+ * aresta), não uma margem entre células — a fresta de 5px que parece margem é
+ * esta faixa. Invisível por padrão; só o cursor muda, para não desenhar uma
+ * linha que a célula vizinha não tem do lado dela.
+ */
+.dock-cell__handle {
+  position: absolute;
+  z-index: 5;
+}
+
+.dock-cell__handle--right {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--dock-border-t);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.dock-cell__handle--bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--dock-border-t);
+  cursor: row-resize;
+  touch-action: none;
+}
+
+/* Cabeçalho de abas: só existe quando a célula tem mais de um doc. */
+.dock-head {
+  position: relative;
+  flex: 0 0 var(--dock-head-h);
+  height: var(--dock-head-h);
+  display: flex;
+  align-items: stretch;
+  background-color: color-mix(in oklab, var(--dock-color-theme) 100%, white 6%);
+  touch-action: none;
+}
+
+/* Alça de arraste da célula inteira (`DragCell.java:414`), à esquerda das abas. */
+.dock-head__grip {
+  flex: 0 0 10px;
+  cursor: grab;
+  background-image: repeating-linear-gradient(
+    180deg,
+    var(--dock-color-borders) 0,
+    var(--dock-color-borders) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  opacity: 0.5;
+  margin: 5px 2px;
+}
+
+.dock-head__tabs {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  min-width: 0;
+  /* `DOCK.TAB_PADDING` — respiro entre a alça de arraste e a primeira aba;
+     o espaçamento ENTRE abas é `DOCK.TAB_MARGIN`, em `.dock-tab` abaixo. */
+  padding-left: var(--dock-tab-padding);
+}
+
+/*
+ * O retângulo colorido que desliza entre abas. Fica ATRÁS das abas (`z-index:
+ * 0`) e sozinho carrega a cor ativa — a aba ativa em si não pinta o próprio
+ * fundo (ver `.dock-tab--active` abaixo), senão haveria duas superfícies da
+ * mesma cor uma sobre a outra e o slide ficaria escondido debaixo do salto
+ * instantâneo do CSS.
+ */
+.dock-head__indicator {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 0;
+  background-color: var(--dock-color-active);
+  border-top-left-radius: var(--dock-tab-radius);
+  border-top-right-radius: var(--dock-tab-radius);
+}
+
+.dock-tab {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: var(--dock-tab-margin);
+  padding: var(--dock-tab-inset-y) var(--dock-tab-inset-x);
+  border: none;
+  border-top-left-radius: var(--dock-tab-radius);
+  border-top-right-radius: var(--dock-tab-radius);
+  background-color: var(--dock-color-inactive);
+  color: var(--dock-color-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dock-tab--active {
+  /* A cor ativa vem do `.dock-head__indicator` atrás. */
+  background-color: transparent;
+  font-weight: 700;
+}
+
+.dock-tab--measuring {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.dock-overflow {
+  position: relative;
+  flex: 0 0 var(--dock-overflow-w);
+  display: flex;
+}
+
+.dock-overflow__btn {
+  flex: 1 1 auto;
+  border: none;
+  background: color-mix(in oklab, var(--dock-color-theme) 100%, black 12%);
+  color: var(--dock-color-text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dock-overflow__menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 4px;
+  border-radius: var(--radius-sm, 6px);
+}
+
+.dock-overflow__item {
+  border: none;
+  background: transparent;
+  color: var(--dock-color-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.dock-overflow__item:hover,
+.dock-overflow__item:focus-visible {
+  background-color: var(--dock-color-active);
+}
+
+/* Fantasma que segue o cursor durante o arraste de uma aba. */
+.dock-ghost {
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  left: 0;
+  transform: translate(-50%, -140%);
+  padding: var(--dock-tab-inset-y) var(--dock-tab-inset-x);
+  border-radius: var(--dock-tab-radius);
+  background-color: var(--dock-color-active);
+  color: var(--dock-color-text);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Prévia translúcida do retângulo que vai nascer ao soltar a aba. */
+.dock-drop-preview {
+  position: absolute;
+  z-index: 50;
+  pointer-events: none;
+  background-color: color-mix(in oklab, var(--dock-color-active) 38%, transparent);
+  box-shadow: inset 0 0 0 2px var(--dock-color-active);
+}

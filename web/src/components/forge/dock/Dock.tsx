@@ -1,0 +1,841 @@
+/**
+ * O dock arrastável e redimensionável do Forge desktop.
+ *
+ * Célula = retângulo com uma ou mais abas (`DocId`). Arrasta a borda de uma
+ * célula e todas as que compartilham aquela aresta se movem juntas; arrasta
+ * uma aba (ou a alça do cabeçalho, que arrasta a célula inteira) até perto da
+ * borda de outra célula e ela DIVIDE; solta no meio e ela FUNDE como aba nova.
+ * Esvaziar uma célula fecha o buraco expandindo um vizinho.
+ *
+ * A geometria (`dockGeometry.ts`) não sabe de React; este arquivo só liga
+ * ponteiro a ela e decide o que animar. A única liberdade deliberada em
+ * relação ao Forge original é a animação — pedida explicitamente — descrita
+ * célula por célula abaixo.
+ */
+
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { clsx } from 'clsx'
+import type { CellRect, DockCell, DockLayout, DocId } from '../layout'
+import { layoutIsSound } from '../layout'
+import { DOCK, SKIN } from '../skin'
+import type { DockRenderer } from '../types'
+import {
+  activateTab,
+  cellPixelRect,
+  dropTab,
+  findSeam,
+  hitTestDropZone,
+  layoutPixelRects,
+  previewRectForZone,
+  resizeSeam,
+} from './dockGeometry'
+import type { DropZone, PxRect, Seam } from './dockGeometry'
+import './dock.css'
+
+const STORAGE_KEY = 'mtgpro.dock.v1'
+
+/** Curva de saída pedida na especificação — decelera sem quicar. */
+const EASE_OUT: [number, number, number, number] = [0.32, 0.72, 0, 1]
+const DUR_TAB = 0.16
+const DUR_SETTLE = 0.18
+const DUR_GHOST = 0.12
+const DUR_DROP_PREVIEW = 0.16
+/** Abaixo disto, pointerdown+pointerup numa aba é clique, não arraste. */
+const DRAG_THRESHOLD_PX = 5
+
+const EMPTY_DOC_SET: ReadonlySet<DocId> = new Set()
+const EMPTY_ID_SET: ReadonlySet<string> = new Set()
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+// ---------------------------------------------------------------------------
+// Persistência — `localStorage` é entrada hostil como qualquer outra: pode
+// vir de uma versão anterior do dock, ou de edição manual. Mesmo idioma de
+// `components/editor/deckStorage.ts`.
+// ---------------------------------------------------------------------------
+
+function isCellRect(value: unknown): value is CellRect {
+  if (typeof value !== 'object' || value === null) return false
+  // Depois do guard de objeto+não-nulo, ler propriedades arbitrárias exige
+  // dizer ao compilador que elas PODEM existir — mesmo idioma do
+  // `normalizarBaralho` de `deckStorage.ts` para JSON de origem externa.
+  const r = value as Record<string, unknown>
+  return (
+    typeof r.x === 'number' && typeof r.y === 'number' && typeof r.w === 'number' && typeof r.h === 'number'
+  )
+}
+
+function isDocIdLike(value: unknown): value is DocId {
+  // `DocId` é uma união de literais + dois padrões de template
+  // (`FIELD_${0|1|2|3}`/`HAND_${0|1|2|3}`, `layout.ts:26-37`) — replicar a
+  // união inteira em runtime duplicaria aquela lista aqui. String não-vazia
+  // basta: um valor que não corresponda a nenhum `DocId` real não casa com
+  // painel nenhum em `render`/`title` — a aba fica muda, não quebra a tela.
+  return typeof value === 'string' && value.length > 0
+}
+
+function isDockCell(value: unknown): value is DockCell {
+  if (typeof value !== 'object' || value === null) return false
+  const c = value as Record<string, unknown>
+  if (typeof c.id !== 'string') return false
+  if (!isCellRect(c.rect)) return false
+  if (!Array.isArray(c.docs)) return false
+  // Capturado numa variável local: o compilador só preserva o estreitamento
+  // de `.every(isDocIdLike)` daqui pra baixo em cima de UMA VARIÁVEL, não em
+  // cima de `c.docs` de novo — acesso a propriedade quebra a cadeia.
+  const docs = c.docs
+  if (docs.length === 0 || !docs.every(isDocIdLike)) return false
+  if (!isDocIdLike(c.active)) return false
+  if (!docs.includes(c.active)) return false
+  return true
+}
+
+function isDockLayout(value: unknown): value is DockLayout {
+  return Array.isArray(value) && value.every(isDockCell)
+}
+
+/**
+ * Restaura o layout salvo, ou `fallback` quando não há nada, o JSON está
+ * corrompido, ou o formato não é íntegro (`layoutIsSound`) — layout quebrado
+ * não pode deixar a mesa inutilizável.
+ */
+function loadStoredLayout(fallback: DockLayout): DockLayout {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    if (raw === null) return fallback
+    const parsed: unknown = JSON.parse(raw)
+    if (!isDockLayout(parsed)) return fallback
+    return layoutIsSound(parsed) ? parsed : fallback
+  } catch {
+    return fallback
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Estado de arraste
+// ---------------------------------------------------------------------------
+
+interface PendingTabDrag {
+  originCellId: string
+  docs: DocId[]
+  label: string
+  x: number
+  y: number
+}
+
+interface ResizeDrag {
+  kind: 'resize'
+  seam: Seam
+  startPointerLocal: { x: number; y: number }
+  startLayout: DockLayout
+}
+
+interface TabDrag {
+  kind: 'tab'
+  originCellId: string
+  docs: DocId[]
+  label: string
+  pointer: { x: number; y: number }
+  tilt: number
+  overTargetId: string | null
+  overZone: DropZone | null
+}
+
+type DragState = ResizeDrag | TabDrag
+
+// ---------------------------------------------------------------------------
+// Componente
+// ---------------------------------------------------------------------------
+
+export interface DockHandle {
+  /** Restaura o layout padrão (a prop `layout`) e apaga o que estava salvo. */
+  reset: () => void
+}
+
+export interface DockProps {
+  /** Layout padrão: usado quando não há nada válido salvo, e por `reset()`. */
+  layout: DockLayout
+  /** Desenha o conteúdo da aba ativa de uma célula, na área (px) que ela tem. */
+  render: DockRenderer
+  /** Chamado a cada mudança de layout — inclusive ao vivo, durante um resize. */
+  onLayoutChange?: (layout: DockLayout) => void
+  /**
+   * Rótulo de uma aba. Sem isto a aba mostra o próprio `DocId` cru: o dock
+   * não conhece nome de jogador nem contagem de pilha para montar o título
+   * "de verdade" (`docTitle`, em `layout.ts`, pede esse contexto) — quem
+   * monta a mesa é quem tem esse contexto, e passa a função já fechada
+   * sobre ele.
+   */
+  title?: (id: DocId) => string
+}
+
+export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
+  { layout: defaultLayout, render, onLayoutChange, title },
+  ref,
+) {
+  const reduced = useReducedMotion() === true
+  const containerRef = useRef<HTMLDivElement | null>(null)
+
+  const [layout, setLayout] = useState<DockLayout>(() => loadStoredLayout(defaultLayout))
+  const [area, setArea] = useState({ w: 0, h: 0 })
+  const [dragState, setDragState] = useState<DragState | null>(null)
+  const [justResized, setJustResized] = useState<ReadonlySet<string>>(EMPTY_ID_SET)
+
+  // Espelhos em ref para os listeners globais (montados uma vez só, abaixo)
+  // lerem o estado mais recente sem precisar reabrir a cada pointermove.
+  const layoutRef = useRef(layout)
+  useEffect(() => {
+    layoutRef.current = layout
+  }, [layout])
+
+  const dragStateRef = useRef<DragState | null>(null)
+  useEffect(() => {
+    dragStateRef.current = dragState
+  }, [dragState])
+
+  const pendingRef = useRef<PendingTabDrag | null>(null)
+
+  const titleFn = useCallback((id: DocId) => title?.(id) ?? id, [title])
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      reset: () => {
+        try {
+          window.localStorage.removeItem(STORAGE_KEY)
+        } catch {
+          // Indisponível: nada a limpar, o reset de estado abaixo já resolve.
+        }
+        setDragState(null)
+        setLayout(defaultLayout)
+      },
+    }),
+    [defaultLayout],
+  )
+
+  // Mede o container ANTES da primeira pintura (useLayoutEffect, não effect)
+  // para não haver um quadro com células em 0x0 antes do primeiro callback
+  // do ResizeObserver, que é assíncrono.
+  useLayoutEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    setArea({ w: rect.width, h: rect.height })
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (!entry) return
+      setArea({ w: entry.contentRect.width, h: entry.contentRect.height })
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // Notifica o dono a cada mudança — inclusive as intermediárias de um
+  // resize em andamento: é 1:1 com o mouse por especificação, então o
+  // callback também é ao vivo.
+  useEffect(() => {
+    onLayoutChange?.(layout)
+  }, [layout, onLayoutChange])
+
+  // Persistência com debounce: sem isto, um resize escreveria no
+  // `localStorage` a cada pointermove (60x/s). Só o estado assentado depois
+  // de uma pausa curta é gravado.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(layout))
+      } catch {
+        // Cota estourada ou bloqueado (aba anônima): o dock segue
+        // funcionando, só não sobrevive a um F5 — mesmo raciocínio de
+        // `deckStorage.ts`.
+      }
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [layout])
+
+  const onActivate = useCallback((cellId: string, doc: DocId) => {
+    setLayout((prev) => activateTab(prev, cellId, doc))
+  }, [])
+
+  const onTabPointerDown = useCallback(
+    (cellId: string, doc: DocId, e: ReactPointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0) return
+      pendingRef.current = {
+        originCellId: cellId,
+        docs: [doc],
+        label: titleFn(doc),
+        x: e.clientX,
+        y: e.clientY,
+      }
+    },
+    [titleFn],
+  )
+
+  const onGripPointerDown = useCallback(
+    (cellId: string, e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return
+      const cell = layoutRef.current.find((c) => c.id === cellId)
+      if (!cell) return
+      pendingRef.current = {
+        originCellId: cellId,
+        docs: cell.docs,
+        label: cell.docs.length > 1 ? `${cell.docs.length} abas` : titleFn(cell.docs[0]),
+        x: e.clientX,
+        y: e.clientY,
+      }
+    },
+    [titleFn],
+  )
+
+  const onResizePointerDown = useCallback(
+    (cellId: string, edge: 'right' | 'bottom', e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      const seam = findSeam(layoutRef.current, cellId, edge)
+      if (!seam) return
+      const rect = containerRef.current?.getBoundingClientRect()
+      if (!rect) return
+      setDragState({
+        kind: 'resize',
+        seam,
+        startPointerLocal: { x: e.clientX - rect.left, y: e.clientY - rect.top },
+        startLayout: layoutRef.current,
+      })
+    },
+    [],
+  )
+
+  // Par único de listeners globais para todo o ciclo de vida de um arraste —
+  // resize E aba/célula. Montado UMA VEZ: ler o estado atual via
+  // `dragStateRef`/`layoutRef` evita reabrir os listeners a cada
+  // pointermove, que é o que aconteceria se `dragState` estivesse nas deps.
+  useEffect(() => {
+    function onMove(e: globalThis.PointerEvent) {
+      const pending = pendingRef.current
+      if (pending && dragStateRef.current === null) {
+        const dx = e.clientX - pending.x
+        const dy = e.clientY - pending.y
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
+        pendingRef.current = null
+        setDragState({
+          kind: 'tab',
+          originCellId: pending.originCellId,
+          docs: pending.docs,
+          label: pending.label,
+          pointer: { x: e.clientX, y: e.clientY },
+          tilt: 0,
+          overTargetId: null,
+          overZone: null,
+        })
+        return
+      }
+
+      const drag = dragStateRef.current
+      if (!drag) return
+
+      if (drag.kind === 'resize') {
+        const rect = containerRef.current?.getBoundingClientRect()
+        if (!rect) return
+        const areaNow = { w: rect.width, h: rect.height }
+        const localX = e.clientX - rect.left
+        const localY = e.clientY - rect.top
+        const deltaPx =
+          drag.seam.axis === 'x' ? localX - drag.startPointerLocal.x : localY - drag.startPointerLocal.y
+        const deltaFrac = drag.seam.axis === 'x' ? deltaPx / areaNow.w : deltaPx / areaNow.h
+        // Sem animação durante o arraste: 1:1 com o mouse, sempre a partir
+        // do layout de QUANDO O ARRASTE COMEÇOU — voltar o mouse destrava
+        // sozinho em vez de acumular erro de arredondamento.
+        const next = resizeSeam(drag.startLayout, drag.seam, deltaFrac, areaNow)
+        if (next) setLayout(next)
+        return
+      }
+
+      // Arraste de aba/célula: segue o cursor e recalcula a zona de drop.
+      const tilt = clamp((e.clientX - drag.pointer.x) * 1.4, -10, 10)
+      const rect = containerRef.current?.getBoundingClientRect()
+      let overTargetId: string | null = null
+      let overZone: DropZone | null = null
+      if (rect) {
+        const localX = e.clientX - rect.left
+        const localY = e.clientY - rect.top
+        const inside = localX >= 0 && localY >= 0 && localX <= rect.width && localY <= rect.height
+        if (inside) {
+          const areaNow = { w: rect.width, h: rect.height }
+          const found = layoutRef.current.find((c) => {
+            const px = cellPixelRect(c.rect, areaNow)
+            return (
+              localX >= px.left && localX <= px.left + px.width && localY >= px.top && localY <= px.top + px.height
+            )
+          })
+          if (found) {
+            overTargetId = found.id
+            overZone = hitTestDropZone(cellPixelRect(found.rect, areaNow), { x: localX, y: localY }, DOCK.NESTING_MARGIN)
+          }
+        }
+      }
+      setDragState({ ...drag, pointer: { x: e.clientX, y: e.clientY }, tilt, overTargetId, overZone })
+    }
+
+    function onUp(e: globalThis.PointerEvent) {
+      const pending = pendingRef.current
+      if (pending) {
+        pendingRef.current = null
+        // Limiar de arraste nunca ultrapassado: foi um clique — só ativa.
+        setLayout((prev) => activateTab(prev, pending.originCellId, pending.docs[0]))
+        return
+      }
+
+      const drag = dragStateRef.current
+      if (!drag) return
+      setDragState(null)
+
+      if (drag.kind === 'resize') {
+        // Pulso curto de confirmação — ver `DUR_SETTLE` em `DockCellView`.
+        setJustResized(new Set([...drag.seam.before, ...drag.seam.after]))
+        window.setTimeout(() => setJustResized(EMPTY_ID_SET), 220)
+        return
+      }
+
+      if (!drag.overTargetId) return
+      const rect = containerRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const point = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+      const next = dropTab(layoutRef.current, {
+        originCellId: drag.originCellId,
+        docs: drag.docs,
+        targetCellId: drag.overTargetId,
+        point,
+        area: { w: rect.width, h: rect.height },
+        newCellId: `c-${crypto.randomUUID()}`,
+      })
+      if (next) setLayout(next)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+  }, [])
+
+  const pxRects = useMemo(() => layoutPixelRects(layout, area), [layout, area])
+
+  const dockCssVars = useMemo(() => {
+    const vars: Record<string, string> = {
+      '--dock-head-h': `${DOCK.HEAD_H}px`,
+      '--dock-border-t': `${DOCK.BORDER_T}px`,
+      '--dock-tab-radius': `${DOCK.TAB_RADIUS}px`,
+      '--dock-tab-inset-y': `${DOCK.TAB_INSET_Y}px`,
+      '--dock-tab-inset-x': `${DOCK.TAB_INSET_X}px`,
+      '--dock-tab-margin': `${DOCK.TAB_MARGIN}px`,
+      '--dock-tab-padding': `${DOCK.TAB_PADDING}px`,
+      '--dock-overflow-w': `${DOCK.OVERFLOW_W}px`,
+      '--dock-color-theme': SKIN.THEME.css,
+      '--dock-color-borders': SKIN.BORDERS.css,
+      '--dock-color-active': SKIN.ACTIVE.css,
+      '--dock-color-inactive': SKIN.INACTIVE.css,
+      '--dock-color-text': SKIN.TEXT.css,
+    }
+    // `CSSProperties` não declara custom properties — mesmo idioma de
+    // `components/board/boardVisuals.tsx:cssVars`, sem importar daquele
+    // módulo (o dock não depende de `components/board`).
+    return vars as CSSProperties
+  }, [])
+
+  const tabDrag: TabDrag | null = dragState && dragState.kind === 'tab' ? dragState : null
+
+  return (
+    <div ref={containerRef} className="dock" style={dockCssVars}>
+      {layout.map((cell) => {
+        const pxRect = pxRects[cell.id]
+        if (!pxRect) return null
+        const canResizeRight = findSeam(layout, cell.id, 'right') !== null
+        const canResizeBottom = findSeam(layout, cell.id, 'bottom') !== null
+        const dimmedDocs =
+          tabDrag && tabDrag.originCellId === cell.id ? new Set(tabDrag.docs) : EMPTY_DOC_SET
+        return (
+          <DockCellView
+            key={cell.id}
+            cell={cell}
+            pxRect={pxRect}
+            render={render}
+            title={titleFn}
+            canResizeRight={canResizeRight}
+            canResizeBottom={canResizeBottom}
+            dimmedDocs={dimmedDocs}
+            reduced={reduced}
+            justResized={justResized.has(cell.id)}
+            onActivate={onActivate}
+            onTabPointerDown={onTabPointerDown}
+            onGripPointerDown={onGripPointerDown}
+            onResizePointerDown={onResizePointerDown}
+          />
+        )
+      })}
+
+      <AnimatePresence>
+        {tabDrag && tabDrag.overTargetId && pxRects[tabDrag.overTargetId] ? (
+          <DropPreview
+            key={tabDrag.overTargetId}
+            targetRect={pxRects[tabDrag.overTargetId]}
+            zone={tabDrag.overZone ?? 'body'}
+            reduced={reduced}
+          />
+        ) : null}
+      </AnimatePresence>
+
+      {tabDrag ? (
+        <TabGhost pointer={tabDrag.pointer} tilt={tabDrag.tilt} label={tabDrag.label} reduced={reduced} />
+      ) : null}
+    </div>
+  )
+})
+
+Dock.displayName = 'Dock'
+
+// ---------------------------------------------------------------------------
+// Célula
+// ---------------------------------------------------------------------------
+
+interface DockCellViewProps {
+  cell: DockCell
+  pxRect: PxRect
+  render: DockRenderer
+  title: (id: DocId) => string
+  canResizeRight: boolean
+  canResizeBottom: boolean
+  dimmedDocs: ReadonlySet<DocId>
+  reduced: boolean
+  justResized: boolean
+  onActivate: (cellId: string, doc: DocId) => void
+  onTabPointerDown: (cellId: string, doc: DocId, e: ReactPointerEvent<HTMLButtonElement>) => void
+  onGripPointerDown: (cellId: string, e: ReactPointerEvent<HTMLDivElement>) => void
+  onResizePointerDown: (cellId: string, edge: 'right' | 'bottom', e: ReactPointerEvent<HTMLDivElement>) => void
+}
+
+function DockCellView({
+  cell,
+  pxRect,
+  render,
+  title,
+  canResizeRight,
+  canResizeBottom,
+  dimmedDocs,
+  reduced,
+  justResized,
+  onActivate,
+  onTabPointerDown,
+  onGripPointerDown,
+  onResizePointerDown,
+}: DockCellViewProps) {
+  // `DOCK.HEAD_H` só existe quando há mais de um doc — célula solo não tem
+  // barra de abas (`DragCell.java:94-109`).
+  const hasHeader = cell.docs.length > 1
+  const bodyHeight = pxRect.height - (hasHeader ? DOCK.HEAD_H : 0)
+  const bodyArea = { w: pxRect.width, h: bodyHeight }
+
+  return (
+    <div
+      className="dock-cell"
+      data-cell-id={cell.id}
+      data-doc-id={cell.active}
+      style={{ left: pxRect.left, top: pxRect.top, width: pxRect.width, height: pxRect.height }}
+    >
+      {hasHeader ? (
+        <DockHead
+          cell={cell}
+          title={title}
+          dimmedDocs={dimmedDocs}
+          onActivate={onActivate}
+          onTabPointerDown={onTabPointerDown}
+          onGripPointerDown={onGripPointerDown}
+        />
+      ) : null}
+
+      <motion.div
+        className="dock-cell__body"
+        style={{ height: bodyHeight }}
+        animate={justResized ? { scale: [1, 1.006, 1] } : { scale: 1 }}
+        transition={{ duration: reduced ? 0.001 : DUR_SETTLE, ease: EASE_OUT }}
+      >
+        <AnimatePresence>
+          <motion.div
+            key={cell.active}
+            className="dock-cell__panel"
+            initial={reduced ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduced ? 0.001 : DUR_TAB, ease: EASE_OUT }}
+          >
+            {render(cell.active, bodyArea)}
+          </motion.div>
+        </AnimatePresence>
+      </motion.div>
+
+      {/* Alças DENTRO da célula (`DOCK.BORDER_T`) — só existem quando há
+          célula do outro lado para mover junto (`findSeam` não-nulo). */}
+      {canResizeRight ? (
+        <div
+          className="dock-cell__handle dock-cell__handle--right"
+          onPointerDown={(e) => onResizePointerDown(cell.id, 'right', e)}
+        />
+      ) : null}
+      {canResizeBottom ? (
+        <div
+          className="dock-cell__handle dock-cell__handle--bottom"
+          onPointerDown={(e) => onResizePointerDown(cell.id, 'bottom', e)}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Cabeçalho de abas
+// ---------------------------------------------------------------------------
+
+interface DockHeadProps {
+  cell: DockCell
+  title: (id: DocId) => string
+  dimmedDocs: ReadonlySet<DocId>
+  onActivate: (cellId: string, doc: DocId) => void
+  onTabPointerDown: (cellId: string, doc: DocId, e: ReactPointerEvent<HTMLButtonElement>) => void
+  onGripPointerDown: (cellId: string, e: ReactPointerEvent<HTMLDivElement>) => void
+}
+
+function DockHead({ cell, title, dimmedDocs, onActivate, onTabPointerDown, onGripPointerDown }: DockHeadProps) {
+  const headerRef = useRef<HTMLDivElement | null>(null)
+  const tabRefs = useRef<Map<DocId, HTMLButtonElement>>(new Map())
+  const [visibleDocs, setVisibleDocs] = useState<ReadonlySet<DocId>>(() => new Set(cell.docs))
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null)
+
+  const docsKey = cell.docs.join('|')
+
+  useLayoutEffect(() => {
+    const header = headerRef.current
+    if (!header) return
+
+    function recompute() {
+      const headerEl = headerRef.current
+      if (!headerEl) return
+      const available = headerEl.clientWidth
+      const widths = new Map<DocId, number>()
+      for (const doc of cell.docs) widths.set(doc, tabRefs.current.get(doc)?.offsetWidth ?? 0)
+      const total = [...widths.values()].reduce((sum, w) => sum + w, 0)
+
+      let visible: Set<DocId>
+      if (total <= available || cell.docs.length <= 1) {
+        visible = new Set(cell.docs)
+      } else {
+        // Reserva o espaço do rótulo "+N" e sempre inclui a aba ativa —
+        // soltar uma aba longe não pode fazer a própria aba ativa sumir.
+        const budget = available - DOCK.OVERFLOW_W
+        visible = new Set<DocId>([cell.active])
+        let used = widths.get(cell.active) ?? 0
+        for (const doc of cell.docs) {
+          if (doc === cell.active) continue
+          const w = widths.get(doc) ?? 0
+          if (used + w > budget) break
+          used += w
+          visible.add(doc)
+        }
+      }
+      setVisibleDocs(visible)
+
+      const activeBtn = tabRefs.current.get(cell.active)
+      setIndicator(activeBtn ? { left: activeBtn.offsetLeft, width: activeBtn.offsetWidth } : null)
+    }
+
+    recompute()
+    const ro = new ResizeObserver(recompute)
+    ro.observe(header)
+    return () => ro.disconnect()
+    // `docsKey` substitui `cell.docs` (array novo a cada render) por uma
+    // chave estável; `cell.active` cobre o resto do que a medição usa.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docsKey, cell.active])
+
+  const hiddenDocs = cell.docs.filter((d) => !visibleDocs.has(d))
+
+  return (
+    <div className="dock-head" ref={headerRef}>
+      <div className="dock-head__grip" onPointerDown={(e) => onGripPointerDown(cell.id, e)} aria-hidden="true" />
+      <div className="dock-head__tabs">
+        {indicator ? (
+          <motion.div
+            className="dock-head__indicator"
+            animate={{ left: indicator.left, width: indicator.width }}
+            transition={{ duration: DUR_TAB, ease: EASE_OUT }}
+          />
+        ) : null}
+        {cell.docs
+          .filter((d) => visibleDocs.has(d))
+          .map((doc) => (
+            <button
+              key={doc}
+              ref={(el) => {
+                if (el) tabRefs.current.set(doc, el)
+                else tabRefs.current.delete(doc)
+              }}
+              type="button"
+              className={clsx('dock-tab', doc === cell.active && 'dock-tab--active')}
+              data-doc-id={doc}
+              aria-selected={doc === cell.active}
+              style={dimmedDocs.has(doc) ? { opacity: 0.35 } : undefined}
+              onClick={() => onActivate(cell.id, doc)}
+              onPointerDown={(e) => onTabPointerDown(cell.id, doc, e)}
+            >
+              {title(doc)}
+            </button>
+          ))}
+        {/* Clones invisíveis das abas escondidas: sem medir a largura delas
+            também, o cálculo acima nunca saberia quando voltam a caber. */}
+        {cell.docs
+          .filter((d) => !visibleDocs.has(d))
+          .map((doc) => (
+            <button
+              key={doc}
+              ref={(el) => {
+                if (el) tabRefs.current.set(doc, el)
+                else tabRefs.current.delete(doc)
+              }}
+              type="button"
+              className="dock-tab dock-tab--measuring"
+              tabIndex={-1}
+              aria-hidden="true"
+            >
+              {title(doc)}
+            </button>
+          ))}
+      </div>
+      {hiddenDocs.length > 0 ? (
+        <OverflowMenu cellId={cell.id} hiddenDocs={hiddenDocs} title={title} onActivate={onActivate} />
+      ) : null}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// "+N" — abas que não couberam
+// ---------------------------------------------------------------------------
+
+interface OverflowMenuProps {
+  cellId: string
+  hiddenDocs: DocId[]
+  title: (id: DocId) => string
+  onActivate: (cellId: string, doc: DocId) => void
+}
+
+function OverflowMenu({ cellId, hiddenDocs, title, onActivate }: OverflowMenuProps) {
+  const [open, setOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onPointerDownOutside(e: globalThis.PointerEvent) {
+      if (e.target instanceof Node && menuRef.current && !menuRef.current.contains(e.target)) {
+        setOpen(false)
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDownOutside)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDownOutside)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div className="dock-overflow" ref={menuRef}>
+      <button
+        type="button"
+        className="dock-overflow__btn"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={`${hiddenDocs.length} aba(s) escondida(s)`}
+      >
+        +{hiddenDocs.length}
+      </button>
+      {open ? (
+        <div className="dock-overflow__menu glass" role="listbox">
+          {hiddenDocs.map((doc) => (
+            <button
+              key={doc}
+              type="button"
+              role="option"
+              aria-selected={false}
+              className="dock-overflow__item"
+              onClick={() => {
+                onActivate(cellId, doc)
+                setOpen(false)
+              }}
+            >
+              {title(doc)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Fantasma de arraste e prévia de drop
+// ---------------------------------------------------------------------------
+
+interface TabGhostProps {
+  pointer: { x: number; y: number }
+  tilt: number
+  label: string
+  reduced: boolean
+}
+
+function TabGhost({ pointer, tilt, label, reduced }: TabGhostProps) {
+  return (
+    <motion.div
+      className="dock-ghost"
+      style={{ left: pointer.x, top: pointer.y }}
+      animate={{ rotate: reduced ? 0 : tilt, scale: reduced ? 1 : 1.04 }}
+      transition={{ duration: reduced ? 0.001 : DUR_GHOST, ease: EASE_OUT }}
+    >
+      {label}
+    </motion.div>
+  )
+}
+
+interface DropPreviewProps {
+  targetRect: PxRect
+  zone: DropZone
+  reduced: boolean
+}
+
+function DropPreview({ targetRect, zone, reduced }: DropPreviewProps) {
+  const rect = previewRectForZone(targetRect, zone)
+  return (
+    <motion.div
+      className="dock-drop-preview"
+      initial={reduced ? false : { opacity: 0, scale: 0.97 }}
+      animate={{ opacity: 1, scale: 1, left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: reduced ? 0.001 : DUR_DROP_PREVIEW, ease: EASE_OUT }}
+    />
+  )
+}

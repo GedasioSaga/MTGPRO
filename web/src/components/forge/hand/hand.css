@@ -1,0 +1,53 @@
+/*
+ * A mão do jogador — porta visual de `HandArea`/`VHand` (Forge desktop).
+ *
+ * Este arquivo só cuida do palco (o contêiner relativo onde as posições
+ * absolutas de `handArea.ts` fazem sentido) e do hover. Entrada, saída e
+ * reflow são responsabilidade do `motion` em `Hand.tsx` — a única diferença
+ * deliberada em relação ao Forge original, pedida explicitamente.
+ */
+
+.forge-hand {
+  position: relative;
+  /* A carta comprada desliza a partir de fora da faixa (vem "da biblioteca").
+     Cortar essa entrada em `overflow: hidden` trocaria "a carta chega" por
+     "a carta é revelada por uma cortina" — outro efeito, não o pedido. */
+  overflow: visible;
+}
+
+.forge-hand__slot {
+  position: absolute;
+}
+
+/*
+ * O card mora um nível dentro do slot que o `motion` anima. Separar os dois
+ * evita conflito de `transform`: `motion` escreve `transform` inline no slot
+ * para posição/entrada/saída/reflow; o hover abaixo escreve `transform` num
+ * elemento DIFERENTE — no mesmo elemento, um dos dois apagaria o outro a cada
+ * quadro.
+ */
+.forge-hand__card {
+  width: 100%;
+  height: 100%;
+  transition: transform 140ms ease-out;
+}
+
+/*
+ * Sobrepostas em até 50% (`HAND_AREA.MAX_COVERAGE`), a carta apontada pode
+ * estar quase toda atrás da vizinha de baixo. Levantar alguns pixels devolve
+ * a leitura sem crescer — crescer reabriria o mesmo transbordo que o hover da
+ * carta em campo evita (`card.css`, `.mtgc--interactive:hover`).
+ */
+.forge-hand__card--hover {
+  transform: translateY(-14px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .forge-hand__card {
+    transition: none;
+  }
+
+  .forge-hand__card--hover {
+    transform: none;
+  }
+}

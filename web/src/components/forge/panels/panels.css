@@ -1,0 +1,363 @@
+/*
+ * Cromo comum aos nove paineis do dock (VPrompt/VDock/VStack/VCombat/
+ * GameLogPanel/VDetail/VPicture/VDev/VDependencies).
+ *
+ * Cor vem por `style` inline dos componentes — ela é MEDIDA e mora em
+ * `forge/skin.ts` (mesma decisão de `menuBar.css`: duplicar hex aqui criaria
+ * uma segunda fonte de verdade). Este arquivo só declara FORMA: nenhuma carta
+ * assume altura fixa, todos preenchem a célula do dock que os hospeda e rolam
+ * por dentro quando o conteúdo passa.
+ */
+
+.forgePanel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  user-select: text;
+}
+
+.forgePanel__empty {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+  opacity: 0.62;
+}
+
+/* Miniatura 50x70 de carta-fonte — Stack e Log (VStack.java:160-192,
+   GameLogPanel.java:203-205). `Card` recebe `fill` e preenche esta caixa. */
+.forgeThumb {
+  flex: none;
+  width: 50px;
+  height: 70px;
+  container-type: inline-size;
+}
+
+.forgeThumb--placeholder {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 8px;
+  line-height: 1.2;
+  text-align: center;
+  padding: 2px;
+  overflow: hidden;
+}
+
+/* --------------------------------------------------------------------- */
+/* Prompt (VPrompt.java:125-142)                                          */
+/* --------------------------------------------------------------------- */
+
+.forgePrompt__bar {
+  flex: none;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  text-align: center;
+  padding: 0 6px;
+}
+
+.forgePrompt__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+
+.forgePrompt__line {
+  margin: 0 0 8px;
+  line-height: 1.3;
+}
+
+.forgePrompt__actions {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+}
+
+.forgePrompt__btn {
+  flex: 1 1 50%;
+  min-height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  font-weight: 700;
+  font-family: inherit;
+  color: #fff;
+  cursor: pointer;
+  padding: 4px 10px;
+}
+
+/* Ciano medido em `docs/ref/forge/_crop-prompt-dock.png`: botão ativo mais
+   claro, o segundo (Cancel/End Turn) mais escuro — a mesma dupla que o
+   screenshot mostra em "OK" e "End Turn". */
+.forgePrompt__btn--primary {
+  background: linear-gradient(180deg, #3fc9ef 0%, #1ca7dc 100%);
+}
+
+.forgePrompt__btn--secondary {
+  background: linear-gradient(180deg, #2f8fa8 0%, #2c869e 100%);
+}
+
+/* --------------------------------------------------------------------- */
+/* Dock de botões (VDock.java:75,96,305-315)                              */
+/* --------------------------------------------------------------------- */
+
+.forgeDock__grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: var(--dock-btn-gap, 10px);
+  padding: 6px;
+}
+
+.forgeDock__btn {
+  flex: none;
+  width: var(--dock-btn-size, 30px);
+  height: var(--dock-btn-size, 30px);
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.forgeDock__btn:hover:not(:disabled) {
+  background: var(--forge-hover);
+}
+
+/* Mesmo alfa que o Forge usa para botão desabilitado (VDock.java:663). */
+.forgeDock__btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.forgeDock__icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* --------------------------------------------------------------------- */
+/* Stack (VStack.java:160-192)                                            */
+/* --------------------------------------------------------------------- */
+
+.forgeStack__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.forgeStack__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 3px;
+  cursor: default;
+}
+
+.forgeStack__item:hover {
+  background: var(--forge-hover);
+}
+
+.forgeStack__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 3px;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+
+/* --------------------------------------------------------------------- */
+/* Combat (CCombat.java:62-140) e Dependencies (VDependencies.java:41-62) */
+/* --------------------------------------------------------------------- */
+
+.forgePlainText {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: 'Consolas', 'SFMono-Regular', Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* --------------------------------------------------------------------- */
+/* Log (GameLogPanel.java:149-232)                                        */
+/* --------------------------------------------------------------------- */
+
+.forgeLog__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.forgeLog__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  line-height: 1.35;
+}
+
+.forgeLog__row--turn {
+  font-weight: 700;
+}
+
+.forgeLog__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* --------------------------------------------------------------------- */
+/* Card Detail (VDetail.java)                                             */
+/* --------------------------------------------------------------------- */
+
+.forgeDetail__face {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  cursor: pointer;
+}
+
+.forgeDetail__nameRow {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px 2px;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.forgeDetail__type {
+  flex: none;
+  margin: 0;
+  padding: 0 12px 6px;
+  opacity: 0.82;
+}
+
+.forgeDetail__metaRow {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.forgeDetail__setCode {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.forgeDetail__rarity {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(224, 194, 120, 0.28);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.forgeDetail__text {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 12px 12px;
+}
+
+.forgeDetail__text p {
+  margin: 0 0 8px;
+  line-height: 1.4;
+}
+
+/* --------------------------------------------------------------------- */
+/* Card Picture (VPicture.java)                                          */
+/* --------------------------------------------------------------------- */
+
+.forgePicture {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  padding: 6px;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+  /* Contêiner de tamanho: dá `cqh`/`cqw` para a caixa 5:7 abaixo escolher a
+     maior largura que ainda cabe nas duas dimensões (nem toda `Card` filha
+     reserva a proporção sozinha — ver comentário de `.mtgc--fill` em
+     `card.css`). */
+  container-type: size;
+}
+
+.forgePicture__stage {
+  margin: auto;
+  width: min(100%, calc(100cqh * 5 / 7));
+  aspect-ratio: 5 / 7;
+}
+
+/* --------------------------------------------------------------------- */
+/* Dev Mode (VDev.java:58-126)                                            */
+/* --------------------------------------------------------------------- */
+
+.forgeDev__grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 4px;
+  padding: 6px;
+}
+
+.forgeDev__btn {
+  flex: 0 0 47%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11px;
+  text-align: center;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+.forgeDev__btn:hover {
+  background: var(--forge-hover);
+}
+
+.forgeDev__btn--on {
+  background: var(--forge-active);
+  border-color: var(--forge-active);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .forgePrompt__btn,
+  .forgeDock__btn,
+  .forgeDev__btn {
+    transition: none;
+  }
+}

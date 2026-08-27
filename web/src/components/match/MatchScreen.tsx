@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import { BoardLayout } from '../board/BoardLayout'
+import { ForgeMatch } from '../forge/ForgeMatch'
 import { GameLog } from '../hud/GameLog'
 import { Hud } from '../hud/Hud'
 import { MatchSetup } from '../hud/MatchSetup'
 import { StatsPanel } from '../hud/StatsPanel'
-import { VoltarAoMenu } from '../nav/VoltarAoMenu'
 import { ChoicePanel } from './ChoicePanel'
 import { FxLayer } from '../../fx/FxLayer'
 import { useMatchStore } from '../../state/matchStore'
@@ -22,13 +21,6 @@ import { useMatchStore } from '../../state/matchStore'
 const LOG_KEY = 'r'
 const STATS_KEY = 'l'
 
-/**
- * Sair de uma partida em curso apaga a simulação inteira, então a saída pergunta
- * antes. O texto espelha o `EXIT_PROMPT` do menu de propósito: é a mesma
- * gramática de confirmação em toda a aplicação.
- */
-const ABANDONO_PROMPT = 'Abandonar o duelo? · Enter confirma · Esc cancela'
-
 function isTyping(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
@@ -43,7 +35,6 @@ export interface MatchScreenProps {
 
 export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement {
   const teardown = useMatchStore((s) => s.teardown)
-  const connection = useMatchStore((s) => s.connection)
   // Fechados por padrão: a mesa é o espetáculo, telemetria é consulta.
   const [logOpen, setLogOpen] = useState(false)
   const [statsOpen, setStatsOpen] = useState(false)
@@ -72,8 +63,11 @@ export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement 
 
   return (
     <>
-      <div className="app-shell__table table-felt" data-fx-shake>
-        <BoardLayout />
+      {/* Sem `table-felt`: o feltro era da mesa antiga, que desenhava o tapete
+          ela mesma. A tela do Forge é uma janela de painéis, e o fundo dela
+          vive em `forge.css`. */}
+      <div className="app-shell__table" data-fx-shake>
+        <ForgeMatch onVoltarAoMenu={onVoltarAoMenu} />
       </div>
 
       <Rail
@@ -104,15 +98,10 @@ export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement 
       <ChoicePanel />
       <MatchSetup onVoltarAoMenu={onVoltarAoMenu} />
 
-      {/* Enquanto a tela de abertura está em cena ela tem a própria saída; aqui
-          a partida já roda, e por isso esta pergunta antes de sair. */}
-      {connection === 'idle' ? null : (
-        <VoltarAoMenu
-          className="fixed top-3 left-3 z-[90]"
-          confirmacao={ABANDONO_PROMPT}
-          onBack={onVoltarAoMenu}
-        />
-      )}
+      {/* A saída da partida agora é o `x` da aba na barra de menu, como no
+          Forge. O botão flutuante saiu daqui porque ele pousava exatamente
+          sobre a célula superior esquerda do dock — o painel de pilha — e
+          cobria as abas dela. */}
     </>
   )
 }
