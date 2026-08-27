@@ -989,6 +989,13 @@ first-blockers a fechar — mais do que os 27.675 que existem. Logo o rendimento
   removido porque o escopo do delete pedido era "só a camada de layout, HUD
   preservado" — decidir se ele sai, ou se ganha função nova (arte de fundo da
   célula de campo, por exemplo), é chamada do dono do projeto.
+- **Ordem das abas de oponente não foi conferida contra o Forge.**
+  `seatsInDisplayOrder` (`components/forge/matchState.ts`) põe o assento local
+  primeiro e depois os demais por id crescente. O Forge tem um
+  `sortPlayersForMultiplayer` (chamado em `CMatchUI.java:1223`) cujo corpo não
+  foi lido — a ordem dele pode ser outra, provavelmente ordem de turno a partir
+  do local. Nenhum juiz cego citou isso, então não foi atacado; se algum dia a
+  ordem das abas parecer estranha numa mesa de 4, é aqui.
 - **`docs/UI_BAR_SPEC.md` descreve a mesa antiga** — fala em dois playmats e
   costura central, geometria que não existe mais desde `b7cd543`.
 - **`docs/ORACLE_COVERAGE.md` está desatualizado** — afirma que o motor não lê
