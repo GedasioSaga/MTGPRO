@@ -29,8 +29,13 @@ export function indexCards(cards: readonly CardView[]): Record<ObjectId, CardVie
  * Descartar em silêncio é deliberado: entre o motor mandar um `cardMoved` e
  * mandar o `GameView` novo há uma janela em que uma zona cita uma carta que
  * ainda não chegou. Estourar aí derrubaria a tela por causa de um quadro.
+ *
+ * Exportada: `ForgeMatch.tsx` reusa exatamente esta função para resolver
+ * `view.graveyards`/`exiles`/`command` ao abrir uma zona (defeito 10) — a
+ * alternativa era duplicar a mesma lógica de "descarta o que não existe" ali,
+ * e duas cópias divergem na primeira mudança.
  */
-function resolve(ids: readonly ObjectId[] | undefined, byId: Record<ObjectId, CardView>): CardView[] {
+export function resolve(ids: readonly ObjectId[] | undefined, byId: Record<ObjectId, CardView>): CardView[] {
   if (ids === undefined) return []
   const out: CardView[] = []
   for (const id of ids) {

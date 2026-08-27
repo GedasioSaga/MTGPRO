@@ -567,6 +567,11 @@ impl GameState {
         self.zones.get(&(z.kind, z.owner.map_or(u8::MAX, |p| p.0)))
     }
     /// Ver invariante em [`GameState::zone`].
+    // O invariante que garante esta chave presente já está documentado no
+    // `/// # Pânico` de `GameState::zone`, três funções acima: `z.owner` é
+    // `None` (zona compartilhada, criada uma vez em `Game::new`) ou é um
+    // jogador dentro de `0..self.players.len()`.
+    #[allow(clippy::expect_used)]
     pub fn zone_mut(&mut self, z: ZoneId) -> &mut Zone {
         self.zones
             .get_mut(&(z.kind, z.owner.map_or(u8::MAX, |p| p.0)))

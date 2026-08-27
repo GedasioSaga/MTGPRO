@@ -32,12 +32,25 @@ const LIFE_VARS = cssVars({
 
 /** Fonte e cores do skin do Forge, como CSS custom properties — `field.css` é
  *  CSS puro e não importa TypeScript, então `SKIN`/`FORGE_FONT_STACK`
- *  (`skin.ts`) chegam à folha de estilo por aqui, uma vez, na raiz. */
+ *  (`skin.ts`) chegam à folha de estilo por aqui, uma vez, na raiz.
+ *
+ *  `--forge-active-turn`/`--forge-priority` também moram aqui, e não em
+ *  `PhaseTrack.tsx`, porque precisam alcançar `.forge-field__side` — um
+ *  IRMÃO da trilha, fora da subárvore onde `PHASE_VARS` (`PhaseTrack.tsx`)
+ *  está declarada. Custom property só desce para descendente, nunca para o
+ *  lado. Reaproveitam as MESMAS cores que a trilha já usa (nenhuma paleta
+ *  nova): amarelo de `PHASE_ACTIVE_ENABLED` para "é a vez dele" — o mesmo
+ *  "amarelo que salta na tela" que já significa isso na trilha — e o `ACTIVE`
+ *  de aba (teal) para "está com a prioridade", porque as duas perguntas são
+ *  independentes (ver `Seat.isActive`/`Seat.hasPriority`) e não podiam
+ *  competir pela mesma cor. */
 const FIELD_VARS = cssVars({
   '--forge-font': FORGE_FONT_STACK,
   '--forge-theme': SKIN.THEME.css,
   '--forge-borders': SKIN.BORDERS.css,
   '--forge-text': SKIN.TEXT.css,
+  '--forge-active-turn': SKIN.PHASE_ACTIVE_ENABLED.css,
+  '--forge-priority': SKIN.ACTIVE.css,
 })
 
 export interface FieldProps {
@@ -46,10 +59,20 @@ export interface FieldProps {
   currentStep: Step
   /** Campo espelhado — o do oponente, no topo da tela. Inverte avatar/detalhes, NÃO a trilha de fases. */
   mirror?: boolean
-  /** Fases em que ESTE assento armou parada. */
-  armedStops?: ReadonlySet<string>
-  onToggleStop?: (phaseKey: string) => void
+  /** Passos com parada armada — mesmo conjunto em toda trilha da mesa (ver `PhaseTrack.tsx`). */
+  armedStops?: ReadonlySet<Step>
+  onToggleStop?: (step: Step) => void
   onOpenZone?: (zone: FieldZoneKey) => void
+  /**
+   * Este assento é um alvo legal agora (defeito 7).
+   *
+   * Uma mágica que mira jogador — Lightning Bolt no jogador 2 — não tem carta
+   * para acender: o alvo é o avatar. Sem isto, o modo de alvo acende as
+   * criaturas e deixa o jogador sem caminho para mirar a cara de alguém.
+   */
+  alvoAceso?: boolean
+  /** Clique no avatar. Só faz sentido enquanto se escolhe alvo. */
+  onEscolherJogador?: () => void
   /** O campo de batalha em si — quem chama desenha; este componente só reserva os 85% (`FIELD.TABLE_W`). */
   children?: ReactNode
   className?: string
@@ -62,6 +85,8 @@ export function Field({
   armedStops,
   onToggleStop,
   onOpenZone,
+  alvoAceso = false,
+  onEscolherJogador,
   children,
   className,
 }: FieldProps) {
@@ -75,7 +100,18 @@ export function Field({
   const hasPoison = seat.poison > 0
 
   return (
-    <div className={clsx('forge-field', seat.hasLost && 'forge-field--lost', className)} style={FIELD_VARS}>
+    <div
+      className={clsx(
+        'forge-field',
+        seat.hasLost && 'forge-field--lost',
+        // A faixa INTEIRA do assento acende, não só o degrau da trilha —
+        // "sou eu ou inimigo?" (defeito 6) não pode depender de achar o
+        // único chip colorido entre 24 quase-idênticos numa coluna de 54px.
+        seat.isActive && 'forge-field--active-turn',
+        className,
+      )}
+      style={FIELD_VARS}
+    >
       <div
         className={clsx('forge-field__side', mirror && 'forge-field__side--mirror')}
         style={{ width: `${FIELD.SIDE_W * 100}%` }}
@@ -84,10 +120,25 @@ export function Field({
             de combate no jogador, `data-player-id` para feitiço/habilidade que mira o
             jogador. Os dois na mesma célula porque são o mesmo "cabeçalho do assento". */}
         <div
-          className="forge-field__avatar"
+          className={clsx('forge-field__avatar', alvoAceso && 'forgePlayable')}
           data-player-portrait={seat.id}
           data-player-id={seat.id}
           style={{ height: `${FIELD.AVATAR_H * 100}%` }}
+          // Só vira botão quando é de fato mirável. Avatar clicável o tempo
+          // todo prometeria uma ação que não existe fora do modo de alvo.
+          role={alvoAceso ? 'button' : undefined}
+          tabIndex={alvoAceso ? 0 : undefined}
+          onClick={alvoAceso ? onEscolherJogador : undefined}
+          onKeyDown={
+            alvoAceso
+              ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onEscolherJogador?.()
+                  }
+                }
+              : undefined
+          }
         >
           <div
             className="forge-field__portrait"
@@ -95,6 +146,21 @@ export function Field({
           >
             <span className="forge-field__initials">{portrait.initials}</span>
           </div>
+          {/* "De quem é a vez" e "quem tem prioridade" são perguntas
+              diferentes (turno passa de vez em quando; prioridade troca a
+              cada ação). Este selo NÃO se funde com `--active-turn` acima —
+              cor diferente (teal, não amarelo), forma diferente (anel no
+              retrato, não contorno da faixa) — porque as duas podem
+              divergir ao mesmo tempo (ex.: seu turno, oponente responde com
+              prioridade). */}
+          {seat.hasPriority && (
+            <span
+              className="forge-field__priority-badge"
+              role="img"
+              aria-label={`${seat.name} está com a prioridade`}
+              title={`${seat.name}: prioridade`}
+            />
+          )}
           <div
             className={clsx(
               'forge-field__life-bar',

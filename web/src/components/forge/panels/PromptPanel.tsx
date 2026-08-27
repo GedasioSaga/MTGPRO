@@ -33,7 +33,16 @@ import { EASE } from '../../../fx/fxMotion'
 import type { ChoiceFrame, ChoiceOption } from '../../../types/protocol'
 import type { PanelProps, MatchState } from '../types'
 import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
+import { status } from '../../../design/tokens'
 import './panels.css'
+
+/** O modo de combate está aberto (defeito 9) — atacantes/bloqueadores sendo
+ *  montados par a par na mesa, não escolhidos de um cardápio de texto. */
+export interface EmCombate {
+  tipo: 'ataque' | 'bloqueio'
+  /** Quantos pares já foram montados — feedback de que o clique "pegou". */
+  contagem: number
+}
 
 export interface PromptPanelProps extends PanelProps {
   /**
@@ -46,9 +55,40 @@ export interface PromptPanelProps extends PanelProps {
   endTurnArmed?: boolean
   /** O modo de pular está ligado: a tela está respondendo "passar" sozinha. */
   skipMode?: boolean
+  /**
+   * Nome da carta cujo alvo está sendo escolhido agora, ou `null`.
+   *
+   * Sem isto o modo de alvo é INVISÍVEL: a mesa muda de realce, cliques fora
+   * do alvo passam a ser ignorados, e nada na tela diz que existe um modo nem
+   * como sair dele. Medido ao vivo em 27/08 — um clique num terreno durante o
+   * modo simplesmente não fez nada, e não havia como saber por quê. O Forge
+   * escreve a instrução no prompt (`VPrompt.java` via `CPrompt.setMessage`) e
+   * troca o rótulo do botão da direita para cancelar.
+   */
+  alvoDe?: string | null
+  /** Sai do modo de alvo sem escolher nada. */
+  onCancelarAlvo?: () => void
   /** Pede o fim do turno. Quem arma, confirma e liga o modo é `ForgeMatch` —
    *  uma fonte de verdade para este botão e para o do dock. */
   onRequestEndTurn?: () => void
+  /**
+   * O modo de combate está aberto (defeito 9) — `null` fora dele.
+   *
+   * Mesmo tratamento de `alvoDe`: sem isto o jogador clica nas próprias
+   * criaturas, a mesa acende, e nada na tela diz que existe um botão de
+   * confirmar nem o que ele faz. `contagem === 0` é estado válido — "declarar
+   * ZERO atacantes" é uma decisão legítima (CR 508.1d), não um erro.
+   */
+  emCombate?: EmCombate | null
+  /** Manda o `DeclareAttack`/`DeclareBlockFrame` com o que foi montado até agora. */
+  onConfirmarCombate?: () => void
+  /**
+   * Mensagem do último `ServerFrame::Rejected` PARA ESTA pergunta (`ForgeMatch`
+   * já filtra por `seq`; ver o comentário em `MatchStore.rejected`). `null`
+   * fora dessa situação. Existe porque a recusa silenciosa é o pior resultado
+   * possível — o motor sempre mandou o motivo, faltava só mostrá-lo.
+   */
+  rejeitado?: string | null
   /** Rótulo da barra cinza (VPrompt.java:130). Ver nota acima. */
   title?: string
   /** Rótulo do botão da direita quando ele é a opção de PASSAR a prioridade
@@ -86,7 +126,12 @@ export function PromptPanel({
   onAnswer,
   endTurnArmed = false,
   skipMode = false,
+  alvoDe = null,
+  onCancelarAlvo,
   onRequestEndTurn,
+  emCombate = null,
+  onConfirmarCombate,
+  rejeitado = null,
 }: PromptPanelProps): ReactElement {
   // Opções que NÃO são a de passar e NÃO tocam nenhuma carta (objects vazio)
   // — essas duas categorias já têm representação própria (o botão da
@@ -126,26 +171,73 @@ export function PromptPanel({
   // fazer é seguir em frente, o nome do botão de seguir em frente é OK: é assim
   // no Forge, e é assim que o jogador se refere a ele.
   const okEhPassar = okOption !== null && okOption.index === passOption?.index
-  const okLabel = okEhPassar ? 'OK' : (okOption?.label ?? 'OK')
+  // Precisam vir ANTES de `okLabel`: `emCombateAtivo` é lido por ele logo
+  // abaixo, e `const` não se lê antes da própria declaração (TDZ) — o
+  // `tsc -b` (modo build, `npm run build`) pega isto; `tsc --noEmit` sozinho
+  // não, porque não checa ordem de inicialização de módulo/bloco do mesmo
+  // jeito (ver a nota grande em `tsconfig.app.json` sobre os dois escopos
+  // divergirem).
+  const escolhendoAlvo = alvoDe !== null
+  const emCombateAtivo = emCombate !== null
+  const okLabel = emCombateAtivo
+    ? emCombate.tipo === 'ataque'
+      ? `Confirmar ataque (${emCombate.contagem})`
+      : `Confirmar bloqueio (${emCombate.contagem})`
+    : okEhPassar
+      ? 'OK'
+      : (okOption?.label ?? 'OK')
   // A opção de passar usa o rótulo Forge (End Turn/Cancel) que `ForgeMatch`
   // decide; qualquer outra decisão binária usa o texto que o servidor mandou
   // para ELA, que é mais específico que um "Cancel" genérico.
-  const cancelLabelResolved = cancelOption !== null
-    ? cancelOption.label
-    : skipMode
-      ? 'Pulando… (clique para parar)'
-      : endTurnArmed
-        ? 'Tem certeza? · clique de novo'
-        : cancelLabel
+  // Escolhendo alvo, o botão da direita é SAÍDA, e vem antes de tudo: enquanto
+  // o modo está aberto, "End Turn" seria a pior coisa que o botão poderia
+  // fazer — o jogador que clicou na mágica por engano quer voltar, não pular o
+  // turno. Mesma decisão do Forge, que troca o rótulo por Cancel durante um
+  // `InputSelectTargets`.
+  const cancelLabelResolved = emCombateAtivo
+    ? emCombate.tipo === 'ataque'
+      ? 'Declarando ataque…'
+      : 'Declarando bloqueio…'
+    : escolhendoAlvo
+      ? 'Cancelar alvo'
+      : cancelOption !== null
+        ? cancelOption.label
+        : skipMode
+          ? 'Pulando… (clique para parar)'
+          : endTurnArmed
+            ? 'Tem certeza? · clique de novo'
+            : cancelLabel
 
-  const okDisabled = okOption === null
-  const cancelDisabled = cancelOption === null && !mostraEndTurn
+  // Combate: OK sempre disponível — "declarar zero" é resposta legítima
+  // (CR 508.1d), não um estado incompleto como o alvo sem escolha ainda.
+  const okDisabled = emCombateAtivo ? false : okOption === null || escolhendoAlvo
+  // Combate: nenhum botão de saída — a pergunta só fecha respondida (ou pelo
+  // cardápio de texto que continua na lista abaixo, ou por "Confirmar").
+  const cancelDisabled = emCombateAtivo ? true : !escolhendoAlvo && cancelOption === null && !mostraEndTurn
 
   function handleOk(): void {
+    if (emCombateAtivo) {
+      onConfirmarCombate?.()
+      return
+    }
+    // Durante o modo de alvo, OK não responde nada: a resposta é o clique no
+    // alvo. Deixá-lo ativo lançaria a mágica na primeira opção da lista, que é
+    // um alvo que o jogador não escolheu.
+    if (escolhendoAlvo) return
     if (okOption !== null) onAnswer(okOption.index)
   }
 
   function handleCancel(): void {
+    // Combate: o botão da direita fica desabilitado (`cancelDisabled` acima),
+    // então isto nunca deveria disparar — sobra só como rede de segurança.
+    if (emCombateAtivo) return
+    // Escolhendo alvo: sair do modo é a única coisa que este botão faz, e
+    // precisa ganhar de todo o resto — inclusive de uma decisão binária que
+    // por acaso esteja aberta.
+    if (escolhendoAlvo) {
+      onCancelarAlvo?.()
+      return
+    }
     // Decisão binária: o botão da direita é a segunda opção, e responde.
     if (cancelOption !== null) {
       onAnswer(cancelOption.index)
@@ -172,11 +264,17 @@ export function PromptPanel({
       if (isTyping(event.target)) return
 
       if (event.key === 'Escape') {
+        // Combate: sem rota de saída por Escape — não há "cancelar" para onde
+        // voltar (a pergunta só fecha respondida; ver `cancelDisabled` acima).
+        if (emCombateAtivo) return
         if (cancelOption !== null) onAnswer(cancelOption.index)
         return
       }
       if (event.key === 'Enter') {
-        if (okOption !== null) onAnswer(okOption.index)
+        // Passa por `handleOk`, não por `onAnswer(okOption.index)` direto:
+        // em modo de combate é ELE quem sabe confirmar o plano montado, e
+        // fora dele o comportamento é idêntico ao que já era.
+        handleOk()
         return
       }
       if (choice === null) return
@@ -187,7 +285,7 @@ export function PromptPanel({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [choice, okOption, cancelOption, onAnswer])
+  }, [choice, okOption, cancelOption, onAnswer, emCombateAtivo, onConfirmarCombate, escolhendoAlvo])
 
   // Relógio próprio, ancorado no instante em que a pergunta chegou — contar
   // em cima de `timeoutMs` direto daria um relógio que reinicia a cada
@@ -231,14 +329,50 @@ export function PromptPanel({
       </div>
 
       <div className="forgePrompt__body" style={{ fontSize: FONT_SIZE.prompt }}>
+        {/* Escolhendo alvo: esta linha é a única coisa na tela que diz que
+            existe um modo, o que ele espera e como sair. Sem ela o jogador
+            clica numa carta, a mesa muda de realce, e cliques fora do alvo
+            somem sem explicação. */}
+        {alvoDe !== null ? (
+          <p className="forgePrompt__line forgePrompt__alvo">
+            Escolha o alvo de <strong>{alvoDe}</strong> — Esc cancela
+          </p>
+        ) : null}
+        {/* Combate (defeito 9): mesma razão da linha de alvo acima — sem isto
+            a mesa muda de realce e nada explica o que clicar nem onde está o
+            botão que confirma. */}
+        {emCombate !== null ? (
+          <p className="forgePrompt__line forgePrompt__alvo">
+            {emCombate.tipo === 'ataque'
+              ? 'Clique no oponente (ou planeswalker) para escolher o defensor, depois nas suas criaturas — clique de novo desfaz.'
+              : 'Clique no atacante, depois nos seus bloqueadores — clique de novo desfaz.'}
+          </p>
+        ) : null}
+        {/* Recusa do motor (defeito 9): antes deste campo o `RejectedFrame`
+            chegava e sumia — `isServerFrame` (protocol.ts) nem reconhecia o
+            tipo. Clicar OK e nada acontecer, sem dizer por quê, é o pior
+            resultado possível. */}
+        {rejeitado !== null ? (
+          <p className="forgePrompt__line" style={{ color: status.danger }}>
+            Recusado: {rejeitado}
+          </p>
+        ) : null}
         {choice !== null ? (
           <p className="forgePrompt__line forgePrompt__question">{choice.prompt}</p>
         ) : view.prompt !== null ? (
           <p className="forgePrompt__line">{view.prompt}</p>
         ) : null}
-        <p className="forgePrompt__line">Priority: {priorityName}</p>
+        {/* Nome em negrito e colorido — MESMAS cores do contorno/selo em
+            `Field.tsx` (amarelo = de quem é a vez, teal = quem tem a
+            prioridade), para que o jogador aprenda o código de cor uma vez
+            e o reconheça nos dois lugares da tela. As duas linhas continuam
+            separadas porque são perguntas diferentes (defeito 6): a vez
+            muda uma vez por turno, a prioridade troca a cada ação. */}
         <p className="forgePrompt__line">
-          Turn: {view.turn} ({activeName})
+          Priority: <strong style={{ color: SKIN.ACTIVE.css }}>{priorityName}</strong>
+        </p>
+        <p className="forgePrompt__line">
+          Turn: {view.turn} (<strong style={{ color: SKIN.PHASE_ACTIVE_ENABLED.css }}>{activeName}</strong>)
         </p>
         <p className="forgePrompt__line">Phase: {view.stepLabel}</p>
         <p className="forgePrompt__line">Stack: {stackLabel}</p>

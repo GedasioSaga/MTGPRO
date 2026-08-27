@@ -1,7 +1,7 @@
 /** Barril dos nove painéis que vivem nas células laterais do dock. */
 
 export { PromptPanel } from './PromptPanel'
-export type { PromptPanelProps } from './PromptPanel'
+export type { PromptPanelProps, EmCombate } from './PromptPanel'
 
 export { DockPanel } from './DockPanel'
 export type { DockPanelProps, DockButtonId, TargetingArcsState } from './DockPanel'

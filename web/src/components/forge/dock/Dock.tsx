@@ -210,21 +210,21 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
 
   const titleFn = useCallback((id: DocId) => title?.(id) ?? id, [title])
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      reset: () => {
-        try {
-          window.localStorage.removeItem(STORAGE_KEY)
-        } catch {
-          // Indisponível: nada a limpar, o reset de estado abaixo já resolve.
-        }
-        setDragState(null)
-        setLayout(defaultLayout)
-      },
-    }),
-    [defaultLayout],
-  )
+  // Um corpo só, dois chamadores: o dono da mesa (via `ref.reset()`, ligado a
+  // um botão que ainda não existe em `ForgeMatch`) e o menu do próprio dock
+  // (`DockMenu` abaixo) — o caminho "sempre visível" que o defeito 5 pede,
+  // porque esperar o dono da mesa ligar o fio não é garantia nenhuma.
+  const resetLayout = useCallback(() => {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // Indisponível: nada a limpar, o reset de estado abaixo já resolve.
+    }
+    setDragState(null)
+    setLayout(defaultLayout)
+  }, [defaultLayout])
+
+  useImperativeHandle(ref, () => ({ reset: resetLayout }), [resetLayout])
 
   // Mede o container ANTES da primeira pintura (useLayoutEffect, não effect)
   // para não haver um quadro com células em 0x0 antes do primeiro callback
@@ -501,6 +501,11 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
       {tabDrag ? (
         <TabGhost pointer={tabDrag.pointer} tilt={tabDrag.tilt} label={tabDrag.label} reduced={reduced} />
       ) : null}
+
+      {/* Único, fora de qualquer célula: continua alcançável não importa o
+          que o usuário tenha feito ao layout — é o "caminho visível e óbvio
+          de restaurar o padrão" que o defeito 5 pede. */}
+      <DockMenu onReset={resetLayout} />
     </div>
   )
 })
@@ -542,9 +547,15 @@ function DockCellView({
   onGripPointerDown,
   onResizePointerDown,
 }: DockCellViewProps) {
-  // `DOCK.HEAD_H` só existe quando há mais de um doc — célula solo não tem
-  // barra de abas (`DragCell.java:94-109`).
-  const hasHeader = cell.docs.length > 1
+  // Forge mostra a barra de abas em TODA célula por padrão — `headH` só zera
+  // quando o usuário liga `UI_HIDE_GAME_TABS`, que nasce "false"
+  // (`ForgePreferences.java:117`, lido em `DragCell.java:112-116`: `showTabs
+  // || allDocs.size() > 1`). Esconder o cabeçalho de célula solo, como este
+  // código fazia antes (`docs.length > 1`), tira o grip e a aba junto — uma
+  // aba que cai sozinha numa divisão nova (ou que fica sozinha depois que a
+  // vizinha saiu) perde toda alça de arrastar e fica presa ali para sempre.
+  // Era a metade do defeito 5 que `fillGap` não causa e não resolve.
+  const hasHeader = true
   const bodyHeight = pxRect.height - (hasHeader ? DOCK.HEAD_H : 0)
   const bodyArea = { w: pxRect.width, h: bodyHeight }
 
@@ -791,6 +802,83 @@ function OverflowMenu({ cellId, hiddenDocs, title, onActivate }: OverflowMenuPro
               {title(doc)}
             </button>
           ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Menu do dock — hoje só "restaurar layout padrão"
+// ---------------------------------------------------------------------------
+
+interface DockMenuProps {
+  onReset: () => void
+}
+
+/**
+ * Botão fixo, fora de qualquer célula. É a rede de segurança do defeito 5:
+ * não importa quanto o usuário bagunçou o layout arrastando, este botão
+ * nunca some — ao contrário de um menu dentro de uma célula específica, que
+ * deixaria de existir se aquela célula fosse fundida em outra.
+ *
+ * Mesmo padrão de abrir/fechar/clicar-fora do `OverflowMenu` acima; não vale
+ * a pena extrair um hook comum para dois usos (regra do três).
+ */
+function DockMenu({ onReset }: DockMenuProps) {
+  const [open, setOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onPointerDownOutside(e: globalThis.PointerEvent) {
+      if (e.target instanceof Node && menuRef.current && !menuRef.current.contains(e.target)) {
+        setOpen(false)
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDownOutside)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDownOutside)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div className="dock-menu" ref={menuRef}>
+      <button
+        type="button"
+        className="dock-menu__btn"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Opções do layout"
+        title="Opções do layout"
+      >
+        ☰
+      </button>
+      {open ? (
+        <div className="dock-menu__menu glass" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            className="dock-menu__item"
+            onClick={() => {
+              setOpen(false)
+              // Restaurar apaga a customização salva — é destrutivo, então
+              // passa por confirmação mesmo clicado de propósito (regra do
+              // dock: nada some sem aviso).
+              const confirmado = window.confirm(
+                'Restaurar o layout padrão? Isso apaga os ajustes que você fez nas células.',
+              )
+              if (confirmado) onReset()
+            }}
+          >
+            Restaurar layout padrão
+          </button>
         </div>
       ) : null}
     </div>

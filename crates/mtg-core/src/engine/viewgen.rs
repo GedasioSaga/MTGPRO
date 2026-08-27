@@ -477,7 +477,9 @@ fn actionable_objects(game: &Game, observer: Observer) -> Vec<ObjectId> {
 fn action_object(action: &Action) -> Option<ObjectId> {
     match action {
         Action::PlayLand { object, .. } | Action::CastSpell { object, .. } => Some(*object),
-        Action::ActivateAbility { source, .. } => Some(*source),
+        Action::ActivateAbility { source, .. } | Action::ActivateManaAbility { source, .. } => {
+            Some(*source)
+        }
         _ => None,
     }
 }

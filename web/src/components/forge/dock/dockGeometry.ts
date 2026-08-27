@@ -8,8 +8,8 @@
  * original usa para as mesmas quatro operações.
  */
 
-import type { CellRect, DocId, DockCell, DockLayout } from '../layout'
-import { DOCK } from '../skin'
+import type { CellRect, DocId, DockCell, DockLayout } from '../layout.ts'
+import { DOCK } from '../skin.ts'
 
 /** Retângulo em pixels já resolvidos — canto superior esquerdo mais tamanho. */
 export interface PxRect {

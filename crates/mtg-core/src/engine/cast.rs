@@ -288,7 +288,7 @@ fn production_units(
                     }),
                     ManaSymbol::Colorless | ManaSymbol::Snow => out.push(Produce::generic_colorless()),
                     ManaSymbol::Generic(n) => {
-                        out.extend(std::iter::repeat(Produce::generic_colorless()).take(*n as usize))
+                        out.extend(std::iter::repeat_n(Produce::generic_colorless(), *n as usize))
                     }
                     // X em produção não tem valor definido fora de resolução.
                     ManaSymbol::X => {}
@@ -1118,6 +1118,31 @@ fn activate_mana_ability(game: &mut Game, player: PlayerId, choice: ManaSourceCh
     true
 }
 
+/// Ponta de execução de `Action::ActivateManaAbility` (defeito 8). Reusa
+/// exatamente a mesma `activate_mana_ability` que `pay_mana` chama para o
+/// solucionador automático — a ativação manual do humano e a automática do
+/// bot correm o mesmíssimo código, então não existem dois caminhos para o
+/// mesmo efeito divergirem entre si.
+///
+/// CR 605.3a: não usa a pilha (`activate_mana_ability` nunca chama
+/// `stack::push_*`) e por isso `turn::run_game` devolve a prioridade a quem
+/// agiu — mesmo braço genérico que já faz isso para qualquer ação que não
+/// seja passar (`turn.rs`, `other => { ...; priority_player = player }`).
+fn activate_mana_ability_action(
+    game: &mut Game,
+    player: PlayerId,
+    source: ObjectId,
+    index: u16,
+    color: Option<Color>,
+) -> Result<(), ActionError> {
+    let choice = ManaSourceChoice { source, ability_index: index, color };
+    if activate_mana_ability(game, player, choice) {
+        Ok(())
+    } else {
+        Err(ActionError::Illegal("habilidade de mana não pode ser ativada agora".into()))
+    }
+}
+
 /// Mana concreto que uma produção coloca no pool.
 fn produced_mana(
     game: &Game,
@@ -1365,10 +1390,10 @@ fn cost_delta(game: &Game, object: ObjectId, _controller: PlayerId) -> i32 {
                         delta -= query::eval_value(game, value, &ctx);
                     }
                 }
-                StaticMod::CostIncrease(value, filter) => {
-                    if query::matches_filter(game, object, filter, &ctx) {
-                        delta += query::eval_value(game, value, &ctx);
-                    }
+                StaticMod::CostIncrease(value, filter)
+                    if query::matches_filter(game, object, filter, &ctx) =>
+                {
+                    delta += query::eval_value(game, value, &ctx);
                 }
                 _ => {}
             }
@@ -1503,6 +1528,10 @@ fn enumerate_priority(game: &Game, player: PlayerId) -> (Vec<Action>, Vec<String
     if game.state.is_over() {
         return (actions, notes);
     }
+    // Defeito 8 — só o assento humano ganha a ação de tapar mana à mão. Ver
+    // o comentário de `Agent::is_human`: para o bot isto é ruído puro, então
+    // nem entra na enumeração.
+    let human = game.agents.get(player.index()).map(|a| a.is_human()).unwrap_or(false);
 
     let mut hand = zone_objects(game, ZoneId::hand(player));
     hand.sort_unstable();
@@ -1570,6 +1599,9 @@ fn enumerate_priority(game: &Game, player: PlayerId) -> (Vec<Action>, Vec<String
             .unwrap_or(false);
         if controlled {
             collect_activation_actions(game, player, obj, &mut actions, &mut notes);
+            if human {
+                collect_mana_activation_actions(game, player, obj, &mut actions);
+            }
         }
     }
 
@@ -1725,6 +1757,98 @@ fn push_activation_actions(
                 x,
                 mana_plan: Vec::new(),
             });
+        }
+    }
+}
+
+/// Defeito 8 — oferece `Action::ActivateManaAbility` para cada habilidade de
+/// mana de `source` que o jogador pode pagar agora. Só é chamada para
+/// assento humano (`enumerate_priority` filtra por `Agent::is_human`); o bot
+/// nunca vê isto porque `pay_mana`/`solve_mana` já resolvem a mana sozinhos
+/// quando um custo pede.
+///
+/// Espelha as mesmas checagens de `activate_mana_ability` (cast.rs) —
+/// restrição, teto de usos, capacidade de pagar o custo da própria
+/// habilidade — porque oferecer uma ação que a execução depois rejeita é
+/// pior que não oferecer: o cliente mostraria um botão que falha ao clicar.
+fn collect_mana_activation_actions(
+    game: &Game,
+    player: PlayerId,
+    source: ObjectId,
+    actions: &mut Vec<Action>,
+) {
+    let Some(state) = game.state.object(source) else { return };
+    for (index, ability) in crate::card::mana_abilities(game.abilities_of(source)) {
+        let index = index as u16;
+        let ctx = ctx_for(Some(source), player, 0);
+        if !query::eval_condition(game, &ability.restriction, &ctx) {
+            continue;
+        }
+        if let Some(limit) = ability.uses_per_turn {
+            if state.ability_uses.get(&index).copied().unwrap_or(0) >= limit {
+                continue;
+            }
+        }
+        if !can_pay_from(game, player, Some(source), &ability.cost, 0) {
+            continue;
+        }
+        for color in mana_choice_colors(game, source, player, &ability.production) {
+            actions.push(Action::ActivateManaAbility { source, index, color });
+        }
+    }
+}
+
+/// Cores distintas que vale oferecer como escolha para UMA habilidade de
+/// mana — não a mana que ela produz (isso é `produced_mana`), mas quantas
+/// ações DIFERENTES a enumeração deve gerar.
+///
+/// `[None]` quando a produção não depende de cor nenhuma (terreno básico,
+/// fonte incolor): uma ação só, sem escolha. Uma entrada por cor quando há
+/// escolha real (híbrido, "qualquer cor", cardápio calculado em jogo) — CR
+/// 106.1b diz que a escolha é do jogador, e cada cor vira uma ação clicável
+/// diferente em vez de uma só que o servidor decidiria sozinho.
+///
+/// `Vec::new()` só no caso de `Restricted` (Exotic Orchard e primos) sem
+/// nenhuma cor disponível agora: mesma leitura que `produced_mana` já dá a
+/// esse cardápio vazio, CR 106.7 — não produz mana nenhum, não oferece ação
+/// nenhuma.
+fn mana_choice_colors(
+    game: &Game,
+    obj: ObjectId,
+    player: PlayerId,
+    prod: &ManaProduction,
+) -> Vec<Option<Color>> {
+    let colors_or_none = |set: ColorSet| -> Vec<Option<Color>> {
+        if set.count() == 0 {
+            vec![None]
+        } else {
+            set.iter().map(Some).collect()
+        }
+    };
+    match prod {
+        ManaProduction::Fixed(symbols) => {
+            // Só o símbolo híbrido carrega escolha (CR 107.4c); os demais
+            // símbolos do custo são fixos e não mudam com `color`.
+            let hybrid = symbols.iter().fold(ColorSet::COLORLESS, |acc, s| match s {
+                ManaSymbol::Hybrid(a, b) => acc.union(ColorSet::single(*a)).union(ColorSet::single(*b)),
+                _ => acc,
+            });
+            colors_or_none(hybrid)
+        }
+        ManaProduction::AnyColor(_) => Color::ALL.into_iter().map(Some).collect(),
+        ManaProduction::OneOf(symbols) => {
+            let set = symbols.iter().fold(ColorSet::COLORLESS, |acc, s| acc.union(s.colors()));
+            colors_or_none(set)
+        }
+        ManaProduction::Dynamic { symbol, .. } => colors_or_none(symbol.colors()),
+        ManaProduction::Restricted { pool, .. } => {
+            let ctx = ctx_for(Some(obj), player, 0);
+            let allowed = query::color_pool(game, pool, &ctx);
+            if allowed.count() == 0 {
+                Vec::new()
+            } else {
+                allowed.iter().map(Some).collect()
+            }
         }
     }
 }
@@ -2026,6 +2150,9 @@ pub fn execute(game: &mut Game, player: PlayerId, action: Action) -> Result<(), 
         ),
         Action::ActivateAbility { source, index, targets, x, mana_plan } => {
             activate_ability(game, player, source, index, targets, x, &mana_plan)
+        }
+        Action::ActivateManaAbility { source, index, color } => {
+            activate_mana_ability_action(game, player, source, index, color)
         }
         Action::PassPriority => Ok(()),
         other => Err(ActionError::Illegal(format!(
@@ -2351,4 +2478,219 @@ fn object_targets(targets: &[TargetChoice]) -> Vec<ObjectId> {
             TargetChoice::Player(_) => None,
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Testes — defeito 8 (tapar terreno à mão)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests_mana_manual {
+    // `unwrap`/`expect` em teste é idiomático: o teste PRECISA explodir
+    // quando a premissa falha, e a mensagem de pânico é o relatório. Interno
+    // ao módulo de teste, não ao arquivo, para o código de produção acima
+    // continuar coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use crate::card::ManaAbility;
+    use crate::engine::stack::testkit::{card, game_with_agents};
+    use crate::engine::{Agent, FirstLegalAgent};
+    use crate::event::Step;
+    use crate::ids::CardDefId;
+    use crate::ir::{Condition, PlayerRef, Value};
+    use crate::mana::Color;
+    use crate::types::CardType;
+
+    const P0: PlayerId = PlayerId::P0;
+
+    /// Placeholder de assento humano: só existe para `Agent::is_human()`
+    /// devolver `true`. Nenhum teste aqui chama `decide` de verdade —
+    /// `cast::priority_actions`/`cast::execute` são usados direto, então
+    /// "decide" nunca precisa ser exercitado.
+    struct HumanoDeMentira;
+    impl Agent for HumanoDeMentira {
+        fn name(&self) -> &str {
+            "humano-de-mentira"
+        }
+        fn decide(&mut self, _game: &Game, _request: &Request, legal: &[Action]) -> Action {
+            legal.first().cloned().unwrap_or(Action::PassPriority)
+        }
+        fn is_human(&self) -> bool {
+            true
+        }
+    }
+
+    /// Terreno básico sintético: `{T}: Adicione {R}`, sem carona.
+    fn montanha(id: u32) -> CardDef {
+        let mut def = card(id, "Montanha de Teste", vec![CardType::Land]);
+        def.power = None;
+        def.toughness = None;
+        def.abilities = vec![Ability::Mana(ManaAbility {
+            cost: Cost::Tap,
+            production: ManaProduction::Fixed(vec![ManaSymbol::Colored(Color::Red)]),
+            restriction: Condition::always(),
+            rider: None,
+            uses_per_turn: None,
+            text: "{T}: Adicione {R}.".to_string(),
+        })];
+        def
+    }
+
+    /// Instantâneo sintético que custa `{R}` — só para provar que o pool
+    /// flutuante é gasto antes de tapar outra fonte (requisito 4).
+    fn choque(id: u32) -> CardDef {
+        let mut def = card(id, "Choque de Teste", vec![CardType::Instant]);
+        def.power = None;
+        def.toughness = None;
+        def.mana_cost = crate::mana::ManaCost { symbols: vec![ManaSymbol::Colored(Color::Red)] };
+        def.spell_effect = Some(Effect::GainLife { amount: Value::Const(0), player: PlayerRef::You });
+        def
+    }
+
+    /// Igual a `stack::testkit::put_on_battlefield`, mas escolhendo QUAL
+    /// carta o objeto assume — o deck de teste é sempre 12 cópias da
+    /// primeira carta da lista (`game_with_agents`), então uma mesa com
+    /// Montanha E Choque precisa trocar o `CardDefId` do objeto depois de
+    /// tirá-lo da biblioteca. Mesmo truque de `derived.rs::spawn_de`.
+    fn spawn(game: &mut Game, dono: PlayerId, card_id: u32, zona: ZoneId) -> ObjectId {
+        let id = zone_objects(game, ZoneId::library(dono))
+            .first()
+            .copied()
+            .expect("biblioteca de teste vazia");
+        if let Some(o) = game.state.object_mut(id) {
+            o.card = CardDefId(card_id);
+        }
+        turn::move_object(game, id, zona);
+        if let Some(o) = game.state.object_mut(id) {
+            o.summoning_sick = false;
+            o.tapped = false;
+        }
+        game.state.event_queue.clear();
+        game.state.pending_triggers.clear();
+        id
+    }
+
+    /// Mesa parada na fase principal de P0, pilha vazia, pool vazio — a
+    /// janela de prioridade "comum" em que o defeito 8 acontece.
+    fn mesa(cards: Vec<CardDef>, agents: Vec<Box<dyn Agent>>) -> Game {
+        let mut game = game_with_agents(cards, agents);
+        game.state.active_player = P0;
+        game.state.priority_player = P0;
+        game.state.step = Step::PrecombatMain;
+        game.state.consecutive_passes = 0;
+        game.state.event_queue.clear();
+        game.state.pending_triggers.clear();
+        game
+    }
+
+    /// Requisito 1: assento humano com terreno desvirado ganha a ação.
+    #[test]
+    fn humano_ve_ativacao_manual_de_terreno_desvirado() {
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(HumanoDeMentira), Box::new(FirstLegalAgent)];
+        let mut game = mesa(vec![montanha(0)], agents);
+        let mtn = spawn(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+
+        let legal = priority_actions(&game, P0);
+        assert!(
+            legal.iter().any(
+                |a| matches!(a, Action::ActivateManaAbility { source, color: None, .. } if *source == mtn)
+            ),
+            "Montanha desvirada tem que oferecer ActivateManaAbility ao assento humano: {legal:?}"
+        );
+    }
+
+    /// Requisito 2: o mesmo tabuleiro, mas o assento é bot — a lista de
+    /// ações legais nunca inclui `ActivateManaAbility`. Como o bot nunca
+    /// ganhou esta variante em nenhum ponto do código (só
+    /// `enumerate_priority` a adiciona, e só quando `is_human()` é
+    /// verdadeiro), provar "nunca aparece" aqui é o mesmo que provar que a
+    /// lista do bot é idêntica à de antes desta mudança — não havia
+    /// `ActivateManaAbility` para aparecer ANTES da mudança, e continua não
+    /// havendo DEPOIS para este assento.
+    #[test]
+    fn bot_nunca_ganha_ativacao_manual_de_mana() {
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(FirstLegalAgent), Box::new(FirstLegalAgent)];
+        let mut game = mesa(vec![montanha(0)], agents);
+        let _mtn = spawn(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+
+        let legal = priority_actions(&game, P0);
+        assert!(
+            !legal.iter().any(|a| matches!(a, Action::ActivateManaAbility { .. })),
+            "bot não pode ganhar ação de ativação manual de mana: {legal:?}"
+        );
+    }
+
+    /// Requisito 3: ativar credita o pool, vira o terreno, e — CR 605.3a —
+    /// não usa a pilha. A prioridade continuar com quem agiu é o mesmo braço
+    /// genérico de `turn.rs` que qualquer ação não-passe já usa (`other =>
+    /// { ...; priority_player = player }`), então o que prova a ativação de
+    /// mana em particular é justamente ISTO: a pilha continuar vazia — uma
+    /// habilidade ativada comum teria empilhado algo ali.
+    #[test]
+    fn ativar_mana_credita_pool_vira_terreno_e_nao_usa_pilha() {
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(HumanoDeMentira), Box::new(FirstLegalAgent)];
+        let mut game = mesa(vec![montanha(0)], agents);
+        let mtn = spawn(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+
+        let acao = Action::ActivateManaAbility { source: mtn, index: 0, color: None };
+        execute(&mut game, P0, acao).expect("ativação de mana legal tem que executar");
+
+        assert_eq!(
+            game.state.player(P0).mana_pool.colored[Color::Red.index()],
+            1,
+            "o pool tinha que ganhar 1 mana vermelho"
+        );
+        assert!(
+            game.state.object(mtn).expect("montanha sumiu").tapped,
+            "a montanha tinha que virar"
+        );
+        assert!(
+            game.state.stack.is_empty(),
+            "CR 605.3a: habilidade de mana não usa a pilha"
+        );
+    }
+
+    /// Requisito 4: com {R} flutuando no pool, conjurar um feitiço de {R}
+    /// usa o pool — a segunda Montanha continua desvirada. Prova que
+    /// `solve_mana` (que já colocava o pool na frente das fontes novas)
+    /// continua fazendo isso quando o pool foi enchido pela ativação MANUAL,
+    /// não só pela automática.
+    #[test]
+    fn mana_flutuante_e_usada_antes_de_tapar_outro_terreno() {
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(HumanoDeMentira), Box::new(FirstLegalAgent)];
+        let mut game = mesa(vec![montanha(0), choque(1)], agents);
+        let mtn_a = spawn(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+        let mtn_b = spawn(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+        let choque_obj = spawn(&mut game, P0, 1, ZoneId::hand(P0));
+
+        // Flutua {R} tapando só a primeira Montanha.
+        let tap = Action::ActivateManaAbility { source: mtn_a, index: 0, color: None };
+        execute(&mut game, P0, tap).expect("ativação de mana legal tem que executar");
+        assert!(game.state.object(mtn_a).expect("montanha A sumiu").tapped);
+        assert!(!game.state.object(mtn_b).expect("montanha B sumiu").tapped);
+
+        let conjurar = Action::CastSpell {
+            object: choque_obj,
+            face: 0,
+            targets: Vec::new(),
+            x: 0,
+            modes: Vec::new(),
+            mana_plan: Vec::new(),
+        };
+        execute(&mut game, P0, conjurar).expect("Choque de {R} tinha que ser lançável com o pool cheio");
+
+        assert!(
+            !game.state.object(mtn_b).expect("montanha B sumiu").tapped,
+            "a segunda Montanha não podia ter sido tapada: o pool já cobria o custo"
+        );
+        assert_eq!(
+            game.state.player(P0).mana_pool.colored[Color::Red.index()],
+            0,
+            "o {{R}} flutuante tinha que ser gasto no pagamento"
+        );
+    }
 }

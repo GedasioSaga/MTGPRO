@@ -222,6 +222,19 @@ impl Agent for StreamingAgent {
         self.inner.name()
     }
 
+    // Sem isto, TODO assento chegaria a `cast::enumerate_priority` como
+    // "não-humano": `run_table_blocking` embrulha CADA agente — bot ou
+    // `HumanAgent` — num `StreamingAgent` antes de pôr em `game.agents`
+    // (abaixo, `agents.push(Box::new(StreamingAgent { inner: decisor,
+    // .. }))`), e `Agent::is_human` é `false` por padrão. O defeito 8
+    // (tapar terreno à mão) compilaria, teria teste verde em `mtg-core` —
+    // que constrói `Game` direto, sem este invólucro — e mesmo assim nunca
+    // apareceria para um jogador de verdade. Delegar para `inner` é o que
+    // faz a resposta atravessar o invólucro.
+    fn is_human(&self) -> bool {
+        self.inner.is_human()
+    }
+
     fn decide(&mut self, game: &Game, request: &Request, legal: &[Action]) -> Action {
         self.flush(game);
         self.inner.decide(game, request, legal)
@@ -348,6 +361,10 @@ pub fn run_match_blocking(db: Arc<CardDatabase>, req: MatchRequest, tx: Sender<S
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use mtg_core::ids::CardDefId;
 
@@ -366,6 +383,47 @@ mod tests {
     fn table(count: usize, format: Format) -> TableRequest {
         let seats: Vec<Seat> = (0..count).map(|i| seat(i, format)).collect();
         TableRequest { seats, format, seed: 7, observer: Observer::Spectator }
+    }
+
+    /// Defeito 8 — sem `StreamingAgent::is_human` delegando para `inner`,
+    /// `cast::enumerate_priority` NUNCA veria um jogador de verdade como
+    /// humano: `run_table_blocking` embrulha CADA assento (linha
+    /// `agents.push(Box::new(StreamingAgent { inner: decisor, .. }))`) antes
+    /// de pôr em `game.agents`, então `game.agents[i]` é sempre um
+    /// `StreamingAgent`, nunca um `HumanAgent` puro. É exatamente o "código
+    /// existe, compila, tem teste verde e nunca é chamado por ninguém" que o
+    /// comentário de `a_partida_anda_com_humano_no_assento` (`human.rs`)
+    /// avisa — só que na camada de cima.
+    #[test]
+    fn streaming_agent_delega_is_human_ao_agente_de_dentro() {
+        let cursor = Arc::new(AtomicUsize::new(0));
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+
+        let embrulho_de_bot = StreamingAgent {
+            observer: Observer::Spectator,
+            inner: Box::new(mtg_core::engine::FirstLegalAgent),
+            tx: tx.clone(),
+            cursor: cursor.clone(),
+        };
+        assert!(!embrulho_de_bot.is_human(), "bot embrulhado continua não-humano");
+
+        let (_tx_resp, rx_resp) = std::sync::mpsc::channel();
+        let embrulho_de_humano = StreamingAgent {
+            observer: Observer::Spectator,
+            inner: Box::new(HumanAgent::new(
+                "eu",
+                0,
+                tx.clone(),
+                rx_resp,
+                Box::new(mtg_core::engine::FirstLegalAgent),
+            )),
+            tx,
+            cursor,
+        };
+        assert!(
+            embrulho_de_humano.is_human(),
+            "sem delegar, a ativação manual de mana (defeito 8) nunca chegaria a um jogador real"
+        );
     }
 
     #[test]

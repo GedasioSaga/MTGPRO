@@ -4,6 +4,8 @@
 //! `docs/ENGINE_CONTRACT.md`, seção "Protocolo de rede") — mudar um nome
 //! quebra o cliente sem aviso de compilador, então não renomeie por conta
 //! própria.
+use mtg_core::event::{Defender, Step};
+use mtg_core::ids::ObjectId;
 use mtg_core::state::GameOutcome;
 use mtg_core::view::{GameView, MatchEvent};
 use serde::{Deserialize, Serialize};
@@ -81,6 +83,47 @@ pub enum ClientMessage {
     Choice {
         seq: u64,
         index: usize,
+    },
+    /// Ataque montado par a par pelo cliente (defeito 9): um `(objeto,
+    /// defensor)` por clique, sem passar pelo cardápio enumerado de
+    /// `ServerFrame::Choice`. Existe porque `attack_options` (`mtg-core`)
+    /// enumera um cardápio heurístico e capado, e a combinação que o jogador
+    /// quer pode simplesmente não estar nele.
+    ///
+    /// `assignments` são IDENTIFICADORES crus (objeto + `Defender`), nunca uma
+    /// `Action` serializada — o servidor é quem monta `Action::Attack` a
+    /// partir disto, e SÓ depois de `Game::validate_combat_action` aprovar o
+    /// conjunto inteiro (tudo ou nada). `seq` é a mesma pergunta em aberto de
+    /// sempre; fora dela, ou se a validação falhar, o servidor manda
+    /// `ServerFrame::Rejected` e a pergunta continua esperando — a jogada
+    /// nunca é aplicada parcialmente nem trocada por outra em silêncio.
+    DeclareAttack {
+        seq: u64,
+        assignments: Vec<(ObjectId, Defender)>,
+    },
+    /// Bloqueio montado par a par: `(bloqueador, atacante)` por clique. Mesma
+    /// regra de confiança zero e mesmo caminho de recusa que `DeclareAttack`.
+    DeclareBlock {
+        seq: u64,
+        assignments: Vec<(ObjectId, ObjectId)>,
+    },
+    /// Arma ou desarma uma parada persistente num PASSO, para o assento do
+    /// próprio cliente (defeito 11). Diferente de `Choice`/`DeclareAttack`/
+    /// `DeclareBlock`, NÃO é resposta a nenhuma pergunta em aberto — é um
+    /// pedido de ESTADO que vale enquanto durar, mesmo que nada tenha mudado
+    /// no jogo. É o "stop de verdade" (MTGO) que o comentário de `Cena`
+    /// (`human.rs`) já previa antes de existir: hoje o motor só pergunta
+    /// quando há escolha real (`vale_perguntar`); com a parada armada, ele
+    /// para mesmo quando a única ação legal é passar — porque foi o jogador
+    /// quem pediu isso ao armar.
+    ///
+    /// `seat` é o assento que está armando. `routes.rs` recusa qualquer
+    /// valor que não seja o assento humano da mesa: entrada de cliente é
+    /// hostil, e uma parada armada no assento de OUTRO jogador não existe.
+    ArmStop {
+        seat: usize,
+        step: Step,
+        armed: bool,
     },
 }
 
@@ -179,6 +222,17 @@ pub enum ServerFrame {
         /// usa para desenhar o relógio; quem manda é o servidor.
         timeout_ms: u64,
     },
+    /// Um `ClientMessage::DeclareAttack`/`DeclareBlock` foi recusado pela
+    /// validação do motor — id inventado, criatura de outro jogador, criatura
+    /// virada, defensor ilegal, ou violação de uma restrição de conjunto
+    /// (Ameaçar). A pergunta `seq` continua ABERTA: isto não é `Error`
+    /// (`playback_loop` trata `Error` como fim de conexão) e não consome o
+    /// prazo além do que já passou — o cliente pode montar de novo e mandar
+    /// outra vez, como um clique errado que só não "pega".
+    Rejected {
+        seq: u64,
+        message: String,
+    },
 }
 
 /// Uma opção legal, já rotulada pelo servidor.
@@ -195,6 +249,19 @@ pub struct ChoiceOption {
     /// Objetos que a opção toca, para o cliente poder destacar as cartas
     /// correspondentes no campo. Vazio quando a ação não fala de objeto.
     pub objects: Vec<u32>,
+    /// Jogadores que a opção toca como ALVO, por índice de assento.
+    ///
+    /// Existe separado de `objects` porque jogador não tem `ObjectId`: o
+    /// motor guarda alvo de jogador em `TargetChoice::Player`, e o cliente
+    /// ancora nele por `data-player-id`, não por `data-card-id`. Sem este
+    /// campo, "Lightning Bolt no jogador 2" chega com `objects` contendo só
+    /// a própria Bolt, e o cliente não tem como saber que existe um alvo
+    /// para acender — que é exatamente o defeito 7.
+    ///
+    /// `serde(default)` para um cliente antigo continuar desserializando um
+    /// frame novo sem quebrar.
+    #[serde(default)]
+    pub players: Vec<usize>,
 }
 
 // ---------------------------------------------------------------------------

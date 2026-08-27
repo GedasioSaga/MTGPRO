@@ -32,6 +32,13 @@ export interface PlayAreaProps {
   pickerCardId?: ObjectId | null
   /** Resposta a um clique numa carta jogável. */
   onCardChoice?: (card: CardView, options: ChoiceOption[]) => void
+  /**
+   * Repassado a cada `CardPanel` — mesmo contrato de `Hand.tsx`. Vale para
+   * carta de QUALQUER assento: `ForgeMatch` monta um `PlayArea` por campo
+   * (local e oponente) e passa o MESMO `onFocus` (identidade estável de
+   * `useFocusStore`, ver `focusStore.ts`) nos dois.
+   */
+  onFocus?: (card: CardView | null) => void
 }
 
 export function PlayArea({
@@ -45,6 +52,7 @@ export function PlayArea({
   choiceLinks,
   pickerCardId = null,
   onCardChoice,
+  onFocus,
 }: PlayAreaProps): ReactElement {
   const result = useMemo(
     () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping }),
@@ -67,6 +75,7 @@ export function PlayArea({
               choiceOptions={choiceLinks?.get(placed.card.id)}
               pickerOpen={pickerCardId === placed.card.id}
               onCardChoice={onCardChoice}
+              onFocus={onFocus}
             />
           ))}
         </AnimatePresence>

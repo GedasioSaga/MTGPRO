@@ -22,10 +22,12 @@
 //!    depois do limite ficaria no canal e seria consumida pela pergunta
 //!    seguinte. Daí o `seq`: o agente só aceita o número da pergunta em
 //!    aberto e descarta o resto.
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::collections::{HashSet, VecDeque};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use mtg_core::engine::{Agent, Game};
+use mtg_core::event::Defender;
 use mtg_core::ids::ObjectId;
 use mtg_core::state::GameOutcome;
 use mtg_core::{Action, Request, TargetChoice};
@@ -42,11 +44,27 @@ use crate::protocol::{ChoiceOption, ServerFrame};
 /// teto nenhum uma aba fechada segura a thread da partida para sempre.
 pub const LIMITE_PADRAO: Duration = Duration::from_secs(120);
 
-/// A resposta do humano, já validada como número.
-#[derive(Debug, Clone, Copy)]
-pub struct Resposta {
-    pub seq: u64,
-    pub index: usize,
+/// A resposta do humano pelo canal.
+///
+/// `Escolha` é o caminho de sempre: um índice no cardápio enumerado que
+/// `ServerFrame::Choice` mandou. `Ataque`/`Bloqueio` são o caminho do defeito
+/// 9 — uma atribuição montada par a par pelo cliente, que `esperar_combate`
+/// só aceita depois de validar contra a regra (`Game::validate_combat_action`),
+/// nunca contra o cardápio. Não deriva `Copy`: `Ataque`/`Bloqueio` carregam
+/// `Vec`, que `Escolha` (dois inteiros) não precisava.
+#[derive(Debug, Clone)]
+pub enum Resposta {
+    Escolha { seq: u64, index: usize },
+    Ataque { seq: u64, assignments: Vec<(ObjectId, Defender)> },
+    Bloqueio { seq: u64, assignments: Vec<(ObjectId, ObjectId)> },
+    /// Arma ou desarma um stop persistente num passo, para o assento deste
+    /// agente (defeito 11). Ao contrário das três variantes acima, NÃO é
+    /// resposta a uma pergunta em aberto — chega a qualquer momento e vale
+    /// até ser desarmada ou a conexão cair. `routes.rs` só encaminha depois
+    /// de confirmar que o `seat` do pedido é o assento humano desta mesa
+    /// (cuidado c do defeito 11: parada é por assento, e um cliente só
+    /// controla o próprio).
+    ArmarParada { passo: mtg_core::event::Step, armar: bool },
 }
 
 /// O que `routes.rs` entrega a `sim` para ligar um assento ao socket.
@@ -60,6 +78,19 @@ pub struct LigacaoHumana {
     pub assento: usize,
     pub respostas: Receiver<Resposta>,
 }
+
+/// As fontes de mana de um cardápio "só mana", na ordem que `cardapio_so_mana`
+/// devolve: objeto, índice da habilidade, e a cor escolhida quando a fonte
+/// produz mais de uma.
+///
+/// Existe como alias porque o tipo cru aparece em três lugares (o campo do
+/// agente, o retorno da função e a comparação entre os dois) e escrito inline
+/// ele esconde o que é: uma LISTA DE FONTES, não uma tupla qualquer.
+type FontesDeMana = Vec<(mtg_core::ids::ObjectId, u16, Option<mtg_core::Color>)>;
+
+/// Uma recusa de tapar mana, com o turno em que foi dada. Ver o campo
+/// `HumanAgent::mana_only_passou_em`.
+type RecusaDeMana = (u32, FontesDeMana);
 
 /// Assento do usuário.
 pub struct HumanAgent {
@@ -75,6 +106,39 @@ pub struct HumanAgent {
     seq: u64,
     /// A última situação em que o jogador escolheu PASSAR. Ver `mesma_cena`.
     passou_em: Option<Cena>,
+    /// A última vez que o jogador recusou uma cena de ativação de mana PURA
+    /// (nada além de passar e tapar fontes, pilha vazia): o TURNO em que ele
+    /// recusou, mais as fontes daquela cena na forma que `cardapio_so_mana`
+    /// devolve.
+    ///
+    /// Existe separado de `passou_em` porque `Cena` trava por passo, e o
+    /// afogamento que isto combate acontece justamente entre passos — o motor
+    /// pede prioridade em cada um deles, e sem esta memória o jogador levaria
+    /// uma pergunta "quer tapar?" por passo, o turno inteiro.
+    ///
+    /// **O turno faz parte da chave, e isso não é detalhe.** Sem ele a recusa
+    /// valia para sempre: com três Montanhas no campo, o jogador que recusasse
+    /// uma vez perdia o tap manual pelo resto da partida, porque o cardápio de
+    /// fontes continuava idêntico turno após turno. Medido ao vivo em 27/08 —
+    /// o terreno parava de responder ao clique da segunda vez em diante, e o
+    /// sintoma era indistinguível do defeito 8 nunca ter sido corrigido.
+    /// Com o turno na chave, a recusa vale o turno em que foi dada e o jogador
+    /// recupera o controle no seguinte, ao custo de UMA pergunta por turno.
+    mana_only_passou_em: Option<RecusaDeMana>,
+    /// Passos em que o jogador armou uma parada de verdade (defeito 11): o
+    /// motor pergunta ali mesmo quando a única ação legal é passar,
+    /// VENCENDO tanto `passou_em` quanto `mana_only_passou_em` — a parada foi
+    /// pedida, então a memória de "ele já disse não" não se aplica mais
+    /// naquele passo. Este é o assento deste agente; não precisa de outra
+    /// chave. `mtg_core::event::Step` é `Copy + Hash + Eq` (`event.rs`), o
+    /// `HashSet` compara por valor.
+    paradas_armadas: HashSet<mtg_core::event::Step>,
+    /// Respostas que `drenar_paradas` tirou do canal mas NÃO eram parada —
+    /// ficam aqui, na mesma ordem em que chegaram, para `esperar`/
+    /// `esperar_combate` consumirem antes de voltar a ler o canal. Sem isto,
+    /// drenar o canal para achar uma `ArmarParada` DESCARTARIA sem querer
+    /// uma resposta de verdade que já estivesse na fila.
+    pendentes: VecDeque<Resposta>,
 }
 
 /// Uma "cena": tudo que precisa mudar para valer a pena perguntar de novo.
@@ -90,10 +154,16 @@ pub struct HumanAgent {
 /// (ganhou uma opção nova). Qualquer um diferente, pergunta de novo.
 ///
 /// NÃO é a mesma coisa que "passar sempre": é lembrar UMA decisão que o
-/// jogador já tomou, na cena exata em que ele a tomou. Um sistema de *stops*
-/// de verdade (MTGO) deixa ele escolher as fases em que quer ser parado mesmo
-/// sem nada ter mudado; isto é o degrau anterior, e o lugar onde aquilo vai
-/// morar quando existir.
+/// jogador já tomou, na cena exata em que ele a tomou.
+///
+/// **Atualização (defeito 11): o sistema de *stops* de verdade (MTGO) que
+/// este comentário previa agora existe.** `ClientMessage::ArmStop` deixa o
+/// jogador armar um PASSO pelo qual ele quer ser parado mesmo sem nada ter
+/// mudado; o estado mora em `HumanAgent::paradas_armadas`, por assento. A
+/// parada armada VENCE esta memória: `decide` só consulta `Cena`/
+/// `mana_only_passou_em` quando o passo atual NÃO está armado — armado, a
+/// pergunta sai de novo a cada visita àquele passo, de propósito, porque foi
+/// isso que o jogador pediu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Cena {
     turno: u32,
@@ -119,35 +189,143 @@ impl HumanAgent {
             limite: LIMITE_PADRAO,
             seq: 0,
             passou_em: None,
+            mana_only_passou_em: None,
+            paradas_armadas: HashSet::new(),
+            pendentes: VecDeque::new(),
         }
+    }
+
+    /// A próxima resposta a processar: primeiro o que `drenar_paradas` já
+    /// tirou do canal e guardou (na mesma ordem de chegada), só depois o
+    /// canal em si — bloqueando até `prazo`. Extraído porque `esperar` e
+    /// `esperar_combate` precisam exatamente da mesma fonte, na mesma ordem;
+    /// duplicar o laço arriscaria as duas divergirem em qual sai primeiro.
+    fn proxima_resposta(&mut self, prazo: Instant) -> Option<Resposta> {
+        if let Some(r) = self.pendentes.pop_front() {
+            return Some(r);
+        }
+        let resta = prazo.saturating_duration_since(Instant::now());
+        if resta.is_zero() {
+            return None;
+        }
+        // Timeout OU canal fechado (socket morreu, ninguém mais responde):
+        // as duas viram "nada chegou", e o chamador cai na reserva.
+        self.respostas.recv_timeout(resta).ok()
     }
 
     /// Espera a resposta desta pergunta, descartando as que não são dela.
     ///
-    /// O prazo é calculado UMA vez: `recv_timeout` num laço reiniciaria a
-    /// contagem a cada mensagem, e um cliente mandando `seq` errado em laço
-    /// prenderia a thread para sempre. Aqui o pior caso é `limite`, não
-    /// importa quanto lixo chegue.
-    fn esperar(&self, seq: u64, opcoes: usize) -> Option<usize> {
+    /// O prazo é calculado UMA vez: reiniciar a contagem a cada mensagem
+    /// deixaria um cliente mandando `seq` errado em laço prender a thread
+    /// para sempre. Aqui o pior caso é `limite`, não importa quanto lixo
+    /// chegue.
+    ///
+    /// Aceita `Resposta::Escolha` — o caminho de sempre, usado por toda
+    /// requisição que não é de combate — e `Resposta::ArmarParada`, que
+    /// nunca fecha a pergunta: só atualiza `paradas_armadas` e o laço
+    /// continua esperando a resposta de verdade (defeito 11). `Ataque`/
+    /// `Bloqueio` fora de hora (pergunta que não é de combate) é ruído
+    /// descartado igual a um índice fora da faixa: cliente é entrada hostil,
+    /// não fonte de verdade.
+    fn esperar(&mut self, seq: u64, opcoes: usize) -> Option<usize> {
         let prazo = Instant::now() + self.limite;
         loop {
-            let resta = prazo.saturating_duration_since(Instant::now());
-            if resta.is_zero() {
-                return None;
-            }
-            match self.respostas.recv_timeout(resta) {
-                Ok(r) if r.seq == seq && r.index < opcoes => return Some(r.index),
-                // Índice fora da faixa ou pergunta velha: descarta e segue
-                // esperando o que serve. Cliente é entrada hostil, não fonte
-                // de verdade — mesma regra que `SeededBot` já aplica ao nome
-                // do bot.
-                Ok(_) => continue,
-                Err(RecvTimeoutError::Timeout) => return None,
-                // O canal fechou: o socket morreu e ninguém mais vai
-                // responder. Esperar o prazo inteiro aqui seria só atraso.
-                Err(RecvTimeoutError::Disconnected) => return None,
+            match self.proxima_resposta(prazo)? {
+                Resposta::Escolha { seq: s, index } if s == seq && index < opcoes => {
+                    return Some(index)
+                }
+                Resposta::ArmarParada { passo, armar } => self.aplicar_parada(passo, armar),
+                // Índice fora da faixa, pergunta velha, ou resposta de
+                // combate chegando fora de uma requisição de combate: descarta
+                // e segue esperando o que serve.
+                _ => {}
             }
         }
+    }
+
+    /// Igual a `esperar`, mas para `Request::DeclareAttackers`/
+    /// `DeclareBlockers` (defeito 9): aceita tanto o índice de cardápio de
+    /// sempre (`Resposta::Escolha`) quanto uma atribuição montada par a par
+    /// pelo cliente (`Resposta::Ataque`/`Bloqueio`), validada contra a regra
+    /// via `Game::validate_combat_action` — nunca contra o cardápio.
+    /// `Resposta::ArmarParada` também não fecha a pergunta aqui, mesma regra
+    /// de `esperar` (defeito 11).
+    ///
+    /// Uma atribuição que falha a validação NÃO consome a pergunta: manda
+    /// `ServerFrame::Rejected` (rejeição observável — nunca o descarte
+    /// silencioso que `Game::ask` faria sozinho se a resposta chegasse direto
+    /// a ele) e segue esperando dentro do MESMO prazo, como um clique que
+    /// simplesmente não "pegou" — o jogador tenta de novo, igual ao
+    /// `InputAttack` do Forge recusando o clique errado sem fechar o passo.
+    fn esperar_combate(
+        &mut self,
+        game: &Game,
+        request: &Request,
+        seq: u64,
+        legal: &[Action],
+    ) -> Option<Action> {
+        let prazo = Instant::now() + self.limite;
+        loop {
+            match self.proxima_resposta(prazo)? {
+                Resposta::ArmarParada { passo, armar } => self.aplicar_parada(passo, armar),
+                Resposta::Escolha { seq: s, index } if s == seq && index < legal.len() => {
+                    return Some(legal[index].clone());
+                }
+                Resposta::Escolha { .. } => {}
+                Resposta::Ataque { seq: s, assignments } if s == seq => {
+                    let tentativa = Action::Attack { assignments };
+                    match game.validate_combat_action(request, &tentativa) {
+                        Some(valida) => return Some(valida),
+                        None => self.rejeitar(seq, "atribuição de ataque ilegal"),
+                    }
+                }
+                Resposta::Ataque { .. } => {}
+                Resposta::Bloqueio { seq: s, assignments } if s == seq => {
+                    let tentativa = Action::Block { assignments };
+                    match game.validate_combat_action(request, &tentativa) {
+                        Some(valida) => return Some(valida),
+                        None => self.rejeitar(seq, "atribuição de bloqueio ilegal"),
+                    }
+                }
+                Resposta::Bloqueio { .. } => {}
+            }
+        }
+    }
+
+    /// Arma ou desarma a parada em `passo` para este assento (defeito 11).
+    fn aplicar_parada(&mut self, passo: mtg_core::event::Step, armar: bool) {
+        if armar {
+            self.paradas_armadas.insert(passo);
+        } else {
+            self.paradas_armadas.remove(&passo);
+        }
+    }
+
+    /// Esvazia o canal SEM bloquear, aplicando toda `ArmarParada` encontrada
+    /// e guardando o resto em `pendentes`, na ordem em que chegou.
+    ///
+    /// Chamada no TOPO de `decide`, antes de qualquer decisão sobre
+    /// perguntar ou não — uma parada pode chegar a qualquer momento,
+    /// inclusive nos passos silenciosos em que ninguém está esperando nada
+    /// (é exatamente esse silêncio que a parada armada quebra). Não pode
+    /// simplesmente descartar o que não é parada: uma resposta de verdade já
+    /// na fila (a pergunta anterior, respondida rápido) seria perdida, e o
+    /// motor cairia na reserva por engano.
+    fn drenar_paradas(&mut self) {
+        while let Ok(resposta) = self.respostas.try_recv() {
+            match resposta {
+                Resposta::ArmarParada { passo, armar } => self.aplicar_parada(passo, armar),
+                outra => self.pendentes.push_back(outra),
+            }
+        }
+    }
+
+    /// Manda `ServerFrame::Rejected` — best-effort, igual ao envio de
+    /// `Choice` logo acima: se o socket já morreu, `esperar_combate` segue
+    /// tentando até o prazo estourar, e a reserva assume como sempre.
+    fn rejeitar(&self, seq: u64, motivo: &str) {
+        let quadro = ServerFrame::Rejected { seq, message: motivo.to_string() };
+        let _ = self.saida.blocking_send(quadro);
     }
 }
 
@@ -156,9 +334,47 @@ impl Agent for HumanAgent {
         &self.rotulo
     }
 
+    /// Único assento que retorna `true`: é o gatilho de
+    /// `cast::collect_mana_activation_actions` (defeito 8) — sem isto o
+    /// jogador nunca ganharia a ação de tapar terreno à mão, porque
+    /// `enumerate_priority` só a oferece a quem `is_human()` diz que sim.
+    fn is_human(&self) -> bool {
+        true
+    }
+
     fn decide(&mut self, game: &Game, request: &Request, legal: &[Action]) -> Action {
-        if !vale_perguntar(legal) {
+        // Drena ANTES de qualquer decisão: uma parada pode chegar num passo
+        // silencioso, exatamente o silêncio que ela existe para quebrar
+        // (defeito 11). Guarda o que não é parada em `pendentes` — não
+        // descarta, senão uma resposta de verdade já na fila se perderia.
+        self.drenar_paradas();
+        let parada_armada = self.paradas_armadas.contains(&game.state.step);
+
+        if !vale_perguntar(legal, parada_armada) {
             return legal.first().cloned().unwrap_or(Action::PassPriority);
+        }
+
+        // Defeito 8, o afogamento que a ativação manual de mana traria: sem
+        // isto, TODO passo de prioridade em que o jogador tem uma fonte
+        // desvirada vira pergunta — dezenas por turno, só porque o cardápio
+        // de mana disponível é sempre "novo" aos olhos de `Cena` (que trava
+        // por passo/turno, e o passo muda o tempo todo). Se a única coisa
+        // além de passar aqui é tapar mana, a pilha está vazia, e o jogador
+        // já recusou EXATAMENTE este cardápio de fontes — a resposta
+        // continua sendo não, sem gastar uma pergunta nova para redizer o
+        // que ele já disse. O cardápio mudar (fonte nova, fonte que já foi
+        // usada e sumiu) ou a pilha deixar de estar vazia (agora há algo
+        // para reagir) cancelam a supressão na hora — e a parada armada
+        // (defeito 11) também: se o jogador pediu para parar NESTE passo, a
+        // recusa que ele deu antes de armar não fala mais por ele.
+        if let Some(fontes) = cardapio_so_mana(game, legal) {
+            let recusou_neste_turno = self
+                .mana_only_passou_em
+                .as_ref()
+                .is_some_and(|(turno, antes)| *turno == game.state.turn && antes == &fontes);
+            if recusou_neste_turno && !parada_armada {
+                return legal.iter().find(|a| a.is_pass()).cloned().unwrap_or(Action::PassPriority);
+            }
         }
 
         self.seq = self.seq.wrapping_add(1);
@@ -183,21 +399,28 @@ impl Agent for HumanAgent {
         // intercambiáveis), e jogar a Mountain A ou a B continua dobrando
         // (não têm alvo). Só quando o alvo em si difere é que a chave
         // difere.
-        let mut vistos: Vec<(String, Vec<u32>)> = Vec::new();
-        let mut opcoes: Vec<ChoiceOption> = Vec::with_capacity(legal.len());
-        for (index, acao) in legal.iter().enumerate() {
-            let label = rotular(game, acao);
-            let chave = (label.clone(), alvos_de(acao));
-            if vistos.iter().any(|v| v == &chave) {
-                continue;
-            }
-            vistos.push(chave);
-            opcoes.push(ChoiceOption { index, label, objects: objetos_de(acao) });
-        }
+        let itens = legal
+            .iter()
+            .enumerate()
+            .map(|(index, acao)| {
+                (
+                    index,
+                    rotular(game, acao),
+                    alvos_de(acao),
+                    objetos_de(acao),
+                    jogadores_de(acao),
+                )
+            });
+        let mut opcoes: Vec<ChoiceOption> = dobrar_opcoes(itens);
         // Dobrar pode ter deixado uma opção só — três Mountains e nada mais
         // não é escolha. Nesse caso segue sozinho, mesma regra de
-        // `vale_perguntar`, só que aplicada depois de saber os rótulos.
-        if opcoes.len() <= 1 {
+        // `vale_perguntar`, só que aplicada depois de saber os rótulos — e a
+        // mesma exceção: com parada armada o jogador vê o `Choice` mesmo
+        // sendo só "Passar" (cuidado a do defeito 11). Ele clica OK para
+        // nada, mas foi ele que pediu ao armar; a alternativa (engolir o
+        // passo em silêncio) faria a parada nunca funcionar quando é mais
+        // óbvio que devia — a fase sem jogada nenhuma.
+        if opcoes.len() <= 1 && !parada_armada {
             return legal.first().cloned().unwrap_or(Action::PassPriority);
         }
         // Sobreviventes com o MESMO rótulo ainda são possíveis: dois alvos
@@ -227,8 +450,10 @@ impl Agent for HumanAgent {
             rotulos: opcoes.iter().map(|o| o.label.clone()).collect(),
         };
         // Ele já passou nesta cena exata. Reperguntar seria pedir a mesma
-        // decisão duas vezes sem nada ter mudado no meio.
-        if self.passou_em.as_ref() == Some(&cena) {
+        // decisão duas vezes sem nada ter mudado no meio — a NÃO SER que o
+        // passo esteja armado (defeito 11): aí a memória de "ele já passou
+        // aqui" é exatamente o que a parada existe para ignorar.
+        if !parada_armada && self.passou_em.as_ref() == Some(&cena) {
             if let Some(passar) = legal.iter().find(|a| a.is_pass()) {
                 return passar.clone();
             }
@@ -246,12 +471,35 @@ impl Agent for HumanAgent {
             return self.reserva.decide(game, request, legal);
         }
 
-        match self.esperar(seq, legal.len()) {
-            Some(i) => {
-                let escolha = legal[i].clone();
+        // Defeito 9: `DeclareAttackers`/`DeclareBlockers` aceitam também uma
+        // atribuição montada par a par pelo cliente, fora do cardápio
+        // enumerado acima (`opcoes` continua sendo mandado — é o `Choice` de
+        // sempre, útil como cardápio de fallback e para telas antigas — mas
+        // deixa de ser a ÚNICA forma de responder). Qualquer outra requisição
+        // segue no caminho de índice de sempre.
+        let resposta = if matches!(
+            request,
+            Request::DeclareAttackers { .. } | Request::DeclareBlockers { .. }
+        ) {
+            self.esperar_combate(game, request, seq, legal)
+        } else {
+            self.esperar(seq, legal.len()).map(|i| legal[i].clone())
+        };
+
+        match resposta {
+            Some(escolha) => {
                 // Só o passe é lembrado. Qualquer outra escolha muda o jogo,
                 // e cena mudada volta a merecer pergunta.
                 self.passou_em = if escolha.is_pass() { Some(cena) } else { None };
+                // Mesma regra para a supressão de mana pura: só grava quando
+                // a cena ERA só-mana e a resposta foi passar. Escolher tapar
+                // uma fonte não é "recusa" — reseta, porque a fonte escolhida
+                // sai do cardápio (fica tapada) e o resto pode ter mudado.
+                self.mana_only_passou_em = if escolha.is_pass() {
+                    cardapio_so_mana(game, legal).map(|fontes| (game.state.turn, fontes))
+                } else {
+                    None
+                };
                 escolha
             }
             None => {
@@ -266,6 +514,57 @@ impl Agent for HumanAgent {
     }
 }
 
+/// Dobra ações de rótulo e alvos iguais numa única `ChoiceOption`.
+///
+/// Recebe `(index, label, chave_de_alvos, objects)` já calculados pelo
+/// chamador — separado de `decide` para poder testar a UNIÃO sem montar um
+/// `Game` de verdade (`rotular`/`objetos_de` exigem `Game`, esta função não).
+/// `index` e `objects` são os da ação individual; `chave_de_alvos` é
+/// `alvos_de(acao)`, usada só para decidir se dobra, nunca guardada.
+fn dobrar_opcoes(
+    itens: impl IntoIterator<Item = (usize, String, Vec<u32>, Vec<u32>, Vec<usize>)>,
+) -> Vec<ChoiceOption> {
+    let mut vistos: Vec<(String, Vec<u32>)> = Vec::new();
+    let mut opcoes: Vec<ChoiceOption> = Vec::new();
+    for (index, label, chave_alvos, objects, players) in itens {
+        let chave = (label.clone(), chave_alvos);
+        if let Some(pos) = vistos.iter().position(|v| v == &chave) {
+            // Dobrada: a ação sobrevivente já existe em `opcoes[pos]`. Como
+            // `alvos_de` já entra na chave, duas ações só dobram quando
+            // diferem no máximo na FONTE (nunca no alvo) — então unir
+            // `objects` aqui é unir fontes, nunca misturar alvos de ações
+            // diferentes. Sem isto, quatro Islands na mão dobravam num botão
+            // só cujo `objects` carregava apenas a primeira Island, e o
+            // cliente (que lê `objects` para decidir o que acende como
+            // jogável) deixava as outras três mortas na mão.
+            for novo in objects {
+                if !opcoes[pos].objects.contains(&novo) {
+                    opcoes[pos].objects.push(novo);
+                }
+            }
+            // `players` NÃO é unido, ao contrário de `objects`, e a diferença
+            // é de significado. Unir fonte é certo: duas Islands dobradas são
+            // intercambiáveis, as duas devem acender. Unir alvo de jogador
+            // seria errado — a opção sobrevivente passaria a anunciar "acende
+            // o jogador 2 e o 3" quando ela atinge um só.
+            //
+            // Duas ações que miram jogadores diferentes NÃO chegam aqui: a
+            // chave de dobra inclui o rótulo, e `detalhe` nomeia o alvo de
+            // jogador ("em jogador 2" contra "em jogador 3"), então elas já
+            // diferem antes desta linha. Isso é sorte de implementação, não
+            // garantia — se `detalhe` um dia parar de nomear o jogador, elas
+            // passam a dobrar, e é por isso que este ramo mantém o `players`
+            // da primeira em vez de somar: mesmo no dia em que a dobra
+            // acontecer indevidamente, ela acende um alvo a menos, nunca um
+            // alvo errado.
+            continue;
+        }
+        vistos.push(chave);
+        opcoes.push(ChoiceOption { index, label, objects, players });
+    }
+    opcoes
+}
+
 /// Vale parar o jogo e perguntar, ou dá para seguir sozinho?
 ///
 /// **Este é o coração da coisa, não um detalhe.** O motor chama `decide` a
@@ -274,15 +573,49 @@ impl Agent for HumanAgent {
 /// porque não há nada conjurável). Perguntar sempre transformaria a partida
 /// num interrogatório e o jogador desistiria antes do turno três.
 ///
-/// A regra de hoje é a mais conservadora que existe: só pergunta quando há
-/// escolha DE VERDADE, isto é, mais de uma ação legal. Isso já elimina o
-/// dilúvio, porque é exatamente nos momentos mortos que `legal` tem um item
-/// só. É o mesmo problema que o MTGO resolve com *stops*, e a versão dele é
-/// mais fina: lá o jogador escolhe em que fases quer ser parado mesmo tendo
-/// jogada. Quando isso existir aqui, é esta função que ganha a preferência —
-/// e é por isso que a decisão mora num lugar só, com nome.
-fn vale_perguntar(legal: &[Action]) -> bool {
-    legal.len() > 1
+/// A regra de base continua a mais conservadora que existe: só pergunta
+/// quando há escolha DE VERDADE, isto é, mais de uma ação legal. Isso já
+/// elimina o dilúvio, porque é exatamente nos momentos mortos que `legal` tem
+/// um item só.
+///
+/// `parada_armada` é o *stop* de verdade do MTGO que este comentário previa
+/// (defeito 11): o jogador escolhe, pelo cardápio de fases, em que passo quer
+/// ser parado MESMO sem escolha nenhuma — e aqui é onde essa vontade ganha a
+/// preferência sobre a regra de base, com `||`. Não é perguntar por
+/// perguntar à toa: é o jogador que pediu, ao armar.
+fn vale_perguntar(legal: &[Action], parada_armada: bool) -> bool {
+    legal.len() > 1 || parada_armada
+}
+
+/// Identidade de uma cena "só mana": `Some(fontes)` quando `legal` não tem
+/// NADA além de `PassPriority` e `Action::ActivateManaAbility`, e a pilha
+/// está vazia. `None` em qualquer outro caso — inclusive pilha não-vazia,
+/// porque aí há algo de verdade para reagir e a decisão pode ser outra.
+///
+/// As fontes vêm ordenadas por `(objeto, índice)` para a comparação de
+/// igualdade não depender da ORDEM em que `enumerate_priority` as gerou.
+fn cardapio_so_mana(
+    game: &Game,
+    legal: &[Action],
+) -> Option<FontesDeMana> {
+    if !game.state.stack.is_empty() {
+        return None;
+    }
+    let mut fontes = Vec::new();
+    for acao in legal {
+        match acao {
+            Action::PassPriority => {}
+            Action::ActivateManaAbility { source, index, color } => {
+                fontes.push((*source, *index, *color));
+            }
+            _ => return None,
+        }
+    }
+    if fontes.is_empty() {
+        return None;
+    }
+    fontes.sort_by_key(|(obj, idx, _)| (obj.0, *idx));
+    Some(fontes)
 }
 
 /// A pergunta, em português e pronta para a tela.
@@ -347,6 +680,17 @@ fn rotular(game: &Game, acao: &Action) -> String {
                 detalhe(game, targets, *x, &[])
             )
         }
+        // Sufixo "(mana)" para não colidir com o rótulo de habilidade
+        // ativada comum acima — as duas podem coexistir na mesma fonte. Cor
+        // só aparece quando há escolha de verdade (híbrido, "qualquer cor");
+        // sem isso duas Mountains e uma terra dual com cor fixa teriam o
+        // mesmo rótulo por acaso e a dobra (`dobrar_opcoes`) as uniria certo
+        // mesmo assim — mas terra dual com DUAS cores possíveis precisa de
+        // rótulos diferentes, senão a escolha de cor vira botão mudo.
+        Action::ActivateManaAbility { source, color, .. } => match color {
+            Some(c) => format!("Ativar {} (mana: {})", nome(game, *source), cor(c)),
+            None => format!("Ativar {} (mana)", nome(game, *source)),
+        },
         Action::Mulligan => "Mulligan".to_string(),
         Action::KeepHand => "Ficar com a mão".to_string(),
         Action::PutOnBottom { objects } => format!("Devolver {} ao fundo", lista(game, objects)),
@@ -464,6 +808,38 @@ fn ids_de_alvos(targets: &[TargetChoice]) -> Vec<u32> {
         .collect()
 }
 
+/// Assentos escolhidos como alvo de jogador, na ordem em que aparecem.
+///
+/// O gêmeo de `ids_de_alvos` para o outro tipo de alvo. Jogador não tem
+/// `ObjectId` — o motor guarda em `TargetChoice::Player`, e o cliente ancora
+/// nele por `data-player-id` em vez de `data-card-id`. Enquanto isto não
+/// existiu, "Lightning Bolt no jogador 2" chegava ao cliente com uma lista de
+/// objetos contendo só a própria Bolt: nenhum alvo para acender, e o jogador
+/// sem caminho para escolher — o defeito 7.
+fn jogadores_de_alvos(targets: &[TargetChoice]) -> Vec<usize> {
+    targets
+        .iter()
+        .filter_map(|t| match t {
+            TargetChoice::Player(p) => Some(p.index()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Assentos que a ação toca como alvo, para o cliente acender o avatar.
+///
+/// Só `CastSpell`/`ActivateAbility` miram jogador por escolha de alvo. Ataque
+/// também tem defensor jogador, mas ele viaja em `Action::Attack` por outro
+/// caminho e é montado pelo modo de combate, não por esta lista.
+fn jogadores_de(acao: &Action) -> Vec<usize> {
+    match acao {
+        Action::CastSpell { targets, .. } | Action::ActivateAbility { targets, .. } => {
+            jogadores_de_alvos(targets)
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// O que desempata a dobra de `CastSpell`/`ActivateAbility` além do rótulo:
 /// só os ALVOS, nunca a fonte (carta conjurada ou permanente que ativa).
 ///
@@ -502,6 +878,7 @@ fn objetos_de(acao: &Action) -> Vec<u32> {
             v.extend(ids_de_alvos(targets));
             v
         }
+        Action::ActivateManaAbility { source, .. } => vec![source.0],
         Action::PutOnBottom { objects } | Action::SelectObjects { objects } => {
             objects.iter().map(|o| o.0).collect()
         }
@@ -535,8 +912,17 @@ fn objetos_de(acao: &Action) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste é idiomático: o teste PRECISA explodir quando
+    // a premissa falha, e a mensagem de pânico é o relatório. O gate de clippy
+    // do projeto liga `unwrap_used`/`expect_used`, que são lints da categoria
+    // `restriction` — pensados para código de produção, não para teste. O
+    // atributo é interno ao módulo de teste, e não ao arquivo, para que o
+    // código de produção acima continue coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
     use std::sync::mpsc;
+    use std::sync::Arc;
 
     /// Monta um `CastSpell` da mesma carta em alvos diferentes.
     fn conjurar(fonte: u32, alvo: u32) -> Action {
@@ -594,19 +980,73 @@ mod tests {
         assert!(alvos_de(&terreno).is_empty());
     }
 
+    /// O BUG DO DEFEITO 1: quatro Islands na mão geram quatro `PlayLand`
+    /// distintos (fontes diferentes, mesmo rotulo, sem alvo). Eles dobram
+    /// numa `ChoiceOption` so — correto, sao intercambiaveis — mas antes do
+    /// fix `objects` da sobrevivente carregava SO a fonte da PRIMEIRA acao
+    /// dobrada. O cliente le `objects` para decidir qual carta acende como
+    /// jogavel, entao as outras tres Islands ficavam mortas na mao: reproduzido
+    /// ao vivo como "Island<jogavel,clicavel> Island Island Island".
+    ///
+    /// Chama `dobrar_opcoes` direto — a mesma função que `decide` usa — em
+    /// vez de reimplementar o laço aqui, senão o teste tranca uma cópia da
+    /// lógica, não a de produção.
+    #[test]
+    fn dobra_de_playland_une_todas_as_fontes_em_objects() {
+        let legal = [
+            Action::PlayLand { object: ObjectId(10), face: 0 },
+            Action::PlayLand { object: ObjectId(11), face: 0 },
+            Action::PlayLand { object: ObjectId(12), face: 0 },
+            Action::PlayLand { object: ObjectId(13), face: 0 },
+            Action::PassPriority,
+        ];
+
+        let itens = legal.iter().enumerate().map(|(index, acao)| {
+            let label = match acao {
+                Action::PlayLand { .. } => "Jogar Island".to_string(),
+                Action::PassPriority => "Passar".to_string(),
+                _ => unreachable!("teste so usa PlayLand e PassPriority"),
+            };
+            (index, label, alvos_de(acao), objetos_de(acao), jogadores_de(acao))
+        });
+        let opcoes = dobrar_opcoes(itens);
+
+        let jogar_island = opcoes
+            .iter()
+            .find(|o| o.label == "Jogar Island")
+            .unwrap_or_else(|| panic!("dobra devia sobrar uma opcao 'Jogar Island'"));
+        assert_eq!(
+            jogar_island.objects,
+            vec![10, 11, 12, 13],
+            "objects tem que unir as quatro fontes, na ordem de primeira aparicao, \
+             senao so a primeira Island acende como jogavel na mao"
+        );
+    }
+
     #[test]
     fn uma_acao_legal_nao_pergunta() {
         // O dilúvio de prioridade morre aqui: é justamente nos momentos
-        // mortos que só `PassPriority` é legal.
-        assert!(!vale_perguntar(&[Action::PassPriority]));
-        assert!(!vale_perguntar(&[]));
-        assert!(vale_perguntar(&[Action::PassPriority, Action::Mulligan]));
+        // mortos que só `PassPriority` é legal. Sem parada armada.
+        assert!(!vale_perguntar(&[Action::PassPriority], false));
+        assert!(!vale_perguntar(&[], false));
+        assert!(vale_perguntar(&[Action::PassPriority, Action::Mulligan], false));
+    }
+
+    /// O CORAÇÃO do defeito 11: sem o segundo parâmetro, uma parada armada
+    /// numa fase onde só dá para passar nunca pararia nada — a UI prometeria
+    /// (`PhaseTrack` acende o chip) e o motor não cumpriria. Cuidado (a): o
+    /// jogador PEDIU isto ao armar, então perguntar aqui é o comportamento
+    /// certo, não ruído.
+    #[test]
+    fn parada_armada_pergunta_mesmo_com_uma_acao_so() {
+        assert!(vale_perguntar(&[Action::PassPriority], true));
+        assert!(vale_perguntar(&[], true));
     }
 
     #[test]
     fn resposta_de_pergunta_velha_e_descartada() {
         let (tx, rx) = mpsc::channel();
-        let agente = HumanAgent::new(
+        let mut agente = HumanAgent::new(
             "eu",
             0,
             tokio::sync::mpsc::channel(1).0,
@@ -614,23 +1054,23 @@ mod tests {
             Box::new(mtg_core::engine::FirstLegalAgent),
         );
         // Chega a resposta da pergunta 1 quando a aberta é a 2.
-        tx.send(Resposta { seq: 1, index: 0 }).unwrap();
-        tx.send(Resposta { seq: 2, index: 1 }).unwrap();
+        tx.send(Resposta::Escolha { seq: 1, index: 0 }).unwrap();
+        tx.send(Resposta::Escolha { seq: 2, index: 1 }).unwrap();
         assert_eq!(agente.esperar(2, 2), Some(1));
     }
 
     #[test]
     fn indice_fora_da_faixa_e_descartado() {
         let (tx, rx) = mpsc::channel();
-        let agente = HumanAgent::new(
+        let mut agente = HumanAgent::new(
             "eu",
             0,
             tokio::sync::mpsc::channel(1).0,
             rx,
             Box::new(mtg_core::engine::FirstLegalAgent),
         );
-        tx.send(Resposta { seq: 1, index: 99 }).unwrap();
-        tx.send(Resposta { seq: 1, index: 0 }).unwrap();
+        tx.send(Resposta::Escolha { seq: 1, index: 99 }).unwrap();
+        tx.send(Resposta::Escolha { seq: 1, index: 0 }).unwrap();
         assert_eq!(agente.esperar(1, 2), Some(0));
     }
 
@@ -695,7 +1135,9 @@ mod tests {
                     perguntas += 1;
                     // Índice 0 é sempre legal; o que se prova aqui é o
                     // caminho de volta, não a qualidade da jogada.
-                    respondo.send(Resposta { seq, index: 0 }).expect("motor devia estar ouvindo");
+                    respondo
+                        .send(Resposta::Escolha { seq, index: 0 })
+                        .expect("motor devia estar ouvindo");
                 }
                 ServerFrame::Done { .. } => {
                     terminou = true;
@@ -715,7 +1157,7 @@ mod tests {
     fn canal_fechado_devolve_nada_sem_esperar_o_prazo() {
         let (tx, rx) = mpsc::channel::<Resposta>();
         drop(tx);
-        let agente = HumanAgent::new(
+        let mut agente = HumanAgent::new(
             "eu",
             0,
             tokio::sync::mpsc::channel(1).0,
@@ -726,5 +1168,500 @@ mod tests {
         assert_eq!(agente.esperar(1, 2), None);
         // Se estivesse esperando o prazo, seriam dois minutos.
         assert!(antes.elapsed() < Duration::from_secs(5));
+    }
+
+    // -------------------------------------------------------------------
+    // Defeito 8 — tapar terreno à mão
+    // -------------------------------------------------------------------
+
+    /// Monta um `ActivateManaAbility` isolado.
+    fn ativar_mana(fonte: u32, color: Option<mtg_core::Color>) -> Action {
+        Action::ActivateManaAbility { source: ObjectId(fonte), index: 0, color }
+    }
+
+    /// `Game` mínimo — uma carta sintética sem uso nenhum, só para `rotular`
+    /// ter um `&Game` de verdade (`nome` cai no fallback "objeto N" para
+    /// qualquer id que não exista nele, então o conteúdo da carta não
+    /// importa) e para `cardapio_so_mana` ler `state.stack`/`state.turn`.
+    fn jogo_minimo() -> Game {
+        let def = mtg_core::CardDef {
+            id: mtg_core::CardDefId(0),
+            name: "Carta de Teste".to_string(),
+            mana_cost: mtg_core::ManaCost::FREE,
+            type_line: mtg_core::TypeLine {
+                supertypes: Vec::new(),
+                types: vec![mtg_core::CardType::Land],
+                subtypes: Vec::new(),
+            },
+            color_override: None,
+            power: None,
+            toughness: None,
+            loyalty: None,
+            abilities: Vec::new(),
+            spell_effect: None,
+            spell_targets: Vec::new(),
+            oracle_text: String::new(),
+            flavor_text: None,
+            rarity: mtg_core::Rarity::Common,
+            set_code: "TST".to_string(),
+            collector_number: String::new(),
+            artist: None,
+            art_key: None,
+        };
+        let mut db = mtg_core::CardDatabase::new(vec![def]);
+        db.reindex();
+        let deck: Vec<mtg_core::CardDefId> = (0..12).map(|_| mtg_core::CardDefId(0)).collect();
+        let players = vec![
+            mtg_core::PlayerConfig::new("Humano", deck.clone()),
+            mtg_core::PlayerConfig::new("Bot", deck),
+        ];
+        let agents: Vec<Box<dyn mtg_core::engine::Agent>> = vec![
+            Box::new(mtg_core::engine::FirstLegalAgent),
+            Box::new(mtg_core::engine::FirstLegalAgent),
+        ];
+        let config = mtg_core::GameConfig { allow_mulligan: false, ..Default::default() };
+        Game::new(Arc::new(db), players, agents, config, 7)
+            .unwrap_or_else(|e| panic!("montagem de jogo mínimo falhou: {e}"))
+    }
+
+    /// `objects` tem que carregar a FONTE — sem isto o cliente não tem em
+    /// que se ancorar para destacar/clicar a Mountain no campo (mesmo motivo
+    /// documentado em `objetos_de`, agora para a variante nova).
+    #[test]
+    fn objects_de_ativacao_de_mana_inclui_a_fonte() {
+        assert_eq!(objetos_de(&ativar_mana(42, None)), vec![42]);
+    }
+
+    /// Duas fontes SEM escolha de cor (terreno básico) são intercambiáveis:
+    /// dobram no mesmo botão, e `objects` une as duas — mesma regra que
+    /// `dobra_de_playland_une_todas_as_fontes_em_objects` já tranca para
+    /// `PlayLand`.
+    #[test]
+    fn duas_montanhas_desviradas_dobram_no_mesmo_botao() {
+        let game = jogo_minimo();
+        let legal =
+            [Action::PassPriority, ativar_mana(10, None), ativar_mana(11, None)];
+        let itens = legal
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (i, rotular(&game, a), alvos_de(a), objetos_de(a), jogadores_de(a)));
+        let opcoes = dobrar_opcoes(itens);
+
+        assert_eq!(opcoes.len(), 2, "só 'Passar' e UM 'Ativar' sobrevivem à dobra: {opcoes:?}");
+        let ativar = opcoes
+            .iter()
+            .find(|o| o.label != "Passar")
+            .unwrap_or_else(|| panic!("faltou a opção de ativar mana: {opcoes:?}"));
+        assert_eq!(ativar.objects, vec![10, 11], "as duas Montanhas têm que estar em objects");
+    }
+
+    /// Cor diferente é ESCOLHA diferente (híbrido, "qualquer cor") — os
+    /// rótulos não podem ser iguais, senão a dobra junta duas ações que
+    /// produzem mana de cores diferentes num botão só, e o clique perde a
+    /// escolha.
+    #[test]
+    fn cores_diferentes_da_mesma_fonte_nao_dobram() {
+        let game = jogo_minimo();
+        let branco = rotular(&game, &ativar_mana(20, Some(mtg_core::Color::White)));
+        let azul = rotular(&game, &ativar_mana(20, Some(mtg_core::Color::Blue)));
+        let sem_escolha = rotular(&game, &ativar_mana(20, None));
+        assert_ne!(branco, azul);
+        assert_ne!(branco, sem_escolha);
+    }
+
+    /// `cardapio_so_mana` só reconhece a cena quando não há NADA além de
+    /// passar e tapar mana.
+    #[test]
+    fn cardapio_so_mana_exige_so_pass_e_ativacao_de_mana() {
+        let game = jogo_minimo();
+        let so_mana = [Action::PassPriority, ativar_mana(1, None), ativar_mana(2, None)];
+        let fontes = cardapio_so_mana(&game, &so_mana);
+        assert_eq!(
+            fontes,
+            Some(vec![(ObjectId(1), 0, None), (ObjectId(2), 0, None)]),
+            "cardápio tem que listar as duas fontes, ordenadas"
+        );
+
+        let com_feitico = [
+            Action::PassPriority,
+            ativar_mana(1, None),
+            Action::CastSpell {
+                object: ObjectId(99),
+                face: 0,
+                targets: Vec::new(),
+                x: 0,
+                modes: Vec::new(),
+                mana_plan: Vec::new(),
+            },
+        ];
+        assert_eq!(
+            cardapio_so_mana(&game, &com_feitico),
+            None,
+            "com mágica lançável no meio, a cena NÃO é só-mana: há decisão de verdade"
+        );
+
+        assert_eq!(
+            cardapio_so_mana(&game, &[Action::PassPriority]),
+            None,
+            "sem nenhuma fonte de mana, não há cardápio — e `vale_perguntar` já filtra este caso antes"
+        );
+    }
+
+    /// Pilha não-vazia cancela a supressão: há algo real para reagir, e a
+    /// resposta anterior ("não, obrigado") não fala sobre ISSO.
+    #[test]
+    fn cardapio_so_mana_e_none_com_pilha_ocupada() {
+        let mut game = jogo_minimo();
+        game.state.stack.push(mtg_core::state::StackItem {
+            id: ObjectId(900),
+            kind: mtg_core::state::StackItemKind::Spell { object: ObjectId(900) },
+            controller: mtg_core::ids::PlayerId::P0,
+            card: mtg_core::CardDefId(0),
+            face: 0,
+            targets: Vec::new(),
+            x_value: 0,
+            modes: Vec::new(),
+            trigger_ctx: mtg_core::state::TriggerContext::default(),
+            remembered: Vec::new(),
+            optional_confirmed: true,
+        });
+        let legal = [Action::PassPriority, ativar_mana(1, None)];
+        assert_eq!(cardapio_so_mana(&game, &legal), None);
+    }
+
+    /// O TESTE QUE IMPORTA: a mesma Mountain desvirada, oferecida em quatro
+    /// passos/turnos diferentes, só pergunta UMA vez. É o afogamento que o
+    /// defeito 8 traria de volta se `mana_only_passou_em` não existisse —
+    /// `Cena` sozinha NÃO bastaria aqui, porque ela trava por passo/turno e
+    /// os quatro abaixo são todos diferentes entre si.
+    #[test]
+    fn ativacao_manual_de_mana_nao_afoga_o_jogador_entre_passos() {
+        let mut game = jogo_minimo();
+        game.state.turn = 1;
+        game.state.step = mtg_core::event::Step::PrecombatMain;
+        let legal = [Action::PassPriority, ativar_mana(500, None)];
+        let pedido = Request::Priority { player: mtg_core::ids::PlayerId::P0 };
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente = HumanAgent::new(
+            "eu",
+            0,
+            tx,
+            respostas,
+            Box::new(mtg_core::engine::FirstLegalAgent),
+        );
+
+        // Primeira vez: cena nova, `mana_only_passou_em` ainda `None` — TEM
+        // que perguntar. Manda a resposta ("passar") ANTES: o `send` do
+        // `std::sync::mpsc` não bloqueia, e `decide` só lê depois de mandar
+        // o `Choice`.
+        respondo.send(Resposta::Escolha { seq: 1, index: 0 }).expect("canal de resposta vivo");
+        let escolha1 = agente.decide(&game, &pedido, &legal);
+        assert!(escolha1.is_pass(), "a resposta simulada foi 'passar'");
+        assert!(
+            rx.try_recv().is_ok(),
+            "primeira vez que a cena aparece TEM que perguntar"
+        );
+
+        // DENTRO DO MESMO TURNO o passo muda a cada rodada e o cardápio de
+        // mana (a mesma Mountain, ainda desvirada) não muda em nada. É aqui
+        // que mora o afogamento: sem a supressão, cada passo destes viraria
+        // uma pergunta "quer tapar?" idêntica à que ele acabou de recusar.
+        for passo in [
+            mtg_core::event::Step::BeginCombat,
+            mtg_core::event::Step::DeclareAttackers,
+            mtg_core::event::Step::PostcombatMain,
+        ] {
+            game.state.step = passo;
+            let escolha = agente.decide(&game, &pedido, &legal);
+            assert!(
+                escolha.is_pass(),
+                "sem pergunta nova, a supressão devolve o passe sozinha"
+            );
+            assert!(
+                rx.try_recv().is_err(),
+                "turno 1, passo {passo:?}: não podia ter perguntado de novo — \
+                 mesmo cardápio de mana, pilha vazia, resposta já dada"
+            );
+        }
+    }
+
+    /// O outro lado da moeda do teste acima, e a razão de o turno estar na
+    /// chave da supressão.
+    ///
+    /// A recusa vale para o turno em que foi dada, não para sempre. Antes de
+    /// 27/08 ela não expirava, e o efeito foi medido ao vivo: com as mesmas
+    /// Montanhas no campo turno após turno, o cardápio continuava idêntico, a
+    /// supressão nunca soltava, e o terreno parava de responder ao clique da
+    /// segunda vez em diante — o jogador perdia o tap manual pelo resto da
+    /// partida. O sintoma era indistinguível do defeito 8 nunca ter sido
+    /// corrigido, que é o pior tipo de regressão: parece que a feature não
+    /// existe.
+    #[test]
+    fn a_recusa_de_tapar_mana_expira_no_turno_seguinte() {
+        let mut game = jogo_minimo();
+        game.state.turn = 1;
+        game.state.step = mtg_core::event::Step::PrecombatMain;
+        let legal = [Action::PassPriority, ativar_mana(500, None)];
+        let pedido = Request::Priority { player: mtg_core::ids::PlayerId::P0 };
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente =
+            HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        // Turno 1: pergunta, e o jogador recusa.
+        respondo.send(Resposta::Escolha { seq: 1, index: 0 }).expect("canal de resposta vivo");
+        agente.decide(&game, &pedido, &legal);
+        assert!(rx.try_recv().is_ok(), "a primeira pergunta tem que sair");
+
+        // Ainda turno 1: suprimido, como o teste vizinho já prova.
+        game.state.step = mtg_core::event::Step::PostcombatMain;
+        agente.decide(&game, &pedido, &legal);
+        assert!(rx.try_recv().is_err(), "dentro do turno, a recusa vale");
+
+        // TURNO 2, mesmo cardápio: a recusa expirou e o jogador volta a ser
+        // perguntado. Sem isto, ele nunca mais tapa terreno à mão.
+        game.state.turn = 2;
+        game.state.step = mtg_core::event::Step::PrecombatMain;
+        respondo.send(Resposta::Escolha { seq: 2, index: 0 }).expect("canal de resposta vivo");
+        agente.decide(&game, &pedido, &legal);
+        assert!(
+            rx.try_recv().is_ok(),
+            "turno novo, mesmo cardápio: TEM que perguntar de novo — a recusa \
+             vale o turno em que foi dada, não a partida inteira"
+        );
+    }
+
+    // -------------------------------------------------------------------
+    // Defeito 9 — ataque/bloqueio montado par a par pelo cliente
+    // -------------------------------------------------------------------
+
+    /// `Game` com UM atacante elegível (P0) e um oponente (P1), para exercitar
+    /// `esperar_combate` sem montar um cenário de partida inteiro.
+    fn jogo_com_atacante() -> (Game, mtg_core::ids::ObjectId) {
+        let def = mtg_core::CardDef {
+            id: mtg_core::CardDefId(0),
+            name: "Recruta de Teste".to_string(),
+            mana_cost: mtg_core::ManaCost::FREE,
+            type_line: mtg_core::TypeLine {
+                supertypes: Vec::new(),
+                types: vec![mtg_core::CardType::Creature],
+                subtypes: vec!["Test".to_string()],
+            },
+            color_override: None,
+            power: Some(2),
+            toughness: Some(2),
+            loyalty: None,
+            abilities: Vec::new(),
+            spell_effect: None,
+            spell_targets: Vec::new(),
+            oracle_text: String::new(),
+            flavor_text: None,
+            rarity: mtg_core::Rarity::Common,
+            set_code: "TST".to_string(),
+            collector_number: String::new(),
+            artist: None,
+            art_key: None,
+        };
+        let mut db = mtg_core::CardDatabase::new(vec![def]);
+        db.reindex();
+        let deck: Vec<mtg_core::CardDefId> = (0..12).map(|_| mtg_core::CardDefId(0)).collect();
+        let players = vec![
+            mtg_core::PlayerConfig::new("Humano", deck.clone()),
+            mtg_core::PlayerConfig::new("Bot", deck),
+        ];
+        let agents: Vec<Box<dyn mtg_core::engine::Agent>> = vec![
+            Box::new(mtg_core::engine::FirstLegalAgent),
+            Box::new(mtg_core::engine::FirstLegalAgent),
+        ];
+        let config = mtg_core::GameConfig { allow_mulligan: false, ..Default::default() };
+        let mut game = Game::new(Arc::new(db), players, agents, config, 7)
+            .unwrap_or_else(|e| panic!("montagem de jogo mínimo falhou: {e}"));
+
+        use mtg_core::engine::turn;
+        use mtg_core::zone::ZoneId;
+        let a1 = turn::zone_objects(&game, ZoneId::library(mtg_core::ids::PlayerId::P0))
+            .into_iter()
+            .find(|id| game.state.object(*id).is_some_and(|o| o.card == mtg_core::CardDefId(0)))
+            .unwrap_or_else(|| panic!("nenhuma cópia da criatura de teste na biblioteca"));
+        turn::move_object(&mut game, a1, ZoneId::BATTLEFIELD);
+        if let Some(obj) = game.state.object_mut(a1) {
+            obj.summoning_sick = false;
+        }
+        (game, a1)
+    }
+
+    /// Uma atribuição montada pelo cliente, válida, é aceita — mesmo sem
+    /// passar pelo cardápio enumerado (`legal`) que `ServerFrame::Choice`
+    /// mandou. Nenhum `Rejected` deve sair.
+    #[test]
+    fn esperar_combate_aceita_ataque_montado_valido() {
+        let (game, a1) = jogo_com_atacante();
+        let request = Request::DeclareAttackers {
+            player: mtg_core::ids::PlayerId::P0,
+            eligible: vec![a1],
+        };
+        let legal = game.legal_actions_for(&request);
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente = HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        let montado = vec![(a1, Defender::Player(mtg_core::ids::PlayerId::P1))];
+        respondo
+            .send(Resposta::Ataque { seq: 1, assignments: montado.clone() })
+            .expect("canal de resposta vivo");
+
+        let resultado = agente.esperar_combate(&game, &request, 1, &legal);
+        assert_eq!(resultado, Some(Action::Attack { assignments: montado }));
+        assert!(rx.try_recv().is_err(), "atribuição válida não gera Rejected");
+    }
+
+    /// O CORAÇÃO da recusa observável: uma atribuição ilegal (id inventado)
+    /// NÃO fecha a pergunta em silêncio — manda `ServerFrame::Rejected` e
+    /// segue esperando dentro do MESMO `seq`. Uma segunda tentativa, agora
+    /// válida, é aceita sem pergunta nova.
+    #[test]
+    fn esperar_combate_recusa_ataque_ilegal_e_aceita_a_correcao_depois() {
+        let (game, a1) = jogo_com_atacante();
+        let request = Request::DeclareAttackers {
+            player: mtg_core::ids::PlayerId::P0,
+            eligible: vec![a1],
+        };
+        let legal = game.legal_actions_for(&request);
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente = HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        let inventado = ObjectId(999_999);
+        respondo
+            .send(Resposta::Ataque {
+                seq: 1,
+                assignments: vec![(inventado, Defender::Player(mtg_core::ids::PlayerId::P1))],
+            })
+            .expect("canal de resposta vivo");
+        let corrigido = vec![(a1, Defender::Player(mtg_core::ids::PlayerId::P1))];
+        respondo
+            .send(Resposta::Ataque { seq: 1, assignments: corrigido.clone() })
+            .expect("canal de resposta vivo");
+
+        let resultado = agente.esperar_combate(&game, &request, 1, &legal);
+        assert_eq!(
+            resultado,
+            Some(Action::Attack { assignments: corrigido }),
+            "a correção enviada em seguida tem de ser aceita, sem nova pergunta"
+        );
+
+        match rx.try_recv() {
+            Ok(ServerFrame::Rejected { seq, .. }) => assert_eq!(seq, 1),
+            outro => panic!("esperava ServerFrame::Rejected para a tentativa inválida, veio {outro:?}"),
+        }
+    }
+
+    /// Uma `Resposta::Bloqueio` chegando durante um `DeclareAttackers` (tipo
+    /// errado para a requisição em aberto) é recusada do mesmo jeito — não é
+    /// tratada como ruído silencioso igual a um `seq` velho, porque É uma
+    /// resposta a ESTA pergunta, só que do tipo errado.
+    #[test]
+    fn esperar_combate_recusa_tipo_de_resposta_incompativel_com_a_requisicao() {
+        let (game, a1) = jogo_com_atacante();
+        let request = Request::DeclareAttackers {
+            player: mtg_core::ids::PlayerId::P0,
+            eligible: vec![a1],
+        };
+        let legal = game.legal_actions_for(&request);
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente = HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        respondo
+            .send(Resposta::Bloqueio { seq: 1, assignments: vec![(a1, a1)] })
+            .expect("canal de resposta vivo");
+        respondo
+            .send(Resposta::Escolha { seq: 1, index: 0 })
+            .expect("canal de resposta vivo");
+
+        let resultado = agente.esperar_combate(&game, &request, 1, &legal);
+        assert_eq!(
+            resultado,
+            Some(legal[0].clone()),
+            "depois da recusa, a escolha de cardápio de sempre ainda funciona"
+        );
+        assert!(matches!(rx.try_recv(), Ok(ServerFrame::Rejected { .. })));
+    }
+
+    // -------------------------------------------------------------------
+    // Defeito 11 — parada armada numa fase (stop de verdade)
+    // -------------------------------------------------------------------
+
+    /// (1) Sem parada armada, um passo em que só dá pra passar NÃO gera
+    /// pergunta — a regra de sempre (`vale_perguntar`), que continua sendo o
+    /// padrão: não armar nada por padrão é o cuidado (a) do defeito 11.
+    #[test]
+    fn sem_parada_armada_passo_de_uma_acao_so_nao_pergunta() {
+        let game = jogo_minimo();
+        let legal = [Action::PassPriority];
+        let pedido = Request::Priority { player: mtg_core::ids::PlayerId::P0 };
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (_respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente =
+            HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        let escolha = agente.decide(&game, &pedido, &legal);
+        assert!(escolha.is_pass(), "única ação legal é passar");
+        assert!(
+            rx.try_recv().is_err(),
+            "sem parada armada, um passo de uma ação só não deve gerar Choice"
+        );
+    }
+
+    /// (2) Com a parada armada NAQUELE passo, o MESMO cardápio de uma ação
+    /// só GERA pergunta — a promessa que o comentário de `Cena` fazia desde
+    /// antes deste defeito, cumprida: o jogador clica no chip da fase, e o
+    /// motor de fato para ali, mesmo sem nada além de "Passar" para escolher.
+    ///
+    /// A resposta à pergunta que isto vai gerar já entra na fila ANTES de
+    /// chamar `decide` (mesmo truque de
+    /// `ativacao_manual_de_mana_nao_afoga_o_jogador_entre_passos`: o `send`
+    /// do `std::sync::mpsc` não bloqueia). Isso também prova, de passagem,
+    /// que `drenar_paradas` NÃO perde essa resposta ao tirar a `ArmarParada`
+    /// da frente dela — vai para `pendentes`, não para o lixo.
+    #[test]
+    fn com_parada_armada_o_mesmo_passo_pergunta() {
+        let mut game = jogo_minimo();
+        game.state.turn = 1;
+        game.state.step = mtg_core::event::Step::PrecombatMain;
+        let legal = [Action::PassPriority];
+        let pedido = Request::Priority { player: mtg_core::ids::PlayerId::P0 };
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente =
+            HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        respondo
+            .send(Resposta::ArmarParada {
+                passo: mtg_core::event::Step::PrecombatMain,
+                armar: true,
+            })
+            .expect("canal de resposta vivo");
+        // seq começa em 1 na primeira pergunta deste agente.
+        respondo.send(Resposta::Escolha { seq: 1, index: 0 }).expect("canal de resposta vivo");
+
+        let escolha = agente.decide(&game, &pedido, &legal);
+        assert!(escolha.is_pass(), "a única ação legal continua sendo passar");
+        match rx.try_recv() {
+            Ok(ServerFrame::Choice { options, .. }) => {
+                assert_eq!(options.len(), 1, "só 'Passar' era legal");
+            }
+            outro => panic!(
+                "parada armada devia gerar Choice mesmo com 1 ação legal, veio {outro:?}"
+            ),
+        }
     }
 }

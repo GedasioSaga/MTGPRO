@@ -7,13 +7,16 @@ import type {
   CardView,
   ChoiceFrame,
   ChoiceOption,
+  Defender,
   DoneFrame,
   GameView,
   MatchEvent,
   ObjectId,
   Outcome,
+  PlayerId,
   SeatFrame,
   ServerFrame,
+  Step,
 } from '../types/protocol'
 
 export type ConnectionState = 'idle' | 'connecting' | 'live' | 'done' | 'error'
@@ -72,10 +75,38 @@ export interface MatchStore {
    * sem ter visto o que aconteceu. Ver `revelarEscolha`.
    */
   choice: ChoiceFrame | null
+  /**
+   * Um `DeclareAttack`/`DeclareBlock` foi recusado pela validação do motor —
+   * a pergunta (`seq`) continua a mesma, só a tentativa falhou. `null` fora
+   * dessa situação. Quem lê precisa comparar `rejected.seq` com `choice.seq`:
+   * uma pergunta NOVA torna a recusa da pergunta ANTERIOR obsoleta, e não há
+   * um evento explícito de "limpar" — a comparação de `seq` já resolve isso
+   * sem precisar lembrar de zerar o campo em todo caminho que troca `choice`.
+   */
+  rejected: { seq: number; message: string } | null
 
   start: (setup: TableSetup) => void
   /** Responde a pergunta em aberto. `index` e posicao em `choice.options`. */
   answerChoice: (index: number) => void
+  /**
+   * Ataque montado par a par pelo cliente (defeito 9), fora do cardápio
+   * enumerado de `choice.options`. Ao contrário de `answerChoice`, a
+   * aceitação NÃO é garantida — o servidor pode responder `rejected` (mesmo
+   * `seq`, pergunta continua aberta) em vez de avançar. Por isso este método
+   * NÃO fecha `choice` nem liga `playing` otimisticamente: quem fecha a
+   * pergunta é sempre um frame do servidor (`events`/`choice` novo).
+   */
+  declareAttack: (assignments: readonly (readonly [ObjectId, Defender])[]) => void
+  /** Bloqueio montado par a par — mesma regra de confiança zero de `declareAttack`. */
+  declareBlock: (assignments: readonly (readonly [ObjectId, ObjectId])[]) => void
+  /**
+   * Arma ou desarma uma parada persistente num passo (defeito 11). `seat` é
+   * sempre o assento humano — o servidor recusa qualquer outro com
+   * `ServerFrame::Error`, que ENCERRA a conexão (`handleStatus`/`case
+   * 'error'` abaixo fecha o socket), então quem chama precisa mandar o
+   * assento certo. Não responde pergunta nenhuma: é pedido de estado.
+   */
+  armStop: (seat: PlayerId, step: Step, armed: boolean) => void
   pause: () => void
   resume: () => void
   setSpeed: (speed: number) => void
@@ -86,7 +117,11 @@ export interface MatchStore {
 const LOG_CAP = 400
 const MIN_FRAME_MS = 40
 const MIN_SPEED = 0.25
-const MAX_SPEED = 8
+/** Teto de velocidade — também o valor "instantâneo" que
+ *  `forge/panels/DockPanel.tsx#speedCycle` usa como último degrau do ciclo.
+ *  Exportado por isso: sem isto o dock teria que repetir o literal `8` sem
+ *  nenhum jeito de saber que é o MESMO teto que `clampSpeed` aplica aqui. */
+export const MAX_SPEED = 8
 
 // Estado de transporte: fica fora da store porque não é renderizável e trocá-lo
 // não deve custar um re-render.
@@ -116,6 +151,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
   turnsPlayed: 0,
   durationMs: 0,
   choice: null,
+  rejected: null,
 
   start: (setup) => {
     const { format, seats, seed, speed } = setup
@@ -143,6 +179,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
       turnsPlayed: 0,
       durationMs: 0,
       choice: null,
+      rejected: null,
     })
 
     socket = new MatchSocket({
@@ -176,6 +213,31 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
     // A fila estava parada esperando voce. Sem isto o proximo lote de eventos
     // ficaria enfileirado sem ninguem consumindo.
     kick(set, get)
+  },
+
+  declareAttack: (assignments) => {
+    const aberta = get().choice
+    if (aberta === null) return
+    set({ rejected: null })
+    // `.map` com retorno anotado, e não `[...assignments]`: o parâmetro chega
+    // `readonly (readonly [...])[]` (o chamador não deveria poder mutar o que
+    // passou), mas `DeclareAttackFrame.assignments` é `[ObjectId, Defender][]`
+    // mutável — só copiar a lista de fora manteria as TUPLAS internas
+    // readonly, que TypeScript não aceita onde o protocolo pede mutável.
+    const copia: [ObjectId, Defender][] = assignments.map(([o, d]): [ObjectId, Defender] => [o, d])
+    socket?.send({ type: 'declareAttack', seq: aberta.seq, assignments: copia })
+  },
+
+  declareBlock: (assignments) => {
+    const aberta = get().choice
+    if (aberta === null) return
+    set({ rejected: null })
+    const copia: [ObjectId, ObjectId][] = assignments.map(([b, a]): [ObjectId, ObjectId] => [b, a])
+    socket?.send({ type: 'declareBlock', seq: aberta.seq, assignments: copia })
+  },
+
+  armStop: (seat, step, armed) => {
+    socket?.send({ type: 'armStop', seat, step, armed })
   },
 
   pause: () => {
@@ -257,6 +319,15 @@ function handleFrame(frame: ServerFrame, set: SetState, get: GetState): void {
       // eventos que o antecedem, e a fila ainda esta drenando: revelar agora
       // faria voce decidir sem ter visto o que aconteceu.
       pendingChoice = frame
+      break
+
+    case 'rejected':
+      // A pergunta continua a MESMA (`frame.seq` não muda) — só a tentativa
+      // de `declareAttack`/`declareBlock` falhou. Não passa pela fila de
+      // eventos como `pendingChoice`: não há nada para "esperar acabar de
+      // animar", o jogador está olhando a mesa agora mesmo, esperando saber
+      // por que o clique em OK não avançou.
+      set({ rejected: { seq: frame.seq, message: frame.message } })
       break
 
     case 'error':

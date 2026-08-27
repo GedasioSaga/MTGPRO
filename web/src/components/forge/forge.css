@@ -1,8 +1,11 @@
 /*
  * O casco da tela de partida.
  *
- * Só duas coisas: a divisão vertical entre barra de menu e área de conteúdo, e
- * a fonte. Tudo o mais é das peças.
+ * Só duas coisas: o pano de fundo procedural da mesa, e a fonte. Tudo o mais
+ * é das peças. Até 27/08/2026 havia uma barra de menu aqui em cima e a área
+ * de conteúdo descontava a altura dela — a barra saiu (ver o comentário no
+ * topo de `ForgeMatch.tsx`), e `.forge-match__content` agora ocupa 100% via
+ * flexbox, sem cálculo nenhum.
  *
  * A textura de fundo é procedural, não imagem. O Forge usa `bg_match.jpg`
  * (1024x576, cor média medida #132029) e `bg_texture.jpg` (512x512, #06090C),
@@ -37,8 +40,9 @@
  * A área que o dock preenche.
  *
  * `position: relative` é o que faz `TargetArrows` (absoluto, por cima) se
- * ancorar aqui e não no viewport — sem isso a seta desenha deslocada pela
- * altura da barra de menu, e o erro é sutil o bastante para passar batido.
+ * ancorar aqui e não no viewport — sem isso a seta desenha deslocada por
+ * qualquer diferença entre esta área e o viewport, e o erro é sutil o
+ * bastante para passar batido.
  */
 .forge-match__content {
   position: relative;

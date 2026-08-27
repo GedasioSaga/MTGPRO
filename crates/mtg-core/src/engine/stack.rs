@@ -799,13 +799,11 @@ fn resolve_cascade(game: &mut Game, item: &StackItem, source: ObjectId) {
     // A biblioteca encolhe a cada volta (cada uma tira um objeto dela), então
     // o laço termina sozinho — sem teto explícito como em `replacement.rs`,
     // onde a MESMA habilidade poderia reaparecer para o mesmo evento.
-    loop {
-        let Some(top) = turn::zone_objects(game, ZoneId::library(controller)).into_iter().next()
-        else {
-            // CR 702.85a não diz nada sobre perder a partida aqui: exilar a
-            // biblioteca inteira sem achar nada só termina a busca vazia.
-            break;
-        };
+    // CR 702.85a não diz nada sobre perder a partida aqui: exilar a
+    // biblioteca inteira sem achar nada só termina a busca vazia, quando
+    // `zone_objects` fica sem próximo objeto e o `while let` sai sozinho.
+    while let Some(top) = turn::zone_objects(game, ZoneId::library(controller)).into_iter().next()
+    {
         turn::move_object(game, top, ZoneId::EXILE);
         let qualifies = layers::characteristics(game, top)
             .is_some_and(|c| !c.type_line.is_land() && c.mana_value < limit);
@@ -869,10 +867,8 @@ fn free_cast_targets(
             .into_iter()
             .filter(|c| !chosen.contains(c))
             .collect();
-        match pick_targets(game, controller, spec, &candidates) {
-            Some(group) => chosen.extend(group),
-            None => return None,
-        }
+        let group = pick_targets(game, controller, spec, &candidates)?;
+        chosen.extend(group);
     }
     Some(chosen)
 }
@@ -1166,6 +1162,10 @@ fn is_permanent_spell(game: &Game, object: ObjectId, def: &CardDef) -> bool {
 #[cfg(test)]
 pub(crate) mod testkit {
     //! Fábrica mínima de partida para os testes dos módulos deste agente.
+
+    // Fábrica de teste: `expect` aqui é o relatório de falha, não tratamento
+    // de erro. Interno ao módulo para a produção seguir coberta pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use std::sync::Arc;
 
     use super::*;
@@ -1279,6 +1279,10 @@ pub(crate) mod testkit {
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::testkit::*;
     use super::*;
     use crate::ir::{Selector, TargetKind};

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { GameView, ObjectId } from '../../types/protocol'
+import type { Defender, GameView, ObjectId } from '../../types/protocol'
 import { defenderObject, defenderPlayer } from '../../types/protocol'
 import { EMPTY_COMBAT_PLAN } from './combatPlan'
 import type { CombatPlan } from './combatPlan'
@@ -53,9 +53,23 @@ const SETTLE_MS = 900
  */
 const QUADROS_ESTAVEIS = 3
 
+/**
+ * Ataque/bloqueio que o jogador está montando no cliente (defeito 9), ainda
+ * NÃO aceito pelo servidor — `card.attacking`/`blocking` da `view` só mudam
+ * depois que o `DeclareAttack`/`DeclareBlockFrame` é validado e os eventos
+ * voltam. Sem isto a seta só apareceria DEPOIS de clicar em "Confirmar", e o
+ * pedido da tarefa é ver a seta enquanto monta: "Clico nas minhas criaturas e
+ * cada uma passa a atacar ele, com seta ligando as duas."
+ */
+export interface CombatDraft {
+  attackers: readonly (readonly [ObjectId, Defender])[]
+  blockers: readonly (readonly [ObjectId, ObjectId])[]
+}
+
 export interface TargetArrowsProps {
   view: GameView
   plan?: CombatPlan
+  combatDraft?: CombatDraft
 }
 
 /**
@@ -71,7 +85,7 @@ export interface TargetArrowsProps {
  *   do defensor, com o número ancorado nele — não um vetor atravessando a tela.
  * - **mágica**: setas finas do que está na pilha para o que ele mira.
  */
-export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN }: TargetArrowsProps) {
+export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN, combatDraft }: TargetArrowsProps) {
   const [arrows, setArrows] = useState<Arrow[]>([])
 
   /**
@@ -86,13 +100,13 @@ export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN }: TargetArrowsPro
 
   /** Remede e diz se alguma coisa mudou de lugar. */
   const measure = useCallback((): boolean => {
-    const next = collectArrows(view, plan)
+    const next = collectArrows(view, plan, combatDraft)
     const assinatura = signature(next)
     if (assinatura === ultima.current) return false
     ultima.current = assinatura
     setArrows(next)
     return true
-  }, [view, plan])
+  }, [view, plan, combatDraft])
 
   useEffect(() => {
     measure()
@@ -204,8 +218,50 @@ export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN }: TargetArrowsPro
 // Coleta
 // ---------------------------------------------------------------------------
 
-function collectArrows(view: GameView, plan: CombatPlan): Arrow[] {
+/** Âncora de um `Defender` (jogador OU permanente) — usada tanto pelas setas
+ *  de ataque já confirmadas quanto pelo rascunho ainda em construção. */
+function defenderAnchor(defender: Defender): Anchor | null {
+  const alvoJogador = defenderPlayer(defender)
+  if (alvoJogador !== null) {
+    return (
+      anchorRect(`[data-player-portrait="${alvoJogador}"]`) ??
+      playerAnchor(alvoJogador) ??
+      anchorRect(`[data-doc-id="FIELD_${alvoJogador}"]`)
+    )
+  }
+  const alvoObjeto = defenderObject(defender)
+  return alvoObjeto !== null ? cardAnchor(alvoObjeto) : null
+}
+
+function collectArrows(view: GameView, plan: CombatPlan, draft?: CombatDraft): Arrow[] {
   const arrows: Arrow[] = []
+
+  // O rascunho de ataque/bloqueio (defeito 9): mesmo tom que o ataque
+  // confirmado abaixo, porque é a MESMA relação — só ainda não validada pelo
+  // servidor. Entra ANTES do loop de `view.cards` de propósito: se o clique
+  // já foi confirmado e os eventos ainda não voltaram, as duas fontes podem
+  // coincidir por um instante, e não há problema em desenhar a mesma seta
+  // duas vezes (chaves diferentes, mesmo traço por cima do outro).
+  if (draft !== undefined) {
+    for (const [atacante, defensor] of draft.attackers) {
+      const source = cardAnchor(atacante)
+      const target = defenderAnchor(defensor)
+      if (source === null || target === null) continue
+      arrows.push({ key: `atk-draft-${atacante}`, tone: 'attack', label: null, labelAt: null, ...trim(source, target) })
+    }
+    for (const [bloqueador, atacante] of draft.blockers) {
+      const source = cardAnchor(bloqueador)
+      const target = cardAnchor(atacante)
+      if (source === null || target === null) continue
+      arrows.push({
+        key: `blk-draft-${bloqueador}-${atacante}`,
+        tone: 'attack',
+        label: null,
+        labelAt: null,
+        ...trim(source, target),
+      })
+    }
+  }
 
   // Uma seta por ATACANTE, do atacante para quem ele está atacando.
   //

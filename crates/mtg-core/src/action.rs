@@ -177,6 +177,23 @@ pub enum Action {
         #[serde(default)]
         mana_plan: Vec<ManaSourceChoice>,
     },
+    /// Ativação manual de habilidade de mana (CR 605.3a) — defeito 8. Nunca
+    /// usa a pilha e nunca passa por `mana_plan`: ela É a fonte, não parte do
+    /// pagamento de outra coisa.
+    ///
+    /// Só entra em `legal_actions_for` para assento marcado humano
+    /// (`Agent::is_human`); o bot resolve mana sozinho em `pay_mana` e não
+    /// precisa — nem deve — enxergar isto como jogada, senão a árvore de
+    /// busca dele ganha ramos sem valor tático algum. Ver
+    /// `engine::cast::collect_mana_activation_actions`.
+    ActivateManaAbility {
+        source: ObjectId,
+        index: u16,
+        /// Cor escolhida quando a produção é flexível (híbrido, qualquer
+        /// cor). `None` quando a habilidade só produz uma cor fixa.
+        #[serde(default)]
+        color: Option<Color>,
+    },
 
     Mulligan,
     KeepHand,
@@ -232,6 +249,7 @@ impl Action {
             Action::PlayLand { .. } => "play land",
             Action::CastSpell { .. } => "cast",
             Action::ActivateAbility { .. } => "activate",
+            Action::ActivateManaAbility { .. } => "activate mana",
             Action::Mulligan => "mulligan",
             Action::KeepHand => "keep",
             Action::PutOnBottom { .. } => "bottom",

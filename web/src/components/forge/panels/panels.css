@@ -3,8 +3,8 @@
  * GameLogPanel/VDetail/VPicture/VDev/VDependencies).
  *
  * Cor vem por `style` inline dos componentes — ela é MEDIDA e mora em
- * `forge/skin.ts` (mesma decisão de `menuBar.css`: duplicar hex aqui criaria
- * uma segunda fonte de verdade). Este arquivo só declara FORMA: nenhuma carta
+ * `forge/skin.ts` (duplicar hex aqui criaria uma segunda fonte de verdade).
+ * Este arquivo só declara FORMA: nenhuma carta
  * assume altura fixa, todos preenchem a célula do dock que os hospeda e rolam
  * por dentro quando o conteúdo passa.
  */
@@ -443,4 +443,20 @@
   .forgeDev__btn {
     transition: none;
   }
+}
+
+/*
+ * A linha que anuncia o modo de escolher alvo.
+ *
+ * Destacada de propósito: ela compete com quatro outras linhas do prompt
+ * (Priority, Turn, Phase, Stack) que são estado passivo, e esta é a única que
+ * pede uma AÇÃO agora. Mesma cor do realce de alvo na mesa, para o olho ligar
+ * o texto ao que está aceso.
+ */
+.forgePrompt__alvo {
+  color: #6be36b;
+  font-weight: 700;
+  border-left: 3px solid #6be36b;
+  padding-left: 8px;
+  margin-bottom: 4px;
 }

@@ -13,7 +13,7 @@
  * desenhada DENTRO de cada uma (ver `DOCK.BORDER_T` em `skin.ts`).
  */
 
-import type { PlayerId } from '../../types/protocol'
+import type { PlayerId } from '../../types/protocol.ts'
 
 /**
  * `EDocID` (`forge/gui/framework/EDocID.java:93-120`).

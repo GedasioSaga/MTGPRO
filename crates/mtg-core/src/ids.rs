@@ -4,9 +4,10 @@
 use serde::{Deserialize, Serialize};
 
 macro_rules! newtype_id {
-    ($name:ident, $inner:ty) => {
+    ($name:ident, $inner:ty $(, $extra:ident)*) => {
         #[derive(
-            Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+            Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize
+            $(, $extra)*
         )]
         #[serde(transparent)]
         pub struct $name(pub $inner);
@@ -19,7 +20,11 @@ macro_rules! newtype_id {
     };
 }
 
-newtype_id!(PlayerId, u8);
+// `PlayerId` deriva `Default` porque `PlayerId(0)` é exatamente o default do
+// inner `u8` — clippy::derivable_impls pede isso. `ObjectId` NÃO entra na
+// lista: seu `Default` (abaixo) é `ObjectId::NONE` (`u32::MAX`), não `0`, e
+// não é derivável.
+newtype_id!(PlayerId, u8, Default);
 newtype_id!(ObjectId, u32);
 newtype_id!(CardDefId, u32);
 newtype_id!(EffectId, u32);
@@ -63,12 +68,6 @@ impl IdGen {
         let id = EffectId(self.next);
         self.next += 1;
         id
-    }
-}
-
-impl Default for PlayerId {
-    fn default() -> Self {
-        PlayerId(0)
     }
 }
 

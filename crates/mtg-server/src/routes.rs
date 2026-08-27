@@ -723,6 +723,12 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     // `blocking_recv`, mas sem prazo, e sem prazo uma aba fechada segura a
     // thread da partida para sempre.
     let mut respostas: Option<std::sync::mpsc::Sender<Resposta>> = None;
+    // Assento do humano nesta mesa, ao lado de `respostas` pela mesma razão:
+    // `None` quando não há humano (ou a mesa ainda não começou), e troca a
+    // cada `start`. Sem isto, `ArmStop` não teria como recusar o pedido de
+    // parada de um assento que não é o do próprio cliente (defeito 11,
+    // cuidado c — entrada de cliente é hostil).
+    let mut assento_humano: Option<usize> = None;
 
     while let Some(Ok(msg)) = ws_rx.next().await {
         let Message::Text(text) = msg else { continue };
@@ -763,8 +769,9 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     };
                     tokio::task::spawn_blocking(move || sim::run_match_blocking(db, req, sim_tx));
                     respostas = None;
+                    assento_humano = None;
                 } else {
-                    let (req, assento_humano) =
+                    let (req, humano_pedido) =
                         match build_table(&state, &seats, format.as_deref(), observer, seed) {
                             Ok(par) => par,
                             Err(message) => {
@@ -775,7 +782,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     // O par só nasce quando alguém pediu o assento. Sem
                     // humano na mesa, `ligacao` é `None` e a partida roda
                     // exatamente como antes — nenhum caminho novo.
-                    let ligacao = assento_humano.map(|assento| {
+                    let ligacao = humano_pedido.map(|assento| {
                         let (tx, rx) = std::sync::mpsc::channel::<Resposta>();
                         respostas = Some(tx);
                         LigacaoHumana { assento, respostas: rx }
@@ -786,6 +793,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                         // atrasado cair num canal que ninguém lê.
                         respostas = None;
                     }
+                    assento_humano = humano_pedido;
                     tokio::task::spawn_blocking(move || {
                         sim::run_table_blocking(db, req, sim_tx, ligacao)
                     });
@@ -806,17 +814,52 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 // sabe qual `seq` está esperando. Duplicar a checagem em dois
                 // lugares é como as duas versões divergem — a do agente é a
                 // que manda porque é a que tem o contexto.
-                match &respostas {
-                    Some(tx) => {
-                        if tx.send(Resposta { seq, index }).is_err() {
-                            // A partida acabou e o agente foi dropado.
-                            // Silêncio: o cliente clicou tarde, não errou.
-                            respostas = None;
-                        }
-                    }
-                    None => {
-                        send_error(&out_tx, "não há assento humano nesta partida").await;
-                    }
+                encaminhar_resposta(
+                    &out_tx,
+                    &mut respostas,
+                    Resposta::Escolha { seq, index },
+                )
+                .await;
+            }
+            // Defeito 9: o cliente monta a atribuição de ataque/bloqueio par a
+            // par (clique em atacante, clique em defensor) em vez de escolher
+            // de um cardápio. Igual a `Choice`, sem validar aqui: quem decide
+            // se a atribuição é legal é o motor (`Game::validate_combat_action`,
+            // chamado de dentro do agente humano), porque é ele quem tem a
+            // regra — o servidor só encaminha identificadores.
+            Ok(ClientMessage::DeclareAttack { seq, assignments }) => {
+                encaminhar_resposta(
+                    &out_tx,
+                    &mut respostas,
+                    Resposta::Ataque { seq, assignments },
+                )
+                .await;
+            }
+            Ok(ClientMessage::DeclareBlock { seq, assignments }) => {
+                encaminhar_resposta(
+                    &out_tx,
+                    &mut respostas,
+                    Resposta::Bloqueio { seq, assignments },
+                )
+                .await;
+            }
+            // Defeito 11: arma/desarma um stop persistente numa fase. Não é
+            // resposta a pergunta nenhuma — por isso não passa pelo mesmo
+            // caminho de validação de `seq` que os três braços acima usam —
+            // mas cuidado (c) continua valendo: paradas são POR ASSENTO, e
+            // um cliente só controla o próprio. `seat` que não bate com o
+            // assento humano desta mesa (incluindo mesa sem humano nenhum)
+            // é recusado aqui, e nunca chega ao agente.
+            Ok(ClientMessage::ArmStop { seat, step, armed }) => {
+                if parada_pertence_ao_assento(assento_humano, seat) {
+                    encaminhar_resposta(
+                        &out_tx,
+                        &mut respostas,
+                        Resposta::ArmarParada { passo: step, armar: armed },
+                    )
+                    .await;
+                } else {
+                    send_error(&out_tx, "parada armada só vale para o seu próprio assento").await;
                 }
             }
             Err(err) => {
@@ -998,6 +1041,41 @@ fn unique_name(base: &str, taken: &mut Vec<String>) -> String {
     name
 }
 
+/// Encaminha uma resposta do humano (cardápio ou atribuição montada por fora,
+/// defeito 9) para o canal do agente. Sem assento humano na mesa, ou com o
+/// agente já dropado (partida acabou, cliente clicou tarde), o comportamento é
+/// o mesmo dos três `ClientMessage` que chamam isto — daí a extração.
+/// `true` quando o pedido de armar/desarmar parada (`ClientMessage::ArmStop`)
+/// pode ser aceito: só quando `seat` é o assento humano desta mesa.
+///
+/// Extraída como função pura — mesmo padrão de `art_name_is_safe` — para
+/// testar a recusa (defeito 11, cuidado c) sem montar um WebSocket de
+/// verdade. `None` cobre tanto "mesa sem humano nenhum" quanto "partida
+/// ainda não começou"; as duas têm de recusar igual, porque não existe
+/// assento nenhum para a parada valer.
+fn parada_pertence_ao_assento(assento_humano: Option<usize>, seat: usize) -> bool {
+    assento_humano == Some(seat)
+}
+
+async fn encaminhar_resposta(
+    out: &mpsc::Sender<Message>,
+    respostas: &mut Option<std::sync::mpsc::Sender<Resposta>>,
+    resposta: Resposta,
+) {
+    match respostas.as_ref() {
+        Some(tx) => {
+            if tx.send(resposta).is_err() {
+                // A partida acabou e o agente foi dropado. Silêncio: o
+                // cliente respondeu tarde, não errou.
+                *respostas = None;
+            }
+        }
+        None => {
+            send_error(out, "não há assento humano nesta partida").await;
+        }
+    }
+}
+
 async fn send_error(out: &mpsc::Sender<Message>, message: &str) {
     warn!(message, "erro de protocolo em /ws/match");
     send_frame(out, &ServerFrame::Error { message: message.to_string() }).await;
@@ -1100,6 +1178,7 @@ async fn art(UrlPath(name): UrlPath<String>) -> impl IntoResponse {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use mtg_core::view::Observer;
 
@@ -1123,6 +1202,17 @@ mod tests {
             assert!(!art_name_is_safe(hostil), "deveria recusar {hostil:?}");
         }
         assert!(!art_name_is_safe(&"a".repeat(41)), "nome longo demais deve cair");
+    }
+
+    /// (3) do defeito 11: parada de um assento que não é o humano desta
+    /// mesa é recusada. `None` cobre a mesa sem humano nenhum (partida de
+    /// bots, ou ainda não começou); `Some(1)` cobre o caso hostil de pedir a
+    /// parada de um assento ALHEIO enquanto se está sentado no 0.
+    #[test]
+    fn parada_de_outro_assento_e_recusada() {
+        assert!(!parada_pertence_ao_assento(None, 0));
+        assert!(!parada_pertence_ao_assento(Some(1), 0));
+        assert!(parada_pertence_ao_assento(Some(0), 0));
     }
 
     #[test]

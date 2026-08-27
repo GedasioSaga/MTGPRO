@@ -547,7 +547,7 @@ fn creature_types_in_game(game: &Game) -> Vec<String> {
     let mut out: Vec<(String, u32)> = count.into_iter().collect();
     // `BTreeMap` já entregou em ordem alfabética; a ordenação estável por
     // contagem decrescente preserva esse desempate sem precisar repeti-lo.
-    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.sort_by_key(|b| std::cmp::Reverse(b.1));
     out.into_iter().take(MAX_TYPE_OPTIONS).map(|(s, _)| s).collect()
 }
 

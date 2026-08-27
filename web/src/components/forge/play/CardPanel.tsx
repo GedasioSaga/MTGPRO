@@ -39,6 +39,16 @@ export interface CardPanelProps {
   /** Resposta a um clique nesta carta. `options` tem 1 item (resposta direta)
    *  ou mais (o próprio `ForgeMatch` decide abrir o menu em vez de escolher). */
   onCardChoice?: (card: CardView, options: ChoiceOption[]) => void
+  /**
+   * Passar o mouse sobre a carta troca a carta em foco da tela (alimenta
+   * `CardDetailPanel`/`CardPicturePanel` do dock), null ao sair — mesmo
+   * contrato de `Hand.tsx`, que já faz isto para a mão (`HandArea.java:64-67`).
+   * Antes desta prop o campo não tinha esse gancho e `CardFace` caía no seu
+   * próprio `detailOnHover` padrão (`true`): um popup flutuante por cima da
+   * mesa em vez de alimentar o dock. Opcional: sem ele, a carta não acende
+   * nenhum painel — quem monta `PlayArea` decide se quer o dock alimentado.
+   */
+  onFocus?: (card: CardView | null) => void
 }
 
 // emil-kowalski-ui-craft: entrada em ease-out pronunciado (elemento aparecendo
@@ -52,6 +62,7 @@ export function CardPanel({
   choiceOptions,
   pickerOpen = false,
   onCardChoice,
+  onFocus,
 }: CardPanelProps): ReactElement {
   const reduceMotion = useReducedMotion()
   const { card, rect, stackIndex, stackSize, hidden } = placed
@@ -71,6 +82,19 @@ export function CardPanel({
   function handleSelect(): void {
     if (!playable) return
     onCardChoice?.(card, choiceOptions)
+  }
+
+  // Mesmo par de eventos que `Hand.tsx` usa para alimentar o dock — aqui na
+  // vaga inteira (`forgePlaySlot`), não só em `CardFace`, porque o distintivo
+  // de pilha e o menuzinho de desempate também fazem parte da "carta" para
+  // efeito de foco, e pointerenter/pointerleave não disparam de novo ao
+  // cruzar de um filho para outro dentro da mesma vaga.
+  function handleFocusEnter(): void {
+    onFocus?.(card)
+  }
+
+  function handleFocusLeave(): void {
+    onFocus?.(null)
   }
 
   // O cliente NUNCA escolhe por conta própria quando a mesma carta toca mais
@@ -93,6 +117,8 @@ export function CardPanel({
       // clique fica aqui, no wrapper, que é o que a tarefa pede: hover
       // mostra o rótulo da opção em vez do jogador ter que adivinhar.
       title={pickTitle}
+      onPointerEnter={handleFocusEnter}
+      onPointerLeave={handleFocusLeave}
       // Chega com escala reduzida e uma leve subida a partir da PRÓPRIA vaga
       // final (rect.y + 8), não de um ponto fixo da tela — senão uma carta
       // que nasce no fundo da mesa "voaria" de cima até lá.
@@ -128,6 +154,12 @@ export function CardPanel({
         className={clsx('forgePlayCardFace', playable && 'forgePlayable')}
         interactive={playable}
         onSelect={playable ? handleSelect : undefined}
+        // O popup de zoom migrou para o dock (`CardPicturePanel`, via
+        // `onFocus` acima) — mesma razão de `Hand.tsx`: dois gatilhos de
+        // hover no mesmo ponteiro (o popup por dentro do `CardFace` e o
+        // `onFocus` por fora) abririam popup E acenderiam painel ao mesmo
+        // tempo, com a mesma informação duplicada em dois lugares.
+        detailOnHover={false}
       />
       {stackSize > 1 && stackIndex === 0 ? (
         <span

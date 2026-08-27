@@ -520,6 +520,19 @@ export interface ChoiceOption {
   label: string
   /** Objetos que a opção toca, para destacar as cartas no campo. */
   objects: number[]
+  /**
+   * Assentos que a opção toca como ALVO.
+   *
+   * Separado de `objects` porque jogador não tem `ObjectId`: o motor guarda
+   * alvo de jogador em `TargetChoice::Player`, e a tela ancora nele por
+   * `data-player-id` (`Field.tsx`), não por `data-card-id`. Sem isto,
+   * "Lightning Bolt no jogador 2" chega com `objects` contendo só a própria
+   * Bolt e nenhum alvo para acender — o defeito 7.
+   *
+   * Opcional porque o servidor manda com `serde(default)`: um frame gravado
+   * antes deste campo existir continua desserializando.
+   */
+  players?: number[]
 }
 
 /**
@@ -541,7 +554,26 @@ export interface ChoiceFrame {
   timeoutMs: number
 }
 
-export type ServerFrame = InitFrame | EventsFrame | DoneFrame | ErrorFrame | ChoiceFrame
+/**
+ * Um `ClientFrame` de ataque/bloqueio montado por fora (`declareAttack`/
+ * `declareBlock`) foi recusado pela validação do motor. A pergunta `seq`
+ * continua ABERTA — isto não é `ErrorFrame` (que a reprodução trata como fim
+ * de conexão) e não fecha o painel de decisão; o jogador pode montar de novo
+ * e mandar outra vez.
+ */
+export interface RejectedFrame {
+  type: 'rejected'
+  seq: number
+  message: string
+}
+
+export type ServerFrame =
+  | InitFrame
+  | EventsFrame
+  | DoneFrame
+  | ErrorFrame
+  | ChoiceFrame
+  | RejectedFrame
 
 /** Um assento pedido no frame `start`. */
 export interface SeatFrame {
@@ -572,6 +604,45 @@ export interface StartFrame {
   deckB?: string
 }
 
+/**
+ * Ataque montado par a par (defeito 9): um `[objeto, defensor]` por clique,
+ * sem passar pelo cardápio enumerado de `ChoiceFrame` — a combinação que o
+ * jogador quer pode simplesmente não estar nele. `assignments` são
+ * IDENTIFICADORES crus, nunca uma ação remontada: o servidor é quem monta
+ * `Action::Attack` a partir disto, e só depois de validar CADA par contra a
+ * regra (tudo ou nada — um par ilegal reprova o conjunto inteiro). Inválido
+ * ou fora de hora, o servidor responde `RejectedFrame` com o mesmo `seq`, e a
+ * pergunta continua aberta para tentar de novo.
+ */
+export interface DeclareAttackFrame {
+  type: 'declareAttack'
+  seq: number
+  assignments: [ObjectId, Defender][]
+}
+
+/** Bloqueio montado par a par: `[bloqueador, atacante]` por clique. Mesma
+ *  regra de confiança zero e mesmo caminho de recusa que `DeclareAttackFrame`. */
+export interface DeclareBlockFrame {
+  type: 'declareBlock'
+  seq: number
+  assignments: [ObjectId, ObjectId][]
+}
+
+/**
+ * Arma ou desarma uma parada persistente num passo, para o assento de quem
+ * manda (defeito 11). Ao contrário de `{ type: 'choice' }`, NÃO responde
+ * pergunta nenhuma — é pedido de ESTADO que vale enquanto durar a conexão
+ * (ou até um novo `armStop` desarmar), mesmo que nada tenha mudado no jogo.
+ * `seat` que não é o assento humano da mesa é recusado pelo servidor
+ * (`routes.rs`, `parada_pertence_ao_assento`) — entrada de cliente é hostil.
+ */
+export interface ArmStopFrame {
+  type: 'armStop'
+  seat: number
+  step: Step
+  armed: boolean
+}
+
 export type ClientFrame =
   | StartFrame
   | { type: 'pause' }
@@ -581,6 +652,9 @@ export type ClientFrame =
    *  servidor mandou — nunca uma ação remontada aqui. O cliente não decide o
    *  que é legal; se decidisse, as regras teriam duas fontes de verdade. */
   | { type: 'choice'; seq: number; index: number }
+  | DeclareAttackFrame
+  | DeclareBlockFrame
+  | ArmStopFrame
 
 /** Guarda de runtime: JSON de rede não é confiável só porque tem tipo. */
 export function isServerFrame(value: unknown): value is ServerFrame {
@@ -592,6 +666,15 @@ export function isServerFrame(value: unknown): value is ServerFrame {
     // painel no `.map`, e o frame vem da rede — tipo não é garantia.
     const f = value as { options?: unknown; seq?: unknown }
     return Array.isArray(f.options) && typeof f.seq === 'number'
+  }
+  if (tag === 'rejected') {
+    // Faltava este braço: `rejected` caía no `return` genérico abaixo, que
+    // NÃO o reconhece, e `parseFrame` (matchSocket.ts) descartava o frame
+    // inteiro em silêncio. É a causa raiz do "recusa silenciosa" que o
+    // defeito 9 pede para corrigir — o servidor sempre mandou o motivo
+    // (`protocol.rs::ServerFrame::Rejected`), o cliente que jogava fora.
+    const f = value as { seq?: unknown; message?: unknown } // guarda de runtime — narrowed abaixo antes de confiar
+    return typeof f.seq === 'number' && typeof f.message === 'string'
   }
   return tag === 'init' || tag === 'events' || tag === 'done'
 }

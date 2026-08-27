@@ -61,10 +61,18 @@ export interface PhaseTrackProps {
    * quatro trilhas acesas ao mesmo tempo não dizem de quem é a vez.
    */
   isActiveTurn?: boolean
-  /** Fases em que ESTE assento armou parada. Ausente = nenhuma, é o padrão do domínio no início da partida. */
-  armedStops?: ReadonlySet<string>
-  /** Clicar num degrau alterna a parada deste assento naquela fase (`CMatchUI.java:1420-1431`). */
-  onToggleStop?: (phaseKey: string) => void
+  /**
+   * Passos em que HÁ parada armada.
+   *
+   * Tipado em `Step`, não em `string`: `PHASE_TRACK[].key` (`types.ts`) já é
+   * literal de `Step` via `as const`, e `ArmStopFrame.step` (`protocol.ts`)
+   * só aceita `Step` — deixar isto solto em `string` empurraria um cast para
+   * quem manda o frame ao servidor. Ver o comentário grande em
+   * `ForgeMatch.tsx` sobre por que é o MESMO conjunto em toda trilha da mesa.
+   */
+  armedStops?: ReadonlySet<Step>
+  /** Clicar num degrau alterna a parada armada naquele passo (`CMatchUI.java:1420-1431`). */
+  onToggleStop?: (step: Step) => void
   className?: string
 }
 

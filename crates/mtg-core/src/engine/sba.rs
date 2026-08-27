@@ -436,6 +436,10 @@ fn put_in_graveyard(game: &mut Game, id: ObjectId, cause: DeathCause) {
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::engine::stack::testkit::{card, game_with, put_on_battlefield};
     use crate::ir::Keyword;

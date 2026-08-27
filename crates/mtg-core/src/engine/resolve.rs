@@ -1328,9 +1328,7 @@ fn alloc_object_id(game: &mut Game) -> ObjectId {
 /// Cria uma ficha no campo de batalha. A ficha nasce fora de qualquer zona e
 /// entra pelo `turn::move_object`, que é quem emite `EnteredBattlefield`.
 fn create_token(game: &mut Game, spec: &TokenSpec, controller: PlayerId) -> Option<ObjectId> {
-    if game.state.players.get(controller.index()).is_none() {
-        return None;
-    }
+    game.state.players.get(controller.index())?;
     let id = alloc_object_id(game);
     let timestamp = game.state.next_timestamp();
     let turn_number = game.state.turn;
@@ -1805,6 +1803,10 @@ fn combinations<T: Copy>(
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::card::{CardDatabase, CardDef};
     use crate::engine::{Agent, GameConfig, PlayerConfig};
@@ -1820,7 +1822,7 @@ mod tests {
     }
 
     impl Scripted {
-        fn new(answers: Vec<Action>) -> Box<dyn Agent> {
+        fn boxed(answers: Vec<Action>) -> Box<dyn Agent> {
             Box::new(Scripted { answers: answers.into() })
         }
     }
@@ -1871,7 +1873,7 @@ mod tests {
             PlayerConfig { name: "A".to_string(), deck: deck.clone(), commander: None },
             PlayerConfig { name: "B".to_string(), deck, commander: None },
         ];
-        let agents: Vec<Box<dyn Agent>> = vec![Scripted::new(answers), Scripted::new(Vec::new())];
+        let agents: Vec<Box<dyn Agent>> = vec![Scripted::boxed(answers), Scripted::boxed(Vec::new())];
         let config = GameConfig { allow_mulligan: false, ..GameConfig::default() };
         match Game::new(Arc::new(db), players, agents, config, 42) {
             Ok(g) => g,

@@ -208,6 +208,59 @@
   background-color: var(--dock-color-active);
 }
 
+/*
+ * Menu do dock: fixo no canto do container inteiro, não de uma célula — por
+ * isso `position: absolute` relativo a `.dock` (que já é `position: relative`),
+ * não a `.dock-cell`. Continua no lugar não importa como o layout foi mexido.
+ */
+.dock-menu {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 60;
+}
+
+.dock-menu__btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  background: color-mix(in oklab, var(--dock-color-theme) 100%, black 12%);
+  color: var(--dock-color-text);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dock-menu__menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 4px;
+  border-radius: var(--radius-sm, 6px);
+}
+
+.dock-menu__item {
+  border: none;
+  background: transparent;
+  color: var(--dock-color-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.dock-menu__item:hover,
+.dock-menu__item:focus-visible {
+  background-color: var(--dock-color-active);
+}
+
 /* Fantasma que segue o cursor durante o arraste de uma aba. */
 .dock-ghost {
   position: fixed;

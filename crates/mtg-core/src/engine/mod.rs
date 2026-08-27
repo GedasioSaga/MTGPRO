@@ -63,6 +63,24 @@ pub trait Agent: Send {
     fn decide(&mut self, game: &Game, request: &Request, legal: &[Action]) -> Action;
     /// Chamado uma vez no fim da partida. Útil para bots que aprendem.
     fn on_game_end(&mut self, _game: &Game, _outcome: GameOutcome) {}
+    /// Este assento é um humano de verdade, do outro lado de um socket?
+    ///
+    /// `false` por padrão — todo bot, script de teste e `FirstLegalAgent`
+    /// herdam sem tocar em nada. Só `HumanAgent` (crate `mtg-server`)
+    /// sobrescreve para `true`.
+    ///
+    /// Existe para uma única decisão: `cast::collect_mana_activation_actions`
+    /// só oferece ativação manual de habilidade de mana (defeito 8) quando
+    /// isto é `true`. CR 605.3a diz que a habilidade de mana não usa a
+    /// pilha, então o motor já resolve mana sozinho por trás (`pay_mana`
+    /// solve o custo de qualquer mágica/habilidade automaticamente); expor a
+    /// ativação manual ao BOT criaria um ramo extra em toda decisão de
+    /// prioridade em que ele tem terreno desvirado, sem nenhum ganho tático
+    /// — só ruído na árvore de busca (a força medida do bot, 88,5% contra
+    /// aleatório, é o que está em jogo).
+    fn is_human(&self) -> bool {
+        false
+    }
 }
 
 /// Agente que sempre escolhe a primeira ação legal. Usado como placeholder
@@ -298,12 +316,21 @@ impl Game {
         }
         if legal.len() == 1 {
             self.state.pending = request;
+            // `legal.len() == 1` acabou de ser checado na condição do `if`
+            // acima: `legal` é um `Vec` local, e nenhuma chamada entre a
+            // checagem e aqui recebe `&mut legal` — só `&mut self`, que não
+            // alcança essa variável. Não pode ser vazio.
+            #[allow(clippy::expect_used)]
             return legal.into_iter().next().expect("checado acima");
         }
 
         self.decisions_made += 1;
         if self.decisions_made > self.config.max_decisions {
             turn::force_draw(self, "limite de decisões atingido");
+            // `legal.is_empty()` já foi checado logo após `legal` nascer,
+            // linhas acima. `force_draw` recebe `&mut self`, não `&mut
+            // legal` — não pode ter esvaziado o `Vec` local.
+            #[allow(clippy::expect_used)]
             return legal.into_iter().next().expect("checado acima");
         }
 
@@ -316,13 +343,58 @@ impl Game {
         self.agents[idx] = agent;
 
         if legal.contains(&chosen) {
-            chosen
-        } else {
-            self.state.push_log(
-                format!("ação ilegal do agente descartada: {}", chosen.label()),
-                Some(player),
-            );
-            legal.into_iter().next().expect("checado acima")
+            return chosen;
+        }
+        // Defeito 9 — o cardápio de `legal` para combate é heurístico e
+        // capado (`combat::MAX_COMBAT_OPTIONS`): uma atribuição real que o
+        // jogador montou par a par pode simplesmente não estar nele. Antes de
+        // descartar como "ilegal", valida SEMÂNTICA contra a regra em vez de
+        // contra o cardápio — só entra aqui quando `chosen` já falhou a
+        // checagem barata acima, então bot nenhum passa por este caminho:
+        // todo bot escolhe dentro de `legal`, e `legal.contains` já teria
+        // aceitado.
+        if let Some(valid) = self.validate_combat_action(&request, &chosen) {
+            return valid;
+        }
+        self.state.push_log(
+            format!("ação ilegal do agente descartada: {}", chosen.label()),
+            Some(player),
+        );
+        // Mesmo invariante das duas ocorrências acima: `legal.is_empty()`
+        // foi checado quando `legal` nasceu, e nem `agent.decide` (recebe
+        // `&legal`, não `&mut`) nem `push_log` tocam esse `Vec` local.
+        #[allow(clippy::expect_used)]
+        legal.into_iter().next().expect("checado acima")
+    }
+
+    /// A ponte do defeito 9: `chosen` é uma `Action::Attack`/`Action::Block`
+    /// que não está no cardápio enumerado, mas é legal de verdade?
+    ///
+    /// `Some(chosen.clone())` só quando o TIPO de `chosen` combina com o TIPO
+    /// de `request` (um `Action::Block` respondendo a um `DeclareAttackers`
+    /// não faz sentido e cai em `None`, igual a qualquer outra request) E a
+    /// atribuição passa `combat::validate_attack_assignment`/
+    /// `validate_block_assignment` — validação PAR A PAR contra a regra, tudo
+    /// ou nada (um único par ilegal reprova o conjunto inteiro).
+    ///
+    /// Ponto único: `ask` usa isto para aceitar sem exigir presença em
+    /// `legal`; `mtg-server` usa a MESMA função para validar antes de mandar
+    /// a resposta pelo canal do agente, podendo então recusar com uma
+    /// mensagem específica em vez do descarte genérico e silencioso que `ask`
+    /// faria sozinho.
+    pub fn validate_combat_action(&self, request: &Request, chosen: &Action) -> Option<Action> {
+        match (request, chosen) {
+            (Request::DeclareAttackers { player, .. }, Action::Attack { assignments }) => {
+                combat::validate_attack_assignment(self, *player, assignments)
+                    .ok()
+                    .map(|()| chosen.clone())
+            }
+            (Request::DeclareBlockers { player, attackers, .. }, Action::Block { assignments }) => {
+                combat::validate_block_assignment(self, *player, assignments, attackers)
+                    .ok()
+                    .map(|()| chosen.clone())
+            }
+            _ => None,
         }
     }
 
@@ -437,5 +509,177 @@ impl std::fmt::Debug for Game {
             .field("step", &self.state.step)
             .field("outcome", &self.state.outcome)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // `unwrap`/`expect` em teste é idiomático — o teste PRECISA explodir
+    // quando a premissa falha. Interno ao módulo de teste para o código de
+    // produção acima continuar coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use crate::card::{CardDatabase, CardDef};
+    use crate::engine::turn;
+    use crate::event::Defender;
+    use crate::ids::CardDefId;
+    use crate::mana::ManaCost;
+    use crate::types::{CardType, Rarity, TypeLine};
+    use crate::zone::ZoneId;
+    use std::sync::Arc;
+
+    fn creature(id: u32, name: &str, power: i32, toughness: i32) -> CardDef {
+        CardDef {
+            id: CardDefId(id),
+            name: name.to_string(),
+            mana_cost: ManaCost::FREE,
+            type_line: TypeLine {
+                supertypes: Vec::new(),
+                types: vec![CardType::Creature],
+                subtypes: vec!["Test".to_string()],
+            },
+            color_override: None,
+            power: Some(power),
+            toughness: Some(toughness),
+            loyalty: None,
+            abilities: Vec::new(),
+            spell_effect: None,
+            spell_targets: Vec::new(),
+            oracle_text: String::new(),
+            flavor_text: None,
+            rarity: Rarity::Common,
+            set_code: "TST".to_string(),
+            collector_number: String::new(),
+            artist: None,
+            art_key: None,
+        }
+    }
+
+    /// Partida com `count` jogadores, todos com o agente padrão
+    /// (`FirstLegalAgent`) — o teste troca o assento que precisa depois.
+    fn build_players(defs: Vec<CardDef>, count: usize) -> Game {
+        let db = CardDatabase::new(defs);
+        let deck: Vec<CardDefId> = (0..db.cards.len() as u32)
+            .flat_map(|i| std::iter::repeat_n(CardDefId(i), 4))
+            .collect();
+        let config = GameConfig {
+            starting_life: 20,
+            starting_hand_size: 0,
+            allow_mulligan: false,
+            max_turns: 60,
+            max_decisions: 100_000,
+            ..GameConfig::default()
+        };
+        let names = ["A", "B", "C", "D"];
+        let mut players: Vec<PlayerConfig> = Vec::with_capacity(count);
+        let mut agents: Vec<Box<dyn Agent>> = Vec::with_capacity(count);
+        for i in 0..count {
+            let Some(name) = names.get(i) else {
+                panic!("teste pediu {count} jogadores; há nome para {}", names.len());
+            };
+            players.push(PlayerConfig::new(*name, deck.clone()));
+            agents.push(Box::new(FirstLegalAgent));
+        }
+        match Game::new(Arc::new(db), players, agents, config, 7) {
+            Ok(g) => g,
+            Err(e) => panic!("montagem de teste falhou: {e}"),
+        }
+    }
+
+    /// Coloca uma cópia de `def` no campo sob controle de `player`, já sem enjoo.
+    fn deploy(game: &mut Game, player: PlayerId, def: CardDefId) -> ObjectId {
+        let card = turn::zone_objects(game, ZoneId::library(player))
+            .into_iter()
+            .find(|id| game.state.object(*id).is_some_and(|o| o.card == def));
+        let Some(card) = card else {
+            panic!("nenhuma cópia de {def} restante na biblioteca");
+        };
+        turn::move_object(game, card, ZoneId::BATTLEFIELD);
+        if let Some(obj) = game.state.object_mut(card) {
+            obj.summoning_sick = false;
+        }
+        card
+    }
+
+    /// Agente de teste do defeito 9: para `Request::DeclareAttackers` devolve
+    /// sempre a MESMA `Action::Attack` montada à mão, sem olhar o cardápio.
+    /// Qualquer outra requisição cai no primeiro legal — é só o suficiente
+    /// para não travar a montagem da partida.
+    struct AtaqueMontadoAgent {
+        assignments: Vec<(ObjectId, Defender)>,
+    }
+
+    impl Agent for AtaqueMontadoAgent {
+        fn name(&self) -> &str {
+            "ataque-montado-de-teste"
+        }
+        fn decide(&mut self, _game: &Game, request: &Request, legal: &[Action]) -> Action {
+            if matches!(request, Request::DeclareAttackers { .. }) {
+                Action::Attack { assignments: self.assignments.clone() }
+            } else {
+                legal.first().cloned().unwrap_or(Action::PassPriority)
+            }
+        }
+    }
+
+    /// O CORAÇÃO do defeito 9: dois atacantes, cada um contra um defensor
+    /// diferente, numa ordem que `combat::spread_assignments` NUNCA produz
+    /// (a única forma espalhada gerada é a1→P1/a2→P2; esta é a inversa) —
+    /// `Game::ask` precisa aceitar mesmo assim, porque a atribuição É legal,
+    /// só não está no cardápio heurístico.
+    #[test]
+    fn ask_aceita_ataque_montado_fora_do_cardapio_quando_legal() {
+        let mut game = build_players(vec![creature(0, "Recruta", 2, 2)], 3);
+        let a1 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let a2 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let montado = vec![
+            (a1, Defender::Player(PlayerId(2))),
+            (a2, Defender::Player(PlayerId::P1)),
+        ];
+        let request = Request::DeclareAttackers { player: PlayerId::P0, eligible: vec![a1, a2] };
+        let legal = game.legal_actions_for(&request);
+        assert!(
+            !legal.contains(&Action::Attack { assignments: montado.clone() }),
+            "pré-condição do teste: esta atribuição tem de estar FORA do cardápio, \
+             senão o teste não prova nada sobre o defeito 9"
+        );
+
+        game.agents[0] = Box::new(AtaqueMontadoAgent { assignments: montado.clone() });
+        let action = game.ask(request);
+        assert_eq!(action, Action::Attack { assignments: montado });
+    }
+
+    /// A recusa não é silenciosa: cai no "não atacar" seguro (não no primeiro
+    /// item do cardápio ao acaso — aqui os dois coincidem, mas o que importa é
+    /// que o log prova que algo foi descartado, não que o jogo continuou como
+    /// se nada tivesse sido pedido.
+    #[test]
+    fn ask_recusa_ataque_montado_ilegal_e_registra_no_log() {
+        let mut game = build_players(vec![creature(0, "Recruta", 2, 2)], 2);
+        let a1 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let inventado = ObjectId(999_999);
+        game.agents[0] = Box::new(AtaqueMontadoAgent {
+            assignments: vec![
+                (a1, Defender::Player(PlayerId::P1)),
+                (inventado, Defender::Player(PlayerId::P1)),
+            ],
+        });
+
+        let action = game.ask(Request::DeclareAttackers {
+            player: PlayerId::P0,
+            eligible: vec![a1],
+        });
+        assert_eq!(
+            action,
+            Action::Attack { assignments: Vec::new() },
+            "recusado por inteiro (tudo ou nada): cai no 'não atacar' seguro"
+        );
+        assert!(
+            game.state
+                .log
+                .iter()
+                .any(|e| e.text.contains("ação ilegal do agente descartada")),
+            "a recusa tem de ficar registrada — não pode ser silenciosa"
+        );
     }
 }

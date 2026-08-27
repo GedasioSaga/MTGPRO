@@ -51,7 +51,7 @@ fn process(game: &mut Game, steps_only: bool) {
     if !deferred.is_empty() {
         // Os eventos adiados aconteceram antes dos que surgiram durante o
         // processamento, então voltam para a frente da fila.
-        deferred.extend(game.state.event_queue.drain(..));
+        deferred.append(&mut game.state.event_queue);
         game.state.event_queue = deferred;
     }
 }
@@ -301,7 +301,7 @@ fn match_condition(
 
         // --- movimento de zona ---
         (T::EntersBattlefield(sel), GameEvent::EnteredBattlefield { object, controller }) => {
-            hits(game, *object, sel, source).then(|| TriggerContext {
+            hits(game, *object, sel, source).then_some(TriggerContext {
                 trigger_object: Some(*object),
                 trigger_source: Some(source),
                 trigger_player: Some(*controller),
@@ -313,7 +313,7 @@ fn match_condition(
             hits(game, *object, sel, source).then(|| object_ctx(*object, source))
         }
         (T::Dies(sel), GameEvent::Died { object, controller }) => {
-            hits(game, *object, sel, source).then(|| TriggerContext {
+            hits(game, *object, sel, source).then_some(TriggerContext {
                 trigger_object: Some(*object),
                 trigger_source: Some(source),
                 // O controlador vem do evento, capturado antes da morte.
@@ -323,7 +323,7 @@ fn match_condition(
             })
         }
         (T::Sacrificed(sel), GameEvent::Sacrificed { object, controller }) => {
-            hits(game, *object, sel, source).then(|| TriggerContext {
+            hits(game, *object, sel, source).then_some(TriggerContext {
                 trigger_object: Some(*object),
                 trigger_source: Some(source),
                 trigger_player: Some(*controller),
@@ -337,7 +337,7 @@ fn match_condition(
 
         // --- pilha ---
         (T::SpellCast(sel), GameEvent::SpellCast { object, controller }) => {
-            hits(game, *object, sel, source).then(|| TriggerContext {
+            hits(game, *object, sel, source).then_some(TriggerContext {
                 trigger_object: Some(*object),
                 trigger_source: Some(source),
                 trigger_player: Some(*controller),
@@ -346,7 +346,7 @@ fn match_condition(
             })
         }
         (T::AbilityActivated(sel), GameEvent::AbilityActivated { ability, controller }) => {
-            hits(game, ability.object, sel, source).then(|| TriggerContext {
+            hits(game, ability.object, sel, source).then_some(TriggerContext {
                 trigger_object: Some(ability.object),
                 trigger_source: Some(source),
                 trigger_player: Some(*controller),
@@ -357,7 +357,7 @@ fn match_condition(
 
         // --- combate ---
         (T::Attacks(sel), GameEvent::Attacked { object, defender }) => {
-            hits(game, *object, sel, source).then(|| TriggerContext {
+            hits(game, *object, sel, source).then_some(TriggerContext {
                 trigger_object: Some(*object),
                 trigger_source: match defender {
                     Defender::Planeswalker(id) | Defender::Battle(id) => Some(*id),
@@ -401,7 +401,7 @@ fn match_condition(
         (
             T::DealsCombatDamage(sel),
             GameEvent::DamageDealt { source: dealer, target, amount, kind: DamageKind::Combat, .. },
-        ) => hits(game, *dealer, sel, source).then(|| TriggerContext {
+        ) => hits(game, *dealer, sel, source).then_some(TriggerContext {
             trigger_object: Some(*dealer),
             trigger_source: Some(*target),
             trigger_player: None,
@@ -416,7 +416,7 @@ fn match_condition(
                 amount,
                 kind: DamageKind::Combat,
             },
-        ) => hits(game, *dealer, sel, source).then(|| TriggerContext {
+        ) => hits(game, *dealer, sel, source).then_some(TriggerContext {
             trigger_object: Some(*dealer),
             trigger_source: Some(source),
             trigger_player: Some(*player),
@@ -424,7 +424,7 @@ fn match_condition(
             last_known: None,
         }),
         (T::DealtDamage(sel), GameEvent::DamageDealt { source: dealer, target, amount, .. }) => {
-            hits(game, *target, sel, source).then(|| TriggerContext {
+            hits(game, *target, sel, source).then_some(TriggerContext {
                 trigger_object: Some(*target),
                 trigger_source: Some(*dealer),
                 trigger_player: None,
@@ -442,7 +442,7 @@ fn match_condition(
                 return None;
             }
             (hits(game, *object, targeted, source) && player_hits(game, *controller, by, source))
-                .then(|| TriggerContext {
+                .then_some(TriggerContext {
                     // O objeto do gatilho é o ITEM DE PILHA que alvejou, e não
                     // o alvo: é ele que ward manda anular, e é dele que o
                     // efeito precisa falar por `ObjRef::TriggerObject`. Quem
@@ -466,7 +466,7 @@ fn match_condition(
         (
             T::CounterAdded(sel, wanted),
             GameEvent::CountersAdded { object, kind, amount },
-        ) => (kind == wanted && hits(game, *object, sel, source)).then(|| TriggerContext {
+        ) => (kind == wanted && hits(game, *object, sel, source)).then_some(TriggerContext {
             trigger_object: Some(*object),
             trigger_source: Some(source),
             trigger_player: None,
@@ -530,7 +530,7 @@ fn object_ctx(object: ObjectId, source: ObjectId) -> TriggerContext {
 
 fn step_ctx(game: &Game, who: &PlayerRef, source: ObjectId) -> Option<TriggerContext> {
     let active = game.state.active_player;
-    player_hits(game, active, who, source).then(|| TriggerContext {
+    player_hits(game, active, who, source).then_some(TriggerContext {
         trigger_object: None,
         trigger_source: Some(source),
         trigger_player: Some(active),
@@ -547,7 +547,7 @@ fn player_ctx(
     amount: i32,
     object: Option<ObjectId>,
 ) -> Option<TriggerContext> {
-    player_hits(game, player, who, source).then(|| TriggerContext {
+    player_hits(game, player, who, source).then_some(TriggerContext {
         trigger_object: object,
         trigger_source: Some(source),
         trigger_player: Some(player),
@@ -600,6 +600,10 @@ fn player_hits(game: &Game, player: PlayerId, who: &PlayerRef, source: ObjectId)
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::card::{Ability, CardDef};
     use crate::engine::stack::testkit::{card, game_with, put_on_battlefield};

@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use super::damage::{self, Damage, DamageTarget};
 use super::query::{self, EvalCtx};
 use super::{layers, triggers, Characteristics, Game};
-use crate::action::{Action, Request};
+use crate::action::{Action, ActionError, Request};
 use crate::event::{DamageKind, Defender, GameEvent};
 use crate::ids::{ObjectId, PlayerId};
 use crate::ir::{Filter, Keyword};
@@ -829,6 +829,117 @@ fn legalize_block(game: &Game, assignments: &[(ObjectId, ObjectId)]) -> Vec<(Obj
 }
 
 // ---------------------------------------------------------------------------
+// Validação de atribuições montadas por fora (defeito 9)
+// ---------------------------------------------------------------------------
+//
+// `attack_options`/`block_options` enumeram um CARDÁPIO heurístico e capado
+// (`MAX_COMBAT_OPTIONS`) — bom o bastante para um bot escolher entre
+// alternativas, ruim para um humano que quer decidir par a par (atacante X
+// contra defensor Y, bloqueador A contra atacante B) porque a combinação que
+// ele monta pode simplesmente não estar na lista. As duas funções abaixo
+// respondem à pergunta "esta atribuição É legal?" sem depender de estar
+// enumerada — é o que permite `Game::validate_combat_action` aceitar uma
+// `Action::Attack`/`Action::Block` montada pelo cliente mesmo fora do
+// cardápio.
+//
+// TUDO OU NADA: um único par ilegal reprova o conjunto inteiro. Entrada de
+// cliente é hostil (id inventado, criatura de outro jogador, criatura virada,
+// defensor que não é defensor legal); aplicar só a parte boa em silêncio
+// esconderia do jogador que metade do clique dele foi descartada, e é
+// exatamente o "recusada não pode ser silenciosa" que o defeito exige.
+//
+// `declare_attackers`/`declare_blockers` (abaixo) continuam com o próprio
+// filtro par-a-par — não duplicado aqui de propósito, é rede de segurança: no
+// momento em que eles rodam, `Game::ask` já validou o conjunto inteiro contra
+// estas funções, então o filtro deles nunca tem nada a descartar no caminho
+// humano. Ele continua existindo para o caminho de replay/script que chama
+// `declare_attackers`/`declare_blockers` direto, sem passar por `ask`.
+
+/// A atribuição de ataque montada por fora é legal? CR 508.1a par a par:
+/// cada atacante precisa estar em `eligible_attackers` (controlado por
+/// `player`, desvirado, criatura, sem Defensor, sem enjoo salvo Ímpeto) e
+/// cada defensor precisa estar em `attack_targets` (oponente vivo ou
+/// planeswalker dele). Nenhuma criatura pode ser declarada duas vezes.
+///
+/// Não modela restrição de CONJUNTO nenhuma — "deve atacar se puder" (CR
+/// 508.1d/ efeitos de "ataca cada combate, se puder") e "não pode atacar
+/// sozinha" não existem em lugar nenhum deste motor (nem para o bot); não há
+/// o que preservar aqui porque não há o que o motor já impunha.
+pub fn validate_attack_assignment(
+    game: &Game,
+    player: PlayerId,
+    assignments: &[(ObjectId, Defender)],
+) -> Result<(), ActionError> {
+    let eligible = eligible_attackers(game, player);
+    let targets = attack_targets(game, player);
+    let mut seen: Vec<ObjectId> = Vec::new();
+    for (creature, defender) in assignments {
+        if !eligible.contains(creature) {
+            return Err(ActionError::BadObject(*creature));
+        }
+        if seen.contains(creature) {
+            return Err(ActionError::Illegal(format!(
+                "{creature} foi declarado atacante duas vezes"
+            )));
+        }
+        seen.push(*creature);
+        if !targets.contains(defender) {
+            return Err(ActionError::BadTargets(format!(
+                "{defender:?} não é defensor legal para {creature}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A atribuição de bloqueio montada por fora é legal? CR 509.1a/1b par a par
+/// via `can_block` (voar, medo, intimidar, esgueirar, landwalk, proteção,
+/// "só pode ser bloqueada por...", defensor certo em multiplayer) mais a
+/// restrição de CONJUNTO que existe no motor: Ameaçar exige dois ou mais
+/// bloqueadores no mesmo atacante (`menace_ok`). Cada bloqueador só pode
+/// aparecer uma vez — um bloqueador bloqueia um atacante só, CR 509.1c,
+/// porque não há keyword modelada aqui que conceda bloquear mais de um.
+pub fn validate_block_assignment(
+    game: &Game,
+    player: PlayerId,
+    assignments: &[(ObjectId, ObjectId)],
+    attackers: &[ObjectId],
+) -> Result<(), ActionError> {
+    let eligible = eligible_blockers(game, player);
+    let targets = blockable_attackers(game, player, attackers);
+    let mut seen: Vec<ObjectId> = Vec::new();
+    let mut counts: BTreeMap<ObjectId, usize> = BTreeMap::new();
+    for (blocker, attacker) in assignments {
+        if !eligible.contains(blocker) {
+            return Err(ActionError::BadObject(*blocker));
+        }
+        if seen.contains(blocker) {
+            return Err(ActionError::Illegal(format!(
+                "{blocker} foi declarado bloqueador duas vezes"
+            )));
+        }
+        seen.push(*blocker);
+        if !targets.contains(attacker) {
+            return Err(ActionError::BadObject(*attacker));
+        }
+        if !can_block(game, *blocker, *attacker) {
+            return Err(ActionError::Illegal(format!(
+                "{blocker} não pode bloquear {attacker}"
+            )));
+        }
+        *counts.entry(*attacker).or_insert(0) += 1;
+    }
+    for (attacker, count) in &counts {
+        if !menace_ok(game, *attacker, *count) {
+            return Err(ActionError::Illegal(format!(
+                "{attacker} tem Ameaçar e precisa de dois bloqueadores"
+            )));
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Ordem de bloqueadores e distribuição de dano
 // ---------------------------------------------------------------------------
 
@@ -1466,6 +1577,10 @@ pub fn has_first_strike_creatures(game: &Game) -> bool {
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::card::{Ability, CardDatabase, CardDef};
     use crate::engine::turn;
@@ -2179,5 +2294,208 @@ mod tests {
         assert_eq!(first, second, "mesma entrada, mesma saída");
         assert_eq!(first.len(), 6, "3! permutações");
         assert!(first.len() <= MAX_ORDER_OPTIONS);
+    }
+
+    // -----------------------------------------------------------------------
+    // Defeito 9 — validação de ataque/bloqueio montado por fora do cardápio
+    // -----------------------------------------------------------------------
+
+    /// A combinação real (dois atacantes espalhados em dois defensores
+    /// distintos) é exatamente o tipo de jogada que o cardápio heurístico
+    /// pode cortar em mesas maiores — e mesmo quando não corta, o ponto do
+    /// defeito 9 é que o jogador não devia precisar que ela estivesse lá.
+    #[test]
+    fn ataque_valido_e_aceito_mesmo_fora_do_cardapio() {
+        let mut game = build_players(vec![creature(0, "Recruta", 2, 2, &[])], 3);
+        let a1 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let a2 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+
+        let montado = vec![
+            (a1, Defender::Player(PlayerId::P1)),
+            (a2, Defender::Player(PlayerId(2))),
+        ];
+        assert!(
+            validate_attack_assignment(&game, PlayerId::P0, &montado).is_ok(),
+            "cada atacante contra um defensor legal, sem repetição, tem de passar"
+        );
+    }
+
+    #[test]
+    fn ataque_com_id_inventado_e_recusado() {
+        let mut game = build_players(vec![creature(0, "Recruta", 2, 2, &[])], 2);
+        let a1 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let inventado = ObjectId(999_999);
+
+        let montado = vec![
+            (a1, Defender::Player(PlayerId::P1)),
+            (inventado, Defender::Player(PlayerId::P1)),
+        ];
+        assert!(
+            validate_attack_assignment(&game, PlayerId::P0, &montado).is_err(),
+            "id que não existe no campo derruba o conjunto inteiro (tudo ou nada)"
+        );
+    }
+
+    #[test]
+    fn ataque_com_criatura_de_outro_jogador_e_recusado() {
+        let mut game = build_players(vec![creature(0, "Recruta", 2, 2, &[])], 2);
+        let da_defesa = deploy(&mut game, PlayerId::P1, CardDefId(0));
+
+        let montado = vec![(da_defesa, Defender::Player(PlayerId::P1))];
+        let err = validate_attack_assignment(&game, PlayerId::P0, &montado);
+        assert!(
+            err.is_err(),
+            "criatura que o cliente não controla não é atacante elegível dele"
+        );
+    }
+
+    #[test]
+    fn ataque_com_criatura_virada_e_recusado() {
+        let mut game = build_players(vec![creature(0, "Recruta", 2, 2, &[])], 2);
+        let a1 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let Some(obj) = game.state.object_mut(a1) else {
+            panic!("{a1} sumiu do campo logo após o deploy");
+        };
+        obj.tapped = true;
+
+        let montado = vec![(a1, Defender::Player(PlayerId::P1))];
+        assert!(
+            validate_attack_assignment(&game, PlayerId::P0, &montado).is_err(),
+            "CR 508.1a — criatura virada não pode ser declarada atacante"
+        );
+    }
+
+    #[test]
+    fn ataque_com_defensor_ilegal_e_recusado() {
+        let mut game = build_players(vec![creature(0, "Recruta", 2, 2, &[])], 2);
+        let a1 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        // Nem oponente do próprio atacante nem planeswalker dele: um alvo que
+        // `attack_targets` nunca produziria para P0.
+        let montado = vec![(a1, Defender::Player(PlayerId::P0))];
+        assert!(
+            validate_attack_assignment(&game, PlayerId::P0, &montado).is_err(),
+            "atacar o próprio controlador não é defensor legal (CR 506.2)"
+        );
+    }
+
+    #[test]
+    fn ataque_com_mesma_criatura_duas_vezes_e_recusado() {
+        let mut game = build_players(vec![creature(0, "Recruta", 2, 2, &[])], 2);
+        let a1 = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let montado = vec![
+            (a1, Defender::Player(PlayerId::P1)),
+            (a1, Defender::Player(PlayerId::P1)),
+        ];
+        assert!(
+            validate_attack_assignment(&game, PlayerId::P0, &montado).is_err(),
+            "a mesma criatura não pode aparecer duas vezes no conjunto"
+        );
+    }
+
+    #[test]
+    fn bloqueio_valido_e_aceito_mesmo_fora_do_cardapio() {
+        let mut game = build(vec![creature(0, "Guarda", 2, 2, &[])]);
+        let attacker = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let blocker = deploy(&mut game, PlayerId::P1, CardDefId(0));
+        set_attacking(&mut game, attacker, PlayerId::P1);
+
+        let montado = vec![(blocker, attacker)];
+        assert!(validate_block_assignment(&game, PlayerId::P1, &montado, &[attacker]).is_ok());
+    }
+
+    #[test]
+    fn bloqueio_com_id_inventado_e_recusado() {
+        let mut game = build(vec![creature(0, "Guarda", 2, 2, &[])]);
+        let attacker = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        set_attacking(&mut game, attacker, PlayerId::P1);
+        let inventado = ObjectId(999_999);
+
+        let montado = vec![(inventado, attacker)];
+        assert!(validate_block_assignment(&game, PlayerId::P1, &montado, &[attacker]).is_err());
+    }
+
+    #[test]
+    fn bloqueio_com_criatura_de_outro_jogador_e_recusado() {
+        let mut game = build(vec![creature(0, "Guarda", 2, 2, &[])]);
+        let attacker = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let da_ofensa = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        set_attacking(&mut game, attacker, PlayerId::P1);
+
+        let montado = vec![(da_ofensa, attacker)];
+        assert!(
+            validate_block_assignment(&game, PlayerId::P1, &montado, &[attacker]).is_err(),
+            "criatura que P1 não controla não é bloqueador elegível dele"
+        );
+    }
+
+    #[test]
+    fn bloqueio_com_criatura_virada_e_recusado() {
+        let mut game = build(vec![creature(0, "Guarda", 2, 2, &[])]);
+        let attacker = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let blocker = deploy(&mut game, PlayerId::P1, CardDefId(0));
+        set_attacking(&mut game, attacker, PlayerId::P1);
+        let Some(obj) = game.state.object_mut(blocker) else {
+            panic!("{blocker} sumiu do campo logo após o deploy");
+        };
+        obj.tapped = true;
+
+        let montado = vec![(blocker, attacker)];
+        assert!(
+            validate_block_assignment(&game, PlayerId::P1, &montado, &[attacker]).is_err(),
+            "CR 509.1a — criatura virada não pode ser declarada bloqueadora"
+        );
+    }
+
+    #[test]
+    fn bloqueio_com_defensor_ilegal_e_recusado() {
+        // O bloqueador existe e está pronto, mas o "atacante" apontado nunca
+        // atacou ninguém: não está na lista de atacantes da requisição.
+        let mut game = build(vec![creature(0, "Guarda", 2, 2, &[])]);
+        let nao_atacante = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let blocker = deploy(&mut game, PlayerId::P1, CardDefId(0));
+
+        let montado = vec![(blocker, nao_atacante)];
+        assert!(
+            validate_block_assignment(&game, PlayerId::P1, &montado, &[]).is_err(),
+            "bloquear algo que não está atacando este jogador é recusado"
+        );
+    }
+
+    #[test]
+    fn bloqueio_de_ameacar_com_um_so_bloqueador_e_recusado() {
+        let mut game = build(vec![
+            creature(0, "Bruto", 3, 3, &[Keyword::Menace]),
+            creature(1, "Guarda", 2, 2, &[]),
+        ]);
+        let attacker = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let b1 = deploy(&mut game, PlayerId::P1, CardDefId(1));
+        set_attacking(&mut game, attacker, PlayerId::P1);
+
+        let montado = vec![(b1, attacker)];
+        assert!(
+            validate_block_assignment(&game, PlayerId::P1, &montado, &[attacker]).is_err(),
+            "CR 702.110b — Ameaçar exige dois ou mais bloqueadores, mesmo montado por fora"
+        );
+
+        let b2 = deploy(&mut game, PlayerId::P1, CardDefId(1));
+        let com_dois = vec![(b1, attacker), (b2, attacker)];
+        assert!(
+            validate_block_assignment(&game, PlayerId::P1, &com_dois, &[attacker]).is_ok(),
+            "com dois bloqueadores o mesmo conjunto passa a ser legal"
+        );
+    }
+
+    #[test]
+    fn bloqueio_com_mesmo_bloqueador_duas_vezes_e_recusado() {
+        let mut game = build(vec![creature(0, "Guarda", 2, 2, &[])]);
+        let attacker = deploy(&mut game, PlayerId::P0, CardDefId(0));
+        let blocker = deploy(&mut game, PlayerId::P1, CardDefId(0));
+        set_attacking(&mut game, attacker, PlayerId::P1);
+
+        let montado = vec![(blocker, attacker), (blocker, attacker)];
+        assert!(
+            validate_block_assignment(&game, PlayerId::P1, &montado, &[attacker]).is_err(),
+            "o mesmo bloqueador não pode aparecer duas vezes no conjunto"
+        );
     }
 }

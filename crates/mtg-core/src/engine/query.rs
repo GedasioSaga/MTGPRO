@@ -821,6 +821,10 @@ fn zone_objects(game: &Game, z: ZoneId) -> Vec<ObjectId> {
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::card::{Ability, CardDatabase, CardDef, StaticAbility, StaticMod};
     use crate::engine::{GameConfig, PlayerConfig};
@@ -983,9 +987,9 @@ mod tests {
         // `take` é `nth(.., 0)`: chamar duas vezes com o mesmo jogador e a
         // mesma def devolve o MESMO objeto. Sem o índice explícito, o
         // equipamento ficaria anexado a si mesmo e o teste passaria por acaso.
-        let equipamento = nth(&mut game, PlayerId::P0, CardDefId(0), 0);
-        let hospedeiro = nth(&mut game, PlayerId::P0, CardDefId(0), 1);
-        let alheio = nth(&mut game, PlayerId::P1, CardDefId(0), 0);
+        let equipamento = nth(&game, PlayerId::P0, CardDefId(0), 0);
+        let hospedeiro = nth(&game, PlayerId::P0, CardDefId(0), 1);
+        let alheio = nth(&game, PlayerId::P1, CardDefId(0), 0);
         assert_ne!(equipamento, hospedeiro, "o teste precisa de dois objetos distintos");
         battlefield(&mut game, equipamento, 5);
         battlefield(&mut game, hospedeiro, 6);
@@ -1008,8 +1012,8 @@ mod tests {
         // pior, casar tudo se a comparação fosse escrita ao contrário.
         let bear = card(0, "Bear", vec![CardType::Creature], Some((2, 2)));
         let mut game = game_with(vec![bear], 8);
-        let solto = nth(&mut game, PlayerId::P0, CardDefId(0), 0);
-        let outro = nth(&mut game, PlayerId::P0, CardDefId(0), 1);
+        let solto = nth(&game, PlayerId::P0, CardDefId(0), 0);
+        let outro = nth(&game, PlayerId::P0, CardDefId(0), 1);
         battlefield(&mut game, solto, 5);
         battlefield(&mut game, outro, 6);
 

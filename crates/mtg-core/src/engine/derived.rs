@@ -338,6 +338,10 @@ pub fn has_flashback(abilities: &[Ability]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     //! Cada caso manda o motor rodar de verdade — enumera a ação, paga o
     //! custo, resolve da pilha — porque o defeito que estas palavras-chave
     //! tinham era exatamente "o tipo existe e nada acontece".

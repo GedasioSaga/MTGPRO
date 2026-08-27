@@ -12,15 +12,36 @@
  * Este painel não decide o que cada botão FAZ — motor de jogo, macro gravado
  * e configuração de auto-yield vivem fora do escopo de UI. Ele só desenha o
  * estado (ligado/desligado/desabilitado) e emite `onAction`.
+ *
+ * EXCEÇÃO: os três primeiros botões (pausar/continuar, avançar um evento,
+ * ciclar velocidade). Eles não vêm do Forge — vieram do trilho flutuante que
+ * era `hud/PlaybackBar.tsx` (defeito 3 da análise de jogabilidade) — e o
+ * estado que controlam (`playing`, `speed`, `connection`) já mora inteiro em
+ * `matchStore`, do mesmo jeito que a pastilha antiga lia e escrevia. Por
+ * isso eles leem `useMatchStore` e disparam a ação direto, sem passar por
+ * `onAction`: `ForgeMatch.tsx` não precisa saber que existem, e a costura com
+ * a tela de partida fica em zero. O ouvinte de teclado (Espaço, →, 1-4)
+ * continua em `PlaybackBar.tsx` — ele exige um componente sempre montado
+ * durante a partida, e o dock não é: a aba pode estar fechada ou nem
+ * existir no layout do jogador.
  */
 
 import type { CSSProperties, ReactElement, ReactNode } from 'react'
 import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
+import { MAX_SPEED, useMatchStore } from '../../../state/matchStore'
 import type { PanelProps } from '../types'
 import './panels.css'
 
-/** `EDockButtonId` do Forge, mesma ordem de `VDock.java:305-315`. */
+/**
+ * `EDockButtonId` do Forge, mesma ordem de `VDock.java:305-315` — com três a
+ * mais no início que o Forge não tem: `playPause`, `stepEvent` e
+ * `speedCycle`, o transporte que saiu do trilho flutuante (ver o comentário
+ * no topo do arquivo).
+ */
 export type DockButtonId =
+  | 'playPause'
+  | 'stepEvent'
+  | 'speedCycle'
   | 'autoPass'
   | 'yieldSettings'
   | 'macroRecord'
@@ -59,6 +80,9 @@ interface DockButtonSpec {
 }
 
 const BUTTONS: readonly DockButtonSpec[] = [
+  { id: 'playPause', label: 'Pausar/Continuar' },
+  { id: 'stepEvent', label: 'Avançar um evento' },
+  { id: 'speedCycle', label: 'Velocidade' },
   { id: 'autoPass', label: 'Auto-Pass' },
   { id: 'yieldSettings', label: 'Yield Settings' },
   { id: 'macroRecord', label: 'Macro Record' },
@@ -74,6 +98,43 @@ const BUTTONS: readonly DockButtonSpec[] = [
 
 const BUTTON_SIZE = 30
 const BUTTON_GAP = 10
+
+/**
+ * Os cinco degraus que `speedCycle` percorre, na ordem do clique. `matchStore`
+ * aceita qualquer valor entre 0.25 e `MAX_SPEED` (`clampSpeed`), mas só estes
+ * cinco têm glifo — os mesmos que a pastilha antiga oferecia como botão.
+ * `number[]`, e não uma tupla literal: é o que deixa `SPEED_STEPS.indexOf
+ * (speed)` aceitar `speed: number` sem precisar de `as` para estreitar o
+ * tipo.
+ */
+const SPEED_STEPS: readonly number[] = [0.5, 1, 2, 4, MAX_SPEED]
+
+/** Alias local só para o nome ficar autoexplicativo nos dois lugares que o
+ *  usam (`SpeedIcon`, `speedLabel`) — mesmo valor de `MAX_SPEED`. */
+const INSTANT_SPEED = MAX_SPEED
+
+/** Próximo degrau no ciclo. Roda um `indexOf` em vez de `Math.min`/`Math.max`
+ *  porque os degraus não são igualmente espaçados (0.5, 1, 2, 4, 8): a conta
+ *  certa é "próxima posição da lista", não "próximo múltiplo". Velocidade
+ *  fora da lista (não deveria acontecer — só este botão e os atalhos de
+ *  teclado escrevem `speed`, e os dois só usam estes cinco valores) volta
+ *  para o primeiro degrau em vez de travar em -1 + 1 = 0 por acidente. */
+function nextSpeed(current: number): number {
+  const index = SPEED_STEPS.indexOf(current)
+  if (index === -1) return SPEED_STEPS[0]
+  return SPEED_STEPS[(index + 1) % SPEED_STEPS.length]
+}
+
+/** Rótulo curto o bastante para caber no ícone de 18px. */
+function speedGlyph(value: number): string {
+  if (value === 0.5) return '½'
+  return String(value)
+}
+
+/** Rótulo completo, para o tooltip — aqui o espaço sobra. */
+function speedLabel(value: number): string {
+  return value === INSTANT_SPEED ? 'Instantâneo' : `${speedGlyph(value)}×`
+}
 
 export function DockPanel({
   toggled = {},
@@ -92,14 +153,39 @@ export function DockPanel({
     '--forge-hover': SKIN.HOVER.css,
   }
 
+  // Os três botões de transporte leem e escrevem `matchStore` direto (ver o
+  // comentário no topo do arquivo) — nada disto passa por `onAction`.
+  const playing = useMatchStore((s) => s.playing)
+  const speed = useMatchStore((s) => s.speed)
+  const connection = useMatchStore((s) => s.connection)
+  const pause = useMatchStore((s) => s.pause)
+  const resume = useMatchStore((s) => s.resume)
+  const setSpeed = useMatchStore((s) => s.setSpeed)
+  const step = useMatchStore((s) => s.step)
+  // Mesma condição que `hud/PlaybackBar.tsx` usava para desabilitar os
+  // botões de transporte: partida encerrada não tem o que pausar, retomar ou
+  // avançar.
+  const transportDisabled = connection === 'done'
+
   const visible = BUTTONS.filter((button) => !button.hidden || showHiddenButtons)
 
   return (
     <div className="forgePanel forgeDock" style={chrome}>
       <div className="forgeDock__grid">
         {visible.map((button) => {
-          const isOn = button.id === 'targetingArcs' ? targetingArcs !== 'off' : toggled[button.id] === true
-          const isDisabled = disabled[button.id] === true
+          const isOn =
+            button.id === 'targetingArcs'
+              ? targetingArcs !== 'off'
+              : button.id === 'playPause'
+                ? playing
+                : toggled[button.id] === true
+          // `speedCycle` nunca desabilita (a pastilha antiga também deixava
+          // trocar velocidade com a partida encerrada — só pausar/continuar/
+          // avançar perdem sentido aí).
+          const isDisabled =
+            disabled[button.id] === true ||
+            ((button.id === 'playPause' || button.id === 'stepEvent') && transportDisabled)
+          const tooltip = dockTooltip(button, targetingArcs, disabledReason[button.id], { playing, speed })
           return (
             <button
               key={button.id}
@@ -107,12 +193,27 @@ export function DockPanel({
               className="forgeDock__btn"
               style={isOn ? { background: SKIN.ACTIVE.css, borderColor: SKIN.ACTIVE.css } : undefined}
               disabled={isDisabled}
-              title={dockTooltip(button, targetingArcs, disabledReason[button.id])}
-              aria-label={dockTooltip(button, targetingArcs, disabledReason[button.id])}
-              aria-pressed={button.id === 'targetingArcs' || isOn ? isOn : undefined}
-              onClick={() => onAction?.(button.id)}
+              title={tooltip}
+              aria-label={tooltip}
+              aria-pressed={button.id === 'targetingArcs' || button.id === 'playPause' || isOn ? isOn : undefined}
+              onClick={() => {
+                switch (button.id) {
+                  case 'playPause':
+                    if (playing) pause()
+                    else resume()
+                    return
+                  case 'stepEvent':
+                    step()
+                    return
+                  case 'speedCycle':
+                    setSpeed(nextSpeed(speed))
+                    return
+                  default:
+                    onAction?.(button.id)
+                }
+              }}
             >
-              <DockIcon id={button.id} targetingArcs={targetingArcs} />
+              <DockIcon id={button.id} targetingArcs={targetingArcs} playing={playing} speed={speed} />
             </button>
           )
         })}
@@ -125,8 +226,22 @@ function dockTooltip(
   button: DockButtonSpec,
   targetingArcs: TargetingArcsState,
   reason: string | undefined,
+  transport: { playing: boolean; speed: number },
 ): string {
-  const base = button.id === 'targetingArcs' ? `${button.label} (${targetingArcs})` : button.label
+  const base = ((): string => {
+    switch (button.id) {
+      case 'targetingArcs':
+        return `${button.label} (${targetingArcs})`
+      case 'playPause':
+        return transport.playing ? 'Pausar' : 'Continuar'
+      case 'stepEvent':
+        return button.label
+      case 'speedCycle':
+        return `Velocidade: ${speedLabel(transport.speed)} — clique para mudar`
+      default:
+        return button.label
+    }
+  })()
   return reason === undefined ? base : `${base} — ${reason}`
 }
 
@@ -145,8 +260,24 @@ function Svg({ children }: { children: ReactNode }): ReactElement {
   )
 }
 
-function DockIcon({ id, targetingArcs }: { id: DockButtonId; targetingArcs: TargetingArcsState }): ReactElement {
+function DockIcon({
+  id,
+  targetingArcs,
+  playing,
+  speed,
+}: {
+  id: DockButtonId
+  targetingArcs: TargetingArcsState
+  playing: boolean
+  speed: number
+}): ReactElement {
   switch (id) {
+    case 'playPause':
+      return playing ? <PauseIcon /> : <PlayIcon />
+    case 'stepEvent':
+      return <StepIcon />
+    case 'speedCycle':
+      return <SpeedIcon value={speed} />
     case 'autoPass':
       return (
         <Svg>
@@ -262,6 +393,70 @@ function TargetingArcsIcon({ state }: { state: TargetingArcsState }): ReactEleme
       <circle cx="12" cy="12" r="4.5" stroke="currentColor" strokeWidth="1.3" />
       <circle cx="12" cy="12" r="4.5" fill="currentColor" fillOpacity={fillOpacity} />
       <path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </Svg>
+  )
+}
+
+/* --------------------------------------------------------------------- */
+/* Transporte (ex-hud/PlaybackBar.tsx) — mesmos traços que a pastilha      */
+/* flutuante usava, só realocados aqui.                                   */
+/* --------------------------------------------------------------------- */
+
+function PlayIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M7 5.5v13l12-6.5-12-6.5Z" fill="currentColor" />
+    </Svg>
+  )
+}
+
+function PauseIcon(): ReactElement {
+  return (
+    <Svg>
+      <rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" />
+      <rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" />
+    </Svg>
+  )
+}
+
+function StepIcon(): ReactElement {
+  return (
+    <Svg>
+      <path d="M6 5.5v13l9-6.5-9-6.5Z" fill="currentColor" />
+      <rect x="16.5" y="5" width="2.2" height="14" rx="1" fill="currentColor" />
+    </Svg>
+  )
+}
+
+/**
+ * Ícone do ciclo de velocidade. É o único ícone do dock que não é puramente
+ * geométrico — carrega o número do degrau atual como texto, porque é o único
+ * jeito de cumprir "velocidade visível sem hover" sem inventar um segundo
+ * lugar na tela para mostrar o valor. No teto (`INSTANT_SPEED`) volta ao
+ * raio que a pastilha antiga já usava para "instantâneo", porque ali não há
+ * dígito curto o bastante para caber.
+ */
+function SpeedIcon({ value }: { value: number }): ReactElement {
+  if (value >= INSTANT_SPEED) {
+    return (
+      <Svg>
+        <path d="M13 3 5 13.5h5.2L10.5 21 19 9.5h-5.4L13 3Z" fill="currentColor" />
+      </Svg>
+    )
+  }
+  return (
+    <Svg>
+      <text
+        x="12"
+        y="12.5"
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fontSize="11"
+        fontWeight="700"
+        fill="currentColor"
+      >
+        {speedGlyph(value)}
+      </text>
     </Svg>
   )
 }
