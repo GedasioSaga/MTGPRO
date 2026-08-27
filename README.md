@@ -76,9 +76,12 @@ Decisões que valem a explicação:
   bug.
 - **UI só desenha.** O cliente recebe `GameView` já redigido por observador e
   `MatchEvent` com duração sugerida. Nenhuma regra de Magic vive no TypeScript.
-- **Playmat por jogador.** O tabuleiro é um tapete com zonas impressas, e cada
-  lado escolhe a própria arte — carta do deck, URL colada (só `https:` e
-  `data:image/`), ou gradiente por cor.
+- **Painéis encaixáveis, não tapete.** A tela de partida é um porte do
+  [Forge desktop](https://github.com/Card-Forge/forge): oito células em frações
+  de 0 a 1, transcritas de `forge-gui/res/defaults/match.xml`, que o usuário
+  arrasta, divide e redimensiona. De dois a quatro assentos na mesma tela — os
+  campos dos oponentes entram como aba na mesma célula, com contador de
+  novidades, que é o padrão do Forge e o que evita encolher carta.
 
 ## Estrutura
 

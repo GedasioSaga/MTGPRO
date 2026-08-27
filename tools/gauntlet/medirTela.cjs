@@ -29,6 +29,17 @@ const ALTURA = 1183
 
 const URL_BASE = process.env.MTGPRO_URL || 'http://127.0.0.1:5173'
 const SAIDA = process.argv[2] || path.join('docs', 'cmp', 'nosso.png')
+/** Qual mesa congelada carregar. `forge3p` (padrão) ou `forge4p`. */
+const FIXTURE = process.argv[3] || 'forge3p'
+/**
+ * Quantas abas de campo a célula do oponente deve hospedar.
+ *
+ * É o que separa "a mesa de quatro carrega" de "a mesa de quatro FUNCIONA": com
+ * quatro assentos, três oponentes têm que virar três abas na mesma célula. Se
+ * uma sumir, a tela carrega bonita e o jogador simplesmente nunca vê aquela
+ * mesa.
+ */
+const ABAS_DE_CAMPO_ESPERADAS = FIXTURE === 'forge4p' ? 3 : 2
 
 function acharChrome() {
   if (process.env.CHROME_EXE) return process.env.CHROME_EXE
@@ -97,7 +108,7 @@ function exigir(condicao, mensagem) {
     if (m.type() === 'error') erros.push(m.text())
   })
 
-  await page.goto(`${URL_BASE}/?fixture=forge3p`, { waitUntil: 'networkidle' })
+  await page.goto(`${URL_BASE}/?fixture=${FIXTURE}`, { waitUntil: 'networkidle' })
 
   // A tela só está pronta quando o dock resolveu a geometria. Esperar por
   // tempo fixo daria medição instável; esperar pelo seletor dá determinismo.
@@ -185,6 +196,17 @@ function exigir(condicao, mensagem) {
   // um retangulo preto com o Forge.
   exigir(medido.cartas > 0, 'nenhum [data-card-id] na tela — nao ha carta desenhada')
   exigir(medido.assentos > 0, 'nenhum [data-player-id] — TargetArrows perde a ancora')
+
+  // --- Invariante 4b: cada oponente tem a propria aba de campo --------------
+  // `FIELD_0` NAO entra na conta: o campo do jogador local mora numa celula
+  // propria, nao e aba de oponente. Contar ele reprovava uma mesa correta.
+  const abasDeOponente = new Set(
+    medido.abas.filter((d) => d !== null && d.startsWith('FIELD_') && d !== 'FIELD_0'),
+  )
+  exigir(
+    abasDeOponente.size === ABAS_DE_CAMPO_ESPERADAS,
+    `abas de oponente: ${abasDeOponente.size} (${[...abasDeOponente].join(',')}) != ${ABAS_DE_CAMPO_ESPERADAS} esperadas para ${FIXTURE}`,
+  )
 
   // --- Invariante 5: nada explodiu -----------------------------------------
   exigir(erros.length === 0, `erro no console: ${erros.slice(0, 3).join(' | ')}`)

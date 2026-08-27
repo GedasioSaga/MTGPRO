@@ -444,7 +444,6 @@ export function packPlayArea(input: PlayAreaInput): PlayAreaResult {
 
   const { lands, tokens, creatures, others } = classify(cards)
   const landStacks = buildStacks(lands, landStackKey, false)
-  const tokenStacks = buildStacks(tokens, tokenStackKey, false)
   const creatureStacks = buildStacks(
     creatures,
     shouldStackCreatures(grouping) ? (card) => creatureStackKey(card, grouping === 'group_all') : null,
@@ -452,8 +451,33 @@ export function packPlayArea(input: PlayAreaInput): PlayAreaResult {
   )
   const otherStacks = buildStacks(others, grouping === 'group_all' ? otherStackKey : null, true)
 
+  // Ficha NUNCA ganha faixa própria. `UI_TOKENS_IN_SEPARATE_ROW` tem padrão
+  // "false" (`ForgePreferences.java:95`); com a preferência desligada,
+  // `PlayArea.java:443-457` redistribui cada pilha de ficha já montada para a
+  // faixa de criatura (se a ficha for criatura) ou para "outros", alinhada à
+  // direita — a pilha nunca é desfeita, só muda de faixa. Este porte não tem
+  // sistema de preferência equivalente, então replica sempre o padrão: sem
+  // isso a área de jogo gastava uma quarta faixa inteira só para fichas,
+  // forçando a busca binária a escolher uma largura de carta bem menor do
+  // que cabia (`larguraCarta` medido em ~76-81px numa célula com espaço para
+  // o dobro).
+  const tokenStacks = buildStacks(tokens, tokenStackKey, false)
+  for (const stack of tokenStacks) {
+    if (isCreature(stack.cards[0])) {
+      creatureStacks.push(stack)
+    } else {
+      stack.alignRight = true
+      otherStacks.push(stack)
+    }
+  }
+
   const arrange = (cardWidth: number): Stack[][] | null =>
-    tryArrangePilesOfWidth(landStacks, tokenStacks, creatureStacks, otherStacks, mirror, {
+    // Segundo parâmetro é sempre `[]`: a faixa de fichas em si nunca existe
+    // mais (redistribuída acima), mas `tryArrangePilesOfWidth` continua
+    // recebendo os 4 parâmetros de `PlayArea.java:585` para preservar o
+    // cálculo de `afterFirstRow`, usado pelo fallback de "outros" em linha
+    // própria (`:629`).
+    tryArrangePilesOfWidth(landStacks, [], creatureStacks, otherStacks, mirror, {
       geom: geometry(cardWidth),
       maxStackDepth,
       playAreaWidth: width,

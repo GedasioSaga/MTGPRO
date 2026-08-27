@@ -26,7 +26,53 @@ Pronto quando **as cinco** valerem, cada uma verificável por terceiro:
 | 2 | **Montar baralho** | O usuário monta um dos 11 baralhos dele no editor e a partida aceita a lista. |
 | 3 | **Jogar contra a IA** | Existe `HumanAgent` e o usuário toma decisões pelo WebSocket. Hoje **não existe** — o jogo é 100% automático. |
 | 4 | **IA forte** | Winrate medido contra baseline, e nenhuma jogada obviamente burra em revisão manual de partida. **Falta definir a barra numericamente.** |
-| 5 | **Campo de batalha** | Vence comparação cega contra `docs/bar/arena-board-01.jpg` e `spelltable-commander.png`. |
+| 5 | **Campo de batalha** | Vence comparação cega contra `docs/ref/forge/interface-overview.png` (Forge desktop, 3 jogadores). **A bar mudou em 27/08** — ver abaixo. |
+
+## Evidência — a mesa virou a tela do Forge desktop (27/08, frente 5)
+
+**A bar da frente 5 mudou.** O usuário rejeitou o layout próprio e mandou copiar
+o de `github.com/Card-Forge/forge` (forge-gui-desktop, Swing), portando de Java
+para TypeScript, com movimento mais fluido como única diferença deliberada.
+Decidido por ele em 27/08: porte fiel, campos de oponente em ABA (padrão do
+Forge), dock arrastável desde o início, e o repositório continua MIT — o
+conflito com a GPL do Forge foi levantado e ele reafirmou a decisão.
+
+**O que existe** (commit `b7cd543`, 66 arquivos, +7.388/−4.317):
+
+- Apagados: `BoardLayout`, `TableLayout`, `Playmat`, `ArenaFrame`, `PhaseTrack`,
+  `HandRow`, `BattlefieldRow`, `CardSlot`, `MatZone`, `CombatSeam`,
+  `StackPanel`, `PlayerBar`, `ZonePile` e mais 8 — 21 arquivos, 4.294 linhas.
+- No lugar, `web/src/components/forge/`: `dock/` (grade em frações, abas com
+  overflow, arrastar, dividir, redimensionar, persistir), `field/` (avatar,
+  painel de 7×2 zonas/mana, trilha de 12 fases em 4 estados), `play/`
+  (empacotador puro + carta), `panels/` (os nove painéis laterais), `hand/`.
+
+**Números medidos, não estimados:**
+
+| Verificação | Comando | Resultado |
+|---|---|---|
+| Tipos | `npx tsc -p tsconfig.app.json --noEmit --incremental false` | exit 0 |
+| Build | `npm run build` | exit 0 |
+| Testes | `node --test --experimental-strip-types` (3 arquivos) | 21/21 |
+| Geometria | `node tools/gauntlet/medirTela.cjs` | `VALIDADE: OK`, 8 células dentro de ±2px |
+| Paleta | pixels de `sprite_icons.png` × amostra do screenshot | 10 de 10 cores idênticas |
+
+**Gauntlet — 2 rodadas de julgamento, ledger em
+`~/.claude/jobs/8d9a5030/tmp/gauntlet-mesa-forge.jsonl`:**
+
+- Rodada 1: **INVALIDADA por mim.** A bar era o screenshot *anotado* do wiki (13
+  distintivos numerados sobre a interface). O juiz escolheu o nosso, mas citou
+  artefato de anotação no argumento. Vitória sobre bar contaminada não conta.
+- Rodada 2, com os 13 distintivos mascarados nas duas imagens nas mesmas
+  coordenadas: **o Forge venceu.** O veredito inverteu quando a bar ficou limpa
+  — que é a prova de que a rodada 1 media contaminação.
+- Gap nomeado pelo juiz: *"a faixa direita não converte espaço em informação"*.
+  Localizado por medição no DOM: carta de **76px** no campo do oponente e 81px
+  no do jogador, numa célula de 430px de altura. `430 ÷ 106 = 4,06` — o
+  empacotador gasta QUATRO faixas onde o Forge usa duas.
+
+**Aberto:** fechar a densidade do campo (alvo: carta acima de 120px) e refazer o
+julgamento. O loop não terminou.
 
 ## Evidência — rodada visual de 25/08 (frente 5)
 
@@ -908,6 +954,15 @@ first-blockers a fechar — mais do que os 27.675 que existem. Logo o rendimento
 
 ## Dívidas e defeitos conhecidos
 
+- **`PlaymatPicker` ficou órfão (27/08).** Ele continua montado em
+  `components/hud/MatchSetup.tsx:773` e escreve em `state/playmatStore.ts`, mas
+  a tela de partida virou o dock do Forge e **não desenha mais tapete nenhum**.
+  Ou seja: um controle que o usuário mexe e que não muda nada na tela. Não foi
+  removido porque o escopo do delete pedido era "só a camada de layout, HUD
+  preservado" — decidir se ele sai, ou se ganha função nova (arte de fundo da
+  célula de campo, por exemplo), é chamada do dono do projeto.
+- **`docs/UI_BAR_SPEC.md` descreve a mesa antiga** — fala em dois playmats e
+  costura central, geometria que não existe mais desde `b7cd543`.
 - **`docs/ORACLE_COVERAGE.md` está desatualizado** — afirma que o motor não lê
   substituição, o que deixou de ser verdade.
 - **Mesa de 3-4 jogadores é visualmente crua**; `StatsPanel` está fixo em 2

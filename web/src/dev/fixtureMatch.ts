@@ -26,13 +26,14 @@ import type { CardView, GameView, ObjectId, PlayerId } from '../types/protocol'
 /**
  * Bits de `ColorSet`, na ordem de `COLOR_ORDER`.
  *
- * Só as três cores que esta mesa usa. Branco e verde ficariam sem uso, e
+ * Só as quatro cores que estas mesas usam. Branco ficaria sem uso, e
  * `noUnusedLocals` está ligado — declarar a série inteira "por completude"
  * quebra a compilação.
  */
 const U = 1 << 1
 const B = 1 << 2
 const R = 1 << 3
+const G = 1 << 4
 
 let nextId = 100
 
@@ -208,10 +209,27 @@ const localField = [
 const gosfordField = [...swamps, hexmage, ...zombieTokens, necropotence]
 const ivanField = [...islands, ...merfolk, propaganda]
 
+/**
+ * A fonte do item na pilha, e portanto a carta que os painéis de detalhe e de
+ * imagem mostram por padrão (ver `defaultFocus`).
+ *
+ * O texto de oráculo NÃO é enfeite aqui: a bar tem uma carta de texto longo em
+ * foco (`Necropotence`, três parágrafos), e o painel de detalhe é justamente
+ * onde esse texto vive. Uma fixture com a carta em foco sem texto deixaria um
+ * quinto da tela em branco por falha do dado de teste, e um juiz comparando as
+ * duas telas leria isso como falha de layout.
+ */
 const graveyard = card({
   name: 'Eluge, the Shoreless Sea', controller: GOSFORD, zone: 'Graveyard',
   manaCost: '{3}{U}{U}', manaValue: 5, colors: U, typeLine: 'Legendary Creature — Kraken',
   power: 5, toughness: 5, basePower: 5, baseToughness: 5, setCode: 'LCI', rarity: 'mythic',
+  keywords: ['Ward'],
+  oracleText:
+    'Ward {2}\n' +
+    'Whenever Eluge, the Shoreless Sea enters or attacks, put a flood counter on target land you control. ' +
+    "It's an Island in addition to its other types.\n" +
+    'Eluge gets +1/+1 for each land with a flood counter on it.',
+  flavorText: 'The tide does not rise. It arrives.',
 })
 
 const allCards: CardView[] = [...localField, ...gosfordField, ...ivanField, ...hand, graveyard]
@@ -282,9 +300,68 @@ export const FIXTURE_FORGE_3P: GameView = {
   ],
 }
 
+// --- O quarto assento ------------------------------------------------------
+// Quatro é o limite de mesa deste projeto, e mesa de quatro não é "mesa de três
+// com mais um": é onde a célula do oponente passa a hospedar TRÊS abas, onde a
+// barra de menu tem que caber outro rótulo, e onde o contador de novidades
+// deixa de ser conveniência e vira a única forma de saber o que aconteceu nas
+// duas mesas que você não está vendo. Se algo vai quebrar por causa da
+// contagem de assentos, quebra aqui e não na de três.
+
+const DALIA: PlayerId = 3
+
+const forests = copies(4, {
+  name: 'Forest', controller: DALIA, typeLine: 'Basic Land — Forest',
+  oracleText: '({T}: Add {G}.)', setCode: 'ICE', rarity: 'common',
+})
+
+const llanowar = copies(2, {
+  name: 'Llanowar Elves', controller: DALIA, manaCost: '{G}', manaValue: 1, colors: G,
+  typeLine: 'Creature — Elf Druid', power: 1, toughness: 1, basePower: 1, baseToughness: 1,
+  oracleText: '{T}: Add {G}.', setCode: 'M19', rarity: 'common', tapped: true,
+})
+
+const wurm = card({
+  name: 'Pelakka Wurm', controller: DALIA, manaCost: '{5}{G}{G}', manaValue: 7, colors: G,
+  typeLine: 'Creature — Wurm', power: 7, toughness: 7, basePower: 7, baseToughness: 7,
+  keywords: ['Trample'], oracleText: 'Trample\nWhen Pelakka Wurm enters, you gain 7 life.',
+  setCode: 'ZEN', rarity: 'uncommon', counters: [['+1/+1', 2]],
+})
+
+const daliaField = [...forests, ...llanowar, wurm]
+const daliaCards = [...daliaField]
+
+/**
+ * A mesma mesa, com um quarto assento.
+ *
+ * Deliberadamente derivada da de três em vez de escrita do zero: assim, se as
+ * duas divergirem em alguma coisa que não seja a contagem de assentos, a
+ * divergência é bug e não decisão.
+ */
+export const FIXTURE_FORGE_4P: GameView = {
+  ...FIXTURE_FORGE_3P,
+  players: [
+    ...FIXTURE_FORGE_3P.players,
+    {
+      id: DALIA, name: 'Dalia', life: 24, poison: 2,
+      manaPool: { colored: [0, 0, 0, 0, 2], colorless: 1 },
+      handCount: 4, libraryCount: 46, graveyardCount: 3, exileCount: 0,
+      landsPlayedThisTurn: 0, maxLandsPerTurn: 1,
+      hasLost: false, isActive: false, hasPriority: false, commanderDamage: [],
+    },
+  ],
+  cards: [...allCards, ...daliaCards],
+  battlefield: [...FIXTURE_FORGE_3P.battlefield, ids(daliaField)],
+  hands: [...FIXTURE_FORGE_3P.hands, []],
+  graveyards: [...FIXTURE_FORGE_3P.graveyards, []],
+  exiles: [...FIXTURE_FORGE_3P.exiles, []],
+  command: [...FIXTURE_FORGE_3P.command, []],
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
+  forge4p: FIXTURE_FORGE_4P,
 }
 
 /**

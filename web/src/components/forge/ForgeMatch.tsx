@@ -37,7 +37,7 @@ import {
 import { DEFAULT_MATCH_LAYOUT, docTitle, seatLayout, seatOfDoc } from './layout'
 import type { DockLayout, DocId } from './layout'
 import { MENU_BAR_H, MenuBar } from './MenuBar'
-import { buildMatchState, UnseenTracker } from './matchState'
+import { buildMatchState, defaultFocus, UnseenTracker } from './matchState'
 import { PLAY_AREA, SKIN } from './skin'
 import type { MatchState } from './types'
 import './forge.css'
@@ -92,9 +92,12 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
 
   const match: MatchState | null = useMemo(() => {
     if (view === null) return null
+    // Sem cursor sobre carta nenhuma, os painéis de detalhe e imagem mostram o
+    // que importa agora em vez de "nada em foco" — ver `defaultFocus`.
+    const emFoco = focused ?? defaultFocus(view, cards)
     // O assento local é sempre 0 hoje: o cliente que assiste é o do primeiro
     // jogador. Quando existir jogador humano em rede isto vem do servidor.
-    return buildMatchState(view, cards, 0, focused)
+    return buildMatchState(view, cards, 0, emFoco)
   }, [view, cards, focused])
 
   const title = useCallback(

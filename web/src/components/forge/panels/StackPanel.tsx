@@ -46,14 +46,8 @@ export function StackPanel({ match, onFocus }: PanelProps): ReactElement {
     '--forge-hover': SKIN.HOVER.css,
   }
 
-  if (match.view.stack.length === 0) {
-    return (
-      <div className="forgePanel forgeStack" style={chrome}>
-        <div className="forgeStack__list" />
-      </div>
-    )
-  }
-
+  // Pilha vazia é lista vazia: `.map` sobre `[]` já não desenha nada — nenhum
+  // caso especial precisa existir só para chegar no mesmo resultado.
   return (
     <div className="forgePanel forgeStack" style={chrome}>
       <div className="forgeStack__list">

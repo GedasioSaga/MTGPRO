@@ -151,7 +151,17 @@
    * exigiria lembrar de LIMPAR ao sair da mesa — o tipo de estado que fica
    * pendurado e some com a moldura do duelo na proxima partida.
    */
-  body:has(.seat-mat) {
+  /*
+   * Era `:has(.seat-mat)`, a classe do poço de feltro da mesa de quatro. Aquela
+   * mesa foi apagada em 27/08/2026 e a classe com ela, então o seletor virou um
+   * que nunca casa — a vinheta voltou a ficar descentrada na tela de partida
+   * sem que nada acusasse, porque CSS que não casa não dá erro.
+   *
+   * O gancho novo é a própria tela de partida, e a razão original continua
+   * valendo palavra por palavra: ela ocupa a janela inteira, então a vinheta
+   * precisa ser centrada em vez de puxada para o rodapé.
+   */
+  body:has(.forge-match) {
     --vinheta-y: 50%;
   }
 

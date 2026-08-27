@@ -119,6 +119,43 @@ export function seatsInDisplayOrder(state: MatchState): Seat[] {
 }
 
 /**
+ * O que os painéis de detalhe e de imagem mostram quando o cursor não está
+ * sobre nada.
+ *
+ * O Forge deixa esses dois painéis VAZIOS até alguém passar o mouse numa carta
+ * — eles guardam a última carta apontada e mais nada. Isso funciona para quem
+ * está com a mão no mouse o tempo todo, e desperdiça um quinto da tela para
+ * quem acabou de olhar. Vinte por cento da área dizendo "nada em foco" é área
+ * que não paga aluguel.
+ *
+ * Aqui eles têm um padrão, e a ordem não é arbitrária — é a ordem em que a
+ * pergunta "o que está acontecendo agora?" se responde:
+ *
+ *   1. o topo da pilha, se houver — é o que vai resolver primeiro e é a única
+ *      coisa da mesa que ainda pode ser respondida;
+ *   2. um atacante declarado, se houver — no passo de combate é o que decide
+ *      vida;
+ *   3. nada, se a mesa estiver realmente parada.
+ *
+ * Esta é uma diferença deliberada em relação ao original, não um descuido de
+ * porte.
+ */
+export function defaultFocus(
+  view: GameView,
+  byId: Record<ObjectId, CardView>,
+): CardView | null {
+  const topo = view.stack.at(-1)
+  if (topo !== undefined) {
+    const fonte = byId[topo.sourceCard]
+    if (fonte !== undefined) return fonte
+  }
+  for (const card of view.cards) {
+    if (card.attacking !== null) return card
+  }
+  return null
+}
+
+/**
  * Quantas cartas mudaram no campo de um assento desde a última vez que o
  * jogador olhou para ele.
  *

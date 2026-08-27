@@ -121,3 +121,43 @@ test('pilhas de Other ficam alinhadas a direita da linha', () => {
   // Colada a direita: fica no metade direita da area, longe da margem esquerda.
   assert.ok(rect.x > width / 2)
 })
+
+// Trava o gap medido: "a faixa direita do campo nao converte espaco em
+// informacao" (`PlayArea.java:426,443-457,609-632`). Terreno, criatura,
+// ficha e "outros" numa area larga e baixa (formato real da celula do
+// campo) NAO podem virar 4 faixas — ficha se redistribui para a faixa de
+// criatura (`:443-457`) e "outros" tenta caber no fim de uma faixa
+// existente antes de virar linha propria (`:609-632`, `planOthersRow`).
+// Sem essa reducao a busca binaria e obrigada a caber 4 alturas de carta
+// numa celula que so tem altura para ~2, e escolhe uma largura minuscula.
+test('terreno + criatura + ficha + encantamento numa area larga e baixa cabem em ate 2 faixas', () => {
+  const land = card(1, { typeLine: 'Basic Land — Forest', name: 'Forest' })
+  const creature = card(2, { typeLine: 'Creature — Bird', name: 'Crow', power: 1, toughness: 1 })
+  // Ficha de criatura: `isToken` true e `isCreature` true, como
+  // `RowType.Creature.isGoodFor` exige em `PlayArea.java:448`.
+  const token = card(3, {
+    typeLine: 'Creature — Soldier Token',
+    name: 'Soldier',
+    isToken: true,
+    power: 1,
+    toughness: 1,
+  })
+  const enchantment = card(4, { typeLine: 'Enchantment', name: 'Necropotence' })
+  // Formato da celula medida no DOM real (fixture forge3p): larga e baixa.
+  const width = 800
+  const height = 430
+  const result = packPlayArea(baseInput({ cards: [land, creature, token, enchantment], width, height }))
+
+  assert.equal(result.placed.length, 4)
+  for (const p of result.placed) {
+    assert.ok(p.rect.x + p.rect.w <= width)
+    assert.ok(p.rect.y + p.rect.h <= height)
+  }
+
+  // Numero de faixas = numero de valores distintos de `rect.y` entre as
+  // cartas (todas as pilhas aqui tem tamanho 1, entao nao ha deslocamento
+  // vertical dentro da pilha para confundir a contagem).
+  const rowYs = new Set(result.placed.map((p) => p.rect.y))
+  assert.ok(rowYs.size <= 2, `esperava no maximo 2 faixas, achou ${rowYs.size}`)
+  assert.ok(result.cardWidth > 120, `esperava largura de carta > 120px, achou ${result.cardWidth}`)
+})

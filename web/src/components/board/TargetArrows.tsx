@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { GameView, ObjectId } from '../../types/protocol'
+import { defenderObject, defenderPlayer } from '../../types/protocol'
 import { EMPTY_COMBAT_PLAN } from './combatPlan'
 import type { CombatPlan } from './combatPlan'
 
-type ArrowTone = 'breach' | 'spell'
+type ArrowTone = 'breach' | 'spell' | 'attack'
 
 interface Point {
   x: number
@@ -24,6 +25,9 @@ interface Arrow {
 const TONE_COLOR: Record<ArrowTone, string> = {
   breach: '#e8604f',
   spell: '#e8a94c',
+  // Medido no arco de combate do Forge (`docs/ref/forge/interface-overview.png`,
+  // ampliado 3x): laranja saturado, translúcido, uma faixa por atacante.
+  attack: '#e2761b',
 }
 
 /** Comprimento do traço de dano, em px de tela. Curto de propósito. */
@@ -46,10 +50,15 @@ export interface TargetArrowsProps {
 /**
  * Vetores de alvo, ancorados no DOM real.
  *
- * Combate NÃO desenha seta: quem bloqueia quem se lê pela coluna (ver
- * `combatPlan`), e o placar mora na costura. O dano que PASSA é um traço CURTO
- * encostado no retrato do defensor, com o número ancorado nele — não um vetor
- * atravessando a tela. Sobram ainda as setas finas de alvo de mágica.
+ * Três tipos, e cada um existe por um motivo diferente:
+ *
+ * - **ataque**: um arco por atacante, ligando a criatura a quem ela ataca. Numa
+ *   mesa de três ou quatro, é a única coisa que responde "atacando QUEM" — ver
+ *   o comentário grande em `collectArrows`, que explica por que esta seta não
+ *   existia antes e por que passou a existir.
+ * - **arrombamento**: o dano que PASSA vira um traço CURTO encostado no retrato
+ *   do defensor, com o número ancorado nele — não um vetor atravessando a tela.
+ * - **mágica**: setas finas do que está na pilha para o que ele mira.
  */
 export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN }: TargetArrowsProps) {
   const [arrows, setArrows] = useState<Arrow[]>([])
@@ -154,6 +163,46 @@ export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN }: TargetArrowsPro
 
 function collectArrows(view: GameView, plan: CombatPlan): Arrow[] {
   const arrows: Arrow[] = []
+
+  // Uma seta por ATACANTE, do atacante para quem ele está atacando.
+  //
+  // Este bloco reverte uma decisão que estava certa e deixou de estar. A mesa
+  // antiga era de duelo e pareava atacante e bloqueador por COLUNA: quem ataca
+  // quem se lia pela posição, e seta atravessando a tela só somava ruído.
+  //
+  // A mesa do Forge não pareia coluna, e tem até três oponentes. Aí "aquela
+  // criatura está atacando" deixa de ser a informação: a informação é "atacando
+  // QUEM", e nenhum destaque na própria carta responde isso. O Forge desenha um
+  // arco por atacante justamente por causa disso.
+  //
+  // Quando o campo do defensor está numa aba escondida, o alvo vira a ABA dele
+  // — a pergunta continua respondida, e o jogador ainda descobre para onde
+  // olhar. É a única parte daqui que o original não faz.
+  for (const card of view.cards) {
+    if (card.attacking === null || card.zone !== 'Battlefield') continue
+    const source = cardAnchor(card.id)
+    if (source === null) continue
+
+    const alvoJogador = defenderPlayer(card.attacking)
+    const alvoObjeto = defenderObject(card.attacking)
+    const target =
+      alvoJogador !== null
+        ? (anchorRect(`[data-player-portrait="${alvoJogador}"]`) ??
+           playerAnchor(alvoJogador) ??
+           anchorRect(`[data-doc-id="FIELD_${alvoJogador}"]`))
+        : alvoObjeto !== null
+          ? cardAnchor(alvoObjeto)
+          : null
+    if (target === null) continue
+
+    arrows.push({
+      key: `atk-${card.id}`,
+      tone: 'attack',
+      label: null,
+      labelAt: null,
+      ...trim(source, target),
+    })
+  }
 
   // Um único vetor para todo o dano que passa, do arrombamento ao retrato.
   if (plan.active && plan.breachDamage > 0 && plan.defender !== null) {
