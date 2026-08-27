@@ -15,14 +15,20 @@
  * Sobre "clicar vira quando tem duas faces": mesma limitação de dado que
  * `CardDetailPanel.tsx` documenta — `CardView` não carrega uma segunda face,
  * então o painel emite `onFlip` em vez de fabricar um verso.
+ *
+ * A carta em foco vem de `useFocusStore` (`forge/focusStore.ts`), não de
+ * `match` — mesmo motivo de `CardDetailPanel.tsx`: assinar o store aqui é o
+ * que faz só este painel re-renderizar a cada hover, em vez da tela inteira.
  */
 
 import type { CSSProperties, ReactElement, WheelEvent as ReactWheelEvent } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { EASE, clamp } from '../../../fx/fxMotion'
 import { Card } from '../../card/Card'
 import type { CardView } from '../../../types/protocol'
+import { useFocusStore } from '../focusStore'
+import { defaultFocus } from '../matchState'
 import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import type { PanelProps } from '../types'
 import './panels.css'
@@ -41,7 +47,11 @@ export interface CardPicturePanelProps extends PanelProps {
 
 export function CardPicturePanel({ match, onFlip }: CardPicturePanelProps): ReactElement {
   const reduceMotion = useReducedMotion() === true
-  const card = match.focused
+  const focused = useFocusStore((s) => s.focused)
+  // Sem cursor sobre carta nenhuma, mostra o que importa agora em vez de
+  // "nada em foco" — ver o comentário grande em `defaultFocus`.
+  const fallback = useMemo(() => defaultFocus(match.view, match.byId), [match.view, match.byId])
+  const card = focused ?? fallback
   const [zoom, setZoom] = useState(1)
 
   // Zoom é por carta: trocar o foco sem resetar deixaria a próxima carta

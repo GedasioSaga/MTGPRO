@@ -114,21 +114,35 @@ export interface Seat {
   hand: CardView[]
 }
 
-/** O estado que a tela inteira lê. Montado uma vez por render do topo. */
+/**
+ * O estado que a tela inteira lê. Montado uma vez por render do topo.
+ *
+ * NÃO carrega a carta em foco — essa mora em `focusStore.ts`, fora daqui, de
+ * propósito. Ela morou aqui até esta troca ficar de identidade a cada hover
+ * (`ForgeMatch.tsx` guardava `focused` em `useState` e recompunha `match` com
+ * `buildMatchState`), e `match` é prop de TODOS os painéis, do dock, dos
+ * campos e da mão: um `MatchState` que muda de identidade a cada hover
+ * re-renderiza a tela inteira para atualizar só dois painéis. Ver
+ * `focusStore.ts` para o porquê e para quem lê `focused` hoje.
+ */
 export interface MatchState {
   view: GameView
   seats: Seat[]
   byId: Record<ObjectId, CardView>
   /** Assento local; 0 enquanto o servidor não disser outra coisa. */
   localSeat: PlayerId
-  /** Carta sob o cursor ou selecionada — alimenta Card Detail e Card Picture. */
-  focused: CardView | null
 }
 
 /** Toda peça de painel recebe isto e nada mais. */
 export interface PanelProps {
   match: MatchState
-  /** Muda a carta em foco. Hover em qualquer carta da tela chama isto. */
+  /**
+   * Muda a carta em foco. Hover em qualquer carta da tela chama isto.
+   *
+   * Vem de `focusStore.ts` (`setFocus`), não de `useState` — tem identidade
+   * ESTÁVEL entre renders, o que é o que permite `Hand`/`StackPanel`/
+   * `LogPanel` reaproveitar a mesma função sem invalidar memoização.
+   */
   onFocus: (card: CardView | null) => void
 }
 

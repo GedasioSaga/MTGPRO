@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import type { CardView, ChoiceFrame, ChoiceOption, ObjectId, PlayerId } from '../../types/protocol'
+import type { CardView, ChoiceFrame, ChoiceOption, GameView, ObjectId, PlayerId } from '../../types/protocol'
 import { findPassOption, useMatchStore } from '../../state/matchStore'
 import { TargetArrows } from '../board/TargetArrows'
 import { CardBrowser } from '../hud/CardBrowser'
@@ -24,6 +24,7 @@ import { Dock } from './dock/Dock'
 import { Field } from './field/Field'
 import { Hand } from './hand/Hand'
 import { PlayArea } from './play/PlayArea'
+import { useFocusStore } from './focusStore'
 import {
   CardDetailPanel,
   CardPicturePanel,
@@ -39,7 +40,7 @@ import type { DockButtonId, TargetingArcsState } from './panels'
 import { DEFAULT_MATCH_LAYOUT, docTitle, seatLayout, seatOfDoc } from './layout'
 import type { DockLayout, DocId } from './layout'
 import { MENU_BAR_H, MenuBar } from './MenuBar'
-import { buildMatchState, defaultFocus, seatOrderFrom, UnseenTracker } from './matchState'
+import { buildMatchState, seatOrderFrom, UnseenTracker } from './matchState'
 import { PLAY_AREA, SKIN } from './skin'
 import type { MatchState } from './types'
 import './forge.css'
@@ -124,14 +125,42 @@ const SEM_PARADAS: ReadonlySet<string> = new Set()
  */
 const LOCAL_SEAT: PlayerId = 0
 
+/**
+ * Portão das setas de alvo: assina `useFocusStore` sozinho, isolado num
+ * componente próprio.
+ *
+ * "on" sempre mostra; "mouseover" só mostra quando há carta em foco — e essa
+ * segunda condição depende de `focused`. Se `ForgeMatch` lesse `focused`
+ * diretamente para decidir isto, voltaria a re-renderizar a tela inteira a
+ * cada hover, o mesmo problema que tirar `focused` do `MatchState` resolveu.
+ * Isolado aqui, só este componente (que não desenha nada por si, só decide
+ * se `TargetArrows` entra) re-renderiza.
+ */
+function TargetArrowsGate({
+  view,
+  mode,
+}: {
+  view: GameView
+  mode: TargetingArcsState
+}): ReactElement | null {
+  const focused = useFocusStore((s) => s.focused)
+  if (mode === 'on' || (mode === 'mouseover' && focused !== null)) {
+    return <TargetArrows view={view} />
+  }
+  return null
+}
+
 export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | null {
   const view = useMatchStore((s) => s.view)
   const cards = useMatchStore((s) => s.cards)
   const choice = useMatchStore((s) => s.choice)
   const answerChoice = useMatchStore((s) => s.answerChoice)
 
-  const [focused, setFocused] = useState<CardView | null>(null)
-  const onFocus = useCallback((card: CardView | null) => setFocused(card), [])
+  // Identidade estável (ver `focusStore.ts`) — passar isto como `onFocus`
+  // para baixo não muda de referência entre renders, e ler `setFocus` (sem
+  // ler `focused`) não inscreve este componente para re-renderizar a cada
+  // hover.
+  const onFocus = useFocusStore((s) => s.setFocus)
 
   // A opção que passa a prioridade — mesma conta que o botão "End Turn" do
   // dock usa (handleDockAction abaixo). Uma só fonte de verdade.
@@ -239,13 +268,14 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     [layout, ordemDeAssentos],
   )
 
+  // NÃO depende de `focused` — é exatamente essa dependência que fazia
+  // `match` trocar de identidade a cada hover e re-renderizar dock, campos,
+  // mão e os nove painéis. Quem precisa da carta em foco (`CardDetailPanel`,
+  // `CardPicturePanel`) lê `useFocusStore` diretamente; ver `focusStore.ts`.
   const match: MatchState | null = useMemo(() => {
     if (view === null) return null
-    // Sem cursor sobre carta nenhuma, os painéis de detalhe e imagem mostram o
-    // que importa agora em vez de "nada em foco" — ver `defaultFocus`.
-    const emFoco = focused ?? defaultFocus(view, cards)
-    return buildMatchState(view, cards, LOCAL_SEAT, emFoco)
-  }, [view, cards, focused])
+    return buildMatchState(view, cards, LOCAL_SEAT)
+  }, [view, cards])
 
   const title = useCallback(
     (id: DocId): string => {
@@ -380,15 +410,14 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         {/* Por cima de tudo e sem capturar clique: as setas ancoram em
             `data-card-id` e `data-player-id`, que campo e mão emitem.
             `targetingArcs` (botão do dock) controla quando elas aparecem:
-            sempre em "on", só com algo em foco em "mouseover" (`focused`,
-            não `match.focused` — este último cai num padrão quando nada
-            está sob o cursor, ver `defaultFocus`, e "mouseover" precisa
-            saber quando NADA está sob o cursor). Hoje só a mão dispara
-            foco (`Hand.tsx`); passar o mouse sobre uma carta do campo ainda
-            não muda `focused` — fora do alcance desta tarefa. */}
-        {targetingArcs === 'on' || (targetingArcs === 'mouseover' && focused !== null) ? (
-          <TargetArrows view={match.view} />
-        ) : null}
+            sempre em "on", só com algo em foco em "mouseover" — o foco cru do
+            `useFocusStore` (`TargetArrowsGate`), não o que `CardDetailPanel`/
+            `CardPicturePanel` mostram (que cai num padrão via `defaultFocus`
+            quando nada está sob o cursor — "mouseover" precisa saber quando
+            NADA está sob o cursor, o padrão mentiria isso). `TargetArrowsGate`
+            assina o store sozinho para que este hover não re-renderize
+            `ForgeMatch` inteiro outra vez — ver o comentário no componente. */}
+        <TargetArrowsGate view={match.view} mode={targetingArcs} />
       </div>
 
       <CardBrowser open={deckBrowserOpen} onClose={() => setDeckBrowserOpen(false)} />

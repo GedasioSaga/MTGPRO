@@ -31,12 +31,19 @@ export interface HandProps {
 /** `[0.16, 1, 0.3, 1]` — mesma curva de saída já em uso em `hud/Toast.tsx`. */
 const EASE_OUT = [0.16, 1, 0.3, 1] as const
 
-/** Carta comprada: desliza da direita (de onde fica a biblioteca) e assenta. */
-const DRAW_TRANSITION = { duration: 0.22, ease: EASE_OUT }
+/**
+ * Entrada e reflow: carta comprada desliza da direita, e carta que muda de
+ * lugar desliza até o lugar novo.
+ *
+ * Uma curva só para os dois porque desde que a posição passou a ir por
+ * `transform` (ver o comentário grande em `style`, abaixo) os dois são o MESMO
+ * movimento — uma interpolação de `x`/`y` até o valor que o empacotador
+ * calculou. Manter duas curvas separadas era distinguir dois casos que o motor
+ * de animação já não distingue.
+ */
+const SLIDE_TRANSITION = { duration: 0.22, ease: EASE_OUT }
 /** Carta jogada: sobe em direção ao campo, com fade — mais rápida que a entrada. */
 const PLAY_TRANSITION = { duration: 0.18, ease: EASE_OUT }
-/** Reflow: o empacotador escolheu outra largura, as cartas deslizam para o novo lugar. */
-const REFLOW_TRANSITION = { duration: 0.22, ease: 'easeInOut' as const }
 const INSTANT = { duration: 0 }
 
 /**
@@ -99,8 +106,22 @@ export function Hand({
               key={card.id}
               className="forge-hand__slot"
               style={{
-                left: rect.x,
-                top: rect.y,
+                // Âncora em zero: a POSIÇÃO vai por `transform` no `animate`
+                // abaixo, não por `left`/`top`.
+                //
+                // Antes ia pelos dois: `left`/`top` posicionava e `layout` do
+                // motion animava a mudança. Mas `layout` é FLIP — ele MEDE cada
+                // elemento antes e depois de todo render para descobrir para
+                // onde ele foi. Medido: com as animações ligadas o quadro
+                // mediano ia a 14ms e 310ms de thread bloqueada; com elas
+                // desligadas, 8,4ms e 67ms. O grosso era essa medição.
+                //
+                // E ela era desnecessária: `handArea.ts` JÁ calcula a posição
+                // exata de cada carta. Não é preciso medir para descobrir o que
+                // já se sabe — basta animar até lá, como `play/CardPanel.tsx`
+                // sempre fez. Mesma animação, sem o custo.
+                left: 0,
+                top: 0,
                 width: rect.w,
                 height: rect.h,
                 // Cartas mais abaixo na coluna (ou em coluna mais à direita)
@@ -109,15 +130,20 @@ export function Hand({
                 // ordem para trazer a carta apontada para a frente das vizinhas.
                 zIndex: hovered ? 999 : order,
               }}
-              layout={!reduceMotion}
-              initial={reduceMotion ? false : { opacity: 0, x: 72, rotate: 6 }}
-              animate={{ opacity: 1, x: 0, rotate: 0 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -56, transition: PLAY_TRANSITION }}
-              transition={
+              // Carta comprada entra deslizando da direita, de onde fica a
+              // biblioteca; o `+72` é sobre a posição final dela.
+              initial={
                 reduceMotion
-                  ? INSTANT
-                  : { default: DRAW_TRANSITION, layout: REFLOW_TRANSITION }
+                  ? false
+                  : { opacity: 0, x: rect.x + 72, y: rect.y, rotate: 6 }
               }
+              animate={{ opacity: 1, x: rect.x, y: rect.y, rotate: 0 }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, y: rect.y - 56, transition: PLAY_TRANSITION }
+              }
+              transition={reduceMotion ? INSTANT : SLIDE_TRANSITION}
             >
               <div
                 className={clsx('forge-hand__card', hovered && 'forge-hand__card--hover')}

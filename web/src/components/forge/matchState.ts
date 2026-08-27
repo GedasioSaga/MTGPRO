@@ -63,7 +63,6 @@ export function buildMatchState(
   view: GameView,
   cards: Record<ObjectId, CardView>,
   localSeat: PlayerId,
-  focused: CardView | null,
 ): MatchState {
   // O store já mantém um índice; se ele vier vazio, reconstrói do próprio view.
   const byId = Object.keys(cards).length > 0 ? cards : indexCards(view.cards)
@@ -97,7 +96,7 @@ export function buildMatchState(
     }
   })
 
-  return { view, seats, byId, localSeat, focused }
+  return { view, seats, byId, localSeat }
 }
 
 /**

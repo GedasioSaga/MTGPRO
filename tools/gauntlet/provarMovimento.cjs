@@ -62,24 +62,38 @@ function exigir(condicao, mensagem) {
 async function amostrar(page, seletor, quadros = 8) {
   return page.evaluate(
     async ([raiz, n]) => {
-      // O conjunto inteiro, e não um seletor escolhido a dedo: escolher a dedo
-      // exige saber de antemão qual elemento anima, e errar produz um falso
-      // negativo convincente. Aconteceu na primeira versão deste arquivo, que
-      // media o rótulo da aba enquanto quem se mexe é o realce e o conteúdo.
+      // Chaveia por IDENTIDADE DE ELEMENTO, nao por posicao no DOM.
+      //
+      // A primeira versao usava `${indice}:${tag}.${classe}` e produzia falso
+      // positivo de um jeito convincente: trocar de aba troca o conteudo do
+      // painel de detalhes, o numero de nos muda, e o elemento de indice 903
+      // passa a ser OUTRO elemento. A sonda comparava um glifo de simbolo de
+      // mana com outro glifo diferente, via a matriz de rotacao mudar de
+      // 45 graus para identidade, e chamava isso de animacao. Falhava 3 a 5
+      // vezes em 15.
+      //
+      // Com um `Map` de elemento para id, dois quadros so se comparam quando
+      // sao o MESMO no. Elemento que nasceu depois do primeiro quadro nao entra
+      // na comparacao, que e o correto: aparecer nao e animar.
+      const identidade = new Map()
+      let proximo = 0
+
       const assinatura = () => {
         const alvo = document.querySelector(raiz) ?? document.body
         const mapa = {}
-        let i = 0
         for (const el of alvo.querySelectorAll('*')) {
           const cs = getComputedStyle(el)
-          if (cs.transform !== 'none' || cs.opacity !== '1') {
-            const chave = `${i}:${el.tagName.toLowerCase()}.${(el.className || '').toString().slice(0, 40)}`
-            mapa[chave] = `${cs.transform}~${cs.opacity}`
+          if (cs.transform === 'none' && cs.opacity === '1') continue
+          let id = identidade.get(el)
+          if (id === undefined) {
+            id = `${proximo++}:${el.tagName.toLowerCase()}`
+            identidade.set(el, id)
           }
-          i++
+          mapa[id] = `${cs.transform}~${cs.opacity}`
         }
         return mapa
       }
+
       const amostras = []
       for (let k = 0; k < n; k++) {
         await new Promise((r) => requestAnimationFrame(r))
@@ -99,6 +113,24 @@ async function medirTroca(page, reduzido) {
   await page.waitForSelector('[data-cell-id]')
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 
+  // Espera TODA arte de carta terminar de carregar antes de amostrar.
+  //
+  // Sem isto o gate era instavel — 2 falsos positivos em 32 execucoes. A causa
+  // nao era animacao nova: e o fade de carregamento da arte
+  // (`card.css:1070-1077`), que sob `prefers-reduced-motion` vira
+  // `transition-duration: 1ms` mas AINDA assim muda a opacidade de um quadro
+  // para o outro. Quando a imagem chegava da rede dentro da janela de
+  // amostragem, a sonda via essa mudanca e a chamava de animacao.
+  //
+  // Esperar as imagens elimina a corrida na raiz, em vez de mascara-la
+  // ignorando `<img>` na assinatura — mascarar deixaria a sonda cega para uma
+  // animacao de verdade que algum dia rode num `<img>`.
+  await page.waitForFunction(
+    () => [...document.images].every((img) => img.complete),
+    undefined,
+    { timeout: 10000 },
+  ).catch(() => { /* alguma imagem nunca resolve; segue e aceita o risco */ })
+
   // A troca de aba na celula do oponente: e a animacao mais visivel do dock.
   const aba = await page.$('[data-doc-id="FIELD_2"]')
   if (aba === null) return { erro: 'aba FIELD_2 ausente' }
@@ -106,9 +138,9 @@ async function medirTroca(page, reduzido) {
   // Dispara e amostra IMEDIATAMENTE, sem esperar assentar.
   await aba.click()
   const amostras = await amostrar(page, '[data-dock-root]', 10)
-  const distintas = new Set(amostras.map((a) => JSON.stringify(a))).size
 
-  // Quais elementos mudaram entre o primeiro e algum quadro seguinte.
+  // So conta quem existia no primeiro quadro E mudou de valor depois.
+  // Elemento que aparece no meio do caminho nao e animacao: e conteudo novo.
   const base = amostras[0] ?? {}
   const mudaram = new Map()
   for (const quadro of amostras.slice(1)) {
@@ -118,7 +150,7 @@ async function medirTroca(page, reduzido) {
       }
     }
   }
-  return { distintas, mudaram: [...mudaram.entries()].slice(0, 5) }
+  return { distintas: mudaram.size === 0 ? 1 : mudaram.size + 1, mudaram: [...mudaram.entries()].slice(0, 5) }
 }
 
 ;(async () => {

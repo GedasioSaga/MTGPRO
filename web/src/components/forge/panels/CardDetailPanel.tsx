@@ -14,13 +14,23 @@
  * serializa isso para a UI. Fabricar um verso aqui seria inventar dado que
  * não existe. O painel emite `onFlip` no clique; o efeito real (mostrar a
  * outra face) fica para quando o protocolo carregar essa informação.
+ *
+ * A carta em foco vem de `useFocusStore` (`forge/focusStore.ts`), não de
+ * `match` — este painel é UM dos dois lugares da tela que precisa saber qual
+ * carta está em foco (o outro é `CardPicturePanel`), e é por isso que ele
+ * assina o store diretamente em vez de receber `match.focused`: assinar aqui
+ * é o que faz só este painel (e não a tela inteira) re-renderizar a cada
+ * hover. Ver o comentário grande em `focusStore.ts`.
  */
 
+import { useMemo } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { EASE } from '../../../fx/fxMotion'
 import { ManaCost } from '../../card/ManaCost'
 import type { CardView } from '../../../types/protocol'
+import { useFocusStore } from '../focusStore'
+import { defaultFocus } from '../matchState'
 import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import type { PanelProps } from '../types'
 import './panels.css'
@@ -33,7 +43,11 @@ export interface CardDetailPanelProps extends PanelProps {
 
 export function CardDetailPanel({ match, onFlip }: CardDetailPanelProps): ReactElement {
   const reduceMotion = useReducedMotion() === true
-  const card = match.focused
+  const focused = useFocusStore((s) => s.focused)
+  // Sem cursor sobre carta nenhuma, mostra o que importa agora em vez de
+  // "nada em foco" — ver o comentário grande em `defaultFocus`.
+  const fallback = useMemo(() => defaultFocus(match.view, match.byId), [match.view, match.byId])
+  const card = focused ?? fallback
 
   const chrome: CSSProperties = {
     background: SKIN.THEME.css,

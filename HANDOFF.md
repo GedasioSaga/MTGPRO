@@ -1026,7 +1026,10 @@ first-blockers a fechar — mais do que os 27.675 que existem. Logo o rendimento
 - **Multijogador só em Commander** (`AppState::seat_range`).
 - `GameState::player/zone` entram em pânico com `PlayerId` fora de faixa.
 - `web/tsconfig` **não tem `"strict": true`** em lugar nenhum.
-- 20 warnings de clippy no workspace (nenhum em `replacement.rs`/`damage.rs`).
+- **25** warnings de clippy no workspace, nao 20 — numero medido em 27/08/2026
+  com o comando exato do gate, que **ja nao fecha** por causa deles
+  (`could not compile mtg-core (lib) due to 25 previous errors`). Zerar isso e
+  tarefa propria; o que se exige por ora e nao ACRESCENTAR nenhum.
 
 ---
 

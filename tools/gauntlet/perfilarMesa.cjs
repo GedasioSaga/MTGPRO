@@ -28,6 +28,18 @@ const path = require('node:path')
 
 const URL_BASE = process.env.MTGPRO_URL || 'http://127.0.0.1:5173'
 const FIXTURE = process.argv[2] || 'forge4p'
+/** `--reduzido` mede com `prefers-reduced-motion`, que desliga as animacoes
+ *  de layout. Serve para separar custo de ANIMACAO de custo de estrutura. */
+const REDUZIDO = process.argv.includes('--reduzido')
+/** `--sem-hover` pula a passagem do mouse pelas cartas. Serve para separar o
+ *  custo de TROCAR A CARTA EM FOCO do custo de desenhar a mesa. */
+const SEM_HOVER = process.argv.includes('--sem-hover')
+/** `--hover-sintetico` dispara o evento de ponteiro por dentro da pagina, sem
+ *  o `hover()` do Playwright — que faz teste de acerto (`elementsFromPoint`)
+ *  e rolagem a cada chamada, dentro da pagina, e portanto entra na conta de
+ *  tarefa longa como se fosse custo do app. Serve para separar o custo REAL
+ *  de passar o mouse do custo do instrumento que mede. */
+const SINTETICO = process.argv.includes('--hover-sintetico')
 
 function acharChrome() {
   if (process.env.CHROME_EXE) return process.env.CHROME_EXE
@@ -46,6 +58,7 @@ function acharChrome() {
   const browser = await chromium.launch({ executablePath: acharChrome(), headless: true })
   const page = await browser.newPage({ viewport: { width: 1716, height: 1183 }, deviceScaleFactor: 1 })
 
+  await page.emulateMedia({ reducedMotion: REDUZIDO ? 'reduce' : 'no-preference' })
   await page.goto(`${URL_BASE}/?fixture=${FIXTURE}`, { waitUntil: 'networkidle' })
   await page.waitForSelector('[data-cell-id]')
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
@@ -74,7 +87,22 @@ function acharChrome() {
 
   // Exercita a tela como um jogador exercitaria: passa o mouse pelas cartas
   // (troca a carta em foco, o caminho mais quente da tela) e troca de aba.
-  const cartas = await page.$$('[data-card-id]')
+  if (!SEM_HOVER && SINTETICO) {
+    // Mesmo numero de hovers, disparados de dentro: sem teste de acerto, sem
+    // rolagem, sem nada do instrumento entrando na medicao.
+    for (let i = 0; i < 14; i++) {
+      await page.evaluate((k) => {
+        const alvos = document.querySelectorAll('[data-card-id]')
+        const el = alvos[k % alvos.length]
+        if (el === undefined) return
+        for (const tipo of ['pointerover', 'mouseover', 'pointerenter', 'mouseenter']) {
+          el.dispatchEvent(new MouseEvent(tipo, { bubbles: true, cancelable: true }))
+        }
+      }, i)
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
+    }
+  }
+  const cartas = SEM_HOVER || SINTETICO ? [] : await page.$$('[data-card-id]')
   for (const carta of cartas.slice(0, 14)) {
     try {
       await carta.hover({ timeout: 400 })
@@ -120,7 +148,7 @@ function acharChrome() {
   })
 
   await browser.close()
-  console.log(JSON.stringify({ fixture: FIXTURE, ...perf }, null, 2))
+  console.log(JSON.stringify({ fixture: FIXTURE, movimento: REDUZIDO ? 'reduzido' : 'normal', hover: SEM_HOVER ? 'nenhum' : SINTETICO ? 'sintetico' : 'playwright', ...perf }, null, 2))
 
   // Leitura, para nao precisar interpretar numero cru toda vez.
   const diag = []

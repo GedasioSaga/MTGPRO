@@ -513,19 +513,68 @@ impl GameState {
     pub fn object_mut(&mut self, id: ObjectId) -> Option<&mut ObjectState> {
         self.objects.get_mut(id.0 as usize)
     }
+    /// # Pânico
+    /// `id` tem que indexar um jogador que existe em `self.players`. Isso vale
+    /// para todo chamador interno do motor: `id` sempre vem de
+    /// `state.players`, de `active_player`/`priority_player`, do
+    /// controlador/dono de um `ObjectState` já existente, ou de um
+    /// `TargetChoice::Player` produzido por `query::legal_targets` (que só
+    /// enumera jogadores reais da mesa) — nunca de índice bruto vindo de fora.
+    ///
+    /// Entrada de rede não alcança este método sem passar por uma checagem
+    /// antes: `mtg-server::sim::run_table_blocking` filtra o assento humano
+    /// contra `req.seats.len()` antes de ligá-lo a um `PlayerId`
+    /// (`sim.rs:271`), e `HumanAgent::esperar` só aceita resposta cujo índice
+    /// é `< opcoes` — a `Action` devolvida sempre veio da lista `legal` que o
+    /// motor gerou, nunca foi remontada a partir de dado do cliente
+    /// (`human.rs:139`, contrato documentado em `protocol.rs:69-74`). Um
+    /// `Observer::Player` fora de faixa (ex.: `Perspective::Player3` pedido
+    /// contra uma mesa de 2) também não chega aqui: `view.rs::can_see_hand` e
+    /// `engine/viewgen.rs` só comparam esse id por igualdade, nunca o usam
+    /// para indexar.
+    ///
+    /// Caminho que não pode provar essa origem usa `try_player`.
     pub fn player(&self, id: PlayerId) -> &PlayerState {
         &self.players[id.index()]
     }
+    /// Variante que não confia no invariante documentado em [`GameState::player`]
+    /// — devolve `None` em vez de derrubar a thread da partida quando `id` está
+    /// fora de faixa.
+    pub fn try_player(&self, id: PlayerId) -> Option<&PlayerState> {
+        self.players.get(id.index())
+    }
+    /// Ver invariante em [`GameState::player`].
     pub fn player_mut(&mut self, id: PlayerId) -> &mut PlayerState {
         &mut self.players[id.index()]
     }
+    /// Ver [`GameState::try_player`].
+    pub fn try_player_mut(&mut self, id: PlayerId) -> Option<&mut PlayerState> {
+        self.players.get_mut(id.index())
+    }
+    /// # Pânico
+    /// A zona `z` tem que existir em `self.zones` — o que é verdade sempre que
+    /// `z.owner` é `None` (zonas compartilhadas, criadas uma vez em
+    /// `Game::new`) ou referencia um jogador dentro de `0..self.players.len()`
+    /// (mesmo invariante de [`GameState::player`], porque toda zona por
+    /// jogador é montada a partir da mesma lista de assentos). Caminho que não
+    /// pode provar essa origem usa `try_zone`.
     pub fn zone(&self, z: ZoneId) -> &Zone {
         &self.zones[&(z.kind, z.owner.map_or(u8::MAX, |p| p.0))]
     }
+    /// Variante que não confia no invariante de [`GameState::zone`] — devolve
+    /// `None` em vez de entrar em pânico quando a chave não existe.
+    pub fn try_zone(&self, z: ZoneId) -> Option<&Zone> {
+        self.zones.get(&(z.kind, z.owner.map_or(u8::MAX, |p| p.0)))
+    }
+    /// Ver invariante em [`GameState::zone`].
     pub fn zone_mut(&mut self, z: ZoneId) -> &mut Zone {
         self.zones
             .get_mut(&(z.kind, z.owner.map_or(u8::MAX, |p| p.0)))
-            .expect("zona inexistente")
+            .expect("zona inexistente: ver invariante documentado em GameState::zone")
+    }
+    /// Ver [`GameState::try_zone`].
+    pub fn try_zone_mut(&mut self, z: ZoneId) -> Option<&mut Zone> {
+        self.zones.get_mut(&(z.kind, z.owner.map_or(u8::MAX, |p| p.0)))
     }
     pub fn battlefield(&self) -> &Zone {
         self.zone(ZoneId::BATTLEFIELD)
