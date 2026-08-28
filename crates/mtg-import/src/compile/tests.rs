@@ -3284,6 +3284,52 @@ fn estado_em_disjuncao_sem_substantivo_compartilhado() {
     );
 }
 
+/// Terror: "nonartifact, nonblack creature" tem vírgula sem "and"/"or" nenhum
+/// entre as parcelas — não é enumeração (o oráculo sempre escreve o conectivo
+/// antes da última quando quer "ou"), é adjetivo coordenado, e "creature" no
+/// fim vale para os dois. Sem tratar isto à parte, a vírgula ficava colada na
+/// palavra ("nonartifact,") e nenhum léxico reconhece isso.
+#[test]
+fn adjetivos_coordenados_por_virgula_sem_conectivo() {
+    let c = card(
+        "Shriekmaw",
+        "Creature \u{2014} Elemental Horror",
+        "{4}{B}{B}",
+        "Fear\nWhen this creature enters, destroy target nonartifact, nonblack creature.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let triggered: Vec<_> = out
+        .def
+        .abilities
+        .iter()
+        .filter_map(|a| match a {
+            Ability::Triggered(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(triggered.len(), 1);
+    assert_eq!(
+        triggered[0].effect,
+        Effect::Destroy { target: ObjRef::Target(0), no_regeneration: false }
+    );
+    assert_eq!(
+        triggered[0].targets[0].kind,
+        TargetKind::Object(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::And(vec![
+                Filter::Not(Box::new(Filter::HasType(CardType::Artifact))),
+                Filter::And(vec![
+                    Filter::Not(Box::new(Filter::HasColor(Color::Black))),
+                    Filter::HasType(CardType::Creature),
+                ]),
+            ]),
+            owner_scope: None,
+            max: Some(1),
+        })
+    );
+}
+
 /// Morningtide: "exile all graveyards" não escolhe jogador nenhum — é a
 /// união dos cemitérios de TODOS (CR 400.2, cada jogador tem o seu). Por
 /// isso `owner_scope` fica `None` e a mágica não pede alvo algum.

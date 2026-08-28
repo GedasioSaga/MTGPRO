@@ -437,6 +437,18 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
         }
     }
 
+    // "nonartifact, nonblack creature" — vírgula SEM "and"/"or" nenhum entre as
+    // parcelas não é enumeração (o oráculo sempre escreve o conectivo antes da
+    // última parcela quando quer "ou"/"e"); é adjetivo coordenado, e o
+    // substantivo do fim vale para todas. Tentada antes de `parse_comma_list`
+    // porque as duas nunca competem pela mesma frase: uma exige "and"/"or"
+    // ausente, a outra quase sempre o tem antes da última parcela.
+    if rest.contains(", ") {
+        if let Some(f) = parse_comma_adjectives(rest) {
+            return Ok(FilterPhrase { filter: combine(f, extra), owner });
+        }
+    }
+
     // "creature, planeswalker, or battle" — lista com vírgula. Só vale quando
     // TODAS as parcelas são sintagma; assim "target creature, then proliferate"
     // continua reprovando em vez de virar um "ou" que o texto não diz.
@@ -617,6 +629,32 @@ fn strip_owner(phrase: &str) -> (&str, Option<PlayerRef>) {
 fn parse_conjunction(rest: &str) -> Option<Vec<Filter>> {
     let alts = parse_disjunction(rest, " and ").ok()?;
     (alts.len() >= 2).then_some(alts)
+}
+
+/// "nonartifact, nonblack creature" — adjetivos coordenados por vírgula, sem
+/// "and"/"or" nenhum entre eles, com o substantivo dito uma vez só no fim.
+///
+/// A guarda contra "and"/"or" é o que separa isto de enumeração de verdade:
+/// o oráculo sempre escreve o conectivo antes da última parcela quando quer
+/// "ou" ("creature, planeswalker, or battle") ou "e"; vírgula sem conectivo
+/// nenhum nunca é lista de alternativas, é adjetivo — e todas as parcelas
+/// menos a última têm de ser SÓ adjetivo, porque uma enumeração de
+/// substantivos de verdade (rara, mas existe) não deve ser lida como "e".
+fn parse_comma_adjectives(rest: &str) -> Option<Filter> {
+    if rest.contains(" and ") || rest.contains(" or ") {
+        return None;
+    }
+    let parts: Vec<&str> = rest.split(',').map(str::trim).collect();
+    let (last, heads) = parts.split_last()?;
+    if heads.is_empty() {
+        return None;
+    }
+    let mut all: Vec<Filter> = Vec::new();
+    for head in heads {
+        all.push(parse_adjectives_only(head)?);
+    }
+    all.push(parse_noun_group(last).ok()?);
+    Some(Filter::And(all))
 }
 
 /// Parcelas de uma enumeração com vírgula, ou `None` se alguma não for sintagma.
