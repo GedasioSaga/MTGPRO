@@ -1727,6 +1727,175 @@ fn destino_duplo_exige_contagem_dois() {
     assert!(!out.playable, "destino duplo com contagem != 2 não é frase real");
 }
 
+/// "put THE CARD on top" — o pronome de retomada aparece com artigo definido
+/// em vez de demonstrativo em parte do catálogo; é a mesma carta que "it"/"that
+/// card" apontam, só outra grafia.
+#[test]
+fn buscar_pronome_the_card_no_destino() {
+    let out = compile_card(
+        &card(
+            "Worldly Tutor",
+            "Instant",
+            "{G}",
+            "Search your library for a creature card, reveal it, then shuffle and put the card on top.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::SearchLibrary {
+            count: Value::Const(1),
+            filter: Filter::HasType(CardType::Creature),
+            player: PlayerRef::You,
+            dest: SearchDest::TopOfLibrary,
+        })
+    );
+}
+
+/// "a legendary card" é adjetivo sozinho, sem substantivo de tipo — o mesmo
+/// buraco que `amount::parse_card_filter` já tapava para "historic cards" em
+/// qualquer outro efeito (`sintagma_de_carta_so_com_adjetivo`), só que a busca
+/// tinha o próprio caminho e não herdava o conserto. Captain Sisay é a carta
+/// real que a amostra do catálogo trouxe.
+#[test]
+fn buscar_carta_por_adjetivo_lendaria() {
+    let out = compile_card(
+        &creature(
+            "Captain Sisay",
+            "2",
+            "2",
+            "{T}: Search your library for a legendary card, reveal that card, put it into your hand, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Activated(a)) = out.def.abilities.first() else {
+        panic!("esperava ativada, veio {:?}", out.def.abilities);
+    };
+    let Effect::Sequence(steps) = &a.effect else {
+        panic!("esperava sequência, veio {:?}", a.effect);
+    };
+    let Effect::SearchLibrary { filter, .. } = &steps[0] else {
+        panic!("esperava busca, veio {:?}", steps[0])
+    };
+    assert!(
+        matches!(filter, Filter::And(parts) if parts.contains(&Filter::HasSupertype(Supertype::Legendary))),
+        "filtro não carrega o supertipo lendário: {filter:?}"
+    );
+}
+
+/// A mesma lacuna, do lado da negação — "a nonland card" (Grim Reminder).
+#[test]
+fn buscar_carta_por_adjetivo_nao_terreno() {
+    let out = compile_card(
+        &card(
+            "Grim Reminder",
+            "Sorcery",
+            "{1}{B}",
+            "Search your library for a nonland card, reveal it, put it into your hand, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    let Effect::SearchLibrary { filter, .. } = &steps[0] else {
+        panic!("esperava busca, veio {:?}", steps[0])
+    };
+    let terreno = Filter::Not(Box::new(Filter::HasType(CardType::Land)));
+    assert!(
+        matches!(filter, Filter::And(parts) if parts.contains(&terreno)),
+        "filtro não carrega a negação de terreno: {filter:?}"
+    );
+}
+
+/// "up to X ... cards, where X is ..." é a MESMA cláusula de quantidade
+/// dinâmica que `amount::parse_amount` já lê para scry/mill/dano — só não
+/// tinha chegado à posição de contagem da busca. Boundless Realms conta
+/// terrenos que o jogador já controla.
+#[test]
+fn buscar_quantidade_definida_na_propria_frase() {
+    let out = compile_card(
+        &card(
+            "Boundless Realms",
+            "Sorcery",
+            "{2}{G}{G}",
+            "Search your library for up to X basic land cards, where X is the number of lands you control, put them onto the battlefield tapped, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    let Effect::SearchLibrary { count, filter, dest, .. } = &steps[0] else {
+        panic!("esperava busca, veio {:?}", steps[0])
+    };
+    assert_eq!(
+        *count,
+        Value::Count(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::HasType(CardType::Land),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        })
+    );
+    assert_eq!(
+        *filter,
+        Filter::And(vec![Filter::HasSupertype(Supertype::Basic), Filter::HasType(CardType::Land)])
+    );
+    assert_eq!(*dest, SearchDest::Battlefield { tapped: true });
+}
+
+/// A mesma cláusula, mas a quantidade vem de característica da própria fonte
+/// ("~'s power") em vez de uma contagem de conjunto — Rampant Rejuvenator
+/// busca terrenos iguais ao poder de si mesma quando morre.
+#[test]
+fn buscar_quantidade_igual_ao_poder_da_fonte() {
+    let out = compile_card(
+        &creature(
+            "Rampant Rejuvenator",
+            "4",
+            "4",
+            "When this creature dies, search your library for up to X basic land cards, where X is this creature's power, put them onto the battlefield, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Triggered(a)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities);
+    };
+    let Effect::Sequence(steps) = &a.effect else {
+        panic!("esperava sequência, veio {:?}", a.effect);
+    };
+    let Effect::SearchLibrary { count, dest, .. } = &steps[0] else {
+        panic!("esperava busca, veio {:?}", steps[0])
+    };
+    assert_eq!(*count, Value::PowerOf(ObjRef::SelfObject));
+    assert_eq!(*dest, SearchDest::Battlefield { tapped: false });
+}
+
+/// Agregado que o IR não expressa ("the greatest power among creatures you
+/// control", um MÁXIMO, não uma contagem) continua reprovando — a cláusula
+/// nova só cobre "where x is" quando `amount::parse_amount` já sabe ler o que
+/// vem depois; inventar um valor aproximado aqui é o erro que este
+/// compilador não pode cometer.
+#[test]
+fn buscar_quantidade_com_agregado_desconhecido_continua_reprovando() {
+    let out = compile_card(
+        &card(
+            "Traverse the Outlands",
+            "Sorcery",
+            "{3}{G}{G}",
+            "Search your library for up to X basic land cards, where X is the greatest power among creatures you control. Put those cards onto the battlefield tapped, then shuffle.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "\"greatest ... among\" não é contagem que o IR calcule");
+}
+
 /// "a card named X or Y" é filtro por NOME — Dragonstorm Forecaster procura
 /// uma entre duas cartas específicas, não um tipo de carta.
 #[test]

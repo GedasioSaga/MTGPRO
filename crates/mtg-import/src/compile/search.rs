@@ -56,7 +56,7 @@ use mtg_core::ir::{Effect, Filter, PlayerRef, SearchDest, Value};
 
 use crate::parse::{Parsed, Unsupported};
 
-use super::amount::split_count;
+use super::amount::{parse_amount, split_count};
 use super::effect::parse_sentence;
 use super::selector::parse_filter_phrase;
 use super::targets::Targets;
@@ -258,6 +258,16 @@ enum Clausula {
 /// ("a basic island, mountain, or plains card", "basic land cards and/or gate
 /// cards"), então o separador volta junto: o sintagma é remontado igual ao
 /// impresso e o léxico de seletor recebe a frase que ele conhece.
+///
+/// NÃO quebra por ponto final: `effect::parse_effect_block` já cortou o
+/// parágrafo em orações por `text::split_sentences` antes de qualquer
+/// reconhecedor de frase ver o texto (é o mesmo mecanismo do `NEW_TARGETS_RIDER`
+/// em `effect.rs`), então `body` aqui nunca atravessa um ponto — Fork in the
+/// Road ("... and reveal them. Put one ... and the other .... Then shuffle.")
+/// chega em TRÊS chamadas independentes, não uma, e a segunda ("Put one ...")
+/// não tem como saber que veio de uma busca. Ver o pedido de IR no relatório
+/// desta rodada: precisa de um rider em `parse_effect_block`, e aquele arquivo
+/// está fora do escopo desta tarefa.
 fn segmentos(body: &str) -> Vec<(&'static str, &str)> {
     let mut out = Vec::new();
     for (i, apos_virgula) in body.split(", ").enumerate() {
@@ -314,8 +324,12 @@ fn clausula(part: &str, dono: Dono) -> Option<Clausula> {
         return Some(Clausula::DestinoDuplo(a, b));
     }
     // "put it into your hand" — o pronome é a carta achada, e o oráculo alterna
-    // entre quatro formas para a mesma coisa.
-    const PRONOMES: [&str; 4] = ["it", "them", "that card", "those cards"];
+    // entre estas formas para a mesma coisa. "the card"/"the cards" aparecem
+    // quando a frase já revelou o achado numa cláusula anterior ("reveal it,
+    // then shuffle and put the card on top") e volta a ele por artigo definido
+    // em vez de demonstrativo.
+    const PRONOMES: [&str; 6] =
+        ["it", "them", "that card", "those cards", "the card", "the cards"];
     let resto = part.strip_prefix("put ")?;
     let resto = PRONOMES
         .iter()
@@ -366,9 +380,25 @@ fn despluraliza(part: &str, terceira: &str, imperativo: &str) -> String {
 }
 
 /// "a basic land card" -> (1, terreno básico); "up to two creature cards" -> (2, criatura);
-/// "any number of land cards" -> (sem teto, terreno).
+/// "any number of land cards" -> (sem teto, terreno); "up to x basic land
+/// cards, where x is the number of lands you control" -> (contagem dinâmica,
+/// terreno básico).
 fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
     let trimmed = phrase.trim();
+    // A quantidade some ser "X" pago no lançamento (CR 107.3h): a cláusula
+    // "where x is ..." amarra o valor na MESMA frase, do mesmo jeito que
+    // `amount::parse_amount` já lê para todo efeito comum ("scry x, where x
+    // is..."). Reaproveitar aquela função é o que evita duplicar o léxico de
+    // contagem aqui — Boundless Realms e Rampant Rejuvenator só precisavam
+    // disto, o resto do sintagma ("basic land cards") já é o mesmo caminho de
+    // sempre.
+    if let Some(depois_de_x) = trimmed.strip_prefix("up to x ") {
+        if let Some((sintagma, formula)) = depois_de_x.split_once(", where x is ") {
+            let count = parse_amount(formula)?;
+            let filter = search_noun_phrase(sintagma)?;
+            return Ok((count, filter));
+        }
+    }
     let (count, rest) = match trimmed.strip_prefix("any number of ") {
         // O texto não põe teto nenhum — quem limita é a própria biblioteca, e
         // `search_library` já capa a seleção em `candidates.len()`
@@ -381,6 +411,16 @@ fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
             (Value::Const(i32::from(n)), rest)
         }
     };
+    Ok((count, search_noun_phrase(rest)?))
+}
+
+/// O sintagma que descreve QUAL carta procurar, já sem a quantidade na frente
+/// ("a card named X", "basic land card", "creature card with power 4 or
+/// greater"). Extraído de [`search_subject`] para que a forma de quantidade
+/// dinâmica ("up to x ..., where x is ...") e a forma comum leiam o MESMO
+/// sintagma pelo mesmo caminho — duplicar aqui abriria as duas para divergir
+/// no dia em que uma delas ganhasse uma forma nova.
+fn search_noun_phrase(rest: &str) -> Parsed<Filter> {
     // Artigo não filtra nada: "a card" é uma carta qualquer.
     let rest = rest.trim_start_matches("an ").trim_start_matches("a ").trim();
     // "a card named Boulderborn Dragon" e "a card named X or Y" — busca por
@@ -412,7 +452,7 @@ fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
             todas.extend(outras);
             Filter::Or(todas)
         };
-        return Ok((count, filtro));
+        return Ok(filtro);
     }
     let (head, qualifier) = match rest.split_once(" with ") {
         Some((h, q)) => (h.trim(), Some(q.trim())),
@@ -432,11 +472,24 @@ fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
         Some(q) => format!("{noun} with {q}"),
         None => noun.clone(),
     };
-    let parsed = parse_filter_phrase(&text)?;
+    let parsed = match parse_filter_phrase(&text) {
+        Ok(p) => p,
+        // "a nonland card", "a legendary card" — o adjetivo sozinho não é
+        // sintagma nenhum, é o substantivo "card" que faltou: esta função já
+        // descartou "card"/"cards" da ponta ANTES de montar `text`, e
+        // `parse_filter_phrase("nonland")` reprova por falta de núcleo. Repor
+        // "card" é o MESMO conserto que `amount::parse_card_filter` já aplica
+        // para "historic cards" em qualquer outro efeito — só faltava chegar
+        // até a busca. Só tenta sem qualificador: a forma "X with Y" já monta
+        // a frase inteira, e um "card" extra no meio mudaria a posição que o
+        // léxico de seletor espera.
+        Err(e) if qualifier.is_none() => parse_filter_phrase(&format!("{text} card")).map_err(|_| e)?,
+        Err(e) => return Err(e),
+    };
     if parsed.owner.is_some() {
         return Err(Unsupported::new(format!("busca por '{}'", trim_for_reason(rest))));
     }
-    Ok((count, parsed.filter))
+    Ok(parsed.filter)
 }
 
 /// "basic island, mountain, or plains" -> "basic island, basic mountain, basic plains".
