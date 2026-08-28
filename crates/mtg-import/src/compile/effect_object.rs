@@ -630,19 +630,36 @@ fn counter_effect(count_part: &str, where_part: &str, t: &mut Targets) -> Parsed
     Ok(Effect::AddCounters { target, kind, count })
 }
 
-/// "target creature gets +2/+0 and gains intimidate until end of turn" — o
-/// oráculo escreve a duração UMA vez só, no fim da frase inteira, e ela vale
-/// para as duas cláusulas. 303 cartas do catálogo de 28/08/2026 têm essa
-/// forma; `pump` sozinho não serve porque `" gets "` casa primeiro e
-/// `parse_pt_bonus_with_duration` reprova a cauda "e ganha X" que sobra depois
-/// do bônus — a frase inteira caía como `Ok(None)` sem chegar a tentar o
-/// ramo de palavra-chave.
+/// "target creature gets +2/+0 and gains intimidate until end of turn" e a
+/// forma de MASSA "creatures you control get +1/+1 and gain vigilance until
+/// end of turn" — o oráculo escreve a duração UMA vez só, no fim da frase
+/// inteira, e ela vale para as duas cláusulas. 303 cartas do catálogo de
+/// 28/08/2026 têm a forma singular; `pump` sozinho não serve porque `" gets "`
+/// casa primeiro e `parse_pt_bonus_with_duration` reprova a cauda "e ganha X"
+/// que sobra depois do bônus — a frase inteira caía como `Ok(None)` sem chegar
+/// a tentar o ramo de palavra-chave.
+///
+/// A forma no PLURAL ("get"/"gain") tinha um bloqueio pior que `Ok(None)`: sem
+/// reconhecedor próprio, ela caía no laço de `" gains "`/`" gain "` de `pump`,
+/// que cortava a frase no primeiro "gain" e sobrava "creatures you control get
+/// +1/+1 and" como sujeito — `parse_object_phrase` reprovava esse lixo com
+/// `?`, e o `?` propagava o erro pra fora de `pump` inteiro. A carta reprovava
+/// com o motivo "objeto '...'", como se o sujeito fosse a frase mal cortada, e
+/// nunca chegava a `plural_pt_bonus` no fim da função. (28/08/2026)
 ///
 /// Vem ANTES de `pump` na tabela: a forma composta é mais específica, e
-/// tentá-la primeiro evita que `pump` consuma o `" gets "` e devolva
-/// `Ok(None)` cedo demais para esta função nunca ser chamada.
+/// tentá-la primeiro evita que `pump` consuma o `" gets "`/`" get "` e devolva
+/// `Ok(None)` (ou pior, o corte errado acima) antes de esta função ser
+/// chamada.
 pub(super) fn pump_and_keyword(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
-    let Some((subject, rest)) = s.split_once(" gets ") else {
+    // "gets"/"gains" concordam com sujeito singular; "get"/"gain" com plural.
+    // As duas grafias nunca aparecem na mesma frase — "gets " não é substring
+    // de "get " nem o contrário, porque o "s" faz os dois marcadores terem
+    // larguras diferentes — então tentar a plural depois da singular nunca
+    // rouba a forma que já funcionava.
+    let Some((subject, rest)) =
+        s.split_once(" gets ").or_else(|| s.split_once(" get "))
+    else {
         return Ok(None);
     };
     let Some(rest) = rest.strip_suffix(" until end of turn") else {
@@ -681,8 +698,38 @@ pub(super) fn pump_and_keyword(s: &str, t: &mut Targets) -> Parsed<Option<Effect
     if let Some(effect) = spread_counted(subject, t, build.clone())? {
         return Ok(Some(effect));
     }
-    let target = parse_object_phrase(subject, t)?;
+    // Erro original preservado: se nem `parse_object_phrase` nem o fallback de
+    // massa com dono explícito (ver `mass_control_phrase`) resolvem o sujeito,
+    // a carta reprova pelo motivo de sempre — "and gain(s)" já identificou a
+    // família, então `Ok(None)` aqui deixaria outro reconhecedor tentar de
+    // novo o que já sabemos não ser dele.
+    let target = match parse_object_phrase(subject, t) {
+        Ok(target) => target,
+        Err(err) => mass_control_phrase(subject).ok_or(err)?,
+    };
     Ok(Some(build(target)))
+}
+
+/// Sujeito de massa com dono explícito diferente de "you" — "creatures your
+/// opponents control", "creatures target player controls" — que o guard de
+/// `parse_object_phrase` (selector.rs) não alcança: ele só reconhece coleção
+/// plural terminada em `'s'` ou a forma exata "...s you control" (a mesma
+/// função, linha ~105). "control"/"controls" no fim da frase sem esse "s"
+/// escapa das duas condições, mesmo `parse_filter_phrase` já resolvendo o
+/// dono certo para "your opponents control"/"an opponent controls" — é o
+/// mesmo léxico que `spell_filter` e `graveyard_filter` já reaproveitam aqui.
+/// Não dá para tocar `selector.rs` nesta rodada (fora da lista de arquivos), e
+/// por isso o fallback mora neste módulo: só entra DEPOIS que
+/// `parse_object_phrase` já tentou e falhou, então nunca rouba uma forma que a
+/// função de lá já cobre. (28/08/2026)
+fn mass_control_phrase(phrase: &str) -> Option<ObjRef> {
+    if !(phrase.ends_with("control") || phrase.ends_with("controls")) {
+        return None;
+    }
+    let parsed = parse_filter_phrase(phrase).ok()?;
+    let mut selector = Selector::battlefield(parsed.filter);
+    selector.owner_scope = parsed.owner;
+    Some(ObjRef::All(selector))
 }
 
 /// "target creature gets +2/+2 until end of turn" e "... gains flying until end of turn".
@@ -765,7 +812,12 @@ fn plural_pt_bonus(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
         Ok(target) => Ok(Some(bonus_of(target))),
         Err(_) => {
             t.specs.truncate(mark);
-            Ok(None)
+            // Fallback de massa com dono explícito — ver `mass_control_phrase`
+            // — antes de desistir: "creatures your opponents control" não tem
+            // "target" nem cai no heurístico de `parse_object_phrase`, mas
+            // continua sendo o mesmo bônus coletivo, só que sobre a coleção do
+            // oponente em vez da sua.
+            Ok(mass_control_phrase(subject).map(bonus_of))
         }
     }
 }
@@ -1957,5 +2009,86 @@ mod tests {
             0,
         );
         assert!(!out.playable);
+    }
+
+    // -----------------------------------------------------------------
+    // Bônus/keyword de massa no PLURAL — "get"/"gain" concordando com
+    // sujeito coletivo, e o dono explícito que `parse_object_phrase` não
+    // alcança (28/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Marshaling Cry (catálogo real): P/T e palavra-chave na MESMA frase, mas
+    /// com o verbo no PLURAL — antes desta rodada só a forma singular
+    /// ("gets"/"gains") tinha reconhecedor.
+    #[test]
+    fn plural_pump_and_keyword_together() {
+        let out = super::super::compile_card(
+            &instant("Marshaling Cry", "Creatures you control get +1/+1 and gain vigilance until end of turn."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava sequência: {:?}", out.def.spell_effect);
+        };
+        let Effect::ModifyPT { target, power, toughness, duration } = &steps[0] else {
+            panic!("primeiro passo deveria ser o bônus: {:?}", steps[0]);
+        };
+        assert!(matches!(target, ObjRef::All(_)), "o alvo é a coleção: {target:?}");
+        assert_eq!(*power, Value::Const(1));
+        assert_eq!(*toughness, Value::Const(1));
+        assert_eq!(*duration, mtg_core::ir::Duration::EndOfTurn);
+        let Effect::GrantKeywords { keywords, .. } = &steps[1] else {
+            panic!("segundo passo deveria ser a palavra-chave: {:?}", steps[1]);
+        };
+        assert_eq!(keywords, &vec![mtg_core::ir::Keyword::Vigilance]);
+    }
+
+    /// Antes desta rodada esta frase reprovava com o motivo "objeto '...'":
+    /// `pump` cortava no primeiro " gain " da frase, sobrando "creatures you
+    /// control get +1/+0 and" como sujeito, e o `?` de `parse_object_phrase`
+    /// propagava esse lixo como erro da função inteira — sem chegar a tentar
+    /// `plural_pt_bonus`. Regressão direta do bug descrito no comentário de
+    /// `pump_and_keyword`.
+    #[test]
+    fn plural_form_no_longer_leaks_as_object_error() {
+        let out = super::super::compile_card(
+            &instant("Grito de Marcha", "Creatures you control get +1/+0 and gain haste until end of turn."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+    }
+
+    /// Make Obsolete (catálogo real): bônus coletivo NEGATIVO sobre a coleção
+    /// do OPONENTE — "creatures your opponents control" não termina em "s" nem
+    /// bate a forma exata "...s you control" que `parse_object_phrase`
+    /// reconhece, mas é o mesmo `ModifyPT` sobre `ObjRef::All`, só com o dono
+    /// trocado.
+    #[test]
+    fn mass_debuff_on_opponents_collection() {
+        let out = super::super::compile_card(
+            &instant("Make Obsolete", "Creatures your opponents control get -1/-1 until end of turn."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::ModifyPT { target, power, toughness, duration }) = &out.def.spell_effect
+        else {
+            panic!("esperava bônus coletivo: {:?}", out.def.spell_effect);
+        };
+        let ObjRef::All(selector) = target else {
+            panic!("o alvo é a coleção: {target:?}");
+        };
+        assert_eq!(selector.owner_scope, Some(PlayerRef::Opponents));
+        assert_eq!(*power, Value::Const(-1));
+        assert_eq!(*toughness, Value::Const(-1));
+        assert_eq!(*duration, mtg_core::ir::Duration::EndOfTurn);
+    }
+
+    /// `mass_control_phrase` só reconhece sujeito que TERMINA falando de
+    /// controle — sem isso ele não pode inventar um dono onde a frase não diz
+    /// nada sobre posse.
+    #[test]
+    fn mass_control_phrase_ignores_non_control_subject() {
+        assert_eq!(super::mass_control_phrase("creatures"), None);
+        assert_eq!(super::mass_control_phrase("creatures with flying"), None);
     }
 }
