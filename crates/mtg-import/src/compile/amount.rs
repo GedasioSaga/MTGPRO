@@ -59,6 +59,17 @@ fn parse_dynamic_amount(t: &str) -> Option<Parsed<Value>> {
         let inner = parse_amount(rest);
         return Some(inner.map(|v| Value::Mul(Box::new(Value::Const(2)), Box::new(v))));
     }
+    // "two times x, where x is..." — a mesma multiplicação de "twice ", só
+    // escrita por extenso com o multiplicador antes de "times". Generaliza em
+    // vez de crescer uma lista de sinônimos porque o oráculo varia o número
+    // livremente ("three times", "four times"...) e o texto que a carta usa é
+    // sempre <número> + "times" + quantidade. (28/08/2026)
+    if let Some((num_word, rest)) = t.split_once(" times ") {
+        if let Some(n) = parse_word_number(num_word) {
+            let inner = parse_amount(rest);
+            return Some(inner.map(|v| Value::Mul(Box::new(Value::Const(n)), Box::new(v))));
+        }
+    }
     if t == "your life total" {
         return Some(Ok(Value::LifeOf(PlayerRef::You)));
     }
@@ -69,10 +80,16 @@ fn parse_dynamic_amount(t: &str) -> Option<Parsed<Value>> {
         return Some(found);
     }
     // "equal to" é conectivo, não quantidade: quem escreve "damage equal to the
-    // number of X" quer o mesmo valor de quem escreve "the number of X".
+    // number of X" quer o mesmo valor de quem escreve "the number of X". "the
+    // total number of" é o mesmo conectivo por extenso — Multani e os dois
+    // Werewolf de Ancient Hunger/Lore somam TODAS as mãos, e a soma já é o
+    // comportamento de `count_of`/`CardsInHandOf` para zona sem dono restrito
+    // (a mesma conta de "cards in all hands"); "total" não muda o conjunto,
+    // só enfatiza que ele atravessa jogadores. (28/08/2026)
     let counted = t
         .strip_prefix("the number of ")
-        .or_else(|| t.strip_prefix("equal to the number of "))?;
+        .or_else(|| t.strip_prefix("equal to the number of "))
+        .or_else(|| t.strip_prefix("the total number of "))?;
     Some(count_of(counted))
 }
 
@@ -187,6 +204,26 @@ fn characteristic_of(t: &str) -> Option<Value> {
     Some(build(obj))
 }
 
+/// "charge counters on ~", "oil counters on it", "page counters on that
+/// creature" — quantas fichas de um tipo um objeto carrega (CR 122).
+///
+/// O léxico de tipo de marcador é o MESMO de `counters::counter_kind`, de
+/// propósito: um marcador que a mesa não sabe colocar (ver a lista fechada lá)
+/// também não pode ser contado aqui, porque contar algo que o motor nunca
+/// aplicou seria mentir sobre o estado do jogo antes mesmo do bônus entrar em
+/// jogo. `None` quer dizer "não é este sintagma" — nunca "marcador
+/// desconhecido"; quem decide isso é `counters::counter_kind`.
+fn counters_on(t: &str) -> Option<Value> {
+    let (kind_word, target) =
+        t.split_once(" counters on ").or_else(|| t.split_once(" counter on "))?;
+    let kind = super::counters::counter_kind(kind_word)?;
+    let obj = match target {
+        "~" => ObjRef::SelfObject,
+        other => resolve_trigger_anaphora(other)?,
+    };
+    Some(Value::CountersOn(obj, kind))
+}
+
 fn sum_of(head: &str, tail: &str) -> Parsed<Value> {
     let a = parse_amount(head)?;
     let b = parse_amount(tail)?;
@@ -201,6 +238,14 @@ fn count_of(phrase: &str) -> Parsed<Value> {
     // na outra metade, pela grafia do apóstrofo e por mais nada.
     let normalized = phrase.replace('\u{2019}', "'");
     let phrase = normalized.as_str();
+    // "charge counters on ~" / "oil counters on it": marcador, não objeto —
+    // vem ANTES do resto porque "counters on X" nunca é sintagma de zona nem
+    // de seletor, e cairia no motivo genérico de substantivo se chegasse lá.
+    // O motor já lê `Value::CountersOn` (camada 7c soma o bônus); faltava só
+    // o vocabulário. (28/08/2026)
+    if let Some(found) = counters_on(phrase) {
+        return Ok(found);
+    }
     // Zona escrita no fim do sintagma. Sem separá-la aqui, "graveyard" chegaria
     // ao analisador de substantivo e viraria filtro de subtipo — um conjunto
     // que nunca casa, e uma carta jogável que conta sempre zero.
@@ -246,6 +291,10 @@ const ZONE_SUFFIXES: &[(&str, ZoneScope, Option<PlayerRef>)] = &[
     (" in your opponents' graveyards", ZoneScope::Graveyard, Some(PlayerRef::Opponents)),
     (" in your hand", ZoneScope::Hand, Some(PlayerRef::You)),
     (" in all hands", ZoneScope::Hand, None),
+    // Mesmo conjunto de "in all hands" — Multani e os dois Werewolf de
+    // Ancient Hunger/Lore escrevem por extenso ("all players' hands"), e o
+    // dono `None` já soma toda mesa do mesmo jeito.
+    (" in all players' hands", ZoneScope::Hand, None),
     (" in each player's hand", ZoneScope::Hand, None),
     (" in your library", ZoneScope::Library, Some(PlayerRef::You)),
     (" in all libraries", ZoneScope::Library, None),
@@ -283,6 +332,24 @@ pub(super) fn parse_card_filter(phrase: &str) -> Parsed<Filter> {
 /// "a card" / "two cards" / "x cards" / "a card for each creature you control"
 pub(super) fn parse_card_count(text: &str) -> Parsed<Value> {
     let t = text.trim().trim_end_matches(" at random").trim();
+    // "X cards, where X is the number of Bobbleheads you control" (Draw X
+    // cards.../Mill X cards...): a MESMA construção de `parse_dynamic_amount`
+    // para "x, where x is", só com o substantivo colado ao "x" em vez de
+    // sozinho — porque aqui quem chama já sabe que o efeito é de carta e quer
+    // a contagem, não o valor cru. Vem antes de tudo porque a vírgula corta a
+    // frase em duas cláusulas que nenhum outro ramo abaixo separa; se a
+    // cabeça não for exatamente "x"/"x cards"/"x card", a frase tem outra
+    // coisa no meio (ex.: "x cards and you lose x life, where x is...") e
+    // aceitar só a cabeça compraria a carta e perderia o resto em silêncio —
+    // por isso reprova, em vez de cair no `parse_amount` genérico de baixo.
+    // (28/08/2026)
+    if let Some((head, count_phrase)) = t.split_once(", where x is ") {
+        let bare = head.strip_suffix(" cards").or_else(|| head.strip_suffix(" card")).unwrap_or(head);
+        if bare == "x" {
+            return parse_amount(count_phrase);
+        }
+        return Err(Unsupported::new(format!("quantidade '{t}'")));
+    }
     // "discard your hand" (CR 701.8) não diz número: a quantidade é o tamanho
     // da mão no momento da resolução, que é exatamente `CardsInHandOf`. Fixar
     // um número aqui descartaria cartas a menos — ou a mais — dependendo do
@@ -759,5 +826,123 @@ mod quantidade_tests {
     #[test]
     fn additional_no_meio_da_frase_composta_continua_reprovando() {
         assert!(parse_card_count("an additional card and remove two hour counters from ~").is_err());
+    }
+
+    /// "the number of charge counters on ~" (Grindclock, Barrin's Codex,
+    /// Font of Progress): o motor já lia `Value::CountersOn` para o bônus de
+    /// P/T por marcador; faltava o vocabulário para uma habilidade CONTAR o
+    /// mesmo marcador. "on it" retoma o objeto do gatilho, do mesmo jeito que
+    /// `characteristic_of` já faz para "its power". (28/08/2026)
+    #[test]
+    fn contagem_de_marcador_sobre_objeto() {
+        assert_eq!(
+            valor("the number of charge counters on ~"),
+            Value::CountersOn(ObjRef::SelfObject, mtg_core::types::CounterKind::Charge)
+        );
+        assert_eq!(
+            valor("the number of oil counters on ~"),
+            Value::CountersOn(
+                ObjRef::SelfObject,
+                mtg_core::types::CounterKind::Named("oil".to_string())
+            )
+        );
+        let _guard = super::super::selector::push_trigger_antecedent("creature permanent".into());
+        assert_eq!(
+            valor("the number of charge counters on it"),
+            Value::CountersOn(ObjRef::TriggerObject, mtg_core::types::CounterKind::Charge)
+        );
+    }
+
+    /// "the number of shield counters on ~" fica de fora de propósito: marcador
+    /// de escudo (CR 122.1c) concede a habilidade só por existir no
+    /// permanente, e `counters::counter_kind` não o reconhece porque a camada
+    /// 7c não lê marcador nenhum ao montar características — contar um
+    /// marcador que o motor não aplica seria destacar um número que não
+    /// corresponde a nada em jogo.
+    #[test]
+    fn marcador_que_o_motor_nao_aplica_continua_reprovando() {
+        assert!(parse_amount("the number of shield counters on ~").is_err());
+    }
+
+    /// "Draw X cards, where X is the number of Bobbleheads you control." e
+    /// "Target player mills X cards, where X is the number of lands you
+    /// control.": a MESMA construção de "x, where x is" que `parse_amount` já
+    /// tratava, só com "cards" colado ao "x" — porque quem chama aqui já quer
+    /// uma contagem de carta, não um valor cru. (28/08/2026)
+    #[test]
+    fn x_cards_onde_x_e_definido_na_mesma_frase() {
+        assert_eq!(
+            parse_card_count("x cards, where x is the number of lands you control")
+                .expect("x cards definido"),
+            Value::Count(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::HasType(CardType::Land),
+                owner_scope: Some(PlayerRef::You),
+                max: None,
+            })
+        );
+    }
+
+    /// "x cards and you lose x life, where x is..." não começa com "x cards"
+    /// isolado — tem "and you lose x life" pelo meio, sinal de uma segunda
+    /// cláusula que usa o MESMO X. Aceitar só a cabeça compraria a carta e
+    /// perderia a perda de vida em silêncio; por isso a cabeça precisa ser
+    /// EXATAMENTE "x"/"x cards"/"x card" para não roubar a frase composta.
+    #[test]
+    fn x_cards_com_clausula_composta_continua_reprovando() {
+        let erro = parse_card_count(
+            "x cards and you lose x life, where x is the number of creatures you control",
+        )
+        .unwrap_err();
+        assert!(erro.reason.starts_with("quantidade '"), "motivo inesperado: {}", erro.reason);
+    }
+
+    /// "two times x" (Ashaya's Bond e cartas semelhantes que multiplicam um X
+    /// já definido em outro lugar da frase pelo cast, CR 107.3h): generaliza
+    /// "twice " para qualquer número por extenso, em vez de crescer uma lista
+    /// de sinônimos fixos. (28/08/2026)
+    #[test]
+    fn numero_por_extenso_vezes_quantidade() {
+        assert_eq!(valor("two times x"), Value::Mul(Box::new(Value::Const(2)), Box::new(Value::X)));
+        assert_eq!(
+            valor("three times the number of lands you control"),
+            Value::Mul(
+                Box::new(Value::Const(3)),
+                Box::new(Value::Count(Selector {
+                    zone: ZoneScope::Battlefield,
+                    filter: Filter::HasType(CardType::Land),
+                    owner_scope: Some(PlayerRef::You),
+                    max: None,
+                }))
+            )
+        );
+    }
+
+    /// "many times x" não é numeral por extenso reconhecido — `parse_word_number`
+    /// recusa "many", e a frase precisa continuar reprovando pelo motivo
+    /// genérico, não virar `Value::X` sozinho (perderia o multiplicador).
+    #[test]
+    fn numero_por_extenso_desconhecido_nao_vira_multiplicador() {
+        assert!(parse_amount("many times x").is_err());
+    }
+
+    /// "the total number of cards in all players' hands" (Multani,
+    /// Maro-Sorcerer; Werewolf of Ancient Hunger): "total" é o mesmo
+    /// conectivo de "the number of", só enfatizando que a soma atravessa a
+    /// mesa inteira — e "in all players' hands" já cai no MESMO conjunto sem
+    /// dono de "in all hands", que o motor já soma jogador por jogador
+    /// (`query::eval_value` sobre `Value::Count` com `owner_scope: None`).
+    /// (28/08/2026)
+    #[test]
+    fn total_de_cartas_em_todas_as_maos() {
+        assert_eq!(
+            valor("the total number of cards in all players' hands"),
+            Value::Count(Selector {
+                zone: ZoneScope::Hand,
+                filter: Filter::Any,
+                owner_scope: None,
+                max: None,
+            })
+        );
     }
 }
