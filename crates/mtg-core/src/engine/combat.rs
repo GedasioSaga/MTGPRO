@@ -20,8 +20,9 @@ use super::{layers, triggers, Characteristics, Game};
 use crate::action::{Action, ActionError, Request};
 use crate::event::{DamageKind, Defender, GameEvent};
 use crate::ids::{ObjectId, PlayerId};
-use crate::ir::{Filter, Keyword};
+use crate::ir::{Duration, Filter, Keyword, StaticModRuntime};
 use crate::mana::{Color, ColorSet};
+use crate::state::ContinuousEffect;
 use crate::types::CardType;
 use crate::view::MatchEvent;
 
@@ -202,6 +203,23 @@ pub fn can_block(game: &Game, blocker: ObjectId, attacker: ObjectId) -> bool {
     {
         return false;
     }
+    // CR 702.28a — Sombreamento é simétrico: só bloqueia ou é bloqueada por
+    // quem também o tem. Ao contrário de Voar, ter Alcance não abre exceção.
+    if has_kw(&ach, &Keyword::Shadow) != has_kw(&bch, &Keyword::Shadow) {
+        return false;
+    }
+    // Cavalaria (Portal Three Kingdoms) — só bloqueada por quem também a tem.
+    // Diferente de Sombreamento: a bloqueadora com cavalaria continua livre
+    // para bloquear uma atacante comum, a restrição corre num sentido só.
+    if has_kw(&ach, &Keyword::Horsemanship) && !has_kw(&bch, &Keyword::Horsemanship) {
+        return false;
+    }
+    // "~ can block only creatures with flying" é restrição sobre a
+    // BLOQUEADORA, o espelho de Voar: não importa o que a atacante tem, só
+    // importa se ELA tem Voar.
+    if has_kw(&bch, &Keyword::CanBlockOnlyFlying) && !has_kw(&ach, &Keyword::Flying) {
+        return false;
+    }
     // CR 702.36b — Medo: só artefato ou criatura preta bloqueia.
     if has_kw(&ach, &Keyword::Fear) && !is_artifact(&bch) && !bch.colors.contains(Color::Black) {
         return false;
@@ -263,6 +281,16 @@ fn requires_two_blockers(game: &Game, attacker: ObjectId) -> bool {
 
 fn menace_ok(game: &Game, attacker: ObjectId, count: usize) -> bool {
     count == 0 || !requires_two_blockers(game, attacker) || count >= 2
+}
+
+/// "~ can't be blocked by more than one creature" — irmã de Ameaçar, mas com
+/// o teto invertido: aquela exige PELO MENOS dois, esta proíbe mais de um.
+fn forbids_multiple_blockers(game: &Game, attacker: ObjectId) -> bool {
+    chars(game, attacker).is_some_and(|c| has_kw(&c, &Keyword::CantBeBlockedByMoreThanOne))
+}
+
+fn single_blocker_ok(game: &Game, attacker: ObjectId, count: usize) -> bool {
+    count <= 1 || !forbids_multiple_blockers(game, attacker)
 }
 
 // ---------------------------------------------------------------------------
@@ -823,7 +851,8 @@ fn legalize_block(game: &Game, assignments: &[(ObjectId, ObjectId)]) -> Vec<(Obj
         *counts.entry(*attacker).or_insert(0) += 1;
     }
     kept.retain(|(_, attacker)| {
-        menace_ok(game, *attacker, counts.get(attacker).copied().unwrap_or(0))
+        let n = counts.get(attacker).copied().unwrap_or(0);
+        menace_ok(game, *attacker, n) && single_blocker_ok(game, *attacker, n)
     });
     kept
 }
@@ -933,6 +962,11 @@ pub fn validate_block_assignment(
         if !menace_ok(game, *attacker, *count) {
             return Err(ActionError::Illegal(format!(
                 "{attacker} tem Ameaçar e precisa de dois bloqueadores"
+            )));
+        }
+        if !single_blocker_ok(game, *attacker, *count) {
+            return Err(ActionError::Illegal(format!(
+                "{attacker} não pode ser bloqueada por mais de uma criatura"
             )));
         }
     }
@@ -1185,6 +1219,56 @@ fn tap_for_attack(game: &mut Game, id: ObjectId) {
 // Declaração de bloqueadores (CR 509)
 // ---------------------------------------------------------------------------
 
+/// CR 702.24b — Flanqueio aplica -1/-1 até o final do turno no instante em
+/// que os bloqueadores são declarados, e **não** usa a pilha. É por isso que
+/// a tradução mora aqui, e não em `derived.rs` junto das outras
+/// palavras-chave disparadas: `TriggeredAbility` sempre passa pela pilha (CR
+/// 603.3b), e o texto de Flanqueio é explícito que o dele não passa — um
+/// jogador não tem janela de prioridade para reagir antes do -1/-1 acontecer.
+///
+/// Constrói o `ContinuousEffect` à mão em vez de chamar a rotina que
+/// `resolve.rs` usa para efeito de mágica: aquela função é privada ao módulo
+/// e existe para ler alvo já escolhido de uma pilha resolvendo, o que não é o
+/// caso aqui — não há item de pilha, só a declaração de bloqueadores que
+/// acabou de terminar.
+fn apply_flanking(game: &mut Game, by_attacker: &BTreeMap<ObjectId, Vec<ObjectId>>) {
+    for (&attacker, blockers) in by_attacker {
+        let Some(ach) = chars(game, attacker) else {
+            continue;
+        };
+        if !has_kw(&ach, &Keyword::Flanking) {
+            continue;
+        }
+        for &blocker in blockers {
+            let Some(bch) = chars(game, blocker) else {
+                continue;
+            };
+            if has_kw(&bch, &Keyword::Flanking) {
+                continue;
+            }
+            let id = game.state.next_effect_id;
+            game.state.next_effect_id = game.state.next_effect_id.saturating_add(1);
+            let timestamp = game.state.next_timestamp();
+            let created_turn = game.state.turn;
+            game.state.continuous.push(ContinuousEffect {
+                id,
+                source: attacker,
+                affected: vec![blocker],
+                modification: StaticModRuntime::ModifyPT(-1, -1),
+                duration: Duration::EndOfTurn,
+                timestamp,
+                created_turn,
+                controller: ach.controller,
+            });
+            let name = game.card_name(blocker);
+            game.state.push_log(
+                format!("{name} recebe -1/-1 até o final do turno (flanqueio)"),
+                Some(ach.controller),
+            );
+        }
+    }
+}
+
 pub fn declare_blockers(game: &mut Game, assignments: &[(ObjectId, ObjectId)]) {
     let kept = legalize_block(game, assignments);
     if kept.is_empty() {
@@ -1214,6 +1298,8 @@ pub fn declare_blockers(game: &mut Game, assignments: &[(ObjectId, ObjectId)]) {
             obj.combat.was_blocked = true;
         }
     }
+
+    apply_flanking(game, &by_attacker);
 
     // CR 509.2 — o atacante escolhe a ordem de dano entre dois ou mais bloqueadores.
     let ordered: Vec<ObjectId> = by_attacker.keys().copied().collect();

@@ -348,6 +348,43 @@ pub enum Keyword {
     Annihilator(u8),
     Afflict(u8),
     Split(u8),
+    /// CR 702.28a — "Sombreamento": só bloqueia ou é bloqueada por criaturas
+    /// que também tenham Sombreamento. Ao contrário de Voar, a restrição é
+    /// simétrica: uma criatura COM sombreamento não passa por cima de uma sem,
+    /// porque as duas fogem do combate normal, não uma da outra.
+    Shadow,
+    /// Habilidade nomeada de Portal Three Kingdoms: "só pode ser bloqueada por
+    /// criaturas com cavalaria". Ao contrário de Sombreamento, a restrição é
+    /// unidirecional — a criatura com cavalaria não perde a capacidade de
+    /// bloquear uma criatura comum, só a de SER bloqueada por uma.
+    Horsemanship,
+    /// CR 702.24a/b — "Flanqueio": quando uma criatura sem flanqueio bloqueia
+    /// esta, a bloqueadora recebe -1/-1 até o final do turno. Não é um gatilho
+    /// que usa a pilha (CR 702.24b) — o efeito é aplicado no instante da
+    /// declaração de bloqueadores, e é lá, em `engine::combat`, que este
+    /// motor faz o mesmo.
+    Flanking,
+    /// "~ can block only creatures with flying" — restrição sobre a própria
+    /// bloqueadora, o espelho de Voar: quem tem isto só bloqueia atacante que
+    /// tenha Voar, mesmo sem ter Voar ela própria.
+    CanBlockOnlyFlying,
+    /// "~ can't be blocked by more than one creature" — restrição de
+    /// CONJUNTO sobre o bloqueio desta atacante, irmã de Ameaçar (que exige
+    /// PELO MENOS dois); esta exige NO MÁXIMO um.
+    CantBeBlockedByMoreThanOne,
+    /// "~ attacks each combat if able" (CR 508.1d) — obrigação de ataque.
+    /// Documentado em `engine::combat` como a primeira restrição de CONJUNTO
+    /// do lado do atacante que este motor passa a impor: antes desta
+    /// variante, nenhuma carta com esta cláusula tinha o texto respeitado.
+    AttacksEachCombatIfAble,
+    /// "~ can't attack unless defending player controls a/an <filtro>" — a
+    /// legalidade depende de QUEM está sendo atacado, não só de quem ataca.
+    /// Por isso mora em `Filter`, reaproveitando o mesmo vocabulário de
+    /// seletor que já descreve "terra do subtipo X" e "permanente da cor Y":
+    /// escrever um campo `String` fixo bastaria para "an Island", mas não
+    /// para "a blue permanent" nem "a creature with flying", que também
+    /// aparecem no catálogo com este molde.
+    CantAttackUnlessDefenderControls(Box<Filter>),
     /// CR 614 — multiplicador de dano; ver [`DamageMultiplier`].
     ///
     /// Mora em `Keyword`, e não em `StaticMod`, porque `StaticMod` descreve
