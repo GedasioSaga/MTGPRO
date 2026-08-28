@@ -23,7 +23,7 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  main { max-width: 1320px; margin: 0 auto; }
+  main { max-width: 1180px; margin: 0 auto; }
 
   .eyebrow {
     font-family: 'Geist Mono', monospace;
@@ -70,9 +70,14 @@
     grid-template-columns: 1.15fr 1fr 0.95fr;
     gap: 1.25rem;
     margin-bottom: 2.5rem;
+    max-width: 100%;
   }
 
+  /* `min-width: 0` porque trilha de grid nasce com `min-width: auto`, e aí um
+     item de conteúdo largo empurra a linha para fora em vez de quebrar. Aqui é
+     precaução, não conserto: o corte que parecia existir era cache do browser. */
   .card {
+    min-width: 0;
     background: #ffffff;
     border: 1px solid var(--rule);
     border-radius: 6px;
