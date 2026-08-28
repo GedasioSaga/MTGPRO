@@ -174,6 +174,55 @@ pub(super) fn remove_counters(s: &str, t: &mut Targets) -> Parsed<Option<Effect>
     Ok(Some(Effect::RemoveCounters { target, kind, count }))
 }
 
+/// "remove all counters from X" (Vampire Hexmage, Blitz Leech, Suncleanser,
+/// ...) — SEM tipo de marcador, ao contrário de [`remove_counters`]: tira TODO
+/// marcador de TODO tipo que X carrega de uma vez, não uma quantidade de um
+/// tipo só.
+///
+/// Mesma fatoração de [`all_counter_kinds`] ([`double_all_counters`],
+/// [`put_its_counters_on`]): um `RemoveCounters` por marcador do léxico
+/// fechado, cada um tirando exatamente o que o objeto carrega daquele tipo
+/// (`Value::CountersOn`). O marcador ausente tira 0 — `change_counters`
+/// (`engine/resolve.rs`) já devolve cedo em `delta == 0`, sem gravar evento —,
+/// então escrever "todo marcador possível" de uma vez é seguro mesmo para o
+/// objeto que só carrega um tipo.
+///
+/// "on each <conjunto>" pede o mesmo cuidado de [`double_all_counters`]:
+/// `Value::CountersOn` soma o campo INTEIRO quando o alvo é um conjunto, e
+/// tirar essa soma de CADA objeto tiraria mais do que cada um tem — por isso o
+/// ramo de conjunto embrulha em `Effect::ForEach`, que reavalia por objeto.
+///
+/// **Entra na tabela ANTES de [`remove_counters`]**: aquela função também
+/// aceita "remove all ... from X" — mas para um tipo NOMEADO ("remove all
+/// pain counters from ..."). Sem tipo nenhum, ela tenta separar "all" em
+/// quantidade e tipo (`rsplit_once(' ')` sobre uma palavra só), falha, e
+/// devolve `Err(Unsupported("marcador 'all'"))` — que para a busca ali mesmo.
+pub(super) fn remove_all_counters(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(tail) = s.strip_prefix("remove all counters from ") else {
+        return Ok(None);
+    };
+    let target = parse_object_phrase(tail, t)?;
+    let kinds = all_counter_kinds();
+    let effect = match target {
+        ObjRef::All(selector) => Effect::ForEach {
+            over: selector,
+            do_: Box::new(Effect::Sequence(
+                kinds.into_iter().map(|kind| remove_one(ObjRef::Selected, kind)).collect(),
+            )),
+        },
+        single => {
+            Effect::Sequence(kinds.into_iter().map(|kind| remove_one(single.clone(), kind)).collect())
+        }
+    };
+    Ok(Some(effect))
+}
+
+/// Um `RemoveCounters` que tira exatamente o que o alvo carrega — a metade
+/// simétrica de [`double_one`], usada por [`remove_all_counters`].
+fn remove_one(target: ObjRef, kind: CounterKind) -> Effect {
+    Effect::RemoveCounters { count: Value::CountersOn(target.clone(), kind.clone()), target, kind }
+}
+
 /// "remove a +1/+1 counter" (fixo) ou "remove all pain counters" (tudo o que
 /// tem).
 ///
@@ -701,12 +750,20 @@ mod remove_counters_tests {
         assert_eq!(erro.reason, "quantidade 'all' com alvo de mais de um objeto");
     }
 
-    /// "remove all counters from it" — SEM tipo de marcador — continua de
-    /// fora: `CounterKind` só sabe UM tipo por vez, e "todo marcador, de
-    /// qualquer tipo" (Aether Snap, Blitz Leech, Honest Work) não tem como
-    /// virar um `RemoveCounters` só.
+    /// "remove all counters from it" — SEM tipo de marcador — continua de fora
+    /// PARA ESTA FUNÇÃO: `CounterKind` só sabe UM tipo por vez, e um
+    /// `RemoveCounters` só não carrega "todo marcador, de qualquer tipo".
+    ///
+    /// Isto NÃO é mais a última palavra sobre a frase (correção de
+    /// 28/08/2026): `remove_all_counters`, registrada ANTES de
+    /// `remove_counters` em `OBJECT_RULES`, intercepta exatamente esta forma e
+    /// vira uma `Sequence` de um `RemoveCounters` por marcador do léxico
+    /// fechado — é assim que Aether Snap e Blitz Leech compilam hoje. O que
+    /// este teste prova é mais estreito, e continua verdadeiro: chamada
+    /// SOZINHA, sem passar pela tabela, `remove_counters` nunca soube fazer
+    /// isso e nunca vai saber — não é sua responsabilidade.
     #[test]
-    fn remove_all_sem_tipo_de_marcador_continua_fora() {
+    fn remove_all_sem_tipo_de_marcador_continua_fora_desta_funcao() {
         let mut t = Targets::default();
         assert!(remove_counters("remove all counters from it", &mut t).is_err());
     }
@@ -723,6 +780,111 @@ mod remove_counters_tests {
         let mut esperado = Selector::battlefield(Filter::HasType(mtg_core::types::CardType::Creature));
         esperado.max = Some(1);
         assert_eq!(t.specs[0].kind, TargetKind::Object(esperado));
+    }
+}
+
+#[cfg(test)]
+mod remove_all_counters_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use mtg_core::ir::{Filter, PlayerRef, Selector};
+    use mtg_core::types::CardType;
+
+    fn efeito(s: &str) -> Option<Effect> {
+        let mut t = Targets::default();
+        remove_all_counters(s, &mut t).expect("não deveria reprovar")
+    }
+
+    /// Vampire Hexmage: alvo escolhido, SEM tipo de marcador nomeado. O
+    /// efeito tem de ser uma `Sequence` com um `RemoveCounters` por marcador
+    /// do léxico fechado — nunca um `RemoveCounters` só, que só sabe UM tipo.
+    #[test]
+    fn tira_todo_marcador_do_lexico_do_alvo_escolhido() {
+        let out = efeito("remove all counters from target permanent");
+        let Some(Effect::Sequence(steps)) = out else {
+            panic!("esperava Sequence, veio {out:?}");
+        };
+        assert_eq!(steps.len(), 5 + BOOKKEEPING.len());
+        let tem_mais_um_mais_um = steps.iter().any(|e| {
+            matches!(
+                e,
+                Effect::RemoveCounters {
+                    target: ObjRef::Target(0),
+                    kind: CounterKind::PlusOnePlusOne,
+                    count: Value::CountersOn(ObjRef::Target(0), CounterKind::PlusOnePlusOne),
+                }
+            )
+        });
+        assert!(tem_mais_um_mais_um, "faltou o marcador +1/+1 na sequência: {steps:?}");
+    }
+
+    /// Blitz Leech: "that creature" — a anáfora do alvo escolhido na frase
+    /// ANTERIOR da mesma habilidade, não um "target" novo. Prova que esta
+    /// função não presume "target", só delega a `parse_object_phrase` como
+    /// `remove_counters` já faz.
+    #[test]
+    fn resolve_anafora_da_frase_anterior() {
+        let mut t = Targets::default();
+        t.object(Selector::battlefield(Filter::Any), "target creature")
+            .expect("não deveria reprovar");
+        let out = remove_all_counters("remove all counters from that creature", &mut t)
+            .expect("não deveria reprovar");
+        assert!(
+            matches!(
+                out,
+                Some(Effect::Sequence(ref steps))
+                    if steps.iter().any(|e| matches!(
+                        e,
+                        Effect::RemoveCounters { target: ObjRef::Target(0), .. }
+                    ))
+            ),
+            "esperava Sequence apontando para o alvo já escolhido: {out:?}"
+        );
+    }
+
+    /// "remove all rust counters from all permanents" (Oblivion Stone) NÃO é
+    /// desta regra — o tipo está nomeado ("rust"), e quem cobre isso é
+    /// `remove_counters`. Esta função só existe para a forma SEM tipo.
+    #[test]
+    fn tipo_nomeado_nao_e_comigo() {
+        assert_eq!(efeito("remove all rust counters from target creature"), None);
+    }
+
+    /// Um conjunto ("each creature you control") pede `ForEach`: sem ele,
+    /// `Value::CountersOn` somaria o marcador do CONJUNTO inteiro e tiraria
+    /// essa soma de cada membro — mais do que cada um tem.
+    #[test]
+    fn conjunto_tira_de_cada_membro_via_for_each() {
+        let out = efeito("remove all counters from each creature you control");
+        let Some(Effect::ForEach { over, do_ }) = out else {
+            panic!("esperava ForEach, veio {out:?}");
+        };
+        assert_eq!(
+            over,
+            Selector {
+                zone: mtg_core::ir::ZoneScope::Battlefield,
+                filter: Filter::HasType(CardType::Creature),
+                owner_scope: Some(PlayerRef::You),
+                max: None,
+            }
+        );
+        let Effect::Sequence(steps) = *do_ else {
+            panic!("esperava Sequence dentro do ForEach, veio {do_:?}");
+        };
+        assert_eq!(steps.len(), 5 + BOOKKEEPING.len());
+        for step in &steps {
+            let Effect::RemoveCounters { target, .. } = step else {
+                panic!("passo que não é RemoveCounters: {step:?}");
+            };
+            assert_eq!(*target, ObjRef::Selected);
+        }
+    }
+
+    /// Frase que não começa com "remove all counters from" não é desta
+    /// regra.
+    #[test]
+    fn frase_diferente_nao_e_comigo() {
+        assert_eq!(efeito("destroy target creature"), None);
     }
 }
 

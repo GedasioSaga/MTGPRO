@@ -851,6 +851,38 @@ fn dies_trigger_moves_all_counters_to_chosen_target() {
     assert!(tem_mais_um_mais_um, "faltou o marcador +1/+1 na sequência: {steps:?}");
 }
 
+/// Vampire Hexmage, pela porta da frente: "remove all counters from X"
+/// (28/08/2026) sem tipo nomeado — prova que o fio chega até
+/// `Ability::Activated` com o custo de sacrifício e a `Sequence` inteira, não
+/// só que a função crua reconhece a frase solta.
+#[test]
+fn remove_all_counters_without_kind_reaches_activated_ability() {
+    let c = creature(
+        "Vampire Hexmage",
+        "2",
+        "1",
+        "First strike\nSacrifice this creature: Remove all counters from target permanent.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let ativada = out.def.abilities.iter().find_map(|a| match a {
+        Ability::Activated(a) => Some(a),
+        _ => None,
+    });
+    let ativada = ativada.expect("esperava habilidade ativada");
+    let Effect::Sequence(steps) = &ativada.effect else {
+        panic!("esperava Sequence, veio {:?}", ativada.effect);
+    };
+    assert_eq!(steps.len(), 5 + 87);
+    let tem_mais_um_mais_um = steps.iter().any(|e| {
+        matches!(
+            e,
+            Effect::RemoveCounters { target: ObjRef::Target(0), kind: CounterKind::PlusOnePlusOne, .. }
+        )
+    });
+    assert!(tem_mais_um_mais_um, "faltou o marcador +1/+1 na sequência: {steps:?}");
+}
+
 #[test]
 fn token_creation_compiles() {
     let c = card(

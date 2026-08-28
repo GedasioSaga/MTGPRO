@@ -269,6 +269,10 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     effect_object::pump,
     effect_object::cant_be_blocked,
     effect_object::cant_attack_or_block,
+    // "remove all counters" (sem tipo) antes da forma nomeada por causa do
+    // prefixo compartilhado "remove all ..." — ver a nota em
+    // `remove_all_counters` (compile/counters.rs) para o motivo.
+    counters::remove_all_counters,
     counters::remove_counters,
     // "each kind of counter" antes da forma nomeada por causa do prefixo
     // compartilhado "double the number of " — ver a nota em
