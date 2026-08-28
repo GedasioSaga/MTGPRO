@@ -268,6 +268,11 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     // as duas casam o mesmo "... gets ...", e `pump` devolve `Ok(None)`
     // cedo demais para a forma composta se tentado primeiro.
     effect_object::pump_and_keyword,
+    // Bônus escalado por "for each X" ANTES de `pump`: as duas casam o mesmo
+    // "... gets ...", e `pump` devolve `Ok(None)` cedo demais para a cláusula
+    // "for each" se tentado primeiro (a mesma ordem de `pump_and_keyword`
+    // acima, pelo mesmo motivo).
+    effect_object::pump_scaling,
     effect_object::pump,
     effect_object::cant_be_blocked,
     effect_object::cant_attack_or_block,

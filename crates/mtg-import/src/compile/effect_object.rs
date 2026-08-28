@@ -21,7 +21,7 @@ use crate::parse::{parse_mana_cost, parse_word_number, Parsed, Unsupported};
 use super::amount::{parse_amount, parse_pt_bonus_with_duration, parse_whole_pt_bonus, signed};
 use super::keyword::parse_keyword_line;
 use super::registry;
-use super::selector::{parse_filter_phrase, parse_object_phrase};
+use super::selector::{parse_filter_phrase, parse_object_phrase, parse_selector_phrase};
 use super::token_body;
 use super::targets::Targets;
 use super::text::{capitalize, color_by_name, split_duration, trim_for_reason};
@@ -770,6 +770,69 @@ fn mass_control_phrase(phrase: &str) -> Option<ObjRef> {
     let mut selector = Selector::battlefield(parsed.filter);
     selector.owner_scope = parsed.owner;
     Some(ObjRef::All(selector))
+}
+
+/// "it gets +1/+1 until end of turn for each other attacking Kithkin"
+/// (Cenn's Heir, Kavu Mauler, Dire Fleet Captain, Sparring Golem, catálogo
+/// real, 28/08/2026) — bônus de combate escalado por um CONJUNTO, não pelo X
+/// do lançamento.
+///
+/// `amount::parse_pt_bonus_with_duration` (que `pump` chama) só aceita "+N/+N
+/// until end of turn" sozinho ou o símbolo "+x/+x ... where x is ..." — nunca
+/// um número FIXO seguido de "for each" sem "where". Como `amount.rs` não
+/// está na lista de arquivos desta rodada, o corte da cláusula "for each" mora
+/// aqui: separa a contagem ANTES de chegar em `parse_whole_pt_bonus`, e conta o
+/// conjunto com o mesmo léxico de sujeito de estática
+/// (`selector::parse_selector_phrase`) que já entende "attacking"/"other"/
+/// subtipo — o mesmo léxico que `mass_control_phrase` já reaproveita acima.
+///
+/// O gatilho de ataque/bloqueio ("whenever ~ attacks") já empresta o
+/// antecedente de "it" via `trigger::event_object`; esta função só cuida do
+/// bônus, e devolve a resolução do sujeito para `parse_object_phrase` de
+/// sempre.
+///
+/// `Ok(None)` quando não há "for each" na frase: `pump` continua sendo quem
+/// trata "+N/+N until end of turn" sozinho, e as duas nunca disputam a mesma
+/// frase.
+pub(super) fn pump_scaling(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some((subject, rest)) = s.split_once(" gets ").or_else(|| s.split_once(" get ")) else {
+        return Ok(None);
+    };
+    let Some((pt_part, set_phrase)) = rest.split_once(" until end of turn for each ") else {
+        return Ok(None);
+    };
+    let Some((power, toughness)) = parse_whole_pt_bonus(pt_part) else {
+        return Ok(None);
+    };
+    // Sintagma de contagem fora do léxico de sujeito (ex.: fala de zona que
+    // `parse_selector_phrase` não conhece) volta como "não é comigo": outro
+    // reconhecedor pode ainda tentar a frase inteira.
+    let Ok(selector) = parse_selector_phrase(set_phrase) else {
+        return Ok(None);
+    };
+    let count = Value::Count(selector);
+    // "+1/+1" é o caso comum, e `Mul(Const(1), _)` seria ruído no IR gravado
+    // sem mudar o valor calculado — os outros dois sinais cobrem o resto do
+    // vocabulário sem precisar de um `Mul` para cada carta.
+    let scale = |n: i32| match n {
+        0 => Value::Const(0),
+        1 => count.clone(),
+        -1 => Value::Neg(Box::new(count.clone())),
+        n => Value::Mul(Box::new(Value::Const(n)), Box::new(count.clone())),
+    };
+    let (power, toughness) = (scale(power), scale(toughness));
+    let duration = Duration::EndOfTurn;
+    let build = move |target: ObjRef| Effect::ModifyPT {
+        target,
+        power: power.clone(),
+        toughness: toughness.clone(),
+        duration,
+    };
+    if let Some(effect) = spread_counted(subject, t, build.clone())? {
+        return Ok(Some(effect));
+    }
+    let target = parse_object_phrase(subject, t)?;
+    Ok(Some(build(target)))
 }
 
 /// "target creature gets +2/+2 until end of turn" e "... gains flying until end of turn".
@@ -2348,5 +2411,62 @@ mod tests {
             0,
         );
         assert!(!out.playable);
+    }
+
+    // -----------------------------------------------------------------
+    // Bônus de combate escalado por "for each" (28/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Cenn's Heir (catálogo real): "it" retoma a criatura do próprio gatilho
+    /// de ataque, e o bônus escala pelo número de outros Kithkin atacando —
+    /// não pelo X do lançamento, que esta mágica nem tem.
+    #[test]
+    fn combat_pump_scales_by_a_counted_set() {
+        let out = super::super::compile_card(
+            &permanent(
+                "Cenn's Heir",
+                "Creature — Kithkin Warrior",
+                "Whenever this creature attacks, it gets +1/+1 until end of turn for each other attacking Kithkin.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Ability::Triggered(trig)) = out.def.abilities.first() else {
+            panic!("esperava gatilho: {:?}", out.def.abilities);
+        };
+        let selector = mtg_core::ir::Selector::battlefield(mtg_core::ir::Filter::And(vec![
+            mtg_core::ir::Filter::IsOther,
+            mtg_core::ir::Filter::Attacking,
+            mtg_core::ir::Filter::HasSubtype("Kithkin".to_string()),
+        ]));
+        assert_eq!(
+            trig.effect,
+            Effect::ModifyPT {
+                target: ObjRef::TriggerObject,
+                power: Value::Count(selector.clone()),
+                toughness: Value::Count(selector),
+                duration: mtg_core::ir::Duration::EndOfTurn,
+            }
+        );
+    }
+
+    /// Sem "for each" a frase continua sendo território de `pump`: as duas
+    /// funções não podem disputar a mesma forma comum.
+    #[test]
+    fn plain_pump_until_end_of_turn_is_not_stolen_by_scaling() {
+        let out = super::super::compile_card(
+            &instant("Fortalecimento", "Target creature gets +1/+1 until end of turn."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::ModifyPT {
+                target: ObjRef::Target(0),
+                power: Value::Const(1),
+                toughness: Value::Const(1),
+                duration: mtg_core::ir::Duration::EndOfTurn,
+            })
+        );
     }
 }
