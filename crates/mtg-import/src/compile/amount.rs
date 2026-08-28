@@ -18,6 +18,12 @@ use super::selector::{
 /// quantidade de um efeito.
 pub(super) fn parse_amount(text: &str) -> Parsed<Value> {
     let t = text.trim();
+    // "draw an additional card" / "draw two additional cards": "additional" diz
+    // que a quantidade SOMA a algo que já ia acontecer (a compra do turno,
+    // Sylvan Library) — não muda o NÚMERO em si. "a"/"an" e "two" já valem 1 e
+    // 2 sozinhos; descartar o adjetivo aqui é o que evita "an additional"
+    // inteiro reprovar por não bater com nenhuma forma de número conhecida.
+    let t = t.strip_suffix(" additional").unwrap_or(t);
     if t == "x" {
         return Ok(Value::X);
     }
@@ -31,6 +37,17 @@ pub(super) fn parse_amount(text: &str) -> Parsed<Value> {
 /// forma"; `Some(Err)` quer dizer "é uma contagem, mas de um conjunto que o
 /// seletor não descreve" — e aí a carta reprova em vez de contar outra coisa.
 fn parse_dynamic_amount(t: &str) -> Option<Parsed<Value>> {
+    // "X, where X is the number of creatures in your party" (Oath of Jace,
+    // Cerebral Download): a carta define a variável e a lê na MESMA frase, e o
+    // "X" que o resto do texto usa é exatamente essa contagem — nunca o X pago
+    // no lançamento (CR 107.3h), porque aqui a cláusula "where x is" já amarra
+    // o valor. Entra ANTES de "plus" porque a contagem que ela define pode ela
+    // mesma somar dois conjuntos ("X is the number of Forests you control plus
+    // the number of Mountains you control"), e cortar por "plus" primeiro
+    // fatiaria a cláusula "where x is" ao meio.
+    if let Some(rest) = t.strip_prefix("x, where x is ") {
+        return Some(parse_amount(rest));
+    }
     // "1 plus the number of lands you control" e "the number of Forests you
     // control plus the number of Treefolk you control": soma de duas parcelas
     // que já são quantidade cada uma. Vem antes de tudo porque "plus" separa a
@@ -59,9 +76,21 @@ fn parse_dynamic_amount(t: &str) -> Option<Parsed<Value>> {
     Some(count_of(counted))
 }
 
-/// "that many" / "that much": o número que o PASSO ANTERIOR desta mesma
-/// resolução produziu (CR 608.2h) — nunca recalculado, sempre o
-/// [`Value::ChosenNumber`] que `engine/resolve.rs::note_produced` gravou.
+/// "that many" / "that much" / "the life lost this way" / "the damage dealt
+/// this way": o número que o PASSO ANTERIOR desta mesma resolução produziu
+/// (CR 608.2h) — nunca recalculado, sempre o [`Value::ChosenNumber`] que
+/// `engine/resolve.rs::note_produced` gravou.
+///
+/// As duas últimas formas são a MESMA referência de "that many", só com o
+/// substantivo escrito por extenso em vez do pronome: "each opponent loses 1
+/// life. You gain life equal to the life lost this way" (Subversion, Kokusho,
+/// Exsanguinate...) amarra o ganho de vida ao que a frase anterior JÁ perdeu,
+/// não a uma recontagem — e recontar seria errado quando o valor perdido é ele
+/// mesmo dinâmico (`Malakir Bloodwitch`: "loses life equal to the number of
+/// Vampires you control"). "the EXCESS damage dealt this way" fica de fora de
+/// propósito: excesso é dano menos a resistência de quem o recebeu, uma conta
+/// que `ChosenNumber` não faz — ele só devolve o que foi produzido, não uma
+/// diferença. (28/08/2026)
 ///
 /// Só é reconhecido quando [`allow_chosen_number`] já ligou o sinal para a
 /// frase atual — ver o comentário dele. Sem o sinal, `None`: a chamadora cai
@@ -79,6 +108,9 @@ fn parse_dynamic_amount(t: &str) -> Option<Parsed<Value>> {
 /// one", não "that many cards". Descascar de novo aqui, no ponto que os dois
 /// caminhos atravessam, evita fazer o mesmo descascamento em cada chamadora.
 fn that_quantity(t: &str) -> Option<Parsed<Value>> {
+    if matches!(t, "the life lost this way" | "the damage dealt this way") {
+        return chosen_number_available().then_some(Ok(Value::ChosenNumber));
+    }
     let bare = t.strip_suffix(" cards").or_else(|| t.strip_suffix(" card")).unwrap_or(t);
     if !matches!(bare, "that many" | "that much") {
         return None;
@@ -642,5 +674,90 @@ mod quantidade_tests {
             assert!(chosen_number_available());
         }
         assert!(chosen_number_available(), "saiu do escopo interno, o de fora continua ligado");
+    }
+
+    /// "X, where X is <contagem>" (Oath of Jace: "scry X, where X is the
+    /// number of planeswalkers you control"): a carta define a variável e a lê
+    /// na MESMA frase, e o valor é exatamente essa contagem — nunca o X pago no
+    /// lançamento (CR 107.3h), porque a cláusula "where x is" já amarra o
+    /// valor ali mesmo. (28/08/2026)
+    #[test]
+    fn x_definido_na_propria_frase_vira_a_contagem_que_o_define() {
+        assert_eq!(
+            valor("x, where x is the number of planeswalkers you control"),
+            Value::Count(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::HasType(CardType::Planeswalker),
+                owner_scope: Some(PlayerRef::You),
+                max: None,
+            })
+        );
+    }
+
+    /// A frase composta de Corpse Augur ("x cards and you lose x life, where x
+    /// is...") continua reprovando: ela não COMEÇA com "x, where x is " — tem
+    /// "cards and you lose x life" pelo meio, sinal de duas cláusulas que este
+    /// arquivo não separa (isso é trabalho de `effect`/`effect_player`).
+    /// Aceitar só a metade da frente aqui compraria a carta e perderia a perda
+    /// de vida em silêncio, exatamente o erro que a regra de ouro proíbe.
+    /// (28/08/2026)
+    #[test]
+    fn x_onde_x_nao_rouba_frase_composta_com_and() {
+        let erro = parse_amount(
+            "x cards and you lose x life, where x is the number of creature cards in target player's graveyard",
+        )
+        .unwrap_err();
+        assert!(erro.reason.starts_with("quantidade '"), "motivo inesperado: {}", erro.reason);
+    }
+
+    /// "the life lost this way" / "the damage dealt this way" (Subversion,
+    /// Kokusho, Creeping Bloodsucker): a MESMA referência de "that many", só
+    /// com o substantivo escrito por extenso — "each opponent loses 1 life.
+    /// You gain life equal to the life lost this way" amarra o ganho ao que a
+    /// frase anterior JÁ perdeu, e isso importa quando o valor perdido é
+    /// dinâmico (Malakir Bloodwitch perde vida igual ao número de Vampiros).
+    /// Sem o sinal de passo anterior, continua reprovando pelo MESMO motivo
+    /// genérico de antes — não existe caminho silencioso. (28/08/2026)
+    #[test]
+    fn vida_ou_dano_desta_vez_vira_chosen_number_so_com_sinal_ligado() {
+        assert!(parse_amount("the life lost this way").is_err());
+        assert!(parse_amount("the damage dealt this way").is_err());
+        let _guard = allow_chosen_number();
+        assert_eq!(valor("the life lost this way"), Value::ChosenNumber);
+        assert_eq!(valor("the damage dealt this way"), Value::ChosenNumber);
+    }
+
+    /// "the EXCESS damage dealt this way" (Razor Rings, Overwhelming Victory)
+    /// fica de fora de propósito: excesso é dano menos a resistência de quem o
+    /// recebeu, uma diferença que `ChosenNumber` não calcula — ele só devolve
+    /// o que foi produzido, não uma subtração. Casar por igualdade exata, não
+    /// por sufixo, é o que impede esta frase de roubar aquela.
+    #[test]
+    fn dano_em_excesso_nao_e_a_mesma_frase_de_dano_desta_vez() {
+        let _guard = allow_chosen_number();
+        assert!(parse_amount("the excess damage dealt this way").is_err());
+    }
+
+    /// "draw an additional card" (Avaricious Dragon, Grafted Skullcap,
+    /// Overbeing of Myth) e "draw two additional cards" (Sylvan Library):
+    /// "additional" diz que a quantidade SOMA a algo que já ia acontecer — a
+    /// compra do turno — e não muda o NÚMERO. "a"/"an" e "two" já valem 1 e 2
+    /// sozinhos; só faltava descartar o adjetivo antes de ler a palavra.
+    /// (28/08/2026)
+    #[test]
+    fn additional_nao_muda_o_numero_que_ele_acompanha() {
+        assert_eq!(parse_card_count("an additional card").expect("uma carta"), Value::Const(1));
+        assert_eq!(parse_card_count("two additional cards").expect("duas cartas"), Value::Const(2));
+    }
+
+    /// "an additional card and remove two hour counters from ~" (Midnight
+    /// Oil) continua reprovando: "additional" não está na PONTA da frase — tem
+    /// "and remove two hour counters..." depois —, sinal da mesma frase
+    /// composta com "and" que `amount` não separa. Só descartar o sufixo exato
+    /// evita que este texto pareça "an additional" e vire 1 por engano,
+    /// perdendo a remoção dos marcadores em silêncio.
+    #[test]
+    fn additional_no_meio_da_frase_composta_continua_reprovando() {
+        assert!(parse_card_count("an additional card and remove two hour counters from ~").is_err());
     }
 }
