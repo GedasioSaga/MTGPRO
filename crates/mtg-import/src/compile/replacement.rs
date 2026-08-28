@@ -12,6 +12,7 @@ use mtg_core::ir::{Cmp, Condition, Cost, Effect, PlayerRef, Selector, Value};
 
 use crate::parse::{parse_word_number, Parsed};
 
+use super::amount;
 use super::counters;
 use super::registry;
 use super::selector::parse_filter_phrase;
@@ -195,21 +196,18 @@ pub(super) fn enters_with_counters(lower: &str, original: &str) -> Option<Abilit
     let with_counters = lower
         .strip_prefix("~ enters with ")
         .or_else(|| lower.strip_prefix("~ enters the battlefield with "))?;
-    // A frase tem de terminar no pronome. "...para cada criatura no seu
-    // cemitério" e "...se você a lançou da sua mão" são valor dinâmico e
-    // condição que este trecho não lê, e aceitá-los daria outra carta.
-    //
-    // Isto inclui "for each <conjunto>" (Squad Captain, Éomer, Gatekeeper
-    // Gargoyle, ...): cheguei a montar `Value::Count(Selector)` para essa
-    // forma reaproveitando `amount::parse_amount("the number of <conjunto>")`
-    // — a mesma conta que `static_ability::pt_bonus_per_counter` já faz para
-    // o `Value::CountersOn` do bônus de P/T — e o motor executaria certo
-    // (`engine::replacement::apply_one` só precisa de `Value`, não de X). O
-    // teste `enters_with_counters_only_accepts_a_fixed_number`
-    // (`compile/tests.rs`) já fixa o comportamento atual como "não vira 1", e
-    // as instruções desta rodada proíbem editar linha de outra regra em
-    // `tests.rs` — fica registrado como pedido de mudança de escopo, não como
-    // limitação do IR.
+
+    // "a +1/+1 counter on it for each other creature you control" (Squad
+    // Captain, Éomer, Gatekeeper Gargoyle, Golgari Grave-Troll, ...): a
+    // quantidade é `Value::Count(Selector)`, contada no instante em que o
+    // permanente entra — ver `enters_with_dynamic_counters` para o motivo de
+    // funcionar sem X e sem condição. Cortado ANTES do resto porque "for each"
+    // sempre marca esta forma, e o pronome final ("... on it") só aparece na
+    // metade fixa da frase, nunca depois de um conjunto.
+    if let Some((head, set_phrase)) = with_counters.split_once(" for each ") {
+        return enters_with_dynamic_counters(head, set_phrase, original);
+    }
+
     let (count_part, tail) = counters::split_counter_phrase(with_counters, " on ")?;
     if !matches!(tail, "it" | "him" | "her") {
         return None;
@@ -221,6 +219,55 @@ pub(super) fn enters_with_counters(lower: &str, original: &str) -> Option<Abilit
     let n = parse_word_number(count_word)?;
     Some(Ability::Replacement(ReplacementAbility {
         event: ReplacementEvent::EntersWithCounters(kind, Value::Const(n)),
+        replacement: Effect::Nothing,
+        text: original.to_string(),
+    }))
+}
+
+/// "a +1/+1 counter on it for each other creature you control" — a metade
+/// dinâmica de [`enters_with_counters`], separada dela pela mesma razão que
+/// `removed_count` separa o "all" do número fixo em `counters.rs`: a
+/// quantidade não é um número na carta, é `Value::Count(Selector)`, resolvido
+/// de novo a cada partida (`engine/replacement.rs::apply_one` já chama
+/// `query::eval_value` sobre o `Value` do evento, então nenhuma linha do motor
+/// precisa mudar). CR 614.12 manda contar o campo no instante em que ELE
+/// PRÓPRIO já está na lista da zona — é por isso que "for each OTHER creature"
+/// (`Filter::IsOther`) é o que impede o permanente de se contar duas vezes.
+///
+/// `head` é a metade fixa ("a +1/+1 counter on it"); `set_phrase` é o que vem
+/// depois de "for each" ("other creature you control"). Reaproveita
+/// `amount::parse_amount` com o prefixo "the number of " — o MESMO caminho que
+/// já resolve "the number of creature cards in your graveyard" para uma
+/// habilidade comum — em vez de montar o `Selector` à mão aqui: duas
+/// construções para o mesmo conjunto ficariam livres para divergir, e é esse
+/// reaproveitamento que dá de graça o sufixo de zona ("... in your graveyard")
+/// que um `Selector::battlefield` sozinho não cobriria.
+///
+/// Só o multiplicador "a"/"an"/"one" (1 por item) ou um número fixo por item
+/// ("two +1/+1 counters ... for each ...", Hamlet Vanguard) são aceitos — "x"
+/// continua de fora pelo mesmo motivo do ramo fixo acima.
+///
+/// Sentença com DOIS "for each" na mesma frase (Ulasht, "for each ... red ...
+/// and a +1/+1 counter on it for each ... green ...") cai aqui com o segundo
+/// "for each" ainda dentro de `set_phrase`: `parse_amount` não reconhece esse
+/// texto como um conjunto e devolve `Err`, então a carta reprova em vez de
+/// contar metade da soma.
+fn enters_with_dynamic_counters(head: &str, set_phrase: &str, original: &str) -> Option<Ability> {
+    let (count_part, tail) = counters::split_counter_phrase(head, " on ")?;
+    if !matches!(tail, "it" | "him" | "her") {
+        return None;
+    }
+    let (count_word, kind_word) = count_part.rsplit_once(' ')?;
+    let kind = counters::counter_kind(kind_word)?;
+    let per_item = parse_word_number(count_word)?;
+    let count = amount::parse_amount(&format!("the number of {set_phrase}")).ok()?;
+    let amount = if per_item == 1 {
+        count
+    } else {
+        Value::Mul(Box::new(Value::Const(per_item)), Box::new(count))
+    };
+    Some(Ability::Replacement(ReplacementAbility {
+        event: ReplacementEvent::EntersWithCounters(kind, amount),
         replacement: Effect::Nothing,
         text: original.to_string(),
     }))
@@ -416,5 +463,161 @@ mod tests {
         // As duas frases começam parecidas e são eventos diferentes; se esta
         // regra roubasse a *check land*, a condição viraria custo.
         assert!(compila("~ enters tapped unless you control two or more basic lands").is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // "~ enters with a +1/+1 counter on it for each <conjunto>" — quantidade
+    // dinâmica (28/08/2026)
+    // -----------------------------------------------------------------------
+
+    use mtg_core::ir::ZoneScope;
+    use mtg_core::types::{CardType, CounterKind};
+
+    fn evento_dinamico(par: &str) -> ReplacementEvent {
+        match enters_with_counters(&par.to_lowercase(), par) {
+            Some(Ability::Replacement(r)) => r.event,
+            other => panic!("não compilou como substituição: {other:?}"),
+        }
+    }
+
+    /// Squad Captain: a forma mais simples do padrão — um marcador por
+    /// criatura do conjunto, recontado a cada partida.
+    #[test]
+    fn um_marcador_por_item_do_conjunto() {
+        assert_eq!(
+            evento_dinamico("~ enters with a +1/+1 counter on it for each other creature you control"),
+            ReplacementEvent::EntersWithCounters(
+                CounterKind::PlusOnePlusOne,
+                Value::Count(Selector {
+                    zone: ZoneScope::Battlefield,
+                    filter: Filter::And(vec![Filter::IsOther, Filter::HasType(CardType::Creature)]),
+                    owner_scope: Some(PlayerRef::You),
+                    max: None,
+                })
+            )
+        );
+    }
+
+    /// Golgari Grave-Troll: o conjunto está no cemitério, não no campo — o
+    /// sufixo de zona tem de sobreviver ao reaproveitamento de
+    /// `amount::parse_amount`.
+    #[test]
+    fn conjunto_em_outra_zona() {
+        assert_eq!(
+            evento_dinamico(
+                "~ enters with a +1/+1 counter on it for each creature card in your graveyard"
+            ),
+            ReplacementEvent::EntersWithCounters(
+                CounterKind::PlusOnePlusOne,
+                Value::Count(Selector {
+                    zone: ZoneScope::Graveyard,
+                    filter: Filter::HasType(CardType::Creature),
+                    owner_scope: Some(PlayerRef::You),
+                    max: None,
+                })
+            )
+        );
+    }
+
+    /// Hamlet Vanguard: "two counters ... for each" multiplica a contagem —
+    /// não é um marcador por item, são dois.
+    #[test]
+    fn multiplicador_por_item_do_conjunto() {
+        assert_eq!(
+            evento_dinamico(
+                "~ enters with two +1/+1 counters on it for each other nontoken human you control"
+            ),
+            ReplacementEvent::EntersWithCounters(
+                CounterKind::PlusOnePlusOne,
+                Value::Mul(
+                    Box::new(Value::Const(2)),
+                    Box::new(Value::Count(Selector {
+                        zone: ZoneScope::Battlefield,
+                        filter: Filter::And(vec![
+                            Filter::IsOther,
+                            Filter::NonToken,
+                            Filter::HasSubtype("Human".to_string()),
+                        ]),
+                        owner_scope: Some(PlayerRef::You),
+                        max: None,
+                    }))
+                )
+            )
+        );
+    }
+
+    /// Avatar of the Resolute: o conjunto carrega um qualificador de
+    /// marcador — prova que `enters_with_dynamic_counters` alcança o mesmo
+    /// vocabulário de `QUALIFIER_RULES`, não uma cópia dele.
+    #[test]
+    fn conjunto_com_qualificador_de_marcador() {
+        assert_eq!(
+            evento_dinamico(
+                "~ enters with a +1/+1 counter on it for each other creature you control with a \
+                 +1/+1 counter on it"
+            ),
+            ReplacementEvent::EntersWithCounters(
+                CounterKind::PlusOnePlusOne,
+                // Aninhado porque o qualificador " with " (`selector::parse_filter_phrase`)
+                // sempre envolve o sintagma de novo (`combine`) em vez de
+                // achatar a lista — o mesmo `Filter::And` que qualquer outra
+                // família que já usa " with " já produz.
+                Value::Count(Selector {
+                    zone: ZoneScope::Battlefield,
+                    filter: Filter::And(vec![
+                        Filter::And(vec![Filter::IsOther, Filter::HasType(CardType::Creature)]),
+                        Filter::HasCounter(CounterKind::PlusOnePlusOne),
+                    ]),
+                    owner_scope: Some(PlayerRef::You),
+                    max: None,
+                })
+            )
+        );
+    }
+
+    /// "for each color of mana spent to cast it" (Chamber Sentry, Glinting
+    /// Creeper, Arcbound Wanderer, o Sunburst por extenso): não é seletor de
+    /// permanente nem de zona — é cor de mana gasta, que este arquivo não lê.
+    /// Continua fora, e cai aqui como o motivo genérico do sintagma, não como
+    /// uma contagem aproximada.
+    #[test]
+    fn conjunto_que_nao_e_selecionavel_continua_fora() {
+        assert!(enters_with_counters(
+            &"~ enters with a +1/+1 counter on it for each color of mana spent to cast it"
+                .to_lowercase(),
+            "~ enters with a +1/+1 counter on it for each color of mana spent to cast it"
+        )
+        .is_none());
+    }
+
+    /// Ulasht, the Hate Seed: dois "for each" na mesma frase somando dois
+    /// conjuntos. `split_once` corta só no primeiro, e o segundo "for each"
+    /// fica dentro do `set_phrase` do primeiro — que então não descreve
+    /// conjunto nenhum. Reprovar aqui é reprovar por inteiro, nunca contar só
+    /// metade da soma.
+    #[test]
+    fn dois_for_each_na_mesma_frase_nao_soma_pela_metade() {
+        assert!(enters_with_counters(
+            &"~ enters with a +1/+1 counter on it for each other red creature you control and a \
+              +1/+1 counter on it for each other green creature you control"
+                .to_lowercase(),
+            "irrelevante",
+        )
+        .is_none());
+    }
+
+    /// "X +1/+1 counters ... for each time it was kicked" (Skitter of
+    /// Lizards, Quag Vampires): o multiplicador "x" continua de fora pelo
+    /// MESMO motivo do ramo fixo — o contexto que aplica esta substituição
+    /// não carrega o X pago no lançamento (ver o comentário de
+    /// `enters_with_counters`), e aqui a forma nem chega a "for each" com
+    /// selecionável: "time it was kicked" também não é conjunto de objeto.
+    #[test]
+    fn x_continua_fora_mesmo_na_forma_dinamica() {
+        assert!(enters_with_counters(
+            &"~ enters with x +1/+1 counters on it for each time it was kicked".to_lowercase(),
+            "irrelevante",
+        )
+        .is_none());
     }
 }

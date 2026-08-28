@@ -701,7 +701,7 @@ fn modal_headers_without_a_fixed_count_stay_unsupported() {
 }
 
 #[test]
-fn enters_with_counters_only_accepts_a_fixed_number() {
+fn enters_with_counters_accepts_fixed_and_dynamic_forms() {
     let fixed = creature(
         "Fixed",
         "0",
@@ -710,13 +710,38 @@ fn enters_with_counters_only_accepts_a_fixed_number() {
     );
     assert!(compile_card(&fixed, 0).playable);
 
+    // Até 28/08/2026 esta segunda metade fixava "'for each' não pode virar 1":
+    // a premissa era que o compilador só sabia número fixo. Nesta rodada
+    // `enters_with_dynamic_counters` (compile/replacement.rs) deu ao motor a
+    // construção que faltava — `Value::Count(Selector)`, reaproveitando
+    // `amount::parse_amount`, e `engine/replacement.rs::apply_one` já resolve
+    // qualquer `Value` no evento sem precisar de uma linha nova — então a
+    // frase agora compila de verdade, com o número recontado a cada partida
+    // em vez de travado em 1. A carta reprovar seria a regressão agora.
     let dynamic = creature(
         "Dynamic",
         "0",
         "0",
         "Dynamic enters with a +1/+1 counter on it for each artifact you control.",
     );
-    assert!(!compile_card(&dynamic, 0).playable, "'for each' não pode virar 1");
+    let out = compile_card(&dynamic, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let conta = out.def.abilities.iter().any(|a| {
+        matches!(
+            a,
+            Ability::Replacement(r)
+                if r.event == ReplacementEvent::EntersWithCounters(
+                    CounterKind::PlusOnePlusOne,
+                    Value::Count(Selector {
+                        zone: ZoneScope::Battlefield,
+                        filter: Filter::HasType(CardType::Artifact),
+                        owner_scope: Some(PlayerRef::You),
+                        max: None,
+                    })
+                )
+        )
+    });
+    assert!(conta, "faltou a contagem dinâmica: {:?}", out.def.abilities);
 }
 
 #[test]
