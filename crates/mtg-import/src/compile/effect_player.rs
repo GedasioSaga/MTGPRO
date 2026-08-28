@@ -456,7 +456,13 @@ fn life_for_each(each: &str, set: &str) -> Parsed<Value> {
 /// Fica de fora "add two mana of any one color": `AddManaAnyColor` escolhe a cor
 /// de cada mana separadamente, e as duas do texto são obrigatoriamente da mesma.
 pub(super) fn add_mana(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
-    let Some(what) = rest.strip_prefix("add ") else {
+    // "target player adds one mana of any color" (Color Pie): sujeito por
+    // extenso conjuga o verbo na terceira pessoa, e só a forma imperativa
+    // ("add ...", falando com "você") era aceita. Sem este ramo a frase
+    // reprovava com o motivo genérico `frase 'target player adds ...'` mesmo
+    // com o sujeito já resolvido — o despachante nunca chegava a testar o
+    // verbo porque nenhum prefixo casava.
+    let Some(what) = rest.strip_prefix("add ").or_else(|| rest.strip_prefix("adds ")) else {
         return Ok(None);
     };
     let what = what.trim();
@@ -610,16 +616,27 @@ pub(super) fn surveil(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed
 pub(super) fn sacrifice(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
     for verb in ["sacrifices ", "sacrifice "] {
         if let Some(rest) = rest.strip_prefix(verb) {
-            let (count, phrase) = split_count(rest);
+            let (count, phrase) = split_sacrifice_count(rest);
             let filter = parse_filter_phrase(phrase)?;
-            return Ok(Some(Effect::Sacrifice {
-                player,
-                count: Value::Const(count as i32),
-                filter: filter.filter,
-            }));
+            return Ok(Some(Effect::Sacrifice { player, count, filter: filter.filter }));
         }
     }
     Ok(None)
+}
+
+/// Como [`split_count`], mas também aceita "X" (CR 107.3h) — "sacrifice X
+/// creatures" (Eliminate the Competition, Death Cloud, Meathook Massacre II):
+/// o oráculo usa a mesma letra do custo de lançamento, e `split_count` só lê
+/// número por extenso ou algarismo, então devolvia `(1, "x creatures")` e
+/// `parse_filter_phrase` reprovava com `substantivo 'x'` — "x" não é adjetivo
+/// nem substantivo, é quantidade. `Effect::Sacrifice.count` já é `Value`, não
+/// `u8`, então a variante variável cabe sem mudar o IR.
+fn split_sacrifice_count(phrase: &str) -> (Value, &str) {
+    if let Some(rest) = phrase.strip_prefix("x ") {
+        return (Value::X, rest);
+    }
+    let (n, rest) = split_count(phrase);
+    (Value::Const(i32::from(n)), rest)
 }
 
 /// "Shuffle your library." (Soothsaying, Madblind Mountain) e "target player
@@ -1199,5 +1216,70 @@ mod tests {
     #[test]
     fn combinacao_de_cores_fechada_nao_vira_cinco_cores() {
         assert_eq!(add_mana(PlayerRef::You, "add two mana in any combination of {u}, {b}, and/or {r}", &mut Targets::default()).unwrap(), None);
+    }
+
+    /// Recorte de Eliminate the Competition: "sacrifice X creatures" como
+    /// CUSTO adicional é reconhecido por `cost::additional_cast_cost`, mas o
+    /// mesmo sintagma aparece como EFEITO em Death Cloud e Meathook Massacre
+    /// II ("each player sacrifices X creatures of their choice"). Antes de
+    /// `split_sacrifice_count`, "x creatures" inteiro ia parar em
+    /// `parse_filter_phrase` e reprovava com `substantivo 'x'`.
+    #[test]
+    fn sacrifica_quantidade_variavel_x() {
+        assert_eq!(
+            efeito("each player sacrifices x creatures of their choice"),
+            Effect::Sacrifice {
+                player: PlayerRef::Each,
+                count: Value::X,
+                filter: Filter::HasType(mtg_core::types::CardType::Creature),
+            }
+        );
+    }
+
+    /// Recorte de Death Cloud: a MESMA quantidade X aparece em duas cláusulas
+    /// do mesmo período ("discards X cards... sacrifices X creatures...");
+    /// prova que `split_sacrifice_count` não atropela a leitura de X que
+    /// `parse_card_count` já fazia sozinha na cláusula anterior.
+    #[test]
+    fn sacrifica_x_terrenos_apos_outra_clausula_com_x() {
+        assert_eq!(
+            efeito("loses x life, sacrifices x lands of their choice"),
+            Effect::Sequence(vec![
+                Effect::LoseLife { amount: Value::X, player: PlayerRef::You },
+                Effect::Sacrifice {
+                    player: PlayerRef::You,
+                    count: Value::X,
+                    filter: Filter::HasType(mtg_core::types::CardType::Land),
+                },
+            ])
+        );
+    }
+
+    /// Negativo: número por extenso continua funcionando depois da mudança —
+    /// `split_sacrifice_count` cai para `split_count` quando não há "x "
+    /// na frente.
+    #[test]
+    fn sacrifica_quantidade_fixa_continua_funcionando() {
+        assert_eq!(
+            efeito("sacrifice two creatures"),
+            Effect::Sacrifice {
+                player: PlayerRef::You,
+                count: Value::Const(2),
+                filter: Filter::HasType(mtg_core::types::CardType::Creature),
+            }
+        );
+    }
+
+    /// Recorte de Color Pie: "target player adds one mana of any color" — o
+    /// sujeito por extenso conjuga "adds", não "add", e antes desta forma a
+    /// frase reprovava com o motivo genérico `frase 'target player adds ...'`
+    /// mesmo com "target player" já resolvido pelo laço de `SUBJECTS`.
+    #[test]
+    fn sujeito_por_extenso_adiciona_mana_com_verbo_conjugado() {
+        let mut t = Targets::default();
+        assert_eq!(
+            parse_player_sentence("target player adds one mana of any color", &mut t).unwrap(),
+            Some(Effect::AddManaAnyColor { count: Value::c(1), player: PlayerRef::Target(0) })
+        );
     }
 }
