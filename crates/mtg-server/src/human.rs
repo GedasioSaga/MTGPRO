@@ -1325,7 +1325,7 @@ mod tests {
                 db,
                 req,
                 tx,
-                Some(LigacaoHumana { assento: 0, respostas }),
+                vec![LigacaoHumana { assento: 0, respostas }],
             )
         });
 

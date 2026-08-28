@@ -17,6 +17,7 @@
 //! continuam existindo com a assinatura antiga porque `routes.rs` os chama, e
 //! hoje são só um atalho de dois assentos em Constructed — `MatchRequest::into_
 //! table` faz a conversão e não há um segundo motor de partida escondido aqui.
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -268,7 +269,7 @@ pub fn run_table_blocking(
     db: Arc<CardDatabase>,
     req: TableRequest,
     tx: Sender<ServerFrame>,
-    humano: Option<LigacaoHumana>,
+    humanos_pedidos: Vec<LigacaoHumana>,
 ) {
     if let Err(err) = req.validate() {
         let _ = tx.blocking_send(ServerFrame::Error { message: err.to_string() });
@@ -279,9 +280,25 @@ pub fn run_table_blocking(
     let names = req.player_names();
     let cursor = Arc::new(AtomicUsize::new(0));
 
-    // `Option::take` porque o `Receiver` não é clonável: ele sai daqui e entra
-    // no agente do assento certo, uma vez só.
-    let mut humano = humano.filter(|l| l.assento < req.seats.len());
+    // Uma ligação POR ASSENTO, não uma para a mesa inteira. A mesa de
+    // Commander tem quatro cadeiras e nada nas regras diz que só uma delas é
+    // gente: dois agentes decidindo pelo mesmo caminho que a pessoa usa é
+    // exatamente o que o teste de jogabilidade precisa, e enquanto isto era um
+    // `Option` o segundo pedido virava bot em silêncio.
+    //
+    // `BTreeMap` com `or_insert` porque assento repetido seria duas ligações
+    // disputando as mesmas perguntas: a primeira vale, a segunda é descartada
+    // AQUI, onde dá para explicar, e não lá na frente sem rastro. `remove` no
+    // laço porque o `Receiver` não é clonável — cada ligação sai daqui e entra
+    // num agente só.
+    let mut humanos: BTreeMap<usize, LigacaoHumana> = BTreeMap::new();
+    for ligacao in humanos_pedidos {
+        if ligacao.assento >= req.seats.len() {
+            warn!(assento = ligacao.assento, "assento humano fora da mesa, ignorado");
+            continue;
+        }
+        humanos.entry(ligacao.assento).or_insert(ligacao);
+    }
 
     let mut players = Vec::with_capacity(req.seats.len());
     let mut agents: Vec<Box<dyn Agent>> = Vec::with_capacity(req.seats.len());
@@ -296,8 +313,7 @@ pub fn run_table_blocking(
             &seat.bot,
             seat_seed(req.seed, index),
         );
-        let e_o_humano = humano.as_ref().is_some_and(|l| l.assento == index);
-        let decisor: Box<dyn Agent> = match e_o_humano.then(|| humano.take()).flatten() {
+        let decisor: Box<dyn Agent> = match humanos.remove(&index) {
             // O bot do assento vira a RESERVA do humano, não desaparece: se
             // ele desconectar ou não responder no prazo, alguém tem que
             // decidir — senão os OUTROS jogadores também ficam presos.
@@ -356,7 +372,7 @@ pub fn run_table_blocking(
 
 /// Atalho de duelo, que é o que `routes.rs` chama hoje.
 pub fn run_match_blocking(db: Arc<CardDatabase>, req: MatchRequest, tx: Sender<ServerFrame>) {
-    run_table_blocking(db, req.into_table(), tx, None);
+    run_table_blocking(db, req.into_table(), tx, Vec::new());
 }
 
 #[cfg(test)]

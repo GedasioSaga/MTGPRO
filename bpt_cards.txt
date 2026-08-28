@@ -1,0 +1,250 @@
+Kavaron Consumed | You may put an artifact or creature card from your hand onto the battlefield. It perpetually becomes an artifact creature with base power and toughness 4/4 and gains haste. Sacrifice it at the beginning of the next end step.
+Warden of the First Tree | {1}{W/B}: This creature becomes a Human Warrior with base power and toughness 3/3.
+Square Up | Target creature has base power and toughness 4/4 until end of turn.
+Halsin, Emerald Archdruid | {1}: Until end of turn, target token you control becomes a green Bear creature with base power and toughness 4/4 in addition to its other colors and types.
+Ensoul Artifact | Enchanted artifact is a creature with base power and toughness 5/5 in addition to its other types.
+Marsh Flitter | Sacrifice a Goblin: This creature has base power and toughness 3/3 until end of turn.
+Atomic Microsizer | Whenever equipped creature attacks, choose up to one target creature. That creature can't be blocked this turn and has base power and toughness 1/1 until end of turn.
+Darksteel Mutation | Enchanted creature is an Insect artifact creature with base power and toughness 0/1 and has indestructible, and it loses all other abilities, card types, and creature types.
+High Fae Prankster | • High Fae Prankster perpetually has base power and toughness 4/1.
+Kudo, King Among Bears | Other creatures have base power and toughness 2/2 and are Bears in addition to their other types.
+Werewolf Pack Leader | {3}{G}: Until end of turn, this creature has base power and toughness 5/3, gains trample, and isn't a Human.
+Restless Vinestalk | Whenever this land attacks, up to one other target creature has base power and toughness 3/3 until end of turn.
+Tenth District Hero | {1}{W}, Collect evidence 2: This creature becomes a Human Detective with base power and toughness 4/4 and gains vigilance.
+Tenth District Hero | {2}{W}, Collect evidence 4: If this creature is a Detective, it becomes a legendary creature named Mileva, the Stalwart, it has base power and toughness 5/5, and it gains "Other creatures you control have indestructible."
+Shadow Puppeteers | Whenever a creature you control with flying attacks, you may have it become a red Dragon with base power and toughness 4/4 in addition to its other colors and types until end of turn.
+Battlegate Mimic | Whenever you cast a spell that's both red and white, this creature has base power and toughness 4/2 until end of turn and gains first strike until end of turn.
+Three Tree Battalion | Look at the top six cards of your library. You may put a creature card with mana value 3 or less from among them onto the battlefield, then conjure a duplicate of that card onto the battlefield. The duplicate perpetually has base power and toughness 1/1. Put the rest on the bottom of your library in a random order.
+Wings of Velis Vel | Until end of turn, target creature has base power and toughness 4/4, gains all creature types, and gains flying.
+Timber Paladin | As long as this creature is enchanted by exactly one Aura, it has base power and toughness 3/3.
+Timber Paladin | As long as this creature is enchanted by exactly two Auras, it has base power and toughness 5/5 and vigilance.
+Timber Paladin | As long as this creature is enchanted by three or more Auras, it has base power and toughness 10/10, vigilance, and trample.
+A-Futurist Operative | As long as Futurist Operative is tapped, it's a Human Citizen with base power and toughness 1/1 and can't be blocked.
+Mind Transfer Protocol | Until end of turn, target artifact or creature becomes an artifact creature with base power and toughness 4/5.
+Overwhelming Splendor | Creatures enchanted player controls lose all abilities and have base power and toughness 1/1.
+Evolved Sleeper | {B}: This creature becomes a Human Cleric with base power and toughness 2/2.
+Evolved Sleeper | {1}{B}: If this creature is a Cleric, put a deathtouch counter on it and it becomes a Phyrexian Human Cleric with base power and toughness 3/3.
+Woodcaller Automaton | When this creature enters, if you cast it, untap target land you control. It becomes a Treefolk creature with haste and base power and toughness equal to this creature's power and toughness. It's still a land.
+Honest Work | Enchanted creature loses all abilities and is a Citizen with base power and toughness 1/1 and "{T}: Add {C}" named Humble Merchant. (It loses all other creature types and names.)
+Spider-Man No More | Enchanted creature is a Citizen with base power and toughness 1/1. It has defender and loses all other abilities. (It also loses all other creature types.)
+Raised by Giants | Commander creatures you own have base power and toughness 10/10 and are Giants in addition to their other types.
+Riverfall Mimic | Whenever you cast a spell that's both blue and red, this creature has base power and toughness 3/3 until end of turn and can't be blocked this turn.
+Aven Mimeomancer | At the beginning of your upkeep, you may put a feather counter on target creature. If you do, that creature has base power and toughness 3/1 and has flying for as long as it has a feather counter on it.
+Vedalken Humiliator | Metalcraft — Whenever this creature attacks, if you control three or more artifacts, creatures your opponents control lose all abilities and have base power and toughness 1/1 until end of turn.
+Mirror Entity | {X}: Until end of turn, creatures you control have base power and toughness X/X and gain all creature types.
+Water Wings | Until end of turn, target creature you control has base power and toughness 4/4 and gains flying and hexproof. (It can't be the target of spells or abilities your opponents control.)
+Archon of the Wild Rose | Other creatures you control that are enchanted by Auras you control have base power and toughness 4/4 and have flying.
+Fluros of Myra's Marvels | Whenever you cast a spell with power, toughness, or loyalty equal to the chosen number, target artifact or creature becomes an artifact creature with base power and toughness X/X until end of turn, where X is the chosen number.
+Aettir and Priwen | Equipped creature has base power and toughness X/X, where X is your life total.
+Zoetic Glyph | Enchanted artifact is a Golem creature with base power and toughness 5/4 in addition to its other types.
+Blood Age Muster | Whenever one or more cards leave your graveyard, conjure a random card from Blood Age Muster's spellbook onto the battlefield. Its base power and toughness perpetually become 2/2. This ability triggers only once each turn.
+Cogwork Progenitor | At the beginning of your end step, you may exile another artifact you control or an artifact card in your graveyard. If you do, seek an artifact card. That card perpetually has base power and toughness 1/1 and becomes a Gnome creature in addition to its other types.
+Taranika, Akroan Veteran | Whenever Taranika attacks, untap another target creature you control. Until end of turn, that creature has base power and toughness 4/4 and gains indestructible.
+Flayer of Loyalties | When you cast this spell, gain control of target creature until end of turn. Untap that creature. Until end of turn, it has base power and toughness 10/10 and gains trample, annihilator 2, and haste.
+Godhead of Awe | Other creatures have base power and toughness 1/1.
+Obscura Confluence | • Until end of turn, target creature loses all abilities and has base power and toughness 1/1.
+Greensleeves | −8: Until end of turn, creatures you control have base power and toughness 8/8 and gain trample.
+Will Kenrith | +2: Until your next turn, up to two target creatures each have base power and toughness 0/3 and lose all abilities.
+A-Tanazir Quandrix | Whenever Tanazir Quandrix attacks, you may have the base power and toughness of other creatures you control become equal to Tanazir Quandrix's power and toughness until end of turn.
+Katara, Water Tribe's Hope | Waterbend {X}: Creatures you control have base power and toughness X/X until end of turn. X can't be 0. Activate only during your turn. (While paying a waterbend cost, you can tap your artifacts and creatures to help. Each one pays for {1}.)
+The Marvelous Scientist | • Cosplay — Whenever you cast a creature or planeswalker spell, this creature's base power and toughness each become equal to that spell's mana value until end of turn.
+Eccentric Apprentice | At the beginning of combat on your turn, if you've completed a dungeon, up to one target creature becomes a Bird with base power and toughness 1/1 and flying until end of turn.
+Sludge Monster | Non-Horror creatures with slime counters on them lose all abilities and have base power and toughness 2/2.
+Suit Up | Until end of turn, target creature or Vehicle becomes an artifact creature with base power and toughness 4/5.
+Minsc, Beloved Ranger | {X}: Until end of turn, target creature you control has base power and toughness X/X and becomes a Giant in addition to its other types. Activate only as a sorcery.
+Biomass Mutation | Creatures you control have base power and toughness X/X until end of turn.
+Lord of the Nazgûl | Whenever you cast an instant or sorcery spell, create a 3/3 black Wraith creature token with menace. Then if you control nine or more Wraiths, Wraiths you control have base power and toughness 9/9 until end of turn.
+Halfdane | At the beginning of your upkeep, change Halfdane's base power and toughness to the power and toughness of target creature other than Halfdane until the end of your next upkeep.
+Fowl Play | Enchanted creature loses all abilities and is a Bird creature with base power and toughness 1/1.
+Scale Up | Until end of turn, target creature you control becomes a green Wurm with base power and toughness 6/4.
+Frogify | Enchanted creature loses all abilities and is a blue Frog creature with base power and toughness 1/1. (It loses all other card types and creature types.)
+Candlekeep Inspiration | Until end of turn, creatures you control have base power and toughness X/X, where X is the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure.
+Wickerwing Effigy | Whenever you cast a creature spell from your library, it becomes a black Bird in addition to its other colors and types, has flying, and has base power and toughness 1/1.
+Goddric, Cloaked Reveler | Celebration — As long as two or more nonland permanents entered the battlefield under your control this turn, Goddric is a Dragon with base power and toughness 4/4, flying, and "{R}: Dragons you control get +1/+0 until end of turn." (It loses all other creature types.)
+Living Conundrum | As long as there are no cards in your library, this creature has base power and toughness 10/10 and has flying and vigilance.
+Animate Graveyard | Enchanted graveyard is a creature on the battlefield with base power and toughness each equal to the number of cards in it. It has the text boxes of all creature cards in it. It's still a graveyard.
+Mirkwood Meditator | Landfall — Whenever a land you control enters, you may have this creature's base power and toughness become 4/2 until end of turn.
+Coerced to Kill | Enchanted creature has base power and toughness 1/1, has deathtouch, and is an Assassin in addition to its other types.
+Mass Diminish | Until your next turn, creatures target player controls have base power and toughness 1/1.
+Tezzeret the Schemer Emblem | At the beginning of combat on your turn, target artifact you control becomes an artifact creature with base power and toughness 5/5.
+Sita Varma, Masked Racer | Exhaust — {X}{G}{G}{U}: Put X +1/+1 counters on Sita Varma. Then you may have the base power and toughness of each other creature you control become equal to Sita Varma's power until end of turn. (Activate each exhaust ability only once.)
+Nogi, Draco-Zealot | Whenever Nogi attacks, if you control three or more Dragons, until end of turn, Nogi becomes a Dragon with base power and toughness 5/5 and gains flying.
+Unable to Scream | Enchanted creature loses all abilities and is a Toy artifact creature with base power and toughness 0/2 in addition to its other types.
+Shorecrasher Mimic | Whenever you cast a spell that's both green and blue, this creature has base power and toughness 5/3 until end of turn and gains trample until end of turn.
+Sorceress Queen | {T}: Target creature other than this creature has base power and toughness 0/2 until end of turn.
+Diminish | Target creature has base power and toughness 1/1 until end of turn.
+Bogardan Dragonheart | Sacrifice another creature: Until end of turn, this creature becomes a Dragon with base power and toughness 4/4, flying, and haste.
+The Master, Transcendent | {T}: Put target creature card in a graveyard that was milled this turn onto the battlefield under your control. It's a green Mutant with base power and toughness 3/3. (It loses its other colors and creature types.)
+Exuberant Wolfbear | Whenever this creature attacks, you may change the base power and toughness of target Human you control to this creature's power and toughness until end of turn.
+Utter Insignificance | Enchanted creature loses all abilities and has base power and toughness 1/1.
+Reprobation | Enchanted creature loses all abilities and is a Coward creature with base power and toughness 0/1. (It keeps all supertypes but loses all other types and creature types.)
+The Capitoline Triad Emblem | Creatures you control have base power and toughness 9/9.
+Lizard, Connors's Curse | Lizard Formula — When Lizard, Connors's Curse enters, up to one other target creature loses all abilities and becomes a green Lizard creature with base power and toughness 4/4.
+Tezzeret the Schemer | −7: You get an emblem with "At the beginning of combat on your turn, target artifact you control becomes an artifact creature with base power and toughness 5/5."
+Tezzeret the Seeker | −5: Artifacts you control become artifact creatures with base power and toughness 5/5 until end of turn.
+Eidolon of Astral Winds | Constellation — Whenever this creature or another enchantment you control enters, choose target creature you control. Until end of turn, that creature has base power and toughness 4/4 and gains flying.
+Yotia Declares War | III — Up to one target artifact you control becomes an artifact creature with base power and toughness 4/4 until end of turn.
+Admiral Brass, Unsinkable | At the beginning of combat on your turn, you may return target Pirate creature card from your graveyard to the battlefield with a finality counter on it. It has base power and toughness 4/4. It gains haste until end of turn. (If a creature with a finality counter on it would die, exile it instead.)
+Very Cryptic Command | • Until end of turn, target creature loses all abilities and becomes a blue Frog with base power and toughness 1/1.
+Gigantoplasm | You may have this creature enter as a copy of any creature on the battlefield, except it has "{X}: This creature has base power and toughness X/X."
+Shellephant | • Shellephant has base power and toughness 1/4.
+Shellephant | • Shellephant has base power and toughness 3/3.
+Graven Dominator | When this creature enters or the creature it haunts dies, each other creature has base power and toughness 1/1 until end of turn.
+Chromium, the Mutable | Discard a card: Until end of turn, Chromium becomes a Human with base power and toughness 1/1, loses all abilities, and gains hexproof. It can't be blocked this turn.
+Omnibian | {T}: Target creature becomes a Frog with base power and toughness 3/3 until end of turn.
+Cycle of Life | Return this enchantment to its owner's hand: Target creature you cast this turn has base power and toughness 0/1 until your next upkeep. At the beginning of your next upkeep, put a +1/+1 counter on that creature.
+Dance of the Skywise | Until end of turn, target creature you control becomes a blue Dragon Illusion with base power and toughness 4/4, loses all abilities, and gains flying.
+Mordenkainen's Polymorph | Until end of turn, target creature becomes a Dragon with base power and toughness 4/4 and gains flying. (It loses all other creature types.)
+Polymorphist's Jest | Until end of turn, each creature target player controls loses all abilities and becomes a blue Frog with base power and toughness 1/1.
+Trickster's Elk | Enchanted creature loses all abilities and is a green Elk creature with base power and toughness 3/3.
+Hostile Takeover | Up to one target creature has base power and toughness 1/1 until end of turn. Up to one other target creature has base power and toughness 4/4 until end of turn. Then Hostile Takeover deals 3 damage to each creature.
+Figure of Fable | {G/W}: This creature becomes a Kithkin Scout with base power and toughness 2/3.
+Figure of Fable | {1}{G/W}{G/W}: If this creature is a Scout, it becomes a Kithkin Soldier with base power and toughness 4/5.
+Figure of Fable | {3}{G/W}{G/W}{G/W}: If this creature is a Soldier, it becomes a Kithkin Avatar with base power and toughness 7/8 and protection from each of your opponents.
+Storvald, Frost Giant Jarl | • Target creature has base power and toughness 7/7 until end of turn.
+Storvald, Frost Giant Jarl | • Target creature has base power and toughness 1/1 until end of turn.
+Tezzeret, Betrayer of Flesh | −2: Target artifact becomes an artifact creature. If it isn't a Vehicle, it has base power and toughness 4/4.
+Better Offer | Put a random creature card with mana value X or less from target opponent's library onto the battlefield under your control. It perpetually has base power and toughness X/X and perpetually gains ward {1}.
+Woodlurker Mimic | Whenever you cast a spell that's both black and green, this creature has base power and toughness 4/5 until end of turn and gains wither until end of turn. (It deals damage to creatures in the form of -1/-1 counters.)
+A-Master of Winds | Whenever you cast an instant, sorcery, or Wizard spell, you may have Master of Winds's base power and toughness become 5/1 or 1/5 until end of turn.
+Inkfathom Witch | {2}{U}{B}: Each unblocked creature has base power and toughness 4/1 until end of turn.
+Oko, Thief of Crowns | +1: Target artifact or creature loses all abilities and becomes a green Elk creature with base power and toughness 3/3.
+Almost Perfect | Enchanted creature has base power and toughness 9/10 and has indestructible.
+Lignify | Enchanted creature is a Treefolk with base power and toughness 0/4 and loses all abilities.
+Deep Freeze | Enchanted creature has base power and toughness 0/4, has defender, loses all other abilities, and is a blue Wall in addition to its other colors and types.
+Octavia, Living Thesis | Magecraft — Whenever you cast or copy an instant or sorcery spell, target creature has base power and toughness 8/8 until end of turn.
+Awakened Awareness | As long as enchanted permanent is a creature, it has base power and toughness 1/1.
+Second Little Pig | {2}{W/B}{W/B}: Second Little Pig perpetually becomes a Boar Spirit with base power and toughness 4/4 and gains flying. Activate only if Second Little Pig isn't a Spirit.
+Duskana, the Rage Mother | When Duskana enters, draw a card for each creature you control with base power and toughness 2/2.
+Duskana, the Rage Mother | Whenever a creature you control with base power and toughness 2/2 attacks, it gets +3/+3 until end of turn.
+The Bears of Littjara | II — Any number of target Shapeshifter creatures you control have base power and toughness 4/4.
+Metamorphic Blast | + {1} — Until end of turn, target creature becomes a white Rabbit with base power and toughness 0/1.
+Octopus Umbra | Enchanted creature has base power and toughness 8/8 and has "Whenever this creature attacks, you may tap target creature with power 8 or less."
+Blade of the Oni | Equipped creature has base power and toughness 5/5, has menace, and is a black Demon in addition to its other colors and types.
+Skilled Animator | When this creature enters, target artifact you control becomes an artifact creature with base power and toughness 5/5 for as long as this creature remains on the battlefield.
+Dragonblood Twins | Flurry — Whenever you cast your second spell each turn, until end of turn, this creature has base power and toughness 4/4 and gains flying.
+Wrath of Oko | All creatures lose all abilities and become green Elk creatures with base power and toughness 3/3. (This effect lasts indefinitely. Just like Oko. Unfortunately.)
+Curse of Conformity | Nonlegendary creatures enchanted player controls have base power and toughness 3/3 and lose all creature types.
+Voice of the Vermin | Whenever this creature attacks, target creature you control has base power and toughness 4/4 until end of turn.
+Serendib Sorcerer | {T}: Target creature other than this creature has base power and toughness 0/2 until end of turn.
+Tanazir Quandrix | Whenever Tanazir Quandrix attacks, you may have the base power and toughness of other creatures you control become equal to Tanazir Quandrix's power and toughness until end of turn.
+Turn to Frog | Until end of turn, target creature loses all abilities and becomes a blue Frog with base power and toughness 1/1.
+Snakeform | Until end of turn, target creature loses all abilities and becomes a green Snake with base power and toughness 1/1.
+Ascendant Spirit | {S}{S}: This creature becomes a Spirit Warrior with base power and toughness 2/3.
+Ascendant Spirit | {S}{S}{S}: If this creature is a Warrior, put a flying counter on it and it becomes a Spirit Warrior Angel with base power and toughness 4/4.
+Relic's Roar | Until end of turn, target artifact or creature becomes a Dinosaur artifact creature with base power and toughness 4/3 in addition to its other types.
+Master of Winds | Whenever you cast an instant, sorcery, or Wizard spell, you may have this creature's base power and toughness become 4/1 or 1/4 until end of turn.
+Creepy Puppeteer | Whenever this creature attacks, if you attacked with exactly one other creature this combat, you may have that creature's base power and toughness become 4/3 until end of turn.
+Azure Beastbinder | Whenever this creature attacks, up to one target artifact, creature, or planeswalker an opponent controls loses all abilities until your next turn. If it's a creature, it also has base power and toughness 2/2 until your next turn.
+Reduce in Stature | Enchanted creature has base power and toughness 0/2.
+Sigarda's Summons | Creatures you control with +1/+1 counters on them have base power and toughness 4/4, have flying, and are Angels in addition to their other types.
+Katsumasa, the Animator | {2}{U}: Until end of turn, target noncreature artifact you control becomes an artifact creature and gains flying. If it's not a Vehicle, it has base power and toughness 1/1 until end of turn.
+Vincent's Limit Break | Until end of turn, target creature you control gains "When this creature dies, return it to the battlefield tapped under its owner's control" and has the chosen base power and toughness.
+Ichthyomorphosis | Enchanted creature loses all abilities and is a blue Fish with base power and toughness 0/1.
+Serpentine Ambush | Until end of turn, target creature becomes a blue Serpent with base power and toughness 5/5.
+Stasis Field | Enchanted creature has base power and toughness 0/2, has defender, and loses all other abilities.
+Unruly Krasis | Whenever this creature attacks, you may have the base power and toughness of another target creature you control become X/X until end of turn, where X is this creature's power.
+Awestruck Cygnet | As long as this card's intensity is 3 or more, it has base power and toughness 4/4, has flying and vigilance, and is named Radiant Swan.
+Behind the Mask | Until end of turn, target artifact or creature becomes an artifact creature with base power and toughness 4/3. If evidence was collected, it has base power and toughness 1/1 until end of turn instead.
+Surge Engine | {2}{U}: This creature becomes blue and has base power and toughness 5/4. Activate only if this creature doesn't have defender.
+Startling Development | Until end of turn, target creature becomes a blue Serpent with base power and toughness 4/4.
+Tezzeret, Agent of Bolas | −1: Target artifact becomes an artifact creature with base power and toughness 5/5.
+Warkite Marauder | Whenever this creature attacks, target creature defending player controls loses all abilities and has base power and toughness 0/1 until end of turn.
+Frodo, Sauron's Bane | {W/B}{W/B}: If Frodo is a Citizen, it becomes a Halfling Scout with base power and toughness 2/3 and lifelink.
+Flexible Waterbender | Waterbend {3}: This creature has base power and toughness 5/2 until end of turn. (While paying a waterbend cost, you can tap your artifacts and creatures to help. Each one pays for {1}.)
+Circle of the Moon Druid | Bear Form — During your turn, this creature is a Bear with base power and toughness 4/2. (It loses all other creature types.)
+Leonardo da Vinci | {3}{U}{U}: Until end of turn, Thopters you control have base power and toughness X/X, where X is the number of cards in your hand.
+Allosaurus Shepherd | {4}{G}{G}: Until end of turn, each Elf creature you control has base power and toughness 5/5 and becomes a Dinosaur in addition to its other creature types.
+Captain Rex Nebula | At the beginning of combat on your turn, choose target nonland permanent you control. Until end of turn, it becomes a Vehicle artifact with base power and toughness each equal to its mana value, and it gains crew 2 and "Crash Land — Whenever this Vehicle deals damage, roll a six-sided die. If the result is equal to this Vehicle's mana value, sacrifice this Vehicle, then it deals that much damage to any target."
+Ovinize | Until end of turn, target creature loses all abilities and has base power and toughness 0/1.
+Unctus's Retrofitter | When this creature enters, up to one target artifact you control becomes an artifact creature with base power and toughness 4/4 for as long as this creature remains on the battlefield.
+Wild Shape | Choose one. Until end of turn, target creature you control has that base power and toughness, becomes that creature type, and gains that ability.
+Brokers Initiate | {4}{G/U}: This creature has base power and toughness 5/5 until end of turn.
+Optimus Prime, Inspiring Leader | {1}: Until end of turn, Optimus Prime, Inspiring Leader becomes a Construct with base power and toughness 6/6 and creatures you control gain trample.
+Fractalize | Until end of turn, target creature becomes a green and blue Fractal with base power and toughness each equal to X plus 1. (It loses all other colors and creature types.)
+Galion, Elvenking's Butler | Whenever Galion attacks, choose up to one other target creature you control. Its base power and toughness become equal to Galion's power and toughness until end of turn.
+Wrecking Ball Arm | Equipped creature has base power and toughness 7/7 and can't be blocked by creatures with power 2 or less.
+Futurist Operative | As long as this creature is tapped, it's a Human Citizen with base power and toughness 1/1 and can't be blocked.
+March of the World Ooze | Creatures you control have base power and toughness 6/6 and are Oozes in addition to their other types.
+A-Mightstone's Animation | Enchanted artifact is a creature with base power and toughness 4/4 in addition to its other types.
+Synthesizer Labship | 2+ | At the beginning of combat on your turn, up to one other target artifact you control becomes an artifact creature with base power and toughness 2/2 and gains flying until end of turn.
+Mirror Entity Avatar | {X}: Choose a creature type. Until end of turn, creatures you control of the chosen type have base power and toughness X/X and gain all creature types.
+Amphibian Downpour | Enchanted creature loses all abilities and is a blue Frog creature with base power and toughness 1/1.
+Kenrith's Transformation | Enchanted creature loses all abilities and is a green Elk creature with base power and toughness 3/3. (It loses all other card types and creature types.)
+Witness Protection | Enchanted creature loses all abilities and is a green and white Citizen creature with base power and toughness 1/1 named Legitimate Businessperson. (It loses all other colors, card types, creature types, and names.)
+Kasmina's Transmutation | Enchanted creature loses all abilities and has base power and toughness 1/1.
+Super State | Enchanted creature has base power and toughness 9/9 and has flying, first strike, trample, and haste.
+The Antiquities War | III — Artifacts you control become artifact creatures with base power and toughness 5/5 until end of turn.
+Hulkbuster Armor | Equipped creature has base power and toughness 9/9 and has flying.
+Graaz, Unstoppable Juggernaut | Other creatures you control have base power and toughness 5/3 and are Juggernauts in addition to their other creature types.
+Dragonshift | Until end of turn, target creature you control becomes a blue and red Dragon with base power and toughness 4/4, loses all abilities, and gains flying.
+Stature, Young Avenger | Whenever you cast a noncreature spell, Stature has base power and toughness 4/4 until end of turn.
+Living Brain, Mechanical Marvel | At the beginning of combat on your turn, target non-Equipment artifact you control becomes an artifact creature with base power and toughness 3/3 until end of turn. Untap it.
+Snowmelt Stag | During your turn, this creature has base power and toughness 5/2.
+Veko, Death's Doorkeeper | {T}, Sacrifice a non-Spirit creature: Return target creature card from your graveyard to your hand. It perpetually becomes a Spirit, has base power and toughness 1/1, and gains "You may pay {W/B} rather than pay this spell's mana cost." Activate only as a sorcery.
+Noggle the Mind | Enchanted creature loses all abilities and is a colorless Noggle with base power and toughness 1/1. (It loses all colors and all other creature types.)
+Dire Mimic | {3}: This artifact becomes a Shapeshifter artifact creature with base power and toughness 5/5 until end of turn.
+The Skullspore Nexus | Whenever one or more nontoken creatures you control die, create a green Fungus Dinosaur creature token with base power and toughness each equal to the total power of those creatures.
+Mimic | {2}: This artifact becomes a Shapeshifter artifact creature with base power and toughness 3/3 until end of turn.
+Dreadful as the Storm | Target creature has base power and toughness 5/5 until end of turn. The Ring tempts you.
+Illusory Wrappings | Enchanted creature has base power and toughness 0/2.
+Genemorph Imago | Landfall — Whenever a land you control enters, target creature has base power and toughness 3/3 until end of turn. If you control six or more lands, that creature has base power and toughness 6/6 until end of turn instead.
+Moon Girl and Devil Dinosaur | Whenever you draw your second card each turn, until end of turn, Moon Girl and Devil Dinosaur's base power and toughness become 6/6 and they gain trample.
+Gift of Tusks | Until end of turn, target creature loses all abilities and becomes a green Elephant with base power and toughness 3/3.
+Eye of Nidhogg | Enchanted creature is a black Dragon with base power and toughness 4/2, has flying and deathtouch, and is goaded. (It attacks each combat if able and attacks a player other than you if able.)
+Eaten by Piranhas | Enchanted creature loses all abilities and is a black Skeleton creature with base power and toughness 1/1. (It loses all other colors, card types, and creature types.)
+Gigantomancer | {1}: Target creature you control has base power and toughness 7/7 until end of turn.
+Reptil, Dinomorpher | Brontosaurus — {3}: Until end of turn, Reptil becomes a Dinosaur Hero with base power and toughness 3/5 and gains reach and vigilance.
+Reptil, Dinomorpher | Tyrannosaurus Rex — {6}: Until end of turn, Reptil becomes a Dinosaur Hero with base power and toughness 6/6 and gains trample.
+Creeperhulk | {1}{G}: Until end of turn, target creature you control has base power and toughness 5/5 and gains trample.
+Tezzeret's Touch | Enchanted artifact is a creature with base power and toughness 5/5 in addition to its other types.
+Mercurial Transformation | Until end of turn, target nonland permanent loses all abilities and becomes your choice of a blue Frog creature with base power and toughness 1/1 or a blue Octopus creature with base power and toughness 4/4.
+Curious Colossus | When this creature enters, each creature target opponent controls loses all abilities, becomes a Coward in addition to its other types, and has base power and toughness 1/1.
+Sephiroth, Fallen Hero | Jenova Cells — Whenever Sephiroth attacks, you may put a cell counter on target creature. Until end of turn, each modified creature you control has base power and toughness 7/5. (Equipment, Auras you control, and counters are modifications.)
+Figure of Destiny | {R/W}: This creature becomes a Kithkin Spirit with base power and toughness 2/2.
+Figure of Destiny | {R/W}{R/W}{R/W}: If this creature is a Spirit, it becomes a Kithkin Spirit Warrior with base power and toughness 4/4.
+Figure of Destiny | {R/W}{R/W}{R/W}{R/W}{R/W}{R/W}: If this creature is a Warrior, it becomes a Kithkin Spirit Warrior Avatar with base power and toughness 8/8, flying, and first strike.
+Eldrazi Mimic | Whenever another colorless creature you control enters, you may change this creature's base power and toughness to that creature's power and toughness until end of turn.
+Zhalfirin Shapecraft | Target creature has base power and toughness 4/3 until end of turn.
+Skinshifter | • Until end of turn, this creature becomes a Rhino with base power and toughness 4/4 and gains trample.
+Skinshifter | • Until end of turn, this creature becomes a Bird with base power and toughness 2/2 and gains flying.
+Skinshifter | • Until end of turn, this creature becomes a Plant with base power and toughness 0/8.
+Emerald Collector | {2}{G}: Emerald Collector has base power and toughness 4/4 until end of turn.
+Burden of Proof | Enchanted creature gets +2/+2 as long as it's a Detective you control. Otherwise, it has base power and toughness 1/1 and can't block Detectives.
+Phantasmal Form | Until end of turn, up to two target creatures each have base power and toughness 3/3, gain flying, and become blue Illusions in addition to their other colors and types.
+Humble | Until end of turn, target creature loses all abilities and has base power and toughness 0/1.
+Legion Reconsecrator | Whenever Legion Reconsecrator attacks, exile up to one target creature card from a graveyard. If you do, conjure a duplicate of it into your graveyard. The duplicate perpetually becomes a black Skeleton with base power and toughness 3/1 in addition to its other colors and types.
+Rasaad, Radiant Monk | When this creature specializes, target creature card exiled with this creature perpetually loses all abilities and has base power and toughness 1/1.
+Oko's Hospitality | Creatures you control have base power and toughness 3/3 until end of turn. You may search your library and/or graveyard for a card named Oko, the Trickster, reveal it, and put it into your hand. If you search your library this way, shuffle.
+Retro-Mutation | Enchanted creature is a Turtle with base power and toughness 0/1. It can't attack and loses all abilities. (It also loses all other creature types.)
+Flatline | Creatures your opponents control have base power and toughness 0/1 until end of turn.
+Gigantiform | Enchanted creature has base power and toughness 8/8 and has trample.
+Doc Ock, Sinister Scientist | As long as there are eight or more cards in your graveyard, Doc Ock has base power and toughness 8/8.
+Sudden Spoiling | Until end of turn, creatures target player controls lose all abilities and have base power and toughness 0/2.
+Mightstone's Animation | Enchanted artifact is a creature with base power and toughness 4/4 in addition to its other types.
+I Am Iron Man | Until end of turn, target artifact or creature becomes an artifact creature with base power and toughness 4/4 and gains flying.
+You Exist Only to Amuse | • Until your next turn, creatures your opponents control have base power and toughness 1/1 and lose all abilities.
+Bess, Soul Nourisher | Whenever one or more other creatures you control with base power and toughness 1/1 enter, put a +1/+1 counter on Bess.
+Bess, Soul Nourisher | Whenever Bess attacks, each other creature you control with base power and toughness 1/1 gets +X/+X until end of turn, where X is the number of +1/+1 counters on Bess.
+Brine Hag | When this creature dies, change the base power and toughness of all creatures that dealt damage to it this turn to 0/2. (This effect lasts indefinitely.)
+The Capitoline Triad | Exile any number of historic cards from your graveyard with total mana value 30 or greater: You get an emblem with "Creatures you control have base power and toughness 9/9."
+Andrios, Roaming Explorer | As long as Andrios is attacking, tapped creatures you control with base power and toughness 4/3 have base power and toughness 16/9.
+Andrios, Roaming Explorer | {T}: Add {W}{U}{B}{R}{G}. Creature spells you spend this mana to cast have their base power and toughness become 4/3.
+Bramblefort Fink | {8}: This creature has base power and toughness 10/10 until end of turn. Activate only if you control an Oko planeswalker.
+Secret Identity | • Conceal — Until end of turn, target creature you control becomes a Citizen with base power and toughness 1/1 and gains hexproof.
+Secret Identity | • Reveal — Until end of turn, target creature you control becomes a Hero with base power and toughness 3/4 and gains flying and vigilance.
+Glamer Gifter | When this creature enters, choose up to one other target creature. Until end of turn, that creature has base power and toughness 4/4 and gains all creature types.
+Risen Riptide | Whenever you cast a kicked spell, this creature has base power and toughness 5/5 until end of turn.
+Geometric Weird | At the beginning of each end step, you may have Geometric Weird's base power and toughness each become equal to the greatest number of spells and abilities from different sources that were on the stack simultaneously that turn.
+Iron Man, Futurist Paragon | At the beginning of combat on your turn, target artifact or creature becomes an artifact creature with base power and toughness 5/5 and gains flying.
+Belt of Giant Strength | Equipped creature has base power and toughness 10/10.
+Nightsky Mimic | Whenever you cast a spell that's both white and black, this creature has base power and toughness 4/4 until end of turn and gains flying until end of turn.
+Humility | All creatures lose all abilities and have base power and toughness 1/1.
+Harmonious Archon | Non-Archon creatures have base power and toughness 3/3.
+Astroquarium | {1}, {T}: Until end of turn, target creature becomes a blue Shark with base power and toughness 4/4. If the cracks in this artifact's art are completely covered, that creature becomes a blue Octopus with base power and toughness 8/8 instead. Activate only as a sorcery.
+Quandrix Charm | • Target creature has base power and toughness 5/5 until end of turn.
+Oko, the Trickster | −7: Until end of turn, each creature you control has base power and toughness 10/10 and gains trample.
+Sauron, Dino Devotee | • Turn People into Dinosaurs — Put a saurian counter on another target creature. It's a green Dinosaur with base power and toughness 5/5 for as long as it has a saurian counter on it.
+Jolrael, Mwonvuli Recluse | {4}{G}{G}: Until end of turn, creatures you control have base power and toughness X/X, where X is the number of cards in your hand.
+Shape Stealer | Whenever this creature blocks or becomes blocked by a creature, change this creature's base power and toughness to that creature's power and toughness until end of turn.
+The Meep | Whenever The Meep attacks, you may sacrifice another creature. If you do, creatures you control have base power and toughness X/X until end of turn, where X is the sacrificed creature's mana value.

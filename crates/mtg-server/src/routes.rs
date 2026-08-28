@@ -795,7 +795,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     }
                     assento_humano = humano_pedido;
                     tokio::task::spawn_blocking(move || {
-                        sim::run_table_blocking(db, req, sim_tx, ligacao)
+                        sim::run_table_blocking(db, req, sim_tx, ligacao.into_iter().collect())
                     });
                 }
 

@@ -69,13 +69,11 @@
 //!
 //! # Por que só UM assento pode ser manual de verdade
 //!
-//! `sim::run_table_blocking` recebe `humano: Option<LigacaoHumana>` — um
-//! `Option`, não uma lista. É a assinatura de hoje, em `sim.rs`, fora dos
-//! arquivos que esta tarefa autoriza a tocar. Pedir mais de um assento
-//! `"manual"` não falha: o primeiro pedido vira o assento manual de verdade
-//! (ligado ao canal, lido de stdin); os demais viram bot rotulado — nunca
-//! silenciosamente, sempre com um `LOG` de aviso explicando por quê. Ver
-//! `escolher_assento_manual`.
+//! `sim::run_table_blocking` recebe `humanos: Vec<LigacaoHumana>` — uma
+//! ligação POR ASSENTO. Todos os assentos pedidos como `manual` ficam
+//! ligados ao stdin, e a linha de entrada leva o número do assento na
+//! frente para o roteamento não depender de adivinhação. Ver
+//! `assentos_manuais` e `separar_assento`.
 //!
 //! # Encerramento sem trava
 //!
@@ -88,6 +86,7 @@
 //! decisões totais da PARTIDA continuam limitados por `GameConfig::max_turns`/
 //! `max_decisions` (`TableRequest::config`, em `sim.rs`), então a mesa termina
 //! sozinha mesmo que ninguém nunca responda nada.
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::sync::mpsc as std_mpsc;
@@ -154,14 +153,17 @@ fn main() {
     }
 
     let pedidos: Vec<AssentoPedido> = args.assentos.iter().map(|s| parse_assento(s)).collect();
-    let assento_manual = escolher_assento_manual(&pedidos);
+    let manuais = assentos_manuais(&pedidos);
     for (seat, pedido) in seats.iter_mut().zip(pedidos.iter()) {
         seat.bot = pedido.bot.clone();
     }
 
-    let observer = args.observer.unwrap_or_else(|| match assento_manual {
-        Some(indice) => Perspective::for_seat(indice).observer(),
-        None => Observer::Spectator,
+    // Com mais de um assento manual não existe UMA perspectiva honesta: cada
+    // agente veria a mão do outro. Espectador é a escolha certa aí, e quem
+    // quiser a visão de um assento específico passa --observer.
+    let observer = args.observer.unwrap_or(match manuais.as_slice() {
+        [unico] => Perspective::for_seat(*unico).observer(),
+        _ => Observer::Spectator,
     });
 
     log_evento(json!({
@@ -170,7 +172,7 @@ fn main() {
         "seed": args.seed,
         "observer": observer,
         "assentos": seats.iter().enumerate().map(|(indice, seat)| {
-            let manual = Some(indice) == assento_manual;
+            let manual = manuais.contains(&indice);
             json!({
                 "assento": indice,
                 "nome": seat.name,
@@ -187,22 +189,24 @@ fn main() {
         std::process::exit(1);
     }
 
-    let (resp_tx, ligacao) = match assento_manual {
-        Some(indice) => {
-            let (resp_tx, resp_rx) = std_mpsc::channel::<Resposta>();
-            (Some(resp_tx), Some(LigacaoHumana { assento: indice, respostas: resp_rx }))
-        }
-        None => (None, None),
-    };
+    // Um canal POR assento manual: o `Receiver` não é clonável, então cada
+    // assento tem o seu, e o leitor de stdin roteia pelo prefixo da linha.
+    let mut canais: BTreeMap<usize, std_mpsc::Sender<Resposta>> = BTreeMap::new();
+    let mut ligacoes: Vec<LigacaoHumana> = Vec::with_capacity(manuais.len());
+    for indice in &manuais {
+        let (resp_tx, resp_rx) = std_mpsc::channel::<Resposta>();
+        canais.insert(*indice, resp_tx);
+        ligacoes.push(LigacaoHumana { assento: *indice, respostas: resp_rx });
+    }
 
     let (tx, mut rx) = tokio::sync::mpsc::channel::<ServerFrame>(64);
     let db = Arc::new(db);
     let mesa = thread::spawn(move || {
-        mtg_server::sim::run_table_blocking(db, req, tx, ligacao);
+        mtg_server::sim::run_table_blocking(db, req, tx, ligacoes);
     });
 
-    if let (Some(indice), Some(resp_tx)) = (assento_manual, resp_tx) {
-        thread::spawn(move || ler_stdin_e_encaminhar(indice, resp_tx));
+    if !canais.is_empty() {
+        thread::spawn(move || ler_stdin_e_encaminhar(canais));
     }
 
     let mut outcome_final = None;
@@ -229,18 +233,48 @@ fn main() {
     }
 }
 
-/// Lê `ClientMessage` de stdin, uma linha por mensagem, e encaminha ao motor
-/// como `Resposta`. Roda numa thread própria porque o laço principal está
-/// ocupado lendo `ServerFrame` do outro lado — as duas direções do protocolo
-/// não podem compartilhar uma única thread bloqueante.
-fn ler_stdin_e_encaminhar(assento: usize, resp_tx: std_mpsc::Sender<Resposta>) {
+/// Lê stdin e encaminha cada resposta para o assento manual certo.
+///
+/// Formato da linha: `<assento> <json do ClientMessage>`, com o prefixo de
+/// assento OPCIONAL quando há um manual só — aí a linha nua vai para ele.
+///
+/// O prefixo existe porque `ClientMessage::Choice`, `DeclareAttack` e
+/// `DeclareBlock` **não carregam assento**: no caminho do WebSocket cada
+/// cliente tem o próprio socket e a origem é implícita, mas aqui todos os
+/// assentos manuais dividem um stdin só. Sem o prefixo, a resposta do assento
+/// 2 poderia ser entregue ao 0, e o `seq` não salvaria — dois `HumanAgent`
+/// numerando perguntas em paralelo repetem `seq` à vontade.
+///
+/// É um acréscimo LOCAL desta ferramenta: não muda `ClientMessage` nem o
+/// protocolo que o navegador fala.
+fn ler_stdin_e_encaminhar(canais: BTreeMap<usize, std_mpsc::Sender<Resposta>>) {
+    let unico = if canais.len() == 1 { canais.keys().next().copied() } else { None };
     for linha in io::stdin().lock().lines() {
         let Ok(linha) = linha else { break };
         let linha = linha.trim();
         if linha.is_empty() {
             continue;
         }
-        let mensagem = match serde_json::from_str::<ClientMessage>(linha) {
+        let (assento, corpo) = match separar_assento(linha, unico) {
+            Some(par) => par,
+            None => {
+                log_evento(json!({
+                    "evento": "linha_sem_assento",
+                    "assentos_manuais": canais.keys().collect::<Vec<_>>(),
+                    "motivo": "com mais de um assento manual a linha precisa comecar com o numero do assento",
+                }));
+                continue;
+            }
+        };
+        let Some(resp_tx) = canais.get(&assento) else {
+            log_evento(json!({
+                "evento": "assento_nao_e_manual",
+                "assento": assento,
+                "assentos_manuais": canais.keys().collect::<Vec<_>>(),
+            }));
+            continue;
+        };
+        let mensagem = match serde_json::from_str::<ClientMessage>(corpo) {
             Ok(m) => m,
             Err(err) => {
                 log_evento(json!({"evento": "linha_invalida", "assento": assento, "erro": err.to_string()}));
@@ -250,12 +284,24 @@ fn ler_stdin_e_encaminhar(assento: usize, resp_tx: std_mpsc::Sender<Resposta>) {
         let Some(resposta) = converter_mensagem(mensagem, assento) else { continue };
         log_resposta_enviada(assento, &resposta);
         if resp_tx.send(resposta).is_err() {
-            // A mesa já terminou (o `HumanAgent` — e o canal dele — não
-            // existe mais). Nada mais a encaminhar.
-            break;
+            // Aquele assento já saiu (o `HumanAgent` dele — e o canal — não
+            // existe mais). Os outros podem continuar, então não quebra o laço.
+            log_evento(json!({"evento": "assento_encerrado", "assento": assento}));
         }
     }
-    log_evento(json!({"evento": "entrada_stdin_fechada", "assento": assento}));
+    log_evento(json!({"evento": "entrada_stdin_fechada"}));
+}
+
+/// Separa o prefixo de assento do corpo JSON. `unico` é o assento para onde
+/// vai a linha sem prefixo — `None` quando há mais de um manual, e aí linha
+/// sem prefixo é erro, não chute.
+fn separar_assento(linha: &str, unico: Option<usize>) -> Option<(usize, &str)> {
+    if let Some((cabeca, resto)) = linha.split_once(char::is_whitespace) {
+        if let Ok(assento) = cabeca.parse::<usize>() {
+            return Some((assento, resto.trim_start()));
+        }
+    }
+    unico.map(|a| (a, linha))
 }
 
 /// Traduz o `ClientMessage` que o agente mandou na `Resposta` que
@@ -363,25 +409,16 @@ fn parse_assento(token: &str) -> AssentoPedido {
     }
 }
 
-/// Qual assento pedido como `"manual"` vira o manual de VERDADE — ligado ao
-/// canal, lido de stdin. `sim::run_table_blocking` só aceita `Option<
-/// LigacaoHumana>` (um só), então só o PRIMEIRO pedido ganha; os demais
-/// (se houver) ficam registrados como bot na hora de montar os assentos —
-/// nunca em silêncio: `main` já logou (`elenco`) o resultado real, e aqui
-/// avisamos o motivo.
-fn escolher_assento_manual(pedidos: &[AssentoPedido]) -> Option<usize> {
-    let manuais: Vec<usize> =
-        pedidos.iter().enumerate().filter(|(_, p)| p.manual).map(|(i, _)| i).collect();
-    if manuais.len() > 1 {
-        log_evento(json!({
-            "evento": "aviso_multiplos_manuais_pedidos",
-            "pedidos": manuais,
-            "assento_manual_de_verdade": manuais[0],
-            "motivo": "sim::run_table_blocking aceita um único `Option<LigacaoHumana>`; \
-                       os demais assentos pedidos como manual viram bot rotulado (ver `elenco`)",
-        }));
-    }
-    manuais.first().copied()
+/// Todos os assentos pedidos como "manual", e todos viram manual de verdade.
+///
+/// Foi `Option<usize>` até 28/08/2026, quando `sim::run_table_blocking` só
+/// aceitava uma `LigacaoHumana` para a mesa inteira e o segundo pedido virava
+/// bot rotulado. A mesa de Commander tem quatro cadeiras e o teste de
+/// jogabilidade precisa de agentes decidindo **uns contra os outros** pelo
+/// mesmo caminho que a pessoa usa — com um manual só, o teste virava um agente
+/// contra três bots, que é outra coisa.
+fn assentos_manuais(pedidos: &[AssentoPedido]) -> Vec<usize> {
+    pedidos.iter().enumerate().filter(|(_, p)| p.manual).map(|(i, _)| i).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -617,33 +654,55 @@ mod tests {
     }
 
     #[test]
-    fn assento_manual_sozinho_usa_reserva_padrao_e_com_dois_pontos_escolhe() {
-        let a = parse_assento("manual");
-        assert!(a.manual);
-        assert_eq!(a.bot, BOT_RESERVA_PADRAO);
+    fn todo_assento_pedido_como_manual_vira_manual() {
+        // Foi `Option<usize>` até 28/08/2026: `run_table_blocking` aceitava uma
+        // ligação só, e o segundo pedido de manual virava bot rotulado. Com a
+        // mesa aceitando uma ligação POR assento, os dois pedidos valem — que é
+        // o que permite dois agentes jogarem um contra o outro pelo caminho do
+        // humano, em vez de um agente contra três bots.
+        let pedidos = vec![
+            parse_assento("heuristic"),
+            parse_assento("manual"),
+            parse_assento("manual:greedy"),
+        ];
+        assert_eq!(assentos_manuais(&pedidos), vec![1, 2]);
+        // A reserva continua sendo por assento: quem não disse nada fica com o
+        // padrão, quem disse `manual:greedy` fica com o greedy.
+        assert_eq!(pedidos[1].bot, BOT_RESERVA_PADRAO);
+        assert_eq!(pedidos[2].bot, "greedy");
 
-        let b = parse_assento("manual:greedy");
-        assert!(b.manual);
-        assert_eq!(b.bot, "greedy");
-
-        let c = parse_assento("heuristic");
-        assert!(!c.manual);
-        assert_eq!(c.bot, "heuristic");
+        let so_bots = vec![parse_assento("heuristic"), parse_assento("greedy")];
+        assert!(assentos_manuais(&so_bots).is_empty());
     }
 
     #[test]
-    fn so_o_primeiro_manual_pedido_vira_manual_de_verdade() {
+    fn linha_de_stdin_roteia_pelo_prefixo_de_assento() {
+        // Com um manual só, a linha nua vai para ele — compatível com quem já
+        // usava a ferramenta antes do prefixo existir.
+        assert_eq!(separar_assento("{\"type\":\"choice\"}", Some(3)), Some((3, "{\"type\":\"choice\"}")));
+        // Com prefixo, o prefixo manda, mesmo havendo um único manual.
+        assert_eq!(separar_assento("2 {\"type\":\"choice\"}", Some(3)), Some((2, "{\"type\":\"choice\"}")));
+        // Com mais de um manual (unico = None), linha sem prefixo é erro e não
+        // chute: entregar a resposta ao assento errado seria pior que recusar.
+        assert_eq!(separar_assento("{\"type\":\"choice\"}", None), None);
+    }
+
+    #[test]
+    fn mesa_de_quatro_aceita_dois_manuais_e_dois_bots() {
+        // Este teste já afirmou o contrário — que só o PRIMEIRO manual valia —
+        // e a premissa dele era "run_table_blocking aceita uma ligação só".
+        // Aceita uma por assento desde 28/08/2026, então a afirmação virou.
         let pedidos = vec![
             parse_assento("heuristic"),
             parse_assento("manual"),
             parse_assento("manual"),
             parse_assento("random"),
         ];
-        assert_eq!(escolher_assento_manual(&pedidos), Some(1));
+        assert_eq!(assentos_manuais(&pedidos), vec![1, 2]);
 
         // Borda: ninguém pediu manual — mesa 100% bot é uma mesa válida.
         let so_bots = vec![parse_assento("heuristic"), parse_assento("random")];
-        assert_eq!(escolher_assento_manual(&so_bots), None);
+        assert!(assentos_manuais(&so_bots).is_empty());
     }
 
     #[test]
