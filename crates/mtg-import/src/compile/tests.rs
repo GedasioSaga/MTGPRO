@@ -3124,3 +3124,59 @@ fn up_the_beanstalk_entra_e_conjuracao_carta_real() {
     assert_eq!(partes[0], TriggerCondition::EntersBattlefield(Selector::battlefield(Filter::IsSelf)));
     assert!(matches!(partes[1], TriggerCondition::SpellCast(_)));
 }
+
+
+/// Ammit Eternal: "remove all -1/-1 counters from it" — antes desta rodada o
+/// motivo gravado no catálogo era `quantidade 'all'`, porque `parse_amount`
+/// não lê "all" como número (não é: é "o que tiver"). As outras duas
+/// habilidades já compilavam sozinhas; só a quantidade dinâmica faltava.
+#[test]
+fn ammit_eternal_remove_all_no_proprio_compila() {
+    let out = compile_card(
+        &creature(
+            "Ammit Eternal",
+            "3",
+            "2",
+            "Afflict 3 (Whenever this creature becomes blocked, defending player loses 3 life.)\n\
+             Whenever an opponent casts a spell, put a -1/-1 counter on this creature.\n\
+             Whenever this creature deals combat damage to a player, remove all -1/-1 counters from it.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let remove_all = out.def.abilities.iter().any(|a| match a {
+        Ability::Triggered(t) => matches!(
+            &t.effect,
+            Effect::RemoveCounters { kind: CounterKind::MinusOneMinusOne, count: Value::CountersOn(_, _), .. }
+        ),
+        _ => false,
+    });
+    assert!(remove_all, "faltou o remove all: {:?}", out.def.abilities);
+}
+
+/// Coalition Relic: "remove all charge counters from this artifact" tem alvo
+/// "this artifact" — objeto que `selector::parse_object_phrase` ainda não
+/// resolve para `SelfObject` (só entende "~"/"itself"). Negativo deliberado:
+/// prova que `removed_count` sozinho não basta para esta família, e o pedido
+/// de IR fica marcado no motivo, não escondido atrás de um "funcionou".
+#[test]
+fn remove_all_com_this_artifact_continua_fora() {
+    let out = compile_card(
+        &card(
+            "Coalition Relic",
+            "Artifact",
+            "{2}",
+            "{T}: Add one mana of any color.\n\
+             {T}: Put a charge counter on this artifact.\n\
+             At the beginning of your first main phase, remove all charge counters from this \
+             artifact. Add one mana of any color for each charge counter removed this way.",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "\"this artifact\" como objeto ainda não resolve, e a reutilização \
+         de \"removed this way\" também não — não devia compilar: {:?}",
+        out.reason
+    );
+}

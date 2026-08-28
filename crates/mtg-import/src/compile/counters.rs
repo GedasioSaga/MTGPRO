@@ -10,7 +10,7 @@
 //! (`+1/+1`, `-1/-1` nas camadas; `stun` no desvirar) mais os marcadores de
 //! contabilidade pura, que em Magic também não fazem nada sozinhos.
 
-use mtg_core::ir::{Cost, Effect};
+use mtg_core::ir::{Cost, Effect, ObjRef, Value};
 use mtg_core::types::CounterKind;
 
 use crate::parse::{parse_word_number, Parsed, Unsupported};
@@ -24,19 +24,27 @@ use super::text::trim_for_reason;
 /// escrita na própria carta, e não mudam regra nenhuma por conta própria. Se a
 /// habilidade que os conta não compilar, a carta continua fora de qualquer
 /// forma — o marcador sozinho nunca mente.
-const BOOKKEEPING: [&str; 44] = [
+const BOOKKEEPING: [&str; 64] = [
     "age",
+    "aim",
     "arrowhead",
     "blood",
     "brick",
     "cage",
     "credit",
+    "delay",
     "depletion",
     "divinity",
     "doom",
     "dream",
     "echo",
+    "elixir",
+    "eyeball",
     "fade",
+    "fate",
+    "feeding",
+    "flood",
+    "fungus",
     "fuse",
     "gem",
     "gold",
@@ -44,21 +52,34 @@ const BOOKKEEPING: [&str; 44] = [
     "healing",
     "hoofprint",
     "hour",
+    "hourglass",
     "ice",
     "incubation",
     "isolation",
     "javelin",
     "ki",
+    // Marcador de sabedoria de Saga (CR 714): o motor não implementa a
+    // habilidade de capítulo (o gatilho "I —"/"II —" com algarismo romano),
+    // então nenhuma Saga de verdade fica jogável por causa disto sozinho —
+    // mas cartas QUE FALAM de marcador de sabedoria sem SER uma Saga (Garnet,
+    // Princess of Alexandria) continuam podendo contá-lo como qualquer outro.
+    "lore",
+    "mine",
     "mining",
+    "mire",
     "muster",
     "net",
     "oil",
     "omen",
     "ore",
     "page",
+    "pain",
+    "pause",
     "polyp",
     "pressure",
     "quest",
+    "rope",
+    "rust",
     "scream",
     "shell",
     "sleight",
@@ -68,7 +89,11 @@ const BOOKKEEPING: [&str; 44] = [
     "study",
     "task",
     "tide",
+    "time",
     "verse",
+    "vortex",
+    "wage",
+    "wind",
 ];
 
 /// Nome do marcador tal como o oráculo escreve, já em minúsculas.
@@ -102,9 +127,35 @@ pub(super) fn remove_counters(s: &str, t: &mut Targets) -> Parsed<Option<Effect>
         .ok_or_else(|| Unsupported::new(format!("marcador '{}'", trim_for_reason(count_part))))?;
     let kind = counter_kind(kind_word)
         .ok_or_else(|| Unsupported::new(format!("marcador '{kind_word}'")))?;
-    let count = parse_amount(count_word)?;
+    // O alvo entra ANTES da quantidade porque "remove all" precisa saber DE
+    // QUEM ela está falando: ver `removed_count`.
     let target = parse_object_phrase(where_part, t)?;
+    let count = removed_count(count_word, &target, &kind)?;
     Ok(Some(Effect::RemoveCounters { target, kind, count }))
+}
+
+/// "remove a +1/+1 counter" (fixo) ou "remove all pain counters" (tudo o que
+/// tem).
+///
+/// A segunda forma não escreve número nenhum — a quantidade É o que o alvo
+/// carrega, lido na hora (`Value::CountersOn`, o mesmo valor que
+/// `engine/query::eval_value` já resolve para o bônus de P/T por marcador em
+/// `static_ability::pt_bonus_per_counter`). Só fecha quando `target` é UM
+/// objeto: `engine/resolve.rs::Effect::RemoveCounters` calcula a quantidade
+/// UMA VEZ e aplica o mesmo número a cada objeto do alvo, então "remove all
+/// rust counters from all permanents" com `ObjRef::All` somaria o marcador do
+/// campo inteiro e tiraria essa soma de CADA permanente — mais do que ele tem.
+/// Reprovar aqui é o comportamento certo; a carta continua fora, não errada.
+fn removed_count(count_word: &str, target: &ObjRef, kind: &CounterKind) -> Parsed<Value> {
+    if count_word == "all" {
+        return match target {
+            ObjRef::All(_) => {
+                Err(Unsupported::new("quantidade 'all' com alvo de mais de um objeto"))
+            }
+            single => Ok(Value::CountersOn(single.clone(), kind.clone())),
+        };
+    }
+    parse_amount(count_word)
 }
 
 /// Parte "N tipo" da parte que vem depois de "counter(s) `sep`".
@@ -212,5 +263,104 @@ mod remove_counters_cost_tests {
     #[test]
     fn marcador_desconhecido_e_recusado() {
         assert_eq!(remove_counters_cost("remove a shield counter from ~"), None);
+    }
+}
+
+#[cfg(test)]
+mod remove_counters_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use mtg_core::ir::{Filter, Selector};
+
+    fn efeito(par: &str) -> Option<Effect> {
+        let mut t = Targets::default();
+        remove_counters(par, &mut t).expect("não deveria reprovar")
+    }
+
+    /// A forma fixa de sempre continua igual — não é regressão, é a base
+    /// sobre a qual `removed_count` decide "fixo ou tudo o que tem".
+    #[test]
+    fn quantidade_fixa_continua_igual() {
+        let mut t = Targets::default();
+        let out = remove_counters("remove a +1/+1 counter from target creature", &mut t)
+            .expect("não deveria reprovar");
+        assert_eq!(
+            out,
+            Some(Effect::RemoveCounters {
+                target: ObjRef::Target(0),
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::Const(1),
+            })
+        );
+    }
+
+    /// Ammit Eternal: "remove all -1/-1 counters from it" — o motivo real
+    /// gravado no catálogo antes desta regra era `quantidade 'all'`, porque
+    /// `parse_amount` não lê "all" (não é número nenhum, é "o que tiver").
+    /// A quantidade certa é `CountersOn` do PRÓPRIO alvo, lida na resolução —
+    /// nunca um número fixo, porque não há um: a contagem muda de partida
+    /// para partida.
+    #[test]
+    fn remove_all_no_proprio_permanente_conta_o_que_ele_tem() {
+        assert_eq!(
+            efeito("remove all -1/-1 counters from ~"),
+            Some(Effect::RemoveCounters {
+                target: ObjRef::SelfObject,
+                kind: CounterKind::MinusOneMinusOne,
+                count: Value::CountersOn(ObjRef::SelfObject, CounterKind::MinusOneMinusOne),
+            })
+        );
+    }
+
+    /// "remove all pain counters from target creature": o alvo é ESCOLHIDO,
+    /// mas ainda é UM objeto só — `Value::CountersOn(Target(0), ..)` lê o
+    /// marcador do MESMO creature que `target` aponta, porque os dois vêm da
+    /// mesma resolução de `parse_object_phrase` e nunca divergem.
+    #[test]
+    fn remove_all_em_alvo_escolhido_conta_o_alvo() {
+        assert_eq!(
+            efeito("remove all pain counters from target creature"),
+            Some(Effect::RemoveCounters {
+                target: ObjRef::Target(0),
+                kind: CounterKind::Named("pain".to_string()),
+                count: Value::CountersOn(ObjRef::Target(0), CounterKind::Named("pain".to_string())),
+            })
+        );
+    }
+
+    /// "remove all fate counters from all permanents" (Oblivion Stone): o
+    /// alvo é um CONJUNTO, e `Value::CountersOn(All(..), ..)` somaria o
+    /// marcador do campo inteiro — a mesma soma tirada de CADA permanente
+    /// tiraria mais do que cada um tem. Reprova, não aproxima.
+    #[test]
+    fn remove_all_em_conjunto_reprova_em_vez_de_somar() {
+        let mut t = Targets::default();
+        let erro = remove_counters("remove all fate counters from all permanents", &mut t)
+            .expect_err("alvo de mais de um objeto não pode virar CountersOn somado");
+        assert_eq!(erro.reason, "quantidade 'all' com alvo de mais de um objeto");
+    }
+
+    /// "remove all counters from it" — SEM tipo de marcador — continua de
+    /// fora: `CounterKind` só sabe UM tipo por vez, e "todo marcador, de
+    /// qualquer tipo" (Aether Snap, Blitz Leech, Honest Work) não tem como
+    /// virar um `RemoveCounters` só.
+    #[test]
+    fn remove_all_sem_tipo_de_marcador_continua_fora() {
+        let mut t = Targets::default();
+        assert!(remove_counters("remove all counters from it", &mut t).is_err());
+    }
+
+    /// Confere que o seletor por trás de `Target(0)` é mesmo "target
+    /// creature" — não um acidente de índice.
+    #[test]
+    fn alvo_escolhido_e_mesmo_criatura() {
+        use mtg_core::ir::TargetKind;
+        let mut t = Targets::default();
+        remove_counters("remove all pain counters from target creature", &mut t)
+            .expect("não deveria reprovar");
+        assert_eq!(t.specs.len(), 1);
+        let mut esperado = Selector::battlefield(Filter::HasType(mtg_core::types::CardType::Creature));
+        esperado.max = Some(1);
+        assert_eq!(t.specs[0].kind, TargetKind::Object(esperado));
     }
 }

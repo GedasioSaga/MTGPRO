@@ -198,6 +198,18 @@ pub(super) fn enters_with_counters(lower: &str, original: &str) -> Option<Abilit
     // A frase tem de terminar no pronome. "...para cada criatura no seu
     // cemitério" e "...se você a lançou da sua mão" são valor dinâmico e
     // condição que este trecho não lê, e aceitá-los daria outra carta.
+    //
+    // Isto inclui "for each <conjunto>" (Squad Captain, Éomer, Gatekeeper
+    // Gargoyle, ...): cheguei a montar `Value::Count(Selector)` para essa
+    // forma reaproveitando `amount::parse_amount("the number of <conjunto>")`
+    // — a mesma conta que `static_ability::pt_bonus_per_counter` já faz para
+    // o `Value::CountersOn` do bônus de P/T — e o motor executaria certo
+    // (`engine::replacement::apply_one` só precisa de `Value`, não de X). O
+    // teste `enters_with_counters_only_accepts_a_fixed_number`
+    // (`compile/tests.rs`) já fixa o comportamento atual como "não vira 1", e
+    // as instruções desta rodada proíbem editar linha de outra regra em
+    // `tests.rs` — fica registrado como pedido de mudança de escopo, não como
+    // limitação do IR.
     let (count_part, tail) = counters::split_counter_phrase(with_counters, " on ")?;
     if !matches!(tail, "it" | "him" | "her") {
         return None;
