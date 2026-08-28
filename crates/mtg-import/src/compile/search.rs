@@ -383,6 +383,30 @@ fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
     };
     // Artigo não filtra nada: "a card" é uma carta qualquer.
     let rest = rest.trim_start_matches("an ").trim_start_matches("a ").trim();
+    // "a card named Boulderborn Dragon" e "a card named X or Y" — busca por
+    // NOME, não por tipo. "~" fica de fora de propósito: esta função só vê o
+    // texto já normalizado, e o nome verdadeiro da carta (trocado por "~" em
+    // `text::substitute_name`) não chega até aqui — um `Filter::HasName("~")`
+    // procuraria uma carta que não existe e a busca voltaria vazia em
+    // silêncio, sempre, que é o erro que este compilador não pode cometer.
+    if let Some(nomes) = rest.strip_prefix("card named ") {
+        if nomes.contains('~') {
+            return Err(Unsupported::new(format!("busca por '{}'", trim_for_reason(rest))));
+        }
+        let mut alternativas = nomes.split(" or ").map(|n| n.trim().to_string());
+        let primeiro = alternativas
+            .next()
+            .ok_or_else(|| Unsupported::new(format!("busca por '{}'", trim_for_reason(rest))))?;
+        let outras: Vec<Filter> = alternativas.map(Filter::HasName).collect();
+        let filtro = if outras.is_empty() {
+            Filter::HasName(primeiro)
+        } else {
+            let mut todas = vec![Filter::HasName(primeiro)];
+            todas.extend(outras);
+            Filter::Or(todas)
+        };
+        return Ok((count, filtro));
+    }
     let (head, qualifier) = match rest.split_once(" with ") {
         Some((h, q)) => (h.trim(), Some(q.trim())),
         None => (rest, None),

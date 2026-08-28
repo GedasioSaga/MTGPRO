@@ -1588,6 +1588,63 @@ fn destino_duplo_exige_contagem_dois() {
     assert!(!out.playable, "destino duplo com contagem != 2 não é frase real");
 }
 
+/// "a card named X or Y" é filtro por NOME — Dragonstorm Forecaster procura
+/// uma entre duas cartas específicas, não um tipo de carta.
+#[test]
+fn buscar_carta_por_nome_com_alternativa() {
+    let out = compile_card(
+        &creature(
+            "Dragonstorm Forecaster",
+            "2",
+            "2",
+            "{2}, {T}: Search your library for a card named Dragonstorm Globe or Boulderborn Dragon, reveal it, put it into your hand, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Activated(a)) = out.def.abilities.first() else {
+        panic!("esperava ativada, veio {:?}", out.def.abilities);
+    };
+    let Effect::Sequence(steps) = &a.effect else {
+        panic!("esperava sequência, veio {:?}", a.effect);
+    };
+    assert_eq!(
+        steps[0],
+        Effect::SearchLibrary {
+            count: Value::Const(1),
+            filter: Filter::Or(vec![
+                // O reconhecedor lê o texto já em minúsculas; a comparação no
+                // motor (`view.name().eq_ignore_ascii_case`) não liga para
+                // caixa, então o nome guardado em minúsculas ainda acha a
+                // carta certa.
+                Filter::HasName("dragonstorm globe".to_string()),
+                Filter::HasName("boulderborn dragon".to_string()),
+            ]),
+            player: PlayerRef::You,
+            dest: SearchDest::Hand,
+        }
+    );
+}
+
+/// Autorreferência ("a card named ~") fica de fora: `text::substitute_name` já
+/// trocou o nome verdadeiro por "~" antes de qualquer reconhecedor ver a
+/// frase, e um `Filter::HasName("~")` procuraria uma carta que não existe — a
+/// busca voltaria vazia sempre, em silêncio, o erro que este compilador não
+/// pode cometer. Fica `Unsupported` até o nome verdadeiro chegar até aqui.
+#[test]
+fn buscar_carta_por_nome_de_si_mesma_fica_fora() {
+    let out = compile_card(
+        &creature(
+            "Screaming Seahawk",
+            "2",
+            "2",
+            "Flying\nWhen this creature enters, you may search your library for a card named Screaming Seahawk, reveal it, put it into your hand, then shuffle.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "\"~\" não é o nome verdadeiro da carta");
+}
+
 /// Dano por frase em vez de número: o valor é lido do estado na resolução.
 #[test]
 fn dano_igual_ao_poder_vira_valor_calculado() {
