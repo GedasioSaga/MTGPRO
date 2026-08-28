@@ -4514,3 +4514,107 @@ fn until_outro_alvo_sair_nao_e_ate_a_fonte_sair() {
         out.def.abilities
     );
 }
+
+
+/// Extinguish All Hope: "nonenchantment" faltava no léxico de adjetivo, e
+/// nenhum outro tipo de carta negado ("nonartifact", "noncreature"...) casa a
+/// mesma frase — "destroy all nonenchantment creatures" caía com o motivo
+/// absurdo `substantivo 'nonenchantment'`, como se a palavra fosse o
+/// substantivo da frase. (28/08/2026)
+#[test]
+fn nonenchantment_nega_o_tipo_encantamento() {
+    let out = compile_card(
+        &card("Extinguish All Hope", "Sorcery", "{4}{B}{B}", "Destroy all nonenchantment creatures."),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Destroy {
+            target: ObjRef::All(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::And(vec![
+                    Filter::Not(Box::new(Filter::HasType(CardType::Enchantment))),
+                    Filter::HasType(CardType::Creature),
+                ]),
+                owner_scope: None,
+                max: None,
+            }),
+            no_regeneration: false,
+        })
+    );
+}
+
+/// Vanishing Verse: "monocolored" não precisa de contador de cor novo no
+/// IR — CR 202.2 já define "uma cor" como "não incolor e não multicolor", e os
+/// dois já existem como `Filter` que o motor executa (`view.colors()`). Antes
+/// desta regra a palavra caía como substantivo desconhecido, mesmo a frase
+/// sendo trivial fora dela. (28/08/2026)
+#[test]
+fn monocolored_e_nao_incolor_e_nao_multicolor() {
+    let out = compile_card(&card("Vanishing Verse", "Instant", "{W}{B}", "Exile target monocolored permanent."), 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_targets[0].kind,
+        TargetKind::Object(Selector {
+            zone: ZoneScope::Battlefield,
+            // "permanent" sem mais nada é `Filter::Any` (mesmo acordo de
+            // `spell_object_filter`/`graveyard_filter`: o substantivo neutro
+            // continua presente no `And`, só não estreita o conjunto) — por
+            // isso o adjetivo entra ANTES dele, não sozinho.
+            filter: Filter::And(vec![
+                Filter::And(vec![
+                    Filter::Not(Box::new(Filter::Colorless)),
+                    Filter::Not(Box::new(Filter::Multicolored)),
+                ]),
+                Filter::Any,
+            ]),
+            owner_scope: None,
+            max: Some(1),
+        })
+    );
+}
+
+/// Agent Phil Coulson: "hero" era o contraponto que faltava de "villain"
+/// (mesmo conjunto Marvel, mesmo crivo de `type_line_text` do bulk) — sem ele
+/// "each other Hero you control" caía com o motivo `substantivo 'hero'`,
+/// tratando a criatura como se fosse o sujeito da frase. (28/08/2026)
+#[test]
+fn hero_e_subtipo_do_lexico() {
+    let out = compile_card(
+        &creature(
+            "Agent Phil Coulson",
+            "2",
+            "2",
+            "Vigilance\n{T}: Put a +1/+1 counter on each other Hero you control.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let activated: Vec<_> = out
+        .def
+        .abilities
+        .iter()
+        .filter_map(|a| match a {
+            Ability::Activated(a) => Some(a),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(activated.len(), 1);
+    let Effect::AddCounters { target: ObjRef::All(sel), .. } = &activated[0].effect else {
+        panic!("esperava AddCounters sobre um conjunto: {:?}", activated[0].effect);
+    };
+    assert_eq!(sel.filter, Filter::And(vec![Filter::IsOther, Filter::HasSubtype("Hero".to_string())]));
+    assert_eq!(sel.owner_scope, Some(PlayerRef::You));
+}
+
+/// Teste negativo: "noncolorless" não é grafia de oráculo nenhuma (a carta
+/// sempre diz "colorless" puro, nunca a negação dele) — continua reprovando
+/// como substantivo desconhecido, e não deve colar por acidente em nenhum dos
+/// braços novos de `adjective_filter`.
+#[test]
+fn noncolorless_nao_e_palavra_do_lexico() {
+    let out = compile_card(&card("Teste", "Instant", "{1}{U}", "Exile target noncolorless permanent."), 0);
+    assert!(!out.playable);
+    assert_eq!(out.reason.as_deref(), Some("substantivo 'noncolorless'"));
+}

@@ -950,9 +950,28 @@ fn adjective_filter(word: &str) -> Option<Filter> {
         ]),
         "colorless" => Filter::Colorless,
         "multicolored" => Filter::Multicolored,
+        // "monocolored" (Sultai Charm, Vanishing Verse, Emergent Ultimatum...)
+        // não tem contador de cor no IR — mas não precisa: uma cor é
+        // exatamente "não incolor e não multicolor" (CR 202.2), e os dois já
+        // são `Filter` executado pelo motor. Nenhum vocabulário novo, só a
+        // palavra que faltava no léxico. (28/08/2026)
+        "monocolored" => Filter::And(vec![
+            Filter::Not(Box::new(Filter::Colorless)),
+            Filter::Not(Box::new(Filter::Multicolored)),
+        ]),
         "nonland" => Filter::Not(Box::new(Filter::HasType(CardType::Land))),
         "noncreature" => Filter::Not(Box::new(Filter::HasType(CardType::Creature))),
         "nonartifact" => Filter::Not(Box::new(Filter::HasType(CardType::Artifact))),
+        // "nonenchantment permanent" (Extinguish All Hope, Skybind, Coeurl...),
+        // "noninstant"/"nonsorcery" (Yet Another Aether Vortex) e "nonbattle"
+        // (Invasion of Tolvada): os mesmos cinco tipos de carta que já tinham
+        // negação, só faltavam os que a amostra de 28/08/2026 não tinha visto
+        // ainda. `CardType` não ganhou variante nova — é o mesmo `HasType`
+        // negado que as três linhas de cima já usam.
+        "nonenchantment" => Filter::Not(Box::new(Filter::HasType(CardType::Enchantment))),
+        "noninstant" => Filter::Not(Box::new(Filter::HasType(CardType::Instant))),
+        "nonsorcery" => Filter::Not(Box::new(Filter::HasType(CardType::Sorcery))),
+        "nonbattle" => Filter::Not(Box::new(Filter::HasType(CardType::Battle))),
         "nonbasic" => Filter::Not(Box::new(Filter::HasSupertype(Supertype::Basic))),
         "nonlegendary" => Filter::Not(Box::new(Filter::HasSupertype(Supertype::Legendary))),
         _ => {
