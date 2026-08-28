@@ -412,9 +412,22 @@ fn transform_front_that_names_the_other_face_is_not_playable() {
 }
 
 #[test]
-fn a_siege_is_blocked_even_without_saying_transform() {
-    // "Invasion of Alara": CR 310.9 lança a face de trás quando sai o
-    // último contador de defesa. O texto da frente não avisa nada disso.
+fn a_siege_with_a_faithful_front_trigger_is_playable_like_the_catalog_already_accepts() {
+    // MUDOU DE SENTIDO em 28/08 — a premissa original ("Siege sem a face de
+    // trás nunca faz o que a carta faz") nunca foi uma regra do compilador:
+    // era o efeito colateral de UMA frase que ainda não tinha IR. O catálogo
+    // real já tem Siege jogável com gatilho de entrada tão simples quanto este
+    // — "Invasion of Dominaria // Serra Faithkeeper" ("When this Siege enters,
+    // you gain 4 life and draw a card.") e "Invasion of Xerex // Vertex
+    // Paladin" ("...return up to one target creature...") compilam há muito
+    // tempo, porque `compile_every_face` (compile/faces.rs) trata o gatilho de
+    // entrada do Siege exatamente como o de uma criatura — não há bloqueio
+    // estrutural de "battle" nesse caminho (`layout_gate`, que TEM o check de
+    // `type_depends_on_other_face`, só roda para os layouts que não compilam
+    // todas as faces). "it deals N damage to any target" generalizado em
+    // `effect::damage_source_prefix` (28/08/2026) apenas alcança esta Siege
+    // sintética pela MESMA porta por onde as duas reais acima já entravam —
+    // não abre porta nova nenhuma.
     let front = face(
         "Invasion of Somewhere",
         "{2}{R}",
@@ -423,18 +436,8 @@ fn a_siege_is_blocked_even_without_saying_transform() {
     );
     let back = face("Aftermath", "", "Creature \u{2014} Horror", "Haste");
     let out = compile_card(&two_faced("transform", front, back), 0);
-    // MUDOU DE SENTIDO em 21/08 — ver `transform_front_...`.
-    //
-    // Continua não jogável, e continua certo: CR 310.9 manda lançar a face de
-    // trás quando sai o último contador de defesa, e o motor não tem contador
-    // de defesa. Mas o motivo agora é o GATILHO da frente, que é o primeiro
-    // texto sem IR — não mais o layout.
-    assert!(!out.playable, "Siege sem a face de trás nunca faz o que a carta faz");
-    let why = out.reason.unwrap_or_default();
-    assert!(
-        !why.contains("layout"),
-        "layout deixou de ser bloqueio de Siege; veio: {why}"
-    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert!(out.faces.is_some(), "Siege de duas faces joga com o FaceSet montado");
 }
 
 #[test]
@@ -688,16 +691,23 @@ fn modal_with_targets_inside_a_trigger_is_rejected() {
 
 #[test]
 fn modal_headers_without_a_fixed_count_stay_unsupported() {
-    // "one or both" é uma faixa, não uma contagem; aproximar trocaria a carta.
+    // "choose one or both" SAIU deste teste em 28/08/2026: deixou de ser uma
+    // faixa sem contagem fixa porque `effect::parse_choose_one_or_both`
+    // (compile/effect.rs) passou a reescrevê-la em três opções mutuamente
+    // exclusivas — "só a primeira", "só a segunda" e "as duas" — com
+    // `choose: 1` fixo entre elas; a cobertura dessa forma agora mora em
+    // `compile::effect::tests_choose_one_or_both`. "one or more" continua sem
+    // contagem fixa nenhuma (o teto pode ser qualquer tamanho da lista de
+    // modos), e por isso é quem prova esta trava agora.
     let c = card(
-        "Test Both",
+        "Test Or More",
         "Sorcery",
         "{3}{U}",
-        "Choose one or both \u{2014}\n\u{2022} Draw a card.\n\u{2022} You gain 2 life.",
+        "Choose one or more \u{2014}\n\u{2022} Draw a card.\n\u{2022} You gain 2 life.",
     );
     let out = compile_card(&c, 0);
     assert!(!out.playable);
-    assert_eq!(out.reason.as_deref(), Some("modal 'choose one or both \u{2014}'"));
+    assert_eq!(out.reason.as_deref(), Some("modal 'choose one or more \u{2014}'"));
 }
 
 #[test]

@@ -89,6 +89,13 @@ pub(super) fn parse_effect_block(lower: &str, targets: &mut Targets) -> Parsed<E
 fn parse_modal(lower: &str) -> Parsed<Effect> {
     let mut parts = lower.split(MODE_BULLET);
     let head = parts.next().unwrap_or_default().trim();
+    // "Choose one or both" é a única forma solta pelo `match` de baixo: a
+    // contagem não é fixa, e por isso pede uma reescrita própria em vez de
+    // mais um braço de `modal_choose`. Ver o comentário de
+    // `parse_choose_one_or_both`.
+    if is_choose_one_or_both(head) {
+        return parse_choose_one_or_both(parts, head);
+    }
     let choose = modal_choose(head).ok_or_else(|| {
         Unsupported::text(format!("modal '{}'", trim_for_reason(head)), head)
     })?;
@@ -113,9 +120,12 @@ fn parse_modal(lower: &str) -> Parsed<Effect> {
 }
 
 /// Quantos modos o cabeçalho manda escolher. `None` em tudo que a contagem
-/// fixa não expressa — "choose one or both", "choose one or more", "choose up
-/// to one", "choose one at random" —, porque aproximar a contagem trocaria a
-/// carta por outra parecida.
+/// fixa não expressa — "choose one or more", "choose up to one", "choose one
+/// at random" —, porque aproximar a contagem trocaria a carta por outra
+/// parecida. "choose one or both" tem `None` aqui pelo mesmo motivo, mas sai
+/// tratado à parte em [`is_choose_one_or_both`] — ver o comentário de
+/// [`parse_choose_one_or_both`] para o porquê de valer a reescrita e as outras
+/// formas não.
 fn modal_choose(head: &str) -> Option<u8> {
     match head.trim_end_matches(['\u{2014}', '-', ' ']).trim() {
         "choose one" => Some(1),
@@ -123,6 +133,93 @@ fn modal_choose(head: &str) -> Option<u8> {
         "choose three" => Some(3),
         _ => None,
     }
+}
+
+/// Cabeçalho exato "choose one or both", sem cauda. Cabeçalho com frase extra
+/// depois ("... choose one or both. Each mode must target a different
+/// player.", família Mikey & Mona) fica de fora de propósito: essa restrição
+/// adicional (CR 601.2b, "cada modo tem de ter alvo diferente") não tem
+/// representação no IR, e aceitar a carta sem ela deixaria o motor escolher o
+/// MESMO jogador para os dois modos — legal para o motor, ilegal pela carta.
+fn is_choose_one_or_both(head: &str) -> bool {
+    head.trim_end_matches(['\u{2014}', '-', ' ']).trim() == "choose one or both"
+}
+
+/// "Choose one or both —" seguido de EXATAMENTE dois modos.
+///
+/// `Effect::Modal`/`Effect::ModalTargeted` guardam `choose: u8`, uma contagem
+/// FIXA (CR 601.2b: o controlador escolhe sempre os mesmos `choose` modos) —
+/// e "um ou os dois" não é uma contagem, são duas. `choose: 1` perderia a
+/// opção de fazer os dois; `choose: 2` obrigaria os dois sempre. Nenhuma das
+/// duas é aproximação aceitável, e por isso esta forma não é mais um braço de
+/// [`modal_choose`].
+///
+/// A saída fiel reescreve a escolha em TRÊS opções mutuamente exclusivas e
+/// exaustivas — "só o primeiro modo", "só o segundo" e "os dois, nessa ordem"
+/// — e pede `choose: 1` dentre elas. As três juntas cobrem exatamente os
+/// mesmos resultados que "um ou ambos" permite, nem mais nem menos: isto não é
+/// aproximação, é a MESMA escolha, só escrita numa forma que a contagem fixa
+/// do IR consegue carregar.
+///
+/// A opção "os dois" reaproveita o mecanismo que já junta duas FRASES dentro
+/// de um modo só — `parse_effect_block` recebe um `&mut Targets` e cada frase
+/// empurra nele, então rodar o segundo modo com o coletor do primeiro já
+/// preenchido faz o índice dele continuar certo sem que este arquivo saiba
+/// quantos alvos o primeiro consumiu. Nenhuma aritmética de posição escrita à
+/// mão: quem conta continua sendo `Targets`, o único lugar que sabe contar
+/// (mesma garantia com que `divide_damage` e `then_sequence` já contam com
+/// ela). A checagem de `grew` é o cinto de segurança: se o segundo modo, ao
+/// ver o alvo do primeiro já no coletor, resolvesse uma anáfora para ELE em
+/// vez de criar o seu próprio (o que só aconteceria se o modo sozinho já não
+/// compilasse — `effect_second` teria voltado `Err` antes de chegar aqui), o
+/// número de alvos novos divergiria do modo isolado, e a carta cai em
+/// `Unsupported` em vez de ficar com um alvo a menos em silêncio.
+fn parse_choose_one_or_both<'a>(
+    parts: impl Iterator<Item = &'a str>,
+    head: &str,
+) -> Parsed<Effect> {
+    let bodies: Vec<&str> =
+        parts.map(str::trim).map(strip_mode_label).filter(|b| !b.is_empty()).collect();
+    let [first, second] = bodies.as_slice() else {
+        return Err(Unsupported::text(format!("modal '{}'", trim_for_reason(head)), head));
+    };
+
+    let mut t_first = Targets::default();
+    let effect_first = parse_effect_block(first, &mut t_first)?;
+    let first_len = t_first.specs.len();
+
+    let mut t_second = Targets::default();
+    let effect_second = parse_effect_block(second, &mut t_second)?;
+
+    // "Os dois": o segundo modo recompila com os alvos do primeiro já no
+    // coletor — `push_spec` é a mesma API que qualquer reconhecedor de alvo
+    // usa, então nenhum campo privado de `Targets` precisa ser tocado daqui.
+    let mut t_both = Targets::default();
+    for spec in &t_first.specs {
+        t_both.push_spec(spec.clone())?;
+    }
+    let effect_second_in_both = parse_effect_block(second, &mut t_both)?;
+    if t_both.specs.len() - first_len != t_second.specs.len() {
+        return Err(Unsupported::text(
+            format!("modal '{}': segundo modo depende do primeiro", trim_for_reason(head)),
+            head,
+        ));
+    }
+
+    let options = vec![
+        ModalOption { label: capitalize(first), targets: t_first.specs, effect: effect_first.clone() },
+        ModalOption { label: capitalize(second), targets: t_second.specs, effect: effect_second },
+        ModalOption {
+            label: format!("{} {}", capitalize(first), capitalize(second)),
+            targets: t_both.specs,
+            effect: Effect::Sequence(vec![effect_first, effect_second_in_both]),
+        },
+    ];
+    if options.iter().any(|o| !o.targets.is_empty()) {
+        return Ok(Effect::ModalTargeted { choose: 1, options });
+    }
+    let plain = options.into_iter().map(|o| (o.label, o.effect)).collect();
+    Ok(Effect::Modal { choose: 1, options: plain })
 }
 
 /// "cure wounds — you gain 2 life": o nome do modo é decorativo, da mesma
@@ -371,9 +468,9 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     // "divided as you choose among" é sintaxe própria — nem vítima simples nem
     // composta serve para ela — e por isso é tentada antes de qualquer outro
     // corte de `rest`, pelo mesmo motivo que `creature_source_damage` vem
-    // primeiro: ela também casa "~ deals ", e deixá-la cair no ramo genérico a
-    // faria virar "damage equal to X to Y" com "Y" sendo a frase inteira de
-    // contagem, que não é vítima nenhuma.
+    // primeiro: ela também casa o mesmo prefixo de sujeito (`damage_source_prefix`),
+    // e deixá-la cair no ramo genérico faria virar "damage equal to X to Y" com
+    // "Y" sendo a frase inteira de contagem, que não é vítima nenhuma.
     if let Some(effect) = divide_damage(s, t)? {
         return Ok(Some(effect));
     }
@@ -384,7 +481,7 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     if let Some(effect) = damage_to_target_player_referencing_itself(s, t)? {
         return Ok(Some(effect));
     }
-    let Some(rest) = s.strip_prefix("~ deals ") else {
+    let Some(rest) = damage_source_prefix(s, t) else {
         return Ok(None);
     };
     // "damage equal to X to Y": o valor vem antes da vítima e nenhum dos dois
@@ -412,6 +509,36 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     };
     let amount = parse_amount(amount_text)?;
     deal_to(amount, victim, t).map(Some)
+}
+
+/// O sujeito de uma frase de dano: "~ deals " é a fonte de sempre; "it deals "
+/// é a MESMA frase com o sujeito retomado por pronome (Goblin Chainwhirler,
+/// "when this creature enters, it deals 1 damage to each opponent...";
+/// Skysovereign, Consul Flagship, "whenever ~ enters or attacks, it deals 3
+/// damage to target creature..." — texto real, 28/08/2026).
+///
+/// `it_deals_damage` (acima) já paga o preço de resolver o antecedente de "it"
+/// para a forma "equal to its power", porque ali o valor da PRÓPRIA fonte
+/// importa para o `Value`. Aqui embaixo — quantidade fixa ou quantidade que não
+/// fala da fonte — a fonte não aparece em `Effect::DealDamage`/
+/// `DealDamageToPlayer` de jeito nenhum (só quantidade e vítima), então
+/// resolver "it" não serve para calcular nada: serve só para provar que "it"
+/// TEM referência de verdade antes de aceitar a frase. Sem antecedente
+/// (`parse_object_phrase` erra), a frase continua fora — não vira `~` por
+/// adivinhação.
+fn damage_source_prefix<'a>(s: &'a str, t: &mut Targets) -> Option<&'a str> {
+    if let Some(rest) = s.strip_prefix("~ deals ") {
+        return Some(rest);
+    }
+    let rest = s.strip_prefix("it deals ")?;
+    let mark = t.specs.len();
+    match parse_object_phrase("it", t) {
+        Ok(_) => Some(rest),
+        Err(_) => {
+            t.specs.truncate(mark);
+            None
+        }
+    }
 }
 
 /// "target creature you control deals damage equal to its power to <vítima>"
@@ -581,7 +708,12 @@ const MAX_DIVIDE_TARGETS: i32 = 6;
 /// escondendo que o texto ENTENDIDO é exatamente "divided as you choose
 /// among", só a extensão de "any number" que falta no IR.
 fn divide_damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
-    let Some(rest) = s.strip_prefix("~ deals ") else {
+    // "it deals" entra pelo mesmo motivo de `damage_source_prefix`: a fonte
+    // não aparece em `Effect::DivideDamage` (só total e posições), então
+    // resolver "it" aqui serve só para provar antecedente — Inferno Titan,
+    // Gang of Devils, Mogg Mob (texto real, 28/08/2026: "whenever ~ enters or
+    // attacks, it deals 3 damage divided as you choose among ...").
+    let Some(rest) = damage_source_prefix(s, t) else {
         return Ok(None);
     };
     const MARKER: &str = " damage divided as you choose among ";
@@ -2051,6 +2183,229 @@ mod tests_it_deals_damage {
             "sem antecedente não podia entrar jogável: {:?}",
             out.def.spell_effect
         );
+    }
+
+    /// Gibbering Fiend, texto real: quantidade CONSTANTE (não "equal to its
+    /// power") com sujeito "it" — a generalização de `damage_source_prefix`,
+    /// não mais o caso estreito de `it_deals_damage`. A fonte resolvida não
+    /// aparece no efeito: só quantidade e vítima importam aqui.
+    ///
+    /// `!second_pass` é a prova de que quem compilou foi ESTE arquivo — sem
+    /// ela o teste continuaria verde mesmo que `damage_source_prefix` nunca
+    /// tivesse sido escrita, porque `mtg_oracle::effects::damage_subject`
+    /// também aceita "it deals" (com um "it" incondicional, sem checar
+    /// antecedente nenhum) e resolveria a carta sozinho na segunda passada.
+    #[test]
+    fn constant_amount_with_pronoun_subject_reads_the_trigger_antecedent() {
+        let out = compile_card(
+            &creature("Gibbering Fiend", "When this creature enters, it deals 1 damage to each opponent."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(!out.second_pass, "tinha de vir deste compilador, nao do mtg-oracle");
+        assert_eq!(
+            triggered_effect(&out),
+            &Effect::DealDamageToPlayer {
+                amount: Value::Const(1),
+                player: mtg_core::ir::PlayerRef::Opponents,
+            }
+        );
+    }
+
+    /// Inferno Titan, texto real: o mesmo sujeito pronominal generaliza para
+    /// `divide_damage` também — a fonte não aparece em
+    /// `Effect::DivideDamage` (só total e posições), pelo mesmo motivo da
+    /// quantidade constante acima. Gatilho de "enters or attacks", como
+    /// `it_deals_damage` já teria, mas para a faixa "one, two, or three"
+    /// dividida, que só `divide_damage` sabe ler.
+    #[test]
+    fn pronoun_subject_generalizes_to_divide_damage() {
+        let out = compile_card(
+            &creature(
+                "Inferno Titan",
+                "Whenever this creature enters or attacks, it deals 3 damage divided as you choose among one, two, or three targets.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(!out.second_pass, "tinha de vir deste compilador, nao do mtg-oracle");
+        assert_eq!(
+            triggered_effect(&out),
+            &Effect::DivideDamage { total: Value::Const(3), targets: vec![0, 1, 2] }
+        );
+    }
+
+    /// TRAVA A RECUSA, e o limite documentado da família. Mouser Foundry,
+    /// texto real: dentro de habilidade ATIVADA cujo custo sacrifica "this
+    /// creature", não há NENHUM sinal que ligue "it" à fonte —
+    /// `cost::sacrifice_self` é `fn(&str) -> Option<Parsed<Cost>>`, sem
+    /// `&mut Targets`, então a cláusula de custo nunca chama
+    /// `t.note_self_object()` (mesma lacuna documentada no comentário de
+    /// `it_deals_damage`, para a forma "equal to its power"). Este arquivo
+    /// continua recusando a frase — o que o motor entrega playable aqui vem
+    /// da segunda passada (`mtg_oracle`, que resolve "it" incondicionalmente
+    /// para `SelfObject` quando não há alvo anterior), não deste compilador.
+    #[test]
+    fn constant_amount_inside_activated_ability_still_declines_here() {
+        let out = compile_card(
+            &creature(
+                "Probe Mouser Foundry",
+                "{4}{R}, Sacrifice this creature: It deals 3 damage to target creature.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(
+            out.second_pass,
+            "sem antecedente de custo, ESTE compilador tinha de recusar e deixar para o mtg-oracle"
+        );
+    }
+
+    /// TRAVA A RECUSA. Quantidade constante com sujeito "it" mas SEM
+    /// antecedente nenhum, com vítima COMPOSTA ("each creature and each
+    /// player") — a única forma de provar a recusa deste arquivo sem que a
+    /// segunda passada (`mtg_oracle`) resgate a carta por outro caminho: o
+    /// vocabulário de vítima composta é só de [`compound_victim`] (deste
+    /// arquivo), e `mtg_oracle::effects::phrases` não lê "and" dentro do
+    /// sintagma de vítima — as duas recusam pelo mesmo motivo, cada uma com
+    /// o seu.
+    #[test]
+    fn constant_amount_without_any_antecedent_still_rejects() {
+        let out = compile_card(
+            &spell(
+                "Probe Sem Antecedente Constante",
+                "It deals 3 damage to each creature and each player.",
+            ),
+            0,
+        );
+        assert!(
+            !out.playable,
+            "sem antecedente não podia entrar jogável: {:?}",
+            out.def.spell_effect
+        );
+    }
+}
+
+/// Família "choose one or both" (`parse_choose_one_or_both`). Módulo próprio
+/// pelo mesmo motivo dos de cima: sessão paralela editando este arquivo na
+/// mesma rodada. (28/08/2026)
+#[cfg(test)]
+mod tests_choose_one_or_both {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::ir::{Effect, ObjRef, Value};
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some("Instant".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Criatura, para o gatilho de "when this creature enters" — texto de
+    /// permanente é lido pelo caminho de `Ability`, não de `spell_effect`.
+    fn creature(name: &str, mana: &str, text: &str) -> ScryfallCard {
+        let mut c = spell(name, mana, text);
+        c.type_line = Some("Creature \u{2014} Human".to_string());
+        c.power = Some("2".to_string());
+        c.toughness = Some("2".to_string());
+        c
+    }
+
+    /// Winterflame, texto real: os dois modos têm alvo PRÓPRIO — é o caso que
+    /// prova a reindexação do segundo modo na opção "os dois", o núcleo desta
+    /// família. `choose: 1` entre TRÊS opções, não duas, é a marca de que a
+    /// reescrita aconteceu.
+    #[test]
+    fn winterflame_reads_three_options_with_reindexed_second_target() {
+        let out = compile_card(
+            &spell(
+                "Winterflame",
+                "{1}{U}",
+                "Choose one or both \u{2014}\n\u{2022} Tap target creature.\n\u{2022} Winterflame deals 2 damage to target creature.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::ModalTargeted { choose, options }) = out.def.spell_effect.as_ref() else {
+            panic!("esperava ModalTargeted, veio {:?}", out.def.spell_effect);
+        };
+        assert_eq!(*choose, 1);
+        assert_eq!(options.len(), 3, "só o primeiro, só o segundo, e os dois");
+        assert_eq!(options[0].targets.len(), 1);
+        assert!(matches!(options[0].effect, Effect::Tap { target: ObjRef::Target(0) }));
+        assert_eq!(options[1].targets.len(), 1);
+        assert!(matches!(
+            options[1].effect,
+            Effect::DealDamage { amount: Value::Const(2), target: ObjRef::Target(0) }
+        ));
+        // A opção "os dois" é quem prova a reindexação: o alvo do segundo modo
+        // continua no índice 1, depois do único alvo do primeiro.
+        assert_eq!(options[2].targets.len(), 2);
+        assert_eq!(
+            options[2].effect,
+            Effect::Sequence(vec![
+                Effect::Tap { target: ObjRef::Target(0) },
+                Effect::DealDamage { amount: Value::Const(2), target: ObjRef::Target(1) },
+            ])
+        );
+    }
+
+    /// Deafening Clarion, texto real: NENHUM dos dois modos pede alvo — a
+    /// família cai em `Effect::Modal`, não `ModalTargeted`, porque a distinção
+    /// entre as duas variantes (feita pelo mesmo teste de "algum modo tem
+    /// alvo?" que `parse_modal` já usa) continua valendo para a opção "os
+    /// dois" também.
+    #[test]
+    fn deafening_clarion_without_any_target_stays_plain_modal() {
+        let out = compile_card(
+            &spell(
+                "Deafening Clarion",
+                "{2}{R}{W}",
+                "Choose one or both \u{2014}\n\u{2022} Deafening Clarion deals 3 damage to each creature.\n\u{2022} Creatures you control gain lifelink until end of turn.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Modal { choose, options }) = out.def.spell_effect.as_ref() else {
+            panic!("esperava Modal, veio {:?}", out.def.spell_effect);
+        };
+        assert_eq!(*choose, 1);
+        assert_eq!(options.len(), 3);
+        assert!(out.def.spell_targets.is_empty());
+    }
+
+    /// TRAVA A RECUSA — Mikey & Mona, Mutant Sitters, texto real: "each mode
+    /// must target a different player" é restrição adicional (CR 601.2b) que
+    /// o IR não carrega. Aceitar a carta sem ela deixaria o motor escolher o
+    /// MESMO jogador para os dois modos — legal para o motor, ilegal pela
+    /// carta impressa. `is_choose_one_or_both` só casa o cabeçalho EXATO, e
+    /// por isso esta cauda extra faz a carta continuar reprovando.
+    #[test]
+    fn each_mode_targets_a_different_player_still_rejects() {
+        let out = compile_card(
+            &creature(
+                "Probe Mikey e Mona",
+                "{1}{U}{R}",
+                "When this creature enters, choose one or both. Each mode must target a different player.\n\u{2022} Target player draws two cards.\n\u{2022} Target player creates two Treasure tokens.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "restrição sem representação no IR não podia entrar jogável: {:?}", out.def.spell_effect);
     }
 }
 
