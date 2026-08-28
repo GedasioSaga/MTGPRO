@@ -791,13 +791,38 @@ fn perguntar(request: &Request) -> String {
             format!("Distribuir {total} de dano de combate")
         }
         Request::OrderTriggers { .. } => "Ordenar os gatilhos".to_string(),
-        Request::ConfirmOptional { prompt, .. } => prompt.clone(),
-        Request::ChooseModes { prompt, .. } => prompt.clone(),
-        Request::SelectObjects { prompt, .. } => prompt.clone(),
+        Request::ConfirmOptional { prompt, .. } => substituir_til(prompt),
+        Request::ChooseModes { prompt, .. } => substituir_til(prompt),
+        Request::SelectObjects { prompt, .. } => substituir_til(prompt),
         Request::ChooseColor { .. } => "Escolher uma cor".to_string(),
         Request::ArrangeCards { .. } => "Organizar as cartas".to_string(),
         Request::GameOver => "Partida encerrada".to_string(),
     }
+}
+
+/// Troca o placeholder de auto-referência do template de oráculo ("~", que
+/// CR 201.4 usa para "esta carta") por um texto genérico legível.
+///
+/// Defeito de texto (achado 2, `docs/partidas/mesa-2.md`: prompt cru
+/// `"When ~ enters, you may search your library..."`, o `~` nunca virando
+/// o nome da carta numa interface toda em português). Esta função resolve
+/// só a METADE do defeito que dá para resolver de dentro deste arquivo: o
+/// símbolo `~` literal, que sem isto chega à tela do jeito que o motor
+/// entende internamente (auto-referência), sem significado nenhum para
+/// quem está jogando.
+///
+/// A outra metade — TRADUZIR o inglês, e trocar `~` pelo NOME de verdade da
+/// carta (`"Fountainport Bell"`, não `"esta carta"`) — exige saber qual
+/// objeto está sendo resolvido, e essa informação já se perdeu quando o
+/// prompt chega até aqui: `Request::ConfirmOptional`/`ChooseModes`/
+/// `SelectObjects` (`mtg-core/src/action.rs`) carregam só `String`, sem
+/// `ObjectId` de fonte, e `engine::stack::resolve_top` já tirou o item da
+/// pilha (`pop()`) antes de pedir a confirmação/seleção — não sobra nada em
+/// `game.state.stack` para este arquivo espiar. Resolver de verdade pede um
+/// campo novo em `Request` (`mtg-core`), fora do escopo deste arquivo
+/// (`crates/mtg-server/src/human.rs`, único que esta tarefa autoriza tocar).
+fn substituir_til(prompt: &str) -> String {
+    prompt.replace('~', "esta carta")
 }
 
 /// Nome do objeto com as camadas aplicadas.
@@ -810,6 +835,28 @@ fn nome(game: &Game, id: ObjectId) -> String {
     game.characteristics(id)
         .map(|c| c.name)
         .unwrap_or_else(|| format!("objeto {}", id.0))
+}
+
+/// Nome do jogador-alvo, para o texto do cardápio.
+///
+/// Antes disto o rótulo dizia `"jogador N"` 1-INDEXADO
+/// (`format!("jogador {}", p.0 + 1)`) enquanto todo o resto da mesa —
+/// `jogadores_de`/`jogadores_de_alvos` logo abaixo, o campo `jogadores`
+/// que o cliente lê, o `--view`, o log — usa assento 0-indexado. Misturar
+/// as duas convenções fez o usuário mirar o assento ERRADO na prática
+/// (achado 3, `docs/partidas/mesa-1.md`): "Ativar Implement of Malice
+/// (habilidade 1) em jogador 1" resolveu contra `jogadores:[0]` — o
+/// assento 1 —, e o descarte seguinte pediu carta do assento 0.
+///
+/// Em vez de só trocar de convenção (1-indexado em todo lugar, inclusive
+/// no assento), mostra o NOME — a solução que o achado 3 já apontava como
+/// melhor: nenhum número para o jogador contar errado.
+fn nome_jogador(game: &Game, p: mtg_core::ids::PlayerId) -> String {
+    game.state
+        .players
+        .get(p.index())
+        .map(|j| j.name.clone())
+        .unwrap_or_else(|| format!("assento {}", p.index()))
 }
 
 fn rotular(game: &Game, acao: &Action) -> String {
@@ -879,7 +926,7 @@ fn rotular(game: &Game, acao: &Action) -> String {
                 partes.join(", ")
             }
         }
-        Action::OrderTriggers { order } => format!("Ordem: {}", lista(game, order)),
+        Action::OrderTriggers { order } => format!("Ordem: {}", lista_gatilhos(game, order)),
         Action::Confirm { yes } => if *yes { "Sim" } else { "Não" }.to_string(),
         Action::ChooseModes { modes } => {
             let n: Vec<String> = modes.iter().map(|m| (m + 1).to_string()).collect();
@@ -910,9 +957,7 @@ fn detalhe(game: &Game, targets: &[TargetChoice], x: u32, modes: &[u8]) -> Strin
         .iter()
         .filter_map(|t| match t {
             TargetChoice::Object(id) if *id != ObjectId::NONE => Some(nome(game, *id)),
-            // Jogador não tem nome aqui (o `Game` guarda por índice), e
-            // "jogador 3" é mais útil que o número cru.
-            TargetChoice::Player(p) => Some(format!("jogador {}", p.0 + 1)),
+            TargetChoice::Player(p) => Some(nome_jogador(game, *p)),
             TargetChoice::Object(_) => None,
         })
         .collect();
@@ -935,6 +980,50 @@ fn detalhe(game: &Game, targets: &[TargetChoice], x: u32, modes: &[u8]) -> Strin
 
 fn lista(game: &Game, ids: &[ObjectId]) -> String {
     ids.iter().map(|i| nome(game, *i)).collect::<Vec<_>>().join(", ")
+}
+
+/// Nomes para a pergunta "Ordenar os gatilhos" (achado 3,
+/// `docs/partidas/mesa-2.md`): sem isto, `lista` caía sempre no fallback de
+/// `nome` — `"objeto 4294967294"` — porque o `ObjectId` de um item de
+/// gatilho ainda não empilhado é um id SENTINELA reservado por
+/// `stack::reserve_stack_id` (`mtg-core`, contando de `u32::MAX - 1` para
+/// baixo), nunca o id de um objeto de verdade. `game.characteristics` não
+/// acha nada nesse índice, sentinela nenhum.
+///
+/// O NOME de verdade da carta que disparou não sobrevive até aqui: os itens
+/// ainda não postos na pilha vivem só numa variável LOCAL de
+/// `stack::put_triggers_on_stack`, esvaziados de `game.state.pending_triggers`
+/// (`std::mem::take`) antes mesmo de perguntar a ordem — não há nada em
+/// `&Game` para este arquivo consultar nesse instante. Resolver de verdade
+/// pede um campo novo em `Request::OrderTriggers` (`mtg-core`), fora do
+/// escopo deste arquivo.
+///
+/// O que dá para fazer só com o que chega aqui: tentar o nome de verdade
+/// primeiro (`game.characteristics`, à prova de o dia em que `mtg-core`
+/// passar a mandar o id real do objeto-fonte) e, quando ele não existir,
+/// cair numa numeração ESTÁVEL 1..N entre as opções — a mesma carta ganha o
+/// mesmo "Gatilho K" nas duas permutações oferecidas, porque a numeração
+/// vem da ordenação canônica do CONJUNTO de ids (igual nas duas), não da
+/// posição em `order`. "Ordem: Gatilho 1, Gatilho 2" contra "Ordem: Gatilho
+/// 2, Gatilho 1" ao menos deixa COMPARAR as duas opções — os dois números
+/// sentinela crus, próximos de `u32::MAX`, não deixavam nem isso.
+fn lista_gatilhos(game: &Game, order: &[ObjectId]) -> String {
+    let mut canonico: Vec<ObjectId> = order.to_vec();
+    canonico.sort_unstable();
+    order
+        .iter()
+        .map(|id| match game.characteristics(*id) {
+            Some(c) => c.name,
+            None => {
+                // `canonico` contém os mesmos ids de `order`, então `id`
+                // sempre está lá — `unwrap_or(0)` é só para nunca deixar
+                // este texto de exibição entrar em pânico.
+                let posicao = canonico.iter().position(|c| c == id).unwrap_or(0);
+                format!("Gatilho {}", posicao + 1)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn cor(c: &mtg_core::Color) -> &'static str {
@@ -1956,5 +2045,127 @@ mod tests {
                 "parada armada devia gerar Choice mesmo com 1 ação legal, veio {outro:?}"
             ),
         }
+    }
+
+    // -------------------------------------------------------------------
+    // rotulos-que-enganam — três defeitos de texto (human.rs), confirmados
+    // ao vivo em docs/partidas/mesa-1.md e docs/partidas/mesa-2.md
+    // -------------------------------------------------------------------
+
+    /// O BUG DO ACHADO 3 (`docs/partidas/mesa-1.md`): o rótulo de alvo de
+    /// jogador dizia `"jogador N"` 1-INDEXADO enquanto o campo estruturado
+    /// que o cliente lê (`jogadores_de`) e todo o resto da mesa (log,
+    /// `--view`) usam assento 0-INDEXADO. Reproduzido ao vivo: "em jogador
+    /// 1" resolveu contra `jogadores:[0]` — o assento 1 —, e o descarte
+    /// seguinte pediu carta do assento 0.
+    ///
+    /// A correção mostra o NOME em vez de qualquer número, então o teste
+    /// crava as duas metades do contrato: o texto tem que trazer o nome
+    /// certo (não o número), e o campo estruturado continua 0-indexado sem
+    /// mudar — são as DUAS coisas que tinham convenções diferentes.
+    #[test]
+    fn alvo_de_jogador_usa_nome_e_nao_numero_1indexado() {
+        let game = jogo_minimo(); // assento 0 = "Humano", assento 1 = "Bot"
+        let alvo = mtg_core::ids::PlayerId(1);
+        let acao = Action::ActivateAbility {
+            source: ObjectId(50),
+            index: 0,
+            targets: vec![TargetChoice::Player(alvo)],
+            x: 0,
+            mana_plan: Vec::new(),
+        };
+
+        let rotulo = rotular(&game, &acao);
+        assert!(
+            rotulo.contains("Bot"),
+            "o rótulo tem que nomear o jogador do assento 1 (\"Bot\"), não numerá-lo: {rotulo}"
+        );
+        assert!(
+            !rotulo.contains("jogador 1") && !rotulo.contains("jogador 2"),
+            "o número 1-indexado antigo não pode mais aparecer, ele é exatamente \
+             a mistura de convenção que mirou o assento errado: {rotulo}"
+        );
+        // O campo que o cliente usa para acender o avatar do alvo continua
+        // 0-indexado — mesmo assento que o nome no texto acima descreve.
+        assert_eq!(
+            jogadores_de(&acao),
+            vec![1],
+            "texto e dado estruturado têm que apontar para o MESMO assento"
+        );
+    }
+
+    /// Sem `PlayerState` (função pura testada com `Game` mínimo mesmo assim,
+    /// via `jogo_minimo`), o fallback por índice ("assento N", 0-indexado)
+    /// continua consistente com o resto da mesa — nunca reintroduz o
+    /// 1-indexado que causou o achado 3.
+    #[test]
+    fn nome_jogador_cai_em_assento_0indexado_sem_nome_conhecido() {
+        let game = jogo_minimo();
+        // Assento fora da mesa (só 2 jogadores em `jogo_minimo`): sem nome
+        // para consultar, tem que cair no formato 0-indexado, nunca em
+        // "jogador N" 1-indexado.
+        assert_eq!(nome_jogador(&game, mtg_core::ids::PlayerId(5)), "assento 5");
+    }
+
+    /// O BUG DO ACHADO 3 (`docs/partidas/mesa-2.md`): "Ordenar os gatilhos"
+    /// mostrava os ids SENTINELA internos (`u32::MAX - 1`, `u32::MAX - 2`) —
+    /// "Ordem: objeto 4294967294, objeto 4294967293" — impossível de decidir
+    /// sem ler o JSON cru.
+    ///
+    /// `human.rs` não tem como recuperar o NOME de verdade da carta aqui
+    /// (ver o comentário de `lista_gatilhos`: a informação já se perdeu em
+    /// `mtg-core` antes da pergunta chegar), então o que este teste tranca é
+    /// a metade que dá para consertar deste lado: nenhum número gigante
+    /// sentinela aparece mais, e a MESMA numeração estável identifica o
+    /// mesmo gatilho nas duas permutações oferecidas — dá para comparar as
+    /// opções, que é o que a mesa não deixava fazer.
+    #[test]
+    fn ordenar_gatilhos_nao_mostra_ids_sentinela_e_numera_estavel() {
+        let game = jogo_minimo();
+        let a = ObjectId(u32::MAX - 1);
+        let b = ObjectId(u32::MAX - 2);
+
+        let ordem_1 = Action::OrderTriggers { order: vec![a, b] };
+        let ordem_2 = Action::OrderTriggers { order: vec![b, a] };
+        let rotulo_1 = rotular(&game, &ordem_1);
+        let rotulo_2 = rotular(&game, &ordem_2);
+
+        for rotulo in [&rotulo_1, &rotulo_2] {
+            assert!(
+                !rotulo.contains("4294967294") && !rotulo.contains("4294967293"),
+                "id sentinela cru não pode chegar à tela: {rotulo}"
+            );
+        }
+        // `b` é o menor id, então ganha "Gatilho 1" nas DUAS permutações —
+        // é essa estabilidade que deixa comparar "Ordem: Gatilho 1, Gatilho 2"
+        // com "Ordem: Gatilho 2, Gatilho 1" e saber que é o MESMO par invertido.
+        assert_eq!(rotulo_1, "Ordem: Gatilho 2, Gatilho 1");
+        assert_eq!(rotulo_2, "Ordem: Gatilho 1, Gatilho 2");
+    }
+
+    /// O BUG DO ACHADO 2 (`docs/partidas/mesa-2.md`): prompt cru "When ~
+    /// enters, you may search your library for a basic land card, reveal it,
+    /// then shuffle and put that card on top" — o `~` (CR 201.4,
+    /// auto-referência) nunca virava o nome da carta nem nada legível, numa
+    /// interface toda em português.
+    ///
+    /// `human.rs` não sabe qual carta é (ver o comentário de
+    /// `substituir_til`: a informação também já se perdeu em `mtg-core`),
+    /// então este teste tranca só a metade que dá para consertar aqui: o
+    /// símbolo `~` cru nunca chega à tela.
+    #[test]
+    fn confirmacao_opcional_nao_mostra_til_cru() {
+        let pedido = Request::ConfirmOptional {
+            player: mtg_core::ids::PlayerId::P0,
+            prompt: "When ~ enters, you may search your library for a basic land card, \
+                      reveal it, then shuffle and put that card on top"
+                .to_string(),
+        };
+        let texto = perguntar(&pedido);
+        assert!(!texto.contains('~'), "o placeholder cru não pode chegar à tela: {texto}");
+        assert!(
+            texto.contains("esta carta"),
+            "o lugar do '~' precisa virar algo legível: {texto}"
+        );
     }
 }
