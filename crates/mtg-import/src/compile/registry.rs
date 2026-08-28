@@ -168,6 +168,7 @@ pub(super) const COST_RULES: &[CostRule] = &[
     cost::mana,
     cost::sacrifice_self,
     cost::sacrifice_filtered,
+    cost::tap_other,
     cost::discard_a_card,
     cost::discard_filtered,
     cost::exile_from_graveyard,

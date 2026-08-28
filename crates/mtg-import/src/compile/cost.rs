@@ -8,7 +8,7 @@
 //! Custo novo = uma função aqui + uma linha em `COST_RULES`.
 
 use mtg_core::card::{Ability, AdditionalCostAbility};
-use mtg_core::ir::{Cost, Filter, Value};
+use mtg_core::ir::{Cost, Filter, PlayerRef, Value};
 use mtg_core::mana::ManaSymbol;
 use mtg_core::types::CounterKind;
 
@@ -65,6 +65,38 @@ pub(super) fn sacrifice_filtered(s: &str) -> Option<Parsed<Cost>> {
     let what = s.strip_prefix("sacrifice ")?;
     let (count, phrase) = split_count(what);
     Some(parse_filter_phrase(phrase).map(|f| Cost::Sacrifice(count, f.filter)))
+}
+
+/// "Tap an untapped creature you control", "Tap three untapped white
+/// creatures you control".
+///
+/// `Cost::TapOther` já existe no IR e `engine/cast.rs::tappable` já sabe
+/// pagá-lo sozinho: ele varre o campo, exclui a própria fonte e filtra por
+/// "controlador é quem paga" e "desvirado" — encanamento pronto que, até
+/// 28/08/2026, nenhum reconhecedor deste lado emitia. Aqui só falta dizer o
+/// TIPO do permanente; "desvirado" e "você controla" o motor já garante
+/// sozinho, então repeti-los no filtro seria redundante, não errado.
+///
+/// Só aceita sintagma de UM tipo só, sem vírgula nem "or"/"and": o oráculo
+/// escreve "untapped artifacts, creatures, and/or lands" com o adjetivo dito
+/// uma vez só, e `parse_filter_phrase` não o propaga às parcelas seguintes de
+/// uma enumeração (`parse_comma_list`/`parse_disjunction` só repõem o
+/// SUBSTANTIVO compartilhado, nunca o adjetivo à esquerda). Aceitar a forma
+/// composta pagaria o custo com um permanente virado, que a carta impressa
+/// proíbe — por isso ela fica de fora e reprova pelo motivo genérico.
+pub(super) fn tap_other(s: &str) -> Option<Parsed<Cost>> {
+    let what = s.strip_prefix("tap ")?;
+    if what.contains(',') || what.contains(" or ") || what.contains(" and ") {
+        return None;
+    }
+    let (count, phrase) = split_count(what);
+    let parsed = parse_filter_phrase(phrase).ok()?;
+    // Quem paga o custo é sempre "você"; "tap a creature an opponent
+    // controls" não é frase de oráculo de custo e cairia no motivo genérico.
+    if !matches!(parsed.owner, None | Some(PlayerRef::You)) {
+        return None;
+    }
+    Some(Ok(Cost::TapOther(count, parsed.filter)))
 }
 
 /// "Discard a card"
@@ -243,6 +275,74 @@ mod tests {
         assert_eq!(
             parse_unless_cost("remove a +1/+1 counter from ~"),
             Ok(Cost::RemoveCounters(1, CounterKind::PlusOnePlusOne))
+        );
+    }
+
+    /// Shared Discovery: "Tap four untapped creatures you control" — só o
+    /// TIPO entra no filtro; "desvirado" e "você controla" o motor já garante
+    /// (`engine/cast.rs::tappable`).
+    #[test]
+    fn tap_other_com_contagem_e_tipo_simples() {
+        assert_eq!(
+            tap_other("tap four untapped creatures you control"),
+            Some(Ok(Cost::TapOther(
+                4,
+                Filter::And(vec![Filter::Untapped, Filter::HasType(mtg_core::types::CardType::Creature)])
+            )))
+        );
+    }
+
+    /// New Blood: sem número dito, a contagem é 1; o substantivo é subtipo,
+    /// não tipo de carta.
+    #[test]
+    fn tap_other_sem_numero_e_um_so() {
+        assert_eq!(
+            tap_other("tap an untapped vampire you control"),
+            Some(Ok(Cost::TapOther(
+                1,
+                Filter::And(vec![Filter::Untapped, Filter::HasSubtype("Vampire".to_string())])
+            )))
+        );
+    }
+
+    /// Guardian of the Great Door: "untapped artifacts, creatures, and/or
+    /// lands" repete "desvirado" uma vez só no oráculo, e `parse_filter_phrase`
+    /// não o propaga às parcelas seguintes da enumeração — aceitar aqui
+    /// pagaria o custo com um permanente virado. Fica de fora até a família
+    /// de seletor aprender a repor adjetivo em lista, não só substantivo.
+    #[test]
+    fn tap_other_recusa_enumeracao_com_virgula() {
+        assert_eq!(tap_other("tap four untapped artifacts, creatures, and/or lands you control"), None);
+    }
+
+    /// Disruption Protocol: "tap ... or pay {1}" é custo ALTERNATIVO — o IR
+    /// não tem "escolha um custo entre vários" (`Cost::Composite` é E, não
+    /// OU). Não é este reconhecedor que resolve isso, e ele não pode fingir
+    /// que resolve.
+    #[test]
+    fn tap_other_recusa_alternativa_com_or() {
+        assert_eq!(tap_other("tap an untapped artifact you control or pay {1}"), None);
+    }
+
+    /// Custo adicional de lançamento pelo caminho inteiro: a cláusula vira
+    /// `Ability::AdditionalCost` com o `Cost::TapOther` dentro, e nada de
+    /// `Effect::Sacrifice`/similar duplicando o preço.
+    ///
+    /// Sem ponto final de propósito: `additional_cast_cost` recebe o
+    /// parágrafo já cortado por [`super::text::paragraphs`], que tira o
+    /// ponto antes de qualquer reconhecedor ver a frase — repeti-lo aqui
+    /// testaria uma entrada que a função nunca recebe de verdade.
+    #[test]
+    fn tap_other_via_custo_adicional_de_lancamento() {
+        let par = "As an additional cost to cast this spell, tap an untapped creature you control";
+        let Some(Ability::AdditionalCost(a)) =
+            additional_cast_cost(&par.to_lowercase(), par).unwrap()
+        else {
+            panic!("esperava custo adicional");
+        };
+        assert_eq!(
+            a.cost,
+            Cost::TapOther(1, Filter::And(vec![Filter::Untapped, Filter::HasType(mtg_core::types::CardType::Creature)]))
         );
     }
 }
