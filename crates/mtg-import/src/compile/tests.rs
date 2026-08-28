@@ -744,6 +744,42 @@ fn enters_with_counters_accepts_fixed_and_dynamic_forms() {
     assert!(conta, "faltou a contagem dinâmica: {:?}", out.def.abilities);
 }
 
+/// Undergrowth Scavenger, pela porta da frente: "a number of ... counters ...
+/// equal to <quantidade>" (28/08/2026) é uma TERCEIRA forma de
+/// `EntersWithCounters`, além da fixa e do "for each" — a quantidade vem por
+/// uma expressão inteira (`amount::parse_amount`), aqui contando outra zona
+/// (todos os cemitérios) para provar que o fio chega até `CardDef` com o
+/// `Selector` certo, não só que a função crua em `replacement.rs` reconhece a
+/// frase.
+#[test]
+fn enters_with_counters_accepts_amount_equal_to_form() {
+    let c = creature(
+        "Undergrowth Scavenger",
+        "0",
+        "0",
+        "This creature enters with a number of +1/+1 counters on it equal to the \
+         number of creature cards in all graveyards.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let conta = out.def.abilities.iter().any(|a| {
+        matches!(
+            a,
+            Ability::Replacement(r)
+                if r.event == ReplacementEvent::EntersWithCounters(
+                    CounterKind::PlusOnePlusOne,
+                    Value::Count(Selector {
+                        zone: ZoneScope::Graveyard,
+                        filter: Filter::HasType(CardType::Creature),
+                        owner_scope: None,
+                        max: None,
+                    })
+                )
+        )
+    });
+    assert!(conta, "faltou a contagem por quantidade: {:?}", out.def.abilities);
+}
+
 #[test]
 fn token_creation_compiles() {
     let c = card(
