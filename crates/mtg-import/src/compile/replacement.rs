@@ -8,7 +8,7 @@
 //! Substituição nova = uma função aqui + uma linha em `REPLACEMENT_RULES`.
 
 use mtg_core::card::{Ability, ReplacementAbility, ReplacementEvent};
-use mtg_core::ir::{Cmp, Condition, Cost, Effect, PlayerRef, Selector, Value};
+use mtg_core::ir::{Cmp, Condition, Cost, Effect, ObjRef, PlayerRef, Selector, Value};
 
 use crate::parse::{parse_word_number, Parsed};
 
@@ -218,6 +218,17 @@ pub(super) fn enters_with_counters(lower: &str, original: &str) -> Option<Abilit
     }
 
     let (count_part, tail) = counters::split_counter_phrase(with_counters, " on ")?;
+    // "a +1/+1 counter on it IF you control a creature with power 4 or
+    // greater" (Frontier Mastodon, Ascendant Packleader, 28/08/2026): o
+    // pronome ainda fecha a metade fixa da frase, mas depois dele vem uma
+    // condição, não o fim do parágrafo — ver `enters_with_counters_if` para o
+    // porquê de só a forma "você controla algo" ser traduzível.
+    if let Some((pronoun, condition)) = tail.split_once(" if ") {
+        if !matches!(pronoun, "it" | "him" | "her") {
+            return None;
+        }
+        return enters_with_counters_if(count_part, condition, original);
+    }
     if !matches!(tail, "it" | "him" | "her") {
         return None;
     }
@@ -269,7 +280,12 @@ fn enters_with_dynamic_counters(head: &str, set_phrase: &str, original: &str) ->
     let (count_word, kind_word) = count_part.rsplit_once(' ')?;
     let kind = counters::counter_kind(kind_word)?;
     let per_item = parse_word_number(count_word)?;
-    let count = amount::parse_amount(&format!("the number of {set_phrase}")).ok()?;
+    // "for each loyalty counter on planeswalkers you control" (Bioessence
+    // Hydra) não é "for each OBJETO" — é "for each MARCADOR somado sobre um
+    // conjunto", e `counters_on_set` cobre exatamente essa forma antes de
+    // cair no caminho comum de `amount::parse_amount`.
+    let count = counters_on_set(set_phrase)
+        .or_else(|| amount::parse_amount(&format!("the number of {set_phrase}")).ok())?;
     let amount = if per_item == 1 {
         count
     } else {
@@ -277,6 +293,74 @@ fn enters_with_dynamic_counters(head: &str, set_phrase: &str, original: &str) ->
     };
     Some(Ability::Replacement(ReplacementAbility {
         event: ReplacementEvent::EntersWithCounters(kind, amount),
+        replacement: Effect::Nothing,
+        text: original.to_string(),
+    }))
+}
+
+/// "loyalty counter on planeswalkers you control" — a metade "marcador somado
+/// sobre um CONJUNTO" de [`enters_with_dynamic_counters`].
+///
+/// `amount::counters_on` (`compile/amount.rs`) já lê "charge counter on ~"/"on
+/// it", mas só resolve pronome (`~`, anáfora) do outro lado de "on" — nunca um
+/// sintagma de conjunto por extenso ("planeswalkers you control"), e
+/// `amount.rs` não é arquivo desta sessão (ver `ficou_de_fora` do relatório).
+/// Esta função lê o MESMO par marcador/alvo pela porta que já existe neste
+/// arquivo para "you control X" ([`parse_filter_phrase`], a mesma que
+/// [`control_condition`] usa), e aponta para o MESMO `Value::CountersOn` que a
+/// camada 7c já sabe somar sobre um conjunto inteiro — `engine/query.rs::sum_over`
+/// resolve `ObjRef::All` com `select` e soma o marcador por objeto, a leitura
+/// que já vale para `SelfObject`/`Target` de um objeto só; nenhuma linha do
+/// motor precisa aprender nada novo.
+fn counters_on_set(phrase: &str) -> Option<Value> {
+    let (kind_word, target_phrase) =
+        phrase.split_once(" counters on ").or_else(|| phrase.split_once(" counter on "))?;
+    let kind = counters::counter_kind(kind_word)?;
+    let parsed = parse_filter_phrase(target_phrase).ok()?;
+    let mut selector = Selector::battlefield(parsed.filter);
+    selector.owner_scope = parsed.owner;
+    Some(Value::CountersOn(ObjRef::All(selector), kind))
+}
+
+/// "~ enters with a +1/+1 counter on it if you control a creature with power
+/// 4 or greater" (Frontier Mastodon, Ascendant Packleader) — o marcador entra
+/// só quando uma pergunta ao campo de batalha dá positivo no instante da
+/// entrada (CR 614.12), a mesma família de [`enters_tapped_unless`] — só que
+/// aqui a substituição muda a QUANTIDADE de marcador, não se o permanente vira.
+///
+/// Sem vocabulário novo: "1 marcador se a condição vale, 0 se não vale" é
+/// exatamente `Value::Min(Const(N), Count(seletor))` quando a condição é "você
+/// controla PELO MENOS UM X" — `Min` satura em N assim que há um ou mais
+/// objetos que casam (nunca ultrapassa N, mesmo com dez cópias do filtro no
+/// campo) e cai para 0 quando não há nenhum. `control_condition` é reaproveitado
+/// por inteiro — o MESMO parser de "you control "/"your opponents control "
+/// que já resolve a *check land* — para não duplicar léxico, e por isso só a
+/// forma que ele devolve como `Cmp::Ge` contra `1` entra aqui: é a única em
+/// que "existe um" e "não existe nenhum" mapeiam para exatamente N ou 0.
+///
+/// O que fica de fora, de propósito — e é a maioria esmagadora das cartas reais
+/// desta forma: Raid ("se você atacou neste turno"), Revolt ("se um permanente
+/// saiu do campo sob seu controle neste turno"), Morbid ("se uma criatura
+/// morreu neste turno") perguntam sobre HISTÓRICO DE TURNO, que nenhum
+/// `Value`/`Selector`/`Condition` de hoje lê — o motor não guarda "atacou este
+/// turno" em lugar nenhum fora do combate em andamento (`CombatState` some
+/// quando a fase de combate termina). `control_condition` já devolve `None`
+/// para essas frases, porque não começam com um dos três prefixos de controle
+/// — a recusa é automática, não uma checagem extra aqui.
+fn enters_with_counters_if(count_part: &str, condition: &str, original: &str) -> Option<Ability> {
+    let (count_word, kind_word) = count_part.rsplit_once(' ')?;
+    let kind = counters::counter_kind(kind_word)?;
+    let n = parse_word_number(count_word)?;
+    let Condition::Compare(Value::Count(selector), Cmp::Ge, Value::Const(1)) =
+        control_condition(condition)?
+    else {
+        return None;
+    };
+    Some(Ability::Replacement(ReplacementAbility {
+        event: ReplacementEvent::EntersWithCounters(
+            kind,
+            Value::Min(Box::new(Value::Const(n)), Box::new(Value::Count(selector))),
+        ),
         replacement: Effect::Nothing,
         text: original.to_string(),
     }))
@@ -713,6 +797,95 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
+    // "~ enters with a +1/+1 counter on it if <condição>" — quantidade
+    // condicional por controle de campo, não "for each" (28/08/2026)
+    // -----------------------------------------------------------------------
+
+    /// Frontier Mastodon: "if you control a creature with power 4 or
+    /// greater" é `Cmp::Ge` contra `1` — a mesma leitura de "pelo menos um"
+    /// que `control_condition` já faz para a *check land* — e vira
+    /// `Min(1, Count(seletor))`, que satura em 1 assim que existe uma
+    /// criatura poderosa o bastante e cai para 0 sem ela.
+    #[test]
+    fn condicao_de_controle_vira_min_um_e_contagem() {
+        let evento = evento_dinamico(
+            "~ enters with a +1/+1 counter on it if you control a creature with power 4 or greater",
+        );
+        assert_eq!(
+            evento,
+            ReplacementEvent::EntersWithCounters(
+                CounterKind::PlusOnePlusOne,
+                Value::Min(
+                    Box::new(Value::Const(1)),
+                    Box::new(Value::Count(Selector {
+                        zone: ZoneScope::Battlefield,
+                        filter: Filter::And(vec![
+                            Filter::HasType(CardType::Creature),
+                            Filter::PowerAtLeast(4),
+                        ]),
+                        owner_scope: Some(PlayerRef::You),
+                        max: None,
+                    }))
+                )
+            )
+        );
+    }
+
+    /// Ascendant Packleader: a mesma forma, com "permanent" e valor de mana em
+    /// vez de poder — prova que a regra não presume criatura nem `power`.
+    #[test]
+    fn condicao_de_controle_com_outro_filtro() {
+        let evento = evento_dinamico(
+            "~ enters with a +1/+1 counter on it if you control a permanent with mana value 4 or greater",
+        );
+        assert_eq!(
+            evento,
+            ReplacementEvent::EntersWithCounters(
+                CounterKind::PlusOnePlusOne,
+                Value::Min(
+                    Box::new(Value::Const(1)),
+                    Box::new(Value::Count(Selector {
+                        zone: ZoneScope::Battlefield,
+                        // "permanent" sozinho não é tipo — `parse_noun_group`
+                        // devolve `Filter::Any`, e `combine` sempre envolve o
+                        // qualificador de novo em vez de achatar, mesmo com a
+                        // base neutra.
+                        filter: Filter::And(vec![Filter::Any, Filter::ManaValueAtLeast(4)]),
+                        owner_scope: Some(PlayerRef::You),
+                        max: None,
+                    }))
+                )
+            )
+        );
+    }
+
+    /// Raid: "if you attacked this turn" não é condição de controle — é
+    /// histórico de turno, que nenhum `Value`/`Condition` de hoje lê.
+    /// `control_condition` devolve `None` porque a frase não começa com
+    /// nenhum dos três prefixos de controle, e a recusa se propaga sem
+    /// aproximação nenhuma.
+    #[test]
+    fn condicao_de_historico_de_turno_continua_fora() {
+        assert!(enters_with_counters(
+            &"~ enters with a +1/+1 counter on it if you attacked this turn".to_lowercase(),
+            "irrelevante",
+        )
+        .is_none());
+    }
+
+    /// Morbid: "if a creature died this turn" é outro histórico de turno, com
+    /// sujeito diferente ("a creature", não "you") — confirma que a recusa não
+    /// depende de quem é o sujeito, só de o predicado não ser controle.
+    #[test]
+    fn morbid_tambem_continua_fora() {
+        assert!(enters_with_counters(
+            &"~ enters with two +1/+1 counters on it if a creature died this turn".to_lowercase(),
+            "irrelevante",
+        )
+        .is_none());
+    }
+
+    // -----------------------------------------------------------------------
     // "~ enters with a number of <marcador> counters on it equal to
     // <quantidade>" — quantidade por expressão, não "for each" (28/08/2026)
     // -----------------------------------------------------------------------
@@ -874,5 +1047,71 @@ mod tests {
             "irrelevante",
         )
         .is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // As duas cartas de "if <condição de controle>" pela porta da frente
+    // (28/08/2026) — não só que a função crua reconhece a frase solta.
+    // -----------------------------------------------------------------------
+
+    /// Frontier Mastodon: o parágrafo inteiro da carta é só esta frase — sem
+    /// `enters_with_counters_if`, ela reprovava sozinha, e reprovava a carta
+    /// inteira com ela.
+    #[test]
+    fn frontier_mastodon_compila_pela_porta_da_frente() {
+        let mut c = carta(
+            "Frontier Mastodon",
+            "Creature — Rhino",
+            "Ferocious — This creature enters with a +1/+1 counter on it if you control a \
+             creature with power 4 or greater.",
+        );
+        c.power = Some("3".to_string());
+        c.toughness = Some("3".to_string());
+        let out = super::super::compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        let entra = out.def.abilities.iter().any(|a| {
+            matches!(
+                a,
+                Ability::Replacement(r)
+                    if matches!(
+                        &r.event,
+                        ReplacementEvent::EntersWithCounters(CounterKind::PlusOnePlusOne, Value::Min(..))
+                    )
+            )
+        });
+        assert!(entra, "faltou a substituição condicional: {:?}", out.def.abilities);
+    }
+
+    /// Ascendant Packleader: DUAS habilidades no mesmo `CardDef` — a
+    /// substituição condicional de entrada e um gatilho comum
+    /// (`trigger::whenever_you_cast`, de outro arquivo desta sessão) — prova
+    /// que a regra nova não atrapalha o resto do parágrafo seguinte.
+    #[test]
+    fn ascendant_packleader_compila_com_o_gatilho_junto() {
+        let mut c = carta(
+            "Ascendant Packleader",
+            "Creature — Wolf",
+            "This creature enters with a +1/+1 counter on it if you control a permanent with \
+             mana value 4 or greater.\n\
+             Whenever you cast a spell with mana value 4 or greater, put a +1/+1 counter on \
+             this creature.",
+        );
+        c.power = Some("2".to_string());
+        c.toughness = Some("2".to_string());
+        let out = super::super::compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        let entra = out.def.abilities.iter().any(|a| {
+            matches!(
+                a,
+                Ability::Replacement(r)
+                    if matches!(
+                        &r.event,
+                        ReplacementEvent::EntersWithCounters(CounterKind::PlusOnePlusOne, Value::Min(..))
+                    )
+            )
+        });
+        assert!(entra, "faltou a substituição condicional: {:?}", out.def.abilities);
+        let gatilho = out.def.abilities.iter().any(|a| matches!(a, Ability::Triggered(_)));
+        assert!(gatilho, "faltou o gatilho de conjurar: {:?}", out.def.abilities);
     }
 }
