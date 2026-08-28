@@ -69,6 +69,15 @@ pub(super) fn parse_static(lower: &str, original: &str) -> Parsed<Vec<Ability>> 
     if !conditioned.is_empty() {
         return Ok(conditioned);
     }
+    // "During your turn, ..." / "During turns other than yours, ..." (CR
+    // 500.9) precede as regras cruas pelo MESMO motivo de `as_long_as`: são
+    // outro preâmbulo fixo para a mesma `Condition::IsYourTurn`, só que sem a
+    // palavra "as long as" — deixado para depois, "during your turn" sobraria
+    // no sujeito e derrubaria o parágrafo em `singular_pt_bonus`/`plural_pt_bonus`.
+    let por_turno = during_turn(lower, original);
+    if !por_turno.is_empty() {
+        return Ok(por_turno);
+    }
     // Bônus proporcional a marcador ("~ gets +1/+1 for each oil counter on
     // it") precede as regras cruas pelo mesmo motivo de `as_long_as`: o
     // léxico de `parse_whole_pt_bonus` exige a frase inteira ser só "+P/+T",
@@ -906,6 +915,44 @@ fn as_long_as(lower: &str, original: &str) -> Vec<Ability> {
         };
         // O texto guardado é o parágrafo inteiro, com a condição: é o que a UI
         // mostra, e mostrar só o pedaço recortado seria imprimir outra carta.
+        stat.condition = condition.clone();
+        stat.text = original.to_string();
+        out.push(Ability::Static(stat));
+    }
+    out
+}
+
+/// "During your turn, creatures you control get +2/+0." / "During turns other
+/// than yours, this creature gets +0/+2." (CR 500.9 — turno de cada jogador).
+///
+/// Preâmbulo IRMÃO de [`as_long_as`], não variante dele: aqui a condição é
+/// sempre uma das duas formas fixas de `Condition::IsYourTurn`, nunca um
+/// sintagma livre, e nunca aparece atrás do corpo (nenhuma carta real do
+/// catálogo escreve "~ gets +0/+2 during turns other than yours"). Por isso
+/// não compartilha `split_condition`/`parse_condition` — reaproveita só
+/// [`run_static_rules`], que já tenta a MESMA cadeia de conjunção, evasão,
+/// P/T fixo e regras cruas que `as_long_as` usa para o corpo.
+///
+/// Falha devolvendo `Vec` vazio, nunca `Err` — mesma disciplina do resto do
+/// módulo: parágrafo que esta função não entende cai no motivo genérico, sem
+/// mudar o comportamento de carta nenhuma que já compilava.
+fn during_turn(lower: &str, original: &str) -> Vec<Ability> {
+    let (condition, body) = if let Some(rest) = lower.strip_prefix("during your turn, ") {
+        (Condition::IsYourTurn, rest)
+    } else if let Some(rest) = lower.strip_prefix("during turns other than yours, ") {
+        (Condition::Not(Box::new(Condition::IsYourTurn)), rest)
+    } else {
+        return Vec::new();
+    };
+    let found = run_static_rules(body, original);
+    let mut out = Vec::with_capacity(found.len());
+    for ability in found {
+        // Mesma guarda de `as_long_as`: só estática carrega `Condition` no
+        // lugar certo, e qualquer outra família aqui perderia a condição em
+        // silêncio.
+        let Ability::Static(mut stat) = ability else {
+            return Vec::new();
+        };
         stat.condition = condition.clone();
         stat.text = original.to_string();
         out.push(Ability::Static(stat));
@@ -2668,5 +2715,71 @@ mod pt_e_evasao_tests {
         // Cauda que não é nem "by" nem "except by" também recusa, em vez de
         // imprimir uma criatura maior sem a condição de bloqueio prometida.
         recusa("enchanted creature gets +2/+2 and can't be blocked unless it's attacking its owner");
+    }
+}
+
+/// Testes de 28/08/2026 (rodada 3): condição de turno (CR 500.9) escrita como
+/// preâmbulo fixo ("during your turn, ..." / "during turns other than
+/// yours, ...") em vez de "as long as" — `during_turn`. Módulo próprio pelo
+/// mesmo motivo dos anteriores.
+#[cfg(test)]
+mod durante_o_turno_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn compile(par: &str) -> StaticAbility {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a)]) => a.clone(),
+            other => panic!("não compilou como estática única: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Mesa Lynx (catálogo real): "this creature" já virou "~" na
+    /// normalização, mesmo formato que os demais testes do módulo recebem.
+    #[test]
+    fn bonus_fora_do_proprio_turno() {
+        let a = compile("during turns other than yours, ~ gets +0/+2");
+        assert_eq!(a.modification, StaticMod::ModifyPT(Value::Const(0), Value::Const(2)));
+        assert_eq!(a.condition, Condition::Not(Box::new(Condition::IsYourTurn)));
+    }
+
+    /// Glory of Warfare (catálogo real): a MESMA condição no sentido
+    /// positivo, sujeito plural.
+    #[test]
+    fn bonus_no_proprio_turno() {
+        let a = compile("during your turn, creatures you control get +2/+0");
+        assert_eq!(a.modification, StaticMod::ModifyPT(Value::Const(2), Value::Const(0)));
+        assert_eq!(a.condition, Condition::IsYourTurn);
+        assert_eq!(a.affects, Selector::battlefield(Filter::HasType(CardType::Creature)).yours());
+    }
+
+    /// Naiad of Hidden Coves (catálogo real): o corpo passa pelas MESMAS
+    /// regras cruas de `as_long_as` — aqui é `spell_cost_modifier`, não
+    /// bônus de P/T, provando que `during_turn` não duplica vocabulário.
+    #[test]
+    fn desconto_de_custo_fora_do_proprio_turno() {
+        let a = compile("during turns other than yours, spells you cast cost {1} less to cast");
+        assert_eq!(
+            a.modification,
+            StaticMod::CostReduction(
+                Value::Const(1),
+                Filter::And(vec![Filter::Any, Filter::ControlledBy(PlayerRef::You)])
+            ),
+        );
+        assert_eq!(a.condition, Condition::Not(Box::new(Condition::IsYourTurn)));
+    }
+
+    /// "During turns other than yours" sem corpo reconhecido continua caindo
+    /// no motivo genérico — o preâmbulo por si só não é habilidade nenhuma.
+    #[test]
+    fn recusa_corpo_nao_reconhecido() {
+        recusa("during your turn, this artifact is a 2/3 gargoyle artifact creature with flying");
     }
 }
