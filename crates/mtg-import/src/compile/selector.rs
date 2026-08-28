@@ -94,6 +94,21 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
     }
     for prefix in ["each ", "all "] {
         if let Some(rest) = phrase.strip_prefix(prefix) {
+            // "all creatures target player controls", "each creature target
+            // opponent controls": o dono aqui não é fixo como em `strip_owner`
+            // — é um jogador que ESTA habilidade ainda escolhe (CR 115.1,
+            // "target player" é alvo legal por si). Por isso empurra um alvo
+            // de JOGADOR de verdade, e não um `PlayerRef` constante; o mesmo
+            // acordo que `parse_zone_object_phrase` já usa para "target
+            // player's graveyard", só que aqui o resultado é um seletor de
+            // campo de batalha, não de cemitério.
+            if let Some((core, who)) = strip_targeted_owner(rest) {
+                let parsed = parse_filter_phrase(core)?;
+                let target_player = t.player(who, phrase)?;
+                let mut selector = Selector::battlefield(parsed.filter);
+                selector.owner_scope = Some(target_player);
+                return Ok(ObjRef::All(selector));
+            }
             let parsed = parse_filter_phrase(rest)?;
             let mut selector = Selector::battlefield(parsed.filter);
             selector.owner_scope = parsed.owner;
@@ -481,6 +496,23 @@ fn strip_ownership(phrase: &str) -> (&str, Option<PlayerRef>) {
         }
     }
     (phrase, None)
+}
+
+/// Sufixo "target player controls" / "target opponent controls": diferente de
+/// `strip_owner`, o dono não é um `PlayerRef` fixo — é um jogador que a
+/// própria habilidade escolhe como alvo. Por isso devolve só o CONJUNTO de
+/// quem pode ser escolhido (`Each`/`Opponents`), e quem chama é responsável
+/// por empurrar o alvo de verdade em `Targets` e usar o índice devolvido, não
+/// este `PlayerRef` diretamente.
+fn strip_targeted_owner(phrase: &str) -> Option<(&str, PlayerRef)> {
+    for (suffix, who) in
+        [(" target player controls", PlayerRef::Each), (" target opponent controls", PlayerRef::Opponents)]
+    {
+        if let Some(head) = phrase.strip_suffix(suffix) {
+            return Some((head.trim(), who));
+        }
+    }
+    None
 }
 
 /// Separa o sufixo que diz de quem é o permanente.

@@ -3030,6 +3030,85 @@ fn tormods_crypt_exila_o_cemiterio_do_jogador_alvo() {
     assert!(matches!(ability.targets[0].kind, TargetKind::Player(PlayerRef::Each)));
 }
 
+/// Dawnglare Invoker: "tap all creatures target player controls" não fala de
+/// um dono FIXO como "you control" — é um jogador que esta habilidade escolhe
+/// ao ativar (CR 115.1). Por isso o `owner_scope` do seletor tem de ser o
+/// `PlayerRef::Target` que aquele alvo produz, e a habilidade pede alvo de
+/// JOGADOR, não de criatura nenhuma.
+#[test]
+fn tap_all_creatures_que_o_jogador_alvo_controla() {
+    let c = card(
+        "Dawnglare Invoker",
+        "Creature \u{2014} Human Wizard",
+        "{4}{U}{U}",
+        "Flying\n{8}: Tap all creatures target player controls.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let activated: Vec<_> = out.def.activated().collect();
+    assert_eq!(activated.len(), 1, "uma habilidade ativada só");
+    let ability = activated[0].1;
+    assert_eq!(
+        ability.effect,
+        Effect::Tap {
+            target: ObjRef::All(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::HasType(CardType::Creature),
+                owner_scope: Some(PlayerRef::Target(0)),
+                max: None,
+            }),
+        }
+    );
+    assert_eq!(ability.targets.len(), 1, "o alvo é o jogador, não uma das criaturas");
+    assert!(matches!(ability.targets[0].kind, TargetKind::Player(PlayerRef::Each)));
+}
+
+/// Simoon: a mesma frase com "opponent" no lugar de "player" restringe o
+/// conjunto de quem pode ser escolhido (CR 115.1 de novo, só que sem você
+/// mesmo na lista) — e não deve ser confundida com "an opponent controls"
+/// (`strip_owner`), que não empurra alvo nenhum.
+#[test]
+fn each_creature_que_o_oponente_alvo_controla() {
+    let c = card(
+        "Simoon",
+        "Sorcery",
+        "{1}{R}",
+        "Simoon deals 1 damage to each creature target opponent controls.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let targets: Vec<_> = out.def.spell_targets.iter().map(|s| &s.kind).collect();
+    assert_eq!(targets, vec![&TargetKind::Player(PlayerRef::Opponents)]);
+}
+
+/// "Whenever this creature attacks, tap target creature." não pode ganhar o
+/// caminho novo por engano: sem "each"/"all" na frente, "target creature" não
+/// tem sufixo de dono nenhum e continua sendo um alvo de OBJETO comum. Sem
+/// este teste, um `strip_targeted_owner` frouxo demais poderia casar o meio de
+/// uma frase que não é "each X target player controls".
+#[test]
+fn target_creature_sem_each_continua_alvo_de_objeto() {
+    let c = creature(
+        "Prod Warden",
+        "2",
+        "2",
+        "Whenever this creature attacks, tap target creature.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let triggered: Vec<_> = out
+        .def
+        .abilities
+        .iter()
+        .filter_map(|a| match a {
+            Ability::Triggered(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(triggered.len(), 1);
+    assert!(matches!(triggered[0].effect, Effect::Tap { target: ObjRef::Target(0) }));
+}
+
 /// Morningtide: "exile all graveyards" não escolhe jogador nenhum — é a
 /// união dos cemitérios de TODOS (CR 400.2, cada jogador tem o seu). Por
 /// isso `owner_scope` fica `None` e a mágica não pede alvo algum.
