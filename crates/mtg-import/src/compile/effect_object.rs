@@ -298,10 +298,43 @@ pub(super) fn destroy(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     Ok(Some(Effect::Destroy { target, no_regeneration: no_regen }))
 }
 
+/// Sufixo de "exile ... until this creature leaves the battlefield"
+/// (Banisher Priest e toda a família — CR 610.2 é o "exílio-empréstimo"
+/// clássico do bloco). Por esta altura da compilação a autorreferência já virou
+/// `~` (`text::substitute_name` roda antes de qualquer reconhecedor), e é por
+/// isso que o nome próprio ("until Auron leaves the battlefield") e a forma
+/// genérica ("until this enchantment leaves the battlefield", "until this
+/// Vehicle leaves the battlefield") chegam aqui na MESMA string: não há por
+/// que reconhecer os dois separadamente.
+///
+/// Só a FONTE conta. "until target enchantment you control leaves the
+/// battlefield" fala de outro permanente, não de quem lançou o efeito, e
+/// `Effect::Exile::until_source_leaves` não tem como expressar isso — essa
+/// frase precisa continuar caindo no caminho de sempre e reprovando pelo
+/// motivo de sempre, em vez de mentir que virou "fonte".
+const UNTIL_SOURCE_LEAVES_SUFFIX: &str = " until ~ leaves the battlefield";
+
+/// Separa o sufixo de duração do resto da frase de exílio, se ele estiver lá.
+///
+/// `Effect::Exile::until_source_leaves` já existe no IR e o motor já o lê
+/// (`engine/resolve.rs::resolve` trata o caso como limitação conhecida e
+/// registra isso no log de partida em vez de fingir que devolveu o objeto) —
+/// o compilador só precisava reconhecer quando a carta pede exatamente isto,
+/// em vez de mandar a frase inteira (com o "until" e tudo) para
+/// `parse_object_phrase`, que não sabe o que fazer com um sufixo de duração no
+/// meio do sintagma de dono.
+fn strip_until_source_leaves(phrase: &str) -> (&str, bool) {
+    match phrase.strip_suffix(UNTIL_SOURCE_LEAVES_SUFFIX) {
+        Some(head) => (head, true),
+        None => (phrase, false),
+    }
+}
+
 pub(super) fn exile(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     let Some(rest) = s.strip_prefix("exile ") else {
         return Ok(None);
     };
+    let (rest, until_source_leaves) = strip_until_source_leaves(rest);
     if let Some((subject, owner, tail)) = split_graveyard_source(rest) {
         // Nada pode sobrar depois da zona: "exile target card from a graveyard.
         // create a token that's a copy of it" diz mais do que este efeito faz.
@@ -314,19 +347,19 @@ pub(super) fn exile(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
         if let Some(refs) = counted_graveyard(subject, &owner, t)? {
             return Ok(Some(one_per_position(refs, |target| Effect::Exile {
                 target,
-                until_source_leaves: false,
+                until_source_leaves,
             })));
         }
         let target = graveyard_target(subject, owner, t)?;
-        return Ok(Some(Effect::Exile { target, until_source_leaves: false }));
+        return Ok(Some(Effect::Exile { target, until_source_leaves }));
     }
     if let Some(effect) =
-        spread_counted(rest, t, |target| Effect::Exile { target, until_source_leaves: false })?
+        spread_counted(rest, t, |target| Effect::Exile { target, until_source_leaves })?
     {
         return Ok(Some(effect));
     }
     let target = parse_object_phrase(rest, t)?;
-    Ok(Some(Effect::Exile { target, until_source_leaves: false }))
+    Ok(Some(Effect::Exile { target, until_source_leaves }))
 }
 
 pub(super) fn tap(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {

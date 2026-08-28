@@ -4374,3 +4374,85 @@ fn qualificador_de_contador_minus_aceita_pronome_plural() {
         Filter::And(vec![Filter::HasType(CardType::Creature), Filter::HasCounter(CounterKind::MinusOneMinusOne)])
     );
 }
+
+/// Trapjaw Tyrant (carta real, texto integral, 28/08/2026): a família inteira
+/// do "exílio-empréstimo" (Banisher Priest e afins) travava porque `exile`
+/// mandava a cláusula de duração inteira — "until this creature leaves the
+/// battlefield" e tudo — para `parse_object_phrase`, que só sabe achar o dono
+/// no FIM do sintagma. `Effect::Exile::until_source_leaves` já existe no IR e
+/// já é lido em `engine/resolve.rs`; faltava só reconhecer o sufixo e marcar
+/// `true` em vez de hardcodar `false`. Motivo de antes: `substantivo
+/// 'opponent'`.
+#[test]
+fn trapjaw_tyrant_exila_ate_a_fonte_sair() {
+    let out = compile_card(
+        &creature(
+            "Trapjaw Tyrant",
+            "5",
+            "5",
+            "Enrage — Whenever this creature is dealt damage, exile target creature an opponent controls until this creature leaves the battlefield.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let triggered: Vec<_> = out.def.triggered().collect();
+    assert_eq!(triggered.len(), 1, "só o gatilho de Enrage: {:?}", out.def.abilities);
+    let ability = triggered[0].1;
+    assert_eq!(
+        ability.effect,
+        Effect::Exile { target: ObjRef::Target(0), until_source_leaves: true },
+        "a criatura exilada tem de voltar quando Trapjaw Tyrant sair do campo, não ficar exilada para sempre"
+    );
+}
+
+/// Detention Chariot (carta real, só a frase de exílio: 28/08/2026 — o resto
+/// do texto tem Crew, que é outra capacidade, não reconhecida ainda e fora
+/// deste arquivo). Prova a variante "this Vehicle" da autorreferência: por
+/// `text::substitute_name` rodar ANTES de qualquer reconhecedor, ela já virou
+/// `~` do mesmo jeito que "this creature" — não precisa de léxico duplicado
+/// aqui para cada tipo de permanente.
+#[test]
+fn detention_chariot_exila_ate_o_veiculo_sair() {
+    let out = compile_card(
+        &card(
+            "Detention Chariot",
+            "Artifact \u{2014} Vehicle",
+            "{4}{W}{W}",
+            "When this Vehicle enters, exile target artifact or creature an opponent controls until this Vehicle leaves the battlefield.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let triggered: Vec<_> = out.def.triggered().collect();
+    assert_eq!(triggered.len(), 1);
+    let ability = triggered[0].1;
+    assert_eq!(ability.effect, Effect::Exile { target: ObjRef::Target(0), until_source_leaves: true });
+}
+
+/// Calix, Destiny's Hand (−3, carta real, isolada como ativada porque
+/// habilidade de lealdade é outra capacidade): "until target enchantment you
+/// control leaves the battlefield" NÃO é "até a FONTE sair" — é até um
+/// segundo alvo, escolhido à parte, sair. `until_source_leaves` só pode dizer
+/// "a fonte desta habilidade", e forçar `true` aqui mentiria sobre qual
+/// objeto o motor deveria observar. Por isso o sufixo reconhecido é
+/// exatamente `" until ~ leaves the battlefield"` — com `~` já resolvido pela
+/// autorreferência — e não um "until ... leaves the battlefield" genérico que
+/// casasse qualquer sintagma antes de "leaves". A carta continua não jogável
+/// pelo motivo de sempre (nenhum reconhecedor sabe expressar o segundo alvo).
+#[test]
+fn until_outro_alvo_sair_nao_e_ate_a_fonte_sair() {
+    let out = compile_card(
+        &card(
+            "Sham Ward",
+            "Enchantment",
+            "{2}{U}",
+            "{2}{U}: Exile target creature or enchantment you don't control until target enchantment you control leaves the battlefield.",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "duração amarrada a um SEGUNDO alvo não é 'until_source_leaves': {:?}",
+        out.def.abilities
+    );
+}
