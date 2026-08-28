@@ -26,7 +26,7 @@ use super::selector::{
     parse_filter_phrase, parse_selector_phrase, parse_with_qualifier, qualifier_keyword,
     qualifier_power_or_toughness, subtype_of,
 };
-use super::text::{color_by_name, trim_for_reason};
+use super::text::{capitalize, color_by_name, trim_for_reason};
 
 /// Corta o prefixo "descend {n} — " de um parágrafo, se houver.
 ///
@@ -1217,12 +1217,46 @@ fn control_condition(rest: &str, who: PlayerRef) -> Option<Condition> {
 /// frase de oráculo; se aparecer, é sinal de corte errado e a condição inteira é
 /// recusada em vez de escolher um dos dois.
 fn owned_selector(phrase: &str, who: PlayerRef) -> Option<Selector> {
-    let mut selector = parse_selector_phrase(phrase.trim()).ok()?;
-    if selector.owner_scope.is_some() {
+    let phrase = phrase.trim();
+    match parse_selector_phrase(phrase) {
+        Ok(mut selector) if selector.owner_scope.is_none() => {
+            selector.owner_scope = Some(who);
+            Some(selector)
+        }
+        Ok(_) => None,
+        // "an Angrath planeswalker", "a Vivien planeswalker": subtipo de
+        // planeswalker citado pelo NOME do personagem (CR 205.3j).
+        // `selector::SUBTYPES` exclui nome de planeswalker de propósito (ver o
+        // comentário lá sobre o risco de um sintagma comum casar por acidente),
+        // então `parse_selector_phrase` reprova aqui sempre — a porta de
+        // entrada tem de morar na condição, que é o único lugar do catálogo
+        // onde o substantivo depois do nome NUNCA é outra coisa.
+        Err(_) => Some(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: planeswalker_name_filter(phrase)?,
+            owner_scope: Some(who),
+            max: None,
+        }),
+    }
+}
+
+/// "Angrath planeswalker" -> `HasType(Planeswalker) AND HasSubtype("Angrath")`.
+///
+/// Só uma palavra antes de "planeswalker": um adjetivo comum ("legendary
+/// planeswalker", "another planeswalker") já é reconhecido pelo léxico geral
+/// de seletor (por isso nunca chega aqui — `parse_selector_phrase` só falha
+/// quando a palavra é mesmo um nome próprio), e aceitar mais de uma palavra
+/// abriria a porta para frase que não é nome de personagem nenhum.
+fn planeswalker_name_filter(phrase: &str) -> Option<Filter> {
+    let phrase = phrase.strip_prefix("a ").or_else(|| phrase.strip_prefix("an ")).unwrap_or(phrase);
+    let name = phrase.strip_suffix(" planeswalker").or_else(|| phrase.strip_suffix(" planeswalkers"))?;
+    if name.is_empty() || name.contains(' ') {
         return None;
     }
-    selector.owner_scope = Some(who);
-    Some(selector)
+    Some(Filter::And(vec![
+        Filter::HasType(CardType::Planeswalker),
+        Filter::HasSubtype(capitalize(name)),
+    ]))
 }
 
 /// "seven or more cards in hand", "no cards in hand", "30 or more life".
@@ -1879,6 +1913,42 @@ mod pt_e_custo_por_contagem_tests {
         // é o que a UI mostra, e cortar o prefixo do texto seria imprimir carta
         // diferente da que o jogador tem na mão.
         assert_eq!(a.text, par);
+    }
+
+    /// Angrath's Ambusher (catálogo real): `selector::SUBTYPES` exclui nome de
+    /// planeswalker de propósito, então "an Angrath planeswalker" reprovava em
+    /// `parse_selector_phrase` e a condição inteira caía. O fallback só entra
+    /// quando o léxico normal falha — subtipo COMUM continua pelo caminho de
+    /// sempre, provado pelo segundo `compile` da mesma função.
+    #[test]
+    fn planeswalker_pelo_nome_do_personagem() {
+        let a = estatica("~ gets +2/+0 as long as you control an angrath planeswalker");
+        let esperado = Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::And(vec![
+                Filter::HasType(CardType::Planeswalker),
+                Filter::HasSubtype("Angrath".to_string()),
+            ]),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        assert_eq!(a.condition, Condition::Exists(esperado));
+        assert_eq!(a.modification, StaticMod::ModifyPT(Value::Const(2), Value::Const(0)));
+
+        // Subtipo comum continua pelo léxico normal de seletor, sem passar
+        // pelo fallback — "elf" está em `selector::SUBTYPES`.
+        let b = estatica("~ gets +1/+1 as long as you control an elf");
+        assert_eq!(
+            b.condition,
+            Condition::Exists(Selector::battlefield(Filter::HasSubtype("Elf".to_string())).yours())
+        );
+    }
+
+    /// Frase com mais de uma palavra antes de "planeswalker" não é nome de
+    /// personagem — recusar é mais seguro que adivinhar qual palavra é o nome.
+    #[test]
+    fn planeswalker_com_frase_composta_nao_e_nome() {
+        recusa("~ gets +1/+1 as long as you control a legendary planeswalker with loyalty 5");
     }
 
     /// "descend" sem nível não é frase real de nenhuma carta impressa — a
