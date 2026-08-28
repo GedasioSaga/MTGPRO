@@ -12,42 +12,125 @@ use mtg_core::ir::{ColorPool, Effect, Filter, PlayerRef, Selector, Value, ZoneSc
 
 use crate::parse::{parse_mana_cost, Parsed};
 
-use super::amount::{parse_amount, parse_card_count, split_count};
+use super::amount::{parse_amount, parse_card_count, parse_card_filter, split_count};
 use super::registry;
 use super::selector::{parse_filter_phrase, parse_player_phrase, parse_selector_phrase};
 use super::targets::Targets;
 
+/// Sujeitos de jogador reconhecidos na ABERTURA de uma frase.
+///
+/// Promovido a constante de módulo (22/08/2026) porque [`split_player_clauses`]
+/// também precisa da lista: é ela quem distingue "cláusula que reabre sujeito"
+/// ("... and you gain 2 life") de "cláusula que continua o mesmo sujeito"
+/// ("... and loses 2 life"). Duas cópias divergiriam cedo ou tarde.
+///
+/// Lista fechada e em fatia, não em array de tamanho fixo: sujeito novo é uma
+/// linha, e o tamanho escrito à mão só servia para quebrar a compilação de
+/// quem acrescentasse um.
+///
+/// As formas anáforicas ("that player", "its controller") só resolvem quando
+/// uma frase anterior já escolheu o antecedente; sem ele `parse_player_phrase`
+/// devolve `None`, o laço segue para o próximo sujeito e a frase acaba
+/// reprovando — que é o certo, porque pronome sem antecedente não aponta
+/// para jogador nenhum.
+const SUBJECTS: &[&str] = &[
+    "you ",
+    "target player ",
+    "target opponent ",
+    "each opponent ",
+    "each player ",
+    "~'s controller ",
+    "that player ",
+    "its controller ",
+    "its owner ",
+    "that creature's controller ",
+    // "defending player" nomeia o jogador do EVENTO de ataque (CR 506.4d),
+    // não um alvo nem um genitivo — por isso fica fora de
+    // `parse_player_phrase`, que só resolve as duas famílias, e vira
+    // `PlayerRef::TriggerPlayer` direto aqui. Fora de gatilho de ataque o
+    // motor resolve a variante para lista vazia (`query.rs`), então uma
+    // carta que use a frase fora desse contexto só perde o efeito — não
+    // troca de alvo por engano.
+    "defending player ",
+];
+
+/// Verbos que abrem cláusula de efeito de jogador SEM reabrir o sujeito — o
+/// mesmo prefixo, em cada item, que a função correspondente em `PLAYER_RULES`
+/// aceita sozinha. Existe só para achar fronteira de cláusula numa lista
+/// encadeada ("descarta duas cartas, mói uma, e perde 1 de vida"); quem
+/// reconhece o efeito em si continua sendo `registry::PLAYER_RULES`.
+const CLAUSE_VERBS: &[&str] = &[
+    "draws ",
+    "draw ",
+    "gains ",
+    "gain ",
+    "loses ",
+    "lose ",
+    "discards ",
+    "discard ",
+    "mills ",
+    "mill ",
+    "scries ",
+    "scry ",
+    "surveils ",
+    "surveil ",
+    "sacrifices ",
+    "sacrifice ",
+];
+
+/// Uma cláusula dentro de uma lista de efeitos do mesmo período.
+enum Clause<'a> {
+    /// Continua o sujeito da cláusula anterior — verbo novo, sujeito velho.
+    SameSubject(&'a str),
+    /// Reabre o sujeito por extenso — frase independente completa.
+    NewSubject(&'a str),
+}
+
+/// `None` quando o texto não abre nem com verbo de continuação nem com sujeito
+/// novo — ou seja, não é fronteira de cláusula nenhuma, e quem chamou deve
+/// tratar a frase inteira como uma coisa só.
+fn classify_clause(part: &str) -> Option<Clause<'_>> {
+    if CLAUSE_VERBS.iter().any(|v| part.starts_with(v)) {
+        return Some(Clause::SameSubject(part));
+    }
+    if SUBJECTS.iter().any(|s| part.starts_with(s)) {
+        return Some(Clause::NewSubject(part));
+    }
+    None
+}
+
+/// Quebra o que sobrou depois do sujeito em cláusulas encadeadas do mesmo
+/// período — "discards two cards, mills a card, and loses 1 life" (Mind
+/// Drain) ou "loses 2 life and you gain 2 life" (drenagem de vida, sujeito
+/// novo no meio da frase).
+///
+/// `None` quando não há fronteira válida — inclusive quando não há fronteira
+/// NENHUMA, porque aí a frase é de uma cláusula só e segue pelo caminho normal
+/// de `PLAYER_RULES` direto. A exigência de que TODAS as partes classifiquem
+/// (via `collect` num `Option`) é o que evita falso positivo: "sacrifice a
+/// creature, artifact, or enchantment" também tem vírgula, mas "artifact" não
+/// abre cláusula nenhuma, então a lista inteira é rejeitada e o filtro sobra
+/// inteiro para `parse_filter_phrase` resolver do jeito de sempre.
+fn split_player_clauses(rest: &str) -> Option<Vec<Clause<'_>>> {
+    let mut parts: Vec<&str> = if rest.contains(", ") {
+        rest.split(", ").collect()
+    } else {
+        let (head, tail) = rest.split_once(" and ")?;
+        vec![head, tail]
+    };
+    if parts.len() < 2 {
+        return None;
+    }
+    // O último item da lista carrega o conectivo colado: "A, B, and C" e "A,
+    // then B" viram só "and C" / "then B" no último pedaço do `split`.
+    if let Some(last) = parts.last_mut() {
+        *last = last.strip_prefix("and ").or_else(|| last.strip_prefix("then ")).unwrap_or(last);
+    }
+    parts.into_iter().map(classify_clause).collect()
+}
+
 /// Frases cujo sujeito é jogador: "you draw a card", "each opponent loses 2 life".
 pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
-    // Lista fechada e em fatia, não em array de tamanho fixo: sujeito novo é uma
-    // linha, e o tamanho escrito à mão só servia para quebrar a compilação de
-    // quem acrescentasse um.
-    //
-    // As formas anáforicas ("that player", "its controller") só resolvem quando
-    // uma frase anterior já escolheu o antecedente; sem ele `parse_player_phrase`
-    // devolve `None`, o laço segue para o próximo sujeito e a frase acaba
-    // reprovando — que é o certo, porque pronome sem antecedente não aponta
-    // para jogador nenhum.
-    const SUBJECTS: &[&str] = &[
-        "you ",
-        "target player ",
-        "target opponent ",
-        "each opponent ",
-        "each player ",
-        "~'s controller ",
-        "that player ",
-        "its controller ",
-        "its owner ",
-        "that creature's controller ",
-        // "defending player" nomeia o jogador do EVENTO de ataque (CR 506.4d),
-        // não um alvo nem um genitivo — por isso fica fora de
-        // `parse_player_phrase`, que só resolve as duas famílias, e vira
-        // `PlayerRef::TriggerPlayer` direto aqui. Fora de gatilho de ataque o
-        // motor resolve a variante para lista vazia (`query.rs`), então uma
-        // carta que use a frase fora desse contexto só perde o efeito — não
-        // troca de alvo por engano.
-        "defending player ",
-    ];
     let mut found: Option<(PlayerRef, &str)> = None;
     for &subject in SUBJECTS {
         if let Some(rest) = s.strip_prefix(subject) {
@@ -68,6 +151,56 @@ pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<E
         Some(x) => x,
         None => (PlayerRef::You, s),
     };
+
+    // A lista de cláusulas encadeadas vem ANTES do reconhecedor de frase única
+    // de propósito: "discards two cards, mills a card, and loses 1 life"
+    // (Mind Drain) tem o texto inteiro entregue a `discard`, que come até o
+    // fim procurando a quantidade e reprova com o motivo enganoso
+    // "quantidade" — a frase real são três cláusulas, não um número esquisito.
+    // Tentando a lista primeiro, `discard` só vê a fatia que é dela.
+    if let Some(clauses) = split_player_clauses(rest) {
+        let mut effects = Vec::with_capacity(clauses.len());
+        for clause in clauses {
+            let effect = match clause {
+                // Mesmo sujeito: cada cláusula passa pela MESMA tabela de
+                // regras que a frase inteira usaria sozinha, só que vendo
+                // apenas o seu pedaço.
+                Clause::SameSubject(text) => {
+                    let mut matched = None;
+                    for &rule in registry::PLAYER_RULES {
+                        if let Some(effect) = rule(player.clone(), text, t)? {
+                            matched = Some(effect);
+                            break;
+                        }
+                    }
+                    match matched {
+                        Some(effect) => effect,
+                        // `classify_clause` só aceita texto que começa com um
+                        // dos verbos de `CLAUSE_VERBS`, e cada um desses
+                        // verbos tem uma função correspondente em
+                        // `PLAYER_RULES` que SEMPRE decide (aceita ou
+                        // reprova) ao ver o prefixo — nunca devolve `None`
+                        // depois de aceitar o prefixo. Chegar aqui sem
+                        // `matched` seria a lista de verbos e a tabela de
+                        // regras terem divergido; melhor render a carta
+                        // inteira não jogável do que arriscar meia lista.
+                        None => return Ok(None),
+                    }
+                }
+                // Sujeito novo: a cláusula é uma frase de jogador completa,
+                // então recompila do zero por `parse_player_sentence` — é o
+                // único jeito de dar ao sujeito NOVO a mesma resolução
+                // (`~'s controller`, `each opponent`, etc.) que o primeiro
+                // teve.
+                Clause::NewSubject(text) => match parse_player_sentence(text, t)? {
+                    Some(effect) => effect,
+                    None => return Ok(None),
+                },
+            };
+            effects.push(effect);
+        }
+        return Ok(Some(Effect::Sequence(effects)));
+    }
 
     // O clone existe porque `PlayerRef::ControllerOf` carrega um `Box`: cada
     // reconhecedor recebe o sujeito por valor para poder embuti-lo no `Effect`,
@@ -247,12 +380,25 @@ fn parse_pool_selector(phrase: &str) -> Option<Selector> {
 pub(super) fn discard(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
     for verb in ["discards ", "discard "] {
         if let Some(rest) = rest.strip_prefix(verb) {
-            let count = parse_card_count(rest)?;
+            let random = rest.ends_with("at random");
+            if let Ok(count) = parse_card_count(rest) {
+                return Ok(Some(Effect::Discard { count, player, filter: Filter::Any, random }));
+            }
+            // "discard a creature card", "discard two nonland cards": o
+            // substantivo antes de "card(s)" é FILTRO, não ruído sobrando —
+            // e é exatamente por isso que `parse_card_count` reprova (ela só
+            // sabe ler número, nunca adjetivo). O par (conta, filtro) é o
+            // mesmo que `sacrifice`, duas funções abaixo, já usa para
+            // permanente; `parse_card_filter` é quem sabe descascar
+            // "card"/"cards" de um sintagma de CARTA em vez de permanente.
+            let sem_aleatorio = rest.trim_end_matches("at random").trim();
+            let (n, phrase) = split_count(sem_aleatorio);
+            let filter = parse_card_filter(phrase)?;
             return Ok(Some(Effect::Discard {
-                count,
+                count: Value::Const(i32::from(n)),
                 player,
-                filter: Filter::Any,
-                random: rest.ends_with("at random"),
+                filter,
+                random,
             }));
         }
     }
@@ -270,17 +416,24 @@ pub(super) fn mill(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Op
 }
 
 pub(super) fn scry(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
-    let Some(n) = rest.strip_prefix("scry ") else {
-        return Ok(None);
-    };
-    Ok(Some(Effect::Scry { count: parse_amount(n)?, player }))
+    // "scries" é a conjugação de terceira pessoa quando o sujeito foi dito
+    // por extenso ("each opponent scries 1"); o oráculo mais comum é
+    // imperativo ("scry 1"), então a forma sem "-s" vem primeiro.
+    for verb in ["scry ", "scries "] {
+        if let Some(n) = rest.strip_prefix(verb) {
+            return Ok(Some(Effect::Scry { count: parse_amount(n)?, player }));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn surveil(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
-    let Some(n) = rest.strip_prefix("surveil ") else {
-        return Ok(None);
-    };
-    Ok(Some(Effect::Surveil { count: parse_amount(n)?, player }))
+    for verb in ["surveil ", "surveils "] {
+        if let Some(n) = rest.strip_prefix(verb) {
+            return Ok(Some(Effect::Surveil { count: parse_amount(n)?, player }));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn sacrifice(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
@@ -389,5 +542,94 @@ mod tests {
                 ]),
             }
         );
+    }
+
+    /// Recorte de Mind Drain: três cláusulas do MESMO sujeito, cada uma com
+    /// verbo próprio ("discards", "mills", "loses"). Antes de
+    /// `split_player_clauses` a frase inteira ia parar em `parse_card_count`
+    /// e reprovava com o motivo enganoso `quantidade 'two cards, mills a
+    /// card, and loses 1 life'` — o texto real não é um número esquisito, são
+    /// três frases.
+    #[test]
+    fn lista_de_clausulas_do_mesmo_sujeito() {
+        assert_eq!(
+            efeito("target opponent discards two cards, mills a card, and loses 1 life"),
+            Effect::Sequence(vec![
+                Effect::Discard {
+                    count: Value::Const(2),
+                    player: PlayerRef::Target(0),
+                    filter: Filter::Any,
+                    random: false,
+                },
+                Effect::Mill { count: Value::Const(1), player: PlayerRef::Target(0) },
+                Effect::LoseLife { amount: Value::Const(1), player: PlayerRef::Target(0) },
+            ])
+        );
+    }
+
+    /// Recorte de Vampire's Kiss: a segunda cláusula reabre o sujeito por
+    /// extenso ("and you gain 2 life") em vez de continuar o da primeira. As
+    /// duas cláusulas apontam para jogadores DIFERENTES — misturar os dois
+    /// sob o mesmo `PlayerRef` faria você perder a vida do oponente, ou o
+    /// oponente ganhar a que era sua.
+    #[test]
+    fn segunda_clausula_reabre_o_sujeito() {
+        assert_eq!(
+            efeito("target player loses 2 life and you gain 2 life"),
+            Effect::Sequence(vec![
+                Effect::LoseLife { amount: Value::Const(2), player: PlayerRef::Target(0) },
+                Effect::GainLife { amount: Value::Const(2), player: PlayerRef::You },
+            ])
+        );
+    }
+
+    /// Recorte de Bullseye, Death Dealer: "discard a nonland card" — o
+    /// adjetivo antes de "card" é filtro, não ruído. Antes desta regra
+    /// `parse_card_count` reprovava com `quantidade 'a nonland'` porque só
+    /// sabe ler número.
+    ///
+    /// O filtro sai como `And([Not(Land), Any])`, não `Not(Land)` puro:
+    /// `parse_filter_phrase` sempre casa adjetivo com substantivo, e sem
+    /// substantivo escrito o substantivo é `Any` — equivalente a `Not(Land)`
+    /// sozinho (`Any` sempre casa), só que é a mesma forma que qualquer outro
+    /// adjetivo sem substantivo produziria. Testar a forma real, não uma
+    /// simplificação que `parse_card_filter` não faz.
+    #[test]
+    fn descarte_filtrado_por_tipo() {
+        assert_eq!(
+            efeito("discard a nonland card"),
+            Effect::Discard {
+                count: Value::Const(1),
+                player: PlayerRef::You,
+                filter: Filter::And(vec![
+                    Filter::Not(Box::new(Filter::HasType(mtg_core::types::CardType::Land))),
+                    Filter::Any,
+                ]),
+                random: false,
+            }
+        );
+    }
+
+    /// Negativo: "sacrifice a creature, artifact, or enchantment" tem
+    /// vírgula, mas nem "artifact" nem "or enchantment" abrem cláusula de
+    /// jogador nenhuma — a vírgula ali é do FILTRO. `split_player_clauses`
+    /// precisa recusar a lista inteira, senão o filtro chegaria pela metade
+    /// em `sacrifice` e a carta aceitaria sacrificar coisa que o texto não
+    /// pede.
+    #[test]
+    fn virgula_de_filtro_nao_vira_fronteira_de_clausula() {
+        assert!(split_player_clauses("sacrifice a creature, artifact, or enchantment").is_none());
+    }
+
+    /// Negativo: "and" no MEIO de uma quantidade ("Zombies and Vampires you
+    /// control") não é fronteira — o que vem depois não começa com sujeito
+    /// nem com verbo da família. Sem esta recusa a quantidade quebraria ao
+    /// meio e a carta contaria só metade do conjunto.
+    #[test]
+    fn and_dentro_de_quantidade_nao_vira_fronteira() {
+        assert!(split_player_clauses(
+            "gain life equal to the number of Zombies and Vampires you control"
+        )
+        .is_none());
     }
 }

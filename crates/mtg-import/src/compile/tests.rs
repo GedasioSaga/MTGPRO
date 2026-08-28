@@ -2469,8 +2469,14 @@ fn compra_e_descarte_na_mesma_frase_viram_sequencia() {
 
 /// O sujeito dito uma vez vale para as duas orações. Solta, a segunda viraria
 /// imperativo e faria o **controlador** descartar — outra carta.
+///
+/// `effect_player::split_player_clauses` (25/08/2026) é quem preserva isto:
+/// "draws two cards, then discards two cards" vira duas cláusulas do MESMO
+/// `PlayerRef::Target(0)`, nunca uma frase solta que cairia em `You` por
+/// imperativo. Antes desta capacidade a carta era barrada de propósito —
+/// falso negativo era mais seguro que sujeito errado.
 #[test]
-fn sujeito_herdado_na_segunda_oracao_nao_e_cortado() {
+fn sujeito_herdado_na_segunda_oracao_e_mantido() {
     let out = compile_card(
         &card(
             "Tutelagem",
@@ -2480,7 +2486,19 @@ fn sujeito_herdado_na_segunda_oracao_nao_e_cortado() {
         ),
         0,
     );
-    assert!(!out.playable, "sujeito herdado ainda não é expressável");
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Sequence(vec![
+            Effect::DrawCards { count: Value::Const(2), player: PlayerRef::Target(0) },
+            Effect::Discard {
+                count: Value::Const(2),
+                player: PlayerRef::Target(0),
+                filter: Filter::Any,
+                random: false,
+            },
+        ]))
+    );
 }
 
 /// O corte por ", then" não pode roubar a frase de busca, que já tem dono e
