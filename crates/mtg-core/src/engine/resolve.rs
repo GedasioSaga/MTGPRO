@@ -92,24 +92,29 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 return;
             }
             let targets = players_of(game, player, ctx);
+            let total = n * targets.len() as i32;
             let batch = damage_batch(game, ctx.source, targets.into_iter().map(DamageTarget::Player), n);
             damage::deal(game, &batch);
-            note_produced(ctx, n);
+            note_produced(ctx, total);
         }
         Effect::DivideDamage { total, targets } => divide_damage(game, total, targets, ctx),
         Effect::GainLife { amount, player } => {
             let n = value_of(game, amount, ctx);
-            for p in players_of(game, player, ctx) {
+            let alvos = players_of(game, player, ctx);
+            let total = n * alvos.len() as i32;
+            for p in alvos {
                 gain_life(game, p, n);
             }
-            note_produced(ctx, n);
+            note_produced(ctx, total);
         }
         Effect::LoseLife { amount, player } => {
             let n = value_of(game, amount, ctx);
-            for p in players_of(game, player, ctx) {
+            let alvos = players_of(game, player, ctx);
+            let total = n * alvos.len() as i32;
+            for p in alvos {
                 lose_life(game, p, n);
             }
-            note_produced(ctx, n);
+            note_produced(ctx, total);
         }
         Effect::SetLife { amount, player } => {
             let n = value_of(game, amount, ctx);
