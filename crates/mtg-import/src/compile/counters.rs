@@ -245,6 +245,77 @@ pub(super) fn remove_counters_cost_rule(s: &str) -> Option<Parsed<Cost>> {
     remove_counters_cost(s).map(Ok)
 }
 
+/// Todo marcador que o motor sabe aplicar, nesta ordem fixa — o mesmo léxico
+/// de [`counter_kind`], só GERADO em vez de LIDO. Existe unicamente para
+/// [`double_all_counters`]: "double the number of EACH KIND of counter" não
+/// nomeia um marcador, pede para dobrar QUALQUER um que o objeto já carregue,
+/// ao mesmo tempo — e a única forma de escrever isso sem vocabulário novo no
+/// IR é gerar um `AddCounters` por marcador do léxico fechado.
+fn all_counter_kinds() -> Vec<CounterKind> {
+    let mut kinds = vec![
+        CounterKind::PlusOnePlusOne,
+        CounterKind::MinusOneMinusOne,
+        CounterKind::Charge,
+        CounterKind::Loyalty,
+        CounterKind::Stun,
+    ];
+    kinds.extend(BOOKKEEPING.iter().map(|w| CounterKind::Named((*w).to_string())));
+    kinds
+}
+
+/// Um `AddCounters` que conta A SI MESMO — a dobra de [`double_counters`],
+/// fatorada para ser repetida uma vez por marcador em [`double_all_counters`].
+fn double_one(target: ObjRef, kind: CounterKind) -> Effect {
+    Effect::AddCounters { count: Value::CountersOn(target.clone(), kind.clone()), target, kind }
+}
+
+/// "double the number of each kind of counter on X" (Vorel of the Hull Clade,
+/// Gilder Bairn, Ferrafor, Deepglow Skate, Arcade Cabinet, ...) — a MESMA
+/// regra de [`double_counters`] sem nomear qual marcador, então ela dobra
+/// TODOS os que o objeto já carrega ao mesmo tempo (CR 122.5 não distingue
+/// tipo de marcador).
+///
+/// Nenhum vocabulário novo: em vez de um `AddCounters`, gera um `Sequence` com
+/// um `AddCounters` por marcador de [`all_counter_kinds`]. O marcador que o
+/// objeto não carrega dobra de 0 para 0 — `change_counters`
+/// (`engine/resolve.rs`) devolve cedo em `delta == 0` sem gravar evento nenhum
+/// nem tocar o log de partida — e é esse retorno cedo que torna seguro
+/// escrever "todo marcador possível" de uma vez, mesmo os que a carta nunca
+/// vai carregar.
+///
+/// **Vem antes de [`double_counters`] na tabela de propósito**: sem isso, o
+/// prefixo genérico "double the number of " casaria primeiro, "each kind of"
+/// cairia na posição de NOME de marcador, `counter_kind("each kind of")`
+/// devolveria `None`, e a carta reprovaria com o motivo errado (marcador
+/// desconhecido) em vez de compilar.
+///
+/// O que fica de fora, de propósito: "double the number of each kind of
+/// counter YOU HAVE" (Aetheric Amplifier) fala de marcador de JOGADOR
+/// (energia, veneno, ...), que `CounterKind`/`ObjRef` nem enxergam — a mesma
+/// nota de [`BOOKKEEPING`] no topo do arquivo.
+pub(super) fn double_all_counters(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("double the number of each kind of counter") else {
+        return Ok(None);
+    };
+    let Some(tail) = rest.strip_prefix(" on ") else {
+        return Ok(None);
+    };
+    let target = parse_object_phrase(tail, t)?;
+    let kinds = all_counter_kinds();
+    let effect = match target {
+        ObjRef::All(selector) => Effect::ForEach {
+            over: selector,
+            do_: Box::new(Effect::Sequence(
+                kinds.into_iter().map(|kind| double_one(ObjRef::Selected, kind)).collect(),
+            )),
+        },
+        single => {
+            Effect::Sequence(kinds.into_iter().map(|kind| double_one(single.clone(), kind)).collect())
+        }
+    };
+    Ok(Some(effect))
+}
+
 /// "double the number of +1/+1 counters on X" (Kalonian Hydra, Primordial
 /// Hydra, Tanazir Quandrix, ...) — a mesma contagem que o motor já sabe fazer
 /// (`Value::CountersOn`), colocada de novo no PRÓPRIO objeto que ela conta. A
@@ -667,6 +738,128 @@ mod double_counters_tests {
 
     /// Frase que não começa com "double the number of" não é desta regra —
     /// `Ok(None)`, não erro, para o despachante seguir tentando as outras.
+    #[test]
+    fn frase_diferente_nao_e_comigo() {
+        assert_eq!(efeito("destroy target creature"), None);
+    }
+}
+
+#[cfg(test)]
+mod double_all_counters_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use mtg_core::ir::{Filter, PlayerRef, Selector};
+    use mtg_core::types::CardType;
+
+    fn efeito(s: &str) -> Option<Effect> {
+        let mut t = Targets::default();
+        double_all_counters(s, &mut t).expect("não deveria reprovar")
+    }
+
+    /// Gilder Bairn: "target permanent" é UM objeto só. O efeito tem de ser
+    /// um `Sequence` com um `AddCounters` por marcador do léxico fechado —
+    /// não só +1/+1 — porque a carta não diz QUAL marcador dobra.
+    #[test]
+    fn gilder_bairn_dobra_todo_marcador_do_alvo_escolhido() {
+        let out = efeito("double the number of each kind of counter on target permanent");
+        let Some(Effect::Sequence(steps)) = out else {
+            panic!("esperava Sequence, veio {out:?}");
+        };
+        // +1/+1, -1/-1, carga, lealdade e atordoamento são os cinco marcadores
+        // fixos; os 87 de contabilidade completam a lista — nenhum a menos,
+        // senão uma carta que só carrega um marcador de contabilidade (ex.:
+        // "oil") nunca dobraria o dele.
+        assert_eq!(steps.len(), 5 + super::BOOKKEEPING.len());
+        let tem_mais_um_mais_um = steps.iter().any(|e| {
+            matches!(
+                e,
+                Effect::AddCounters { target: ObjRef::Target(0), kind: CounterKind::PlusOnePlusOne, .. }
+            )
+        });
+        assert!(tem_mais_um_mais_um, "faltou o marcador +1/+1 na sequência: {steps:?}");
+        let tem_oleo = steps.iter().any(|e| {
+            matches!(
+                e,
+                Effect::AddCounters {
+                    target: ObjRef::Target(0),
+                    kind: CounterKind::Named(n),
+                    ..
+                } if n == "oil"
+            )
+        });
+        assert!(tem_oleo, "faltou o marcador de óleo na sequência: {steps:?}");
+    }
+
+    /// Cada passo da sequência conta A SI MESMO (`count` e `target` com o
+    /// MESMO `ObjRef`) — a mesma dobra de `double_counters`, só repetida por
+    /// marcador. Sem isto o passo de +1/+1 dobraria contando -1/-1, ou coisa
+    /// parecida.
+    #[test]
+    fn cada_passo_conta_o_proprio_marcador() {
+        let out = efeito("double the number of each kind of counter on ~");
+        let Some(Effect::Sequence(steps)) = out else {
+            panic!("esperava Sequence, veio {out:?}");
+        };
+        for step in &steps {
+            let Effect::AddCounters { target, kind, count } = step else {
+                panic!("passo que não é AddCounters: {step:?}");
+            };
+            assert_eq!(*count, Value::CountersOn(target.clone(), kind.clone()));
+            assert_eq!(*target, ObjRef::SelfObject);
+        }
+    }
+
+    /// Ultimate Spider-Man: "each Spider and legendary creature you control"
+    /// é um CONJUNTO, e cada passo da sequência tem de rodar dentro de UM
+    /// `ForEach` — a mesma armadilha de soma que `double_counters` já evita
+    /// para um marcador só, agora com 92 marcadores ao mesmo tempo.
+    #[test]
+    fn conjunto_dobra_cada_membro_via_for_each() {
+        let out = efeito("double the number of each kind of counter on each creature you control");
+        let Some(Effect::ForEach { over, do_ }) = out else {
+            panic!("esperava ForEach, veio {out:?}");
+        };
+        assert_eq!(
+            over,
+            Selector {
+                zone: mtg_core::ir::ZoneScope::Battlefield,
+                filter: Filter::HasType(CardType::Creature),
+                owner_scope: Some(PlayerRef::You),
+                max: None,
+            }
+        );
+        let Effect::Sequence(steps) = *do_ else {
+            panic!("esperava Sequence dentro do ForEach, veio {do_:?}");
+        };
+        assert_eq!(steps.len(), 5 + super::BOOKKEEPING.len());
+        for step in &steps {
+            let Effect::AddCounters { target, .. } = step else {
+                panic!("passo que não é AddCounters: {step:?}");
+            };
+            assert_eq!(*target, ObjRef::Selected);
+        }
+    }
+
+    /// "double the number of each kind of counter YOU HAVE" (Aetheric
+    /// Amplifier) fala de marcador de JOGADOR (energia, veneno, ...), que
+    /// `CounterKind`/`ObjRef` nem enxergam. `Ok(None)` — não erro — porque a
+    /// frase não é desta forma, é a irmã de jogador que nenhuma regra de
+    /// objeto cobre.
+    #[test]
+    fn marcador_de_jogador_nao_e_comigo() {
+        assert_eq!(efeito("double the number of each kind of counter you have"), None);
+    }
+
+    /// A forma NOMEADA continua sendo a outra regra: "double the number of
+    /// +1/+1 counters on ~" não fala de "each kind", e não pode virar uma
+    /// sequência de 92 passos por engano.
+    #[test]
+    fn forma_nomeada_nao_e_comigo() {
+        assert_eq!(efeito("double the number of +1/+1 counters on ~"), None);
+    }
+
+    /// Frase que não começa com "double the number of each kind of counter"
+    /// não é desta regra.
     #[test]
     fn frase_diferente_nao_e_comigo() {
         assert_eq!(efeito("destroy target creature"), None);

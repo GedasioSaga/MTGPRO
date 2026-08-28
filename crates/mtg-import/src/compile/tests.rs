@@ -780,6 +780,41 @@ fn enters_with_counters_accepts_amount_equal_to_form() {
     assert!(conta, "faltou a contagem por quantidade: {:?}", out.def.abilities);
 }
 
+/// Ferrafor, Young Yew, pela porta da frente: "double the number of EACH KIND
+/// of counter" (28/08/2026) não nomeia marcador, e o efeito guardado tem de
+/// ser a `Sequence` inteira — não só que `double_all_counters` reconhece a
+/// frase crua, mas que ela chega intacta dentro de `Ability::Activated`.
+#[test]
+fn double_all_counters_reaches_activated_ability() {
+    let c = creature(
+        "Ferrafor, Young Yew",
+        "3",
+        "3",
+        "{T}: Double the number of each kind of counter on target creature.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let ativada = out.def.abilities.iter().find_map(|a| match a {
+        Ability::Activated(a) => Some(a),
+        _ => None,
+    });
+    let ativada = ativada.expect("esperava habilidade ativada");
+    assert_eq!(ativada.cost, Cost::Tap);
+    let Effect::Sequence(steps) = &ativada.effect else {
+        panic!("esperava Sequence, veio {:?}", ativada.effect);
+    };
+    // Cinco marcadores fixos mais os de contabilidade: nenhum a menos, senão
+    // uma criatura com só um marcador de contabilidade nunca dobraria o seu.
+    assert_eq!(steps.len(), 5 + 87);
+    assert!(
+        steps.iter().all(|e| matches!(
+            e,
+            Effect::AddCounters { target: ObjRef::Target(0), .. }
+        )),
+        "algum passo não mira o alvo escolhido: {steps:?}"
+    );
+}
+
 #[test]
 fn token_creation_compiles() {
     let c = card(

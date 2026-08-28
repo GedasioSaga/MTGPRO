@@ -266,6 +266,10 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     effect_object::cant_be_blocked,
     effect_object::cant_attack_or_block,
     counters::remove_counters,
+    // "each kind of counter" antes da forma nomeada por causa do prefixo
+    // compartilhado "double the number of " — ver a nota em
+    // `double_all_counters` (compile/counters.rs) para o motivo.
+    counters::double_all_counters,
     counters::double_counters,
     effect_object::put_from_graveyard,
     effect_object::put_on_library,
