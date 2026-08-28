@@ -11,7 +11,7 @@
 //! Espelha `cards/tokens.lua`. As duas fontes precisam concordar porque o
 //! motor não distingue ficha vinda de Lua de ficha vinda do compilador.
 
-use mtg_core::card::{Ability, ActivatedAbility, ManaAbility, ManaProduction};
+use mtg_core::card::{Ability, ActivatedAbility, ManaAbility, ManaProduction, ReplacementAbility, ReplacementEvent};
 use mtg_core::ir::{
     Condition, Cost, Effect, Filter, ObjRef, PlayerRef, SearchDest, TargetSpec, TimingRestriction,
     TokenSpec, Value,
@@ -27,6 +27,23 @@ use super::targets::Targets;
 /// `None` para nome desconhecido: quem chama devolve `Unsupported` em vez de
 /// inventar uma ficha 0/0 muda.
 pub(super) fn predefined(name: &str) -> Option<TokenSpec> {
+    // "create a tapped Treasure token" (Gemcutter Buccaneer, Long-Bodied Grey
+    // Dog e outras): o adjetivo "tapped" nunca faz parte do NOME da ficha —
+    // é a mesma cláusula de entrada de CR 614.1 que `replacement::enters_tapped`
+    // reconhece em permanente comum, só que aqui construída direto, porque a
+    // ficha nunca passa pelo texto de oráculo daquele reconhecedor (o corpo
+    // dela é fixado pelas regras, não lido de um parágrafo). Recursivo para
+    // que QUALQUER ficha predefinida ganhe "entra virada" de graça, em vez de
+    // duplicar cada corpo com e sem a substituição.
+    if let Some(base) = name.strip_prefix("tapped ") {
+        let mut spec = predefined(base)?;
+        spec.abilities.push(Ability::Replacement(ReplacementAbility {
+            event: ReplacementEvent::EntersTapped,
+            replacement: Effect::Nothing,
+            text: "This token enters tapped.".to_string(),
+        }));
+        return Some(spec);
+    }
     let spec = match name {
         "treasure" => artifact_token(
             "Treasure",

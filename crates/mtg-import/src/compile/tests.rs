@@ -1003,6 +1003,37 @@ fn lander_token_searches_a_basic_land_onto_the_battlefield_tapped() {
 }
 
 #[test]
+fn tapped_treasure_token_enters_virado() {
+    // "create a tapped Treasure token" (Gemcutter Buccaneer): o adjetivo é
+    // cláusula de entrada, não nome de ficha diferente — o corpo continua
+    // sendo o do Treasure comum, só que com a substituição de CR 614.1 extra.
+    let out = compile_card(&card("Test", "Sorcery", "{2}", "Create a tapped Treasure token."), 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    assert_eq!(spec.name, "Treasure");
+    let entra_virada = spec
+        .abilities
+        .iter()
+        .any(|a| matches!(a, Ability::Replacement(r) if r.event == ReplacementEvent::EntersTapped));
+    assert!(entra_virada, "ficha 'tapped' precisa da substituição de entrada: {:?}", spec.abilities);
+    // A habilidade de mana do Treasure continua presente — "tapped" soma à
+    // ficha, não troca o corpo por um genérico sem habilidade nenhuma.
+    let tem_mana = spec.abilities.iter().any(|a| matches!(a, Ability::Mana(_)));
+    assert!(tem_mana, "tapped não pode apagar o corpo do Treasure: {:?}", spec.abilities);
+}
+
+#[test]
+fn tapped_ficha_desconhecida_continua_sem_corpo() {
+    // "tapped" nunca inventa corpo para nome que a regra não conhece — senão
+    // uma ficha "Tapped Junk" (nome fictício deste teste) viraria uma criatura
+    // muda 0/0 que compila e não faz nada.
+    let out = compile_card(&card("Test", "Sorcery", "{2}", "Create a tapped Junk token."), 0);
+    assert!(!out.playable, "ficha sem corpo conhecido não pode passar, mesmo com 'tapped'");
+}
+
+#[test]
 fn unknown_predefined_token_stays_unsupported() {
     // Ficha sem planta não pode virar 0/0 muda: o motor executaria um objeto
     // que não faz nada, e a carta mentiria sobre estar implementada.
