@@ -162,6 +162,11 @@ pub(super) const REPLACEMENT_RULES: &[ReplacementRule] = &[
 
 /// Parcelas de custo. `{Q}` vem antes de mana porque também começa com `{` e
 /// precisa reprovar em vez de virar símbolo desconhecido.
+///
+/// `counters::remove_counters_cost_rule` vem DEPOIS de
+/// `remove_plus_one_counter`: o caso de +1/+1 casa nas duas e devolve o mesmo
+/// `Cost`, então a ordem não muda carta nenhuma — só preserva qual das duas o
+/// relatório credita quando o +1/+1 é o caso.
 pub(super) const COST_RULES: &[CostRule] = &[
     cost::tap,
     cost::untap_symbol,
@@ -174,6 +179,7 @@ pub(super) const COST_RULES: &[CostRule] = &[
     cost::exile_from_graveyard,
     cost::pay_life,
     cost::remove_plus_one_counter,
+    counters::remove_counters_cost_rule,
 ];
 
 /// Palavras-chave. A tabela fechada vem antes das paramétricas porque é a

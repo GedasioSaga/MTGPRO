@@ -24,37 +24,71 @@ use super::text::trim_for_reason;
 /// escrita na própria carta, e não mudam regra nenhuma por conta própria. Se a
 /// habilidade que os conta não compilar, a carta continua fora de qualquer
 /// forma — o marcador sozinho nunca mente.
-const BOOKKEEPING: [&str; 64] = [
+///
+/// 23 nomes entraram em 28/08/2026, achados varrendo o catálogo por
+/// "‹número› ‹palavra› counter(s)" nas cartas ainda não jogáveis: `acorn`,
+/// `blaze`, `blight`, `bounty`, `coin`, `collection`, `component`, `corpse`,
+/// `devotion`, `egg`, `eon`, `everything`, `feather`, `film`, `hatchling`,
+/// `hit`, `infection`, `memory`, `plague`, `plan`, `point`, `slime`, `wish`.
+/// Todos verificados um a um contra o texto real: cada um só é lido por
+/// habilidade escrita na MESMA carta (ou por outra que o conta pelo nome), sem
+/// regra intrínseca por trás. Ficaram de fora do lote, de propósito, os que
+/// carregam regra própria e mentiriam se caíssem aqui — `energy`/`poison`/`rad`/
+/// `experience` são contadores de JOGADOR, que `CounterKind`/`ObjRef` nem
+/// enxergam; `shield`/`indestructible`/`flying`/`deathtouch`/`lifelink`/
+/// `menace`/`reach`/`vigilance`/`hexproof`/`trample` são marcador-de-palavra-
+/// chave (CR 122.1d), a mesma armadilha do parágrafo acima; `finality` some com
+/// o permanente em vez de destruí-lo (replacement de morte, não contabilidade);
+/// `level` dirige a escada Level Up, outro subsistema; `defense` é o total de
+/// vida de Battle, com SBA própria.
+const BOOKKEEPING: [&str; 87] = [
+    "acorn",
     "age",
     "aim",
     "arrowhead",
+    "blaze",
+    "blight",
     "blood",
+    "bounty",
     "brick",
     "cage",
+    "coin",
+    "collection",
+    "component",
+    "corpse",
     "credit",
     "delay",
     "depletion",
+    "devotion",
     "divinity",
     "doom",
     "dream",
     "echo",
+    "egg",
     "elixir",
+    "eon",
+    "everything",
     "eyeball",
     "fade",
     "fate",
+    "feather",
     "feeding",
+    "film",
     "flood",
     "fungus",
     "fuse",
     "gem",
     "gold",
     "growth",
+    "hatchling",
     "healing",
+    "hit",
     "hoofprint",
     "hour",
     "hourglass",
     "ice",
     "incubation",
+    "infection",
     "isolation",
     "javelin",
     "ki",
@@ -64,6 +98,7 @@ const BOOKKEEPING: [&str; 64] = [
     // mas cartas QUE FALAM de marcador de sabedoria sem SER uma Saga (Garnet,
     // Princess of Alexandria) continuam podendo contá-lo como qualquer outro.
     "lore",
+    "memory",
     "mine",
     "mining",
     "mire",
@@ -75,6 +110,9 @@ const BOOKKEEPING: [&str; 64] = [
     "page",
     "pain",
     "pause",
+    "plague",
+    "plan",
+    "point",
     "polyp",
     "pressure",
     "quest",
@@ -83,6 +121,7 @@ const BOOKKEEPING: [&str; 64] = [
     "scream",
     "shell",
     "sleight",
+    "slime",
     "soul",
     "spore",
     "storage",
@@ -94,6 +133,7 @@ const BOOKKEEPING: [&str; 64] = [
     "vortex",
     "wage",
     "wind",
+    "wish",
 ];
 
 /// Nome do marcador tal como o oráculo escreve, já em minúsculas.
@@ -178,19 +218,12 @@ pub(super) fn split_counter_phrase<'a>(rest: &'a str, sep: &str) -> Option<(&'a 
 /// não representa — `parse_word_number` já devolve `None` para "any number of"
 /// e "x", então a recusa é automática, não uma checagem à parte.
 ///
-/// PONTO DE COSTURA (fora deste arquivo, não mexi): `compile/cost.rs` só
-/// registra `remove_plus_one_counter` (fixo em +1/+1) em `COST_RULES`
-/// (`compile/registry.rs`). Para ligar esta função: adicionar uma regra em
-/// `cost.rs` que chame `super::counters::remove_counters_cost` e registrá-la
-/// em `COST_RULES` — antes ou depois de `remove_plus_one_counter` tanto faz,
-/// porque o caso de +1/+1 também casa aqui e devolveria o mesmo `Cost`. Sem
-/// essa linha, esta função fica pronta e desconectada, a mesma armadilha que
-/// o HANDOFF já descreveu para `Effect::UnlessPays`.
-///
-/// `allow(dead_code)`: sem chamador ainda, porque o chamador mora em
-/// `cost.rs` (fora do escopo desta sessão). Remover este atributo junto da
-/// primeira chamada, para o compilador voltar a vigiar.
-#[allow(dead_code)]
+/// LIGADA em 28/08/2026 por [`remove_counters_cost_rule`], logo abaixo: a
+/// assinatura de `CostRule` (`compile/registry.rs`) é `Parsed<Cost>`, não
+/// `Cost`, e por isso quem entra na tabela é o wrapper, não esta função
+/// direto. Ligar por aqui, e não editando `compile/cost.rs`, é o que mantém a
+/// regra inteira (léxico + wrapper + registro) dentro dos dois arquivos desta
+/// sessão — `cost.rs` continua sem uma linha tocada.
 pub(super) fn remove_counters_cost(s: &str) -> Option<Cost> {
     let rest = s.strip_prefix("remove ")?;
     let (count_part, where_part) = split_counter_phrase(rest, " from ~")?;
@@ -202,6 +235,14 @@ pub(super) fn remove_counters_cost(s: &str) -> Option<Cost> {
     let n = parse_word_number(count_word)?;
     let n = u8::try_from(n).ok()?;
     Some(Cost::RemoveCounters(n, kind))
+}
+
+/// Wrapper com a assinatura de `CostRule` — só ele entra em `COST_RULES`.
+/// `remove_counters_cost` nunca erra (o `?` que falha vira "não é comigo"), e
+/// por isso o `Ok` aqui é incondicional: não há forma desta parcela casar e
+/// ainda assim faltar IR.
+pub(super) fn remove_counters_cost_rule(s: &str) -> Option<Parsed<Cost>> {
+    remove_counters_cost(s).map(Ok)
 }
 
 #[cfg(test)]
@@ -263,6 +304,123 @@ mod remove_counters_cost_tests {
     #[test]
     fn marcador_desconhecido_e_recusado() {
         assert_eq!(remove_counters_cost("remove a shield counter from ~"), None);
+    }
+
+    /// O wrapper que entra em `COST_RULES` (`remove_counters_cost_rule`) não
+    /// pode mudar o resultado da função crua — só encaixar a assinatura.
+    #[test]
+    fn wrapper_da_tabela_devolve_o_mesmo_custo() {
+        assert_eq!(
+            remove_counters_cost_rule("remove a mining counter from ~"),
+            Some(Ok(Cost::RemoveCounters(1, CounterKind::Named("mining".to_string()))))
+        );
+        assert_eq!(remove_counters_cost_rule("sacrifice ~"), None);
+    }
+
+    /// Peter Parker's Camera: "film" entrou no léxico em 28/08/2026 —
+    /// confirma que o custo de remover um marcador nomeado do lote novo passa
+    /// pela MESMA função, sem regra extra.
+    #[test]
+    fn marcador_do_lote_novo_tambem_paga_custo() {
+        assert_eq!(
+            remove_counters_cost("remove a film counter from ~"),
+            Some(Cost::RemoveCounters(1, CounterKind::Named("film".to_string())))
+        );
+    }
+}
+
+#[cfg(test)]
+mod remove_counters_cost_integration_tests {
+    // A carta inteira, não só a função crua: prova que o fio chega da tabela
+    // (`registry::COST_RULES`) até `Ability::Activated`, com o custo e o
+    // efeito que o oráculo imprime.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use super::super::compile_card;
+    use crate::scryfall::ScryfallCard;
+    use mtg_core::card::{Ability, ReplacementEvent};
+
+    fn artefato(name: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{2}".to_string()),
+            type_line: Some("Artifact".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("rare".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Gemstone Mine, na forma de artefato: "mining" já estava no léxico, mas
+    /// o custo de remover o marcador para pagar a habilidade só compila desde
+    /// que `remove_counters_cost_rule` entrou em `COST_RULES` — antes disso a
+    /// parcela "remove a mining counter from ~" derrubava a habilidade
+    /// inteira, e a carta ficava presa em "sem efeito reconhecido" por causa
+    /// de um CUSTO, não de um efeito.
+    #[test]
+    fn custo_de_remover_marcador_nomeado_compila_a_habilidade() {
+        let c = artefato(
+            "Mining Relic",
+            "This artifact enters with three mining counters on it.\n\
+             {T}, Remove a mining counter from this artifact: Add one mana of any color.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        let ativada = out.def.abilities.iter().find_map(|a| match a {
+            Ability::Activated(a) => Some(a),
+            _ => None,
+        });
+        let ativada = ativada.expect("esperava habilidade ativada");
+        assert_eq!(
+            ativada.cost,
+            Cost::Composite(vec![
+                Cost::Tap,
+                Cost::RemoveCounters(1, CounterKind::Named("mining".to_string())),
+            ])
+        );
+    }
+
+    /// "wish" é um dos 23 nomes novos do léxico: sem ele nem o `enters with`
+    /// nem o custo de remoção compilavam, e a carta reprovava duas vezes pelo
+    /// mesmo motivo — vocabulário fechado, não falta de reconhecedor.
+    #[test]
+    fn marcador_do_lote_novo_entra_e_paga_o_custo() {
+        let c = artefato(
+            "Wishing Trinket",
+            "This artifact enters with three wish counters on it.\n\
+             {1}, {T}, Remove a wish counter from this artifact: Draw a card.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        let entra = out.def.abilities.iter().any(|a| {
+            matches!(
+                a,
+                Ability::Replacement(r)
+                    if r.event
+                        == ReplacementEvent::EntersWithCounters(
+                            CounterKind::Named("wish".to_string()),
+                            Value::Const(3)
+                        )
+            )
+        });
+        assert!(entra, "faltou a substituição de entrada: {:?}", out.def.abilities);
+        let paga = out.def.abilities.iter().any(|a| match a {
+            Ability::Activated(a) => matches!(
+                &a.cost,
+                Cost::Composite(parts)
+                    if parts.contains(&Cost::RemoveCounters(
+                        1,
+                        CounterKind::Named("wish".to_string())
+                    ))
+            ) && matches!(a.effect, Effect::DrawCards { .. }),
+            _ => false,
+        });
+        assert!(paga, "faltou a habilidade ativada com o custo certo: {:?}", out.def.abilities);
     }
 }
 
