@@ -1550,6 +1550,15 @@ pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static 
 
 /// "an artifact", "three or more artifacts", "no creatures", "exactly one
 /// creature", já sem o "you control" da frente.
+///
+/// Cada ramo de quantidade só COMMITa quando a palavra antes do marcador é
+/// mesmo um número por extenso — sem isso "a creature with three or more
+/// level counters on it" (Champion's Drake) lia " or more " do QUALIFICADOR
+/// interno do sintagma ("with three or more X counters"), via `?` dentro do
+/// laço: `parse_word_number("a creature with three")` falhava e o `?`
+/// devolvia `None` da função INTEIRA, sem chance de a existência simples do
+/// fim tentar `owned_selector` com o sintagma completo (que é quem sabe ler
+/// qualificador). Falhar aqui agora só pula para o próximo ramo, não aborta.
 fn control_condition(rest: &str, who: PlayerRef) -> Option<Condition> {
     let rest = rest.trim();
     if let Some(tail) = rest.strip_prefix("no ") {
@@ -1557,16 +1566,19 @@ fn control_condition(rest: &str, who: PlayerRef) -> Option<Condition> {
     }
     for (marker, cmp) in [(" or more ", Cmp::Ge), (" or fewer ", Cmp::Le)] {
         if let Some((count, noun)) = rest.split_once(marker) {
-            let n = parse_word_number(count)?;
-            let selector = owned_selector(noun, who)?;
-            return Some(Condition::Compare(Value::Count(selector), cmp, Value::Const(n)));
+            if let Some(n) = parse_word_number(count) {
+                let selector = owned_selector(noun, who)?;
+                return Some(Condition::Compare(Value::Count(selector), cmp, Value::Const(n)));
+            }
         }
     }
     if let Some(tail) = rest.strip_prefix("exactly ") {
-        let (count, noun) = tail.split_once(' ')?;
-        let n = parse_word_number(count)?;
-        let selector = owned_selector(noun, who)?;
-        return Some(Condition::Compare(Value::Count(selector), Cmp::Eq, Value::Const(n)));
+        if let Some((count, noun)) = tail.split_once(' ') {
+            if let Some(n) = parse_word_number(count) {
+                let selector = owned_selector(noun, who)?;
+                return Some(Condition::Compare(Value::Count(selector), Cmp::Eq, Value::Const(n)));
+            }
+        }
     }
     Some(Condition::Exists(owned_selector(rest, who)?))
 }
