@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 
 use mtg_core::card::{Ability, TriggeredAbility, TriggerCondition};
-use mtg_core::ir::{Condition, Filter, ObjRef, PlayerRef, Selector, ZoneScope};
+use mtg_core::ir::{Condition, Effect, Filter, ModalOption, ObjRef, PlayerRef, Selector, Value, ZoneScope};
 use mtg_core::types::{CardType, Supertype};
 
 use crate::parse::{parse_word_number, Parsed};
@@ -67,6 +67,18 @@ pub(super) fn parse_triggered(lower: &str, original: &str) -> Parsed<Vec<Ability
     // pronome de mágica ou de habilidade ativada continua sem antecedente.
     let _antecedent = trigger_antecedent(&trigger, body).map(push_trigger_antecedent);
     let effect = parse_effect_block(body, &mut targets)?;
+    // "That creature" num gatilho de bloqueio nomeia a OUTRA criatura do
+    // combate, nunca a fonte — mas `selector.rs` só sabe resolver antecedente
+    // como `ObjRef::TriggerObject`, o único caminho que atende toda a família
+    // de gatilhos (inclusive "it" apontando para a própria fonte em "whenever
+    // ~ enters, ... it gains flying"). A troca certa depende da CONDIÇÃO de
+    // disparo, não do texto, e por isso mora aqui, depois que o efeito já foi
+    // compilado pelo caminho normal — ver `combat_source_is_other_creature`.
+    let effect = if self_combat_condition(&trigger) && body.contains("that creature") {
+        retarget_to_trigger_source(effect)
+    } else {
+        effect
+    };
     Ok(vec![Ability::Triggered(TriggeredAbility {
         trigger,
         intervening_if,
@@ -363,12 +375,295 @@ fn trigger_antecedent(cond: &TriggerCondition, body: &str) -> Option<String> {
     if names_self_before_pronoun(body) {
         return None;
     }
+    if self_combat_condition(cond) {
+        // Bloqueio só acontece entre criaturas (CR 509.1h, 510.1c): o lado que
+        // "that creature" nomeia aqui é sempre uma, mesmo o filtro do sujeito
+        // sendo `IsSelf` — que não diz tipo nenhum por si, e por isso cairia
+        // no ramo de baixo como "permanent" e nunca bateria contra "that
+        // creature". Qual OBJETO o pronome aponta (a fonte ou a outra
+        // criatura) quem decide é `parse_triggered`, depois que o efeito já
+        // saiu daqui — ver `self_combat_condition`.
+        return Some("creature ".to_string());
+    }
     let selector = event_object(cond)?;
     // "permanent" entra sempre porque todo objeto de evento de campo é um, e é
     // o substantivo que "that permanent" retoma.
     let mut description = describe_filter(&selector.filter);
     description.push_str("permanent");
     Some(description)
+}
+
+/// A condição é exatamente "bloqueia"/"é bloqueada" pela PRÓPRIA fonte —
+/// sozinha ou composta com "or" (`self_compound`, "whenever ~ blocks or
+/// becomes blocked..."). É o único caso em que `TriggerObject` (sempre a
+/// fonte, nestes dois eventos — `engine/triggers.rs::match_condition`) e o
+/// que "that creature" nomeia (a OUTRA criatura do combate) são coisas
+/// diferentes. Forma com sujeito livre ("a creature you control becomes
+/// blocked") já descreve "creature" pelo filtro normal e já aponta para a
+/// criatura certa — fica fora daqui de propósito, e por isso o `Selector`
+/// precisa ser exatamente `self_sel()`, não qualquer seletor de criatura.
+fn self_combat_condition(cond: &TriggerCondition) -> bool {
+    fn leg(c: &TriggerCondition) -> bool {
+        matches!(c, TriggerCondition::Blocks(s) | TriggerCondition::BecomesBlocked(s) if *s == self_sel())
+    }
+    match cond {
+        TriggerCondition::Any(list) => !list.is_empty() && list.iter().all(leg),
+        other => leg(other),
+    }
+}
+
+/// Troca `ObjRef::TriggerObject` por `ObjRef::TriggerSource` em toda a árvore
+/// de um efeito já compilado.
+///
+/// Só é chamada quando `self_combat_condition` já confirmou que o gatilho é
+/// "bloqueia"/"é bloqueada" pela própria fonte E o corpo nomeia "that
+/// creature" de verdade (`parse_triggered`) — as duas guardas juntas
+/// garantem que todo `TriggerObject` que sobrevive até aqui veio da
+/// resolução desse pronome (`selector::resolve_trigger_anaphora`, que só
+/// conhece `TriggerObject`) contra a descrição "creature " que
+/// `trigger_antecedent` empurrou para ele, nunca de um "it" solto — corpo com
+/// "it" e sem "that creature" nenhuma não entra aqui, e continua apontando
+/// para a fonte como sempre apontou (Jungle Wurm: "it gets -1/-1 ... for each
+/// creature blocking it", onde "it" é a própria fonte).
+///
+/// O `match` é exaustivo de propósito: se `mtg-core` ganhar uma variante nova
+/// de `Effect` que carregue `ObjRef`, este arquivo para de compilar até
+/// alguém decidir o que fazer com ela, em vez de silenciosamente deixar a
+/// troca pela metade.
+fn retarget_to_trigger_source(effect: Effect) -> Effect {
+    use Effect::*;
+    match effect {
+        Nothing => Nothing,
+        Sequence(list) => Sequence(list.into_iter().map(retarget_to_trigger_source).collect()),
+        DealDamage { amount, target } => {
+            DealDamage { amount: retarget_value(amount), target: retarget_obj(target) }
+        }
+        DealDamageToPlayer { amount, player } => {
+            DealDamageToPlayer { amount: retarget_value(amount), player: retarget_player(player) }
+        }
+        DivideDamage { total, targets } => DivideDamage { total: retarget_value(total), targets },
+        GainLife { amount, player } => {
+            GainLife { amount: retarget_value(amount), player: retarget_player(player) }
+        }
+        LoseLife { amount, player } => {
+            LoseLife { amount: retarget_value(amount), player: retarget_player(player) }
+        }
+        SetLife { amount, player } => {
+            SetLife { amount: retarget_value(amount), player: retarget_player(player) }
+        }
+        DrawCards { count, player } => {
+            DrawCards { count: retarget_value(count), player: retarget_player(player) }
+        }
+        Discard { count, player, filter, random } => Discard {
+            count: retarget_value(count),
+            player: retarget_player(player),
+            filter: retarget_filter(filter),
+            random,
+        },
+        Mill { count, player } => Mill { count: retarget_value(count), player: retarget_player(player) },
+        Scry { count, player } => Scry { count: retarget_value(count), player: retarget_player(player) },
+        Surveil { count, player } => {
+            Surveil { count: retarget_value(count), player: retarget_player(player) }
+        }
+        SearchLibrary { count, filter, player, dest } => SearchLibrary {
+            count: retarget_value(count),
+            filter: retarget_filter(filter),
+            player: retarget_player(player),
+            dest,
+        },
+        ShuffleLibrary { player } => ShuffleLibrary { player: retarget_player(player) },
+        PutOnTopOfLibrary { target } => PutOnTopOfLibrary { target: retarget_obj(target) },
+        PutOnBottomOfLibrary { target } => PutOnBottomOfLibrary { target: retarget_obj(target) },
+        ReturnToHand { target } => ReturnToHand { target: retarget_obj(target) },
+        ReturnFromGraveyardToBattlefield { target } => {
+            ReturnFromGraveyardToBattlefield { target: retarget_obj(target) }
+        }
+        Destroy { target, no_regeneration } => {
+            Destroy { target: retarget_obj(target), no_regeneration }
+        }
+        Exile { target, until_source_leaves } => {
+            Exile { target: retarget_obj(target), until_source_leaves }
+        }
+        Sacrifice { player, count, filter } => Sacrifice {
+            player: retarget_player(player),
+            count: retarget_value(count),
+            filter: retarget_filter(filter),
+        },
+        Tap { target } => Tap { target: retarget_obj(target) },
+        Untap { target } => Untap { target: retarget_obj(target) },
+        Freeze { target } => Freeze { target: retarget_obj(target) },
+        GainControl { target, player, duration } => GainControl {
+            target: retarget_obj(target),
+            player: retarget_player(player),
+            duration,
+        },
+        AttachTo { equipment, target } => {
+            AttachTo { equipment: retarget_obj(equipment), target: retarget_obj(target) }
+        }
+        Unattach { equipment } => Unattach { equipment: retarget_obj(equipment) },
+        Transform { target } => Transform { target: retarget_obj(target) },
+        CreateToken { spec, count, controller } => {
+            CreateToken { spec, count: retarget_value(count), controller: retarget_player(controller) }
+        }
+        RegenerationShield { target } => RegenerationShield { target: retarget_obj(target) },
+        ModifyPT { target, power, toughness, duration } => ModifyPT {
+            target: retarget_obj(target),
+            power: retarget_value(power),
+            toughness: retarget_value(toughness),
+            duration,
+        },
+        SetPT { target, power, toughness, duration } => SetPT {
+            target: retarget_obj(target),
+            power: retarget_value(power),
+            toughness: retarget_value(toughness),
+            duration,
+        },
+        GrantKeywords { target, keywords, duration } => {
+            GrantKeywords { target: retarget_obj(target), keywords, duration }
+        }
+        LoseKeywords { target, keywords, duration } => {
+            LoseKeywords { target: retarget_obj(target), keywords, duration }
+        }
+        AddCounters { target, kind, count } => {
+            AddCounters { target: retarget_obj(target), kind, count: retarget_value(count) }
+        }
+        RemoveCounters { target, kind, count } => {
+            RemoveCounters { target: retarget_obj(target), kind, count: retarget_value(count) }
+        }
+        CantBeBlocked { target, duration } => {
+            CantBeBlocked { target: retarget_obj(target), duration }
+        }
+        CantAttackOrBlock { target, duration } => {
+            CantAttackOrBlock { target: retarget_obj(target), duration }
+        }
+        CounterSpell { target, unless_pays } => {
+            CounterSpell { target: retarget_obj(target), unless_pays }
+        }
+        CopySpell { target, count, may_choose_new_targets } => CopySpell {
+            target: retarget_obj(target),
+            count: retarget_value(count),
+            may_choose_new_targets,
+        },
+        AddMana { symbols, player } => AddMana { symbols, player: retarget_player(player) },
+        AddManaAnyColor { count, player } => {
+            AddManaAnyColor { count: retarget_value(count), player: retarget_player(player) }
+        }
+        AddManaRestricted { count, player, pool } => {
+            AddManaRestricted { count: retarget_value(count), player: retarget_player(player), pool }
+        }
+        Fight { a, b } => Fight { a: retarget_obj(a), b: retarget_obj(b) },
+        PutOntoBattlefieldAttacking { spec, controller } => {
+            PutOntoBattlefieldAttacking { spec, controller: retarget_player(controller) }
+        }
+        ExtraCombatPhase { player } => ExtraCombatPhase { player: retarget_player(player) },
+        ExtraTurn { player } => ExtraTurn { player: retarget_player(player) },
+        Conditional { cond, then_do, else_do } => Conditional {
+            cond: retarget_condition(cond),
+            then_do: Box::new(retarget_to_trigger_source(*then_do)),
+            else_do: else_do.map(|e| Box::new(retarget_to_trigger_source(*e))),
+        },
+        ForEach { over, do_ } => {
+            ForEach { over: retarget_selector(over), do_: Box::new(retarget_to_trigger_source(*do_)) }
+        }
+        Repeat { times, do_ } => {
+            Repeat { times: retarget_value(times), do_: Box::new(retarget_to_trigger_source(*do_)) }
+        }
+        May { do_, prompt } => May { do_: Box::new(retarget_to_trigger_source(*do_)), prompt },
+        UnlessPays { who, cost, otherwise } => UnlessPays {
+            who: retarget_player(who),
+            cost,
+            otherwise: Box::new(retarget_to_trigger_source(*otherwise)),
+        },
+        Modal { choose, options } => Modal {
+            choose,
+            options: options
+                .into_iter()
+                .map(|(label, e)| (label, retarget_to_trigger_source(e)))
+                .collect(),
+        },
+        ModalTargeted { choose, options } => ModalTargeted {
+            choose,
+            options: options
+                .into_iter()
+                .map(|o| ModalOption {
+                    label: o.label,
+                    targets: o.targets,
+                    effect: retarget_to_trigger_source(o.effect),
+                })
+                .collect(),
+        },
+        WinGame { player } => WinGame { player: retarget_player(player) },
+        LoseGame { player } => LoseGame { player: retarget_player(player) },
+    }
+}
+
+fn retarget_obj(r: ObjRef) -> ObjRef {
+    match r {
+        ObjRef::TriggerObject => ObjRef::TriggerSource,
+        ObjRef::All(sel) => ObjRef::All(retarget_selector(sel)),
+        other => other,
+    }
+}
+
+fn retarget_selector(sel: Selector) -> Selector {
+    let Selector { zone, filter, owner_scope, max } = sel;
+    Selector { zone, filter: retarget_filter(filter), owner_scope: owner_scope.map(retarget_player), max }
+}
+
+fn retarget_filter(filter: Filter) -> Filter {
+    match filter {
+        Filter::And(list) => Filter::And(list.into_iter().map(retarget_filter).collect()),
+        Filter::Or(list) => Filter::Or(list.into_iter().map(retarget_filter).collect()),
+        Filter::Not(f) => Filter::Not(Box::new(retarget_filter(*f))),
+        Filter::ControlledBy(p) => Filter::ControlledBy(retarget_player(p)),
+        Filter::OwnedBy(p) => Filter::OwnedBy(retarget_player(p)),
+        other => other,
+    }
+}
+
+fn retarget_player(p: PlayerRef) -> PlayerRef {
+    match p {
+        PlayerRef::ControllerOf(r) => PlayerRef::ControllerOf(Box::new(retarget_obj(*r))),
+        PlayerRef::OwnerOf(r) => PlayerRef::OwnerOf(Box::new(retarget_obj(*r))),
+        other => other,
+    }
+}
+
+fn retarget_value(value: Value) -> Value {
+    match value {
+        Value::PowerOf(r) => Value::PowerOf(retarget_obj(r)),
+        Value::ToughnessOf(r) => Value::ToughnessOf(retarget_obj(r)),
+        Value::ManaValueOf(r) => Value::ManaValueOf(retarget_obj(r)),
+        Value::CountersOn(r, k) => Value::CountersOn(retarget_obj(r), k),
+        Value::LifeOf(p) => Value::LifeOf(retarget_player(p)),
+        Value::CardsInHandOf(p) => Value::CardsInHandOf(retarget_player(p)),
+        Value::Count(sel) => Value::Count(retarget_selector(sel)),
+        Value::Add(a, b) => Value::Add(Box::new(retarget_value(*a)), Box::new(retarget_value(*b))),
+        Value::Sub(a, b) => Value::Sub(Box::new(retarget_value(*a)), Box::new(retarget_value(*b))),
+        Value::Mul(a, b) => Value::Mul(Box::new(retarget_value(*a)), Box::new(retarget_value(*b))),
+        Value::Neg(a) => Value::Neg(Box::new(retarget_value(*a))),
+        Value::Max(a, b) => Value::Max(Box::new(retarget_value(*a)), Box::new(retarget_value(*b))),
+        Value::Min(a, b) => Value::Min(Box::new(retarget_value(*a)), Box::new(retarget_value(*b))),
+        other @ (Value::Const(_) | Value::X | Value::ChosenNumber) => other,
+    }
+}
+
+fn retarget_condition(cond: Condition) -> Condition {
+    match cond {
+        Condition::Compare(a, cmp, b) => {
+            Condition::Compare(retarget_value(a), cmp, retarget_value(b))
+        }
+        Condition::Exists(sel) => Condition::Exists(retarget_selector(sel)),
+        Condition::Matches(r, f) => Condition::Matches(retarget_obj(r), retarget_filter(f)),
+        Condition::YouControlAtLeast(n, f) => Condition::YouControlAtLeast(n, retarget_filter(f)),
+        Condition::And(list) => Condition::And(list.into_iter().map(retarget_condition).collect()),
+        Condition::Or(list) => Condition::Or(list.into_iter().map(retarget_condition).collect()),
+        Condition::Not(c) => Condition::Not(Box::new(retarget_condition(*c))),
+        other @ (Condition::Always
+        | Condition::Never
+        | Condition::IsYourTurn
+        | Condition::IsMainPhase) => other,
+    }
 }
 
 /// O seletor do objeto que o evento entrega ao gatilho, quando existe.
@@ -2085,5 +2380,67 @@ mod lexico_tests {
             panic!("não virou evento de sacrifício")
         };
         assert_eq!(sel.owner_scope, Some(PlayerRef::Opponents));
+    }
+
+    // -----------------------------------------------------------------
+    // "That creature" em bloqueio nomeia a OUTRA criatura (28/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Sylvan Basilisk (carta real do catálogo): quem bloqueou `~` é quem
+    /// morre, não `~`. O motor amarra `trigger_object` à PRÓPRIA fonte neste
+    /// evento (`engine/triggers.rs::match_condition`, braço `BecomesBlocked`)
+    /// — é `trigger_source` que guarda o bloqueador. Antes desta regra a
+    /// carta reprovava com "objeto 'that creature'": a descrição do
+    /// antecedente saía vazia (`IsSelf` não diz "creature" por si) e o pronome
+    /// nunca batia contra nada.
+    #[test]
+    fn becomes_blocked_destroys_the_other_creature() {
+        let t = gatilho("whenever ~ becomes blocked by a creature, destroy that creature");
+        assert_eq!(t.trigger, TriggerCondition::BecomesBlocked(self_sel()));
+        assert_eq!(
+            t.effect,
+            Effect::Destroy { target: ObjRef::TriggerSource, no_regeneration: false }
+        );
+    }
+
+    /// Engulfing Slagwurm (carta real do catálogo): a forma composta
+    /// "blocks or becomes blocked" precisa da mesma troca — `self_compound`
+    /// já reconhecia a condição, só o corpo reprovava.
+    #[test]
+    fn blocks_or_becomes_blocked_destroys_the_other_creature() {
+        let t = gatilho("whenever ~ blocks or becomes blocked by a creature, destroy that creature");
+        assert_eq!(
+            t.trigger,
+            TriggerCondition::Any(vec![
+                TriggerCondition::Blocks(self_sel()),
+                TriggerCondition::BecomesBlocked(self_sel()),
+            ])
+        );
+        assert_eq!(
+            t.effect,
+            Effect::Destroy { target: ObjRef::TriggerSource, no_regeneration: false }
+        );
+    }
+
+    /// Sem "that creature" no corpo, "it" continua sendo a PRÓPRIA fonte —
+    /// exatamente o comportamento de antes desta regra (Jungle Wurm, Battle-
+    /// Scarred Goblin: cartas reais que usam "it" para falar de si mesma
+    /// depois de "becomes blocked"). A troca só liga quando o corpo nomeia
+    /// "that creature" de verdade (`self_combat_condition` +
+    /// `body.contains("that creature")` em `parse_triggered`); sem essa
+    /// segunda condição este teste quebraria.
+    #[test]
+    fn becomes_blocked_without_that_creature_keeps_it_as_the_source() {
+        let t = gatilho("whenever ~ becomes blocked, it gets +1/+1 until end of turn");
+        assert_eq!(t.trigger, TriggerCondition::BecomesBlocked(self_sel()));
+        assert_eq!(
+            t.effect,
+            Effect::ModifyPT {
+                target: ObjRef::TriggerObject,
+                power: Value::Const(1),
+                toughness: Value::Const(1),
+                duration: mtg_core::ir::Duration::EndOfTurn,
+            }
+        );
     }
 }
