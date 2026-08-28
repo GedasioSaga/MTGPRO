@@ -365,6 +365,9 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     if let Some(effect) = creature_damages_itself(s, t)? {
         return Ok(Some(effect));
     }
+    if let Some(effect) = it_deals_damage(s, t)? {
+        return Ok(Some(effect));
+    }
     // "divided as you choose among" é sintaxe própria — nem vítima simples nem
     // composta serve para ela — e por isso é tentada antes de qualquer outro
     // corte de `rest`, pelo mesmo motivo que `creature_source_damage` vem
@@ -463,6 +466,48 @@ fn creature_damages_itself(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
         }
     };
     Ok(Some(Effect::DealDamage { amount: Value::PowerOf(target.clone()), target }))
+}
+
+/// "it deals damage equal to its power to <vítima>" (Warstorm Surge, Juri,
+/// Master of the Revue, Fiendlash, Stalking Vengeance — gatilho; Clear Shot,
+/// Ambuscade, Huatli's Final Strike, Diplomatic Relations, Nature's Way,
+/// Traitor's Roar, Deadshot — mágica com alvo de frase anterior; texto real,
+/// 28/08/2026).
+///
+/// Mesma família de [`creature_source_damage`], mas aqui o SUJEITO é retomado
+/// por pronome, não escrito por extenso — a resolução já existe em
+/// `selector::resolve_anaphora`/`resolve_trigger_anaphora`, e
+/// `parse_object_phrase("it", ..)` já a consulta: alvo de frase anterior da
+/// MESMA habilidade tem precedência sobre o objeto do gatilho (mesma ordem de
+/// leitura documentada em `resolve_anaphora`). É por isso que "Tap target
+/// creature. It deals damage equal to its power to its controller." (Deadshot)
+/// e "Whenever a creature you control enters, it deals damage equal to its
+/// power to any target." (Warstorm Surge) resolvem "it" para coisas
+/// diferentes sem este arquivo saber qual é qual — quem decide é `Targets` e o
+/// antecedente de gatilho, não este reconhecedor.
+///
+/// Sem antecedente nenhum ligado a frase continua reprovando — é o caso de
+/// habilidade ativada cujo custo sacrifica "this creature" (Ghitu Fire-Eater,
+/// Aerie Ouphes, Flame Elemental, Heartfire Immolator: "{R}, Sacrifice this
+/// creature: It deals damage..."): o custo já foi separado do corpo antes de
+/// chegar aqui, e `activated.rs` (fora dos arquivos desta rodada) não liga
+/// antecedente nenhum para "this creature". Aproximar para `SelfObject` sem
+/// esse sinal seria adivinhar exatamente o que o antecedente existe para NÃO
+/// adivinhar — outra fonte poderia "it" apontar para nada e a carta jogaria
+/// dano fantasma.
+fn it_deals_damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(victim) = s.strip_prefix("it deals damage equal to its power to ") else {
+        return Ok(None);
+    };
+    let mark = t.specs.len();
+    let source = match parse_object_phrase("it", t) {
+        Ok(obj) => obj,
+        Err(_) => {
+            t.specs.truncate(mark);
+            return Ok(None);
+        }
+    };
+    deal_to(Value::PowerOf(source), victim, t).map(Some)
 }
 
 /// "~ deals damage to target player equal to the number of cards in that
@@ -1889,6 +1934,123 @@ mod tests_damage_to_target_player_about_itself {
             0,
         );
         assert!(!out.playable, "valor por jogador não pode virar um número só: {:?}", out.def.spell_effect);
+    }
+}
+
+/// Família "it deals damage equal to its power to X" (`it_deals_damage`).
+/// Módulo próprio pelo mesmo motivo dos de cima: sessão paralela editando este
+/// arquivo na mesma rodada. (28/08/2026)
+#[cfg(test)]
+mod tests_it_deals_damage {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::card::Ability;
+    use mtg_core::ir::{Effect, ObjRef, Value};
+
+    use crate::compile::{compile_card, Compiled};
+    use crate::scryfall::ScryfallCard;
+
+    fn creature(name: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{2}{R}".to_string()),
+            type_line: Some("Creature — Test".to_string()),
+            oracle_text: Some(text.to_string()),
+            power: Some("3".to_string()),
+            toughness: Some("3".to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    fn spell(name: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{1}{R}".to_string()),
+            type_line: Some("Instant".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    fn triggered_effect(out: &Compiled) -> &Effect {
+        match out.def.abilities.iter().find(|a| matches!(a, Ability::Triggered(_))) {
+            Some(Ability::Triggered(t)) => &t.effect,
+            _ => panic!("carta sem habilidade disparada: {:?}", out.def.abilities),
+        }
+    }
+
+    /// Warstorm Surge, texto real: "it" retoma o objeto do próprio gatilho —
+    /// a criatura que entrou, não a fonte da habilidade.
+    #[test]
+    fn trigger_subject_is_the_object_that_entered() {
+        let out = compile_card(
+            &creature(
+                "Warstorm Surge",
+                "Whenever a creature you control enters, it deals damage equal to its power to any target.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(matches!(
+            triggered_effect(&out),
+            Effect::DealDamage { amount: Value::PowerOf(ObjRef::TriggerObject), .. }
+        ));
+    }
+
+    /// Ambuscade, texto real: "it" retoma o alvo que a frase ANTERIOR da
+    /// mesma mágica escolheu — não há gatilho nenhum aqui, então o antecedente
+    /// só pode vir de `Targets::last_object`.
+    #[test]
+    fn spell_subject_is_the_earlier_target() {
+        let out = compile_card(
+            &spell(
+                "Ambuscade",
+                "Target creature you control gets +1/+0 until end of turn. It deals damage equal to its power to target creature an opponent controls.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        assert_eq!(
+            steps[1],
+            Effect::DealDamage {
+                amount: Value::PowerOf(ObjRef::Target(0)),
+                target: ObjRef::Target(1),
+            }
+        );
+        assert_eq!(out.def.spell_targets.len(), 2);
+    }
+
+    /// TRAVA A RECUSA. Sem antecedente nenhum — nem alvo de frase anterior,
+    /// nem gatilho — "it" não tem para onde apontar, e a mágica continua
+    /// reprovando em vez de adivinhar `SelfObject`.
+    #[test]
+    fn without_any_antecedent_still_rejects() {
+        let out = compile_card(
+            &spell("Probe Sem Antecedente", "It deals damage equal to its power to any target."),
+            0,
+        );
+        assert!(
+            !out.playable,
+            "sem antecedente não podia entrar jogável: {:?}",
+            out.def.spell_effect
+        );
     }
 }
 
