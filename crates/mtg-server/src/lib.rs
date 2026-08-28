@@ -11,14 +11,21 @@
 //! "Protocolo de rede".
 
 mod bot;
-mod human;
+// `human` e `sim` são públicos pelo mesmo motivo de `catalog`/`protocol`
+// abaixo, e por mais um: `bin/mesa-manual.rs` (o binário de mesa manual desta
+// tarefa) precisa de `sim::{Seat, TableRequest, run_table_blocking, MIN_SEATS,
+// MAX_SEATS}` e de `human::{LigacaoHumana, Resposta}` para ligar um assento ao
+// stdin/stdout em vez de a um WebSocket. Um binário do MESMO pacote enxerga
+// esta biblioteca como uma dependência externa qualquer — só o que é `pub`
+// aqui atravessa a fronteira, `mod` sozinho não bastava.
+pub mod human;
 // `catalog` e `protocol` são públicos porque seus tipos aparecem na assinatura
 // de `AppState` e das rotas: mantê-los privados num crate de biblioteca dispara
 // `private_interfaces`.
 pub mod catalog;
 pub mod protocol;
 mod routes;
-mod sim;
+pub mod sim;
 
 use std::sync::Arc;
 
