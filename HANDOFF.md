@@ -1,6 +1,6 @@
 # HANDOFF — MTGPRO (simulador de Magic)
 
-**Atualizado:** 2026-08-25, tarde (rodada visual da mesa de Commander)
+**Atualizado:** 2026-08-28, madrugada (rodada de cartas jogáveis — gauntlet contra a bar de 20k)
 **Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
 
@@ -27,6 +27,79 @@ Pronto quando **as cinco** valerem, cada uma verificável por terceiro:
 | 3 | **Jogar contra a IA** | Existe `HumanAgent` e o usuário toma decisões pelo WebSocket. **FEITO e verificado no navegador em 27/08 (noite)** — mulligan respondido, `Turno 1 — Main 1`, prompt "Sua vez de agir", cartas jogáveis destacadas. Ver *Verificado NO NAVEGADOR* abaixo. |
 | 4 | **IA forte** | Winrate medido contra baseline, e nenhuma jogada obviamente burra em revisão manual de partida. **Falta definir a barra numericamente.** |
 | 5 | **Campo de batalha** | Vence comparação cega contra `docs/ref/forge/interface-overview.png` (Forge desktop, 3 jogadores). **A bar mudou em 27/08** — ver abaixo. |
+| 6 | **Catálogo jogável** | **Bar nova, dada pelo usuário em 28/08: pelo menos 20.000 cartas com `playable=1`.** Hoje: **9.179 de 33.518 (27,4%)**. Continua sendo *meio*, não fim — a linha 1 é que encerra o projeto —, mas agora tem número. |
+
+## Estado atual — cartas jogáveis (28/08)
+
+**9.179 jogáveis de 33.518 (27,4%)**, medido no commit `128acaa` por
+`mtg-import sync --offline` sobre o bulk `oracle_cards` de 2026-08-24. Eram
+**8.709** no começo da sessão. Delta da sessão: **+470, com zero regressão**.
+
+O trabalho de cobertura vive em `crates/mtg-import/src/compile/`, um módulo por
+família de capacidade, com a tabela de despacho em `compile/registry.rs`. Essa
+separação é o que torna o fan-out possível: nove autores de reconhecedor
+trabalharam em paralelo e só dois conflitos apareceram, ambos em `tests.rs` e
+ambos apenas testes anexados.
+
+**Onde o número está preso.** `docs/ORACLE_COVERAGE.md` (regravado hoje) ordena
+as capacidades. A leitura que importa:
+
+| Balde | Cartas | Custo |
+|---|---|---|
+| Falta padrão no parser | ~9.700 | 22 capacidades, **não toca `mtg-core`** |
+| Falta capacidade no IR | ~4.400 | 23 capacidades, exige motor novo |
+| **Sem taxonomia** | **10.808** | nem classificadas — maior linha do relatório |
+
+Duas medições feitas hoje que não estavam no relatório e que decidem a
+estratégia:
+
+1. **526 cartas trocaram de bloqueio** entre a medição inicial e a pós-rodada.
+   Fechar uma capacidade move a carta para o bloqueio seguinte em vez de
+   destravá-la. É por isso que o rendimento real (+470) fica muito abaixo do
+   piso da tabela (~9.700).
+2. **17.633 das 24.339 não jogáveis têm no máximo dois parágrafos de texto.**
+   O teto existe e é alto: a maioria das cartas presas é curta, ou seja, tem
+   poucas travas. O que falta é volume de reconhecedores, não capacidade nova.
+
+Diagrama: `docs/diagrams/onde-as-cartas-travam.html`.
+
+## Próximos passos — cartas jogáveis
+
+1. **Retomar os 10 ramos `wip/r2-*`.** A rodada 2 (14 carteiros) morreu com a
+   cota de sessão antes que qualquer agente compilasse. O trabalho foi
+   preservado sem merge, um ramo por peça:
+
+   | Ramo | Arquivos |
+   |---|---|
+   | `wip/r2-4` | `compile/trigger.rs` |
+   | `wip/r2-5` | `compile/static_ability.rs` |
+   | `wip/r2-6` | `compile/effect_object.rs` |
+   | `wip/r2-7` | `compile/effect_player.rs` |
+   | `wip/r2-8` | `compile/counters.rs`, `compile/registry.rs` |
+   | `wip/r2-9` | `compile/amount.rs` (+187 linhas, o maior) |
+   | `wip/r2-11` | `compile/token_body.rs` |
+   | `wip/r2-12` | `compile/cost.rs` |
+   | `wip/r2-13` | `compile/keyword.rs`, `mtg-core/src/ir.rs`, `engine/combat.rs` |
+   | `wip/r2-14` | `mtg-core/tests/multiplayer_life_total.rs` |
+
+   **Nenhum passou pelo portão de validade.** Não mesclar sem rodar, por ramo:
+   `cargo test -p mtg-import --lib -j 2`, depois `cargo build --release -p
+   mtg-import` e o sync offline, e conferir regressão contra o banco medido.
+
+2. **Separar loop interno de loop externo.** A rodada 1 perdeu quase todo o
+   tempo em `cargo build --release` de 4 minutos por edição. O loop certo é
+   `cargo test -p mtg-import --lib -j 2` (~30 s, incremental) para cada regra, e
+   o sync completo só a cada bloco grande.
+
+3. **Classificar antes de implementar.** Enquanto as 10.808 sem taxonomia forem
+   a maior linha, a hora mais valiosa é em `crates/mtg-oracle/src/coverage.rs`,
+   não em `compile/`. O próprio relatório diz isso.
+
+4. **Palavras-chave são o maior aglomerado literal restante** e quase nenhuma
+   foi feita: `changeling` 65, `crew` 54, `infect` 43, `shadow` 39, `affinity`
+   37, `bushido` 34, `toxic` 31, `horsemanship` 27, `flanking` 26, `wither` 26 —
+   cada uma é uma variante em `ir::Keyword` **mais** a regra no motor. Variante
+   sem execução faz a carta mentir: foi o defeito que Annihilator teve.
 
 ## Evidência — a rodada do travamento (27/08, noite)
 
@@ -423,6 +496,51 @@ cortadas" do `corte.js` não prova nada sobre transbordo de coluna.
 **A decisão de 20/08 que adiava "jogar de verdade" até os 10k está REVERTIDA
 pelo usuário em 24/08.** A seção mais abaixo com esse título guarda a
 investigação técnica, que continua válida — só o "por que ainda não" caiu.
+
+## Evidência — rodada de cartas jogáveis (28/08, madrugada)
+
+Bar do gauntlet, declarada antes de construir:
+
+```
+BAR:         >= 20.000 cartas com playable=1 num sync offline de 33.518
+ARTEFATO:    crates/mtg-import/src/compile/** + cards/*.lua
+INVARIANTES: clippy fecha; cargo test --workspace -j 2 sem falha;
+             nenhuma carta hoje playable=1 vira playable=0;
+             IR fiel confirmado por revisor cego de contexto fresco
+```
+
+Medições, cada uma com o comando que a produziu:
+
+| O quê | Antes | Depois | Comando |
+|---|---|---|---|
+| Jogáveis | 8.709 | **9.179** | `mtg-import sync --cache .cache/scryfall --db <scratch> --offline` |
+| Testes | 1.044 | **1.102**, 0 falhando | `cargo test --workspace -j 2` |
+| Clippy | verde | **verde** | `cargo clippy --all-targets --all-features -- -D warnings -W clippy::unwrap_used -W clippy::expect_used` |
+| Regressão | — | **0 cartas perdidas** | diff do conjunto de nomes `playable=1` entre os dois bancos |
+| Baseline de cobertura | 138/500 | 142/500 | `UPDATE_COVERAGE_BASELINE=1 cargo test -p mtg-import --test coverage_regression` — todas as variações **para cima** |
+
+**Rodada 1** — 9 carteiros em worktree isolado (um por família de módulo) + 9
+revisores cegos de fidelidade. 18 agentes, 4,06M tokens, 111 min, zero erro.
+Ganho isolado somado +459; ganho medido no merge **+470**. Oito dos nove
+commits entraram; a peça `dano-e-modal` perdeu a rodada num build travado por
+contenção de CPU (~15 `cargo.exe` simultâneos) e reportou honestamente zero.
+
+**O revisor cego pagou por si.** Achou um defeito que nenhum teste do gate
+pegaria: `engine/resolve.rs::note_produced` grava `ctx.chosen_number = n` — e
+os braços `GainLife`, `LoseLife` e `DealDamageToPlayer` passavam o valor **por
+jogador**, não o total. Numa mesa de quatro, *"each opponent loses 5 life. You
+gain life equal to the life lost this way"* (Kokusho, the Evening Star) devolvia
+5 em vez de 15 — errado exatamente no formato que o projeto persegue. Corrigido
+em `128acaa`. **O teste de 4 jogadores que tranca a correção ainda não existe**:
+está em `wip/r2-14`, sem verificação.
+
+**Rodada 2** — 14 carteiros. **14 de 14 morreram** com `You've hit your session
+limit`, antes de qualquer compilação. 2,64M tokens, 16 min, zero entrega.
+
+**Saída do gauntlet: TETO DE RECURSO** (stop condition *d*), não vitória e não
+seca. Delta restante para a bar: **10.821 cartas**. O loop não foi retomado por
+conta própria, como o protocolo manda. Ledger da sessão:
+`docs/gauntlet-cartas-20k.jsonl`.
 
 ## Evidência
 
