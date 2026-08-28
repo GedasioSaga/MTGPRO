@@ -487,11 +487,46 @@ fn parse_disjunction(rest: &str, separator: &str) -> Parsed<Vec<Filter>> {
             Ok(f) => alts.push(f),
             Err(err) => match shared_noun {
                 Some(noun) => alts.push(parse_noun_group(&format!("{part} {noun}"))?),
-                None => return Err(err),
+                // "creature that's black or red", "... that's attacking or
+                // blocking": o substantivo não está NEM no fim desta parcela
+                // NEM no fim da última — ele já foi dado por fora, na cabeça
+                // da oração relativa que chama `parse_filter_phrase` de novo
+                // (ver o `Filter::And` que junta cabeça e cauda). Sem este
+                // último recurso, uma disjunção só de adjetivo (nenhuma
+                // parcela tem substantivo, então `shared_noun` nunca acha
+                // nada) cai inteira em `parse_noun_group`, que exige
+                // substantivo mesmo quando o de fora já resolve o tipo.
+                None => match parse_adjectives_only(part) {
+                    Some(f) => alts.push(f),
+                    None => return Err(err),
+                },
             },
         }
     }
     Ok(alts)
+}
+
+/// Parcela feita só de adjetivo, sem substantivo nenhum — "black", "attacking".
+///
+/// Só serve como ÚLTIMO recurso dentro de [`parse_disjunction`]: a função
+/// principal ([`parse_noun_group`]) continua exigindo substantivo em qualquer
+/// outro caminho, porque um "another" sozinho fora de disjunção não descreve
+/// conjunto nenhum. Aqui a garantia vem de quem chama — o tipo já está
+/// resolvido em outro lugar do filtro (a cabeça da oração relativa, ou o
+/// `Filter::And` que envolve o resultado).
+fn parse_adjectives_only(phrase: &str) -> Option<Filter> {
+    let mut parts: Vec<Filter> = Vec::new();
+    for word in phrase.split_whitespace() {
+        if matches!(word, "a" | "an" | "the" | "all" | "each") {
+            continue;
+        }
+        parts.push(adjective_filter(word)?);
+    }
+    match parts.len() {
+        0 => None,
+        1 => parts.pop(),
+        _ => Some(Filter::And(parts)),
+    }
 }
 
 /// Sufixo "other than X", quando X é a própria fonte ou o que ela encanta.

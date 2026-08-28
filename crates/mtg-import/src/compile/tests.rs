@@ -3218,6 +3218,72 @@ fn sacrifice_creature_other_than_enchanted_exclui_o_hospedeiro() {
     );
 }
 
+/// Devout Decree: "creature or planeswalker that's black or red" tem DUAS
+/// disjunções, e a segunda ("black or red") não tem substantivo nenhum depois
+/// dela — o tipo já veio da cabeça da oração relativa. Sem um último recurso
+/// para disjunção só de adjetivo, "black" sozinho não descreve conjunto algum
+/// e a carta inteira caía.
+#[test]
+fn cor_em_disjuncao_sem_substantivo_compartilhado() {
+    let c = card(
+        "Devout Decree",
+        "Instant",
+        "{1}{W}",
+        "Exile target creature or planeswalker that's black or red.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Exile { target: ObjRef::Target(0), until_source_leaves: false })
+    );
+    assert_eq!(
+        out.def.spell_targets[0].kind,
+        TargetKind::Object(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::And(vec![
+                Filter::Or(vec![
+                    Filter::HasType(CardType::Creature),
+                    Filter::HasType(CardType::Planeswalker),
+                ]),
+                Filter::Or(vec![Filter::HasColor(Color::Black), Filter::HasColor(Color::Red)]),
+            ]),
+            owner_scope: None,
+            max: Some(1),
+        })
+    );
+}
+
+/// Surge of Righteousness: a mesma lacuna com adjetivo de estado no lugar de
+/// cor — "attacking or blocking" sem substantivo compartilhado nenhum.
+#[test]
+fn estado_em_disjuncao_sem_substantivo_compartilhado() {
+    let c = card(
+        "Surge of Righteousness",
+        "Instant",
+        "{1}{W}",
+        "Destroy target creature that's attacking or blocking.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Destroy { target: ObjRef::Target(0), no_regeneration: false })
+    );
+    assert_eq!(
+        out.def.spell_targets[0].kind,
+        TargetKind::Object(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::And(vec![
+                Filter::HasType(CardType::Creature),
+                Filter::Or(vec![Filter::Attacking, Filter::Blocking]),
+            ]),
+            owner_scope: None,
+            max: Some(1),
+        })
+    );
+}
+
 /// Morningtide: "exile all graveyards" não escolhe jogador nenhum — é a
 /// união dos cemitérios de TODOS (CR 400.2, cada jogador tem o seu). Por
 /// isso `owner_scope` fica `None` e a mágica não pede alvo algum.
