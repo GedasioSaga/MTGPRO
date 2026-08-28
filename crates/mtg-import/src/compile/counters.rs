@@ -371,13 +371,19 @@ mod remove_counters_cost_integration_tests {
         );
         let out = compile_card(&c, 0);
         assert!(out.playable, "motivo: {:?}", out.reason);
-        let ativada = out.def.abilities.iter().find_map(|a| match a {
-            Ability::Activated(a) => Some(a),
+        // Habilidade de MANA, não ativada comum: `parse_mana_ability` vem antes
+        // de `parse_activated` em `ABILITY_RULES` de propósito. Compilar "Add
+        // one mana of any color" como ativada mudaria a regra em partida — ela
+        // deixaria de resolver na hora e passaria a poder ser respondida — e
+        // esconderia a fonte de mana de `engine/cast.rs::collect_sources`, que
+        // é o que faz o bot virar o artefato.
+        let mana = out.def.abilities.iter().find_map(|a| match a {
+            Ability::Mana(a) => Some(a),
             _ => None,
         });
-        let ativada = ativada.expect("esperava habilidade ativada");
+        let mana = mana.expect("esperava habilidade de mana");
         assert_eq!(
-            ativada.cost,
+            mana.cost,
             Cost::Composite(vec![
                 Cost::Tap,
                 Cost::RemoveCounters(1, CounterKind::Named("mining".to_string())),
