@@ -405,6 +405,14 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
     // último, em zona compartilhada, é o CONTROLADOR (CR 108.4). (21/08/2026)
     let (phrase, posse) = strip_ownership(phrase);
 
+    // "creature other than ~", "permanent other than enchanted creature": o
+    // oráculo escreve a mesma exclusão de "another X" depois do substantivo em
+    // vez de antes, quando o que exclui não é "outro" genérico mas um objeto
+    // nomeado por extenso. Sem recortar aqui, "than" (e o que vem depois) caem
+    // em `parse_noun_group` palavra por palavra, e nenhuma das duas é
+    // substantivo nem adjetivo conhecido.
+    let (phrase, other_than) = strip_other_than(phrase);
+
     let (mut rest, mut owner) = strip_owner(phrase);
 
     // O dono pode ser dito antes do qualificador ("creature an opponent
@@ -414,6 +422,9 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
     let mut extra: Vec<Filter> = Vec::new();
     if let Some(who) = posse {
         extra.push(Filter::OwnedBy(who));
+    }
+    if let Some(f) = other_than {
+        extra.push(f);
     }
     for (separator, negated) in [(" without ", true), (" with ", false)] {
         if let Some((head, tail)) = rest.split_once(separator) {
@@ -483,6 +494,27 @@ fn parse_disjunction(rest: &str, separator: &str) -> Parsed<Vec<Filter>> {
     Ok(alts)
 }
 
+/// Sufixo "other than X", quando X é a própria fonte ou o que ela encanta.
+///
+/// "~" depois de "other than" é exatamente `Filter::IsOther` — a mesma
+/// exclusão de "another creature", só que o oráculo a escreve depois do
+/// substantivo quando o antecedente precisa ser dito por extenso. "enchanted
+/// creature"/"equipped creature" é outro antecedente: excluir especificamente
+/// o hospedeiro desta fonte não é "outro objeto qualquer", é "não o objeto que
+/// bate com `AttachedHost`" — e `Filter::Not` já expressa isso sem Filter novo
+/// nenhum, porque só existe UM hospedeiro por fonte.
+fn strip_other_than(phrase: &str) -> (&str, Option<Filter>) {
+    if let Some(head) = phrase.strip_suffix(" other than ~") {
+        return (head.trim(), Some(Filter::IsOther));
+    }
+    for suffix in [" other than enchanted creature", " other than equipped creature"] {
+        if let Some(head) = phrase.strip_suffix(suffix) {
+            return (head.trim(), Some(Filter::Not(Box::new(Filter::AttachedHost))));
+        }
+    }
+    (phrase, None)
+}
+
 /// Separa o sufixo que diz de quem o permanente é DONO — outra relação que
 /// "control", e por isso outro sufixo e outro filtro.
 fn strip_ownership(phrase: &str) -> (&str, Option<PlayerRef>) {
@@ -522,6 +554,13 @@ fn strip_owner(phrase: &str) -> (&str, Option<PlayerRef>) {
         (" you don't control", PlayerRef::Opponents),
         (" an opponent controls", PlayerRef::Opponents),
         (" your opponents control", PlayerRef::Opponents),
+        // "creatures defending player controls" (Torrent Elemental, Fiend
+        // Binder...): o mesmo `PlayerRef::TriggerPlayer` que
+        // `effect_player::SUBJECTS` já usa quando "defending player" abre a
+        // frase (CR 506.4d) — aqui ele fecha um sintagma de dono em vez de
+        // abrir uma oração, mas o jogador que resolve é o mesmo, e fora de
+        // gatilho de ataque o motor já sabe devolver conjunto vazio.
+        (" defending player controls", PlayerRef::TriggerPlayer),
     ] {
         if let Some(head) = phrase.strip_suffix(suffix) {
             return (head.trim(), Some(who));

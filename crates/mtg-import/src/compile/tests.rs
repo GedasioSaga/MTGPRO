@@ -3109,6 +3109,115 @@ fn target_creature_sem_each_continua_alvo_de_objeto() {
     assert!(matches!(triggered[0].effect, Effect::Tap { target: ObjRef::Target(0) }));
 }
 
+/// Fiend Binder: "target creature defending player controls" não é "target
+/// creature you don't control" — o dono é quem está SENDO atacado (CR
+/// 506.4d), e num jogo de mais de dois isso não é o mesmo conjunto que
+/// "opponent". `PlayerRef::TriggerPlayer` já existe e já é o que
+/// `effect_player::SUBJECTS` usa para "defending player" como sujeito de
+/// frase; aqui ele fecha um sintagma de dono em vez de abrir uma oração.
+#[test]
+fn target_creature_que_o_jogador_defensor_controla() {
+    let c = creature(
+        "Fiend Binder",
+        "3",
+        "3",
+        "Whenever this creature attacks, tap target creature defending player controls.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let triggered: Vec<_> = out
+        .def
+        .abilities
+        .iter()
+        .filter_map(|a| match a {
+            Ability::Triggered(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(triggered.len(), 1);
+    assert_eq!(triggered[0].effect, Effect::Tap { target: ObjRef::Target(0) });
+    assert_eq!(
+        triggered[0].targets[0].kind,
+        TargetKind::Object(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::HasType(CardType::Creature),
+            owner_scope: Some(PlayerRef::TriggerPlayer),
+            max: Some(1),
+        })
+    );
+}
+
+/// Demonic Taskmaster: "sacrifice a creature other than this creature" exclui
+/// a própria fonte do conjunto — a mesma exclusão de "another creature", só
+/// que dita depois do substantivo porque o oráculo precisou nomear a fonte por
+/// extenso ("this creature", já normalizado para `~` antes de chegar aqui).
+#[test]
+fn sacrifice_creature_other_than_self_exclui_a_fonte() {
+    let c = creature(
+        "Demonic Taskmaster",
+        "3",
+        "3",
+        "At the beginning of your upkeep, sacrifice a creature other than this creature.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let triggered: Vec<_> = out
+        .def
+        .abilities
+        .iter()
+        .filter_map(|a| match a {
+            Ability::Triggered(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(triggered.len(), 1);
+    assert_eq!(
+        triggered[0].effect,
+        Effect::Sacrifice {
+            player: PlayerRef::You,
+            count: Value::Const(1),
+            filter: Filter::And(vec![Filter::HasType(CardType::Creature), Filter::IsOther]),
+        }
+    );
+}
+
+/// Sporogenic Infection: "other than enchanted creature" exclui o hospedeiro
+/// desta própria Aura, não "outro objeto qualquer" — `Filter::AttachedHost`
+/// já identifica esse hospedeiro sozinho, e como só existe UM por fonte,
+/// negá-lo é exatamente "não é o encantado por esta Aura".
+#[test]
+fn sacrifice_creature_other_than_enchanted_exclui_o_hospedeiro() {
+    let c = card(
+        "Sporogenic Infection",
+        "Enchantment \u{2014} Aura",
+        "{1}{B}",
+        "Enchant creature\nWhen this Aura enters, target player sacrifices a creature of their choice other than enchanted creature.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let triggered: Vec<_> = out
+        .def
+        .abilities
+        .iter()
+        .filter_map(|a| match a {
+            Ability::Triggered(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(triggered.len(), 1);
+    assert_eq!(
+        triggered[0].effect,
+        Effect::Sacrifice {
+            player: PlayerRef::Target(0),
+            count: Value::Const(1),
+            filter: Filter::And(vec![
+                Filter::HasType(CardType::Creature),
+                Filter::Not(Box::new(Filter::AttachedHost)),
+            ]),
+        }
+    );
+}
+
 /// Morningtide: "exile all graveyards" não escolhe jogador nenhum — é a
 /// união dos cemitérios de TODOS (CR 400.2, cada jogador tem o seu). Por
 /// isso `owner_scope` fica `None` e a mágica não pede alvo algum.
