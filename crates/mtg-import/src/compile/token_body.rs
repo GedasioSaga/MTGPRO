@@ -11,7 +11,9 @@
 //! Espelha `cards/tokens.lua`. As duas fontes precisam concordar porque o
 //! motor não distingue ficha vinda de Lua de ficha vinda do compilador.
 
-use mtg_core::card::{Ability, ActivatedAbility, ManaAbility, ManaProduction, ReplacementAbility, ReplacementEvent};
+use mtg_core::card::{
+    Ability, ActivatedAbility, ManaAbility, ManaProduction, ReplacementAbility, ReplacementEvent,
+};
 use mtg_core::ir::{
     Condition, Cost, Effect, Filter, ObjRef, PlayerRef, SearchDest, TargetSpec, TimingRestriction,
     TokenSpec, Value,
@@ -37,11 +39,12 @@ pub(super) fn predefined(name: &str) -> Option<TokenSpec> {
     // duplicar cada corpo com e sem a substituição.
     if let Some(base) = name.strip_prefix("tapped ") {
         let mut spec = predefined(base)?;
-        spec.abilities.push(Ability::Replacement(ReplacementAbility {
-            event: ReplacementEvent::EntersTapped,
-            replacement: Effect::Nothing,
-            text: "This token enters tapped.".to_string(),
-        }));
+        spec.abilities
+            .push(Ability::Replacement(ReplacementAbility {
+                event: ReplacementEvent::EntersTapped,
+                replacement: Effect::Nothing,
+                text: "This token enters tapped.".to_string(),
+            }));
         return Some(spec);
     }
     let spec = match name {
