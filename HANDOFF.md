@@ -1,6 +1,6 @@
 # HANDOFF — MTGPRO (simulador de Magic)
 
-**Atualizado:** 2026-08-28, madrugada (rodada de cartas jogáveis — gauntlet contra a bar de 20k)
+**Atualizado:** 2026-08-28, noite (loop de cartas na rodada 6, e o gauntlet de jogabilidade jogando partidas de verdade)
 **Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
 
@@ -27,13 +27,40 @@ Pronto quando **as cinco** valerem, cada uma verificável por terceiro:
 | 3 | **Jogar contra a IA** | Existe `HumanAgent` e o usuário toma decisões pelo WebSocket. **FEITO e verificado no navegador em 27/08 (noite)** — mulligan respondido, `Turno 1 — Main 1`, prompt "Sua vez de agir", cartas jogáveis destacadas. Ver *Verificado NO NAVEGADOR* abaixo. |
 | 4 | **IA forte** | Winrate medido contra baseline, e nenhuma jogada obviamente burra em revisão manual de partida. **Falta definir a barra numericamente.** |
 | 5 | **Campo de batalha** | Vence comparação cega contra `docs/ref/forge/interface-overview.png` (Forge desktop, 3 jogadores). **A bar mudou em 27/08** — ver abaixo. |
-| 6 | **Catálogo jogável** | **Bar nova, dada pelo usuário em 28/08: pelo menos 20.000 cartas com `playable=1`.** Hoje: **9.179 de 33.518 (27,4%)**. Continua sendo *meio*, não fim — a linha 1 é que encerra o projeto —, mas agora tem número. |
+| 6 | **Catálogo jogável** | **Bar nova, dada pelo usuário em 28/08: pelo menos 20.000 cartas com `playable=1`.** Hoje: **10.059 de 33.518 (30,0%)**. Continua sendo *meio*, não fim — a linha 1 é que encerra o projeto —, mas agora tem número. |
 
-## Estado atual — cartas jogáveis (28/08)
+## Estado atual — cartas jogáveis (28/08, noite)
 
-**9.179 jogáveis de 33.518 (27,4%)**, medido no commit `128acaa` por
+**10.059 jogáveis de 33.518 (30,0%)**, medido no commit `4c0fb2c` por
 `mtg-import sync --offline` sobre o bulk `oracle_cards` de 2026-08-24. Eram
-**8.709** no começo da sessão. Delta da sessão: **+470, com zero regressão**.
+**8.709** no começo da sessão. Delta da sessão: **+1.350**.
+
+Cinco rodadas de carteiros, cada uma com commit incremental por reconhecedor e
+um revisor de fidelidade por peça:
+
+| Rodada | Antes | Depois | Destravadas | Apertadas |
+|---|---|---|---|---|
+| 1 | 8.709 | 9.179 | +470 | 0 |
+| 2 | — | — | interrompida pela cota; resgatada na 3 | — |
+| 2-resgate | 9.179 | 9.361 | +182 | 0 |
+| 3 | 9.361 | 9.673 | +312 | 0 |
+| 4 | 9.673 | 9.848 | +199 | −24 |
+| 5 | 9.848 | 10.059 | +211 | 0 |
+
+As 24 da rodada 4 **não são regressão**: um salvo-conduto em `compile/counters.rs`
+(`other => Named(other)`) fazia marcador de palavra-chave e de escudo virarem
+nome que o motor nunca lê, então as cartas compilavam e mentiam. Ver
+`## Regressão nem sempre é quebra` mais abaixo.
+
+**Mudança de estratégia a partir da rodada 6.** A rodada 5 rendeu +3 na maior
+peça e descobriu por quê, com rastreio de código: o balde de 2.392 cartas de
+"alvo não reconhecido" é **sintoma, não vocabulário**. O `unsupported_reason`
+nomeia a palavra que emperra dentro de `selector.rs`, mas a causa mora em quem
+entregou a frase mal cortada. A rodada 6 ataca causa, com endereço:
+`effect_object.rs` não corta `until ~ leaves the battlefield` (82 cartas
+culpadas em `opponent`), `static_ability.rs` não corta a condição de janela
+(60 culpadas em `during`), e não existe separador de orações ligadas por
+` and ` (70+).
 
 O trabalho de cobertura vive em `crates/mtg-import/src/compile/`, um módulo por
 família de capacidade, com a tabela de despacho em `compile/registry.rs`. Essa
@@ -497,6 +524,58 @@ cortadas" do `corte.js` não prova nada sobre transbordo de coluna.
 pelo usuário em 24/08.** A seção mais abaixo com esse título guarda a
 investigação técnica, que continua válida — só o "por que ainda não" caiu.
 
+## Frente de jogabilidade — o gauntlet que joga (28/08, noite)
+
+Frente nova, pedida pelo usuário: agentes jogando Commander uns contra os
+outros com baralhos que não são os dele, testando botão, mecânica e regra, e
+melhorando o que acharem. Os agentes têm de ser **manuais** — nada de bot
+pré-pronto decidindo.
+
+### O que existe agora
+
+| Peça | Onde | O que faz |
+|---|---|---|
+| Gerador de baralho | `tools/gerar-decks-commander.mjs` | Scryfall + `catalog.db`, só carta com `playable=1`, 100 cartas, 36-38 terrenos, singleton, identidade de cor |
+| Acervo | `data/decks-gerados/` | 12 baralhos variados por mecânica, com README |
+| Validador | `crates/mtg-server/src/bin/validar-decks.rs` | roda `mtg_format::validate_with` sobre decklist em arquivo — não existia |
+| Mesa manual | `crates/mtg-server/src/bin/mesa-manual.rs` | mesa de 4 assentos manuais, mesmo protocolo do WebSocket, `--respostas <arquivo>` e `--limite-s` |
+| Leitor de pergunta | `tools/pergunta-aberta.mjs` | imprime o cardápio em aberto e a linha de resposta pronta |
+| Mapa da interface | `docs/mapa-da-mesa.md` | 27 controles até o `ServerFrame` que respondem, e o que falta |
+| Relatórios de partida | `docs/partidas/` | duas mesas jogadas, mais a sondagem da interface |
+
+### Três consertos que a frente já obrigou
+
+1. **A mesa via 174 cartas, não 9.859.** `catalog::load()` devolve só as curadas
+   em Lua; `mtg_db::load_playable` existia e estava documentado como "é este o
+   catálogo que vira `Game`", e ninguém chamava. Um baralho de Commander real
+   nem subia.
+2. **Um humano por mesa.** `run_table_blocking` recebia `Option<LigacaoHumana>`,
+   então o segundo assento manual virava bot rotulado — e o teste pedido viraria
+   um agente contra três bots.
+3. **CR 302.6 não valia para habilidade de mana.** Elvish Mystic tapava por mana
+   no turno em que entrava, e como `activate_mana_ability` é compartilhada, o bot
+   também. A checagem existia só na habilidade ativada comum.
+
+### Defeitos que as partidas provaram, e que estão em conserto
+
+Duas mesas de quatro assentos manuais, 35 e 24 turnos, 306 e 349 decisões.
+
+- o menu de ataque **nunca pergunta contra quem**, numa mesa de quatro
+- o gatilho de upkeep de Nath dispara, não pede alvo e não descarta (CR 603.3)
+- `declareAttack` exige `"Player"` maiúsculo e rejeita o resto **em silêncio**
+- rótulo diz "jogador 1" enquanto o resto da mesa é 0-indexado
+- ordenação de gatilhos mostra `objeto 4294967294`
+- prompts em inglês cru, com `~` não substituído, em interface portuguesa
+- **Concede não concede** — fecha o socket em vez de disparar `Action::Concede`
+
+### O juiz cego pagou por si
+
+A regra dada a ele foi ler o **log**, não o relatório. Foi assim que ele pegou
+uma das mesas declarando "0 decisões por bot de reserva, verificado por grep"
+enquanto a linha 1024 do log mostra `humano não respondeu em 1800s; a reserva
+decide` — na mesma virada de turno onde aquele relatório registra o achado mais
+grave dele.
+
 ## Evidência — rodada de cartas jogáveis (28/08, madrugada)
 
 Bar do gauntlet, declarada antes de construir:
@@ -513,7 +592,7 @@ Medições, cada uma com o comando que a produziu:
 
 | O quê | Antes | Depois | Comando |
 |---|---|---|---|
-| Jogáveis | 8.709 | **9.179** | `mtg-import sync --cache .cache/scryfall --db <scratch> --offline` |
+| Jogáveis | 8.709 | **10.059** | `mtg-import sync --cache .cache/scryfall --db <scratch> --offline` |
 | Testes | 1.044 | **1.102**, 0 falhando | `cargo test --workspace -j 2` |
 | Clippy | verde | **verde** | `cargo clippy --all-targets --all-features -- -D warnings -W clippy::unwrap_used -W clippy::expect_used` |
 | Regressão | — | **0 cartas perdidas** | diff do conjunto de nomes `playable=1` entre os dois bancos |
