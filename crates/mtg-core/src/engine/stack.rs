@@ -1691,7 +1691,7 @@ mod tests {
         let (mut game, _registro) = mesa_com_gatilho_de_nath();
         let maos = |g: &Game| -> Vec<usize> {
             (0..4)
-                .map(|i| turn::zone_objects(g, ZoneId::hand(PlayerId(i as u32))).len())
+                .map(|i| turn::zone_objects(g, ZoneId::hand(PlayerId(i as u8))).len())
                 .collect()
         };
         let antes = maos(&game);
