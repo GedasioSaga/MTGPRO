@@ -1226,6 +1226,36 @@ fn your_library_destination(target: &ObjRef, owner_is_you: bool, dest: &str) -> 
     Some(effect)
 }
 
+/// Sujeito de MASSA no cemitério: "all enchantment cards", "all artifact and
+/// enchantment cards", "all creature cards with mana value 2 or less" —
+/// Replenish, Brilliant Restoration, Raise the Past (catálogo real,
+/// 28/08/2026). Sem "target" nenhum, então não reserva posição no coletor de
+/// alvos — o mesmo contraste que já existe no campo de batalha entre "target
+/// creature" e "all creatures". `graveyard_filter` é o mesmo léxico que
+/// `graveyard_target` (abaixo) já usa para o singular, incluindo o mapeamento
+/// de "card"/"cards" para o substantivo neutro "permanent" (== `Filter::Any`)
+/// — por isso "all cards" (Praetor's Counsel) também entra por aqui, sem
+/// vocabulário novo.
+///
+/// `max: None` é o que diferencia esta seleção de `counted_graveyard`: aquela
+/// reserva um número FIXO de posições escolhidas pelo jogador; esta pega TODA
+/// carta do cemitério que bater o filtro, de uma vez.
+///
+/// `None` = o sujeito não começa em "all ", e quem chamou continua tentando o
+/// caminho de "target"/"this card" de sempre.
+fn graveyard_mass_target(subject: &str, owner: &Option<PlayerRef>) -> Parsed<Option<ObjRef>> {
+    let Some(rest) = subject.strip_prefix("all ") else {
+        return Ok(None);
+    };
+    let filter = graveyard_filter(rest)?;
+    Ok(Some(ObjRef::All(Selector {
+        zone: ZoneScope::Graveyard,
+        filter,
+        owner_scope: owner.clone(),
+        max: None,
+    })))
+}
+
 /// "return target creature card from your graveyard to your hand" e
 /// "return this card from your graveyard to the battlefield".
 pub(super) fn return_from_graveyard(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
@@ -1247,6 +1277,9 @@ pub(super) fn return_from_graveyard(s: &str, t: &mut Targets) -> Parsed<Option<E
     let owner_is_you = matches!(owner, Some(PlayerRef::You));
     if let Some(refs) = counted_graveyard(subject, &owner, t)? {
         return graveyard_positions(refs, owner_is_you, dest).map(Some);
+    }
+    if let Some(target) = graveyard_mass_target(subject, &owner)? {
+        return graveyard_destination(target, owner_is_you, dest).map(Some);
     }
     let target = graveyard_target(subject, owner, t)?;
     graveyard_destination(target, owner_is_you, dest).map(Some)
@@ -1353,18 +1386,53 @@ pub(super) fn regenerate(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     Ok(Some(Effect::RegenerationShield { target }))
 }
 
+/// Forma de MASSA da mesma frase: "Tap up to two target creatures. Those
+/// creatures don't untap during their controller's next untap step." (Snow
+/// Day, Frost Breath, Decision Paralysis, Chilling Grasp, Will of the Naga,
+/// Frostveil Ambush, Adverse Conditions, catálogo real, 28/08/2026). O oráculo
+/// varia o possessivo ("controller's"/"controllers'") e o número
+/// ("step"/"steps") conforme quantos jogadores controlam os alvos escolhidos,
+/// mas o efeito por objeto é sempre o mesmo `Effect::Freeze` — por isso as
+/// quatro grafias caem na mesma tabela em vez de quatro reconhecedores.
+const FREEZE_PLURAL: [&str; 4] = [
+    "those creatures don't untap during their controller's next untap step",
+    "those creatures don't untap during their controllers' next untap step",
+    "those creatures don't untap during their controller's next untap steps",
+    "those creatures don't untap during their controllers' next untap steps",
+];
+
 pub(super) fn freeze(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
-    const PHRASES: [&str; 2] = [
+    const SINGULAR: [&str; 2] = [
         "it doesn't untap during its controller's next untap step",
         "that creature doesn't untap during its controller's next untap step",
     ];
-    if !PHRASES.contains(&s) {
-        return Ok(None);
+    if SINGULAR.contains(&s) {
+        if t.specs.len() != 1 {
+            return Err(Unsupported::new("\"doesn't untap\" sem alvo anterior único"));
+        }
+        return Ok(Some(Effect::Freeze { target: ObjRef::Target(0) }));
     }
-    if t.specs.len() != 1 {
-        return Err(Unsupported::new("\"doesn't untap\" sem alvo anterior único"));
+    if FREEZE_PLURAL.contains(&s) {
+        // "those creatures" retoma TODAS as posições que a frase de TAP
+        // anterior reservou — "up to two target creatures" é UM spec só, com
+        // DUAS posições (`slots()`), e ler só `Target(0)` (o caminho do
+        // singular) congelaria a primeira e deixaria a segunda desvirar
+        // normal, o que é metade do efeito escrito na carta.
+        let Some(last) = t.specs.last() else {
+            return Err(Unsupported::new("\"don't untap\" sem alvo anterior"));
+        };
+        let slots = last.slots();
+        let base: usize = t.specs[..t.specs.len() - 1].iter().map(|spec| spec.slots()).sum();
+        let refs: Vec<ObjRef> = (0..slots)
+            .map(|k| {
+                u8::try_from(base + k)
+                    .map(ObjRef::Target)
+                    .map_err(|_| Unsupported::new("habilidade com alvos demais"))
+            })
+            .collect::<Parsed<Vec<_>>>()?;
+        return Ok(Some(one_per_position(refs, |target| Effect::Freeze { target })));
     }
-    Ok(Some(Effect::Freeze { target: ObjRef::Target(0) }))
+    Ok(None)
 }
 
 // ---------------------------------------------------------------------------
@@ -2501,6 +2569,189 @@ mod tests {
             0,
         );
         assert!(!out.playable, "{:?}", out.def.abilities);
+    }
+
+    // -----------------------------------------------------------------
+    // Retorno de MASSA a partir do cemitério, sem "target" (28/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Replenish (catálogo real): "all enchantment cards", sem alvo nenhum —
+    /// o cemitério inteiro que bater o filtro volta de uma vez.
+    #[test]
+    fn mass_return_all_enchantment_cards_from_graveyard() {
+        let out = super::super::compile_card(
+            &sorcery(
+                "Replenish",
+                "Return all enchantment cards from your graveyard to the battlefield.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::ReturnFromGraveyardToBattlefield { target }) = &out.def.spell_effect
+        else {
+            panic!("esperava retorno de massa: {:?}", out.def.spell_effect);
+        };
+        let ObjRef::All(selector) = target else {
+            panic!("o alvo é a coleção: {target:?}");
+        };
+        assert_eq!(selector.zone, mtg_core::ir::ZoneScope::Graveyard);
+        assert_eq!(selector.owner_scope, Some(PlayerRef::You));
+        assert_eq!(selector.filter, Filter::HasType(CardType::Enchantment));
+        assert_eq!(selector.max, None, "sem teto — é TODA carta que bater o filtro");
+        assert!(out.def.spell_targets.is_empty(), "coleção não é alvo");
+    }
+
+    /// Brilliant Restoration (catálogo real): "and" entre dois tipos de carta
+    /// de MASSA lê como união (Or), o mesmo léxico que "artifact or
+    /// enchantment spell" já usa em `counter_spell`.
+    #[test]
+    fn mass_return_reads_and_as_union_of_types() {
+        let out = super::super::compile_card(
+            &sorcery(
+                "Brilliant Restoration",
+                "Return all artifact and enchantment cards from your graveyard to the battlefield.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::ReturnFromGraveyardToBattlefield { target: ObjRef::All(selector) }) =
+            &out.def.spell_effect
+        else {
+            panic!("esperava retorno de massa: {:?}", out.def.spell_effect);
+        };
+        assert_eq!(
+            selector.filter,
+            Filter::Or(vec![Filter::HasType(CardType::Artifact), Filter::HasType(CardType::Enchantment)])
+        );
+    }
+
+    /// Raise the Past (catálogo real): qualificador de mana value dentro do
+    /// sujeito de massa, o mesmo léxico de `graveyard_filter` que o singular
+    /// já usa via " with ".
+    #[test]
+    fn mass_return_with_mana_value_qualifier() {
+        let out = super::super::compile_card(
+            &sorcery(
+                "Raise the Past",
+                "Return all creature cards with mana value 2 or less from your graveyard to the battlefield.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(matches!(out.def.spell_effect, Some(Effect::ReturnFromGraveyardToBattlefield { .. })));
+    }
+
+    /// "return all creature cards from your graveyard to your hand" — o
+    /// mesmo caminho de massa, só que o destino é a mão, não o campo.
+    #[test]
+    fn mass_return_to_hand() {
+        let out = super::super::compile_card(
+            &sorcery(
+                "Retorno em Bando",
+                "Return all creature cards from your graveyard to your hand.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(matches!(out.def.spell_effect, Some(Effect::ReturnToHand { target: ObjRef::All(_) })));
+    }
+
+    /// De um cemitério qualquer (sem "your"), o destino "the battlefield" sem
+    /// dono explícito continua reprovando — a mesma guarda de
+    /// `owner_is_you` que o singular já respeita, agora também para massa.
+    #[test]
+    fn mass_return_from_any_graveyard_to_battlefield_stays_unsupported() {
+        let out = super::super::compile_card(
+            &sorcery(
+                "Reanimação Alheia",
+                "Return all creature cards from a graveyard to the battlefield.",
+            ),
+            0,
+        );
+        assert!(!out.playable);
+    }
+
+    // -----------------------------------------------------------------
+    // "Those creatures don't untap" — forma de massa do freeze (28/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Snow Day (catálogo real): "up to two" reserva DUAS posições num spec
+    /// só, e as duas têm de congelar — não só a primeira, que era o que
+    /// `Target(0)` sozinho (o caminho do singular) faria.
+    #[test]
+    fn freeze_mass_form_covers_every_reserved_position() {
+        let out = super::super::compile_card(
+            &instant(
+                "Snow Day",
+                "Tap up to two target creatures. Those creatures don't untap during their controller's next untap step.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::Sequence(vec![
+                    Effect::Tap { target: ObjRef::Target(0) },
+                    Effect::Tap { target: ObjRef::Target(1) },
+                ]),
+                Effect::Sequence(vec![
+                    Effect::Freeze { target: ObjRef::Target(0) },
+                    Effect::Freeze { target: ObjRef::Target(1) },
+                ]),
+            ]))
+        );
+    }
+
+    /// Sudden Storm (catálogo real): a mesma frase, só que com o possessivo no
+    /// plural ("controllers'") — os dois alvos podem ter controladores
+    /// diferentes, mas o IR gravado é idêntico ao de "controller's" no
+    /// singular.
+    #[test]
+    fn freeze_mass_form_accepts_plural_controllers_possessive() {
+        let out = super::super::compile_card(
+            &instant(
+                "Sudden Storm",
+                "Tap up to two target creatures. Those creatures don't untap during their controllers' next untap steps.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+    }
+
+    /// A forma singular ("It doesn't untap...") não pode ser roubada pela
+    /// tabela plural nova — continuam sendo frases diferentes.
+    #[test]
+    fn freeze_singular_form_is_unaffected_by_the_plural_addition() {
+        let out = super::super::compile_card(
+            &instant(
+                "Ojutai's Breath",
+                "Tap target creature. It doesn't untap during its controller's next untap step.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::Tap { target: ObjRef::Target(0) },
+                Effect::Freeze { target: ObjRef::Target(0) },
+            ]))
+        );
+    }
+
+    /// Sem alvo nenhum antes, "those creatures" não tem antecedente — a carta
+    /// tem de continuar reprovando, não inventar posição nenhuma.
+    #[test]
+    fn freeze_mass_form_without_prior_target_stays_unsupported() {
+        let out = super::super::compile_card(
+            &instant(
+                "Frio Sem Alvo",
+                "Those creatures don't untap during their controller's next untap step.",
+            ),
+            0,
+        );
+        assert!(!out.playable);
     }
 
     /// Sem "for each" a frase continua sendo território de `pump`: as duas
