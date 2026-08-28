@@ -18,7 +18,7 @@ use mtg_core::types::{CardType, Supertype, TypeLine};
 
 use crate::parse::{parse_word_number, Parsed, Unsupported};
 
-use super::amount::parse_whole_pt_bonus;
+use super::amount::{parse_whole_pt_bonus, signed};
 use super::counters::counter_kind;
 use super::keyword::parse_keyword_line;
 use super::registry;
@@ -206,6 +206,104 @@ pub(super) fn grant_keywords(lower: &str, original: &str) -> Parsed<Vec<Ability>
         }
     }
     Ok(Vec::new())
+}
+
+/// "~ has base power and toughness 9/10." / "Other creatures have base power
+/// and toughness 2/2." / "Enchanted creature has base power and toughness
+/// 9/10 and has indestructible." / "Creatures you control have base power
+/// and toughness 6/6 and are Oozes in addition to their other types."
+///
+/// Camada 7b (CR 613.4c) — `StaticMod::SetPT` já é lido por
+/// `engine/layers.rs` (ver `ModKind::SetPT` e a nota sobre timestamp menor
+/// que 7a/7b vs. bônus de 7c); faltava só o parser: até 28/08/2026 nenhuma
+/// regra emitia a variante, e um teste deste módulo a RECUSAVA de propósito
+/// enquanto isso era verdade ("has base power and toughness 4/4" caía na
+/// conjunção de bônus). A cauda pode terminar ali mesmo (P/T fixo isolado) ou
+/// seguir com UMA conjunção — palavra-chave (mesmo léxico de
+/// `pt_bonus_com_palavra_chave`) ou tipo/subtipo nomeado "in addition to
+/// its/their other types" (generalização de [`e_o_tipo_escolhido`] para um
+/// tipo que a própria frase nomeia, não o sentinela de tipo escolhido).
+pub(super) fn set_pt(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    let Some((subject, tail)) = lower
+        .split_once(" has base power and toughness ")
+        .or_else(|| lower.split_once(" have base power and toughness "))
+    else {
+        return Ok(Vec::new());
+    };
+    // Guarda contra o mesmo risco de `pt_bonus_per_selector` com sujeito
+    // sujo: um parágrafo malformado como "enchanted creature gets +1/+1 and
+    // has base power and toughness 4/4" (uma conjunção de bônus com uma
+    // palavra-chave que o IR não tem) também contém a frase-gatilho, e sem
+    // esta guarda `subject` viraria "enchanted creature gets +1/+1 and" —
+    // que `parse_selector_phrase` aceitaria por só checar o PREFIXO
+    // "enchanted ", produzindo `AttachedHost` para um sujeito que não é
+    // nenhum sintagma real. Sujeito de verdade nunca tem outro verbo dentro.
+    if subject.contains(" gets ") || subject.contains(" get ") || subject.contains(" and ") {
+        return Ok(Vec::new());
+    }
+    let Some((p, t, rest)) = base_pt_and_rest(tail) else { return Ok(Vec::new()) };
+    let affects = parse_selector_phrase(subject)?;
+    let set = build(affects.clone(), StaticMod::SetPT(Value::Const(p), Value::Const(t)), original);
+    if rest.is_empty() {
+        return Ok(vec![set]);
+    }
+    if let Some(granted) = rest.strip_prefix("and has ").or_else(|| rest.strip_prefix("and have ")) {
+        // Tudo-ou-nada, mesma disciplina de `pt_bonus_com_palavra_chave`:
+        // palavra-chave que o IR não tem derruba o parágrafo inteiro, em vez
+        // de imprimir uma criatura fixa em P/T e sem a habilidade extra.
+        return Ok(match parse_keyword_line(granted.trim()) {
+            Some(kws) => vec![set, build(affects, StaticMod::GrantKeywords(kws), original)],
+            None => Vec::new(),
+        });
+    }
+    if let Some(type_phrase) = rest.strip_prefix("and are ").or_else(|| rest.strip_prefix("and is ")) {
+        return Ok(match added_type_phrase(type_phrase.trim()) {
+            Some(types) => vec![set, build(affects, StaticMod::AddTypes(types), original)],
+            None => Vec::new(),
+        });
+    }
+    Ok(Vec::new())
+}
+
+/// Extrai o token "P/T" no início da cauda e devolve o que sobra, já sem
+/// espaço nas pontas. "9/10 and has indestructible" -> (9, 10, "and has
+/// indestructible"); "0/2" -> (0, 2, "").
+fn base_pt_and_rest(tail: &str) -> Option<(i32, i32, &str)> {
+    let tail = tail.trim();
+    let (token, rest) = tail.split_once(' ').unwrap_or((tail, ""));
+    let (p, t) = token.split_once('/')?;
+    Some((signed(p)?, signed(t)?, rest.trim()))
+}
+
+/// "Bears in addition to their other types." / "an artifact in addition to
+/// its other types." / "a Phyrexian creature in addition to its other
+/// types." -> `TypeLine` para `StaticMod::AddTypes` (camada 4, CR 613.1d).
+///
+/// Generaliza [`e_o_tipo_escolhido`]: aquele só reconhece o sentinela "the
+/// chosen type", este lê o tipo/subtipo que a PRÓPRIA frase nomeia. Palavra
+/// fora do vocabulário fechado de `spell_card_type`/`subtype_of` recusa a
+/// frase inteira — um tipo inventado imprimiria uma carta diferente da que o
+/// oráculo diz.
+fn added_type_phrase(phrase: &str) -> Option<TypeLine> {
+    let phrase = phrase
+        .strip_suffix(" in addition to its other types")
+        .or_else(|| phrase.strip_suffix(" in addition to their other types"))?;
+    let mut types = TypeLine::default();
+    for word in phrase.split_whitespace() {
+        if matches!(word, "a" | "an") {
+            continue;
+        }
+        if let Some(t) = spell_card_type(word) {
+            types.types.push(t);
+            continue;
+        }
+        let sub = subtype_of(word)?;
+        types.subtypes.push(sub);
+    }
+    if types.types.is_empty() && types.subtypes.is_empty() {
+        return None;
+    }
+    Some(types)
 }
 
 pub(super) fn cant_block(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
@@ -1187,6 +1285,16 @@ pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static 
             return control_condition(rest, who).map(|c| (c, Some(SELF_PHRASE)));
         }
     }
+    // "no opponent controls a white or blue creature" (Kavu Runner): o "no"
+    // vem ANTES do jogador, não depois do "controls" como em `control_condition`
+    // — "nenhum oponente controla X" é o mesmo conjunto vazio que "you control
+    // no X" tem para o seu próprio lado, só com o dono trocado, então a mesma
+    // negação de existência serve, com `owned_selector` para reaproveitar o
+    // fallback de nome de planeswalker.
+    if let Some(rest) = t.strip_prefix("no opponent controls ") {
+        let selector = owned_selector(rest, PlayerRef::Opponents)?;
+        return Some((Condition::Not(Box::new(Condition::Exists(selector))), Some(SELF_PHRASE)));
+    }
     if let Some(rest) = t.strip_prefix("you have ") {
         return player_condition(rest).map(|c| (c, Some(SELF_PHRASE)));
     }
@@ -1210,6 +1318,18 @@ pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static 
         // cemitério pelo mesmo motivo do braço "there are " acima.
         let condition = there_counter_condition(rest).or_else(|| graveyard_existence(rest));
         return condition.map(|c| (c, Some(SELF_PHRASE)));
+    }
+    // "an artifact card is in your graveyard" (Windwright Mage, 28/08/2026):
+    // mesma existência de `graveyard_existence`, sujeito à FRENTE em vez da
+    // introdução impessoal "there is". Checada antes de `object_condition`
+    // porque aquela função só resolve sujeito "~"/"enchanted X"/"equipped X" —
+    // um substantivo comum como "an artifact card" nunca bate nela, e cairia
+    // no motivo genérico sem esta forma.
+    if let Some(subject) = t.strip_suffix(" is in your graveyard") {
+        let noun = subject.strip_prefix("a ").or_else(|| subject.strip_prefix("an "));
+        if let Some(condition) = noun.and_then(graveyard_existence_of) {
+            return Some((condition, Some(SELF_PHRASE)));
+        }
     }
     object_condition(t)
 }
@@ -1355,6 +1475,14 @@ fn there_counter_condition(rest: &str) -> Option<Condition> {
 fn graveyard_existence(rest: &str) -> Option<Condition> {
     let rest = rest.strip_prefix("a ").or_else(|| rest.strip_prefix("an "))?;
     let noun = rest.strip_suffix(" in your graveyard")?;
+    graveyard_existence_of(noun)
+}
+
+/// Núcleo de [`graveyard_existence`], já sem o artigo — compartilhado com a
+/// ordem de palavra "sujeito à frente" que [`parse_condition`] reconhece para
+/// "an artifact card is in your graveyard" (mesma existência, "is" no lugar
+/// de "there is").
+fn graveyard_existence_of(noun: &str) -> Option<Condition> {
     let filter = graveyard_noun_filter(noun)?;
     let selector =
         Selector { zone: ZoneScope::Graveyard, filter, owner_scope: Some(PlayerRef::You), max: None };
@@ -2092,5 +2220,148 @@ mod pt_e_custo_por_contagem_tests {
     #[test]
     fn descend_sem_travessao_nao_e_cortado() {
         recusa("descend into the depths");
+    }
+}
+
+/// Testes das três capacidades de 28/08/2026: P/T fixo de camada 7b
+/// (`set_pt`, `StaticMod::SetPT`), a mesma existência de cemitério com o
+/// sujeito à frente ("X is in your graveyard" em vez de "there is X"), e a
+/// negação "no opponent controls X". Módulo próprio pelo mesmo motivo de
+/// `pt_e_custo_por_contagem_tests`: sessão que edita `parse_static` em
+/// paralelo não pode colidir num `mod` que já existia antes dela chegar.
+#[cfg(test)]
+mod pt_fixo_e_condicao_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn compile(par: &str) -> StaticAbility {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a)]) => a.clone(),
+            other => panic!("não compilou como estática única: {other:?}"),
+        }
+    }
+
+    fn duas(par: &str) -> (StaticAbility, StaticAbility) {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a), Ability::Static(b)]) => (a.clone(), b.clone()),
+            other => panic!("não compilou como DUAS estáticas: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Reduce in Stature / Illusory Wrappings (catálogo real): P/T fixo
+    /// isolado, sem conjunção nenhuma. `StaticMod::SetPT` já é lido pela
+    /// camada 7b em `engine/layers.rs` — só faltava o parser emiti-lo.
+    #[test]
+    fn pt_fixo_isolado() {
+        let a = compile("enchanted creature has base power and toughness 0/2");
+        assert_eq!(a.modification, StaticMod::SetPT(Value::Const(0), Value::Const(2)));
+        assert_eq!(a.affects, Selector::battlefield(Filter::AttachedHost));
+    }
+
+    /// Almost Perfect (catálogo real): P/T fixo e palavra-chave no mesmo
+    /// parágrafo viram DUAS habilidades, mesma disciplina de
+    /// `pt_bonus_com_palavra_chave` — camadas diferentes (7b e 6), aplicadas
+    /// em separado por `engine/layers.rs`.
+    #[test]
+    fn pt_fixo_com_palavra_chave() {
+        let (pt, kw) = duas("enchanted creature has base power and toughness 9/10 and has indestructible");
+        assert_eq!(pt.modification, StaticMod::SetPT(Value::Const(9), Value::Const(10)));
+        assert_eq!(kw.modification, StaticMod::GrantKeywords(vec![Keyword::Indestructible]));
+        assert_eq!(pt.affects, Selector::battlefield(Filter::AttachedHost));
+    }
+
+    /// Kudo, King Among Bears (catálogo real): P/T fixo e tipo NOMEADO (não o
+    /// sentinela "chosen type" de `e_o_tipo_escolhido`) no mesmo parágrafo.
+    #[test]
+    fn pt_fixo_com_tipo_nomeado() {
+        let (pt, ty) =
+            duas("other creatures have base power and toughness 2/2 and are bears in addition to their other types");
+        let esperado = Selector::battlefield(Filter::And(vec![Filter::IsOther, Filter::HasType(CardType::Creature)]));
+        assert_eq!(pt.affects, esperado);
+        assert_eq!(pt.modification, StaticMod::SetPT(Value::Const(2), Value::Const(2)));
+        assert_eq!(
+            ty.modification,
+            StaticMod::AddTypes(TypeLine {
+                supertypes: Vec::new(),
+                types: Vec::new(),
+                subtypes: vec!["Bear".to_string()],
+            })
+        );
+    }
+
+    /// Palavra-chave que o IR não tem (não existe `Keyword::Wither`) derruba
+    /// o parágrafo inteiro — tudo-ou-nada, mesma disciplina de
+    /// `pt_bonus_com_palavra_chave`. Emitir só o P/T imprimiria uma criatura
+    /// fixa e sem a habilidade extra, carta diferente da impressa.
+    #[test]
+    fn pt_fixo_com_palavra_chave_desconhecida_derruba_o_paragrafo() {
+        recusa("~ has base power and toughness 1/1 and has wither");
+    }
+
+    /// Tipo fora do vocabulário fechado (`spell_card_type`/`subtype_of`)
+    /// também derruba o parágrafo inteiro, pelo mesmo motivo.
+    #[test]
+    fn pt_fixo_com_tipo_desconhecido_derruba_o_paragrafo() {
+        recusa("~ have base power and toughness 1/1 and are widgets in addition to their other types");
+    }
+
+    /// Doc Ock, Sinister Scientist (catálogo real): P/T fixo dentro de "as
+    /// long as" — a condição já era suportada (contagem de cemitério), só
+    /// faltava o corpo aceitar `set_pt` além de bônus e palavra-chave.
+    #[test]
+    fn pt_fixo_dentro_de_as_long_as() {
+        let a = compile("as long as there are eight or more cards in your graveyard, ~ has base power and toughness 8/8");
+        assert_eq!(a.modification, StaticMod::SetPT(Value::Const(8), Value::Const(8)));
+        let cemiterio = Selector {
+            zone: ZoneScope::Graveyard,
+            filter: Filter::Any,
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        assert_eq!(a.condition, Condition::Compare(Value::Count(cemiterio), Cmp::Ge, Value::Const(8)));
+    }
+
+    /// Windwright Mage (catálogo real): a mesma existência de cemitério de
+    /// `graveyard_existence`, com o sujeito à FRENTE ("X is in your
+    /// graveyard") em vez da introdução impessoal "there is X in your
+    /// graveyard" — `object_condition` nunca alcançava esta forma porque
+    /// `condition_subject` só resolve "~"/"enchanted X"/"equipped X", e "an
+    /// artifact card" não é nenhum dos três.
+    #[test]
+    fn existencia_de_cemiterio_com_sujeito_a_frente() {
+        let a = compile("~ has flying as long as an artifact card is in your graveyard");
+        let esperado = Selector {
+            zone: ZoneScope::Graveyard,
+            filter: Filter::And(vec![Filter::HasType(CardType::Artifact), Filter::Any]),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        assert_eq!(a.condition, Condition::Exists(esperado));
+        assert_eq!(a.modification, StaticMod::GrantKeywords(vec![Keyword::Flying]));
+    }
+
+    /// Kavu Runner (catálogo real): "no opponent controls X" tem o "no" ANTES
+    /// do jogador, ao contrário de "you control no X" — `control_condition`
+    /// só lê o segundo formato, por isso este precisa de um prefixo próprio.
+    #[test]
+    fn nenhum_oponente_controla() {
+        let a = compile("~ has haste as long as no opponent controls a white or blue creature");
+        let esperado = Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::Or(vec![
+                Filter::And(vec![Filter::HasColor(mtg_core::mana::Color::White), Filter::HasType(CardType::Creature)]),
+                Filter::And(vec![Filter::HasColor(mtg_core::mana::Color::Blue), Filter::HasType(CardType::Creature)]),
+            ]),
+            owner_scope: Some(PlayerRef::Opponents),
+            max: None,
+        };
+        assert_eq!(a.condition, Condition::Not(Box::new(Condition::Exists(esperado))));
     }
 }
