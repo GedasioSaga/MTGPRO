@@ -3078,3 +3078,49 @@ fn each_opponents_graveyard_nao_pede_alvo() {
     );
     assert!(ability.targets.is_empty(), "\"each opponent\" não escolhe ninguém");
 }
+
+/// Curator of Mysteries (carta real do catálogo): ciclar é descartar (CR
+/// 702.29a), e os dois caminhos do motor emitem o mesmo
+/// `GameEvent::CardDiscarded` — "cycle or discard" não precisa de vocabulário
+/// novo, só reconhecer que é a mesma frase de "discards a card" com um nome a
+/// mais. Fim a fim, e não só no léxico do gatilho, porque é aqui que um
+/// reconhecedor guloso apareceria: se o corpo (scry 1) não compilasse também,
+/// a carta continuaria de fora mesmo com o gatilho correto.
+#[test]
+fn curator_of_mysteries_ciclar_ou_descartar_carta_real() {
+    let out = compile_card(
+        &creature("Curator of Mysteries", "3", "4", "Whenever you cycle or discard another card, scry 1."),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(t.trigger, TriggerCondition::CardDiscarded(PlayerRef::You));
+}
+
+/// Up the Beanstalk (carta real do catálogo): "When ~ enters and whenever
+/// you cast a spell with mana value 5 or greater, draw a card." Duas
+/// condições de disparo bem diferentes (entrar no campo, conjurar) somadas
+/// pelo mesmo "and" que já vale para "entrar e upkeep" — a novidade aqui é a
+/// segunda metade ser delegada ao léxico de conjuração em vez de a passo de
+/// turno.
+#[test]
+fn up_the_beanstalk_entra_e_conjuracao_carta_real() {
+    let out = compile_card(
+        &card(
+            "Up the Beanstalk",
+            "Enchantment",
+            "{2}{G}",
+            "When Up the Beanstalk enters and whenever you cast a spell with mana value 5 or greater, draw a card.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities);
+    };
+    let TriggerCondition::Any(partes) = &t.trigger else { panic!("não virou Any: {:?}", t.trigger) };
+    assert_eq!(partes[0], TriggerCondition::EntersBattlefield(Selector::battlefield(Filter::IsSelf)));
+    assert!(matches!(partes[1], TriggerCondition::SpellCast(_)));
+}

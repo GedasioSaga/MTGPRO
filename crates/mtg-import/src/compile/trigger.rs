@@ -345,6 +345,8 @@ fn parse_trigger_condition(lower: &str) -> Option<(TriggerCondition, &str, bool)
         casts_spell_targeting,
         self_becomes_target,
         enters_and_beginning_of_step,
+        enters_and_second_event,
+        upkeep_and_second_event,
     ] {
         if let Some(found) = rule(lower) {
             return Some(found);
@@ -398,24 +400,32 @@ fn self_sel() -> Selector {
 }
 
 /// "Whenever you cast a spell that targets ~, ..." — heroísmo (CR 702.33) e
-/// as variantes que miram outro objeto ("a creature you control").
+/// as variantes que miram outro objeto ("a creature you control"). Também
+/// cobre "whenever a player/an opponent casts a spell that targets ~": quem
+/// CONJURA vira `by`, e o alvo continua no mesmo léxico de `subject`. A
+/// conjugação muda com o sujeito ("you cast" vs "a player casts"), por isso
+/// são duas colas de prefixo em vez de uma. (28/08/2026)
 ///
-/// O prefixo já nomeia "you" como quem conjura, então `by` é sempre `You` —
-/// não há outra leitura. `spells_only` é sempre `true` porque o evento aqui é
-/// de CONJURAÇÃO (CR 601): habilidade ativada não entra nesta frase, só na de
+/// `spells_only` é sempre `true` porque o evento aqui é de CONJURAÇÃO (CR
+/// 601): habilidade ativada não entra nesta frase, só na de
 /// `self_becomes_target`. Consome `TriggerCondition::BecomesTarget`, que já
 /// existe para ward (`engine/derived.rs:138`) — a rodada anterior escreveu o
 /// consumidor, e esta é a primeira frase do compilador a alimentá-lo com
 /// `spells_only: true`. (24/08/2026)
 pub(super) fn casts_spell_targeting(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
-    let body = lower.strip_prefix("whenever you cast a spell that targets ")?;
+    let body = lower.strip_prefix("whenever ")?;
+    let (caster, body) = body
+        .split_once(" cast a spell that targets ")
+        .or_else(|| body.split_once(" casts a spell that targets "))?;
+    let by = match caster {
+        "you" => PlayerRef::You,
+        "an opponent" => PlayerRef::Opponents,
+        "a player" => PlayerRef::Each,
+        _ => return None,
+    };
     let (who, rest) = body.split_once(", ")?;
     let targeted = subject(who)?;
-    Some((
-        TriggerCondition::BecomesTarget { targeted, by: PlayerRef::You, spells_only: true },
-        rest.trim(),
-        false,
-    ))
+    Some((TriggerCondition::BecomesTarget { targeted, by, spells_only: true }, rest.trim(), false))
 }
 
 /// Quem controla a mágica/habilidade que alveja `~`, e o resto da frase depois
@@ -485,6 +495,45 @@ pub(super) fn enters_and_beginning_of_step(lower: &str) -> Option<(TriggerCondit
     Some((
         TriggerCondition::Any(vec![TriggerCondition::EntersBattlefield(self_sel()), step]),
         rest.trim(),
+        false,
+    ))
+}
+
+/// "When ~ enters and whenever you cast a spell with mana value 5 or
+/// greater, draw a card." (Up the Beanstalk, Brinelin, the Moon Kraken,
+/// Flaring Cinder — cartas reais do catálogo) — a mesma leitura de
+/// `Any` que `enters_and_beginning_of_step` usa, mas com a SEGUNDA metade
+/// sendo um evento de conjuração ou de jogador, não um passo de turno.
+///
+/// A segunda metade é DELEGADA a `casts_spell`/`player_event` em vez de
+/// reescrever o léxico deles aqui: os dois já sabem separar a cláusula do
+/// corpo, e duplicar a lista de eventos (mana value, cor, "you gain life", ...)
+/// seria uma segunda fonte da mesma regra, livre para divergir. Se a segunda
+/// metade não é um desses dois, a carta continua de fora — aceitar só a
+/// entrada dispararia MENOS do que a carta manda, e "menos" é tão errado
+/// quanto "mais" (CR 603.2, a habilidade tem as duas condições de disparo).
+/// (28/08/2026)
+pub(super) fn enters_and_second_event(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
+    let body = lower
+        .strip_prefix("when ~ enters and ")
+        .or_else(|| lower.strip_prefix("whenever ~ enters and "))?;
+    let (second, rest, _) = casts_spell(body).or_else(|| player_event(body))?;
+    Some((TriggerCondition::Any(vec![TriggerCondition::EntersBattlefield(self_sel()), second]), rest, false))
+}
+
+/// "At the beginning of your upkeep and whenever you cast a [cor] spell, put
+/// a charge counter on this artifact." (o ciclo dos Shrine — cartas reais do
+/// catálogo) — mesmo combinador de `enters_and_second_event`, trocando a
+/// primeira metade por upkeep. As duas funções não se fundem porque a
+/// primeira metade de cada uma é um evento DIFERENTE (`EntersBattlefield` vs
+/// `BeginningOfUpkeep`), e o combinador só sabe compor o que já reconheceu.
+/// (28/08/2026)
+pub(super) fn upkeep_and_second_event(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
+    let body = lower.strip_prefix("at the beginning of your upkeep and ")?;
+    let (second, rest, _) = casts_spell(body).or_else(|| player_event(body))?;
+    Some((
+        TriggerCondition::Any(vec![TriggerCondition::BeginningOfUpkeep(PlayerRef::You), second]),
+        rest,
         false,
     ))
 }
@@ -846,6 +895,22 @@ pub(super) fn player_event(lower: &str) -> Option<(TriggerCondition, &str, bool)
         "you discard a card" => TriggerCondition::CardDiscarded(You),
         "an opponent discards a card" => TriggerCondition::CardDiscarded(Opponents),
         "a player discards a card" => TriggerCondition::CardDiscarded(Each),
+        // CR 702.29a — ciclar é "descarte esta carta" com um verbo próprio, e
+        // o motor emite o MESMO `GameEvent::CardDiscarded` pelos dois
+        // caminhos (`engine/cast.rs:2407` ciclando, `engine/turn.rs:1181`
+        // descartando). "Cycle or discard" escreve os dois nomes só para
+        // deixar claro ao jogador que ciclar conta — o evento por trás é um
+        // só, então basta o mesmo `CardDiscarded` que já serve "discards a
+        // card" sozinho.
+        //
+        // Sem o "or discard" a leitura muda: "whenever you cycle a card"
+        // (sozinho, sem a frase toda) fica de fora de propósito — ali só
+        // CICLAR deveria disparar, e `CardDiscarded` também dispararia com
+        // descarte comum, fazendo a carta disparar mais do que ela manda.
+        // (28/08/2026)
+        "you cycle or discard a card" | "you cycle or discard another card" => {
+            TriggerCondition::CardDiscarded(You)
+        }
         "you play a land" => TriggerCondition::LandPlayed(You),
         "an opponent plays a land" => TriggerCondition::LandPlayed(Opponents),
         "a player plays a land" => TriggerCondition::LandPlayed(Each),
@@ -1428,5 +1493,89 @@ mod lexico_tests {
                 random: false,
             }
         );
+    }
+
+    /// Curator of Mysteries (carta real do catálogo): "Whenever you cycle or
+    /// discard another card, scry 1." Ciclar É descartar (CR 702.29a) — os
+    /// dois caminhos do motor emitem o mesmo `GameEvent::CardDiscarded`
+    /// (`engine/cast.rs:2407` e `engine/turn.rs:1181`) — então a frase dupla
+    /// cai no mesmo `CardDiscarded` que já serve "discards a card" sozinho.
+    #[test]
+    fn ciclar_ou_descartar_e_o_mesmo_evento_de_descarte() {
+        let t = gatilho("whenever you cycle or discard another card, scry 1");
+        assert_eq!(t.trigger, TriggerCondition::CardDiscarded(PlayerRef::You));
+
+        let sem_outra = gatilho("whenever you cycle or discard a card, scry 1");
+        assert_eq!(sem_outra.trigger, TriggerCondition::CardDiscarded(PlayerRef::You));
+
+        // Sem o "or discard" a frase pede só o evento de CICLAR, que o motor
+        // não distingue do descarte comum — compilar aqui faria a carta
+        // disparar também com descarte que não veio de ciclagem nenhuma.
+        assert!(nao_reconhecido("whenever a player cycles a card, scry 1"));
+    }
+
+    /// Up the Beanstalk e Brinelin, the Moon Kraken (cartas reais do
+    /// catálogo): "When ~ enters and whenever you cast a spell with mana
+    /// value 5 or greater, draw a card." A segunda metade é delegada a
+    /// `casts_spell`, que já sabe separar filtro de mana value — aceitar só a
+    /// entrada dispararia menos do que a carta manda.
+    #[test]
+    fn entra_e_conjuracao_com_valor_de_mana_vira_any() {
+        let t = gatilho(
+            "when ~ enters and whenever you cast a spell with mana value 5 or greater, draw a card",
+        );
+        let TriggerCondition::Any(partes) = t.trigger else { panic!("não virou Any") };
+        assert_eq!(partes[0], TriggerCondition::EntersBattlefield(self_sel()));
+        let TriggerCondition::SpellCast(sel) = &partes[1] else {
+            panic!("segunda metade não virou conjuração: {:?}", partes[1])
+        };
+        assert_eq!(sel.filter, Filter::And(vec![Filter::Any, Filter::ManaValueAtLeast(5)]));
+
+        // Rendmaw, Creaking Nest (carta real): a segunda metade é "play a
+        // card with two or more card types", que nenhum reconhecedor de
+        // conjuração ou de evento de jogador entende. Aceitar só o ETB
+        // dispararia menos do que a carta manda, então a carta inteira
+        // continua de fora.
+        assert!(nao_reconhecido(
+            "when ~ enters and whenever you play a card with two or more card types, draw a card"
+        ));
+    }
+
+    /// O ciclo dos Shrine (cartas reais do catálogo, ex.: Shrine of Burning
+    /// Rage): "At the beginning of your upkeep and whenever you cast a red
+    /// spell, put a charge counter on this artifact."
+    #[test]
+    fn upkeep_e_conjuracao_de_cor_vira_any() {
+        let t = gatilho(
+            "at the beginning of your upkeep and whenever you cast a red spell, put a charge counter on ~",
+        );
+        let TriggerCondition::Any(partes) = t.trigger else { panic!("não virou Any") };
+        assert_eq!(partes[0], TriggerCondition::BeginningOfUpkeep(PlayerRef::You));
+        let TriggerCondition::SpellCast(sel) = &partes[1] else {
+            panic!("segunda metade não virou conjuração: {:?}", partes[1])
+        };
+        assert_eq!(sel.filter, Filter::HasColor(mtg_core::mana::Color::Red));
+    }
+
+    /// Speedball, New Warrior (carta real do catálogo): "Whenever a player
+    /// casts a spell that targets ~, he gets +2/+2 until end of turn." Mesmo
+    /// `BecomesTarget` de heroísmo, com `by` variando pelo sujeito que
+    /// conjura em vez de travado em `You`.
+    #[test]
+    fn conjuracao_que_alveja_aceita_sujeito_qualquer_jogador() {
+        let t = gatilho("whenever a player casts a spell that targets ~, ~ gets +2/+2 until end of turn");
+        let TriggerCondition::BecomesTarget { targeted, by, spells_only } = t.trigger else {
+            panic!("não virou BecomesTarget")
+        };
+        assert_eq!(targeted, self_sel());
+        assert_eq!(by, PlayerRef::Each);
+        assert!(spells_only);
+
+        let do_oponente =
+            gatilho("whenever an opponent casts a spell that targets ~, ~ gets +2/+2 until end of turn");
+        let TriggerCondition::BecomesTarget { by, .. } = do_oponente.trigger else {
+            panic!("não virou BecomesTarget")
+        };
+        assert_eq!(by, PlayerRef::Opponents);
     }
 }
