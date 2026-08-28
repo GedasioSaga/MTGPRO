@@ -18,7 +18,7 @@ use super::amount::{allow_chosen_number, parse_amount};
 use super::cost;
 use super::effect_object;
 use super::registry;
-use super::selector::{parse_filter_phrase, parse_object_phrase, parse_player_phrase};
+use super::selector::{parse_filter_phrase, parse_object_phrase, parse_player_phrase, split_genitive};
 use super::targets::Targets;
 use super::text::{capitalize, move_leading_until_end_of_turn, split_sentences, trim_for_reason};
 
@@ -378,7 +378,7 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     // tem delimitador próprio, então o corte é o primeiro " to " cujo lado
     // esquerdo é um valor conhecido.
     if let Some(tail) = rest.strip_prefix("damage equal to ") {
-        let Some((amount, victim)) = split_value_then_victim(tail) else {
+        let Some((amount, victim)) = split_value_then_victim(tail, t) else {
             return Ok(None);
         };
         return deal_to(amount, victim, t).map(Some);
@@ -389,7 +389,7 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
         let Some((victim, value_text)) = tail.rsplit_once(" equal to ") else {
             return Ok(None);
         };
-        let Some(amount) = parse_damage_value(value_text) else {
+        let Some(amount) = parse_damage_value(value_text, t) else {
             return Ok(None);
         };
         return deal_to(amount, victim, t).map(Some);
@@ -796,11 +796,11 @@ fn or_filter(acc: Filter, next: Filter) -> Filter {
     }
 }
 
-fn split_value_then_victim(tail: &str) -> Option<(Value, &str)> {
+fn split_value_then_victim<'a>(tail: &'a str, t: &Targets) -> Option<(Value, &'a str)> {
     let mut from = 0;
     while let Some(offset) = tail.get(from..)?.find(" to ") {
         let at = from + offset;
-        if let Some(value) = parse_damage_value(tail.get(..at)?) {
+        if let Some(value) = parse_damage_value(tail.get(..at)?, t) {
             return Some((value, tail.get(at + " to ".len()..)?));
         }
         from = at + 1;
@@ -810,7 +810,7 @@ fn split_value_then_victim(tail: &str) -> Option<(Value, &str)> {
 
 /// Quantidade de dano descrita por frase, não por número: "its power",
 /// "the number of lands you control".
-fn parse_damage_value(phrase: &str) -> Option<Value> {
+fn parse_damage_value(phrase: &str, t: &Targets) -> Option<Value> {
     let p = phrase.trim();
     match p {
         "its power" | "~'s power" => return Some(Value::PowerOf(ObjRef::SelfObject)),
@@ -820,6 +820,37 @@ fn parse_damage_value(phrase: &str) -> Option<Value> {
         }
         "x" => return Some(Value::X),
         _ => {}
+    }
+    // "that card's power"/"that card's mana value": anáfora de um alvo já
+    // coletado por uma frase ANTERIOR desta mesma habilidade (CR 601.2c) —
+    // "Return target creature card from your graveyard to your hand. ~ deals
+    // damage equal to that card's power to target creature." (Lie in Wait,
+    // Pyretic Rebirth, Volcanic Vision, texto real, 28/08/2026).
+    //
+    // Só "that card" entra, e só quando a descrição do último alvo de objeto
+    // contém a palavra "card" — as duas travas que existem hoje para esta
+    // família (nenhuma outra carta do catálogo pede mais). Generalizar para
+    // "that creature"/"that permanent" sem uma carta real para testar seria o
+    // mesmo erro de aceitar frase pela metade: o vocabulário cresce quando o
+    // texto pede, não antes.
+    //
+    // `t.last_object()` (não `resolve_anaphora` de `selector.rs`, que é
+    // privada ao arquivo dela) só devolve `TargetKind::Object`/`ObjectOrPlayer`
+    // — nunca `SpellOnStack` —, então "that spell" nunca cai aqui por engano
+    // (Essence Backlash, que fala do feitiço contra-mágicado, continua
+    // reprovando pelo motivo de sempre).
+    if let Some(("that card", role)) = split_genitive(p) {
+        let (index, description) = t.last_object()?;
+        if !description.contains("card") {
+            return None;
+        }
+        let target = ObjRef::Target(index);
+        return match role {
+            "power" => Some(Value::PowerOf(target)),
+            "toughness" => Some(Value::ToughnessOf(target)),
+            "mana value" => Some(Value::ManaValueOf(target)),
+            _ => None,
+        };
     }
     let parsed = parse_filter_phrase(p.strip_prefix("the number of ")?).ok()?;
     let mut selector = Selector::battlefield(parsed.filter);
@@ -1514,6 +1545,121 @@ mod tests_divide_damage {
             0,
         );
         assert!(!out.playable, "acima do teto não podia entrar jogável");
+    }
+}
+
+/// Família "that card's power/mana value" (anáfora de alvo já coletado por
+/// uma frase anterior, dentro de `parse_damage_value`). Módulo próprio pelo
+/// mesmo motivo dos de cima: sessão paralela editando este arquivo na mesma
+/// rodada. (28/08/2026)
+#[cfg(test)]
+mod tests_that_card_damage_value {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::ir::{Effect, ObjRef, Value};
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some("Sorcery".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Lie in Wait, texto real: "that card" retoma o alvo de cemitério da
+    /// frase anterior — o mesmo `Targets` atravessa as duas frases da mágica.
+    #[test]
+    fn that_card_power_reads_the_earlier_graveyard_target() {
+        let out = compile_card(
+            &spell(
+                "Lie in Wait",
+                "{2}{B}",
+                "Return target creature card from your graveyard to your hand. Lie in Wait deals damage equal to that card's power to target creature.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        assert_eq!(
+            steps[1],
+            Effect::DealDamage {
+                amount: Value::PowerOf(ObjRef::Target(0)),
+                target: ObjRef::Target(1)
+            }
+        );
+    }
+
+    /// Volcanic Vision, texto real: "mana value" em vez de "power", e a vítima
+    /// é uma coleção (`each creature your opponents control`), não um alvo —
+    /// prova que a anáfora de VALOR não depende da vítima ser alvo simples.
+    #[test]
+    fn that_card_mana_value_reads_the_earlier_graveyard_target() {
+        let out = compile_card(
+            &spell(
+                "Volcanic Vision",
+                "{4}{R}{R}",
+                "Return target instant or sorcery card from your graveyard to your hand. Volcanic Vision deals damage equal to that card's mana value to each creature your opponents control.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        assert!(
+            matches!(
+                &steps[1],
+                Effect::DealDamage { amount: Value::ManaValueOf(ObjRef::Target(0)), .. }
+            ),
+            "{:?}",
+            steps[1]
+        );
+    }
+
+    /// TRAVA A RECUSA. Sem alvo de CARTA antes — "destroy target creature"
+    /// não descreve carta nenhuma, só permanente — "that card" não tem de onde
+    /// tirar o valor, e a mágica continua reprovando.
+    #[test]
+    fn that_card_without_a_prior_card_target_still_rejects() {
+        let out = compile_card(
+            &spell(
+                "Probe Sem Carta Antes",
+                "{2}{B}",
+                "Destroy target creature. Probe Sem Carta Antes deals damage equal to that card's power to any target.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "sem alvo de carta antes não podia entrar jogável");
+    }
+
+    /// TRAVA A RECUSA. Sem alvo NENHUM antes, `last_object` devolve `None` e a
+    /// função tem de recusar, não usar um índice qualquer.
+    #[test]
+    fn that_card_without_any_prior_target_still_rejects() {
+        let out = compile_card(
+            &spell(
+                "Probe Sem Alvo Antes",
+                "{2}{B}",
+                "Probe Sem Alvo Antes deals damage equal to that card's power to any target.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "sem alvo nenhum antes não podia entrar jogável");
     }
 }
 
