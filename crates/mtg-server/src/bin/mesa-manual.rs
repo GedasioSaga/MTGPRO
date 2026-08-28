@@ -88,7 +88,7 @@
 //! sozinha mesmo que ninguém nunca responda nada.
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc as std_mpsc;
 use std::sync::Arc;
 use std::thread;
@@ -129,13 +129,14 @@ fn main() {
         }
     };
 
-    let (db, decks_catalogo) = match catalog::load() {
+    let (lua, decks_catalogo) = match catalog::load() {
         Ok(v) => v,
         Err(err) => {
-            eprintln!("erro: catálogo não carregou: {err}");
+            eprintln!("erro: catalogo nao carregou: {err}");
             std::process::exit(1);
         }
     };
+    let db = catalogo_de_partida(lua);
 
     let mut seats = Vec::with_capacity(args.decks.len());
     for (indice, token_deck) in args.decks.iter().enumerate() {
@@ -206,7 +207,10 @@ fn main() {
     });
 
     if !canais.is_empty() {
-        thread::spawn(move || ler_stdin_e_encaminhar(canais));
+        match args.respostas.clone() {
+            Some(arquivo) => thread::spawn(move || ler_arquivo_e_encaminhar(arquivo, canais)),
+            None => thread::spawn(move || ler_stdin_e_encaminhar(canais)),
+        };
     }
 
     let mut outcome_final = None;
@@ -255,41 +259,104 @@ fn ler_stdin_e_encaminhar(canais: BTreeMap<usize, std_mpsc::Sender<Resposta>>) {
         if linha.is_empty() {
             continue;
         }
-        let (assento, corpo) = match separar_assento(linha, unico) {
-            Some(par) => par,
-            None => {
-                log_evento(json!({
-                    "evento": "linha_sem_assento",
-                    "assentos_manuais": canais.keys().collect::<Vec<_>>(),
-                    "motivo": "com mais de um assento manual a linha precisa comecar com o numero do assento",
-                }));
-                continue;
-            }
-        };
-        let Some(resp_tx) = canais.get(&assento) else {
-            log_evento(json!({
-                "evento": "assento_nao_e_manual",
-                "assento": assento,
-                "assentos_manuais": canais.keys().collect::<Vec<_>>(),
-            }));
-            continue;
-        };
-        let mensagem = match serde_json::from_str::<ClientMessage>(corpo) {
-            Ok(m) => m,
-            Err(err) => {
-                log_evento(json!({"evento": "linha_invalida", "assento": assento, "erro": err.to_string()}));
-                continue;
-            }
-        };
-        let Some(resposta) = converter_mensagem(mensagem, assento) else { continue };
-        log_resposta_enviada(assento, &resposta);
-        if resp_tx.send(resposta).is_err() {
-            // Aquele assento já saiu (o `HumanAgent` dele — e o canal — não
-            // existe mais). Os outros podem continuar, então não quebra o laço.
-            log_evento(json!({"evento": "assento_encerrado", "assento": assento}));
-        }
+        encaminhar_linha(linha, unico, &canais);
     }
     log_evento(json!({"evento": "entrada_stdin_fechada"}));
+}
+
+/// Roteia UMA linha de resposta para o canal do assento dela.
+///
+/// Compartilhada pelos dois leitores, o de stdin e o de arquivo, porque a
+/// diferenca entre eles e so DE ONDE a linha veio: o que fazer com ela e
+/// identico, e duplicar isso seria duas chances de divergir.
+fn encaminhar_linha(
+    linha: &str,
+    unico: Option<usize>,
+    canais: &BTreeMap<usize, std_mpsc::Sender<Resposta>>,
+) {
+    let Some((assento, corpo)) = separar_assento(linha, unico) else {
+        log_evento(json!({
+            "evento": "linha_sem_assento",
+            "assentos_manuais": canais.keys().collect::<Vec<_>>(),
+            "motivo": "com mais de um assento manual a linha precisa comecar com o numero do assento",
+        }));
+        return;
+    };
+    let Some(resp_tx) = canais.get(&assento) else {
+        log_evento(json!({
+            "evento": "assento_nao_e_manual",
+            "assento": assento,
+            "assentos_manuais": canais.keys().collect::<Vec<_>>(),
+        }));
+        return;
+    };
+    let mensagem = match serde_json::from_str::<ClientMessage>(corpo) {
+        Ok(m) => m,
+        Err(err) => {
+            log_evento(json!({"evento": "linha_invalida", "assento": assento, "erro": err.to_string()}));
+            return;
+        }
+    };
+    let Some(resposta) = converter_mensagem(mensagem, assento) else { return };
+    log_resposta_enviada(assento, &resposta);
+    if resp_tx.send(resposta).is_err() {
+        // Aquele assento ja saiu (o `HumanAgent` dele — e o canal — nao existe
+        // mais). Os outros podem continuar, entao nao e motivo de parar.
+        log_evento(json!({"evento": "assento_encerrado", "assento": assento}));
+    }
+}
+
+/// Le respostas de um ARQUIVO que cresce, em vez de stdin.
+///
+/// Acompanha o deslocamento em bytes e reconsulta o arquivo a cada
+/// `INTERVALO_POLL`, entao acrescentar uma linha ao arquivo (de outro processo,
+/// depois que a partida ja comecou) e o mesmo que digitar no terminal. Nao
+/// termina em EOF: EOF aqui quer dizer "ainda nao decidiu", nao "acabou".
+///
+/// Para a leitura quando o arquivo ganha a linha `fim` sozinha. Fora isso a
+/// thread vive enquanto o processo viver: `main` so retorna depois que a mesa
+/// acaba, e ai o processo inteiro sai — nao sobra thread pendurada.
+fn ler_arquivo_e_encaminhar(arquivo: PathBuf, canais: BTreeMap<usize, std_mpsc::Sender<Resposta>>) {
+    const INTERVALO_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+    let unico = if canais.len() == 1 { canais.keys().next().copied() } else { None };
+    log_evento(json!({
+        "evento": "lendo_respostas_de_arquivo",
+        "arquivo": arquivo.display().to_string(),
+        "assentos_manuais": canais.keys().collect::<Vec<_>>(),
+    }));
+    let mut offset: u64 = 0;
+    let mut parcial = String::new();
+    loop {
+        let conteudo = match std::fs::read_to_string(&arquivo) {
+            Ok(c) => c,
+            // Arquivo ainda nao existe: o agente cria quando for responder.
+            Err(_) => {
+                thread::sleep(INTERVALO_POLL);
+                continue;
+            }
+        };
+        if (conteudo.len() as u64) < offset {
+            // O arquivo encolheu: alguem o truncou. Recomecar do zero seria
+            // reprocessar resposta velha, entao seguimos do novo fim.
+            offset = conteudo.len() as u64;
+            log_evento(json!({"evento": "arquivo_de_respostas_truncado"}));
+        }
+        parcial.push_str(&conteudo[offset as usize..]);
+        offset = conteudo.len() as u64;
+        while let Some(quebra) = parcial.find(char::from(10)) {
+            let linha = parcial[..quebra].trim().to_string();
+            parcial.drain(..=quebra);
+            if linha.is_empty() {
+                continue;
+            }
+            if linha.eq_ignore_ascii_case("fim") {
+                log_evento(json!({"evento": "arquivo_de_respostas_encerrado"}));
+                return;
+            }
+            encaminhar_linha(&linha, unico, &canais);
+        }
+        thread::sleep(INTERVALO_POLL);
+    }
 }
 
 /// Separa o prefixo de assento do corpo JSON. `unico` é o assento para onde
@@ -470,35 +537,142 @@ fn resolver_deck(
 /// número da linha — igual ao princípio de `catalog::load`: uma carta errada
 /// escondida em silêncio vira "por que meu deck tem 98 cartas" três telas
 /// depois, bem mais longe da causa.
+/// O catalogo que a MESA usa: as cartas curadas em Lua mais tudo que o
+/// importador marcou como `playable` no SQLite.
+///
+/// `catalog::load()` devolve so o Lua — hoje ~174 cartas — porque o servidor
+/// web usa o SQLite para OUTRA coisa (o navegador de cartas e o editor de
+/// deck, via `CardStore`). Quem joga, no entanto, so enxergava o Lua, e por
+/// isso um baralho de Commander montado com cartas reais nao subia: a mesa
+/// dizia que a carta "nao existe no catalogo" mesmo com ela gravada como
+/// jogavel no banco. `mtg_db::CardStore::load_playable` ja existia e ja estava
+/// documentado como "e este o catalogo que vira `Game`" — faltava alguem
+/// chamar.
+///
+/// Em colisao de nome a CURADA vence, que e a mesma regra do importador: a
+/// versao escrita a mao e a que foi conferida.
+fn catalogo_de_partida(lua: CardDatabase) -> CardDatabase {
+    let Some(store) = catalog::open_store(&lua) else {
+        log_evento(json!({
+            "evento": "catalogo_so_lua",
+            "motivo": "SQLite indisponivel",
+            "cartas": lua.cards.len(),
+        }));
+        return lua;
+    };
+    let do_banco = match store.load_playable() {
+        Ok(d) => d,
+        Err(err) => {
+            log_evento(json!({
+                "evento": "catalogo_so_lua",
+                "motivo": format!("load_playable falhou: {err}"),
+                "cartas": lua.cards.len(),
+            }));
+            return lua;
+        }
+    };
+    let curadas = lua.cards.len();
+    let mut cards = lua.cards;
+    let ja_tem: std::collections::HashSet<String> =
+        cards.iter().map(|c| c.name.to_ascii_lowercase()).collect();
+    let mut vindas = 0usize;
+    for carta in do_banco.cards {
+        if ja_tem.contains(&carta.name.to_ascii_lowercase()) {
+            continue;
+        }
+        vindas += 1;
+        cards.push(carta);
+    }
+    let mut db = CardDatabase::new(cards);
+    db.reindex();
+    log_evento(json!({
+        "evento": "catalogo_de_partida",
+        "curadas_lua": curadas,
+        "vindas_do_banco": vindas,
+        "total": db.cards.len(),
+    }));
+    db
+}
+
+/// Le um arquivo de decklist nos dois dialetos que aparecem na pratica.
+///
+/// O inline (`Commander: Emmara`) e o que este binario ja lia. O de SECOES —
+/// uma linha `Commander` sozinha, depois as cartas, depois uma linha `Deck` —
+/// e como Moxfield, Archidekt e o gerador deste projeto exportam, e nao era
+/// entendido: `Commander` e `Deck` viravam nome de carta e a mesa nem subia.
+/// Achado em 28/08/2026 rodando a mesa contra um baralho gerado de verdade —
+/// o gerador validava pelo `mtg-format` e a mesa era testada com decks do
+/// catalogo embutido, entao nenhum dos dois exercitava esta costura.
+///
+/// Comentario com `//` tambem passou a ser ignorado, alem do `#`: o gerador
+/// escreve o cabecalho assim, e e a convencao das duas ferramentas acima.
 fn ler_decklist(caminho: &Path, token: &str, db: &CardDatabase) -> Result<DeckResolvido, String> {
     let texto =
-        std::fs::read_to_string(caminho).map_err(|err| format!("não consegui ler {}: {err}", caminho.display()))?;
+        std::fs::read_to_string(caminho).map_err(|err| format!("nao consegui ler {}: {err}", caminho.display()))?;
     let nome = caminho.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| token.to_string());
 
     let mut biblioteca = Vec::new();
     let mut comandante = None;
+    let mut secao = Secao::Biblioteca;
     for (numero, bruta) in texto.lines().enumerate() {
         let linha = bruta.trim();
-        if linha.is_empty() || linha.starts_with('#') {
+        if linha.is_empty() || linha.starts_with('#') || linha.starts_with("//") {
             continue;
         }
-        if let Some(resto) = strip_prefixo_comandante(linha) {
-            let nome_carta = resto.trim();
-            let id = db.id_by_name(nome_carta).ok_or_else(|| {
-                format!("{}:{}: comandante '{nome_carta}' não existe no catálogo", caminho.display(), numero + 1)
-            })?;
-            comandante = Some(id);
+        if let Some(nova) = secao_de(linha) {
+            secao = nova;
             continue;
         }
-        let (quantidade, nome_carta) = separar_quantidade(linha);
+        // A forma inline vale em qualquer secao: quem escreve `Commander: X`
+        // esta dizendo o papel da carta na propria linha.
+        let (alvo, nome_carta) = match strip_prefixo_comandante(linha) {
+            Some(resto) => (Secao::Comandante, resto.trim()),
+            None => (secao, separar_quantidade(linha).1),
+        };
+        if alvo == Secao::Ignorada {
+            continue;
+        }
         let id = db.id_by_name(nome_carta).ok_or_else(|| {
-            format!("{}:{}: carta '{nome_carta}' não existe no catálogo", caminho.display(), numero + 1)
+            format!("{}:{}: carta '{nome_carta}' nao existe no catalogo", caminho.display(), numero + 1)
         })?;
-        for _ in 0..quantidade {
-            biblioteca.push(id);
+        match alvo {
+            Secao::Comandante => comandante = Some(id),
+            _ => {
+                let (quantidade, _) = separar_quantidade(linha);
+                for _ in 0..quantidade {
+                    biblioteca.push(id);
+                }
+            }
         }
     }
     Ok(DeckResolvido { nome, biblioteca, comandante })
+}
+
+/// Em que parte da lista as proximas cartas caem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Secao {
+    Biblioteca,
+    Comandante,
+    /// Reserva e companheiro: existem no formato exportado, nao existem em
+    /// Commander. Ignorar e mais honesto que empurrar para a biblioteca, que
+    /// daria um deck de 101 cartas sem ninguem perceber.
+    Ignorada,
+}
+
+/// `Some(secao)` quando a linha e um cabecalho de secao sozinho, sem carta.
+///
+/// Cabecalho nao leva quantidade — e o que separa a linha `Commander` do
+/// cartao `1 Commander Eesha`. Por isso a checagem exige a linha INTEIRA igual
+/// ao rotulo, e nao um prefixo.
+fn secao_de(linha: &str) -> Option<Secao> {
+    let baixo = linha.to_ascii_lowercase();
+    let baixo = baixo.trim_end_matches(':').trim();
+    match baixo {
+        "commander" | "commanders" | "comandante" | "comandantes" => Some(Secao::Comandante),
+        "deck" | "mainboard" | "main" | "baralho" => Some(Secao::Biblioteca),
+        "sideboard" | "companion" | "maybeboard" | "reserva" => Some(Secao::Ignorada),
+        _ => None,
+    }
 }
 
 /// `Some(resto)` quando a linha começa com `"commander:"`/`"comandante:"`,
@@ -539,6 +713,15 @@ struct Args {
     seed: u64,
     formato: Format,
     observer: Option<Observer>,
+    /// Arquivo de onde as respostas sao lidas, em vez de stdin.
+    ///
+    /// Existe porque um agente automatizado nao consegue manter sessao
+    /// interativa de stdin: ele roda comandos avulsos, e stdin vindo de arquivo
+    /// comum fecha em EOF na primeira leitura, matando a partida na primeira
+    /// pergunta. Com este modo o agente joga em passos — le o que saiu, decide,
+    /// acrescenta uma linha ao arquivo, le de novo — que e o unico formato de
+    /// sessao que ele tem. Sem isto, "agente joga partida" nao sai do papel.
+    respostas: Option<PathBuf>,
 }
 
 impl Args {
@@ -557,6 +740,7 @@ impl Args {
         let mut seed = None;
         let mut formato = Format::Commander;
         let mut observer = None;
+        let mut respostas = None;
 
         while let Some(arg) = it.next() {
             match arg.as_str() {
@@ -573,6 +757,9 @@ impl Args {
                 "--observer" => {
                     let v = valor(&mut it, "--observer")?;
                     observer = Some(parse_observer(&v)?);
+                }
+                "--respostas" => {
+                    respostas = Some(PathBuf::from(valor(&mut it, "--respostas")?));
                 }
                 "--help" | "-h" => {
                     println!("{}", Args::uso());
@@ -597,7 +784,7 @@ impl Args {
             return Err(format!("mesa pede de {MIN_SEATS} a {MAX_SEATS} assentos; veio com {}", decks.len()));
         }
 
-        Ok(Args { decks, assentos, seed, formato, observer })
+        Ok(Args { decks, assentos, seed, formato, observer, respostas })
     }
 }
 
