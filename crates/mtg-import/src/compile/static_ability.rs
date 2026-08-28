@@ -132,7 +132,11 @@ fn regras_de_conjuncao(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
     if !com_palavra_chave.is_empty() {
         return Ok(com_palavra_chave);
     }
-    pt_bonus_com_restricao_de_bloqueio(lower, original)
+    let com_evasao = pt_bonus_com_restricao_de_bloqueio(lower, original)?;
+    if !com_evasao.is_empty() {
+        return Ok(com_evasao);
+    }
+    pt_bonus_com_restricao_de_combate(lower, original)
 }
 
 /// Monta a estática já com a condição e o texto, que são iguais em todas.
@@ -251,6 +255,36 @@ pub(super) fn pt_bonus_com_restricao_de_bloqueio(lower: &str, original: &str) ->
             build(affects.clone(), StaticMod::ModifyPT(Value::Const(p), Value::Const(t)), original),
             build(affects, evasion, original),
         ]);
+    }
+    Ok(Vec::new())
+}
+
+/// "Enchanted creature gets +2/+1 and can't block." / "Equipped creature gets
+/// +2/+2 and can't attack."
+///
+/// QUARTA modificação da mesma família: `CantBlock`/`CantAttack` (CR
+/// 508.1a/508.1b) são restrições BOOLEANAS puras, sem qualificador algum —
+/// diferente de `CantBeBlockedExceptBy`, o motor não tem "can't attack except
+/// X" nem "can't attack alone", então só a forma sem cauda nenhuma casa. Por
+/// isso o corte é por SUFIXO exato: "can't attack alone" (Sightless Brawler)
+/// ou "can't attack you or planeswalkers you control" (o ciclo Vow of ...)
+/// sobram depois do sufixo e derrubam o parágrafo, em vez de imprimir uma
+/// restrição mais ampla do que o oráculo promete.
+pub(super) fn pt_bonus_com_restricao_de_combate(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    for verbo in [" gets ", " get "] {
+        let Some((subject, tail)) = lower.split_once(verbo) else { continue };
+        for (sufixo, modo) in [
+            (" and can't block", StaticMod::CantBlock),
+            (" and can't attack", StaticMod::CantAttack),
+        ] {
+            let Some(bonus) = tail.strip_suffix(sufixo) else { continue };
+            let Some((p, t)) = parse_whole_pt_bonus(bonus) else { continue };
+            let affects = parse_selector_phrase(subject)?;
+            return Ok(vec![
+                build(affects.clone(), StaticMod::ModifyPT(Value::Const(p), Value::Const(t)), original),
+                build(affects, modo, original),
+            ]);
+        }
     }
     Ok(Vec::new())
 }
@@ -2781,5 +2815,80 @@ mod durante_o_turno_tests {
     #[test]
     fn recusa_corpo_nao_reconhecido() {
         recusa("during your turn, this artifact is a 2/3 gargoyle artifact creature with flying");
+    }
+}
+
+/// Testes de 28/08/2026 (rodada 3): P/T combinado com restrição de combate
+/// booleana (`pt_bonus_com_restricao_de_combate`) — quarta modificação da
+/// mesma família de `pt_bonus_com_palavra_chave`. Módulo próprio pelo mesmo
+/// motivo dos anteriores.
+#[cfg(test)]
+mod pt_e_restricao_de_combate_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn duas(par: &str) -> (StaticAbility, StaticAbility) {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a), Ability::Static(b)]) => (a.clone(), b.clone()),
+            other => panic!("não compilou como DUAS estáticas: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Gnarled Scarhide / Copper Carapace (catálogo real): a mesma frase, uma
+    /// em Aura e outra em Equipment.
+    #[test]
+    fn bonus_e_nao_pode_bloquear() {
+        let (pt, cb) = duas("enchanted creature gets +2/+1 and can't block");
+        assert_eq!(pt.modification, StaticMod::ModifyPT(Value::Const(2), Value::Const(1)));
+        assert_eq!(cb.modification, StaticMod::CantBlock);
+        assert_eq!(pt.affects, Selector::battlefield(Filter::AttachedHost));
+        assert_eq!(cb.affects, pt.affects);
+    }
+
+    /// Cagemail (catálogo real): a mesma família, restrição de ataque em vez
+    /// de bloqueio.
+    #[test]
+    fn bonus_e_nao_pode_atacar() {
+        let (pt, ca) = duas("enchanted creature gets +2/+2 and can't attack");
+        assert_eq!(pt.modification, StaticMod::ModifyPT(Value::Const(2), Value::Const(2)));
+        assert_eq!(ca.modification, StaticMod::CantAttack);
+    }
+
+    /// Childhood Horror / Putrid Imp (catálogo real): a condição do "as long
+    /// as" vale para as DUAS metades, mesma disciplina de
+    /// `bonus_e_evasao_dentro_de_as_long_as`.
+    #[test]
+    fn bonus_e_restricao_dentro_de_as_long_as() {
+        let par = "as long as there are seven or more cards in your graveyard, ~ gets +2/+2 and can't block";
+        let (pt, cb) = duas(par);
+        let cemiterio = Selector {
+            zone: ZoneScope::Graveyard,
+            filter: Filter::Any,
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        let esperada = Condition::Compare(Value::Count(cemiterio), Cmp::Ge, Value::Const(7));
+        assert_eq!(pt.condition, esperada);
+        assert_eq!(cb.condition, esperada);
+        assert_eq!(cb.modification, StaticMod::CantBlock);
+    }
+
+    /// Sightless Brawler / o ciclo Vow of ... (catálogo real): "alone" e "you
+    /// or planeswalkers you control" não são a restrição BOOLEANA que
+    /// `CantAttack` modela — o motor não tem "can't attack except X", e
+    /// compilar como restrição total imprimiria uma criatura mais fraca do
+    /// que a carta promete (ela ainda pode atacar, só não sozinha/não certos
+    /// alvos).
+    #[test]
+    fn recusa_restricao_de_combate_qualificada() {
+        recusa("enchanted creature gets +3/+2 and can't attack alone");
+        recusa("enchanted creature gets +2/+2 and can't attack you or planeswalkers you control");
     }
 }
