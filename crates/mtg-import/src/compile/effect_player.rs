@@ -139,11 +139,29 @@ fn split_player_clauses(rest: &str) -> Option<Vec<Clause<'_>>> {
 
 /// Frases cujo sujeito é jogador: "you draw a card", "each opponent loses 2 life".
 pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    // "you may have target opponent discard a card" (Ebon Dragon, Nath of the
+    // Gilt-Leaf): depois que `effect::optional` descasca o "you may ", sobra
+    // "have target opponent discard a card" — o "have" é a construção causativa
+    // do inglês ("você faz com que X aconteça"), não um segundo sujeito nem um
+    // verbo próprio. Quem decide já foi capturado pelo `May` de fora; tirar o
+    // "have" daqui é só destrinchar a mesma frase que "target opponent discard
+    // a card" sozinha já reconhece.
+    let s = s.strip_prefix("have ").unwrap_or(s);
     let mut found: Option<(PlayerRef, &str)> = None;
     for &subject in SUBJECTS {
         if let Some(rest) = s.strip_prefix(subject) {
             let who = if subject == "defending player " {
                 PlayerRef::TriggerPlayer
+            } else if subject == "each other player " {
+                // CR 800.4e (equipe) não existe no motor — `state.rs::opponents`
+                // devolve todo mundo menos o controlador, que é EXATAMENTE o
+                // conjunto que "each other player" nomeia numa mesa sem equipe.
+                // Por isso o mapeamento é direto, sem passar por
+                // `parse_player_phrase`: aquela função resolve sintagma de
+                // jogador em geral, e "each other player" não é um deles — é
+                // "each opponent" dito de outro jeito (Grave Pact, Shattergang
+                // Brothers, Syphon Mind).
+                PlayerRef::Opponents
             } else {
                 match parse_player_phrase(subject.trim(), t)? {
                     Some(p) => p,
@@ -627,6 +645,71 @@ mod tests {
     #[test]
     fn virgula_de_filtro_nao_vira_fronteira_de_clausula() {
         assert!(split_player_clauses("sacrifice a creature, artifact, or enchantment").is_none());
+    }
+
+    /// Recorte de Grave Pact e Shattergang Brothers: "each other player" é o
+    /// mesmo conjunto de "each opponent" numa mesa sem equipe (CR 800.4e não
+    /// existe no motor), mas antes desta regra `parse_player_phrase` não
+    /// reconhecia o sintagma, `who` nunca era resolvido, e a frase inteira
+    /// reprovava com o motivo `frase 'each other player sacrifices a
+    /// creature'`.
+    #[test]
+    fn cada_outro_jogador_e_opponents() {
+        assert_eq!(
+            efeito("each other player sacrifices a creature"),
+            Effect::Sacrifice {
+                player: PlayerRef::Opponents,
+                count: Value::Const(1),
+                filter: Filter::HasType(mtg_core::types::CardType::Creature),
+            }
+        );
+    }
+
+    /// Recorte de Syphon Mind: mesmo sujeito, outro verbo da família, para
+    /// provar que o mapeamento em `SUBJECTS` alimenta `PLAYER_RULES` inteiro
+    /// e não um reconhecedor só.
+    #[test]
+    fn cada_outro_jogador_descarta() {
+        assert_eq!(
+            efeito("each other player discards a card"),
+            Effect::Discard {
+                count: Value::Const(1),
+                player: PlayerRef::Opponents,
+                filter: Filter::Any,
+                random: false,
+            }
+        );
+    }
+
+    /// Recorte de Ebon Dragon e Brutal Nightstalker: "you may have target
+    /// opponent discard a card" — `effect::optional` descasca o "you may " e
+    /// entrega "have target opponent discard a card" para cá. Antes desta
+    /// regra o "have" sobrava na frente do sujeito, nenhum item de `SUBJECTS`
+    /// casava, e a frase reprovava com o motivo `frase 'have target opponent
+    /// discard a card'`.
+    #[test]
+    fn ter_alguem_fazendo_descarta_prefixo_have() {
+        assert_eq!(
+            efeito("have target opponent discard a card"),
+            Effect::Discard {
+                count: Value::Const(1),
+                player: PlayerRef::Target(0),
+                filter: Filter::Any,
+                random: false,
+            }
+        );
+    }
+
+    /// Recorte de Ob Nixilis, the Fallen: o mesmo "have" causativo na frente
+    /// de "target player", não só de "target opponent" — prova que o strip
+    /// acontece ANTES do laço de sujeitos, não é um caso hardcoded para um
+    /// sujeito só.
+    #[test]
+    fn ter_alguem_fazendo_perde_vida_prefixo_have() {
+        assert_eq!(
+            efeito("have target player lose 3 life"),
+            Effect::LoseLife { amount: Value::Const(3), player: PlayerRef::Target(0) }
+        );
     }
 
     /// Negativo: "and" no MEIO de uma quantidade ("Zombies and Vampires you
