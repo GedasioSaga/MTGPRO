@@ -217,12 +217,22 @@ pub(super) const PLAYER_RULES: &[PlayerRule] = &[
     effect_player::lose_game,
     effect_player::add_mana,
     search::search_library,
+    // "gain control of" casa pelo mesmo verbo "gain " de `gain_life`, mas o
+    // teste `ganhar_controle_nao_e_ganhar_vida` (tests.rs) já cobre a ordem:
+    // `gain_life` devolve `None` para "gain control of ..." porque a
+    // quantidade de vida não reconhece "control", então chegar aqui depois
+    // dele é seguro.
+    effect_object::gain_control,
 ];
 
 /// Efeitos cujo objeto é permanente ou mágica.
 pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     effect_object::destroy,
     effect_object::exile,
+    // "tap or untap" casa o prefixo "tap " de `tap` primeiro sobrando "or
+    // untap ..." como objeto — por isso o modo composto vem ANTES dos dois
+    // verbos simples.
+    effect_object::tap_or_untap,
     effect_object::tap,
     effect_object::untap,
     effect_object::return_from_graveyard,
@@ -231,8 +241,15 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     effect_object::copy_spell,
     effect_object::fight,
     effect_object::create_token,
+    effect_object::investigate,
     effect_object::counter_placement,
+    // O bônus somado a palavra-chave é mais específico que `pump` sozinho:
+    // as duas casam o mesmo "... gets ...", e `pump` devolve `Ok(None)`
+    // cedo demais para a forma composta se tentado primeiro.
+    effect_object::pump_and_keyword,
     effect_object::pump,
+    effect_object::cant_be_blocked,
+    effect_object::cant_attack_or_block,
     counters::remove_counters,
     effect_object::put_from_graveyard,
     effect_object::regenerate,

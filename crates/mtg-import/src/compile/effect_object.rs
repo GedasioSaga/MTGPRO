@@ -11,12 +11,14 @@
 //!
 //! Efeito novo = uma função aqui + uma linha em `OBJECT_RULES`.
 
-use mtg_core::ir::{Cost, Effect, Filter, ObjRef, PlayerRef, Selector, TokenSpec, Value, ZoneScope};
+use mtg_core::ir::{
+    Cost, Duration, Effect, Filter, ObjRef, PlayerRef, Selector, TokenSpec, Value, ZoneScope,
+};
 use mtg_core::types::{CardType, CounterKind, TypeLine};
 
 use crate::parse::{parse_mana_cost, parse_word_number, Parsed, Unsupported};
 
-use super::amount::{parse_amount, parse_pt_bonus_with_duration, signed};
+use super::amount::{parse_amount, parse_pt_bonus_with_duration, parse_whole_pt_bonus, signed};
 use super::keyword::parse_keyword_line;
 use super::registry;
 use super::selector::{parse_filter_phrase, parse_object_phrase};
@@ -549,6 +551,42 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
     }))
 }
 
+/// "Investigate." (CR 701.42) — sempre um Clue, corpo fixado pelas regras.
+///
+/// Vive aqui e não em `token_body` porque o verbo não tem sintagma de objeto
+/// nenhum para descascar — é a mesma família de `create_token`, só que sem
+/// "create a ... token" na frase; o corpo continua vindo de
+/// [`token_body::predefined`], a mesma fonte que "create a Clue token" usa,
+/// então as duas formas nunca podem divergir no que o Clue faz.
+///
+/// Só as formas de CONTAGEM FIXA fecham: "investigate that many times"
+/// (Piper Wright) e "investigate once for each ..." (Sophina) contam algo que
+/// só o EVENTO do gatilho sabe (dano causado, criaturas atacando), e nenhum
+/// `Value` do IR alcança isso fora de uma resolução anterior na mesma
+/// habilidade — ficam de fora por `Ok(None)`, reprovando pelo motivo comum de
+/// frase não reconhecida.
+pub(super) fn investigate(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
+    let count = if s == "investigate" {
+        Value::Const(1)
+    } else if s == "investigate twice" {
+        Value::Const(2)
+    } else if s == "investigate x times" {
+        Value::X
+    } else if let Some(word) = s.strip_prefix("investigate ").and_then(|r| r.strip_suffix(" times"))
+    {
+        match parse_word_number(word) {
+            Some(n) => Value::Const(n),
+            None => return Ok(None),
+        }
+    } else {
+        return Ok(None);
+    };
+    let Some(spec) = token_body::predefined("clue") else {
+        return Ok(None);
+    };
+    Ok(Some(Effect::CreateToken { spec, count, controller: PlayerRef::You }))
+}
+
 /// "put a +1/+1 counter on target creature"
 pub(super) fn counter_placement(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     let Some(rest) = s.strip_prefix("put ") else {
@@ -590,6 +628,61 @@ fn counter_effect(count_part: &str, where_part: &str, t: &mut Targets) -> Parsed
     }
     let target = parse_object_phrase(where_part, t)?;
     Ok(Effect::AddCounters { target, kind, count })
+}
+
+/// "target creature gets +2/+0 and gains intimidate until end of turn" — o
+/// oráculo escreve a duração UMA vez só, no fim da frase inteira, e ela vale
+/// para as duas cláusulas. 303 cartas do catálogo de 28/08/2026 têm essa
+/// forma; `pump` sozinho não serve porque `" gets "` casa primeiro e
+/// `parse_pt_bonus_with_duration` reprova a cauda "e ganha X" que sobra depois
+/// do bônus — a frase inteira caía como `Ok(None)` sem chegar a tentar o
+/// ramo de palavra-chave.
+///
+/// Vem ANTES de `pump` na tabela: a forma composta é mais específica, e
+/// tentá-la primeiro evita que `pump` consuma o `" gets "` e devolva
+/// `Ok(None)` cedo demais para esta função nunca ser chamada.
+pub(super) fn pump_and_keyword(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some((subject, rest)) = s.split_once(" gets ") else {
+        return Ok(None);
+    };
+    let Some(rest) = rest.strip_suffix(" until end of turn") else {
+        return Ok(None);
+    };
+    let Some((pt_part, keyword_part)) =
+        rest.split_once(" and gains ").or_else(|| rest.split_once(" and gain "))
+    else {
+        return Ok(None);
+    };
+    // Só o bônus NUMÉRICO inteiro ("+2/+0"): o símbolo ("+x/+x") tem forma
+    // própria em `parse_pt_bonus_with_duration` que este parser não repete, e
+    // sem duração colada ao número não há como reaproveitá-la aqui.
+    let Some((power, toughness)) = parse_whole_pt_bonus(pt_part) else {
+        return Ok(None);
+    };
+    let Some(keywords) = parse_keyword_line(keyword_part) else {
+        return Ok(None);
+    };
+    let duration = Duration::EndOfTurn;
+    let build = move |target: ObjRef| {
+        Effect::Sequence(vec![
+            Effect::ModifyPT {
+                target: target.clone(),
+                power: Value::Const(power),
+                toughness: Value::Const(toughness),
+                duration,
+            },
+            Effect::GrantKeywords { target, keywords: keywords.clone(), duration },
+        ])
+    };
+    // `build` captura `keywords` (um `Vec`, não `Copy`) por movimento, então o
+    // fechamento em si só é `Clone` — passar por valor a `spread_counted`
+    // moveria a única cópia e impediria a chamada de baixo. `.clone()` aqui é
+    // o fechamento inteiro, não o vetor.
+    if let Some(effect) = spread_counted(subject, t, build.clone())? {
+        return Ok(Some(effect));
+    }
+    let target = parse_object_phrase(subject, t)?;
+    Ok(Some(build(target)))
 }
 
 /// "target creature gets +2/+2 until end of turn" e "... gains flying until end of turn".
@@ -696,6 +789,119 @@ fn distribute_each(s: &str) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
+// Restrição de combate: não pode ser bloqueada, não pode atacar nem bloquear
+// ---------------------------------------------------------------------------
+//
+// `parse_object_phrase` já devolve `ObjRef::All(_)` para sujeito plural sem
+// "target" ("creatures you control", "all Goblins"), então as duas funções
+// abaixo cobrem de graça tanto "target creature can't be blocked this turn"
+// quanto "creatures you control can't be blocked this turn" — a mesma frase,
+// só que em massa.
+
+/// "target creature can't be blocked this turn" — CR 702.111 (evasão
+/// temporária). Só a forma que termina EXATAMENTE em "this turn" fecha:
+/// "... except by creatures with haste" ou "... except by Vehicles" mudam o
+/// que o motor tem de aplicar, e `Effect::CantBeBlocked` não carrega exceção
+/// nenhuma — cortar o sufixo perderia a exceção em silêncio, então essas
+/// continuam reprovando.
+pub(super) fn cant_be_blocked(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(subject) = s.strip_suffix(" can't be blocked this turn") else {
+        return Ok(None);
+    };
+    let duration = Duration::EndOfTurn;
+    if let Some(effect) =
+        spread_counted(subject, t, |target| Effect::CantBeBlocked { target, duration })?
+    {
+        return Ok(Some(effect));
+    }
+    let target = parse_object_phrase(subject, t)?;
+    Ok(Some(Effect::CantBeBlocked { target, duration }))
+}
+
+/// "target creature can't attack or block this turn" e "... until your next
+/// turn" — CR 702.111 nas duas metades ao mesmo tempo. As formas com
+/// "unless ..." (Hazoret, Sab-Sunen) são habilidade ESTÁTICA do próprio
+/// permanente, não efeito de outra carta; ficam para `static_ability`, que já
+/// as trata por outro caminho.
+pub(super) fn cant_attack_or_block(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let (subject, duration) = if let Some(subject) = s.strip_suffix(" can't attack or block this turn")
+    {
+        (subject, Duration::EndOfTurn)
+    } else if let Some(subject) = s.strip_suffix(" can't attack or block until your next turn") {
+        (subject, Duration::YourNextTurn)
+    } else {
+        return Ok(None);
+    };
+    if let Some(effect) =
+        spread_counted(subject, t, |target| Effect::CantAttackOrBlock { target, duration })?
+    {
+        return Ok(Some(effect));
+    }
+    let target = parse_object_phrase(subject, t)?;
+    Ok(Some(Effect::CantAttackOrBlock { target, duration }))
+}
+
+/// "(you may) tap or untap target permanent" — CR 700.4 não dá nome a este
+/// modo, mas as duas opções lêem o MESMO alvo, resolvido uma vez só. Por isso
+/// é `Effect::Modal` (que reaproveita o `ObjRef::Target` já escolhido) e não
+/// `Effect::ModalTargeted` (que dá um alvo NOVO a cada opção): duplicar o
+/// alvo pediria ao jogador para escolher duas vezes o mesmo permanente.
+///
+/// Entra ANTES de `tap`/`untap` na tabela: "tap " é prefixo textual de "tap or
+/// untap ", e tentado depois `tap` já teria consumido a frase e devolvido
+/// `Err` sobre o resto "or untap target ...".
+pub(super) fn tap_or_untap(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("tap or untap ") else {
+        return Ok(None);
+    };
+    let build = |target: ObjRef| Effect::Modal {
+        choose: 1,
+        options: vec![
+            ("Tap it.".to_string(), Effect::Tap { target: target.clone() }),
+            ("Untap it.".to_string(), Effect::Untap { target }),
+        ],
+    };
+    if let Some(effect) = spread_counted(rest, t, build)? {
+        return Ok(Some(effect));
+    }
+    let target = parse_object_phrase(rest, t)?;
+    Ok(Some(build(target)))
+}
+
+// ---------------------------------------------------------------------------
+// Controle
+// ---------------------------------------------------------------------------
+
+/// "You gain control of target creature.", "Target opponent gains control of
+/// ~ until end of turn." — CR 723 (efeito de controle criado por resolução).
+///
+/// Entra em `PLAYER_RULES`, não em `OBJECT_RULES`: o sujeito da frase é
+/// jogador ("you", "target opponent", ...) e `effect_player::parse_player_
+/// sentence` já resolve esse sujeito antes de tentar cada regra da tabela.
+/// Mora aqui e não em `effect_player` porque o CAMPO que muda é do objeto —
+/// `spread_counted`/`parse_object_phrase` são desta família, e duplicá-los lá
+/// só para este verbo divergiria em silêncio do resto do compilador.
+pub(super) fn gain_control(player: PlayerRef, rest: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    for verb in ["gains control of ", "gain control of "] {
+        let Some(rest) = rest.strip_prefix(verb) else { continue };
+        let (phrase, duration) = match rest.strip_suffix(" until end of turn") {
+            Some(head) => (head, Duration::EndOfTurn),
+            None => (rest, Duration::Permanent),
+        };
+        let build = {
+            let player = player.clone();
+            move |target: ObjRef| Effect::GainControl { target, player: player.clone(), duration }
+        };
+        if let Some(effect) = spread_counted(phrase, t, build)? {
+            return Ok(Some(effect));
+        }
+        let target = parse_object_phrase(phrase, t)?;
+        return Ok(Some(Effect::GainControl { target, player, duration }));
+    }
+    Ok(None)
+}
+
+// ---------------------------------------------------------------------------
 // Cemitério
 // ---------------------------------------------------------------------------
 
@@ -704,10 +910,18 @@ fn distribute_each(s: &str) -> Option<String> {
 ///
 /// "target creature card from your graveyard to your hand" vira
 /// `("target creature card", Some(You), "to your hand")`.
+///
+/// "from an opponent's graveyard" (28/08/2026) é o `owner_scope` que faltava
+/// para "return N target cards from an opponent's graveyard to their hand"
+/// (Spurnmage Advocate, Pulsemage Advocate): sem ele a frase caía no motivo
+/// genérico de sintagma não reconhecido, porque nenhum marcador casava
+/// "opponent's" no meio do caminho.
 fn split_graveyard_source(phrase: &str) -> Option<(&str, Option<PlayerRef>, &str)> {
-    for (marker, owner) in
-        [(" from your graveyard", Some(PlayerRef::You)), (" from a graveyard", None)]
-    {
+    for (marker, owner) in [
+        (" from your graveyard", Some(PlayerRef::You)),
+        (" from an opponent's graveyard", Some(PlayerRef::Opponents)),
+        (" from a graveyard", None),
+    ] {
         if let Some((head, tail)) = phrase.split_once(marker) {
             return Some((head.trim(), owner, tail.trim()));
         }
@@ -784,7 +998,11 @@ fn graveyard_destination(target: ObjRef, owner_is_you: bool, dest: &str) -> Pars
     }
     let effect = match dest {
         "your hand" if owner_is_you => Effect::ReturnToHand { target },
-        "its owner's hand" | "their owner's hand" => Effect::ReturnToHand { target },
+        // "their hand" (Spurnmage Advocate: "from an opponent's graveyard to
+        // their hand") é o mesmo caso de "their owner's hand" — a carta volta
+        // para quem já era dona dela, não para você — só que sem o genitivo
+        // "owner's" escrito por extenso.
+        "its owner's hand" | "their owner's hand" | "their hand" => Effect::ReturnToHand { target },
         "the battlefield" | "onto the battlefield" if owner_is_you => {
             Effect::ReturnFromGraveyardToBattlefield { target }
         }
@@ -859,7 +1077,10 @@ pub(super) fn return_from_graveyard(s: &str, t: &mut Targets) -> Parsed<Option<E
             trim_for_reason(tail)
         )));
     };
-    let owner_is_you = owner.is_some();
+    // `owner.is_some()` bastava enquanto a única origem marcada era "your
+    // graveyard" — desde que "from an opponent's graveyard" também virou
+    // `Some(_)` (28/08/2026), só o dono EXPLICITAMENTE você conta como "seu".
+    let owner_is_you = matches!(owner, Some(PlayerRef::You));
     if let Some(refs) = counted_graveyard(subject, &owner, t)? {
         return graveyard_positions(refs, owner_is_you, dest).map(Some);
     }
@@ -877,7 +1098,10 @@ pub(super) fn put_from_graveyard(s: &str, t: &mut Targets) -> Parsed<Option<Effe
     let Some((subject, owner, dest)) = split_graveyard_source(rest) else {
         return Ok(None);
     };
-    let owner_is_you = owner.is_some();
+    // `owner.is_some()` bastava enquanto a única origem marcada era "your
+    // graveyard" — desde que "from an opponent's graveyard" também virou
+    // `Some(_)` (28/08/2026), só o dono EXPLICITAMENTE você conta como "seu".
+    let owner_is_you = matches!(owner, Some(PlayerRef::You));
     if let Some(refs) = counted_graveyard(subject, &owner, t)? {
         return graveyard_positions(refs, owner_is_you, dest).map(Some);
     }
@@ -940,7 +1164,7 @@ mod tests {
     // a premissa falha. O atributo e interno ao modulo de teste, e nao do
     // arquivo, para o codigo de producao acima seguir coberto pelo lint.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
-    use mtg_core::ir::{Cost, Effect, Filter, ObjRef, TargetKind, Value};
+    use mtg_core::ir::{Cost, Effect, Filter, ObjRef, PlayerRef, TargetKind, Value};
     use mtg_core::mana::ManaSymbol;
     use mtg_core::types::CardType;
 
@@ -961,6 +1185,24 @@ mod tests {
             name: Some(name.to_string()),
             mana_cost: Some(mana_cost.to_string()),
             type_line: Some("Instant".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Como [`instant`], mas Sorcery — várias cartas desta rodada (Donate,
+    /// Hard Evidence, Enter the Enigma) só existem impressas como feitiço.
+    fn sorcery(name: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{1}{U}".to_string()),
+            type_line: Some("Sorcery".to_string()),
             oracle_text: Some(text.to_string()),
             rarity: Some("common".to_string()),
             set: Some("tst".to_string()),
@@ -1385,5 +1627,335 @@ mod tests {
                 count: Value::Const(1),
             })
         );
+    }
+
+    // -----------------------------------------------------------------
+    // Rodada de 28/08/2026: bloco de efeitos com objeto
+    // -----------------------------------------------------------------
+
+    /// Enter the Enigma (catálogo real): "Target creature can't be blocked
+    /// this turn. Draw a card." — a proibição vale o turno inteiro, e o
+    /// `Duration::EndOfTurn` é literal, não aproximação.
+    #[test]
+    fn cant_be_blocked_this_turn() {
+        let out = super::super::compile_card(
+            &sorcery("Enter the Enigma", "Target creature can't be blocked this turn.\nDraw a card."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::CantBeBlocked {
+                    target: ObjRef::Target(0),
+                    duration: mtg_core::ir::Duration::EndOfTurn,
+                },
+                Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You },
+            ]))
+        );
+    }
+
+    /// "except by ..." muda o que o motor teria de aplicar e o efeito não
+    /// carrega exceção nenhuma — cortar o sufixo perderia a exceção em
+    /// silêncio, então a carta continua reprovando (Gingerbrute, catálogo
+    /// real).
+    #[test]
+    fn cant_be_blocked_except_by_keeps_failing() {
+        let out = super::super::compile_card(
+            &instant(
+                "Falso Furtivo",
+                "This creature can't be blocked this turn except by creatures with haste.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "{:?}", out.def.spell_effect);
+    }
+
+    /// Mass — "creatures you control can't be blocked this turn" (Jace,
+    /// Arcane Strategist, catálogo real) usa o MESMO reconhecedor: o sujeito
+    /// plural sem "target" já vira `ObjRef::All` dentro de
+    /// `parse_object_phrase`, então nenhuma regra nova precisa saber de
+    /// coleção.
+    #[test]
+    fn cant_be_blocked_mass_form() {
+        let out = super::super::compile_card(
+            &instant("Muralha Sombria", "Creatures you control can't be blocked this turn."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::CantBeBlocked { target, duration }) = &out.def.spell_effect else {
+            panic!("esperava CantBeBlocked em massa: {:?}", out.def.spell_effect);
+        };
+        assert!(matches!(target, ObjRef::All(_)), "o alvo é a coleção: {target:?}");
+        assert_eq!(*duration, mtg_core::ir::Duration::EndOfTurn);
+        assert!(out.def.spell_targets.is_empty(), "coleção não é alvo");
+    }
+
+    /// Spara's Adjudicators (catálogo real, corpo do gatilho): "target
+    /// creature an opponent controls can't attack or block until your next
+    /// turn" — a segunda duração que `Effect::CantAttackOrBlock` aceita.
+    #[test]
+    fn cant_attack_or_block_until_your_next_turn() {
+        let out = super::super::compile_card(
+            &instant(
+                "Julgamento Adiado",
+                "Target creature an opponent controls can't attack or block until your next turn.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::CantAttackOrBlock {
+                target: ObjRef::Target(0),
+                duration: mtg_core::ir::Duration::YourNextTurn,
+            })
+        );
+    }
+
+    /// Twiddle (catálogo real): as duas opções leem o MESMO alvo — por isso
+    /// `Effect::Modal` (que reaproveita `ObjRef::Target(0)`) e não
+    /// `ModalTargeted` (que pediria o alvo de novo por opção).
+    #[test]
+    fn tap_or_untap_shares_one_target() {
+        let out = super::super::compile_card(
+            &instant("Twiddle", "You may tap or untap target artifact or creature."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::May { do_, .. }) = &out.def.spell_effect else {
+            panic!("esperava May envolvendo o modal: {:?}", out.def.spell_effect);
+        };
+        assert_eq!(
+            **do_,
+            Effect::Modal {
+                choose: 1,
+                options: vec![
+                    ("Tap it.".to_string(), Effect::Tap { target: ObjRef::Target(0) }),
+                    ("Untap it.".to_string(), Effect::Untap { target: ObjRef::Target(0) }),
+                ],
+            }
+        );
+        assert_eq!(out.def.spell_targets.len(), 1, "um alvo só, compartilhado pelos dois modos");
+    }
+
+    /// Mizzium Skin (catálogo real): bônus e palavra-chave na MESMA frase,
+    /// com uma duração só valendo para os dois.
+    #[test]
+    fn pump_and_grant_keyword_share_one_duration() {
+        let out = super::super::compile_card(
+            &instant(
+                "Mizzium Skin",
+                "Target creature you control gets +0/+1 and gains hexproof until end of turn.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::ModifyPT {
+                    target: ObjRef::Target(0),
+                    power: Value::Const(0),
+                    toughness: Value::Const(1),
+                    duration: mtg_core::ir::Duration::EndOfTurn,
+                },
+                Effect::GrantKeywords {
+                    target: ObjRef::Target(0),
+                    keywords: vec![mtg_core::ir::Keyword::Hexproof],
+                    duration: mtg_core::ir::Duration::EndOfTurn,
+                },
+            ]))
+        );
+    }
+
+    /// Duas palavras-chave na mesma cauda: "gains first strike and trample
+    /// until end of turn" (Colossal Growth, catálogo real, ramo do kicker).
+    #[test]
+    fn pump_and_grant_two_keywords() {
+        let out = super::super::compile_card(
+            &instant(
+                "Crescimento Duplo",
+                "Target creature gets +4/+4 and gains trample and haste until end of turn.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava sequência: {:?}", out.def.spell_effect);
+        };
+        let Effect::GrantKeywords { keywords, .. } = &steps[1] else {
+            panic!("segundo passo deveria ser GrantKeywords: {:?}", steps[1]);
+        };
+        assert_eq!(keywords.len(), 2);
+    }
+
+    /// Donate (catálogo real): sujeito jogador, mas o campo que muda é do
+    /// OBJETO — por isso o reconhecedor mora em `effect_object` e entra em
+    /// `PLAYER_RULES`.
+    #[test]
+    fn gain_control_of_a_permanent() {
+        let out = super::super::compile_card(
+            &sorcery("Donate", "Target player gains control of target permanent you control."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::GainControl {
+                target: ObjRef::Target(1),
+                player: PlayerRef::Target(0),
+                duration: mtg_core::ir::Duration::Permanent,
+            })
+        );
+        assert_eq!(out.def.spell_targets.len(), 2);
+    }
+
+    /// "You gain control of ..." não pode continuar reprovando: é o mesmo
+    /// verbo "gain " de ganho de vida, e o teste de regressão em `tests.rs`
+    /// (`ganhar_controle_nao_e_ganhar_vida`) só provava o que NÃO virava —
+    /// este prova o que vira.
+    #[test]
+    fn you_gain_control_becomes_gain_control_effect() {
+        let out = super::super::compile_card(
+            &instant("Domínio Simples", "You gain control of target creature."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::GainControl {
+                target: ObjRef::Target(0),
+                player: PlayerRef::You,
+                duration: mtg_core::ir::Duration::Permanent,
+            })
+        );
+    }
+
+    /// Domineering Will (catálogo real, recortado): controle só até o fim do
+    /// turno.
+    #[test]
+    fn gain_control_until_end_of_turn() {
+        let out = super::super::compile_card(
+            &sorcery(
+                "Vontade Recortada",
+                "Target player gains control of target creature until end of turn.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::GainControl { duration, .. }) = &out.def.spell_effect else {
+            panic!("esperava GainControl: {:?}", out.def.spell_effect);
+        };
+        assert_eq!(*duration, mtg_core::ir::Duration::EndOfTurn);
+    }
+
+    /// Hard Evidence (catálogo real): "Investigate." sozinho, depois de criar
+    /// uma ficha descritiva — prova que o verbo sem sintagma de objeto entra
+    /// na mesma tabela de `create_token`.
+    #[test]
+    fn investigate_creates_one_clue() {
+        let out = super::super::compile_card(
+            &sorcery("Hard Evidence", "Create a 0/3 blue Crab creature token.\nInvestigate."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava sequência: {:?}", out.def.spell_effect);
+        };
+        let Effect::CreateToken { spec, count, controller } = &steps[1] else {
+            panic!("segundo passo deveria criar o Clue: {:?}", steps[1]);
+        };
+        assert_eq!(spec.name, "Clue");
+        assert_eq!(*count, Value::Const(1));
+        assert_eq!(*controller, PlayerRef::You);
+    }
+
+    /// Confirm Suspicions (catálogo real): "Investigate three times." — a
+    /// palavra por extenso vira contagem fixa, não um Clue só.
+    #[test]
+    fn investigate_three_times() {
+        let out = super::super::compile_card(
+            &instant("Confirm Suspicions", "Counter target spell.\nInvestigate three times."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava sequência: {:?}", out.def.spell_effect);
+        };
+        assert_eq!(steps[1], Effect::CreateToken {
+            spec: super::token_body::predefined("clue").expect("clue predefinido"),
+            count: Value::Const(3),
+            controller: PlayerRef::You,
+        });
+    }
+
+    /// "Investigate X times." — o X do lançamento, sem cláusula local
+    /// nenhuma para redefini-lo.
+    #[test]
+    fn investigate_x_times() {
+        let out =
+            super::super::compile_card(&instant("Investigador Variável", "Investigate x times."), 0);
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::CreateToken { count, .. }) = &out.def.spell_effect else {
+            panic!("esperava CreateToken: {:?}", out.def.spell_effect);
+        };
+        assert_eq!(*count, Value::X);
+    }
+
+    /// "Investigate that many times" conta o EVENTO do gatilho (dano
+    /// causado), que nenhum `Value` alcança fora de uma resolução anterior —
+    /// continua reprovando de propósito.
+    #[test]
+    fn investigate_that_many_times_stays_unsupported() {
+        let out = super::super::compile_card(
+            &instant("Contagem Alheia", "Investigate that many times."),
+            0,
+        );
+        assert!(!out.playable);
+    }
+
+    /// Spurnmage Advocate (catálogo real, recortado): "from an opponent's
+    /// graveyard" precisa do próprio `owner_scope`, e o destino "their hand"
+    /// (sem "owner's") tem de continuar apontando para o DONO da carta, não
+    /// para você.
+    #[test]
+    fn return_from_an_opponents_graveyard_to_their_hand() {
+        let out = super::super::compile_card(
+            &instant(
+                "Emissário Bisbilhoteiro",
+                "Return two target cards from an opponent's graveyard to their hand.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::ReturnToHand { target: ObjRef::Target(0) },
+                Effect::ReturnToHand { target: ObjRef::Target(1) },
+            ]))
+        );
+        let TargetKind::Object(selector) = &out.def.spell_targets[0].kind else {
+            panic!("alvo deveria ser objeto de cemitério");
+        };
+        assert_eq!(selector.zone, mtg_core::ir::ZoneScope::Graveyard);
+        assert_eq!(selector.owner_scope, Some(PlayerRef::Opponents));
+    }
+
+    /// "from an opponent's graveyard ... to your hand" continua de fora: o
+    /// motor sempre entrega ao controlador do efeito, e "your hand" só é fiel
+    /// quando o cemitério de origem já era o seu — mover carta alheia "para a
+    /// sua mão" imprimiria um efeito de roubo que a carta não tem.
+    #[test]
+    fn opponents_graveyard_to_your_hand_stays_unsupported() {
+        let out = super::super::compile_card(
+            &instant(
+                "Furto Impossível",
+                "Return target card from an opponent's graveyard to your hand.",
+            ),
+            0,
+        );
+        assert!(!out.playable);
     }
 }
