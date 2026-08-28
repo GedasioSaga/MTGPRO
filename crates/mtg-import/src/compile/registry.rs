@@ -218,6 +218,16 @@ pub(super) const SENTENCE_RULES: &[SentenceRule] = &[
     effect::unless_pays,
     effect::optional,
     effect::then_sequence,
+    // "and" liga duas orações completas (verbo próprio nos dois lados) do
+    // mesmo jeito que ", then" liga em `then_sequence`, logo acima — mesma
+    // posição na tabela, pelo mesmo motivo. Vem ANTES de `damage` porque
+    // "~ deals 2 damage to target creature and you gain 2 life" (Douse in
+    // Gloom) já é duas orações nesta leitura; `damage`/`compound_victim`
+    // continuam cobrindo as formas que `and_sequence` sozinho não fecha (vítima
+    // composta sem verbo próprio do segundo lado, dano com vítima elidindo o
+    // verbo). Ver o comentário de `effect::and_sequence` para as duas leituras
+    // de " and " que ele deliberadamente NÃO separa. (28/08/2026)
+    effect::and_sequence,
     effect::damage,
     effect_player::parse_player_sentence,
     effect_object::parse_object_sentence,

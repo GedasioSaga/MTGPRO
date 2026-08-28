@@ -2440,10 +2440,23 @@ fn conjuncao_de_tipos_vira_uniao() {
     );
 }
 
-/// O " and " que emenda oracao continua reprovando: aceitar "target creature
-/// and put a counter on it" como conjunto faria a carta perder metade do texto.
+/// ATUALIZADO (28/08/2026): quando este teste nasceu, o compilador não tinha
+/// separador para " and " ligando duas orações completas — só existia o
+/// separador de filtro (`selector::parse_conjunction`, que trata "and" como
+/// união de tipos). A premissa era literal: aceitar esta frase SEM esse
+/// separador só podia significar que o filtro tinha engolido a segunda
+/// oração por engano, perdendo metade do texto — daí o nome do teste.
+///
+/// `effect::and_sequence` fechou exatamente essa lacuna: agora a frase separa
+/// em DUAS orações com verbo próprio ("tap target creature ..." e "put three
+/// stun counters on it"), a segunda retomando o alvo da primeira por "it" —
+/// não uma leitura de filtro, e não perde nada do texto. A prova de que o
+/// filtro continua sem engolir oração está no teste vizinho
+/// `conjuncao_de_tipos_vira_uniao`, que `and_sequence` não altera (o lado
+/// direito de "artifacts and enchantments" não tem verbo, então
+/// `and_sequence` desiste e quem compila continua sendo o filtro).
 #[test]
-fn conjuncao_que_emenda_oracao_nao_e_seletor() {
+fn conjuncao_que_emenda_oracao_vira_duas_oracoes_com_and_sequence() {
     let c = card(
         "Tranquilize Test",
         "Instant",
@@ -2451,7 +2464,19 @@ fn conjuncao_que_emenda_oracao_nao_e_seletor() {
         "Tap target creature an opponent controls and put three stun counters on it.",
     );
     let out = compile_card(&c, 0);
-    assert!(!out.playable, "texto so parcialmente entendido nao pode virar jogavel");
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(out.def.spell_targets.len(), 1, "as duas orações apontam para a MESMA criatura");
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Sequence(vec![
+            Effect::Tap { target: ObjRef::Target(0) },
+            Effect::AddCounters {
+                target: ObjRef::Target(0),
+                kind: CounterKind::Stun,
+                count: Value::Const(3),
+            },
+        ]))
+    );
 }
 
 // ---------------------------------------------------------------------------

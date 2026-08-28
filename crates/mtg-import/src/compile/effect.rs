@@ -10,7 +10,7 @@
 //! for um verbo com sujeito jogador vá para [`super::effect_player`], e se for
 //! um verbo sobre permanente ou mágica, para [`super::effect_object`].
 
-use mtg_core::ir::{Effect, Filter, ModalOption, ObjRef, PlayerRef, Selector, Value};
+use mtg_core::ir::{Duration, Effect, Filter, ModalOption, ObjRef, PlayerRef, Selector, Value};
 
 use crate::parse::{parse_word_number, Parsed, Unsupported};
 
@@ -424,6 +424,85 @@ pub(super) fn then_sequence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> 
 /// dito na oração anterior.
 fn inherits_subject(clause: &str) -> bool {
     clause.split_whitespace().next().is_some_and(|verb| verb.ends_with('s'))
+}
+
+/// "Untap target creature and gain control of it until end of turn.",
+/// "Put a +1/+1 counter on target creature and untap it." — duas orações
+/// ligadas por " and ", cada uma com VERBO PRÓPRIO, e não uma das outras duas
+/// leituras que " and " também tem no oráculo:
+///
+/// - **nome dentro do mesmo sintagma** ("creature and artifact you control"):
+///   isso é [`super::selector::parse_conjunction`] (união de filtro), e nunca
+///   chega até aqui porque o lado sem verbo ("artifact you control" sozinho)
+///   não é frase — falha em [`parse_sentence`] e a divisão é desfeita.
+/// - **um verbo, dois alvos** ("destroy target creature and target land",
+///   Spiteful Blow): o segundo lado ("target land") também não tem verbo,
+///   falha do mesmo jeito, e a carta continua para quem tiver o vocabulário de
+///   alvo composto — que não é este arquivo.
+///
+/// A peneira é literalmente "cada oração, sozinha, já é um efeito completo":
+/// sintagma sem verbo nunca compila via [`parse_sentence`], então as duas
+/// leituras erradas se descartam pelo mesmo motivo, sem duas regras.
+///
+/// **Não tem o teste de terceira pessoa que [`then_sequence`] tem.** Lá a
+/// oração seguinte RETOMA o sujeito calado ("target player draws two cards,
+/// then discards two cards"); aqui ela quase sempre retoma por PRONOME ("it",
+/// "that creature") em vez de omitir — é [`super::selector::resolve_anaphora`]
+/// (via `parse_object_phrase`/`parse_player_phrase`) quem decide se o pronome
+/// tem antecedente, não a forma do verbo.
+pub(super) fn and_sequence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    if !s.contains(" and ") {
+        return Ok(None);
+    }
+    let clauses: Vec<&str> = s.split(" and ").map(str::trim).collect();
+    if clauses.len() < 2 {
+        return Ok(None);
+    }
+    // A frase toda ou nada: alvo empurrado por uma oração que compilou antes de
+    // uma que falhou ficaria na lista e deslocaria o índice de todo mundo
+    // depois dele — mesmo cuidado de `then_sequence`.
+    let mark = t.specs.len();
+    let mut effects = Vec::with_capacity(clauses.len());
+    for clause in &clauses {
+        match parse_sentence(clause, t) {
+            Ok(effect) => effects.push(effect),
+            Err(_) => {
+                t.specs.truncate(mark);
+                return Ok(None);
+            }
+        }
+    }
+    // TRAVA A RECUSA (Grab the Reins: "you gain control of target creature and
+    // it gains haste" sob "Until end of turn," no começo do período, que
+    // `move_leading_until_end_of_turn` já moveu para o fim). A duração
+    // compartilhada vale para as DUAS orações — controle e velocidade acabam
+    // juntos —, mas depois do corte só a ÚLTIMA a carrega por escrito.
+    // `gain_control` sozinho aceita a ausência de sufixo e devolve
+    // `Duration::Permanent` em silêncio; se essa oração não for a última, a
+    // carta ganharia controle PARA SEMPRE em vez de até o fim do turno — o
+    // erro silencioso que a regra da capacidade proíbe. "Threaten" mostra que
+    // a forma É segura quando o ganho de controle é a ÚLTIMA oração: ali a
+    // duração compartilhada e a duração dela são a MESMA cláusula escrita, não
+    // duas que o corte poderia separar.
+    if s.ends_with(" until end of turn") {
+        let last = effects.len() - 1;
+        if effects[..last].iter().any(is_untimed_gain_control) {
+            t.specs.truncate(mark);
+            return Ok(None);
+        }
+    }
+    Ok(Some(Effect::Sequence(effects)))
+}
+
+/// `Effect::GainControl` sem duração própria — o único efeito desta família
+/// cujo reconhecedor aceita a ausência de "until end of turn" e devolve
+/// `Duration::Permanent` por padrão em vez de reprovar (`effect_object::
+/// gain_control`). Todo outro efeito que carrega duração (`ModifyPT`,
+/// `GrantKeywords`) EXIGE o sufixo para sequer reconhecer a frase — sem ele a
+/// oração falha em [`parse_sentence`] e `and_sequence` já desiste antes de
+/// chegar a este ponto. Só o controle precisa da checagem explícita.
+fn is_untimed_gain_control(effect: &Effect) -> bool {
+    matches!(effect, Effect::GainControl { duration: Duration::Permanent, .. })
 }
 
 /// Famílias que `engine/resolve.rs::note_produced` grava em `ctx.chosen_number`
@@ -2478,6 +2557,177 @@ mod tests_choose_one_or_both {
             0,
         );
         assert!(!out.playable, "restrição sem representação no IR não podia entrar jogável: {:?}", out.def.spell_effect);
+    }
+}
+
+/// Família "oração e oração" (`and_sequence`). Módulo próprio pelo mesmo
+/// motivo dos de cima: sessão paralela editando o compilador ao mesmo tempo em
+/// arquivos disjuntos, e duas anexando no fim do mesmo módulo é conflito
+/// garantido para quem integra. (28/08/2026)
+#[cfg(test)]
+mod tests_and_sequence {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::ir::{Duration, Effect, Filter, ObjRef, PlayerRef, Value};
+    use mtg_core::types::{CardType, CounterKind};
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some("Sorcery".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Burst of Strength, texto de oráculo real (conferido em
+    /// `data/catalog.db`, 28/08/2026): duas orações imperativas, a segunda
+    /// retomando o alvo da primeira por "it". Nenhuma das duas tem duração —
+    /// caso simples, sem a trava de `gain_control`.
+    #[test]
+    fn put_counter_and_untap_it_is_a_sequence_on_the_same_target() {
+        let out = compile_card(
+            &spell("Burst of Strength", "{G}", "Put a +1/+1 counter on target creature and untap it."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::AddCounters {
+                    target: ObjRef::Target(0),
+                    kind: CounterKind::PlusOnePlusOne,
+                    count: Value::Const(1),
+                },
+                Effect::Untap { target: ObjRef::Target(0) },
+            ]))
+        );
+        assert_eq!(out.def.spell_targets.len(), 1, "só uma criatura é alvo: as duas orações apontam para ela");
+    }
+
+    /// Threaten, texto de oráculo real (conferido em `data/catalog.db`,
+    /// 28/08/2026), só a primeira frase (a segunda, "That creature gains haste
+    /// until end of turn.", é outro período e continua fora desta capacidade).
+    /// Prova a forma segura da trava de `gain_control`: a duração compartilhada
+    /// e a duração da própria oração são a MESMA cláusula porque ela é a
+    /// ÚLTIMA, não uma que o corte separou de um sufixo alheio.
+    #[test]
+    fn untap_and_gain_control_until_end_of_turn_keeps_its_own_duration() {
+        let out = compile_card(
+            &spell(
+                "Threaten de Teste",
+                "{2}{R}",
+                "Untap target creature and gain control of it until end of turn.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::Untap { target: ObjRef::Target(0) },
+                Effect::GainControl {
+                    target: ObjRef::Target(0),
+                    player: PlayerRef::You,
+                    duration: Duration::EndOfTurn,
+                },
+            ]))
+        );
+        assert_eq!(out.def.spell_targets.len(), 1);
+    }
+
+    /// TRAVA A RECUSA — Grab the Reins, texto de oráculo real (conferido em
+    /// `data/catalog.db`, 28/08/2026), um modo do "choose one —": "Until end
+    /// of turn, you gain control of target creature and it gains haste." A
+    /// duração no INÍCIO do período (`move_leading_until_end_of_turn` já a
+    /// move para o fim antes de `and_sequence` ver a frase) vale para as DUAS
+    /// orações — controle e velocidade acabam juntos —, mas o ganho de
+    /// controle NÃO é a última oração. Sem a trava, `gain_control` aceitaria a
+    /// ausência do próprio sufixo e devolveria `Duration::Permanent` — controle
+    /// que nunca volta é OUTRA carta, o erro silencioso que a regra da
+    /// capacidade proíbe. `and_sequence` tem de devolver `Ok(None)` aqui, não
+    /// `Ok(Some(_))` com a duração errada.
+    #[test]
+    fn gain_control_before_a_shared_duration_is_refused_not_guessed() {
+        let mut t = super::Targets::default();
+        let rewritten = "you gain control of target creature and it gains haste until end of turn";
+        let out = super::and_sequence(rewritten, &mut t).expect("não é erro, é 'não é comigo'");
+        assert_eq!(out, None, "duração compartilhada com ganho de controle não-final não pode virar Sequence");
+    }
+
+    /// NÃO REGRIDA A UNIÃO DE FILTRO. "destroy all artifacts and enchantments"
+    /// é UM verbo com um filtro de UNIÃO (`selector::parse_conjunction`), não
+    /// duas orações — o lado direito ("enchantments") não tem verbo, então
+    /// `and_sequence` desiste e quem compila é `effect_object::destroy`, como
+    /// antes desta capacidade existir.
+    #[test]
+    fn destroy_all_x_and_y_stays_one_effect_with_a_union_filter() {
+        let out = compile_card(
+            &spell("União de Teste", "{2}{W}", "Destroy all artifacts and enchantments."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(out.def.spell_targets.len(), 0, "\"all\" não escolhe alvo");
+        let mut expected = mtg_core::ir::Selector::battlefield(Filter::Or(vec![
+            Filter::HasType(CardType::Artifact),
+            Filter::HasType(CardType::Enchantment),
+        ]));
+        expected.owner_scope = None;
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Destroy { target: ObjRef::All(expected), no_regeneration: false })
+        );
+    }
+
+    /// NÃO REGRIDA O VERBO COM DOIS ALVOS. "destroy target creature and target
+    /// land" (Spiteful Blow, texto real) é UM verbo com DOIS alvos de tipos
+    /// diferentes — "target land" sozinho não tem verbo, então `and_sequence`
+    /// não separa, e a carta continua reprovando pelo motivo de sempre
+    /// (vocabulário de alvo composto por tipo, que não é desta capacidade).
+    /// Prova que a peneira "cada oração precisa ter verbo próprio" também
+    /// segura esta segunda leitura errada de " and ", não só a primeira.
+    #[test]
+    fn destroy_two_different_typed_targets_still_rejects() {
+        let out = compile_card(
+            &spell("Spiteful Blow de Teste", "{1}{B}", "Destroy target creature and target land."),
+            0,
+        );
+        assert!(!out.playable, "verbo com dois alvos não podia virar duas orações: {:?}", out.def.spell_effect);
+    }
+
+    /// NÃO REGRIDA A BUSCA COM DOIS DESTINOS. Kodama's Reach, texto real: "put
+    /// one onto the battlefield tapped and the other into your hand" é UMA
+    /// cláusula de destino duplo que `search::segmentos`/`search::clausula` já
+    /// sabem ler por dentro. Cortando no MESMO " and " por fora, o lado direito
+    /// vira "the other into your hand, then shuffle" — sem sujeito nem verbo
+    /// próprio, "the other" não é oração nenhuma — e o lado esquerdo perde o
+    /// "and the other" que `clausula` exige para reconhecer "put one ..." como
+    /// metade de um par. As duas falhas fazem `and_sequence` desistir antes de
+    /// separar, e quem compila continua sendo `search_library`, como antes
+    /// desta capacidade existir.
+    #[test]
+    fn kodama_reach_double_destination_stays_with_search_library() {
+        let out = compile_card(
+            &spell(
+                "Kodama's Reach de Teste",
+                "{2}{G}",
+                "Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
     }
 }
 
