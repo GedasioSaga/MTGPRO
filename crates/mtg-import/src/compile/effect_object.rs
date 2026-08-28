@@ -14,11 +14,12 @@
 use mtg_core::ir::{
     Cost, Duration, Effect, Filter, ObjRef, PlayerRef, Selector, TokenSpec, Value, ZoneScope,
 };
-use mtg_core::types::{CardType, CounterKind, TypeLine};
+use mtg_core::types::{CardType, TypeLine};
 
 use crate::parse::{parse_mana_cost, parse_word_number, Parsed, Unsupported};
 
 use super::amount::{parse_amount, parse_pt_bonus_with_duration, parse_whole_pt_bonus, signed};
+use super::counters::counter_kind;
 use super::keyword::parse_keyword_line;
 use super::registry;
 use super::selector::{parse_filter_phrase, parse_object_phrase, parse_selector_phrase};
@@ -645,12 +646,20 @@ fn counter_effect(count_part: &str, where_part: &str, t: &mut Targets) -> Parsed
     let (count_word, kind_word) = count_part
         .rsplit_once(' ')
         .ok_or_else(|| Unsupported::new(format!("marcador '{count_part}'")))?;
-    let kind = match kind_word {
-        "+1/+1" => CounterKind::PlusOnePlusOne,
-        "-1/-1" => CounterKind::MinusOneMinusOne,
-        "charge" => CounterKind::Charge,
-        other => CounterKind::Named(other.to_string()),
-    };
+    // `counters::counter_kind` é o léxico CURADO — só marcador que o motor
+    // executa (+1/+1, -1/-1, stun) mais os de contabilidade pura, que não
+    // mudam regra nenhuma sozinhos. O `other => Named(other)` que vivia aqui
+    // era um salvo-conduto: "stun" e "shield" caíam nele e viravam
+    // `Named("stun")`/`Named("shield")` — nomes que `engine/turn.rs` (o
+    // desvirar, que só testa `CounterKind::Stun`) e o resto do motor NUNCA
+    // leem. A carta compilava jogável e o marcador não fazia nada na mesa —
+    // Cryogen Relic, Procrastinate, Fractal Mascot e Stall Out, catálogo real,
+    // já estavam assim ANTES desta correção. Marcador de palavra-chave
+    // (Solphim, Mayhem Dominus: "indestructible counter") é a mesma armadilha
+    // do lado do dano e fica de fora pelo mesmo motivo — reprovar aqui é
+    // honesto; o motor nunca soube conceder indestrutível por marcador.
+    let kind = counter_kind(kind_word)
+        .ok_or_else(|| Unsupported::new(format!("marcador '{kind_word}'")))?;
     let count = parse_amount(count_word)?;
     // "each of up to two target creatures": a mesma leitura de `deal_to` para
     // dano — "each of" só distribui, o marcador vai inteiro em cada alvo
@@ -2448,6 +2457,50 @@ mod tests {
                 duration: mtg_core::ir::Duration::EndOfTurn,
             }
         );
+    }
+
+    // -----------------------------------------------------------------
+    // Léxico de marcador curado em `counter_effect` (28/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Stall Out (catálogo real): "put a stun counter on target creature" tem
+    /// de virar `CounterKind::Stun`, não `Named("stun")` — só o primeiro é o
+    /// que `engine/turn.rs` testa no desvirar.
+    #[test]
+    fn put_a_stun_counter_uses_the_real_kind() {
+        let out = super::super::compile_card(
+            &instant("Stall Out", "Put a stun counter on target creature."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::AddCounters {
+                target: ObjRef::Target(0),
+                kind: mtg_core::types::CounterKind::Stun,
+                count: Value::Const(1),
+            })
+        );
+    }
+
+    /// Solphim, Mayhem Dominus (catálogo real, já JOGÁVEL antes desta
+    /// correção): "put an indestructible counter on ~" compilava como
+    /// `Named("indestructible")`, um nome que nenhuma linha do motor lê — o
+    /// marcador entrava na mesa e não fazia nada. Marcador de palavra-chave é
+    /// a mesma armadilha que os de contabilidade evitam de propósito
+    /// (`counters::counter_kind`), e reprovar aqui é o comportamento honesto:
+    /// a carta nunca teve indestrutível de verdade neste motor.
+    #[test]
+    fn put_a_keyword_counter_is_rejected_not_faked() {
+        let out = super::super::compile_card(
+            &permanent(
+                "Solphim, Mayhem Dominus",
+                "Legendary Creature — Phyrexian Horror",
+                "{1}, Discard two cards: Put an indestructible counter on ~.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "{:?}", out.def.abilities);
     }
 
     /// Sem "for each" a frase continua sendo território de `pump`: as duas
