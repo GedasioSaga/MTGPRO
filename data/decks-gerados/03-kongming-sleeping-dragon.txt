@@ -1,0 +1,71 @@
+// Commander gerado — Kongming, "Sleeping Dragon" (W)
+
+Commander
+1 Kongming, "Sleeping Dragon"
+
+Deck
+1 Ancestor's Chosen
+1 Angel of the God-Pharaoh
+1 Argentum Armor
+1 Armed Response
+1 Ashnod's Altar
+1 Attended Healer
+1 Aysen Crusader
+1 Basri's Acolyte
+1 Bishop of Wings
+1 Boon of Safety
+1 Bulwark Giant
+1 Capashen Knight
+1 Cathar Commando
+1 Compassionate Healer
+1 D'Avenant Archer
+1 Death Speakers
+1 Devilthorn Fox
+1 Dueling Coach
+1 Executioner's Hood
+1 Expendable Troops
+1 Faithbearer Paladin
+1 Fencing Ace
+1 Field of Ruin
+1 Fledgling Griffin
+1 Geth's Grimoire
+1 Goblin Firebomb
+1 Hierophant's Chalice
+1 Imperial Lancer
+1 Lightshield Parry
+1 Limestone Golem
+1 Loxodon Stalwart
+1 Manakin
+1 Mesa Falcon
+1 Niblis of the Urn
+1 Noble Steeds
+1 Old Thrush
+1 Patagia Golem
+1 Pierce Strider
+35 Plains
+1 Quicksand
+1 Razortip Whip
+1 Refurbish
+1 Renegade Map
+1 Resistance Squad
+1 Roving Harper
+1 Sandstone Bridge
+1 Shambling Suit
+1 Silverstrike
+1 Spare Supplies
+1 Spectacular Spider-Man
+1 Spectral Rider
+1 Spider-Bot
+1 Stonework Puma
+1 Sunlance
+1 Swiftgear Drake
+1 Sword of the Animist
+1 Tablet of Compleation
+1 Tooth of Ramos
+1 Trading Post
+1 Vengeance
+1 Virtuous Variant
+1 Wayfarer's Bauble
+1 Westfold Rider
+1 Wreck Remover
+1 Yotian Medic

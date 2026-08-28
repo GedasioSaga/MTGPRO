@@ -10,13 +10,18 @@ target-probe/
 target*/
 docs/shots/
 .playwright-mcp/
-data/
+data/*
+!data/decks-gerados/
 .cache/
 *.sqlite-wal
 *.sqlite-shm
 
 # Bulk do Scryfall: 23 MB de dado de terceiro que muda todo dia.
 .cache/scryfall/
+# `data/decks-gerados/` e excecao a `data/*` acima: sao os .txt pequenos que
+# tools/gerar-decks-commander.mjs escreve, nao dado de terceiro como o resto
+# de `data/` (catalog.db, art/, priority/) — ficam versionados de proposito.
+
 # Catalogo do jogo: `data/catalog.db` (padrao) ja cai em `data/` e em `*.db`.
 # `catalog.sqlite` era o banco proprio do importador, hoje sem uso — a entrada
 # fica so para nao commitar copia velha que ainda exista na maquina de alguem.

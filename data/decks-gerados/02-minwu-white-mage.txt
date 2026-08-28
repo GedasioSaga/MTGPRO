@@ -1,0 +1,74 @@
+// Commander gerado — Minwu, White Mage (W)
+
+Commander
+1 Minwu, White Mage
+
+Deck
+1 Angelic Purge
+1 Anointer of Champions
+1 Archon of Sun's Grace
+1 Arcum's Astrolabe
+1 Armageddon
+1 Ashnod's Altar
+1 Aven Cloudchaser
+1 Aven Trooper
+1 Bofur, Reliable Guardian // Concerted Care
+1 Braidwood Sextant
+1 Campus Guide
+1 Capashen Knight
+1 Capashen Unicorn
+1 Cathodion
+1 Celestial Flare
+1 Charging Paladin
+1 Courier Hawk
+1 Crossroads Candleguide
+1 Cryptic Caves
+1 Dive Bomber
+1 Dragon's Eye Sentry
+1 Dunes of the Dead
+1 Dust Bowl
+1 Eldrazi Ravager
+1 Enlightened Ascetic
+1 Expose to Daylight
+1 Flagstones of Trokair
+1 Fool's Tome
+1 Goring Ceratops
+1 Guiding Bolt
+1 Haazda Marshal
+1 Healer of the Pride
+1 Hierophant's Chalice
+1 Howling Golem
+1 Implement of Improvement
+1 Iona's Judgment
+1 Keen-Eyed Raven
+1 Lifecreed Duo
+1 Light the Way
+1 Lightshield Parry
+1 Loxodon Convert
+1 Mace of the Valiant
+1 Marble Gargoyle
+1 Meteorite
+1 Mind Stone
+1 Myr Moonvessel
+1 Nomad Decoy
+1 Path to Exile
+1 Patron of the Valiant
+1 Peace and Quiet
+1 Pilgrim's Eye
+32 Plains
+1 Prismatic Lens
+1 Prismite
+1 Prizefighter Construct
+1 Prophetic Prism
+1 Prowling Caracal
+1 Ray of Dissolution
+1 Reviving Dose
+1 Shadow Glider
+1 Shu Defender
+1 Sol Ring
+1 Soul-Guide Gryff
+1 Supply Drop
+1 Unholy Officiant
+1 Warden of Geometries
+1 Watcher of the Wayside
+1 Zetalpa, Primal Dawn
