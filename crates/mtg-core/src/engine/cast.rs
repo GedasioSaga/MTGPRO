@@ -1080,6 +1080,9 @@ fn activate_mana_ability(game: &mut Game, player: PlayerId, choice: ManaSourceCh
             return false;
         }
     }
+    if enjoo_impede_o_custo(game, choice.source, &ability.cost) {
+        return false;
+    }
     if !can_pay_from(game, player, Some(choice.source), &ability.cost, 0) {
         return false;
     }
@@ -1803,6 +1806,9 @@ fn collect_mana_activation_actions(
                 continue;
             }
         }
+        if enjoo_impede_o_custo(game, source, &ability.cost) {
+            continue;
+        }
         if !can_pay_from(game, player, Some(source), &ability.cost, 0) {
             continue;
         }
@@ -1921,19 +1927,35 @@ fn activation_legal(
             }
         }
     }
-    // CR 302.6 — enjoo de invocação bloqueia {T} em criatura sem Ímpeto.
-    if cost_taps_source(&ability.cost) {
-        if let Some(chars) = layers::characteristics(game, source) {
-            if chars.is_creature() && state.summoning_sick && !chars.has_keyword(&Keyword::Haste) {
-                return false;
-            }
-        }
+    if enjoo_impede_o_custo(game, source, &ability.cost) {
+        return false;
     }
     let ctx = ctx_for(Some(source), player, 0);
     if !query::eval_condition(game, &ability.restriction, &ctx) {
         return false;
     }
     can_pay_from(game, player, Some(source), &ability.cost, 0)
+}
+
+/// CR 302.6 — criatura que não está sob o mesmo controle desde o início do
+/// turno do controlador não paga custo que a vire, salvo Ímpeto.
+///
+/// Virou função porque a checagem existia SÓ na habilidade ativada comum, e a
+/// de mana passava batido: `activate_mana_ability` é o caminho compartilhado
+/// entre a ativação manual do humano e o solucionador automático de mana do
+/// bot, então Llanowar Elves recém-jogada produzia {G} no mesmo turno para os
+/// dois. Achado em 28/08/2026 por sondagem da interface — o rótulo acessível
+/// já dizia "com enjoo de invocação" enquanto o botão funcionava.
+fn enjoo_impede_o_custo(game: &Game, source: ObjectId, cost: &Cost) -> bool {
+    if !cost_taps_source(cost) {
+        return false;
+    }
+    let Some(state) = game.state.object(source) else { return false };
+    if !state.summoning_sick {
+        return false;
+    }
+    layers::characteristics(game, source)
+        .is_some_and(|chars| chars.is_creature() && !chars.has_keyword(&Keyword::Haste))
 }
 
 fn modal_option_count(effect: Option<&Effect>) -> Option<(usize, u8)> {
@@ -2608,6 +2630,67 @@ mod tests_mana_manual {
         game.state.event_queue.clear();
         game.state.pending_triggers.clear();
         game
+    }
+
+    /// Elfo de mana — criatura com `{T}: Adicione {G}`, o caso que expõe
+    /// CR 302.6 na habilidade de MANA em vez da ativada comum.
+    fn elfo(id: u32) -> CardDef {
+        let mut def = card(id, "Elfo de Teste", vec![CardType::Creature]);
+        def.power = Some(1);
+        def.toughness = Some(1);
+        def.abilities = vec![Ability::Mana(ManaAbility {
+            cost: Cost::Tap,
+            production: ManaProduction::Fixed(vec![ManaSymbol::Colored(Color::Green)]),
+            restriction: Condition::always(),
+            rider: None,
+            uses_per_turn: None,
+            text: "{T}: Adicione {G}.".to_string(),
+        })];
+        def
+    }
+
+    /// CR 302.6 na habilidade de MANA, nos dois caminhos que existem.
+    ///
+    /// A checagem morava só em `can_activate` (habilidade ativada comum). A de
+    /// mana passava batido, e `activate_mana_ability` é COMPARTILHADA entre a
+    /// ativação manual do humano e o solucionador automático do bot — então
+    /// uma criatura recém-jogada produzia mana no mesmo turno para os dois.
+    /// Achado em 28/08/2026 sondando a interface: o rótulo acessível já dizia
+    /// "com enjoo de invocação" enquanto o botão funcionava.
+    #[test]
+    fn elfo_enjoado_nao_produz_mana_nem_e_oferecido() {
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(HumanoDeMentira), Box::new(FirstLegalAgent)];
+        let mut game = mesa(vec![elfo(0)], agents);
+        let elf = spawn(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+        if let Some(o) = game.state.object_mut(elf) {
+            o.summoning_sick = true;
+        }
+
+        let legal = priority_actions(&game, P0);
+        assert!(
+            !legal.iter().any(|a| matches!(a, Action::ActivateManaAbility { source, .. } if *source == elf)),
+            "criatura enjoada não pode NEM SER OFERECIDA: botão que falha ao clicar é pior que botão ausente: {legal:?}"
+        );
+
+        // O caminho de execução é o que vale de verdade: é por ele que o bot
+        // resolve mana sozinho, sem passar pela lista de ações do humano.
+        let choice = ManaSourceChoice { source: elf, ability_index: 0, color: None };
+        assert!(
+            !activate_mana_ability(&mut game, P0, choice),
+            "CR 302.6 — custo que vira criatura sem Impeto recem-jogada nao pode ser pago"
+        );
+
+        // Sem o par abaixo as duas asserções acima passariam num motor que
+        // simplesmente nunca deixa elfo nenhum produzir mana.
+        if let Some(o) = game.state.object_mut(elf) {
+            o.summoning_sick = false;
+        }
+        let choice = ManaSourceChoice { source: elf, ability_index: 0, color: None };
+        assert!(
+            activate_mana_ability(&mut game, P0, choice),
+            "passado o enjoo, o mesmo elfo TEM de produzir mana"
+        );
     }
 
     /// Requisito 1: assento humano com terreno desvirado ganha a ação.
