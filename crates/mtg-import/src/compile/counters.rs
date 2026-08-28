@@ -245,6 +245,49 @@ pub(super) fn remove_counters_cost_rule(s: &str) -> Option<Parsed<Cost>> {
     remove_counters_cost(s).map(Ok)
 }
 
+/// "double the number of +1/+1 counters on X" (Kalonian Hydra, Primordial
+/// Hydra, Tanazir Quandrix, ...) — a mesma contagem que o motor já sabe fazer
+/// (`Value::CountersOn`), colocada de novo no PRÓPRIO objeto que ela conta. A
+/// tradução vem direto da regra de dobrar contagem: "coloque uma quantidade
+/// igual à que já há" É dobrar, sem precisar de vocabulário novo no IR.
+///
+/// "on each <conjunto>" é o caso perigoso, e o único que exige cuidado:
+/// `Effect::AddCounters` avalia `count` UMA VEZ e aplica o mesmo número a
+/// TODO objeto do alvo (`engine/resolve.rs`, a mesma conta que
+/// `removed_count` já evita do lado de remover) — uma criatura com 5
+/// marcadores dobraria para 10, mas uma vizinha com 1 marcador também
+/// ganharia 5, não 1. Por isso este ramo nunca aponta `AddCounters`
+/// direto para um conjunto: ele embrulha em `Effect::ForEach`, que
+/// reavalia o corpo por objeto (`ctx.selected` muda a cada volta —
+/// `engine/resolve.rs::for_each_ids`) — cada criatura dobra a PRÓPRIA
+/// contagem.
+pub(super) fn double_counters(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("double the number of ") else {
+        return Ok(None);
+    };
+    let (kind_word, tail) = split_counter_phrase(rest, " on ")
+        .ok_or_else(|| Unsupported::new(format!("marcador '{}'", trim_for_reason(rest))))?;
+    let kind =
+        counter_kind(kind_word).ok_or_else(|| Unsupported::new(format!("marcador '{kind_word}'")))?;
+    let target = parse_object_phrase(tail, t)?;
+    let effect = match target {
+        ObjRef::All(selector) => Effect::ForEach {
+            over: selector,
+            do_: Box::new(Effect::AddCounters {
+                target: ObjRef::Selected,
+                kind: kind.clone(),
+                count: Value::CountersOn(ObjRef::Selected, kind),
+            }),
+        },
+        single => Effect::AddCounters {
+            count: Value::CountersOn(single.clone(), kind.clone()),
+            target: single,
+            kind,
+        },
+    };
+    Ok(Some(effect))
+}
+
 #[cfg(test)]
 mod remove_counters_cost_tests {
     // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
@@ -526,5 +569,106 @@ mod remove_counters_tests {
         let mut esperado = Selector::battlefield(Filter::HasType(mtg_core::types::CardType::Creature));
         esperado.max = Some(1);
         assert_eq!(t.specs[0].kind, TargetKind::Object(esperado));
+    }
+}
+
+#[cfg(test)]
+mod double_counters_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use mtg_core::ir::{Filter, PlayerRef, Selector};
+    use mtg_core::types::CardType;
+
+    fn efeito(s: &str) -> Option<Effect> {
+        let mut t = Targets::default();
+        double_counters(s, &mut t).expect("não deveria reprovar")
+    }
+
+    /// Primordial Hydra: alvo é a própria fonte. `count` e `target` apontam
+    /// para o MESMO `ObjRef` — reler a contagem atual e somá-la de volta é o
+    /// que dobra, sem precisar de um `Effect` novo no IR.
+    #[test]
+    fn dobra_em_si_mesma() {
+        assert_eq!(
+            efeito("double the number of +1/+1 counters on ~"),
+            Some(Effect::AddCounters {
+                target: ObjRef::SelfObject,
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::CountersOn(ObjRef::SelfObject, CounterKind::PlusOnePlusOne),
+            })
+        );
+    }
+
+    /// Tanazir Quandrix: o alvo é ESCOLHIDO. `Target(0)` entra tanto no
+    /// campo `target` quanto no `count` — dobra a contagem do alvo, não da
+    /// fonte.
+    #[test]
+    fn dobra_em_alvo_escolhido() {
+        let mut t = Targets::default();
+        let out = double_counters("double the number of +1/+1 counters on target creature you control", &mut t)
+            .expect("não deveria reprovar");
+        assert_eq!(
+            out,
+            Some(Effect::AddCounters {
+                target: ObjRef::Target(0),
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::CountersOn(ObjRef::Target(0), CounterKind::PlusOnePlusOne),
+            })
+        );
+        assert_eq!(t.specs.len(), 1);
+    }
+
+    /// Hydra's Growth: o alvo é o que a Aura encanta, não a própria Aura.
+    #[test]
+    fn dobra_em_criatura_encantada() {
+        assert_eq!(
+            efeito("double the number of +1/+1 counters on enchanted creature"),
+            Some(Effect::AddCounters {
+                target: ObjRef::Attached,
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::CountersOn(ObjRef::Attached, CounterKind::PlusOnePlusOne),
+            })
+        );
+    }
+
+    /// Kalonian Hydra: "each creature you control" é um CONJUNTO, e
+    /// `Effect::AddCounters` sozinho avaliaria a contagem UMA vez e somaria o
+    /// mesmo número em toda criatura — errado assim que duas criaturas têm
+    /// contagens diferentes. Só `Effect::ForEach` reavalia por objeto.
+    #[test]
+    fn dobra_em_cada_criatura_do_conjunto_via_for_each() {
+        assert_eq!(
+            efeito("double the number of +1/+1 counters on each creature you control"),
+            Some(Effect::ForEach {
+                over: Selector {
+                    zone: mtg_core::ir::ZoneScope::Battlefield,
+                    filter: Filter::HasType(CardType::Creature),
+                    owner_scope: Some(PlayerRef::You),
+                    max: None,
+                },
+                do_: Box::new(Effect::AddCounters {
+                    target: ObjRef::Selected,
+                    kind: CounterKind::PlusOnePlusOne,
+                    count: Value::CountersOn(ObjRef::Selected, CounterKind::PlusOnePlusOne),
+                }),
+            })
+        );
+    }
+
+    /// Marcador de escudo é marcador-de-palavra-chave (a mesma armadilha do
+    /// topo do arquivo): `counter_kind` o recusa de propósito, e dobrar um
+    /// marcador que o motor nunca aplicou seria dobrar um número que não
+    /// corresponde a nada em jogo.
+    #[test]
+    fn marcador_que_o_motor_nao_aplica_continua_reprovando() {
+        assert!(double_counters("double the number of shield counters on ~", &mut Targets::default())
+            .is_err());
+    }
+
+    /// Frase que não começa com "double the number of" não é desta regra —
+    /// `Ok(None)`, não erro, para o despachante seguir tentando as outras.
+    #[test]
+    fn frase_diferente_nao_e_comigo() {
+        assert_eq!(efeito("destroy target creature"), None);
     }
 }

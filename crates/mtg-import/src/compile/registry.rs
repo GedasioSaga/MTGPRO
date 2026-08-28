@@ -258,6 +258,7 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     effect_object::cant_be_blocked,
     effect_object::cant_attack_or_block,
     counters::remove_counters,
+    counters::double_counters,
     effect_object::put_from_graveyard,
     effect_object::regenerate,
     effect_object::freeze,
