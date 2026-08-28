@@ -374,7 +374,7 @@ fn prepare_trigger(game: &mut Game, mut item: StackItem) -> Option<StackItem> {
             // vezes na lista.
             .filter(|c| !chosen.contains(c))
             .collect();
-        match pick_targets(game, item.controller, spec, &candidates) {
+        match pick_targets(game, item.controller, item.kind.source(), spec, &candidates) {
             Some(group) => chosen.extend(group),
             None => {
                 game.state.push_log(
@@ -397,12 +397,23 @@ fn prepare_trigger(game: &mut Game, mut item: StackItem) -> Option<StackItem> {
 /// satisfeito pelo grupo vazio, que é o que faz "up to one target creature"
 /// continuar disparando com o campo limpo.
 ///
-/// `Request` não tem variante para "escolha um jogador como alvo", então
-/// candidato-jogador é resolvido de forma determinística; entre objetos o
-/// controlador decide, inclusive quantos (daí `min`/`max` no pedido).
+/// Quem decide é sempre o controlador, e a decisão vale tanto para objeto
+/// quanto para JOGADOR. `Request::SelectObjects` só sabe falar de `ObjectId`,
+/// então o candidato-jogador sai por `Request::ChooseModes` — a escolha
+/// indexada genérica do motor, o mesmo caminho que
+/// `replacement::choose_creature_type` já usa para uma lista que não é de
+/// objetos.
+///
+/// Até 28/08/2026 o candidato-jogador era descartado antes da pergunta e caía
+/// na queda determinística abaixo: "target opponent" de Nath of the Gilt-Leaf
+/// ia para a pilha com o primeiro oponente da lista já escolhido, sem uma
+/// pergunta sequer (mesa 2, seed 202, turno 24 — o `stack` do frame mostra
+/// `targetPlayers:[0]` e nenhum frame de escolha antes dele). Isso é CR 603.3d
+/// invertida: o motor escolhia o alvo do jogador.
 fn pick_targets(
     game: &mut Game,
     player: PlayerId,
+    source: ObjectId,
     spec: &TargetSpec,
     candidates: &[TargetChoice],
 ) -> Option<Vec<TargetChoice>> {
@@ -411,6 +422,35 @@ fn pick_targets(
     if candidates.len() < min {
         return None;
     }
+    // Só vale perguntar quando há de fato o que decidir: mais candidatos que o
+    // mínimo, ou espaço para escolher quantos.
+    let decide = !candidates.is_empty() && (candidates.len() > min || slots > min);
+    let has_player = candidates
+        .iter()
+        .any(|c| matches!(c, TargetChoice::Player(_)));
+    let asked = match (decide, has_player) {
+        (false, _) => None,
+        (true, true) => ask_targets_by_label(game, player, source, spec, candidates, min, slots),
+        (true, false) => ask_target_objects(game, player, spec, candidates, min, slots),
+    };
+    if let Some(group) = asked {
+        return Some(group);
+    }
+    // Queda determinística: pega os primeiros candidatos até encher as posições.
+    let mut group: Vec<TargetChoice> = candidates.iter().copied().take(slots).collect();
+    group.resize(slots, TargetChoice::EMPTY);
+    Some(group)
+}
+
+/// Pergunta de alvo quando TODO candidato é objeto — o caminho de sempre.
+fn ask_target_objects(
+    game: &mut Game,
+    player: PlayerId,
+    spec: &TargetSpec,
+    candidates: &[TargetChoice],
+    min: usize,
+    slots: usize,
+) -> Option<Vec<TargetChoice>> {
     let objects: Vec<ObjectId> = candidates
         .iter()
         .filter_map(|c| match c {
@@ -418,37 +458,113 @@ fn pick_targets(
             TargetChoice::Player(_) => None,
         })
         .collect();
-    // Só vale perguntar quando há de fato o que decidir: mais candidatos que o
-    // mínimo, ou espaço para escolher quantos.
-    let decide = objects.len() > min || (slots > min && !objects.is_empty());
-    if decide && !objects.is_empty() {
-        let action = game.ask(Request::SelectObjects {
-            player,
-            prompt: spec.description.clone(),
-            candidates: objects.clone(),
-            min: min as u8,
-            max: slots as u8,
-        });
-        if let Action::SelectObjects { objects: picked } = action {
-            let mut group: Vec<TargetChoice> = Vec::new();
-            for o in picked {
-                if objects.contains(&o) && !group.contains(&TargetChoice::Object(o)) {
-                    group.push(TargetChoice::Object(o));
-                }
-                if group.len() == slots {
-                    break;
-                }
-            }
-            if group.len() >= min {
-                group.resize(slots, TargetChoice::EMPTY);
-                return Some(group);
-            }
+    if objects.is_empty() {
+        return None;
+    }
+    let action = game.ask(Request::SelectObjects {
+        player,
+        prompt: spec.description.clone(),
+        candidates: objects.clone(),
+        min: min as u8,
+        max: slots as u8,
+    });
+    let Action::SelectObjects { objects: picked } = action else {
+        return None;
+    };
+    let mut group: Vec<TargetChoice> = Vec::new();
+    for o in picked {
+        if objects.contains(&o) && !group.contains(&TargetChoice::Object(o)) {
+            group.push(TargetChoice::Object(o));
+        }
+        if group.len() == slots {
+            break;
         }
     }
-    // Queda determinística: pega os primeiros candidatos até encher as posições.
-    let mut group: Vec<TargetChoice> = candidates.iter().copied().take(slots).collect();
+    if group.len() < min {
+        return None;
+    }
     group.resize(slots, TargetChoice::EMPTY);
     Some(group)
+}
+
+/// Pergunta de alvo quando algum candidato é jogador ("target opponent", "any
+/// target"). Um rótulo por candidato, na ordem em que `query::legal_targets` os
+/// devolveu, e a resposta é o índice nessa mesma ordem.
+///
+/// Os nomes vão no PROMPT, e não só nos rótulos das ações: a UI desenha
+/// `Action::ChooseModes` como "Modo 1", "Modo 2" — um botão que não diz quem é
+/// o alvo não é uma escolha, é um sorteio com etapa extra.
+///
+/// Limitação conhecida: `ChooseModes` pede uma quantidade exata, então um spec
+/// de faixa (`up to two target players`) é perguntado pelo máximo. Nenhum
+/// gatilho do catálogo cai nisso — os 108 specs de `Player` e os 49 de
+/// `ObjectOrPlayer` em habilidade disparada são todos `min == max == 1`
+/// (medido em data/catalog.db, 28/08/2026) —; só uma mágica de faixa achada
+/// por Cascade chegaria aqui, e escolher pelo máximo ainda é o controlador
+/// escolhendo, não o motor.
+fn ask_targets_by_label(
+    game: &mut Game,
+    player: PlayerId,
+    source: ObjectId,
+    spec: &TargetSpec,
+    candidates: &[TargetChoice],
+    min: usize,
+    slots: usize,
+) -> Option<Vec<TargetChoice>> {
+    let options: Vec<String> = candidates
+        .iter()
+        .map(|c| target_label(game, *c))
+        .collect();
+    let lista: Vec<String> = options
+        .iter()
+        .enumerate()
+        .map(|(i, label)| format!("{}) {label}", i + 1))
+        .collect();
+    let prompt = format!(
+        "{}: {} — {}",
+        game.card_name(source),
+        spec.description,
+        lista.join(", ")
+    );
+    let action = game.ask(Request::ChooseModes {
+        player,
+        prompt,
+        options,
+        choose: slots.min(u8::MAX as usize) as u8,
+    });
+    let Action::ChooseModes { modes } = action else {
+        return None;
+    };
+    let mut group: Vec<TargetChoice> = Vec::new();
+    for index in modes {
+        let Some(choice) = candidates.get(index as usize).copied() else {
+            continue;
+        };
+        if !group.contains(&choice) {
+            group.push(choice);
+        }
+        if group.len() == slots {
+            break;
+        }
+    }
+    if group.len() < min {
+        return None;
+    }
+    group.resize(slots, TargetChoice::EMPTY);
+    Some(group)
+}
+
+/// Nome legível de um candidato a alvo, jogador ou objeto.
+fn target_label(game: &Game, choice: TargetChoice) -> String {
+    match choice {
+        TargetChoice::Player(p) => game
+            .state
+            .players
+            .get(p.index())
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| format!("jogador {p}")),
+        TargetChoice::Object(o) => game.card_name(o),
+    }
 }
 
 fn push_trigger_item(game: &mut Game, item: StackItem) {
@@ -867,7 +983,7 @@ fn free_cast_targets(
             .into_iter()
             .filter(|c| !chosen.contains(c))
             .collect();
-        let group = pick_targets(game, controller, spec, &candidates)?;
+        let group = pick_targets(game, controller, object, spec, &candidates)?;
         chosen.extend(group);
     }
     Some(chosen)
@@ -1426,6 +1542,172 @@ mod tests {
             assert!(
                 !opts[i + 1..].contains(a),
                 "permutações não podem repetir"
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // CR 603.3d — alvo de gatilho é escolhido pelo CONTROLADOR
+    // -----------------------------------------------------------------------
+
+    /// O IR do gatilho de manutenção de Nath of the Gilt-Leaf, copiado
+    /// verbatim da coluna `definition` de `data/catalog.db` (28/08/2026).
+    ///
+    /// É fixture e não leitura do banco de propósito: o banco não viaja no git
+    /// (só a árvore principal o tem), então um teste que o lesse passaria a
+    /// depender de qual árvore o roda. O que importa provar é que o motor
+    /// executa o IR que o compilador de oráculo REALMENTE gravou — e é este,
+    /// letra por letra. Note `optional: true` e o alvo `Player: Opponents`: o
+    /// compilador está certo, e a mesa 2 mostrou o defeito depois dele.
+    const NATH_UPKEEP_IR: &str = r#"{"Triggered":{
+        "trigger":{"BeginningOfUpkeep":"You"},
+        "intervening_if":"Always",
+        "targets":[{"kind":{"Player":"Opponents"},"description":"target opponent","min":1,"max":1}],
+        "effect":{"Discard":{"count":{"Const":1},"player":{"Target":0},"filter":"Any","random":true}},
+        "optional":true,
+        "once_per_turn":false,
+        "triggers_from_graveyard":false,
+        "text":"At the beginning of your upkeep, you may have target opponent discard a card at random"
+    }}"#;
+
+    fn nath_card() -> Vec<CardDef> {
+        let ability: Ability = match serde_json::from_str(NATH_UPKEEP_IR) {
+            Ok(a) => a,
+            Err(e) => panic!("o IR de Nath não desserializa: {e}"),
+        };
+        let mut c = card(0, "Nath of the Gilt-Leaf", vec![CardType::Creature]);
+        c.abilities = vec![ability];
+        vec![c]
+    }
+
+    /// Agente que registra tudo que lhe perguntam e, diante de uma escolha
+    /// indexada, responde sempre o ÚLTIMO índice.
+    ///
+    /// As duas metades são o teste: o registro prova que a pergunta existiu, e
+    /// responder o último (nunca o primeiro) separa "o jogador escolheu" de "o
+    /// motor pegou o primeiro candidato", que é exatamente o defeito. Se o
+    /// motor voltar a decidir sozinho, ele acerta P0 e o teste acusa.
+    #[derive(Clone, Default)]
+    struct Interrogado(std::sync::Arc<std::sync::Mutex<Vec<Request>>>);
+
+    impl crate::engine::Agent for Interrogado {
+        fn name(&self) -> &str {
+            "interrogado"
+        }
+        fn decide(&mut self, _game: &Game, request: &Request, legal: &[Action]) -> Action {
+            if let Ok(mut log) = self.0.lock() {
+                log.push(request.clone());
+            }
+            if let Request::ChooseModes { options, .. } = request {
+                let ultimo = options.len().saturating_sub(1) as u8;
+                if let Some(a) = legal.iter().find(|a| {
+                    matches!(a, Action::ChooseModes { modes } if modes.first().copied() == Some(ultimo))
+                }) {
+                    return a.clone();
+                }
+            }
+            legal.first().cloned().unwrap_or(Action::PassPriority)
+        }
+    }
+
+    /// Mesa de quatro com Nath no campo de P3 e o gatilho de manutenção dele
+    /// já na pilha. Devolve a partida e o registro de perguntas feitas a P3.
+    fn mesa_com_gatilho_de_nath() -> (Game, std::sync::Arc<std::sync::Mutex<Vec<Request>>>) {
+        let interrogado = Interrogado::default();
+        let registro = std::sync::Arc::clone(&interrogado.0);
+        let agents: Vec<Box<dyn crate::engine::Agent>> = vec![
+            Box::new(crate::engine::FirstLegalAgent),
+            Box::new(crate::engine::FirstLegalAgent),
+            Box::new(crate::engine::FirstLegalAgent),
+            Box::new(interrogado),
+        ];
+        let mut game = game_with_agents(nath_card(), agents);
+        let nath = put_on_battlefield(&mut game, PlayerId(3));
+
+        game.state.active_player = PlayerId(3);
+        game.state.pending_triggers.clear();
+        game.state.event_queue = vec![GameEvent::StepBegan { step: crate::event::Step::Upkeep }];
+        super::super::triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "a manutenção de quem controla Nath ({nath}) tem que disparar o gatilho"
+        );
+        put_triggers_on_stack(&mut game);
+        (game, registro)
+    }
+
+    /// Defeito da mesa 2 (seed 202, turno 24): o gatilho ia para a pilha com
+    /// `targetPlayers:[0]` — o primeiro oponente — sem uma única pergunta ao
+    /// assento manual. Com três oponentes vivos, escolher o alvo é decisão do
+    /// controlador (CR 603.3d), não do motor.
+    #[test]
+    fn gatilho_com_alvo_de_jogador_pergunta_ao_controlador() {
+        let (game, registro) = mesa_com_gatilho_de_nath();
+
+        let perguntas = match registro.lock() {
+            Ok(p) => p.clone(),
+            Err(e) => panic!("registro de perguntas envenenado: {e}"),
+        };
+        let Some(Request::ChooseModes { options, prompt, choose, .. }) = perguntas
+            .iter()
+            .find(|r| matches!(r, Request::ChooseModes { .. }))
+            .cloned()
+        else {
+            panic!(
+                "o controlador nunca foi perguntado qual oponente é o alvo; \
+                 perguntas feitas: {perguntas:?}"
+            );
+        };
+        assert_eq!(options.len(), 3, "os três oponentes são candidatos");
+        assert_eq!(choose, 1, "o spec é de um alvo só");
+        for oponente in ["P0", "P1", "P2"] {
+            assert!(
+                prompt.contains(oponente),
+                "o prompt precisa nomear {oponente}: um menu que não diz quem é \
+                 o alvo não é escolha. Prompt: {prompt}"
+            );
+        }
+        assert!(
+            prompt.contains("Nath of the Gilt-Leaf"),
+            "o prompt precisa dizer de qual carta é a pergunta. Prompt: {prompt}"
+        );
+
+        let Some(item) = peek(&game) else {
+            panic!("o gatilho não chegou à pilha")
+        };
+        assert_eq!(
+            item.targets,
+            vec![TargetChoice::Player(PlayerId(2))],
+            "o alvo é o que o controlador escolheu (o último oponente), e não \
+             o primeiro candidato que o motor encontrou"
+        );
+    }
+
+    /// A outra metade da mesma regra: aceitar a escolha e não executá-la seria
+    /// só trocar de mentira. O oponente escolhido descarta, e apenas ele.
+    #[test]
+    fn alvo_escolhido_no_gatilho_e_quem_de_fato_descarta() {
+        let (mut game, _registro) = mesa_com_gatilho_de_nath();
+        let maos = |g: &Game| -> Vec<usize> {
+            (0..4)
+                .map(|i| turn::zone_objects(g, ZoneId::hand(PlayerId(i as u32))).len())
+                .collect()
+        };
+        let antes = maos(&game);
+
+        resolve_top(&mut game);
+
+        let depois = maos(&game);
+        assert_eq!(
+            depois[2],
+            antes[2] - 1,
+            "P2 foi o alvo escolhido: é a mão dele que encolhe (antes {antes:?}, depois {depois:?})"
+        );
+        for outro in [0usize, 1, 3] {
+            assert_eq!(
+                depois[outro], antes[outro],
+                "ninguém além do alvo descarta (jogador {outro}; antes {antes:?}, depois {depois:?})"
             );
         }
     }
