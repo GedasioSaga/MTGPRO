@@ -234,6 +234,7 @@ pub(super) const PLAYER_RULES: &[PlayerRule] = &[
 
 /// Efeitos cujo objeto é permanente ou mágica.
 pub(super) const OBJECT_RULES: &[SentenceRule] = &[
+    effect_object::attach,
     effect_object::destroy,
     effect_object::exile,
     // "tap or untap" casa o prefixo "tap " de `tap` primeiro sobrando "or

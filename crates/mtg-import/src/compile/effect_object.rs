@@ -240,6 +240,46 @@ pub(super) fn one_per_position(refs: Vec<ObjRef>, build: impl Fn(ObjRef) -> Effe
     }
 }
 
+/// "When this Equipment enters, attach it to target creature you control."
+/// (Maul of the Skyclaves e toda a família de Equipment com flash/"living
+/// weapon", catálogo real) — CR 704.5n cobre o lado do motor (desanexa
+/// sozinho quando o alvo deixa de ser legal, `sba.rs`); aqui só faltava a
+/// ORDEM de anexar.
+///
+/// O lado do equipamento é sempre uma referência a SI MESMO — "it" (retomando
+/// o objeto do próprio gatilho de entrada, `ObjRef::TriggerObject`, já
+/// resolvido por `resolve_anaphora`/`resolve_trigger_anaphora` em
+/// `selector.rs`) ou `~` explícito. Restringir aos dois em vez de um
+/// `split_once(" to ")` genérico é o que evita que "attach up to one target
+/// Equipment you control to it" (Stoneforge-like, sujeito é o EQUIPAMENTO
+/// contado, não "it"/"~") caia aqui e corte a frase no " to " errado — "up
+/// to" já contém " to " no meio. Essa família fica de fora de propósito,
+/// reprovando pelo motivo de sempre. (28/08/2026)
+pub(super) fn attach(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("attach ") else {
+        return Ok(None);
+    };
+    let (equip_word, target_phrase) = if let Some(rest) = rest.strip_prefix("it to ") {
+        ("it", rest)
+    } else if let Some(rest) = rest.strip_prefix("~ to ") {
+        ("~", rest)
+    } else {
+        return Ok(None);
+    };
+    let equipment = parse_object_phrase(equip_word, t)?;
+    // "attach it to up to one target creature you control": o alvo pode ser
+    // contado (aqui sempre opcional, "up to one") — a mesma faixa que
+    // `destroy`/`tap` já leem.
+    if let Some(effect) = spread_counted(target_phrase, t, {
+        let equipment = equipment.clone();
+        move |target| Effect::AttachTo { equipment: equipment.clone(), target }
+    })? {
+        return Ok(Some(effect));
+    }
+    let target = parse_object_phrase(target_phrase, t)?;
+    Ok(Some(Effect::AttachTo { equipment, target }))
+}
+
 pub(super) fn destroy(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     let Some(rest) = s.strip_prefix("destroy ") else {
         return Ok(None);
@@ -1269,6 +1309,7 @@ mod tests {
     // a premissa falha. O atributo e interno ao modulo de teste, e nao do
     // arquivo, para o codigo de producao acima seguir coberto pelo lint.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::card::Ability;
     use mtg_core::ir::{Cost, Effect, Filter, ObjRef, PlayerRef, TargetKind, Value};
     use mtg_core::mana::ManaSymbol;
     use mtg_core::types::CardType;
@@ -1308,6 +1349,24 @@ mod tests {
             name: Some(name.to_string()),
             mana_cost: Some("{1}{U}".to_string()),
             type_line: Some("Sorcery".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Um permanente qualquer (Equipment, neste arquivo): sem tipo de mágica,
+    /// o texto vira habilidade de permanente, não efeito de feitiço.
+    fn permanent(name: &str, type_line: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{2}".to_string()),
+            type_line: Some(type_line.to_string()),
             oracle_text: Some(text.to_string()),
             rarity: Some("common".to_string()),
             set: Some("tst".to_string()),
@@ -2214,6 +2273,77 @@ mod tests {
             &instant(
                 "Despejo Provisório",
                 "Put target creature into its owner's library second from the top.",
+            ),
+            0,
+        );
+        assert!(!out.playable);
+    }
+
+    // -----------------------------------------------------------------
+    // Anexar (Equipment com ETB, 28/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Maul of the Skyclaves (catálogo real): "it" retoma o objeto do próprio
+    /// gatilho de entrada — `ObjRef::TriggerObject`, o mesmo caminho que
+    /// `engine/derived.rs` já usa para "living weapon".
+    #[test]
+    fn attach_equipment_to_target_on_etb() {
+        let out = super::super::compile_card(
+            &permanent(
+                "Maul of the Skyclaves",
+                "Artifact — Equipment",
+                "When this Equipment enters, attach it to target creature you control.\nEquip {2}",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Ability::Triggered(trig)) = out.def.abilities.first() else {
+            panic!("esperava gatilho: {:?}", out.def.abilities);
+        };
+        assert_eq!(
+            trig.effect,
+            Effect::AttachTo { equipment: ObjRef::TriggerObject, target: ObjRef::Target(0) }
+        );
+    }
+
+    /// Horned Helm (catálogo real): a mesma função numa habilidade ATIVADA —
+    /// "Attach this Equipment to target creature you control" — em vez de
+    /// gatilho de entrada. "~" resolve para si mesmo sem depender de
+    /// antecedente nenhum (`parse_object_phrase` trata "~" antes de qualquer
+    /// anáfora), então nenhuma ambiguidade de pronome entra em jogo aqui.
+    #[test]
+    fn attach_self_named_activated_ability() {
+        let out = super::super::compile_card(
+            &permanent(
+                "Horned Helm",
+                "Artifact — Equipment",
+                "Equipped creature gets +1/+1 and has trample.\n{G}{G}: Attach this Equipment to target creature you control.\nEquip {1}",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Ability::Activated(act)) =
+            out.def.abilities.iter().find(|a| matches!(a, Ability::Activated(_)))
+        else {
+            panic!("esperava habilidade ativada: {:?}", out.def.abilities);
+        };
+        assert_eq!(
+            act.effect,
+            Effect::AttachTo { equipment: ObjRef::SelfObject, target: ObjRef::Target(0) }
+        );
+    }
+
+    /// "attach up to one target Equipment you control to it" (Stoneforge-like:
+    /// o EQUIPAMENTO é o sujeito contado, não "it"/"~") fica de fora de
+    /// propósito — o " to " de "up to" não pode ser confundido com o " to "
+    /// que separa equipamento de alvo.
+    #[test]
+    fn attach_with_counted_equipment_subject_stays_unsupported() {
+        let out = super::super::compile_card(
+            &permanent(
+                "Forjador Improvável",
+                "Artifact",
+                "Whenever you cast a spell, you may attach up to one target Equipment you control to it.",
             ),
             0,
         );
