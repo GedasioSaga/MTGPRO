@@ -317,13 +317,20 @@ pub fn run_table_blocking(
             // O bot do assento vira a RESERVA do humano, não desaparece: se
             // ele desconectar ou não responder no prazo, alguém tem que
             // decidir — senão os OUTROS jogadores também ficam presos.
-            Some(ligacao) => Box::new(HumanAgent::new(
-                seat.name.clone(),
-                index,
-                tx.clone(),
-                ligacao.respostas,
-                Box::new(bot),
-            )),
+            Some(ligacao) => {
+                let limite = ligacao.limite;
+                let humano = HumanAgent::new(
+                    seat.name.clone(),
+                    index,
+                    tx.clone(),
+                    ligacao.respostas,
+                    Box::new(bot),
+                );
+                Box::new(match limite {
+                    Some(d) => humano.com_limite(d),
+                    None => humano,
+                })
+            }
             None => Box::new(bot),
         };
         agents.push(Box::new(StreamingAgent {

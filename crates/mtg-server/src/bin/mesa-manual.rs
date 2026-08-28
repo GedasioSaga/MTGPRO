@@ -197,7 +197,7 @@ fn main() {
     for indice in &manuais {
         let (resp_tx, resp_rx) = std_mpsc::channel::<Resposta>();
         canais.insert(*indice, resp_tx);
-        ligacoes.push(LigacaoHumana { assento: *indice, respostas: resp_rx });
+        ligacoes.push(LigacaoHumana { assento: *indice, respostas: resp_rx, limite: args.limite });
     }
 
     let (tx, mut rx) = tokio::sync::mpsc::channel::<ServerFrame>(64);
@@ -722,6 +722,11 @@ struct Args {
     /// acrescenta uma linha ao arquivo, le de novo — que e o unico formato de
     /// sessao que ele tem. Sem isto, "agente joga partida" nao sai do papel.
     respostas: Option<PathBuf>,
+    /// Prazo de resposta dos assentos manuais. `None` usa os 120 s do humano.
+    ///
+    /// Agente pensa em dezenas de segundos; com o padrao, a reserva decidiria
+    /// no lugar dele e a partida deixaria de ser manual sem aparecer no placar.
+    limite: Option<std::time::Duration>,
 }
 
 impl Args {
@@ -741,6 +746,7 @@ impl Args {
         let mut formato = Format::Commander;
         let mut observer = None;
         let mut respostas = None;
+        let mut limite = None;
 
         while let Some(arg) = it.next() {
             match arg.as_str() {
@@ -760,6 +766,11 @@ impl Args {
                 }
                 "--respostas" => {
                     respostas = Some(PathBuf::from(valor(&mut it, "--respostas")?));
+                }
+                "--limite-s" => {
+                    let v = valor(&mut it, "--limite-s")?;
+                    let n = v.parse::<u64>().map_err(|_| format!("--limite-s precisa de segundos, veio '{v}'"))?;
+                    limite = Some(std::time::Duration::from_secs(n));
                 }
                 "--help" | "-h" => {
                     println!("{}", Args::uso());
@@ -784,7 +795,7 @@ impl Args {
             return Err(format!("mesa pede de {MIN_SEATS} a {MAX_SEATS} assentos; veio com {}", decks.len()));
         }
 
-        Ok(Args { decks, assentos, seed, formato, observer, respostas })
+        Ok(Args { decks, assentos, seed, formato, observer, respostas, limite })
     }
 }
 

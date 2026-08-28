@@ -785,7 +785,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     let ligacao = humano_pedido.map(|assento| {
                         let (tx, rx) = std::sync::mpsc::channel::<Resposta>();
                         respostas = Some(tx);
-                        LigacaoHumana { assento, respostas: rx }
+                        LigacaoHumana { assento, respostas: rx, limite: None }
                     });
                     if ligacao.is_none() {
                         // Partida anterior podia ter humano; esta não tem.

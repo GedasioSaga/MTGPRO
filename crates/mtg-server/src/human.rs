@@ -73,6 +73,12 @@ pub enum Resposta {
 /// `TableRequest` é as duas coisas — enfiá-lo lá dentro obrigaria a tirar os
 /// derives de um tipo que os testes usam bastante.
 pub struct LigacaoHumana {
+    /// Prazo de resposta deste assento. `None` usa `LIMITE_PADRAO`.
+    ///
+    /// Por assento, e não por mesa, porque uma mesa pode misturar gente e
+    /// agente: a pessoa quer os 120 s generosos, o agente precisa de mais
+    /// porque pensa devagar, e cada um estoura o seu sem contaminar o outro.
+    pub limite: Option<std::time::Duration>,
     /// Índice do assento na mesa, não `PlayerId`. É o mesmo índice de
     /// `TableRequest::seats`.
     pub assento: usize,
@@ -417,6 +423,21 @@ impl HumanAgent {
                 .to_string(),
         };
         let _ = self.saida.blocking_send(quadro);
+    }
+}
+
+impl HumanAgent {
+    /// Troca o prazo de resposta deste assento.
+    ///
+    /// Existe para o assento dirigido por AGENTE, que pensa em segundos ou
+    /// dezenas deles e estouraria os 120 s de `LIMITE_PADRAO` — e aí a reserva
+    /// decidiria, a partida deixaria de ser manual e ninguém notaria olhando o
+    /// placar. O padrão continua sendo o do humano de carne: generoso o
+    /// bastante para não jogar por ele, curto o bastante para uma aba fechada
+    /// não segurar a mesa para sempre.
+    pub fn com_limite(mut self, limite: Duration) -> HumanAgent {
+        self.limite = limite;
+        self
     }
 }
 
@@ -1325,7 +1346,7 @@ mod tests {
                 db,
                 req,
                 tx,
-                vec![LigacaoHumana { assento: 0, respostas }],
+                vec![LigacaoHumana { assento: 0, respostas, limite: None }],
             )
         });
 
