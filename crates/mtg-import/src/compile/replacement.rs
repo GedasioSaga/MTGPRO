@@ -25,6 +25,15 @@ pub(super) fn parse_replacement(lower: &str, original: &str) -> Parsed<Vec<Abili
     if let Some(found) = as_enters_choose_creature_type(lower, original) {
         return Ok(vec![found]);
     }
+    // "~ enters tapped and with three charge counters on it" (Sphere of the
+    // Suns, Noble's Purse): DUAS substituições impressas no mesmo parágrafo.
+    // Também fora de `REPLACEMENT_RULES` porque a tabela só tem espaço para uma
+    // habilidade por regra (`ReplacementRule` devolve `Option<Ability>`) — ver
+    // `enters_tapped_and_with_counters` para o porquê de aplicar as duas ser
+    // seguro.
+    if let Some(found) = enters_tapped_and_with_counters(lower, original) {
+        return Ok(found);
+    }
     for &rule in registry::REPLACEMENT_RULES {
         if let Some(found) = rule(lower, original) {
             return Ok(vec![found]);
@@ -271,6 +280,44 @@ fn enters_with_dynamic_counters(head: &str, set_phrase: &str, original: &str) ->
         replacement: Effect::Nothing,
         text: original.to_string(),
     }))
+}
+
+/// "~ enters tapped and with three charge counters on it" (Sphere of the
+/// Suns, Noble's Purse) — duas substituições de entrada impressas no mesmo
+/// parágrafo, e a mesma carta física.
+///
+/// Sozinha, `enters_tapped` reprovaria por causa do "and with ..." que sobra
+/// depois de "tapped", e `enters_with_counters` reprovaria por causa do
+/// "tapped and " que sobra antes de "with" — cada reconhecedor só lê metade da
+/// frase que a outra metade completa. Separar aqui e devolver as DUAS
+/// habilidades é seguro porque `engine/replacement.rs::candidates` já varre
+/// TODAS as `Ability::Replacement` do objeto que entra e aplica cada uma pelo
+/// seu próprio índice (CR 614.5 — nunca duas vezes a mesma); a nota de módulo
+/// ali mesmo documenta que "tapped" e "counters" mexem em campos disjuntos do
+/// evento, então a ordem entre as duas nunca muda o resultado.
+fn enters_tapped_and_with_counters(lower: &str, original: &str) -> Option<Vec<Ability>> {
+    let rest = lower
+        .strip_prefix("~ enters tapped and with ")
+        .or_else(|| lower.strip_prefix("~ enters the battlefield tapped and with "))?;
+    let (count_part, tail) = counters::split_counter_phrase(rest, " on ")?;
+    if !matches!(tail, "it" | "him" | "her") {
+        return None;
+    }
+    let (count_word, kind_word) = count_part.rsplit_once(' ')?;
+    let kind = counters::counter_kind(kind_word)?;
+    let n = parse_word_number(count_word)?;
+    Some(vec![
+        Ability::Replacement(ReplacementAbility {
+            event: ReplacementEvent::EntersTapped,
+            replacement: Effect::Nothing,
+            text: original.to_string(),
+        }),
+        Ability::Replacement(ReplacementAbility {
+            event: ReplacementEvent::EntersWithCounters(kind, Value::Const(n)),
+            replacement: Effect::Nothing,
+            text: original.to_string(),
+        }),
+    ])
 }
 
 #[cfg(test)]
@@ -616,6 +663,54 @@ mod tests {
     fn x_continua_fora_mesmo_na_forma_dinamica() {
         assert!(enters_with_counters(
             &"~ enters with x +1/+1 counters on it for each time it was kicked".to_lowercase(),
+            "irrelevante",
+        )
+        .is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // "~ enters tapped and with N <marcador> counter(s) on it" — duas
+    // substituições, um parágrafo (28/08/2026)
+    // -----------------------------------------------------------------------
+
+    /// Sphere of the Suns, pela porta da frente (`compile_card`): confirma que
+    /// o fio chega inteiro da tabela até o `CardDef`, com as DUAS habilidades —
+    /// não só que a função crua reconhece a frase.
+    #[test]
+    fn sphere_of_the_suns_entra_virada_e_com_marcadores() {
+        let out = super::super::compile_card(
+            &carta(
+                "Sphere of the Suns",
+                "Artifact",
+                "This artifact enters tapped and with three charge counters on it.\n\
+                 {T}, Remove a charge counter from this artifact: Add one mana of any color.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let vira = out
+            .def
+            .abilities
+            .iter()
+            .any(|a| matches!(a, Ability::Replacement(r) if r.event == ReplacementEvent::EntersTapped));
+        assert!(vira, "faltou a substituição de virar: {:?}", out.def.abilities);
+        let marca = out.def.abilities.iter().any(|a| {
+            matches!(
+                a,
+                Ability::Replacement(r)
+                    if r.event == ReplacementEvent::EntersWithCounters(CounterKind::Charge, Value::Const(3))
+            )
+        });
+        assert!(marca, "faltou a substituição de marcadores: {:?}", out.def.abilities);
+    }
+
+    /// "tapped unless" continua sendo a OUTRA regra: começa parecido ("enters
+    /// tapped"), mas "unless" não é "and with", e aceitar aqui trocaria uma
+    /// condição por uma substituição incondicional de marcadores.
+    #[test]
+    fn tapped_unless_nao_e_tapped_and_with() {
+        assert!(enters_tapped_and_with_counters(
+            &"~ enters tapped unless you control a plains".to_lowercase(),
             "irrelevante",
         )
         .is_none());
