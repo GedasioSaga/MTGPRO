@@ -3798,3 +3798,57 @@ fn subtipo_mount_reconhecido_na_disjuncao_com_vehicle() {
     );
     assert!(out.playable, "motivo: {:?}", out.reason);
 }
+
+/// "When this creature enters, destroy target token an opponent controls."
+/// (Kraul Whipcracker) — "token" é substantivo E adjetivo no léxico
+/// (`adjective_filter` também o reconhece, para "token creature"); o laço de
+/// `parse_noun_group` classificava pelo adjetivo primeiro e "target token"
+/// sobrava sem substantivo nenhum, motivo `sintagma 'token'`.
+#[test]
+fn substantivo_token_sozinho_vira_alvo() {
+    let out = compile_card(
+        &creature(
+            "Kraul Whipcracker",
+            "2",
+            "2",
+            "Reach\nWhen this creature enters, destroy target token an opponent controls.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(t) = out.def.abilities.iter().find_map(|a| match a {
+        Ability::Triggered(t) => Some(t),
+        _ => None,
+    }) else {
+        panic!("esperava gatilho: {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        t.effect,
+        Effect::Destroy { target: ObjRef::Target(0), no_regeneration: false }
+    );
+    assert_eq!(t.targets.len(), 1);
+    let TargetKind::Object(sel) = &t.targets[0].kind else {
+        panic!("esperava alvo de objeto: {:?}", t.targets[0].kind);
+    };
+    assert_eq!(sel.filter, Filter::Token);
+    assert_eq!(sel.owner_scope, Some(PlayerRef::Opponents));
+}
+
+/// "you may sacrifice a token" (Chitterspitter, primeira frase) — mesma
+/// palavra dual, agora dentro de um efeito opcional em vez de custo de alvo.
+/// A segunda frase da carta real ("If you do, put an acorn counter...") fica
+/// de fora de propósito: é um bloqueio de "if you do" em gatilho que não tem
+/// nada a ver com "token" — ver `ficou_de_fora`.
+#[test]
+fn substantivo_token_sozinho_dentro_de_efeito_opcional() {
+    let out = compile_card(
+        &card(
+            "Chitterspitter",
+            "Artifact",
+            "{2}",
+            "At the beginning of your upkeep, you may sacrifice a token.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+}

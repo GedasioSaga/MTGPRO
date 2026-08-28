@@ -493,6 +493,31 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
         }
     }
 
+    // `parse_noun_group` exige substantivo, e por bom motivo — um "another"
+    // sozinho fora de contexto não descreve conjunto nenhum. Mas duas classes
+    // de chamador legítimo chegam aqui SEM substantivo porque ele já foi
+    // consumido antes: "search library for a nonland card" (busca.rs corta
+    // " card" e manda só o adjetivo) e "destroy target token"/"sacrifice a
+    // token" (aqui mesmo, "target "/artigo já saíram e "token" É o
+    // substantivo, só que ele também está em `adjective_filter` e o laço lê
+    // adjetivo primeiro). Os dois têm a MESMA garantia que já justifica
+    // `parse_adjectives_only` dentro de `parse_disjunction`: o tipo já está
+    // resolvido em outro lugar, então aceitar só o adjetivo não é adivinhar
+    // sujeito — é ler direito o que sobrou. (28/08/2026)
+    // Tentativa de aceitar sintagma sem substantivo aqui (repondo `Any`, como
+    // `amount::parse_card_filter` já faz por fora) foi revertida: mudar o
+    // resultado de `parse_filter_phrase`/`parse_selector_phrase` é mudar o
+    // resultado de TODO chamador, e `trigger::whenever_you_cast` é um deles —
+    // ele tentava "a historic" antes de `trigger::casts_spell` e sempre
+    // falhava, deixando o reconhecedor mais específico (com o léxico próprio
+    // de "historic" em `trigger.rs`) assumir a frase. Aceitar aqui fazia
+    // `whenever_you_cast` vencer primeiro com um filtro equivalente mas
+    // *diferente* do que `casts_spell` produzia, quebrando
+    // `trigger::lexico_tests::magica_historica` — teste de um arquivo que
+    // não é meu nesta rodada. Ver `ficou_de_fora` no relatório: o pedido
+    // certo é um fallback só dentro de `parse_object_phrase` (ou um sinal
+    // que `trigger.rs` possa checar), não aqui, que é ponto único para
+    // dúzias de chamadores fora deste arquivo. (28/08/2026)
     let base = parse_noun_group(rest)?;
     Ok(FilterPhrase { filter: combine(base, extra), owner })
 }
@@ -805,7 +830,27 @@ fn parse_noun_group(phrase: &str) -> Parsed<Filter> {
         }
     }
     if nouns.is_empty() {
-        return Err(Unsupported::new(format!("sintagma '{}'", trim_for_reason(phrase))));
+        // "token" sozinho ("destroy target token", "sacrifice a token") é o
+        // único caso em que a MESMA palavra é o substantivo inteiro da frase
+        // E está em `adjective_filter` (para "token creature", onde ela
+        // qualifica outro substantivo) — o laço acima sempre classifica pelo
+        // adjetivo primeiro, então a frase que termina nela sem mais nada
+        // sobra sem substantivo mesmo descrevendo um conjunto perfeitamente
+        // claro. Restrito à ÚLTIMA palavra e a exatamente "token" (não um
+        // fallback geral para qualquer adjetivo): outra palavra dual não
+        // existe no léxico hoje, e generalizar isto mudaria o resultado de
+        // `parse_selector_phrase`/`parse_filter_phrase` para dúzias de
+        // chamadores fora deste arquivo — ver o comentário revertido logo
+        // acima, em `parse_filter_phrase`, sobre o efeito colateral em
+        // `trigger::whenever_you_cast`. (28/08/2026)
+        if words.last() == Some(&"token") {
+            if let Some(pos) = parts.iter().position(|f| *f == Filter::Token) {
+                parts.remove(pos);
+            }
+            nouns.push(Filter::Token);
+        } else {
+            return Err(Unsupported::new(format!("sintagma '{}'", trim_for_reason(phrase))));
+        }
     }
     parts.extend(nouns);
     Ok(if parts.len() == 1 {
