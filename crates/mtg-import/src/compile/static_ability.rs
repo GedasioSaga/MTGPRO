@@ -1056,7 +1056,17 @@ fn replace_leading_pronoun(condition: &str, subject: &str) -> String {
 /// "As long as enchanted creature is green, it gets +1/+1": o "it" é a criatura
 /// encantada, não a aura. Sem a troca o sujeito do corpo não é sintagma nenhum
 /// e a frase inteira cai.
+///
+/// "it's" (contração de "it is") precisa de tratamento à parte de "it ": a
+/// crase engole o espaço que os outros pronomes usam para separar o verbo, e
+/// "it's an artifact creature" não bate em nenhum `strip_prefix("it ")`. Sem
+/// esta forma, `becomes_type` nunca via o corpo de War Balloon e Weatherlight
+/// Compleated — o pronome ficava intacto e "it's an artifact creature" não é
+/// sintagma de sujeito nenhum. (28/08/2026)
 fn resolve_pronoun(body: &str, antecedent: &str) -> String {
+    if let Some(rest) = body.strip_prefix("it's ") {
+        return format!("{antecedent} is {rest}");
+    }
     for pronoun in ["it ", "he ", "she "] {
         if let Some(rest) = body.strip_prefix(pronoun) {
             return format!("{antecedent} {rest}");
