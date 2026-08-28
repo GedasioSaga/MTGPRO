@@ -1102,10 +1102,19 @@ pub(super) fn player_event(lower: &str) -> Option<(TriggerCondition, &str, bool)
     // Sacrificar é ação do jogador, e o motor emite `GameEvent::Sacrificed`
     // tanto no pagamento de custo (`engine/cast.rs`) quanto no efeito
     // (`engine/resolve.rs`). Só se sacrifica o que se controla (CR 701.17a),
-    // então o dono do seletor é sempre `You`.
-    if let Some(phrase) = clause.strip_prefix("you sacrifice ") {
+    // então quem sacrifica é sempre o dono do seletor — "you"/"an
+    // opponent"/"a player" mudam QUEM, nunca a regra em si. Mayhem Devil e
+    // Carmen, Cruel Skymarcher (cartas reais do catálogo) usam a forma "a
+    // player sacrifices", que antes ficava de fora porque só "you sacrifice"
+    // tinha reconhecedor. (28/08/2026)
+    for (prefix, who) in [
+        ("you sacrifice ", PlayerRef::You),
+        ("an opponent sacrifices ", PlayerRef::Opponents),
+        ("a player sacrifices ", PlayerRef::Each),
+    ] {
+        let Some(phrase) = clause.strip_prefix(prefix) else { continue };
         if let Some(mut sel) = subject(phrase) {
-            sel.owner_scope = Some(PlayerRef::You);
+            sel.owner_scope = Some(who);
             // Mesma regra de `subject_permanent_event`: só a própria carta
             // segue disparando de fora do campo (CR 603.6c). Deixar `true` para
             // um seletor livre faria a habilidade disparar para sempre do
@@ -2058,5 +2067,26 @@ mod lexico_tests {
                 TriggerCondition::Attacks(Selector::battlefield(Filter::AttachedHost)),
             ])
         );
+    }
+
+    /// Mayhem Devil (carta real do catálogo): "a player sacrifices" é o
+    /// mesmo evento de "you sacrifice", só que quem sacrifica pode ser
+    /// qualquer jogador — CR 701.17a garante que é sempre o PRÓPRIO
+    /// permanente de quem sacrifica, então o dono do seletor segue quem a
+    /// frase nomeia.
+    #[test]
+    fn sacrificio_de_qualquer_jogador_vira_evento_de_sacrificio() {
+        let t = gatilho("whenever a player sacrifices a permanent, ~ deals 1 damage to any target");
+        let TriggerCondition::Sacrificed(sel) = t.trigger else {
+            panic!("não virou evento de sacrifício")
+        };
+        assert_eq!(sel.owner_scope, Some(PlayerRef::Each));
+        assert!(!t.triggers_from_graveyard);
+
+        let do_oponente = gatilho("whenever an opponent sacrifices a creature, draw a card");
+        let TriggerCondition::Sacrificed(sel) = do_oponente.trigger else {
+            panic!("não virou evento de sacrifício")
+        };
+        assert_eq!(sel.owner_scope, Some(PlayerRef::Opponents));
     }
 }
