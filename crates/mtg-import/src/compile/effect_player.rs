@@ -13,6 +13,7 @@ use mtg_core::ir::{ColorPool, Effect, Filter, PlayerRef, Selector, Value, ZoneSc
 use crate::parse::{parse_mana_cost, Parsed};
 
 use super::amount::{parse_amount, parse_card_count, parse_card_filter, split_count};
+use super::effect;
 use super::registry;
 use super::selector::{parse_filter_phrase, parse_player_phrase, parse_selector_phrase};
 use super::targets::Targets;
@@ -62,11 +63,14 @@ const SUBJECTS: &[&str] = &[
     "defending player ",
 ];
 
-/// Verbos que abrem cláusula de efeito de jogador SEM reabrir o sujeito — o
-/// mesmo prefixo, em cada item, que a função correspondente em `PLAYER_RULES`
+/// Verbos que abrem cláusula de efeito de jogador SEM reabrir o sujeito —
+/// quase sempre o mesmo prefixo que a função correspondente em `PLAYER_RULES`
 /// aceita sozinha. Existe só para achar fronteira de cláusula numa lista
 /// encadeada ("descarta duas cartas, mói uma, e perde 1 de vida"); quem
-/// reconhece o efeito em si continua sendo `registry::PLAYER_RULES`.
+/// reconhece o efeito em si continua sendo `registry::PLAYER_RULES` — com UMA
+/// exceção: "create"/"creates" é fronteira de cláusula desta família, mas o
+/// reconhecedor é de outra (`effect_object::create_token`, via o atalho em
+/// `parse_player_sentence`). Ver o comentário junto da entrada abaixo.
 const CLAUSE_VERBS: &[&str] = &[
     "draws ",
     "draw ",
@@ -84,6 +88,16 @@ const CLAUSE_VERBS: &[&str] = &[
     "surveil ",
     "sacrifices ",
     "sacrifice ",
+    // "you lose 1 life and create a Treasure token" (Namazu Trader, Ramirez
+    // DePietro): o verbo em si não é desta família — quem reconhece
+    // `create ...` é `effect_object::create_token` —, mas a fronteira de
+    // cláusula É. Sem esta entrada `classify_clause` reprovava a lista
+    // INTEIRA (a exigência de que todas as partes classifiquem é
+    // tudo-ou-nada), e "lose 1 life and create a token" nunca chegava a
+    // separar as duas orações. Ver o `match` em `parse_player_sentence` para
+    // onde "create ..." de fato resolve.
+    "creates ",
+    "create ",
 ];
 
 /// Uma cláusula dentro de uma lista de efeitos do mesmo período.
@@ -308,15 +322,28 @@ pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<E
                     }
                     match matched {
                         Some(effect) => effect,
-                        // `classify_clause` só aceita texto que começa com um
-                        // dos verbos de `CLAUSE_VERBS`, e cada um desses
-                        // verbos tem uma função correspondente em
-                        // `PLAYER_RULES` que SEMPRE decide (aceita ou
-                        // reprova) ao ver o prefixo — nunca devolve `None`
-                        // depois de aceitar o prefixo. Chegar aqui sem
-                        // `matched` seria a lista de verbos e a tabela de
-                        // regras terem divergido; melhor render a carta
-                        // inteira não jogável do que arriscar meia lista.
+                        // Toda entrada de `CLAUSE_VERBS` tem uma função
+                        // correspondente em `PLAYER_RULES` — EXCETO
+                        // "create"/"creates", que é fronteira de cláusula
+                        // desta família mas reconhecedor de outra
+                        // (`effect_object::create_token`). Só é seguro
+                        // reaproveitar o dispatcher inteiro
+                        // (`effect::parse_sentence`) quando o sujeito É
+                        // "você": `create_token` sempre atribui a ficha a
+                        // "você" (CR não muda isso por texto nenhum, é o
+                        // comportamento fixo da função), e aqui o texto já
+                        // GARANTE que o sujeito É "você" — sujeito diferente
+                        // faria a ficha do oponente nascer do seu lado, e
+                        // fica de fora. Qualquer OUTRO verbo sem `matched`
+                        // seria a lista e a tabela terem divergido de
+                        // verdade; melhor reprovar a carta inteira do que
+                        // arriscar meia lista.
+                        None if player == PlayerRef::You && text.starts_with("create") => {
+                            match effect::parse_sentence(text, t) {
+                                Ok(effect) => effect,
+                                Err(_) => return Ok(None),
+                            }
+                        }
                         None => return Ok(None),
                     }
                 }
@@ -1120,6 +1147,50 @@ mod tests {
         let mut t = Targets::default();
         assert_eq!(
             parse_compound_subject("you and target opponent each create a treasure token", &mut t)
+                .unwrap(),
+            None
+        );
+    }
+
+    /// Recorte de Namazu Trader: "você" perde vida e cria uma ficha na mesma
+    /// oração — o verbo "create" não é desta família (é
+    /// `effect_object::create_token`), mas a cláusula precisa achar a
+    /// fronteira mesmo assim. Confere só a forma (`Sequence` de dois passos,
+    /// o segundo sendo `CreateToken` de "você") em vez do `TokenSpec` inteiro
+    /// — o corpo da ficha é teste de `effect_object`, não desta família.
+    #[test]
+    fn clausula_de_criar_ficha_reaproveita_o_despachante_inteiro() {
+        let mut t = Targets::default();
+        let effect = parse_player_sentence("you lose 1 life and create a treasure token", &mut t)
+            .unwrap()
+            .unwrap_or_else(|| panic!("frase nao virou efeito"));
+        match effect {
+            Effect::Sequence(steps) if steps.len() == 2 => {
+                assert_eq!(
+                    steps[0],
+                    Effect::LoseLife { amount: Value::Const(1), player: PlayerRef::You }
+                );
+                match &steps[1] {
+                    Effect::CreateToken { controller, count, .. } => {
+                        assert_eq!(*controller, PlayerRef::You);
+                        assert_eq!(*count, Value::Const(1));
+                    }
+                    other => panic!("esperava CreateToken, veio {other:?}"),
+                }
+            }
+            other => panic!("esperava Sequence de dois passos, veio {other:?}"),
+        }
+    }
+
+    /// Negativo: o mesmo texto com sujeito "target opponent" não pode cair no
+    /// mesmo atalho — `create_token` sempre atribui a ficha a "você", e
+    /// aplicá-la ao oponente criaria a ficha do lado errado. Melhor a carta
+    /// inteira continuar reprovando.
+    #[test]
+    fn clausula_de_criar_ficha_com_sujeito_diferente_de_voce_nao_compila() {
+        let mut t = Targets::default();
+        assert_eq!(
+            parse_player_sentence("target opponent loses 1 life and creates a treasure token", &mut t)
                 .unwrap(),
             None
         );
