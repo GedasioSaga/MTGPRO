@@ -385,7 +385,7 @@ fn despluraliza(part: &str, terceira: &str, imperativo: &str) -> String {
 /// terreno básico).
 fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
     let trimmed = phrase.trim();
-    // A quantidade some ser "X" pago no lançamento (CR 107.3h): a cláusula
+    // A quantidade NÃO é o "X" pago no lançamento (CR 107.3h): a cláusula
     // "where x is ..." amarra o valor na MESMA frase, do mesmo jeito que
     // `amount::parse_amount` já lê para todo efeito comum ("scry x, where x
     // is..."). Reaproveitar aquela função é o que evita duplicar o léxico de
