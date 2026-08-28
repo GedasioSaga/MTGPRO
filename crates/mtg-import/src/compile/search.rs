@@ -390,7 +390,14 @@ fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
     // procuraria uma carta que não existe e a busca voltaria vazia em
     // silêncio, sempre, que é o erro que este compilador não pode cometer.
     if let Some(nomes) = rest.strip_prefix("card named ") {
-        if nomes.contains('~') {
+        // "Alpine Watchdog and/or a card named Igneous Cur" NÃO é "X or Y": são
+        // DUAS buscas por nome independentes (você pode achar uma, a outra, ou
+        // as duas), não uma alternativa dentro de uma busca só. "and/or" não
+        // tem espaço antes do "or" e por isso não casa o separador abaixo — sem
+        // este guarda, a frase inteira viraria um `Filter::HasName` com a
+        // segunda cláusula colada dentro do nome, que não bate com carta
+        // nenhuma e faria a busca voltar vazia sempre, em silêncio.
+        if nomes.contains('~') || nomes.contains("and/or") || nomes.contains("card named") {
             return Err(Unsupported::new(format!("busca por '{}'", trim_for_reason(rest))));
         }
         let mut alternativas = nomes.split(" or ").map(|n| n.trim().to_string());

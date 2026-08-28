@@ -1645,6 +1645,26 @@ fn buscar_carta_por_nome_de_si_mesma_fica_fora() {
     assert!(!out.playable, "\"~\" não é o nome verdadeiro da carta");
 }
 
+/// "and/or" entre duas cláusulas de nome não é "X or Y" — Alpine Houndmaster
+/// tem DUAS buscas independentes, não uma alternativa. Achado ao medir o
+/// catálogo inteiro (28/08/2026): sem este teste a carta compilava com
+/// `Filter::HasName("alpine watchdog and/or a card named igneous cur")`, que
+/// não bate com carta nenhuma e faria a busca voltar vazia sempre, em
+/// silêncio — o erro que este compilador não pode cometer.
+#[test]
+fn buscar_duas_cartas_por_nome_com_and_or_fica_fora() {
+    let out = compile_card(
+        &creature(
+            "Alpine Houndmaster",
+            "2",
+            "2",
+            "When this creature enters, you may search your library for a card named Alpine Watchdog and/or a card named Igneous Cur, reveal them, put them into your hand, then shuffle.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "\"and/or\" não é alternativa dentro de uma busca só");
+}
+
 /// Dano por frase em vez de número: o valor é lido do estado na resolução.
 #[test]
 fn dano_igual_ao_poder_vira_valor_calculado() {
