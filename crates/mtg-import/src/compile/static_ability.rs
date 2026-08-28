@@ -1510,7 +1510,18 @@ pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static 
         return Some((Condition::Not(Box::new(Condition::Exists(selector))), Some(SELF_PHRASE)));
     }
     if let Some(rest) = t.strip_prefix("you have ") {
-        return player_condition(rest).map(|c| (c, Some(SELF_PHRASE)));
+        return player_condition(rest, PlayerRef::You).map(|c| (c, Some(SELF_PHRASE)));
+    }
+    // "an opponent has 10 or less life" / "... eight or more cards in their
+    // graveyard" / "... no cards in hand" (28/08/2026): o mesmo léxico de
+    // "you have ", só que sobre o OPONENTE — vida, mão e cemitério dele, não
+    // do controlador. `graveyard_condition_for` entra por causa do pronome:
+    // "in their graveyard" é o único jeito de o oráculo falar do cemitério de
+    // outro jogador.
+    if let Some(rest) = t.strip_prefix("an opponent has ") {
+        let condition = player_condition(rest, PlayerRef::Opponents)
+            .or_else(|| graveyard_condition_for(rest, PlayerRef::Opponents, " in their graveyard"));
+        return condition.map(|c| (c, Some(SELF_PHRASE)));
     }
     if let Some(rest) = t.strip_prefix("there are ") {
         // "there are exactly three tide counters on ~" (Homarid, Tidal
@@ -1631,11 +1642,14 @@ fn planeswalker_name_filter(phrase: &str) -> Option<Filter> {
     ]))
 }
 
-/// "seven or more cards in hand", "no cards in hand", "30 or more life".
-fn player_condition(rest: &str) -> Option<Condition> {
+/// "seven or more cards in hand", "no cards in hand", "30 or more life", já
+/// com o jogador (`who`) resolvido — "you have " liga aqui com `You`, "an
+/// opponent has " (28/08/2026) com `Opponents`. A frase em si não diz de quem
+/// é a vida ou a mão; isso é o verbo ("have"/"has") que a chamada já consumiu.
+fn player_condition(rest: &str, who: PlayerRef) -> Option<Condition> {
     let rest = rest.trim();
     if rest == "no cards in hand" {
-        let hand = Value::CardsInHandOf(PlayerRef::You);
+        let hand = Value::CardsInHandOf(who);
         return Some(Condition::Compare(hand, Cmp::Eq, Value::Const(0)));
     }
     for (marker, cmp) in [(" or more ", Cmp::Ge), (" or fewer ", Cmp::Le), (" or less ", Cmp::Le)]
@@ -1643,8 +1657,8 @@ fn player_condition(rest: &str) -> Option<Condition> {
         let Some((count, what)) = rest.split_once(marker) else { continue };
         let n = parse_word_number(count)?;
         let value = match what.trim() {
-            "life" => Value::LifeOf(PlayerRef::You),
-            "cards in hand" => Value::CardsInHandOf(PlayerRef::You),
+            "life" => Value::LifeOf(who),
+            "cards in hand" => Value::CardsInHandOf(who),
             _ => return None,
         };
         return Some(Condition::Compare(value, cmp, Value::Const(n)));
@@ -1652,26 +1666,36 @@ fn player_condition(rest: &str) -> Option<Condition> {
     None
 }
 
-/// "seven or more cards in your graveyard" — o Limiar e parentes.
+/// "seven or more cards in your graveyard" — o Limiar e parentes. `who` e
+/// `suffix` resolvem de quem é o cemitério: "in your graveyard" (`You`) ou
+/// "in their graveyard" (`Opponents`, 28/08/2026) — o sufixo entra por
+/// parâmetro porque o pronome muda com o jogador e o corte por
+/// `strip_suffix` precisa do texto exato.
 ///
 /// "five or more mana values among cards in your graveyard" e "four or more card
 /// types among cards in your graveyard" ficam de fora de propósito: as duas
 /// pedem contagem de valores DISTINTOS, e `Value::Count` conta objetos.
 /// Compilá-las daria um número maior que o certo em toda partida.
-fn graveyard_condition(rest: &str) -> Option<Condition> {
+fn graveyard_condition_for(rest: &str, who: PlayerRef, suffix: &str) -> Option<Condition> {
     for (marker, cmp) in [(" or more ", Cmp::Ge), (" or fewer ", Cmp::Le)] {
         let Some((count, tail)) = rest.split_once(marker) else { continue };
         let n = parse_word_number(count)?;
-        let noun = tail.strip_suffix(" in your graveyard")?;
+        let noun = tail.strip_suffix(suffix)?;
         if noun.contains(" among ") {
             return None;
         }
         let filter = graveyard_noun_filter(noun)?;
-        let selector =
-            Selector { zone: ZoneScope::Graveyard, filter, owner_scope: Some(PlayerRef::You), max: None };
+        let selector = Selector { zone: ZoneScope::Graveyard, filter, owner_scope: Some(who), max: None };
         return Some(Condition::Compare(Value::Count(selector), cmp, Value::Const(n)));
     }
     None
+}
+
+/// Atalho do caso "in your graveyard" (`You`), que é o único que existia até
+/// 28/08/2026 — mantido para não reescrever os dois lugares que já chamavam
+/// esta função pelo nome antigo.
+fn graveyard_condition(rest: &str) -> Option<Condition> {
+    graveyard_condition_for(rest, PlayerRef::You, " in your graveyard")
 }
 
 /// "exactly one tide counter on ~" / "exactly three tide counters on ~"
@@ -1927,6 +1951,37 @@ mod as_long_as_tests {
             Condition::Exists(Selector::battlefield(Filter::HasType(CardType::Artifact)).yours())
         );
         assert_eq!(a.affects, Selector::battlefield(Filter::IsSelf));
+    }
+
+    /// Ruthless Cullblade / Jace's Phantasm / Bloodghast: "as long as an
+    /// opponent has <vida ou mão ou cemitério>" — o mesmo léxico de "you
+    /// have ", nunca lido antes sobre o OPONENTE.
+    #[test]
+    fn condicao_sobre_vida_e_mao_do_oponente() {
+        let a = compile("~ gets +2/+1 as long as an opponent has 10 or less life");
+        assert_eq!(
+            a.condition,
+            Condition::Compare(Value::LifeOf(PlayerRef::Opponents), Cmp::Le, Value::Const(10))
+        );
+        let a = compile("~ gets +3/+3 as long as an opponent has ten or more cards in their graveyard");
+        assert_eq!(
+            a.condition,
+            Condition::Compare(
+                Value::Count(Selector {
+                    zone: ZoneScope::Graveyard,
+                    filter: Filter::Any,
+                    owner_scope: Some(PlayerRef::Opponents),
+                    max: None,
+                }),
+                Cmp::Ge,
+                Value::Const(10)
+            )
+        );
+        let a = compile("~ gets +3/+3 as long as an opponent has no cards in hand");
+        assert_eq!(
+            a.condition,
+            Condition::Compare(Value::CardsInHandOf(PlayerRef::Opponents), Cmp::Eq, Value::Const(0))
+        );
     }
 
     /// Solitary Camel: "~ has lifelink as long as you control a Desert or
