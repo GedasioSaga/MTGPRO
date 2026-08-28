@@ -29,8 +29,31 @@ use super::text::color_by_name;
 
 pub(super) fn parse_triggered(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
     let normalized = normalize_self_subject(lower);
+    // "This ability triggers only once each turn." impresso como FRASE À
+    // PARTE no fim do parágrafo (CR 603.3), e não como cláusula dentro da
+    // oração do gatilho — por isso sai ANTES de tudo, e não dentro de
+    // `strip_once_per_turn`, que só olha a oração. Sem tirar esta frase daqui,
+    // `parse_effect_block` a recebia como se fosse mais um EFEITO: nenhum
+    // `SENTENCE_RULE` entende "this ability triggers only once each turn"
+    // como algo que se executa em partida, porque não é efeito — é RESTRIÇÃO
+    // de disparo, o mesmo campo `once_per_turn` que a habilidade já carrega.
+    // Medido sobre o catálogo: 125 cartas usam esta frase, e nenhuma delas era
+    // jogável antes desta regra. (28/08/2026)
+    let (normalized, once_per_turn_suffix) = strip_once_per_turn_suffix(normalized);
+    // "Um ou mais X fizeram evento" com o teto acima é observacionalmente
+    // idêntico a "X fez evento" (singular) com o MESMO teto: o motor dispara
+    // por objeto, não por lote, mas o teto barra a segunda ativação da mesma
+    // vez (e de qualquer vez seguinte no turno) — não importa se um objeto
+    // satisfez o evento ou cinco ao mesmo tempo, o resultado em partida é o
+    // mesmo, uma vez só. SEM o teto isto seria falso (um lote simultâneo
+    // dispararia o efeito uma vez por objeto, e não uma vez pelo lote), e por
+    // isso a reescrita só roda quando `once_per_turn_suffix` já confirmou o
+    // teto. (28/08/2026)
+    let normalized =
+        if once_per_turn_suffix { singularize_one_or_more(normalized) } else { normalized };
     let (clause, intervening_if) = split_intervening_condition(&normalized);
-    let (clause, once_per_turn) = strip_once_per_turn(clause);
+    let (clause, once_per_turn_clause) = strip_once_per_turn(clause);
+    let once_per_turn = once_per_turn_suffix || once_per_turn_clause;
     let Some((trigger, rest, from_graveyard)) = parse_trigger_condition(&clause) else {
         return Ok(Vec::new());
     };
@@ -77,6 +100,65 @@ fn strip_once_per_turn(clause: Cow<'_, str>) -> (Cow<'_, str>, bool) {
     let mut owned = clause.into_owned();
     owned.replace_range(cut..cut + MARKER.len(), "");
     (Cow::Owned(owned), true)
+}
+
+/// "Whenever X, EFEITO. This ability triggers only once each turn." — a
+/// mesma trava de `strip_once_per_turn`, só que impressa como frase própria
+/// no fim do parágrafo em vez de cláusula dentro da oração do gatilho (CR
+/// 603.3 permite as duas formas). `text::paragraphs` já cortou o ponto final
+/// do parágrafo inteiro antes daqui, então a frase, quando existe, é
+/// literalmente o SUFIXO do texto — não precisa achar vírgula nem checar o
+/// que sobra depois dela.
+fn strip_once_per_turn_suffix(lower: Cow<'_, str>) -> (Cow<'_, str>, bool) {
+    const SUFFIX: &str = ". this ability triggers only once each turn";
+    match lower {
+        Cow::Borrowed(s) => match s.strip_suffix(SUFFIX) {
+            Some(rest) => (Cow::Owned(rest.to_string()), true),
+            None => (Cow::Borrowed(s), false),
+        },
+        Cow::Owned(mut s) => {
+            if s.ends_with(SUFFIX) {
+                s.truncate(s.len() - SUFFIX.len());
+                (Cow::Owned(s), true)
+            } else {
+                (Cow::Owned(s), false)
+            }
+        }
+    }
+}
+
+/// Tira "one or more " do sujeito e devolve o verbo ao singular — a MESMA
+/// forma que os reconhecedores de sujeito livre já falam ("another creature
+/// **dies**", não "creatures **die**"). Só o verbo no INÍCIO da oração conta:
+/// "whenever you discard one or more cards" tem a marca depois do verbo,
+/// modificando o OBJETO de "discard", não o sujeito do gatilho — esse caso
+/// pede reescrita própria e fica de fora desta rodada (ver `ficou_de_fora`).
+/// Chamada só quando `strip_once_per_turn_suffix` já confirmou o teto de uma
+/// vez por turno, que é o que torna a troca de lote por objeto único segura.
+fn singularize_one_or_more(lower: Cow<'_, str>) -> Cow<'_, str> {
+    const MARKERS: &[(&str, &str)] = &[
+        (" enter the battlefield, ", " enters the battlefield, "),
+        (" enter, ", " enters, "),
+        (" die, ", " dies, "),
+        (" attack, ", " attacks, "),
+        (" block, ", " blocks, "),
+        (" leave the battlefield, ", " leaves the battlefield, "),
+    ];
+    for prefix in ["whenever ", "when "] {
+        let Some(rest) = lower.strip_prefix(prefix) else { continue };
+        let Some(rest) = rest.strip_prefix("one or more ") else { continue };
+        for (plural, singular) in MARKERS {
+            let Some(cut) = rest.find(plural) else { continue };
+            let mut out = String::with_capacity(lower.len());
+            out.push_str(prefix);
+            out.push_str(&rest[..cut]);
+            out.push_str(singular);
+            out.push_str(&rest[cut + plural.len()..]);
+            return Cow::Owned(out);
+        }
+        break;
+    }
+    lower
 }
 
 /// Substantivos com que a carta fala de SI MESMA e que `compile::text` ainda
@@ -190,7 +272,27 @@ fn split_intervening_condition(lower: &str) -> (Cow<'_, str>, Condition) {
     if let Some(found) = turn_restriction(lower) {
         return found;
     }
+    if let Some(cond) = damage_target_is_creature(lower) {
+        return (Cow::Borrowed(lower), cond);
+    }
     (Cow::Borrowed(lower), Condition::Always)
+}
+
+/// "Whenever ~ deals combat damage to a creature, ..." — o TIPO do alvo não é
+/// campo de `TriggerCondition::DealsCombatDamage`: o `Selector` ali filtra
+/// quem CAUSA o dano (a fonte, sempre), não quem recebe. O motor guarda quem
+/// recebeu em `TriggerContext::trigger_source` (`engine/triggers.rs`, o
+/// "objeto secundário do evento" — aqui, o alvo), e é dali que
+/// `Condition::Matches` lê. Mesma técnica de `turn_restriction`, para uma
+/// exigência que o evento por si não filtra: sem isto a habilidade dispararia
+/// também contra planeswalker e batalha, porque o motor emite o mesmo
+/// `GameEvent::DamageDealt` para os três tipos de alvo que não são jogador.
+/// (28/08/2026)
+fn damage_target_is_creature(lower: &str) -> Option<Condition> {
+    const MARKER: &str = " deals combat damage to a creature, ";
+    lower
+        .contains(MARKER)
+        .then(|| Condition::Matches(ObjRef::TriggerSource, Filter::HasType(CardType::Creature)))
 }
 
 /// "Whenever you cast a spell **during an opponent's turn**, ..." — o mesmo
@@ -695,6 +797,18 @@ const EVENT_TAILS: &[(&str, EventBuild, bool)] = &[
     // que é sempre oponente de quem controla a fonte (CR 506.2/510.1) — a
     // redação "an opponent" descreve exatamente o mesmo evento.
     (" deals combat damage to an opponent, ", TriggerCondition::DealsCombatDamageToPlayer, false),
+    // "Defending player" é só outro nome do jogador que "a player"/"an
+    // opponent" já descrevem aqui: dano de combate só alcança o jogador
+    // DEFENSOR (CR 506.2/510.1), então a redação não muda o `TriggerCondition`.
+    (" deals combat damage to defending player, ", TriggerCondition::DealsCombatDamageToPlayer, false),
+    // "To a creature" filtra o TIPO do alvo, e `DealsCombatDamage` não tem
+    // esse campo (o `Selector` ali filtra quem CAUSA o dano, não quem
+    // recebe) — por isso o filtro vem de fora, em `split_intervening_condition`
+    // (`damage_target_is_creature`), como `intervening_if` sobre
+    // `ObjRef::TriggerSource`. A entrada abaixo só cuida de reconhecer a
+    // CONDIÇÃO base; a exigência de tipo é responsabilidade de outra função,
+    // e as duas juntas é que ficam fiéis à carta. (28/08/2026)
+    (" deals combat damage to a creature, ", TriggerCondition::DealsCombatDamage, false),
     // Sem "to a player"/"to a creature": o dano pode ir para QUALQUER coisa —
     // jogador, criatura bloqueadora ou planeswalker/batalha atacado sem
     // bloqueio —, e o motor não emite o mesmo evento para as duas famílias de
@@ -705,9 +819,10 @@ const EVENT_TAILS: &[(&str, EventBuild, bool)] = &[
     // junta os dois com `Any`: cada instância de dano dispara só UM dos dois,
     // então a soma não faz o gatilho disparar mais vezes do que a carta manda,
     // só alcança o alvo que o evento realmente teve. Vem DEPOIS das formas "to
-    // a player"/"to an opponent" só por convenção de ordem — `find` por
-    // substring nunca deixaria esta roubar aquelas, porque a vírgula que fecha
-    // esta tem de vir logo depois de "damage", sem "to ..." no meio.
+    // a player"/"to an opponent"/"to a creature"/"to defending player" só por
+    // convenção de ordem — `find` por substring nunca deixaria esta roubar
+    // aquelas, porque a vírgula que fecha esta tem de vir logo depois de
+    // "damage", sem "to ..." no meio.
     (" deals combat damage, ", deals_combat_damage_any, false),
     (" enters the battlefield, ", TriggerCondition::EntersBattlefield, false),
     (" enters, ", TriggerCondition::EntersBattlefield, false),
@@ -1638,5 +1753,91 @@ mod lexico_tests {
         // exato, sem precisar somar os dois.
         let a_jogador = gatilho("whenever ~ deals combat damage to a player, draw a card");
         assert_eq!(a_jogador.trigger, TriggerCondition::DealsCombatDamageToPlayer(self_sel()));
+    }
+
+    /// Mary Jane Watson e Elrond, Moon-Reader (cartas reais do catálogo): a
+    /// frase "This ability triggers only once each turn." aparece separada
+    /// do resto por ponto final, não dentro da oração do gatilho — por isso
+    /// precisa de um corte próprio, feito ANTES de qualquer reconhecedor
+    /// rodar. Sem ele as duas reprovavam com `frase 'this ability triggers
+    /// only once each'`, porque `parse_effect_block` recebia a frase de
+    /// restrição como se fosse mais um efeito.
+    #[test]
+    fn frase_de_restricao_no_fim_do_paragrafo_vira_once_per_turn() {
+        let t = gatilho("whenever a spider you control enters, draw a card. this ability triggers only once each turn");
+        let mut esperado = Selector::battlefield(Filter::HasSubtype("Spider".to_string()));
+        esperado.owner_scope = Some(PlayerRef::You);
+        assert_eq!(t.trigger, TriggerCondition::EntersBattlefield(esperado));
+        assert!(t.once_per_turn);
+        assert_eq!(
+            t.effect,
+            mtg_core::ir::Effect::DrawCards { count: mtg_core::ir::Value::Const(1), player: PlayerRef::You }
+        );
+
+        let ativacao = gatilho(
+            "whenever you activate an ability of a creature, draw a card. this ability triggers only once each turn",
+        );
+        assert!(ativacao.once_per_turn);
+        assert!(matches!(ativacao.trigger, TriggerCondition::AbilityActivated(_)));
+
+        // A frase só sai quando fecha o PARÁGRAFO inteiro: sobrar texto
+        // depois dela (não deveria acontecer, mas a guarda é a mesma cautela
+        // de `strip_once_per_turn`) faz o corte não rodar — a frase de
+        // restrição segue no meio do corpo e derruba a compilação do EFEITO,
+        // não do gatilho (que aqui é reconhecido normalmente). O resultado
+        // continua sendo carta reprovada, só que por outro motivo: melhor que
+        // cortar a frase errada e mentir que ela é a restrição.
+        let sobrou_texto = parse_triggered(
+            "whenever ~ enters, this ability triggers only once each turn. draw a card",
+            "x",
+        );
+        assert!(sobrou_texto.is_err(), "{sobrou_texto:?}");
+    }
+
+    /// Storrev e Bilbo ficam de fora de propósito ("a player or planeswalker",
+    /// "a player or battle"): `DealsCombatDamage` só filtra quem CAUSA o dano,
+    /// não quem recebe, e o motor emite o MESMO evento para dano a criatura,
+    /// planeswalker e batalha — somar `DealsCombatDamageToPlayer` a ele para
+    /// cobrir planeswalker faria a habilidade disparar também contra
+    /// bloqueadora, coisa que a carta não manda (visto com trample). "A
+    /// creature" sozinho não tem essa ambiguidade: o alvo do dano é o único
+    /// participante que falta filtrar, e `Condition::Matches` sobre
+    /// `ObjRef::TriggerSource` (o "objeto secundário do evento", que aqui é o
+    /// alvo) resolve isso com fidelidade — é o mesmo objeto que
+    /// `engine/triggers.rs` já guarda para este evento.
+    #[test]
+    fn dano_de_combate_a_criatura_filtra_pelo_tipo_do_alvo() {
+        // Mirri the Cursed (carta real do catálogo).
+        let t = gatilho("whenever ~ deals combat damage to a creature, put a +1/+1 counter on ~");
+        assert_eq!(t.trigger, TriggerCondition::DealsCombatDamage(self_sel()));
+        assert_eq!(
+            t.intervening_if,
+            Condition::Matches(ObjRef::TriggerSource, Filter::HasType(CardType::Creature))
+        );
+
+        // "To a player or planeswalker" continua sem reconhecedor: o IR não
+        // distingue o tipo do alvo dentro de `DealsCombatDamage`.
+        assert!(nao_reconhecido(
+            "whenever ~ deals combat damage to a player or planeswalker, draw a card"
+        ));
+    }
+
+    /// Electryte (carta real do catálogo): "defending player" é só outro
+    /// nome para o mesmo jogador que "a player"/"an opponent" já descrevem
+    /// neste evento — dano de combate só vai ao jogador DEFENSOR (CR
+    /// 506.2/510.1), então não muda o `TriggerCondition`, só a redação. O
+    /// corpo real de Electryte ("it deals damage equal to its power to each
+    /// blocking creature") continua fora por um motivo À PARTE, de outra
+    /// família (nenhum `SENTENCE_RULE` de `effect.rs` entende "to each
+    /// blocking creature" como seletor de alvo) — por isso o corpo aqui usa
+    /// o mesmo efeito de "defending player" já provado em
+    /// `jogador_defensor_descarta_carta_real`, só para isolar o que É desta
+    /// família: o reconhecimento do próprio gatilho.
+    #[test]
+    fn dano_de_combate_ao_jogador_defensor() {
+        let t = gatilho(
+            "whenever ~ deals combat damage to defending player, defending player discards a card",
+        );
+        assert_eq!(t.trigger, TriggerCondition::DealsCombatDamageToPlayer(self_sel()));
     }
 }
