@@ -388,6 +388,7 @@ fn escolher_assento_manual(pedidos: &[AssentoPedido]) -> Option<usize> {
 // Decks: id/nome do catálogo embutido, ou caminho de um arquivo de decklist
 // ---------------------------------------------------------------------------
 
+#[derive(Debug)]
 struct DeckResolvido {
     nome: String,
     biblioteca: Vec<CardDefId>,
@@ -692,8 +693,12 @@ mod tests {
 
         // Borda: `armStop` pedido para o assento de OUTRO jogador é recusado,
         // não aplicado ao assento manual por engano.
+        //
+        // `Resposta` não deriva `PartialEq` (`human.rs`, fora dos arquivos
+        // desta tarefa), então a comparação é por `matches!`/`is_none`, não
+        // por `assert_eq!`.
         let arm_stop_alheio = ClientMessage::ArmStop { seat: 3, step: Step::DeclareAttackers, armed: true };
-        assert_eq!(converter_mensagem(arm_stop_alheio, 0), None);
+        assert!(converter_mensagem(arm_stop_alheio, 0).is_none());
 
         let arm_stop_proprio = ClientMessage::ArmStop { seat: 0, step: Step::DeclareAttackers, armed: true };
         assert!(matches!(
@@ -701,6 +706,6 @@ mod tests {
             Some(Resposta::ArmarParada { armar: true, .. })
         ));
 
-        assert_eq!(converter_mensagem(ClientMessage::Pause, 0), None);
+        assert!(converter_mensagem(ClientMessage::Pause, 0).is_none());
     }
 }
