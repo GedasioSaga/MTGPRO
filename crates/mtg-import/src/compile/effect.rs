@@ -362,6 +362,9 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     if let Some(effect) = creature_source_damage(s, t)? {
         return Ok(Some(effect));
     }
+    if let Some(effect) = creature_damages_itself(s, t)? {
+        return Ok(Some(effect));
+    }
     // "divided as you choose among" é sintaxe própria — nem vítima simples nem
     // composta serve para ela — e por isso é tentada antes de qualquer outro
     // corte de `rest`, pelo mesmo motivo que `creature_source_damage` vem
@@ -427,6 +430,32 @@ fn creature_source_damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
         }
     };
     deal_to(Value::PowerOf(source), victim, t).map(Some)
+}
+
+/// "target creature deals damage to itself equal to its power" (Repentance,
+/// Justice Strike, Wrack with Madness, Inner Struggle, Kiku's Shadow, Kiku,
+/// Night's Flower — texto real, 28/08/2026). Prima de `creature_source_damage`
+/// acima, mas aqui fonte e vítima são o MESMO alvo — por isso não reaproveita
+/// [`deal_to`], que existe para quando os dois podem divergir — e não tem "you
+/// control": o catálogo escreve esta forma sem a restrição de controlador.
+///
+/// Só a frase EXATA entra, sem cauda depois: "Cut Propulsion" continua
+/// reprovando de propósito, porque a segunda frase dela ("if that creature has
+/// flying, it deals twice that much damage to itself instead") tem sujeito
+/// "it" fora do vocabulário de `parse_sentence` — meia carta não compila.
+fn creature_damages_itself(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    if s != "target creature deals damage to itself equal to its power" {
+        return Ok(None);
+    }
+    let mark = t.specs.len();
+    let target = match parse_object_phrase("target creature", t) {
+        Ok(obj) => obj,
+        Err(_) => {
+            t.specs.truncate(mark);
+            return Ok(None);
+        }
+    };
+    Ok(Some(Effect::DealDamage { amount: Value::PowerOf(target.clone()), target }))
 }
 
 /// Teto de posições para "divided as you choose among N targets".
@@ -1660,6 +1689,71 @@ mod tests_that_card_damage_value {
             0,
         );
         assert!(!out.playable, "sem alvo nenhum antes não podia entrar jogável");
+    }
+}
+
+/// Família "target creature deals damage to itself equal to its power"
+/// (`creature_damages_itself`). Módulo próprio pelo mesmo motivo dos de cima.
+/// (28/08/2026)
+#[cfg(test)]
+mod tests_creature_damages_itself {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::ir::{Effect, ObjRef, Value};
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{1}{B}".to_string()),
+            type_line: Some("Sorcery".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Repentance, texto real: fonte e vítima são o mesmo alvo.
+    #[test]
+    fn target_creature_deals_damage_to_itself() {
+        let out = compile_card(
+            &spell("Repentance", "Target creature deals damage to itself equal to its power."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::DealDamage {
+                amount: Value::PowerOf(ObjRef::Target(0)),
+                target: ObjRef::Target(0)
+            })
+        );
+        assert_eq!(out.def.spell_targets.len(), 1, "fonte e vítima compartilham o mesmo alvo");
+    }
+
+    /// TRAVA A RECUSA. Cut Propulsion: a segunda frase troca o sujeito para
+    /// "it" ("if that creature has flying, it deals twice that much damage to
+    /// itself instead"), fora do vocabulário de sujeito — meia carta não pode
+    /// compilar.
+    #[test]
+    fn second_clause_with_it_subject_still_rejects() {
+        let out = compile_card(
+            &spell(
+                "Cut Propulsion",
+                "Target creature deals damage to itself equal to its power. If that creature has flying, it deals twice that much damage to itself instead.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "segunda frase com sujeito 'it' não podia compilar: {:?}", out.def.spell_effect);
     }
 }
 
