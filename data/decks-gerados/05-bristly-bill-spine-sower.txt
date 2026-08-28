@@ -1,0 +1,72 @@
+// Commander gerado — Bristly Bill, Spine Sower (G)
+
+Commander
+1 Bristly Bill, Spine Sower
+
+Deck
+1 Aesthir Glider
+1 Archweaver
+1 Balduvian Bears
+1 Bant Panorama
+1 Bear Trap
+1 Bearer of Memory
+1 Belbe's Armor
+1 Bloated Toad
+1 Book of Rass
+1 Broken Wings
+1 Centaur Veteran
+1 Circle of Dreams Druid
+1 Crashing Drawbridge
+1 Daggerback Basilisk
+1 Darksteel Relic
+1 Dauntless Dourbark
+1 Elegant Entourage
+1 Elite Cat Warrior
+1 Emmessi Tome
+1 Fangren Pathcutter
+1 Fodder Tosser
+34 Forest
+1 Fungal Plots
+1 Gatekeeper Gargoyle
+1 Haywire Mite
+1 Honored Heirloom
+1 Huatli's Final Strike
+1 Invigorating Surge
+1 Jaspera Sentinel
+1 Jhoira's Toolbox
+1 King Cheetah
+1 Lay of the Land
+1 Leaf Gilder
+1 Lifespinner
+1 Llanowar Envoy
+1 Llanowar Tribe
+1 Magnifying Glass
+1 Malevolent Chandelier
+1 Nightshade Dryad
+1 Nimble Mongoose
+1 Orochi Leafcaller
+1 Poison the Blade
+1 Pristine Talisman
+1 Professional Wrestler
+1 Psychosis Crawler
+1 Rampant Growth
+1 Sami's Curiosity
+1 Sarkhan's Resolve
+1 Shell Skulkin
+1 Skyshaper
+1 Somberwald Alpha
+1 Spider-Bot
+1 Surrak and Goreclaw
+1 Sylvok Replica
+1 Tamiyo's Journal
+1 The Hunter Maze
+1 Thriss, Nantuko Primus
+1 Tireless Tracker
+1 Valley Mightcaller
+1 Viridian Shaman
+1 Viridian Zealot
+1 Voyaging Satyr
+1 Wallop
+1 Warg Tactics
+1 Wirewood Herald
+1 Yavimaya Ancients

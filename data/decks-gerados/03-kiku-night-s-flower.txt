@@ -1,0 +1,70 @@
+// Commander gerado — Kiku, Night's Flower (B)
+
+Commander
+1 Kiku, Night's Flower
+
+Deck
+1 Ancient Craving
+1 Animal Sanctuary
+1 Ayara, First of Locthwain
+1 Blight Grenade
+1 Bloodsoaked Altar
+1 Bog Elemental
+1 Bog Initiate
+1 Bogstomper
+1 Bojuka Brigand
+1 Brutal Nightstalker
+1 Cadaver Imp
+1 Charcoal Diamond
+1 Chromatic Sphere
+1 Chrome Companion
+1 Corpse Blockade
+1 Costly Plunder
+1 Cursed Minotaur
+1 Doc Ock's Tentacles
+1 Douse in Gloom
+1 Driver of the Dead
+1 Ecologist's Terrarium
+1 Environmental Sciences
+1 Expedition Map
+1 Fell
+1 Festering Goblin
+1 Festering Mummy
+1 Final Vengeance
+1 Goblin Cannon
+1 Guardians of Meletis
+1 Iron Bully
+1 Junktroller
+1 Malakir Bloodwitch
+1 Mana Prism
+1 Meteorite
+1 Midnight Reaper
+1 Mortis Dogs
+1 Nausea
+1 Nezumi Shadow-Watcher
+1 Nightshade Stinger
+1 Nirkana Assassin
+1 Nocturnal Feeder
+1 Petrified Field
+1 Phyrexian Bloodstock
+1 Prickly Boggart
+1 Pulse Tracker
+1 Rat King, Pale Piper
+1 Ravenous Skirge
+1 Rise from the Grave
+1 Sip of Hemlock
+1 Skittering Surveyor
+1 Snare Thopter
+1 Solemn Simulacrum
+1 Su-Chi
+36 Swamp
+1 Sylvok Lifestaff
+1 Tablet of Compleation
+1 Vampire Envoy
+1 Vicious Rumors
+1 Vile Mutilator
+1 Village Cannibals
+1 Village Rites
+1 Wall of Blood
+1 Wanderer's Twig
+1 Witch's Cauldron

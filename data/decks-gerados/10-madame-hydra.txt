@@ -1,0 +1,73 @@
+// Commander gerado — Madame Hydra (BR)
+
+Commander
+1 Madame Hydra
+
+Deck
+1 Altar's Reap
+1 Audacious Thief
+1 Bad Moon
+1 Blood Artist
+1 Blood Pet
+1 Bloody Betrayal
+1 Brain Weevil
+1 Brand
+1 Breath of Malfegor
+1 Cabal Archon
+1 Cackling Imp
+1 Cathodion
+1 Cover of Darkness
+1 Crenellated Wall
+1 Cultbrand Cinder
+1 Deadly Visit
+1 Disciple of Malice
+1 Dungeon Shade
+1 Ebon Stronghold
+1 Ecologist's Terrarium
+1 Elderfang Disciple
+1 Evolving Wilds
+1 Farfinder
+1 Fathom Fleet Firebrand
+1 Festival Crasher
+1 Flame Javelin
+1 Flamekin Gildweaver
+1 Foul Spirit
+1 Fountainport Bell
+1 Go for Blood
+1 Goblin Glider
+1 Gurmag Swiftwing
+1 Hierophant's Chalice
+1 Journeyer's Kite
+1 Latulla, Keldon Overseer
+1 Leonin Scimitar
+1 Living Lightning, Charged Up
+1 Lotus Guardian
+1 Lowland Giant
+1 Lunatic Pandora
+1 Molten Frame
+17 Mountain
+1 Mountain Goat
+1 Ogre Taskmaster
+1 Pitchburn Devils
+1 Pith Driller
+1 Pull Under
+1 Rakdos Signet
+1 Restless Dead
+1 Scarred Vinebreeder
+1 Scrounger of Souls
+1 Serrated Scorpion
+1 Shadow Rider
+1 Shrine of Boundless Growth
+1 Sisters of the Flame
+1 Skittering Surveyor
+1 Slagdrill Scrapper
+1 Sleeper Agent
+1 Smothering Abomination
+1 Song-Mad Treachery // Song-Mad Ruins
+1 Steel Overseer
+17 Swamp
+1 Talisman of Indulgence
+1 Terra Ravager
+1 Trick Shot
+1 Vampiric Feast
+1 Vanquish the Weak

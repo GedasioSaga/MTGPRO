@@ -1,0 +1,73 @@
+// Commander gerado — Ezio, Blade of Vengeance (UB)
+
+Commander
+1 Ezio, Blade of Vengeance
+
+Deck
+1 Ammit Eternal
+1 Anchovy & Banana Pizza
+1 Asphyxiate
+1 Beamsaw Prospector
+1 Bladestitched Skaab
+1 Boggart Loggers
+1 Cancel
+1 Cold-Water Snapper
+1 Crackdown Construct
+1 Dimir Cluestone
+1 Dire Fleet Hoarder
+1 Disrupt
+1 Douse in Gloom
+1 Dreadwing Scavenger
+1 Dutiful Return
+1 Expedition Map
+1 Facet Reader
+1 Finishing Blow
+1 Flying Octobot
+1 Giant's Boulder
+1 Grim Draugr
+1 Gulf Squid
+1 Headless Horseman
+1 Heir of Falkenrath // Heir to the Night
+1 Henge Guardian
+1 Hero's Downfall
+1 Illuminated Wings
+1 Infiltration Lens
+17 Island
+1 Khenra Eternal
+1 Larder Zombie
+1 Lethal Protection
+1 Merrow Witsniper
+1 Moonglove Winnower
+1 Obyra, Dreaming Duelist
+1 Old Thrush
+1 Order of the Ebon Hand
+1 Rats of Rath
+1 Ray of Ruin
+1 Renegade Map
+1 Shadowcloak Vampire
+1 Shore Keeper
+1 Short Sword
+1 Sky Weaver
+1 Slinking Serpent
+1 Snapping Drake
+1 Soaring Drake
+1 Spineless Thug
+1 Staff of Nin
+1 Steel Overseer
+1 Stern Proctor
+1 Stormwatch Eagle
+1 Sunder
+17 Swamp
+1 Sword of the Animist
+1 Temple of Deceit
+1 Terminal Moraine
+1 Transmogrant Altar
+1 Trigon of Thought
+1 Unstable Obelisk
+1 Vault Skirge
+1 Vedalken Archmage
+1 Vedalken Infuser
+1 Wanderer's Twig
+1 Wayfarer's Bauble
+1 Wretched Anurid
+1 Wrong Turn

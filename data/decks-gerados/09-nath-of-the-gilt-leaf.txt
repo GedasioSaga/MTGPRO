@@ -1,0 +1,73 @@
+// Commander gerado — Nath of the Gilt-Leaf (BG)
+
+Commander
+1 Nath of the Gilt-Leaf
+
+Deck
+1 Abzan Kin-Guard
+1 Aeolipile
+1 Agent of Erebos
+1 Archon of Cruelty
+1 Ascendant Evincar
+1 Blood Vassal
+1 Bogwater Lumaret
+1 Boreal Druid
+1 Braidwood Sextant
+1 Coffin Purge
+1 Compass Gnome
+1 Crocodile of the Crossing
+1 Daring Demolition
+1 Dark Offering
+1 Deathrite Shaman
+1 Defiant Salvager
+1 Elves of Deep Shadow
+1 Emrakul's Influence
+1 Essence Extraction
+1 Farfinder
+1 Farhaven Elf
+17 Forest
+1 Foundry Screecher
+1 Gavony Unhallowed
+1 Great Arashin City
+1 Harrier Naga
+1 Heroic Intervention
+1 Horn of Ramos
+1 Imperious Perfect
+1 Jewel-Eyed Cobra
+1 Kavu Climber
+1 Kozilek's Translator
+1 Land Leeches
+1 Leaf Gilder
+1 Lurking Nightstalker
+1 Mantle of the Wolf
+1 Many Partings
+1 Mirrodin's Core
+1 Noxious Grasp
+1 Ondu Giant
+1 Overcome
+1 Priest of Gix
+1 Primal Forcemage
+1 Primeval Shambler
+1 Risky Research
+1 Royal Assassin
+1 Runaway Trash-Bot
+1 Rusted Sentinel
+1 Season of Growth
+1 Seedship Broodtender
+1 Shaman of Spring
+1 Shell Skulkin
+1 Sinister Starfish
+1 Striped Bears
+1 Stromkirk Condemned
+1 Super Mutant Scavenger
+17 Swamp
+1 Tel-Jilad Justice
+1 Tombstone, Career Criminal
+1 Tome of the Guildpact
+1 Tormented Hero
+1 Trestle Troll
+1 Vile Entomber
+1 Waking Nightmare
+1 War Mammoth
+1 Wurmweaver Coil
+1 Zodiac Tiger

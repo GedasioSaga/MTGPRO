@@ -1,0 +1,71 @@
+// Commander gerado — Kamahl, Pit Fighter (R)
+
+Commander
+1 Kamahl, Pit Fighter
+
+Deck
+1 Abrade
+1 Akki Blizzard-Herder
+1 Akki Rockspeaker
+1 Angrath's Marauders
+1 Archwing Dragon
+1 Armillary Sphere
+1 Avaricious Dragon
+1 Bash to Bits
+1 Blood Servitor
+1 Breath of Fire
+1 Bronze Walrus
+1 Careless Celebrant
+1 Cloudpost
+1 Cobbled Wings
+1 Culling Dais
+1 Expedition Map
+1 Fanatical Firebrand
+1 Foundry Inspector
+1 Frost Ogre
+1 Ghitu Lavarunner
+1 Goblin Boom Keg
+1 Greater Forgeling
+1 Guttersnipe
+1 Headlong Rush
+1 Hero of the Games
+1 Hulking Ogre
+1 Hurloon Shaman
+1 Incurable Ogre
+1 Iron Bully
+1 Lathliss, Dragon Queen
+1 Laughing Mad
+1 Lavafume Invoker
+1 Lithophage
+1 Living Lightning
+1 Magnifying Glass
+1 Mishra's Onslaught
+35 Mountain
+1 Mountain Bandit
+1 Myr Moonvessel
+1 Ogre Battledriver
+1 Old Thrush
+1 Psychosis Crawler
+1 Reckless Lackey
+1 Roc Hunter
+1 Roc of Kher Ridges
+1 Rockslide Sorcerer
+1 Shivan Branch-Burner
+1 Skittish Kavu
+1 Skyraker Giant
+1 Solemn Simulacrum
+1 Starstorm
+1 Thermo-Alchemist
+1 Thrór's Map
+1 Tormenting Voice
+1 Toxic Iguanar
+1 Vestige of Emrakul
+1 Violent Impact
+1 Wall of Razors
+1 Whip Sergeant
+1 Whispersilk Cloak
+1 Wintermoon Mesa
+1 World Map
+1 Worn Powerstone
+1 Zephyr Boots
+1 Zookeeper Mechan

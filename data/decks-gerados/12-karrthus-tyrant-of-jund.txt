@@ -1,0 +1,74 @@
+// Commander gerado — Karrthus, Tyrant of Jund (BRG)
+
+Commander
+1 Karrthus, Tyrant of Jund
+
+Deck
+1 Arbiter of Woe
+1 Artisan's Sorrow
+1 Ashiok's Adept
+1 Assassin's Strike
+1 Basal Thrull
+1 Beamsaw Prospector
+1 Blood Fountain
+1 Blood Host
+1 Boreal Druid
+1 Bottle Gnomes
+1 Canopy Spider
+1 Crash and Burn
+1 Cunning Lethemancer
+1 Dauntless Scrapbot
+1 District Guide
+1 Dragonskull Summit
+1 Dross Ripper
+1 Dusk Imp
+1 Eater of Hope
+1 Elvish Hunter
+1 Enchantress's Presence
+1 Expedition Map
+1 Farhaven Elf
+1 Feral Ferocity
+1 Field of Ruin
+1 Firebrand Archer
+11 Forest
+1 Forgotten Cave
+1 Frenzied Tilling
+1 Gaea's Cradle
+1 Giant Spider
+1 Grim Tutor
+1 Harbinger of the Hunt
+1 Ice Cream Kitty
+1 Iron Bully
+1 Lord of the Undead
+1 Mind Twist
+1 Morgue Thrull
+11 Mountain
+1 Murderous Rider // Swift End
+1 Omen of the Hunt
+1 Overeager Apprentice
+1 Pardic Wanderer
+1 People of the Woods
+1 Phyrexian Walker
+1 Pitiless Plunderer
+1 Predatory Sliver
+1 Ruination Wurm
+1 Scalding Cauldron
+1 Scrounger of Souls
+1 Skirk Prospector
+1 Smothering Abomination
+1 Snapping Sailback
+1 Soul of the Harvest
+1 Soul Snuffers
+1 Spire Mangler
+1 Stampeding Rhino
+12 Swamp
+1 Terrian, World Tyrant
+1 They Went This Way
+1 Titania's Chosen
+1 Tymaret, the Murder King
+1 Unsubtle Mockery
+1 Unworthy Dead
+1 Urza's Tome
+1 Vampire Opportunist
+1 Vines of the Recluse
+1 Withering Boon

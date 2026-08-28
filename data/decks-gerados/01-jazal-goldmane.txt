@@ -1,0 +1,73 @@
+// Commander gerado — Jazal Goldmane (W)
+
+Commander
+1 Jazal Goldmane
+
+Deck
+1 Angel's Mercy
+1 Angelic Protector
+1 Anodet Lurker
+1 Ardenvale Tactician // Dizzying Swoop
+1 Ashnod's Altar
+1 Auriok Sunchaser
+1 Bontu's Monument
+1 Campus Guide
+1 Cantivore
+1 Cathodion
+1 Celestial Purge
+1 Cho-Arrim Bruiser
+1 Cho-Manno, Revolutionary
+1 Cliffhaven Sell-Sword
+1 Clockwork Fox
+1 Colorful Feiyi Sparrow
+1 Conversion Chamber
+1 Daraja Griffin
+1 Darksteel Axe
+1 Dauntless Scrapbot
+1 Dawnwing Marshal
+1 Disciple of Grace
+1 Divine Retribution
+1 Dragon's Hoard
+1 Farfinder
+1 Feather of Flight
+1 Fountain of Renewal
+1 Gallant Cavalry
+1 Gavony Silversmith
+1 Glory Bearers
+1 Grand Coliseum
+1 Griffin Protector
+1 Huang Zhong, Shu General
+1 Iona's Judgment
+1 Jayemdae Tome
+1 Jeskai Student
+1 Kami of Old Stone
+1 Leonin Iconoclast
+1 Losheel, Clockwork Scholar
+1 Maze Sentinel
+1 Meteor Sword
+1 Mystic Penitent
+1 New Benalia
+1 Nomad Stadium
+33 Plains
+1 Prismatic Lens
+1 Radiant Fountain
+1 Razorfield Thresher
+1 Rewards of Diversity
+1 Rocky Tar Pit
+1 Rosa, Resolute White Mage
+1 Scampering Surveyor
+1 Shinewend
+1 Shu Elite Companions
+1 Silverstrike
+1 Skyclave Cleric // Skyclave Basilica
+1 Soltari Emissary
+1 Spurnmage Advocate
+1 Sun Sentinel
+1 Tooth of Ramos
+1 Veteran Armorsmith
+1 Voice of the Provinces
+1 Warren Elder
+1 Wayfarer's Bauble
+1 Wipe Clean
+1 Worn Powerstone
+1 Worthy Knight

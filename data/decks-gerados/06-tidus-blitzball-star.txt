@@ -1,0 +1,72 @@
+// Commander gerado — Tidus, Blitzball Star (WU)
+
+Commander
+1 Tidus, Blitzball Star
+
+Deck
+1 Adaptive Gemguard
+1 Aether Gale
+1 Air Servant
+1 Angelic Wall
+1 Arahbo, the First Fang
+1 Ashnod's Altar
+1 Braidwood Sextant
+1 Bring to Trial
+1 Cantivore
+1 Catapult Squad
+1 Cathartic Adept
+1 Chase Inspiration
+1 Cloudgoat Ranger
+1 Cloudpost
+1 Defend the Campus
+1 Devout Witness
+1 Disrupt
+1 Disruptor Wanderglyph
+1 Eldrazi Ravager
+1 Expedition Map
+1 Farsight Adept
+1 Fencer Clique
+1 Forerunner of the Legion
+1 God-Pharaoh's Statue
+1 Hierophant's Chalice
+1 Honor-Worn Shaku
+1 Honored Heirloom
+1 Humble the Brute
+1 Intrepid Hero
+1 Intrusive Packbeast
+17 Island
+1 Malamet War Scribe
+1 Mind Stone
+1 Mockingbird, Ace Agent
+1 Myr Moonvessel
+1 Oneirophage
+1 Pendulum of Patterns
+18 Plains
+1 Prideful Parent
+1 Purge
+1 Quench
+1 Quick Study
+1 Razortide Bridge
+1 Resolute Reinforcements
+1 Sea Gate Banneret
+1 Sea Sprite
+1 Second Wind
+1 Seer's Lantern
+1 Silver Myr
+1 Silver Seraph
+1 Silverflame Squire // On Alert
+1 Sire of the Storm
+1 Smite the Monstrous
+1 Solemn Simulacrum
+1 Sphinx of Magosi
+1 Spirit Weaver
+1 Strongarm Monk
+1 Sunblast Angel
+1 Sundial, Dawn Tyrant
+1 Tethmos High Priest
+1 Tooth of Ramos
+1 Trinket Mage
+1 Triton Waverider
+1 Venerable Monk
+1 Vexing Gull
+1 Warded Battlements
