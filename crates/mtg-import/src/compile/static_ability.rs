@@ -1183,7 +1183,13 @@ pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static 
         return player_condition(rest).map(|c| (c, Some(SELF_PHRASE)));
     }
     if let Some(rest) = t.strip_prefix("there are ") {
-        return graveyard_condition(rest).map(|c| (c, Some(SELF_PHRASE)));
+        // "there are exactly three tide counters on ~" (Homarid, Tidal
+        // Influence): mesma introdução impessoal de `graveyard_condition`, mas
+        // sobre marcador na própria fonte, não carta no cemitério — tentado
+        // primeiro porque `graveyard_condition` reprova sem custo (exige
+        // sufixo " in your graveyard" que esta frase não tem).
+        let condition = there_counter_condition(rest).or_else(|| graveyard_condition(rest));
+        return condition.map(|c| (c, Some(SELF_PHRASE)));
     }
     // "there is a Desert card in your graveyard" / "there's a Lesson card in
     // your graveyard": a forma de EXISTÊNCIA (zero ou um) da mesma família de
@@ -1191,7 +1197,11 @@ pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static 
     // forma, Ramunap Hydra e First-Time Flyer caíam no motivo genérico por uma
     // frase que só troca "are ... or more" por "is a".
     if let Some(rest) = t.strip_prefix("there is ").or_else(|| t.strip_prefix("there's ")) {
-        return graveyard_existence(rest).map(|c| (c, Some(SELF_PHRASE)));
+        // "there is exactly one tide counter on ~" — irmã singular da mesma
+        // frase impessoal de marcador, tentada antes da existência de carta no
+        // cemitério pelo mesmo motivo do braço "there are " acima.
+        let condition = there_counter_condition(rest).or_else(|| graveyard_existence(rest));
+        return condition.map(|c| (c, Some(SELF_PHRASE)));
     }
     object_condition(t)
 }
@@ -1308,6 +1318,25 @@ fn graveyard_condition(rest: &str) -> Option<Condition> {
         return Some(Condition::Compare(Value::Count(selector), cmp, Value::Const(n)));
     }
     None
+}
+
+/// "exactly one tide counter on ~" / "exactly three tide counters on ~"
+/// (Homarid, Tidal Influence): a mesma contagem de marcador de
+/// [`counter_condition`], só que na forma impessoal "there is/are" em vez de
+/// "~ has ... on it". Só a PRÓPRIA fonte entra — "~" é o único jeito de o
+/// oráculo falar de si nesta frase depois da normalização de `text.rs`, e
+/// nenhuma carta real do catálogo usa "on it"/"on that creature" aqui.
+fn there_counter_condition(rest: &str) -> Option<Condition> {
+    let rest = rest.strip_prefix("exactly ")?;
+    let (count, tail) = rest.split_once(' ')?;
+    let n = parse_word_number(count)?;
+    let (head, location) = tail.split_once(" on ")?;
+    if location != "~" {
+        return None;
+    }
+    let kind_word = head.strip_suffix(" counters").or_else(|| head.strip_suffix(" counter"))?;
+    let kind = counter_kind(kind_word)?;
+    Some(Condition::Compare(Value::CountersOn(ObjRef::SelfObject, kind), Cmp::Eq, Value::Const(n)))
 }
 
 /// "a Desert card in your graveyard" / "a Lesson card in your graveyard" — a
@@ -1991,6 +2020,34 @@ mod pt_e_custo_por_contagem_tests {
         // "there's" (contração) é a mesma condição, forma abreviada.
         let b = estatica("~ gets +1/+1 as long as there's a desert card in your graveyard");
         assert_eq!(a.condition, b.condition);
+    }
+
+    /// Homarid / Tidal Influence (catálogo real): "there is exactly one/there
+    /// are exactly three ... counter(s) on ~" é a MESMA contagem de marcador
+    /// de `counter_condition`, só que sem sujeito — a introdução impessoal
+    /// "there is/are" no lugar de "~ has".
+    #[test]
+    fn contagem_impessoal_de_marcador_na_propria_fonte() {
+        let a = estatica("as long as there is exactly one tide counter on ~, it gets -1/-1");
+        assert_eq!(
+            a.condition,
+            Condition::Compare(
+                Value::CountersOn(ObjRef::SelfObject, mtg_core::types::CounterKind::Named("tide".to_string())),
+                Cmp::Eq,
+                Value::Const(1)
+            )
+        );
+        assert_eq!(a.modification, StaticMod::ModifyPT(Value::Const(-1), Value::Const(-1)));
+
+        let b = estatica("as long as there are exactly three tide counters on ~, it gets +1/+1");
+        assert_eq!(
+            b.condition,
+            Condition::Compare(
+                Value::CountersOn(ObjRef::SelfObject, mtg_core::types::CounterKind::Named("tide".to_string())),
+                Cmp::Eq,
+                Value::Const(3)
+            )
+        );
     }
 
     /// "Lesson" não está na lista fechada de subtipo (`selector::SUBTYPES`
