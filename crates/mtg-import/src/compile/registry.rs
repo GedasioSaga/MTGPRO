@@ -227,6 +227,8 @@ pub(super) const PLAYER_RULES: &[PlayerRule] = &[
     effect_player::scry,
     effect_player::surveil,
     effect_player::sacrifice,
+    effect_player::shuffle_library,
+    effect_player::extra_turn,
     effect_player::win_game,
     effect_player::lose_game,
     effect_player::add_mana,
