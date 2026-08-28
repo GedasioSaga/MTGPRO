@@ -606,11 +606,36 @@ pub enum Effect {
     // --- cartas ---
     DrawCards { count: Value, player: PlayerRef },
     Discard { count: Value, player: PlayerRef, filter: Filter, random: bool },
+    /// CR 701.8 — descarta um objeto ESPECÍFICO já escolhido, ao contrário de
+    /// `Discard` acima (que sempre deixa quem descarta escolher entre uma
+    /// quantidade e um filtro). Existe para "you choose a nonland card from
+    /// it. That player discards that card." (Duress, Thoughtseize, Inquisition
+    /// of Kozilek e a família): a escolha já aconteceu numa frase anterior,
+    /// feita por quem CONTROLA o efeito, não pelo dono da mão — e `target`
+    /// aponta para ela via `ObjRef::Remembered`, o mesmo elo que
+    /// `Effect::ChooseFromZone` deixa para trás.
+    DiscardObject { target: ObjRef },
     Mill { count: Value, player: PlayerRef },
     Scry { count: Value, player: PlayerRef },
     Surveil { count: Value, player: PlayerRef },
     SearchLibrary { count: Value, filter: Filter, player: PlayerRef, dest: SearchDest },
     ShuffleLibrary { player: PlayerRef },
+    /// CR 701.16 — torna os objetos que casam `source` informação pública
+    /// ("target opponent reveals their hand"). O motor não modela informação
+    /// oculta por jogador: toda consulta (`query::matches_filter`) já enxerga
+    /// a mão inteira, revelada ou não, então este efeito não desbloqueia
+    /// escolha nenhuma por si só — ele existe para a PARTIDA registrar o que
+    /// aconteceu (log e evento público), que é exatamente o que "revelar" quer
+    /// dizer e nenhum efeito produzia antes (28/08/2026).
+    Reveal { source: Selector },
+    /// "you choose a X card from it" (Duress e a família Thoughtseize) — quem
+    /// escolhe é `chooser`, o controlador do EFEITO, não o dono da zona: a
+    /// inversão que `Sacrifice`/`Discard` nunca carregam (CR 701.1, 701.8
+    /// sempre deixam quem PERDE o objeto escolher). A escolha some ao fim da
+    /// resolução, mas fica lembrada para o resto do MESMO `Sequence` via
+    /// `ObjRef::Remembered(0)` — igual ao que `Effect::CreateToken` já faz
+    /// para "essa ficha" (ver `engine/resolve.rs`).
+    ChooseFromZone { source: Selector, chooser: PlayerRef },
     PutOnTopOfLibrary { target: ObjRef },
     PutOnBottomOfLibrary { target: ObjRef },
     ReturnToHand { target: ObjRef },

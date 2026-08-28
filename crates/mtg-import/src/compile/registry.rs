@@ -253,6 +253,13 @@ pub(super) const PLAYER_RULES: &[PlayerRule] = &[
     effect_player::win_game,
     effect_player::lose_game,
     effect_player::add_mana,
+    // "reveals their hand" e "choose ... from it" não compartilham prefixo com
+    // nenhuma regra desta tabela — a ordem entre as duas e o resto não muda
+    // carta nenhuma; ficam juntas aqui só porque formam a mesma família
+    // (Duress e o resto do bloco "reveals their hand" do relatório de
+    // cobertura, 28/08/2026).
+    effect_player::reveal_hand,
+    effect_player::choose_from_revealed_hand,
     search::search_library,
     // "gain control of" casa pelo mesmo verbo "gain " de `gain_life`, mas o
     // teste `ganhar_controle_nao_e_ganhar_vida` (tests.rs) já cobre a ordem:

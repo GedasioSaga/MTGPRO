@@ -19,8 +19,8 @@ use crate::action::{Action, Request, TargetChoice};
 use crate::event::{DamageKind, Defender, GameEvent, LossReason};
 use crate::ids::{CardDefId, ObjectId, PlayerId};
 use crate::ir::{
-    Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest, StaticModRuntime,
-    TokenSpec, Value,
+    Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest, Selector,
+    StaticModRuntime, TokenSpec, Value,
 };
 use crate::mana::{Color, ColorSet, ManaSymbol};
 use crate::state::{ContinuousEffect, ObjectState, StackItem, StackItemKind};
@@ -154,6 +154,13 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             // zero, e e o descarte que sabe disso.
             note_produced(ctx, clamp_count(discarded));
         }
+        Effect::DiscardObject { target } => {
+            for obj in objects_of(game, target, ctx) {
+                if let Some(owner) = owner_of(game, obj) {
+                    turn::discard_card(game, owner, obj);
+                }
+            }
+        }
         Effect::Mill { count, player } => {
             let n = count_of(game, count, ctx);
             let mut milled = 0usize;
@@ -185,6 +192,8 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 turn::shuffle_library(game, p);
             }
         }
+        Effect::Reveal { source } => reveal(game, source, ctx),
+        Effect::ChooseFromZone { source, chooser } => choose_from_zone(game, source, chooser, ctx),
         Effect::PutOnTopOfLibrary { target } => {
             for obj in objects_of(game, target, ctx) {
                 if let Some(owner) = owner_of(game, obj) {
@@ -888,6 +897,51 @@ fn discard(
         done += 1;
     }
     done
+}
+
+/// CR 701.16 — publica a identidade dos objetos que casam `source`.
+///
+/// O motor é oniscente por dentro (`query::matches_filter` já enxerga a mão
+/// inteira do adversário, revelada ou não), então revelar não abre porta
+/// nenhuma que já não estivesse aberta para o resto do IR — o que faltava era
+/// só a PARTIDA saber que aquilo aconteceu. É por isso que este efeito não
+/// muda nenhuma zona nem estado de jogo: ele só registra, no log privado e no
+/// evento público (`MatchEvent::Log`, o mesmo canal que
+/// `give_regeneration_shield` já usa para texto que todo mundo vê), o que foi
+/// mostrado.
+fn reveal(game: &mut Game, source: &Selector, ctx: &EvalCtx) {
+    let objs = query::select(game, source, ctx);
+    let text = if objs.is_empty() {
+        "revelou a mão: vazia".to_string()
+    } else {
+        let names: Vec<String> = objs.iter().map(|&o| game.card_name(o)).collect();
+        format!("revelou: {}", names.join(", "))
+    };
+    game.state.push_log(text.clone(), Some(ctx.controller));
+    game.push_event(MatchEvent::Log { text });
+}
+
+/// "you choose a X card from it" (Duress, Thoughtseize, Inquisition of
+/// Kozilek e a família) — ao contrário de `sacrifice`/`discard` acima, que
+/// sempre perguntam a QUEM PERDE o objeto (CR 701.1, 701.8), aqui quem
+/// escolhe é `chooser`: o controlador do efeito, nunca o dono da zona. A
+/// escolha fica em `ctx.remembered` para o passo seguinte do mesmo `Sequence`
+/// (tipicamente `Effect::DiscardObject`/`Effect::Exile` sobre
+/// `ObjRef::Remembered(0)`) — o mesmo elo que `Effect::CreateToken` já deixa
+/// para "essa ficha".
+///
+/// Sem candidato (mão vazia, ou vazia depois do filtro) não sobra nada para
+/// lembrar: CR 701.16b não obriga escolha onde não há o que escolher, e um
+/// `Sequence` que depois tentasse `Remembered(0)` encontraria a lista vazia —
+/// não objeto nenhum inventado.
+fn choose_from_zone(game: &mut Game, source: &Selector, chooser: &PlayerRef, ctx: &mut EvalCtx) {
+    let candidates = query::select(game, source, ctx);
+    if candidates.is_empty() {
+        return;
+    }
+    let Some(&player) = players_of(game, chooser, ctx).first() else { return };
+    let picked = ask_select(game, player, "escolha uma carta", &candidates, 1, 1);
+    ctx.remembered.extend(picked);
 }
 
 /// Devolve quantas cartas foram de fato moídas: biblioteca curta moe menos.
@@ -1921,6 +1975,67 @@ mod tests {
             lifelink: false,
             colors: ColorSet::COLORLESS,
         }
+    }
+
+    /// Recorte de Duress/Thoughtseize: "Target opponent reveals their hand.
+    /// You choose a nonland card from it. That player discards that card."
+    /// Prova as duas coisas que a rodada pediu: a informação REALMENTE chega
+    /// a um evento público (não fica presa dentro do `Effect::Reveal`, que o
+    /// resto do IR nem lê), e a cadeia inteira resolve na carta certa — o
+    /// mesmo objeto que o log de "revelou" cita é o que acaba no cemitério.
+    #[test]
+    fn revelar_mao_emite_evento_publico_e_a_escolha_vira_descarte() {
+        use crate::ir::ZoneScope;
+
+        let mut game = game_with(Vec::new());
+        // Duas cartas na mão de P1 — é a "mão" que "target opponent" revela.
+        let library_p1 = turn::zone_objects(&game, ZoneId::library(PlayerId::P1));
+        let hand_cards: Vec<ObjectId> = library_p1.into_iter().take(2).collect();
+        assert_eq!(hand_cards.len(), 2, "biblioteca de teste sem cartas suficientes");
+        for card in &hand_cards {
+            turn::move_object(&mut game, *card, ZoneId::hand(PlayerId::P1));
+        }
+
+        let mut ctx = ctx_of(&game);
+        ctx.controller = PlayerId::P0;
+        // "target opponent" já escolhido no lançamento: alvo 0 é o jogador P1.
+        ctx.targets = vec![TargetChoice::Player(PlayerId::P1)];
+
+        let hand_of_target = Selector {
+            zone: ZoneScope::Hand,
+            filter: Filter::Any,
+            owner_scope: Some(PlayerRef::Target(0)),
+            max: None,
+        };
+        let effect = Effect::Sequence(vec![
+            Effect::Reveal { source: hand_of_target.clone() },
+            Effect::ChooseFromZone { source: hand_of_target, chooser: PlayerRef::You },
+            Effect::DiscardObject { target: ObjRef::Remembered(0) },
+        ]);
+        resolve_effect(&mut game, &effect, &mut ctx);
+
+        // A revelação é PÚBLICA: o nome da carta aparece no evento de
+        // partida, não só num log interno que nenhum viewer lê.
+        assert!(
+            game.match_events.iter().any(|e| {
+                matches!(e, MatchEvent::Log { text } if text.contains("Grizzly Bears"))
+            }),
+            "Effect::Reveal não emitiu MatchEvent::Log com o nome da carta revelada: {:?}",
+            game.match_events
+        );
+        // A escolha (P0, sem fila de respostas, cai no primeiro candidato
+        // legal — `Game::ask`) foi de fato descartada por QUEM TINHA a carta
+        // na mão (P1), não por quem escolheu (P0, CR 701.8 invertido).
+        assert_eq!(
+            turn::zone_objects(&game, ZoneId::hand(PlayerId::P1)).len(),
+            1,
+            "uma das duas cartas devia ter saído da mão"
+        );
+        assert_eq!(
+            turn::zone_objects(&game, ZoneId::graveyard(PlayerId::P1)).len(),
+            1,
+            "a carta escolhida devia estar no cemitério de quem a revelou"
+        );
     }
 
     fn log_count(game: &Game, needle: &str) -> usize {

@@ -8,7 +8,7 @@
 //!
 //! Efeito novo = uma função aqui + uma linha em `PLAYER_RULES`.
 
-use mtg_core::ir::{ColorPool, Effect, Filter, PlayerRef, Selector, Value, ZoneScope};
+use mtg_core::ir::{ColorPool, Effect, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
 
 use crate::parse::{parse_mana_cost, Parsed};
 
@@ -557,6 +557,17 @@ fn parse_pool_selector(phrase: &str) -> Option<Selector> {
 pub(super) fn discard(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
     for verb in ["discards ", "discard "] {
         if let Some(rest) = rest.strip_prefix(verb) {
+            // "that player discards that card" (Duress, Thoughtseize,
+            // Inquisition of Kozilek e a família Thoughtseize): "that card" é
+            // o objeto que a frase ANTERIOR desta mesma habilidade guardou em
+            // `ctx.remembered` via `choose_from_revealed_hand` — a escolha é
+            // de QUEM CONTROLA o efeito, nunca de quem descarta (CR 701.8
+            // sozinho deixaria o DONO da mão escolher, o oposto do que a carta
+            // pede). Vem antes de `parse_card_count`, que não sabe ler "that"
+            // e reprovaria com o motivo enganoso `quantidade 'that card'`.
+            if rest == "that card" {
+                return Ok(Some(Effect::DiscardObject { target: ObjRef::Remembered(0) }));
+            }
             let random = rest.ends_with("at random");
             if let Ok(count) = parse_card_count(rest) {
                 return Ok(Some(Effect::Discard { count, player, filter: Filter::Any, random }));
@@ -658,6 +669,81 @@ pub(super) fn shuffle_library(player: PlayerRef, rest: &str, _t: &mut Targets) -
         }
     }
     Ok(None)
+}
+
+/// "Target opponent reveals their hand." (Duress, Thoughtseize, Mind Rot's
+/// família de discard-por-escolha) e "you reveal your hand" (mais rara, mesmo
+/// verbo com sujeito "você"). CR 701.16: revelar não move nada de zona nem
+/// escolhe nada por si — só torna a mão pública —, e é por isso que
+/// `Effect::Reveal` carrega apenas o seletor, sem contagem nem filtro: a mão
+/// inteira é sempre o conjunto revelado nesta forma (a forma "reveal a number
+/// of cards from their hand equal to X" é outra frase, com outra contagem, e
+/// fica de fora — o texto real do catálogo não fala de card nenhum "a mais"
+/// aqui).
+pub(super) fn reveal_hand(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
+    if !matches!(rest, "reveals their hand" | "reveal their hand" | "reveals your hand" | "reveal your hand")
+    {
+        return Ok(None);
+    }
+    let selector = Selector { zone: ZoneScope::Hand, filter: Filter::Any, owner_scope: Some(player), max: None };
+    Ok(Some(Effect::Reveal { source: selector }))
+}
+
+/// "You choose a nonland card from it." (Duress e a família Thoughtseize),
+/// sozinha ou seguida de "and exile that card"/"and exile it" no MESMO
+/// período (Castigate, Night Terrors quando o exílio está na mesma frase).
+///
+/// "it" só tem antecedente quando uma frase ANTERIOR desta habilidade nomeou
+/// um jogador-alvo — a mão que "target opponent reveals their hand" acabou de
+/// revelar (CR 701.16b: a escolha e a revelação falam do mesmo jogador,
+/// sempre). Sem esse antecedente (`t.last_player()`), "it" não aponta para
+/// mão nenhuma e a frase segue reprovando pelo motivo de sempre — não é
+/// aproximado para "sua própria mão", que seria outra carta.
+///
+/// Só `PlayerRef::You` escolhe: o catálogo inteiro escreve esta forma como
+/// "you choose", nunca com outro sujeito — Thoughtseize não deixa o dono da
+/// mão escolher o que ele mesmo descarta.
+pub(super) fn choose_from_revealed_hand(
+    player: PlayerRef,
+    rest: &str,
+    t: &mut Targets,
+) -> Parsed<Option<Effect>> {
+    if player != PlayerRef::You {
+        return Ok(None);
+    }
+    let Some(phrase) = rest.strip_prefix("choose ") else { return Ok(None) };
+    let Some((filter_phrase, tail)) = phrase.split_once(" from it") else { return Ok(None) };
+    let Some(owner_idx) = t.last_player() else { return Ok(None) };
+    // "a nonland card" -> ("a", "nonland card"): o artigo/número na frente do
+    // substantivo é ruído aqui, exatamente como em `discard` (só UM cartão é
+    // escolhido sempre, então a contagem em si não carrega informação nova).
+    let (_, noun_phrase) = split_count(filter_phrase);
+    let filter = parse_card_filter(noun_phrase)?;
+    // `max: None` de propósito: limitar o SELETOR a 1 candidato escolheria
+    // arbitrariamente o primeiro card por id, e não deixaria `chooser`
+    // escolher de verdade entre todos os que casam o filtro. Quem restringe a
+    // UM é `ask_select` na resolução (`engine/resolve.rs::choose_from_zone`),
+    // depois de ver a lista inteira.
+    let selector = Selector {
+        zone: ZoneScope::Hand,
+        filter,
+        owner_scope: Some(PlayerRef::Target(owner_idx)),
+        max: None,
+    };
+    let choose = Effect::ChooseFromZone { source: selector, chooser: PlayerRef::You };
+    match tail.trim() {
+        "" => Ok(Some(choose)),
+        // "You choose a nonland card from it and exile that card." (Castigate,
+        // Duress-com-exílio): o exílio está na MESMA frase, então não precisa
+        // do elo entre sentenças que `discard`/`that card` usa — o `Sequence`
+        // de dois passos já basta, com `ObjRef::Remembered(0)` apontando para
+        // a escolha que acabou de ser empurrada.
+        "and exile that card" | "and exile it" => Ok(Some(Effect::Sequence(vec![
+            choose,
+            Effect::Exile { target: ObjRef::Remembered(0), until_source_leaves: false },
+        ]))),
+        _ => Ok(None),
+    }
 }
 
 /// "Take an extra turn after this one." (Time Warp, Temporal Manipulation,
@@ -1280,6 +1366,114 @@ mod tests {
         assert_eq!(
             parse_player_sentence("target player adds one mana of any color", &mut t).unwrap(),
             Some(Effect::AddManaAnyColor { count: Value::c(1), player: PlayerRef::Target(0) })
+        );
+    }
+
+    /// Recorte de Duress: "Target opponent reveals their hand. You choose a
+    /// nonland card from it. That player discards that card." — três frases
+    /// SEPARADAS por ponto, compiladas isoladas (como `parse_effect_block` de
+    /// verdade faz) com o MESMO `Targets` passando de uma para a outra. Prova
+    /// que "it" (a mão) e "that player" (quem revelou) e "that card" (a
+    /// escolha) resolvem para o jogador/objeto certo ao longo da cadeia, sem
+    /// que nenhuma das três funções conheça as outras duas.
+    #[test]
+    fn duress_revela_escolhe_e_descarta_em_tres_frases() {
+        let mut t = Targets::default();
+        let s1 = parse_player_sentence("target opponent reveals their hand", &mut t)
+            .unwrap()
+            .unwrap_or_else(|| panic!("primeira frase não compilou"));
+        assert_eq!(
+            s1,
+            Effect::Reveal {
+                source: Selector {
+                    zone: ZoneScope::Hand,
+                    filter: Filter::Any,
+                    owner_scope: Some(PlayerRef::Target(0)),
+                    max: None,
+                }
+            }
+        );
+
+        let s2 = parse_player_sentence("you choose a nonland card from it", &mut t)
+            .unwrap()
+            .unwrap_or_else(|| panic!("segunda frase não compilou"));
+        assert_eq!(
+            s2,
+            Effect::ChooseFromZone {
+                source: Selector {
+                    zone: ZoneScope::Hand,
+                    filter: Filter::And(vec![
+                        Filter::Not(Box::new(Filter::HasType(mtg_core::types::CardType::Land))),
+                        Filter::Any,
+                    ]),
+                    owner_scope: Some(PlayerRef::Target(0)),
+                    max: None,
+                },
+                chooser: PlayerRef::You,
+            }
+        );
+
+        let s3 = parse_player_sentence("that player discards that card", &mut t)
+            .unwrap()
+            .unwrap_or_else(|| panic!("terceira frase não compilou"));
+        assert_eq!(s3, Effect::DiscardObject { target: ObjRef::Remembered(0) });
+    }
+
+    /// Recorte de Castigate: "You choose a nonland card from it and exile
+    /// that card." — o exílio está na MESMA frase que a escolha, então não
+    /// precisa do elo entre sentenças que `duress_...` testa acima; um
+    /// `Sequence` de dois passos já basta.
+    #[test]
+    fn castigate_escolhe_e_exila_na_mesma_frase() {
+        let mut t = Targets::default();
+        parse_player_sentence("target opponent reveals their hand", &mut t).unwrap();
+        let effect =
+            parse_player_sentence("you choose a nonland card from it and exile that card", &mut t)
+                .unwrap()
+                .unwrap_or_else(|| panic!("frase não compilou"));
+        match effect {
+            Effect::Sequence(steps) if steps.len() == 2 => {
+                assert!(matches!(steps[0], Effect::ChooseFromZone { .. }));
+                assert_eq!(
+                    steps[1],
+                    Effect::Exile { target: ObjRef::Remembered(0), until_source_leaves: false }
+                );
+            }
+            other => panic!("esperava Sequence de dois passos, veio {other:?}"),
+        }
+    }
+
+    /// Negativo: "it" não retoma mão nenhuma sem um jogador-alvo nomeado
+    /// antes. Sem `reveals their hand` (ou qualquer outra frase que empurre
+    /// um alvo de jogador) na frente, `t.last_player()` é `None` e a frase
+    /// tem de continuar reprovando — não vira "sua própria mão" por
+    /// adivinhação.
+    #[test]
+    fn escolher_da_mao_sem_jogador_revelado_antes_nao_compila() {
+        let mut t = Targets::default();
+        assert_eq!(
+            choose_from_revealed_hand(PlayerRef::You, "choose a nonland card from it", &mut t)
+                .unwrap(),
+            None
+        );
+    }
+
+    /// Negativo: "reveals a number of cards from their hand equal to X"
+    /// (Bala Ged Thief, Mire's Toll) não é "a mão inteira" — é um SUBCONJUNTO
+    /// contado, uma frase diferente que este reconhecedor não cobre (fica
+    /// reportado em `ficou_de_fora`). Aceitar aqui trocaria a carta por outra
+    /// mais forte (Duress sempre revela a mão inteira).
+    #[test]
+    fn revelar_numero_de_cartas_nao_e_a_mao_inteira() {
+        let mut t = Targets::default();
+        assert_eq!(
+            reveal_hand(
+                PlayerRef::Opponents,
+                "reveals a number of cards from their hand equal to the number of allies you control",
+                &mut t
+            )
+            .unwrap(),
+            None
         );
     }
 }
