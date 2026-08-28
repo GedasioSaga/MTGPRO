@@ -296,12 +296,9 @@ fn split_intervening_condition(lower: &str) -> (Cow<'_, str>, Condition) {
 /// `TriggerCondition::Blocks` sozinho. (28/08/2026)
 fn blocks_a_creature_qualified(lower: &str) -> Option<(Cow<'_, str>, Condition)> {
     let rest = lower.strip_prefix("whenever ~ blocks a creature ")?;
-    let (negated, tail) = if let Some(t) = rest.strip_prefix("with ") {
-        (false, t)
-    } else if let Some(t) = rest.strip_prefix("without ") {
-        (true, t)
-    } else {
-        return None;
+    let (negated, tail) = match rest.strip_prefix("with ") {
+        Some(t) => (false, t),
+        None => (true, rest.strip_prefix("without ")?),
     };
     let (qualifier_text, body) = tail.split_once(", ")?;
     let filter = parse_with_qualifier(qualifier_text).ok()?;
