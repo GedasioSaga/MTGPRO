@@ -1185,6 +1185,14 @@ pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static 
     if let Some(rest) = t.strip_prefix("there are ") {
         return graveyard_condition(rest).map(|c| (c, Some(SELF_PHRASE)));
     }
+    // "there is a Desert card in your graveyard" / "there's a Lesson card in
+    // your graveyard": a forma de EXISTÊNCIA (zero ou um) da mesma família de
+    // `graveyard_condition`, que só lê contagem ("seven or more"). Sem esta
+    // forma, Ramunap Hydra e First-Time Flyer caíam no motivo genérico por uma
+    // frase que só troca "are ... or more" por "is a".
+    if let Some(rest) = t.strip_prefix("there is ").or_else(|| t.strip_prefix("there's ")) {
+        return graveyard_existence(rest).map(|c| (c, Some(SELF_PHRASE)));
+    }
     object_condition(t)
 }
 
@@ -1300,6 +1308,20 @@ fn graveyard_condition(rest: &str) -> Option<Condition> {
         return Some(Condition::Compare(Value::Count(selector), cmp, Value::Const(n)));
     }
     None
+}
+
+/// "a Desert card in your graveyard" / "a Lesson card in your graveyard" — a
+/// forma de EXISTÊNCIA de [`graveyard_condition`]: zero ou um já basta, e isso
+/// é `Condition::Exists`, não `Compare` contra uma contagem. Só o artigo
+/// singular entra: "there are Desert cards" já cai em `graveyard_condition`
+/// pela forma plural com número.
+fn graveyard_existence(rest: &str) -> Option<Condition> {
+    let rest = rest.strip_prefix("a ").or_else(|| rest.strip_prefix("an "))?;
+    let noun = rest.strip_suffix(" in your graveyard")?;
+    let filter = graveyard_noun_filter(noun)?;
+    let selector =
+        Selector { zone: ZoneScope::Graveyard, filter, owner_scope: Some(PlayerRef::You), max: None };
+    Some(Condition::Exists(selector))
 }
 
 /// "~ is untapped", "enchanted creature is green", "~ has seven or more quest
@@ -1949,6 +1971,35 @@ mod pt_e_custo_por_contagem_tests {
     #[test]
     fn planeswalker_com_frase_composta_nao_e_nome() {
         recusa("~ gets +1/+1 as long as you control a legendary planeswalker with loyalty 5");
+    }
+
+    /// Ramunap Hydra (catálogo real): "there is a X in your graveyard" é a
+    /// forma de EXISTÊNCIA (zero ou um) que `graveyard_condition` não cobria —
+    /// aquela função só lê contagem ("seven or more"). "Desert" está na lista
+    /// fechada de subtipo de `selector::SUBTYPES`.
+    #[test]
+    fn existencia_de_carta_no_cemiterio() {
+        let a = estatica("~ gets +1/+1 as long as there is a desert card in your graveyard");
+        let esperado = Selector {
+            zone: ZoneScope::Graveyard,
+            filter: Filter::And(vec![Filter::HasSubtype("Desert".to_string()), Filter::Any]),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        assert_eq!(a.condition, Condition::Exists(esperado));
+
+        // "there's" (contração) é a mesma condição, forma abreviada.
+        let b = estatica("~ gets +1/+1 as long as there's a desert card in your graveyard");
+        assert_eq!(a.condition, b.condition);
+    }
+
+    /// "Lesson" não está na lista fechada de subtipo (`selector::SUBTYPES`
+    /// exclui palavra vista em menos de oito cartas) — a condição tem de
+    /// continuar reprovando, não adivinhar um filtro mais largo do que o
+    /// texto pede.
+    #[test]
+    fn existencia_com_subtipo_desconhecido_nao_compila() {
+        recusa("~ gets +1/+1 as long as there's a lesson card in your graveyard");
     }
 
     /// "descend" sem nível não é frase real de nenhuma carta impressa — a
