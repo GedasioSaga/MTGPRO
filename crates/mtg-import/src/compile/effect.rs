@@ -374,6 +374,13 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     if let Some(effect) = divide_damage(s, t)? {
         return Ok(Some(effect));
     }
+    // "target player equal to the number of cards in that player's hand": o
+    // alvo e a anáfora do valor são o MESMO jogador na MESMA frase — vem antes
+    // do ramo genérico porque aquele lê o valor primeiro e criaria o alvo
+    // tarde demais para "that player" apontar para ele.
+    if let Some(effect) = damage_to_target_player_referencing_itself(s, t)? {
+        return Ok(Some(effect));
+    }
     let Some(rest) = s.strip_prefix("~ deals ") else {
         return Ok(None);
     };
@@ -456,6 +463,45 @@ fn creature_damages_itself(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
         }
     };
     Ok(Some(Effect::DealDamage { amount: Value::PowerOf(target.clone()), target }))
+}
+
+/// "~ deals damage to target player equal to the number of cards in that
+/// player's hand" (Sudden Impact, Gaze of Adamaro, Storm Seeker, Trouble —
+/// texto real, 28/08/2026).
+///
+/// O alvo e a anáfora do valor são o MESMO jogador dentro da MESMA frase — ao
+/// contrário de "that card" (que retoma alvo de uma frase ANTERIOR, resolvido
+/// por [`parse_damage_value`] via `Targets::last_object`), aqui não existe
+/// frase anterior nenhuma para olhar: o jogador nasce nesta mesma sentença.
+/// `deal_to` cria o alvo DEPOIS de o valor ser lido (ordem que
+/// `split_value_then_victim`/o ramo "damage to Y equal to X" seguem), e nessa
+/// ordem "that player" leria o jogador de uma frase anterior — ou nenhum. Por
+/// isso este reconhecedor cria o alvo primeiro e monta o efeito direto, sem
+/// passar por `deal_to`.
+///
+/// Só esta quantidade entra: "twice the number of white and/or blue
+/// permanents they control" (Chaotic Backlash) precisa de vocabulário de DONO
+/// em `parse_filter_phrase` (`selector.rs`, fora dos arquivos desta rodada) e
+/// continua reprovando — reportado em `ficou_de_fora`.
+///
+/// "each player"/"each opponent equal to <algo que varia por jogador>"
+/// (Acidic Soil, Typhoon, Treacherous Terrain, Price of Progress, Wing Storm,
+/// Heartless Hidetsugu) NÃO é a mesma família, embora pareça: o motor calcula
+/// `Value` UMA VEZ e aplica o mesmo número a todos os alvos do lote
+/// (`engine/resolve.rs::Effect::DealDamageToPlayer` — `let n =
+/// value_of(...)` antes do laço `for p in alvos`), então um valor que muda
+/// por jogador ("the number of lands THEY control") sairia errado para todos
+/// menos um. É lacuna do MOTOR, não do compilador — nenhuma reescrita de
+/// texto aqui resolve, e por isso essas continuam `Unsupported` de propósito.
+fn damage_to_target_player_referencing_itself(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("~ deals damage to target player equal to ") else {
+        return Ok(None);
+    };
+    if rest != "the number of cards in that player's hand" {
+        return Ok(None);
+    }
+    let player = t.player(PlayerRef::Each, "target player")?;
+    Ok(Some(Effect::DealDamageToPlayer { amount: Value::CardsInHandOf(player.clone()), player }))
 }
 
 /// Teto de posições para "divided as you choose among N targets".
@@ -1754,6 +1800,95 @@ mod tests_creature_damages_itself {
             0,
         );
         assert!(!out.playable, "segunda frase com sujeito 'it' não podia compilar: {:?}", out.def.spell_effect);
+    }
+}
+
+/// Família "target player equal to the number of cards in that player's
+/// hand" (`damage_to_target_player_referencing_itself`). Módulo próprio pelo
+/// mesmo motivo dos de cima. (28/08/2026)
+#[cfg(test)]
+mod tests_damage_to_target_player_about_itself {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::ir::{Effect, PlayerRef, Value};
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{2}{R}".to_string()),
+            type_line: Some("Sorcery".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Sudden Impact, texto real: o alvo e a anáfora do valor são o mesmo
+    /// jogador, ambos na mesma frase.
+    #[test]
+    fn target_player_equal_to_cards_in_that_players_hand() {
+        let out = compile_card(
+            &spell(
+                "Sudden Impact",
+                "Sudden Impact deals damage to target player equal to the number of cards in that player's hand.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::DealDamageToPlayer {
+                amount: Value::CardsInHandOf(PlayerRef::Target(0)),
+                player: PlayerRef::Target(0),
+            })
+        );
+        assert_eq!(out.def.spell_targets.len(), 1);
+    }
+
+    /// TRAVA A RECUSA. Chaotic Backlash, texto real: "twice the number of
+    /// white and/or blue permanents they control" pede vocabulário de DONO em
+    /// `parse_filter_phrase` (`selector.rs`) que esta rodada não abre — a
+    /// carta continua reprovando, não aproxima para "sem dono" (que contaria
+    /// permanentes de todo mundo, outra carta).
+    #[test]
+    fn twice_the_number_they_control_still_rejects() {
+        let out = compile_card(
+            &spell(
+                "Chaotic Backlash",
+                "Chaotic Backlash deals damage to target player equal to twice the number of white and/or blue permanents they control.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "vocabulário de dono ainda não existe: {:?}", out.def.spell_effect);
+    }
+
+    /// TRAVA A RECUSA. Typhoon, texto real: "each opponent" some várias
+    /// vítimas, e o motor só calcula o valor UMA VEZ para o lote inteiro
+    /// (`resolve.rs::DealDamageToPlayer`) — "the number of Islands THAT
+    /// PLAYER controls" varia por oponente, e aplicar o número de um só a
+    /// todos seria dano errado para quem não é esse oponente. Isto é lacuna do
+    /// motor, e a carta tem de continuar reprovando mesmo se um vocabulário de
+    /// dono aparecesse amanhã.
+    #[test]
+    fn each_opponent_with_per_player_amount_still_rejects() {
+        let out = compile_card(
+            &spell(
+                "Typhoon",
+                "Typhoon deals damage to each opponent equal to the number of Islands that player controls.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "valor por jogador não pode virar um número só: {:?}", out.def.spell_effect);
     }
 }
 
