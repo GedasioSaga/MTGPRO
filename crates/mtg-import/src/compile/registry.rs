@@ -159,6 +159,12 @@ pub(super) const REPLACEMENT_RULES: &[ReplacementRule] = &[
     replacement::enters_tapped_unless_pay,
     replacement::enters_tapped,
     replacement::enters_with_counters,
+    // "a number of ... counters ... equal to <quantidade>" (28/08/2026): vem
+    // DEPOIS de `enters_with_counters` porque as duas nunca casam a mesma
+    // frase — aquela para em "counters on it" e devolve `None` assim que sobra
+    // "equal to ..." depois do "it" — mas a ordem entre as duas continua sem
+    // efeito sobre carta nenhuma, só documentada aqui pela leitura.
+    replacement::enters_with_amount_counters,
 ];
 
 /// Parcelas de custo. `{Q}` vem antes de mana porque também começa com `{` e

@@ -282,6 +282,50 @@ fn enters_with_dynamic_counters(head: &str, set_phrase: &str, original: &str) ->
     }))
 }
 
+/// "~ enters with a number of <marcador> counters on it equal to <quantidade>"
+/// (Undergrowth Scavenger, Boss's Chauffeur, Personal Decoy, Rhizome Lurcher,
+/// Centaur Vinecrasher, ...) — a mesma substituição de [`enters_with_counters`],
+/// só que o número não está escrito na carta: é uma expressão de quantidade
+/// (CR 107.3) resolvida no instante em que o permanente entra.
+///
+/// Reaproveita `amount::parse_amount` — o MESMO caminho que
+/// [`enters_with_dynamic_counters`] já usa para o "for each" — em vez de
+/// duplicar léxico de quantidade aqui: qualquer forma que ele já resolve ("1
+/// plus the number of ...", "the number of ... in all graveyards", "your life
+/// total") chega de graça, e as duas famílias nunca podem divergir sobre o
+/// que "a quantidade de X" significa.
+///
+/// O que fica de fora, de propósito: a maioria das cartas reais desta forma
+/// pede uma contagem que NENHUM `Value` de hoje representa — "the greatest
+/// number of creatures a player controls" (máximo por jogador, Investigator's
+/// Journal), "the amount of mana spent to cast it" (cor de mana gasta, Gyrus,
+/// Marath), "the total of those [dice] results" (rolagem de dado, Hydradoodle,
+/// Neverwinter Hydra). `amount::parse_amount` já reprova essas sozinho — esta
+/// função só embrulha o resultado dele, nunca aproxima uma contagem que ele
+/// recusou.
+pub(super) fn enters_with_amount_counters(lower: &str, original: &str) -> Option<Ability> {
+    let rest = lower
+        .strip_prefix("~ enters with a number of ")
+        .or_else(|| lower.strip_prefix("~ enters the battlefield with a number of "))?;
+    // "a number of ADDITIONAL +1/+1 counters" (Opal Palace): "additional" não
+    // muda a contagem, só diz que ela soma a marcadores que já viriam de outro
+    // lugar — o mesmo advérbio que `amount::parse_amount` já descarta do lado
+    // de "draw an additional card".
+    let rest = rest.strip_prefix("additional ").unwrap_or(rest);
+    let (head, amount_phrase) = rest.split_once(" equal to ")?;
+    let (kind_word, tail) = counters::split_counter_phrase(head, " on ")?;
+    if !matches!(tail, "it" | "him" | "her") {
+        return None;
+    }
+    let kind = counters::counter_kind(kind_word)?;
+    let amount = amount::parse_amount(amount_phrase).ok()?;
+    Some(Ability::Replacement(ReplacementAbility {
+        event: ReplacementEvent::EntersWithCounters(kind, amount),
+        replacement: Effect::Nothing,
+        text: original.to_string(),
+    }))
+}
+
 /// "~ enters tapped and with three charge counters on it" (Sphere of the
 /// Suns, Noble's Purse) — duas substituições de entrada impressas no mesmo
 /// parágrafo, e a mesma carta física.
@@ -663,6 +707,122 @@ mod tests {
     fn x_continua_fora_mesmo_na_forma_dinamica() {
         assert!(enters_with_counters(
             &"~ enters with x +1/+1 counters on it for each time it was kicked".to_lowercase(),
+            "irrelevante",
+        )
+        .is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // "~ enters with a number of <marcador> counters on it equal to
+    // <quantidade>" — quantidade por expressão, não "for each" (28/08/2026)
+    // -----------------------------------------------------------------------
+
+    fn evento_por_quantidade(par: &str) -> ReplacementEvent {
+        match enters_with_amount_counters(&par.to_lowercase(), par) {
+            Some(Ability::Replacement(r)) => r.event,
+            other => panic!("não compilou como substituição: {other:?}"),
+        }
+    }
+
+    /// Undergrowth Scavenger: a quantidade é uma contagem em OUTRA zona (todos
+    /// os cemitérios), o mesmo sufixo de zona que `amount::parse_amount` já
+    /// resolve para habilidade comum — prova que esta função não duplica
+    /// léxico de quantidade, só embrulha o resultado dele.
+    #[test]
+    fn quantidade_por_contagem_em_zona() {
+        assert_eq!(
+            evento_por_quantidade(
+                "~ enters with a number of +1/+1 counters on it equal to the number of \
+                 creature cards in all graveyards"
+            ),
+            ReplacementEvent::EntersWithCounters(
+                CounterKind::PlusOnePlusOne,
+                Value::Count(Selector {
+                    zone: ZoneScope::Graveyard,
+                    filter: Filter::HasType(CardType::Creature),
+                    owner_scope: None,
+                    max: None,
+                })
+            )
+        );
+    }
+
+    /// Boss's Chauffeur: "one plus a contagem" — soma de uma constante com um
+    /// seletor, via `amount::parse_amount`'s "plus". Sem isto a carta perderia
+    /// o "+1" e entraria com um marcador a menos do que a impressa.
+    #[test]
+    fn quantidade_por_soma_com_constante() {
+        assert_eq!(
+            evento_por_quantidade(
+                "~ enters with a number of +1/+1 counters on it equal to one plus the \
+                 number of other creatures you control"
+            ),
+            ReplacementEvent::EntersWithCounters(
+                CounterKind::PlusOnePlusOne,
+                Value::Add(
+                    Box::new(Value::Const(1)),
+                    Box::new(Value::Count(Selector {
+                        zone: ZoneScope::Battlefield,
+                        filter: Filter::And(vec![Filter::IsOther, Filter::HasType(CardType::Creature)]),
+                        owner_scope: Some(PlayerRef::You),
+                        max: None,
+                    }))
+                )
+            )
+        );
+    }
+
+    /// Personal Decoy: o marcador é de LEALDADE, não +1/+1, e a quantidade é
+    /// `Value::LifeOf` — prova que a função não presume +1/+1 em lugar
+    /// nenhum, nem trata vida como caso especial.
+    #[test]
+    fn quantidade_por_vida_e_marcador_de_lealdade() {
+        assert_eq!(
+            evento_por_quantidade(
+                "~ enters with a number of loyalty counters on it equal to your life total"
+            ),
+            ReplacementEvent::EntersWithCounters(CounterKind::Loyalty, Value::LifeOf(PlayerRef::You))
+        );
+    }
+
+    /// Investigator's Journal: "the GREATEST number of creatures a player
+    /// controls" pede um máximo por jogador que nenhum `Value` de hoje
+    /// representa. `amount::parse_amount` já reprova sozinho — confirma que
+    /// esta função não aproxima a contagem, deixa a carta de fora.
+    #[test]
+    fn quantidade_sem_value_correspondente_continua_fora() {
+        assert!(enters_with_amount_counters(
+            &"~ enters with a number of suspect counters on it equal to the greatest \
+              number of creatures a player controls"
+                .to_lowercase(),
+            "irrelevante",
+        )
+        .is_none());
+    }
+
+    /// Gyrus, Waker of Corpses: "the amount of mana spent to cast it" não é
+    /// contagem de conjunto nenhuma — o motor não guarda cor de mana gasta em
+    /// lugar que `Value` alcance. Continua fora pelo mesmo motivo de Sunburst.
+    #[test]
+    fn quantidade_de_mana_gasto_continua_fora() {
+        assert!(enters_with_amount_counters(
+            &"~ enters with a number of +1/+1 counters on it equal to the amount of \
+              mana spent to cast it"
+                .to_lowercase(),
+            "irrelevante",
+        )
+        .is_none());
+    }
+
+    /// Marcador fora do léxico fechado (marcador de escudo, a mesma armadilha
+    /// do topo de `counters.rs`): mesmo com uma quantidade que o `Value`
+    /// alcançaria, a carta continua fora porque o motor nunca aplicou este
+    /// marcador a nada.
+    #[test]
+    fn marcador_fora_do_lexico_continua_fora() {
+        assert!(enters_with_amount_counters(
+            &"~ enters with a number of shield counters on it equal to your life total"
+                .to_lowercase(),
             "irrelevante",
         )
         .is_none());
