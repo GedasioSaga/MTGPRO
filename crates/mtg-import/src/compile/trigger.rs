@@ -695,6 +695,20 @@ const EVENT_TAILS: &[(&str, EventBuild, bool)] = &[
     // que é sempre oponente de quem controla a fonte (CR 506.2/510.1) — a
     // redação "an opponent" descreve exatamente o mesmo evento.
     (" deals combat damage to an opponent, ", TriggerCondition::DealsCombatDamageToPlayer, false),
+    // Sem "to a player"/"to a creature": o dano pode ir para QUALQUER coisa —
+    // jogador, criatura bloqueadora ou planeswalker/batalha atacado sem
+    // bloqueio —, e o motor não emite o mesmo evento para as duas famílias de
+    // alvo: dano a jogador vira `GameEvent::DamageDealtToPlayer`
+    // (`DealsCombatDamageToPlayer`), dano a permanente vira
+    // `GameEvent::DamageDealt` (`DealsCombatDamage`, `engine/combat.rs:
+    // push_defender_damage`/`collect_attacker_damage`). `deals_combat_damage_any`
+    // junta os dois com `Any`: cada instância de dano dispara só UM dos dois,
+    // então a soma não faz o gatilho disparar mais vezes do que a carta manda,
+    // só alcança o alvo que o evento realmente teve. Vem DEPOIS das formas "to
+    // a player"/"to an opponent" só por convenção de ordem — `find` por
+    // substring nunca deixaria esta roubar aquelas, porque a vírgula que fecha
+    // esta tem de vir logo depois de "damage", sem "to ..." no meio.
+    (" deals combat damage, ", deals_combat_damage_any, false),
     (" enters the battlefield, ", TriggerCondition::EntersBattlefield, false),
     (" enters, ", TriggerCondition::EntersBattlefield, false),
     (" dies, ", TriggerCondition::Dies, true),
@@ -705,6 +719,16 @@ const EVENT_TAILS: &[(&str, EventBuild, bool)] = &[
     (" is put into a graveyard from the battlefield, ", TriggerCondition::Dies, true),
     (" leaves the battlefield, ", TriggerCondition::LeavesBattlefield, true),
 ];
+
+/// "Deals combat damage" sem dizer a quem: soma os dois eventos de dano de
+/// combate que o motor distingue por TIPO de alvo, não por texto de carta —
+/// ver o comentário da entrada em [`EVENT_TAILS`].
+fn deals_combat_damage_any(sel: Selector) -> TriggerCondition {
+    TriggerCondition::Any(vec![
+        TriggerCondition::DealsCombatDamage(sel.clone()),
+        TriggerCondition::DealsCombatDamageToPlayer(sel),
+    ])
+}
 
 /// Evento de permanente com sujeito livre: "whenever a creature you control
 /// attacks, ...". Fecha a tabela porque é a forma mais gulosa — só enxerga o
@@ -1577,5 +1601,42 @@ mod lexico_tests {
             panic!("não virou BecomesTarget")
         };
         assert_eq!(by, PlayerRef::Opponents);
+    }
+
+    /// Drinker of Sorrow e Umezawa's Jitte (cartas reais do catálogo): "deals
+    /// combat damage" sozinho, sem "to a player" nem "to an opponent" — o dano
+    /// pode ir a jogador OU a permanente, e são dois eventos diferentes no
+    /// motor (`GameEvent::DamageDealtToPlayer` / `GameEvent::DamageDealt`),
+    /// por isso `Any` dos dois. "Equipped creature" é sujeito livre (não
+    /// `~`), então passa por `subject_permanent_event`, o mesmo caminho de
+    /// "becomes tapped" e companhia.
+    #[test]
+    fn dano_de_combate_sem_alvo_dito() {
+        let proprio = gatilho("whenever ~ deals combat damage, sacrifice a permanent");
+        assert_eq!(
+            proprio.trigger,
+            TriggerCondition::Any(vec![
+                TriggerCondition::DealsCombatDamage(self_sel()),
+                TriggerCondition::DealsCombatDamageToPlayer(self_sel()),
+            ])
+        );
+
+        let equipada = gatilho(
+            "whenever equipped creature deals combat damage, put two charge counters on ~",
+        );
+        let sel_equipada = Selector::battlefield(Filter::AttachedHost);
+        assert_eq!(
+            equipada.trigger,
+            TriggerCondition::Any(vec![
+                TriggerCondition::DealsCombatDamage(sel_equipada.clone()),
+                TriggerCondition::DealsCombatDamageToPlayer(sel_equipada),
+            ])
+        );
+
+        // A forma "to a player"/"to an opponent" continua caindo no
+        // reconhecedor mais específico, e não neste: aquele já é o evento
+        // exato, sem precisar somar os dois.
+        let a_jogador = gatilho("whenever ~ deals combat damage to a player, draw a card");
+        assert_eq!(a_jogador.trigger, TriggerCondition::DealsCombatDamageToPlayer(self_sel()));
     }
 }
