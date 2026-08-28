@@ -2788,12 +2788,18 @@ fn cant_be_blocked_by_and_or_cor_sem_substantivo_repetido() {
     );
 }
 
-/// Norwood Riders: "can't be blocked by more than one creature" é restrição
-/// de QUANTIDADE de bloqueadores, não de filtro sobre quem bloqueia — o motor
-/// não tem essa construção (é o oposto de Ameaçar) e a carta tem de continuar
-/// reprovando, não virar uma "can't be blocked" absoluta por engano.
+/// Norwood Riders: "can't be blocked by more than one creature" é restrição de
+/// QUANTIDADE de bloqueadores, não de filtro sobre quem bloqueia — é o oposto
+/// de Ameaçar, que exige pelo menos dois.
+///
+/// Este teste já foi o inverso, e a premissa de então era "o motor não tem essa
+/// construção". Tem, desde que `Keyword::CantBeBlockedByMoreThanOne` passou a
+/// ser imposta em `engine::combat` (`single_blocker_ok`, chamada tanto em
+/// `legalize_block` quanto em `validate_block_assignment`). A prova de que a
+/// regra corre em partida, e não só que o texto vira IR, mora em
+/// `crates/mtg-core/tests/interactions_block_restrictions.rs`.
 #[test]
-fn cant_be_blocked_by_quantidade_nao_e_aceito() {
+fn cant_be_blocked_by_quantidade_vira_palavra_chave() {
     let out = compile_card(
         &creature(
             "Norwood Riders",
@@ -2803,10 +2809,11 @@ fn cant_be_blocked_by_quantidade_nao_e_aceito() {
         ),
         0,
     );
-    assert!(
-        !out.playable,
-        "restrição de quantidade de bloqueadores não é filtro — não devia compilar: {:?}",
-        out.def.abilities
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.abilities,
+        vec![Ability::Keyword(Keyword::CantBeBlockedByMoreThanOne)],
+        "a restrição de quantidade não pode virar um \"can't be blocked\" absoluto"
     );
 }
 

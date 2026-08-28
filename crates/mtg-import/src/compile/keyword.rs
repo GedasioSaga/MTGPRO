@@ -7,14 +7,13 @@
 //! Palavra-chave nova = uma função aqui + uma linha em `KEYWORD_RULES`. Se ela
 //! for exata e sem parâmetro, o lugar é o `match` de [`simple`].
 
-use mtg_core::ir::{Cost, Filter, Keyword};
-use mtg_core::types::{CardType, Supertype};
+use mtg_core::ir::{Cost, Keyword};
 
 use crate::parse::{parse_mana_cost, parse_word_number};
 
 use super::registry;
 use super::selector::parse_filter_phrase;
-use super::text::{capitalize, color_by_name};
+use super::text::color_by_name;
 
 /// Uma linha só de palavras-chave, separadas por vírgula ou por "and". `None`
 /// quando qualquer item não é palavra-chave — meio reconhecido não serve.
@@ -22,8 +21,8 @@ pub(super) fn parse_keyword_line(lower: &str) -> Option<Vec<Keyword>> {
     if lower.is_empty() || lower.contains('\n') {
         return None;
     }
-    // As restrições de combate por extenso ("~ attacks each combat if able")
-    // ocupam o parágrafo inteiro e não são lista de itens — tentadas antes de
+    // As restrições de combate por extenso ("~ can block only creatures with
+    // flying") ocupam o parágrafo inteiro e não são lista de itens — antes de
     // qualquer quebra pelo mesmo motivo da linha de baixo: quebrar primeiro
     // faria a frase virar pedaços que não são palavra-chave nenhuma.
     if let Some(restriction) = combat_restriction(lower.trim()) {
@@ -65,42 +64,27 @@ fn split_items(lower: &str) -> impl Iterator<Item = &str> {
 /// Diferem das palavras-chave de [`simple`] porque o oráculo não as imprime
 /// como rótulo isolado ("Flying") — são sempre a frase inteira que a regra
 /// descreve, e por isso cada uma ocupa o parágrafo sozinha.
+///
+/// Só entram aqui as restrições que `engine::combat` de fato impõe. Duas
+/// frases desta mesma família ficaram de fora **de propósito**, e é para elas
+/// que este comentário existe:
+///
+/// - `~ attacks each combat if able` (53 cartas) é OBRIGAÇÃO, não restrição:
+///   impor exige que a declaração de atacantes rejeite quem omitiu a criatura,
+///   e que `mtg-ai` saiba disso antes de propor — senão o bot só apanha do
+///   validador.
+/// - `~ can't attack unless defending player controls <filtro>` (55 cartas)
+///   depende de QUEM está sendo atacado, e a elegibilidade de atacante neste
+///   motor é por jogador, não por par atacante-defensor.
+///
+/// Reconhecer sem impor faria a carta compilar e mentir, que é pior que a
+/// carta ausente. Ficam `Unsupported` até o motor aprender.
 fn combat_restriction(s: &str) -> Option<Keyword> {
-    if let Some(tail) = s.strip_prefix("~ can't attack unless defending player controls ") {
-        return defender_control_filter(tail).map(|f| Keyword::CantAttackUnlessDefenderControls(Box::new(f)));
-    }
     match s {
         "~ can block only creatures with flying" => Some(Keyword::CanBlockOnlyFlying),
         "~ can't be blocked by more than one creature" => Some(Keyword::CantBeBlockedByMoreThanOne),
-        "~ attacks each combat if able" => Some(Keyword::AttacksEachCombatIfAble),
         _ => None,
     }
-}
-
-/// O que vem depois de "defending player controls ": sempre um sintagma
-/// indefinido ("a"/"an" + substantivo), nunca uma lista — por isso não
-/// reaproveita [`parse_filter_phrase`], que existe para o objeto de um efeito
-/// e aceita sintagmas que esta frase nunca produz (plural, "target", etc.).
-fn defender_control_filter(tail: &str) -> Option<Filter> {
-    let noun = tail.strip_prefix("a ").or_else(|| tail.strip_prefix("an "))?;
-    if let Some(kw_word) = noun.strip_prefix("creature with ") {
-        let kw = simple(kw_word)?;
-        return Some(Filter::And(vec![Filter::HasType(CardType::Creature), Filter::HasKeyword(kw)]));
-    }
-    if let Some(color_word) = noun.strip_suffix(" permanent") {
-        return color_by_name(color_word).map(Filter::HasColor);
-    }
-    if noun == "snow land" {
-        return Some(Filter::And(vec![
-            Filter::HasType(CardType::Land),
-            Filter::HasSupertype(Supertype::Snow),
-        ]));
-    }
-    // Terreno básico nomeado. `HasSubtype` sozinho basta: os cinco nomes são
-    // subtipos exclusivos de terreno, nenhum outro tipo de carta os usa.
-    ["plains", "island", "swamp", "mountain", "forest", "wastes"]
-        .contains(&noun)
-        .then(|| Filter::HasSubtype(capitalize(noun)))
 }
 
 pub(super) fn parse_keyword(s: &str) -> Option<Keyword> {

@@ -87,6 +87,27 @@ fn cards() -> Vec<CardDef> {
             "Fog Banner",
             StaticMod::CantBeBlockedExceptBy(Filter::HasKeyword(Keyword::Flying)),
         ),
+        // As cinco restrições que chegaram como palavra-chave, não como
+        // estática — impostas em `combat::can_block` e em `single_blocker_ok`.
+        creature_def_costed("Shade Walker", "{1}{B}", 2, 2, &[Keyword::Shadow]),
+        creature_def_costed("Cavalry Rider", "{1}{W}", 2, 2, &[Keyword::Horsemanship]),
+        creature_def_costed("Flank Knight", "{1}{W}", 2, 2, &[Keyword::Flanking]),
+        // Com Alcance de propósito: sem ele a regra normal de Voar já barraria
+        // o bloqueio da voadora, e o teste mediria a restrição errada.
+        creature_def_costed(
+            "Cloud Watcher",
+            "{1}{U}",
+            2,
+            2,
+            &[Keyword::CanBlockOnlyFlying, Keyword::Reach],
+        ),
+        creature_def_costed(
+            "Lone Target",
+            "{2}{R}",
+            3,
+            3,
+            &[Keyword::CantBeBlockedByMoreThanOne],
+        ),
     ]
 }
 
@@ -307,5 +328,175 @@ fn efeito_de_resolucao_continua_valendo() {
     assert!(
         combat::can_block(&g, flyer, bear),
         "e continuar aceitando a voadora"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// As cinco palavras-chave de restrição de combate.
+//
+// Estas variantes chegaram ao IR sem nenhum teste que provasse que o motor as
+// lê — e variante que o motor ignora faz a carta compilar e mentir, que é o
+// defeito que Aniquilador teve antes de ser costurado. Cada teste abaixo passa
+// por `combat::can_block` ou por `combat::declare_blockers` de verdade.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sombreamento_e_simetrico_nos_dois_sentidos() {
+    // CR 702.28a — quem tem Sombreamento só bloqueia ou é bloqueada por quem
+    // também tem. Ao contrário de Voar, não existe o par assimétrico
+    // "Alcance bloqueia voadora": as duas criaturas fogem do combate normal.
+    let mut g = game();
+    let sombra = put_ready(&mut g, "Shade Walker", P0);
+    let chao = put_ready(&mut g, "Vanilla Bear", P1);
+    let outra_sombra = put_ready(&mut g, "Shade Walker", P1);
+    attack_with(&mut g, sombra);
+
+    assert!(
+        !combat::can_block(&g, chao, sombra),
+        "criatura sem Sombreamento não bloqueia quem tem"
+    );
+    assert!(
+        combat::can_block(&g, outra_sombra, sombra),
+        "Sombreamento contra Sombreamento tem de valer — sem isto a asserção acima é vácua"
+    );
+}
+
+#[test]
+fn sombreamento_tambem_impede_bloquear_criatura_comum() {
+    // O outro sentido da simetria, e o que separa Sombreamento de Voar: a
+    // criatura COM Sombreamento não pode bloquear uma atacante comum.
+    let mut g = game();
+    let comum = put_ready(&mut g, "Vanilla Bear", P0);
+    let sombra = put_ready(&mut g, "Shade Walker", P1);
+    attack_with(&mut g, comum);
+
+    assert!(
+        !combat::can_block(&g, sombra, comum),
+        "CR 702.28a — Sombreamento não bloqueia quem não tem Sombreamento"
+    );
+}
+
+#[test]
+fn cavalaria_corre_num_sentido_so() {
+    // Portal Three Kingdoms: "só pode ser bloqueada por criaturas com
+    // cavalaria". Diferente de Sombreamento — quem tem cavalaria continua
+    // livre para bloquear uma atacante comum.
+    let mut g = game();
+    let montado = put_ready(&mut g, "Cavalry Rider", P0);
+    let pe = put_ready(&mut g, "Vanilla Bear", P1);
+    attack_with(&mut g, montado);
+    assert!(
+        !combat::can_block(&g, pe, montado),
+        "sem cavalaria não se bloqueia quem tem"
+    );
+
+    let mut g2 = game();
+    let comum = put_ready(&mut g2, "Vanilla Bear", P0);
+    let montado2 = put_ready(&mut g2, "Cavalry Rider", P1);
+    attack_with(&mut g2, comum);
+    assert!(
+        combat::can_block(&g2, montado2, comum),
+        "a restrição é só sobre SER bloqueada; bloquear uma comum continua legal"
+    );
+}
+
+#[test]
+fn so_bloqueia_voadora_e_o_espelho_de_voar() {
+    // A restrição mora na BLOQUEADORA, não na atacante: não importa o que a
+    // atacante tem além de Voar.
+    let mut g = game();
+    let chao = put_ready(&mut g, "Vanilla Bear", P0);
+    let voadora = put_ready(&mut g, "Sky Serpent", P0);
+    let vigia = put_ready(&mut g, "Cloud Watcher", P1);
+    attack_with(&mut g, chao);
+    attack_with(&mut g, voadora);
+
+    assert!(
+        !combat::can_block(&g, vigia, chao),
+        "quem só bloqueia voadoras não bloqueia uma atacante terrestre"
+    );
+    assert!(
+        combat::can_block(&g, vigia, voadora),
+        "contra a voadora o bloqueio tem de valer — sem isto a asserção acima é vácua"
+    );
+}
+
+#[test]
+fn nao_pode_ser_bloqueada_por_mais_de_uma_recusa_o_par() {
+    // Irmã de Ameaçar com o teto invertido: aquela exige PELO MENOS dois
+    // bloqueadores, esta proíbe mais de um. Quem grava é `legalize_block`, e é
+    // ele que decide se o dano vai para o jogador ou para os bloqueadores.
+    let mut g = game();
+    let alvo = put_ready(&mut g, "Lone Target", P0);
+    let um = put_ready(&mut g, "Vanilla Bear", P1);
+    let dois = put_ready(&mut g, "Tiny Squire", P1);
+    attack_with(&mut g, alvo);
+
+    combat::declare_blockers(&mut g, &[(um, alvo), (dois, alvo)]);
+    let bloqueadores = g
+        .state
+        .object(alvo)
+        .map(|o| o.combat.blocked_by.clone())
+        .unwrap_or_default();
+    assert!(
+        bloqueadores.len() <= 1,
+        "dois bloqueadores foram gravados numa criatura que não aceita mais de um: {bloqueadores:?}"
+    );
+}
+
+#[test]
+fn nao_pode_ser_bloqueada_por_mais_de_uma_aceita_um_bloqueador() {
+    // O par da asserção acima: sem este teste, um motor que recusasse TODO
+    // bloqueio passaria no anterior.
+    let mut g = game();
+    let alvo = put_ready(&mut g, "Lone Target", P0);
+    let um = put_ready(&mut g, "Vanilla Bear", P1);
+    attack_with(&mut g, alvo);
+
+    combat::declare_blockers(&mut g, &[(um, alvo)]);
+    let bloqueadores = g
+        .state
+        .object(alvo)
+        .map(|o| o.combat.blocked_by.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        bloqueadores.len(),
+        1,
+        "um bloqueador só é legal e tinha de ser gravado: {bloqueadores:?}"
+    );
+}
+
+#[test]
+fn flanqueio_encolhe_a_bloqueadora_sem_flanqueio() {
+    // CR 702.24a/b — a bloqueadora sem Flanqueio leva -1/-1 até o fim do
+    // turno, e o efeito NÃO usa a pilha: vale no instante da declaração.
+    let mut g = game();
+    let cavaleiro = put_ready(&mut g, "Flank Knight", P0);
+    let bloqueadora = put_ready(&mut g, "Vanilla Bear", P1);
+    attack_with(&mut g, cavaleiro);
+    assert_eq!(pt(&g, bloqueadora), (2, 2), "premissa: 2/2 antes de bloquear");
+
+    combat::declare_blockers(&mut g, &[(bloqueadora, cavaleiro)]);
+    assert_eq!(
+        pt(&g, bloqueadora),
+        (1, 1),
+        "CR 702.24a — quem bloqueia uma criatura com Flanqueio e não tem Flanqueio recebe -1/-1"
+    );
+}
+
+#[test]
+fn flanqueio_nao_encolhe_quem_tambem_tem_flanqueio() {
+    // O par: sem ele, um motor que aplicasse -1/-1 a QUALQUER bloqueadora
+    // passaria no teste acima.
+    let mut g = game();
+    let cavaleiro = put_ready(&mut g, "Flank Knight", P0);
+    let outro = put_ready(&mut g, "Flank Knight", P1);
+    attack_with(&mut g, cavaleiro);
+
+    combat::declare_blockers(&mut g, &[(outro, cavaleiro)]);
+    assert_eq!(
+        pt(&g, outro),
+        (2, 2),
+        "CR 702.24a — bloqueadora COM Flanqueio não é afetada"
     );
 }

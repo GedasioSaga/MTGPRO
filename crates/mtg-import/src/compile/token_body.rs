@@ -117,7 +117,7 @@ pub(super) fn predefined(name: &str) -> Option<TokenSpec> {
         // se misturam, porque pertencem a habilidades diferentes — uma da
         // carta, outra da ficha que a carta produziu.
         "mutagen" => {
-            let (targets, target) = mutagen_target();
+            let (targets, target) = mutagen_target()?;
             artifact_token(
                 "Mutagen",
                 vec![Ability::Activated(ActivatedAbility {
@@ -164,14 +164,14 @@ pub(super) fn predefined(name: &str) -> Option<TokenSpec> {
 /// Vive em função própria, e não inline no `match`, porque `ObjRef::Target`
 /// só é válido junto da lista de `TargetSpec` que o gerou — construir os dois
 /// juntos aqui impede que um dia se copie o índice sem copiar a lista.
-/// `"target creature"` sempre compila: é o sintagma de alvo mais simples que
-/// existe, e um `expect` aqui é mais honesto que espalhar `Result` por uma
-/// função que não tem outro jeito de falhar.
-fn mutagen_target() -> (Vec<TargetSpec>, ObjRef) {
+/// Devolve `None` se o sintagma não compilar, em vez de entrar em pânico: o
+/// gate de clippy deste projeto proíbe `expect` fora de teste, e a alternativa
+/// honesta ao pânico não é espalhar `Result` — é a ficha simplesmente não
+/// existir, que é o que `predefined` já sabe dizer.
+fn mutagen_target() -> Option<(Vec<TargetSpec>, ObjRef)> {
     let mut t = Targets::default();
-    let target = parse_object_phrase("target creature", &mut t)
-        .expect("'target creature' é o sintagma de alvo mais simples do compilador");
-    (t.specs, target)
+    let target = parse_object_phrase("target creature", &mut t).ok()?;
+    Some((t.specs, target))
 }
 
 /// Encantamento sem P/T e sem tipo de criatura: mesma forma de
