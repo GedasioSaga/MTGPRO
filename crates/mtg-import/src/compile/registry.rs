@@ -130,6 +130,7 @@ pub(super) const TRIGGER_RULES: &[TriggerRule] = &[
     trigger::whenever_you_cast,
     trigger::whenever_enters,
     trigger::whenever_dies,
+    trigger::self_or_equipped_event,
     trigger::self_compound,
     trigger::beginning_of_step,
     trigger::player_event,

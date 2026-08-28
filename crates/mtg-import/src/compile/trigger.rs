@@ -928,6 +928,32 @@ pub(super) fn subject_permanent_event(lower: &str) -> Option<(TriggerCondition, 
     None
 }
 
+/// "Whenever ~ or equipped creature ataca/bloqueia/causa dano, ..." —
+/// Reconfigure (CR 702.151j): anexado, `~` deixa de ser criatura, e quem
+/// ataca/bloqueia/causa dano é a criatura que ele equipa; solto, é `~`
+/// mesmo. As duas metades nunca valem ao mesmo tempo para o mesmo objeto —
+/// `~` não pode ser as duas coisas no mesmo evento —, então `Any` soma as
+/// duas sem duplicar disparo. Acquisition Octopus, Tanuki Transplanter e
+/// Simian Sling (cartas reais do catálogo) usam esta forma; nenhuma delas
+/// fala de "dies"/"leaves the battlefield" (não faria sentido para
+/// equipamento reconfigurável), então `from_graveyard` fica sempre falso —
+/// aceitar `true` sem carta real para provar seria supor comportamento que
+/// ninguém verificou. Reaproveita a mesma [`EVENT_TAILS`] do sujeito livre
+/// para não duplicar o léxico de eventos. (28/08/2026)
+pub(super) fn self_or_equipped_event(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
+    let body = lower
+        .strip_prefix("whenever ~ or equipped creature ")
+        .or_else(|| lower.strip_prefix("when ~ or equipped creature "))?;
+    for &(tail, build, _leaves) in EVENT_TAILS {
+        let Some(verb) = tail.strip_prefix(' ') else { continue };
+        let Some(rest) = body.strip_prefix(verb) else { continue };
+        let host = Selector::battlefield(Filter::AttachedHost);
+        let cond = TriggerCondition::Any(vec![build(self_sel()), build(host)]);
+        return Some((cond, rest.trim(), false));
+    }
+    None
+}
+
 /// "Whenever one or more +1/+1 counters are put on ~, ..." — o motor emite
 /// `GameEvent::CountersAdded` com a quantidade, então "um ou mais" casa com um
 /// disparo só, que é o que a carta manda.
@@ -2000,5 +2026,37 @@ mod lexico_tests {
         assert!(nao_reconhecido(
             "when ~ is put into your graveyard from your library, you may exile it"
         ));
+    }
+
+    /// Simian Sling e Acquisition Octopus (cartas reais do catálogo, CR
+    /// 702.151j Reconfigure): anexado, `~` deixa de ser criatura, e quem
+    /// participa do combate é a criatura equipada — as duas metades nunca
+    /// valem ao mesmo tempo, por isso `Any` sem risco de disparo duplicado.
+    /// Corpo simplificado para "draw a card": o corpo real de Simian Sling
+    /// ("it deals 1 damage to defending player") continua de fora por um
+    /// motivo À PARTE, de outra família (nenhum `SENTENCE_RULE` de
+    /// `effect.rs` entende "it" como sujeito de dano) — isolar o corpo
+    /// prova só o que É desta família: o reconhecimento do gatilho.
+    #[test]
+    fn self_ou_criatura_equipada_vira_any_de_reconfigure() {
+        let bloqueada =
+            gatilho("whenever ~ or equipped creature becomes blocked, draw a card");
+        assert_eq!(
+            bloqueada.trigger,
+            TriggerCondition::Any(vec![
+                TriggerCondition::BecomesBlocked(self_sel()),
+                TriggerCondition::BecomesBlocked(Selector::battlefield(Filter::AttachedHost)),
+            ])
+        );
+        assert!(!bloqueada.triggers_from_graveyard);
+
+        let ataca = gatilho("whenever ~ or equipped creature attacks, draw a card");
+        assert_eq!(
+            ataca.trigger,
+            TriggerCondition::Any(vec![
+                TriggerCondition::Attacks(self_sel()),
+                TriggerCondition::Attacks(Selector::battlefield(Filter::AttachedHost)),
+            ])
+        );
     }
 }
