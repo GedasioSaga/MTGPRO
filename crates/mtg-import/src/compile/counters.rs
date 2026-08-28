@@ -359,6 +359,89 @@ pub(super) fn double_counters(s: &str, t: &mut Targets) -> Parsed<Option<Effect>
     Ok(Some(effect))
 }
 
+/// "put its counters on X" (Star Pupil, Spiteful Squad, Dockworker Drone) — a
+/// palavra-chave Modular (CR 702.42) escrita por extenso: uma criatura entra
+/// com marcadores e, quando morre, os transfere para outro alvo.
+///
+/// "its" refere-se ao PRÓPRIO permanente que acabou de morrer. `ObjRef::SelfObject`
+/// continua válido depois da morte porque `query::eval_value` lê o retrato de
+/// última existência (`last`) quando o objeto já saiu do campo — a mesma
+/// leitura que já resolve "X cards, where X is its power" para uma criatura
+/// morta; nenhuma linha do motor precisa mudar para uma segunda contagem.
+///
+/// A frase não nomeia o tipo de marcador — "counters" no plural genérico —
+/// então vira um `AddCounters` por marcador do léxico fechado
+/// ([`all_counter_kinds`], a mesma fatoração de [`double_all_counters`]), cada
+/// um contando o PRÓPRIO objeto morto. Não precisa de um `RemoveCounters`
+/// companheiro: o marcador já deixou de existir no objeto quando ele mudou de
+/// zona (CR 121.5) — removê-lo de novo seria remover do que já é zero.
+///
+/// **Entra na tabela ANTES de `effect_object::counter_placement`**: aquela
+/// função também começa em "put " e, ao tentar separar "its" em número e tipo
+/// (`rsplit_once(' ')` sobre um sintagma de uma palavra só), devolve
+/// `Err(Unsupported("marcador 'its'"))` — um erro, que para a busca ali mesmo
+/// (contrato de `registry`) antes desta função nunca ser tentada. Mais
+/// específico primeiro é a mesma regra que já rege a tabela inteira.
+pub(super) fn put_its_counters_on(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(tail) = s.strip_prefix("put its counters on ") else {
+        return Ok(None);
+    };
+    let target = parse_object_phrase(tail, t)?;
+    let effect = Effect::Sequence(
+        all_counter_kinds()
+            .into_iter()
+            .map(|kind| Effect::AddCounters {
+                target: target.clone(),
+                count: Value::CountersOn(ObjRef::SelfObject, kind.clone()),
+                kind,
+            })
+            .collect(),
+    );
+    Ok(Some(effect))
+}
+
+#[cfg(test)]
+mod put_its_counters_on_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn efeito(s: &str) -> Option<Effect> {
+        let mut t = Targets::default();
+        put_its_counters_on(s, &mut t).expect("não deveria reprovar")
+    }
+
+    /// Star Pupil / Spiteful Squad / Dockworker Drone: o alvo escolhido
+    /// recebe um `AddCounters` por marcador do léxico fechado, cada um
+    /// contando o PRÓPRIO objeto morto (`SelfObject`, não o alvo) — é essa
+    /// leitura que carrega a quantidade certa sem precisar de vocabulário
+    /// novo.
+    #[test]
+    fn transfere_todo_marcador_do_lexico_para_o_alvo() {
+        let out = efeito("put its counters on target creature you control");
+        let Some(Effect::Sequence(steps)) = out else {
+            panic!("esperava Sequence, veio {out:?}");
+        };
+        assert_eq!(steps.len(), 5 + BOOKKEEPING.len());
+        let tem_mais_um_mais_um = steps.iter().any(|e| {
+            matches!(
+                e,
+                Effect::AddCounters {
+                    target: ObjRef::Target(0),
+                    kind: CounterKind::PlusOnePlusOne,
+                    count: Value::CountersOn(ObjRef::SelfObject, CounterKind::PlusOnePlusOne),
+                }
+            )
+        });
+        assert!(tem_mais_um_mais_um, "faltou o marcador +1/+1 na sequência: {steps:?}");
+    }
+
+    /// Frase que não começa com "put its counters on" não é desta regra.
+    #[test]
+    fn frase_diferente_nao_e_comigo() {
+        assert_eq!(efeito("put a +1/+1 counter on target creature"), None);
+    }
+}
+
 #[cfg(test)]
 mod remove_counters_cost_tests {
     // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando

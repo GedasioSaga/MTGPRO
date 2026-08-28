@@ -815,6 +815,42 @@ fn double_all_counters_reaches_activated_ability() {
     );
 }
 
+/// Star Pupil, pela porta da frente: "put its counters on X" (28/08/2026) é a
+/// palavra-chave Modular escrita por extenso — prova que o gatilho de morte
+/// (`self_dies`) e o efeito de transferência chegam JUNTOS a
+/// `Ability::Triggered`, não só que a função crua reconhece a frase solta.
+#[test]
+fn dies_trigger_moves_all_counters_to_chosen_target() {
+    let c = creature(
+        "Star Pupil",
+        "1",
+        "1",
+        "This creature enters with a +1/+1 counter on it.\n\
+         When this creature dies, put its counters on target creature you control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let gatilho = out.def.abilities.iter().find_map(|a| match a {
+        Ability::Triggered(t) if matches!(t.trigger, TriggerCondition::Dies(_)) => Some(t),
+        _ => None,
+    });
+    let gatilho = gatilho.expect("esperava gatilho de morte");
+    let Effect::Sequence(steps) = &gatilho.effect else {
+        panic!("esperava Sequence, veio {:?}", gatilho.effect);
+    };
+    let tem_mais_um_mais_um = steps.iter().any(|e| {
+        matches!(
+            e,
+            Effect::AddCounters {
+                target: ObjRef::Target(0),
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::CountersOn(ObjRef::SelfObject, CounterKind::PlusOnePlusOne),
+            }
+        )
+    });
+    assert!(tem_mais_um_mais_um, "faltou o marcador +1/+1 na sequência: {steps:?}");
+}
+
 #[test]
 fn token_creation_compiles() {
     let c = card(

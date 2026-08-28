@@ -257,6 +257,10 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     effect_object::fight,
     effect_object::create_token,
     effect_object::investigate,
+    // "put its counters on X" antes de `counter_placement`: aquela função
+    // também começa em "put " e trata "its" como se fosse "N tipo" — ver a
+    // nota em `put_its_counters_on` (compile/counters.rs) para o motivo.
+    counters::put_its_counters_on,
     effect_object::counter_placement,
     // O bônus somado a palavra-chave é mais específico que `pump` sozinho:
     // as duas casam o mesmo "... gets ...", e `pump` devolve `Ok(None)`
