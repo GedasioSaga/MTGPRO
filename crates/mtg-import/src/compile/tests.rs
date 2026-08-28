@@ -805,7 +805,9 @@ fn double_all_counters_reaches_activated_ability() {
     };
     // Cinco marcadores fixos mais os de contabilidade: nenhum a menos, senão
     // uma criatura com só um marcador de contabilidade nunca dobraria o seu.
-    assert_eq!(steps.len(), 5 + 87);
+    // 126, não 87: o segundo lote de nomes de `counters::BOOKKEEPING`
+    // (28/08/2026) também entra nesta soma.
+    assert_eq!(steps.len(), 5 + 126);
     assert!(
         steps.iter().all(|e| matches!(
             e,
@@ -873,7 +875,9 @@ fn remove_all_counters_without_kind_reaches_activated_ability() {
     let Effect::Sequence(steps) = &ativada.effect else {
         panic!("esperava Sequence, veio {:?}", ativada.effect);
     };
-    assert_eq!(steps.len(), 5 + 87);
+    // 126, não 87: o segundo lote de `counters::BOOKKEEPING` (28/08/2026)
+    // também entra nesta soma.
+    assert_eq!(steps.len(), 5 + 126);
     let tem_mais_um_mais_um = steps.iter().any(|e| {
         matches!(
             e,

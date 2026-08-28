@@ -41,24 +41,49 @@ use super::text::trim_for_reason;
 /// o permanente em vez de destruí-lo (replacement de morte, não contabilidade);
 /// `level` dirige a escada Level Up, outro subsistema; `defense` é o total de
 /// vida de Battle, com SBA própria.
-const BOOKKEEPING: [&str; 87] = [
+///
+/// Segundo lote, mais 39 nomes, na mesma varredura e no mesmo dia: `art`,
+/// `arrow`, `blessing`, `bribery`, `chip`, `chorus`, `currency`, `descent`,
+/// `despair`, `filibuster`, `foreshadow`, `glyph`, `harmony`, `hole`, `hunger`,
+/// `impostor`, `ingenuity`, `influence`, `invitation`, `matrix`, `nest`,
+/// `night`, `palliation`, `petal`, `pin`, `plot`, `rejection`, `ribbon`,
+/// `saurian`, `shred`, `skewer`, `soot`, `stash`, `strife`, `taste`, `tower`,
+/// `trap`, `treasure`, `winch`. Mesma verificação um a um, e o lote também
+/// achou DOIS candidatos que pareciam bookkeeping e não são — a mesma armadilha
+/// do parágrafo acima, só que menos óbvia porque o texto-lembrete não repete a
+/// palavra "counter" do jeito que `shield`/`flying` repetem: `hone` (Sting,
+/// Bilbo's Sword — "Each hone counter on an Equipment grants +1/+0 to equipped
+/// creature" é regra intrínseca do marcador, não texto de outra habilidade da
+/// carta; nenhuma camada lê `hone`) e `manabond` (Wrath of Sod — o marcador por
+/// si só tira as habilidades da criatura e a transforma em terreno, de novo sem
+/// nenhuma linha do motor que leia esse nome). Os dois ficaram de fora.
+const BOOKKEEPING: [&str; 126] = [
     "acorn",
     "age",
     "aim",
+    "arrow",
     "arrowhead",
+    "art",
     "blaze",
+    "blessing",
     "blight",
     "blood",
     "bounty",
+    "bribery",
     "brick",
     "cage",
+    "chip",
+    "chorus",
     "coin",
     "collection",
     "component",
     "corpse",
     "credit",
+    "currency",
     "delay",
     "depletion",
+    "descent",
+    "despair",
     "devotion",
     "divinity",
     "doom",
@@ -73,22 +98,32 @@ const BOOKKEEPING: [&str; 87] = [
     "fate",
     "feather",
     "feeding",
+    "filibuster",
     "film",
     "flood",
+    "foreshadow",
     "fungus",
     "fuse",
     "gem",
+    "glyph",
     "gold",
     "growth",
+    "harmony",
     "hatchling",
     "healing",
     "hit",
+    "hole",
     "hoofprint",
     "hour",
     "hourglass",
+    "hunger",
     "ice",
+    "impostor",
     "incubation",
     "infection",
+    "influence",
+    "ingenuity",
+    "invitation",
     "isolation",
     "javelin",
     "ki",
@@ -98,40 +133,60 @@ const BOOKKEEPING: [&str; 87] = [
     // mas cartas QUE FALAM de marcador de sabedoria sem SER uma Saga (Garnet,
     // Princess of Alexandria) continuam podendo contá-lo como qualquer outro.
     "lore",
+    "matrix",
     "memory",
     "mine",
     "mining",
     "mire",
     "muster",
+    "nest",
     "net",
+    "night",
     "oil",
     "omen",
     "ore",
     "page",
     "pain",
+    "palliation",
     "pause",
+    "petal",
+    "pin",
     "plague",
     "plan",
+    "plot",
     "point",
     "polyp",
     "pressure",
     "quest",
+    "rejection",
+    "ribbon",
     "rope",
     "rust",
+    "saurian",
     "scream",
     "shell",
+    "shred",
+    "skewer",
     "sleight",
     "slime",
+    "soot",
     "soul",
     "spore",
+    "stash",
     "storage",
+    "strife",
     "study",
     "task",
+    "taste",
     "tide",
     "time",
+    "tower",
+    "trap",
+    "treasure",
     "verse",
     "vortex",
     "wage",
+    "winch",
     "wind",
     "wish",
 ];
@@ -1108,5 +1163,83 @@ mod double_all_counters_tests {
     #[test]
     fn frase_diferente_nao_e_comigo() {
         assert_eq!(efeito("destroy target creature"), None);
+    }
+}
+
+#[cfg(test)]
+mod segundo_lote_bookkeeping_tests {
+    // A carta INTEIRA, não só `counter_kind`: prova que o nome novo do léxico
+    // chega até `Ability::Triggered`/`Ability::Activated`, e não só que
+    // `counter_kind("foreshadow")` devolve `Some`.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use super::super::compile_card;
+    use crate::scryfall::ScryfallCard;
+    use mtg_core::card::{Ability, TriggerCondition};
+    use mtg_core::ir::Effect;
+
+    fn encantamento(name: &str, mana_cost: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana_cost.to_string()),
+            type_line: Some("Enchantment".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("uncommon".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Ominous Seas: "foreshadow" entrou no léxico neste lote, e é o ÚNICO
+    /// obstáculo da carta inteira — sem ele ela reprovava com `marcador
+    /// 'foreshadow'` antes mesmo de tentar o resto dos dois parágrafos
+    /// seguintes (o custo de remover oito marcadores, já genérico desde a
+    /// rodada passada, e Cycling, palavra-chave comum). Compilar até
+    /// `Ability::Triggered`/`Ability::Activated` prova que o nome novo
+    /// atravessa tanto o EFEITO de pôr marcador quanto o CUSTO de removê-lo —
+    /// não é vocabulário novo em nenhum dos dois, era só a palavra que faltava
+    /// na lista fechada.
+    #[test]
+    fn ominous_seas_poe_e_remove_o_marcador_novo() {
+        let c = encantamento(
+            "Ominous Seas",
+            "{1}{U}",
+            "Whenever you draw a card, put a foreshadow counter on this enchantment.\n\
+             Remove eight foreshadow counters from this enchantment: Create an 8/8 blue \
+             Kraken creature token.\n\
+             Cycling {2} ({2}, Discard this card: Draw a card.)",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        let gatilho = out.def.abilities.iter().find_map(|a| match a {
+            Ability::Triggered(t) if matches!(t.trigger, TriggerCondition::CardDrawn(_)) => Some(t),
+            _ => None,
+        });
+        let gatilho = gatilho.expect("esperava gatilho de compra");
+        let poe_o_marcador = matches!(
+            &gatilho.effect,
+            Effect::AddCounters {
+                target: ObjRef::SelfObject,
+                kind: CounterKind::Named(n),
+                count: Value::Const(1),
+            } if n == "foreshadow"
+        );
+        assert!(poe_o_marcador, "faltou pôr o marcador novo: {:?}", gatilho.effect);
+
+        let ativada = out.def.abilities.iter().find_map(|a| match a {
+            Ability::Activated(a) => Some(a),
+            _ => None,
+        });
+        let ativada = ativada.expect("esperava habilidade ativada");
+        assert_eq!(ativada.cost, Cost::RemoveCounters(8, CounterKind::Named("foreshadow".to_string())));
+        let cria_o_kraken = matches!(
+            &ativada.effect,
+            Effect::CreateToken { count: Value::Const(1), .. }
+        );
+        assert!(cria_o_kraken, "faltou criar a ficha: {:?}", ativada.effect);
     }
 }
