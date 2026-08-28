@@ -39,6 +39,14 @@ const SUBJECTS: &[&str] = &[
     "target opponent ",
     "each opponent ",
     "each player ",
+    // "cada OUTRO jogador" (Grave Pact, Shattergang Brothers, Syphon Mind):
+    // `mtg-core` não modela equipe (CR 800.4e não existe no motor — ver
+    // `state.rs::opponents`, que devolve todo mundo menos o controlador), e
+    // por isso o conjunto que esta frase pede É EXATAMENTE `Opponents`. Vem
+    // depois de "each opponent "/"each player " porque nenhuma delas é
+    // prefixo dela — a ordem entre as três não muda o resultado, só fica
+    // perto das primas para o próximo leitor achar.
+    "each other player ",
     "~'s controller ",
     "that player ",
     "its controller ",
