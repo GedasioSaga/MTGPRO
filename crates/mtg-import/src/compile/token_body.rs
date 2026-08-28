@@ -1,21 +1,26 @@
 //! Corpo das **fichas predefinidas** (CR 111.4).
 //!
-//! Treasure, Food, Clue, Blood e Lander são fichas cujo corpo é fixado pelas
-//! regras, não pelo texto da carta que as cria. A carta quase sempre diz só
-//! quantas — "create a Treasure token" não conta o que um Treasure faz —, e o
-//! lembrete entre parênteses que às vezes acompanha é removido antes de o
-//! compilador ver a frase. Por isso o corpo mora aqui e não é lido do texto:
-//! ler do texto erraria justamente na maioria das cartas, que não o descreve.
+//! Treasure, Gold, Food, Clue, Blood, Lander, Mutagen e Shard são fichas cujo
+//! corpo é fixado pelas regras, não pelo texto da carta que as cria. A carta
+//! quase sempre diz só quantas — "create a Treasure token" não conta o que um
+//! Treasure faz —, e o lembrete entre parênteses que às vezes acompanha é
+//! removido antes de o compilador ver a frase. Por isso o corpo mora aqui e
+//! não é lido do texto: ler do texto erraria justamente na maioria das
+//! cartas, que não o descreve.
 //!
 //! Espelha `cards/tokens.lua`. As duas fontes precisam concordar porque o
 //! motor não distingue ficha vinda de Lua de ficha vinda do compilador.
 
 use mtg_core::card::{Ability, ActivatedAbility, ManaAbility, ManaProduction};
 use mtg_core::ir::{
-    Condition, Cost, Effect, Filter, PlayerRef, SearchDest, TimingRestriction, TokenSpec, Value,
+    Condition, Cost, Effect, Filter, ObjRef, PlayerRef, SearchDest, TargetSpec, TimingRestriction,
+    TokenSpec, Value,
 };
 use mtg_core::mana::ManaSymbol;
-use mtg_core::types::{CardType, Supertype, TypeLine};
+use mtg_core::types::{CardType, CounterKind, Supertype, TypeLine};
+
+use super::selector::parse_object_phrase;
+use super::targets::Targets;
 
 /// Planta da ficha cujo nome aparece na frase, em minúsculas.
 ///
@@ -32,6 +37,22 @@ pub(super) fn predefined(name: &str) -> Option<TokenSpec> {
                 rider: None,
                 uses_per_turn: None,
                 text: "{T}, Sacrifice this artifact: Add one mana of any color.".to_string(),
+            })],
+        ),
+        // Gold é a irmã mais simples do Treasure: mesma produção de mana de
+        // qualquer cor, mas o custo NÃO tem {T} — só sacrifício. Compartilhar
+        // o corpo do Treasure aqui erraria a ficha: um Gold pode ser
+        // sacrificado no mesmo turno em que entra, sem summoning sickness
+        // pesar, porque a habilidade não usa a marca de virar.
+        "gold" => artifact_token(
+            "Gold",
+            vec![Ability::Mana(ManaAbility {
+                cost: Cost::Sacrifice(1, Filter::IsSelf),
+                production: ManaProduction::AnyColor(1),
+                restriction: Condition::always(),
+                rider: None,
+                uses_per_turn: None,
+                text: "Sacrifice this artifact: Add one mana of any color.".to_string(),
             })],
         ),
         "food" => artifact_token(
@@ -90,9 +111,83 @@ pub(super) fn predefined(name: &str) -> Option<TokenSpec> {
                 "{2}, {T}, Sacrifice this artifact: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.",
             )],
         ),
+        // Mutagen é o único corpo predefinido cuja habilidade tem alvo. O
+        // `Targets` que ela usa é criado e descartado AQUI, isolado do
+        // `Targets` da carta que criou a ficha: as duas listas de alvo nunca
+        // se misturam, porque pertencem a habilidades diferentes — uma da
+        // carta, outra da ficha que a carta produziu.
+        "mutagen" => {
+            let (targets, target) = mutagen_target();
+            artifact_token(
+                "Mutagen",
+                vec![Ability::Activated(ActivatedAbility {
+                    cost: Cost::Composite(vec![
+                        Cost::Mana(vec![ManaSymbol::Generic(1)]),
+                        Cost::Tap,
+                        Cost::Sacrifice(1, Filter::IsSelf),
+                    ]),
+                    targets,
+                    effect: Effect::AddCounters {
+                        target,
+                        kind: CounterKind::PlusOnePlusOne,
+                        count: Value::c(1),
+                    },
+                    timing: TimingRestriction::Sorcery,
+                    restriction: Condition::always(),
+                    uses_per_turn: None,
+                    loyalty_change: None,
+                    text: "{1}, {T}, Sacrifice this artifact: Put a +1/+1 counter on target creature. Activate only as a sorcery.".to_string(),
+                })],
+            )
+        }
+        "shard" => enchantment_token(
+            "Shard",
+            vec![activated(
+                Cost::Composite(vec![
+                    Cost::Mana(vec![ManaSymbol::Generic(2)]),
+                    Cost::Sacrifice(1, Filter::IsSelf),
+                ]),
+                Effect::Sequence(vec![
+                    Effect::Scry { count: Value::c(1), player: PlayerRef::You },
+                    Effect::DrawCards { count: Value::c(1), player: PlayerRef::You },
+                ]),
+                "{2}, Sacrifice this token: Scry 1, then draw a card.",
+            )],
+        ),
         _ => return None,
     };
     Some(spec)
+}
+
+/// O par (specs, alvo) da única habilidade ativada de Mutagen.
+///
+/// Vive em função própria, e não inline no `match`, porque `ObjRef::Target`
+/// só é válido junto da lista de `TargetSpec` que o gerou — construir os dois
+/// juntos aqui impede que um dia se copie o índice sem copiar a lista.
+/// `"target creature"` sempre compila: é o sintagma de alvo mais simples que
+/// existe, e um `expect` aqui é mais honesto que espalhar `Result` por uma
+/// função que não tem outro jeito de falhar.
+fn mutagen_target() -> (Vec<TargetSpec>, ObjRef) {
+    let mut t = Targets::default();
+    let target = parse_object_phrase("target creature", &mut t)
+        .expect("'target creature' é o sintagma de alvo mais simples do compilador");
+    (t.specs, target)
+}
+
+/// Encantamento sem P/T e sem tipo de criatura: mesma forma de
+/// [`artifact_token`], só trocando o tipo — Shard é a única ficha predefinida
+/// que as regras imprimem como encantamento, não artefato.
+fn enchantment_token(name: &str, abilities: Vec<Ability>) -> TokenSpec {
+    TokenSpec {
+        name: name.to_string(),
+        type_line: TypeLine {
+            supertypes: Vec::new(),
+            types: vec![CardType::Enchantment],
+            subtypes: vec![name.to_string()],
+        },
+        abilities,
+        ..Default::default()
+    }
 }
 
 /// Artefato incolor sem P/T: 0/0 nunca é morto pela ação baseada em estado
