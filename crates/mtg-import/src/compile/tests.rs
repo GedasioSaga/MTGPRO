@@ -4160,3 +4160,172 @@ fn substantivo_token_sozinho_dentro_de_efeito_opcional() {
     );
     assert!(out.playable, "motivo: {:?}", out.reason);
 }
+
+/// "Exile target spell." (Ashiok's Erasure, primeira frase) — "spell" nunca
+/// era substantivo conhecido em `parse_object_phrase`: a mágica ainda está na
+/// pilha, e o alvo certo é `TargetKind::SpellOnStack`, não um seletor de
+/// permanente (que nunca casaria nada, porque nada no campo de batalha "é"
+/// uma mágica). Motivo de antes: `substantivo 'spell'`. (28/08/2026)
+#[test]
+fn exile_target_spell_e_spell_on_stack() {
+    let out = compile_card(
+        &card(
+            "Ashiok's Erasure",
+            "Enchantment",
+            "{2}{U}",
+            "Flash\nWhen this enchantment enters, exile target spell.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(t) = out.def.abilities.iter().find_map(|a| match a {
+        Ability::Triggered(t) => Some(t),
+        _ => None,
+    }) else {
+        panic!("esperava gatilho: {:?}", out.def.abilities);
+    };
+    assert_eq!(t.effect, Effect::Exile { target: ObjRef::Target(0), until_source_leaves: false });
+    assert_eq!(t.targets[0].kind, TargetKind::SpellOnStack(Filter::Any));
+}
+
+/// A mesma capacidade, agora numa mágica de verdade — "Reprieve" real
+/// (28/08/2026): "Return target spell to its owner's hand." é o `spell_effect`
+/// inteiro, e o alvo tem de ser `TargetKind::SpellOnStack(Filter::Any)`.
+#[test]
+fn return_target_spell_vira_spell_on_stack() {
+    let out = compile_card(
+        &card("Reprieve", "Instant", "{1}{U}", "Return target spell to its owner's hand.\nDraw a card."),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Sequence(vec![
+            Effect::ReturnToHand { target: ObjRef::Target(0) },
+            Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You },
+        ]))
+    );
+    assert_eq!(out.def.spell_targets.len(), 1);
+    assert_eq!(out.def.spell_targets[0].kind, TargetKind::SpellOnStack(Filter::Any));
+}
+
+/// "Exile target spell with mana value 4 or less." (Spell Queller, primeira
+/// frase) — o qualificador " with " de sintagma de mágica é o MESMO léxico de
+/// `QUALIFIER_RULES` que já vale para permanente; só o substantivo "spell"
+/// faltava.
+#[test]
+fn spell_on_stack_aceita_qualificador_de_mana_value() {
+    let out = compile_card(
+        &card(
+            "Spell Snuff",
+            "Instant",
+            "{1}{U}",
+            "Exile target spell with mana value 4 or less.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Exile { target: ObjRef::Target(0), until_source_leaves: false })
+    );
+    assert_eq!(
+        out.def.spell_targets[0].kind,
+        TargetKind::SpellOnStack(Filter::And(vec![Filter::Any, Filter::ManaValueAtMost(4)]))
+    );
+}
+
+/// "Counter target instant or sorcery spell." continua batendo no mesmo
+/// caminho de `effect_object::counter_spell` — a mudança em
+/// `parse_object_phrase` não pode roubar essa frase, porque `counter_spell`
+/// nunca chama `parse_object_phrase` (o prefixo "counter " é dela, não de
+/// nenhuma função de `effect_object` que passe por aqui). Prova de não-
+/// regressão: a contramágica continua jogável e com o MESMO filtro de antes.
+#[test]
+fn counter_target_spell_nao_muda_de_caminho() {
+    let out = compile_card(
+        &card(
+            "Essence Scatter",
+            "Instant",
+            "{1}{U}",
+            "Counter target creature spell.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_targets[0].kind,
+        TargetKind::SpellOnStack(Filter::HasType(CardType::Creature))
+    );
+}
+
+/// "another target spell" não é grafia do oráculo — a exclusão de "outro" fica
+/// atrás de `exclude_self` de propósito, e não pode fazer "spell" cair no
+/// caminho de permanente escondido atrás de `Filter::IsOther`. Sem carta real
+/// para esta forma, o teste prova só que o caminho de permanente (que SEMPRE
+/// reprovava "spell" como substantivo) continua reprovando — nenhuma
+/// regressão silenciosa.
+#[test]
+fn another_target_spell_continua_fora() {
+    let out = compile_card(
+        &card("Fantasia", "Instant", "{1}{U}", "Exile another target spell."),
+        0,
+    );
+    assert!(!out.playable, "'another target spell' não é forma real: {:?}", out.def.spell_effect);
+}
+
+/// "Creatures you control with +1/+1 counters on them have trample." (Emil,
+/// Vastlands Roamer / Training Regimen / Sphere Grid, texto real, 28/08/2026)
+/// — mesma semântica de "with a +1/+1 counter on it" (`qualifier_counter`),
+/// só que o sujeito do filtro é plural e o oráculo concorda o pronome.
+/// `HasCounter` não distingue "um" de "vários": a checagem é presença, não
+/// contagem, então o mesmo `Filter` de antes serve para o plural sem precisar
+/// de vocabulário novo no IR.
+#[test]
+fn qualificador_de_contador_aceita_pronome_plural() {
+    let out = compile_card(
+        &creature(
+            "Emil, Vastlands Roamer",
+            "3",
+            "3",
+            "Creatures you control with +1/+1 counters on them have trample.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Static(s)) = out.def.abilities.first() else {
+        panic!("esperava estática: {:?}", out.def.abilities);
+    };
+    assert_eq!(s.modification, StaticMod::GrantKeywords(vec![Keyword::Trample]));
+    assert_eq!(
+        s.affects.filter,
+        Filter::And(vec![Filter::HasType(CardType::Creature), Filter::HasCounter(CounterKind::PlusOnePlusOne)])
+    );
+    assert_eq!(s.affects.owner_scope, Some(PlayerRef::You));
+}
+
+/// "-1/-1 counters on them" — a mesma concordância de plural, com o contador
+/// negativo. Sem carta real específica só desta forma isolada no catálogo
+/// (28/08/2026 buscou e não achou uma cuja PRIMEIRA frase fosse exatamente
+/// esta), o teste prova o léxico com uma carta sintética — a fidelidade do
+/// `Filter` é o que importa, não a raridade da forma exata.
+#[test]
+fn qualificador_de_contador_minus_aceita_pronome_plural() {
+    let out = compile_card(
+        &creature(
+            "Blight Chorus",
+            "2",
+            "2",
+            "Creatures you control with -1/-1 counters on them have deathtouch.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Static(s)) = out.def.abilities.first() else {
+        panic!("esperava estática: {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        s.affects.filter,
+        Filter::And(vec![Filter::HasType(CardType::Creature), Filter::HasCounter(CounterKind::MinusOneMinusOne)])
+    );
+}

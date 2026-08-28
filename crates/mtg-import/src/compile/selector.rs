@@ -86,6 +86,17 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
         None => (false, phrase),
     };
     if let Some(rest) = core.strip_prefix("target ") {
+        // "target spell", "target instant or sorcery spell": a mágica ainda
+        // está na pilha, não no campo de batalha — o alvo certo é
+        // `TargetKind::SpellOnStack` (`Targets::spell`), não um seletor de
+        // permanente. "another target spell" não é grafia do oráculo (a
+        // exclusão de "outro" some com o alvo, não com a mágica), por isso a
+        // tentativa fica atrás de `exclude_self`. (28/08/2026)
+        if !exclude_self {
+            if let Some(filter) = spell_object_filter(rest) {
+                return t.spell(filter?, phrase);
+            }
+        }
         let parsed = parse_filter_phrase(rest)?;
         let filter = if exclude_self {
             Filter::And(vec![Filter::IsOther, parsed.filter])
@@ -130,6 +141,49 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
         }
     }
     Err(Unsupported::new(format!("objeto '{}'", trim_for_reason(phrase))))
+}
+
+/// Filtro de "target spell", "target instant or sorcery spell", "target spell
+/// with mana value 4 or less" — o mesmo léxico que
+/// `effect_object::spell_filter` já usa para contramágica e cópia, replicado
+/// aqui porque aquele é privado ao arquivo dele e as duas famílias não podem
+/// compartilhar uma função sem mexer em `effect_object.rs`, fora desta rodada.
+///
+/// `None` quer dizer "não é sintagma de mágica" — o chamador segue para o
+/// caminho de permanente. `Some(Err(_))` é sintagma de mágica reconhecido cujo
+/// qualificador o IR não expressa (ex.: "target spell that targets you"); como
+/// nenhuma frase de permanente usa a palavra "spell", um `Err` aqui nunca rouba
+/// carta que o caminho de baixo compilaria.
+///
+/// Dono não entra: "target spell an opponent controls" escreve o dono DEPOIS
+/// do substantivo "spell", e `Filter` não tem sufixo — só o `Selector` de
+/// permanente tem `owner_scope`, e `TargetKind::SpellOnStack` não carrega um.
+/// Mesma exclusão de `effect_object::spell_filter` (`parsed.owner.is_none()`).
+fn spell_object_filter(rest: &str) -> Option<Parsed<Filter>> {
+    let (head, qualifier) = match rest.split_once(" with ") {
+        Some((h, q)) => (h.trim(), Some(q.trim())),
+        None => (rest.trim(), None),
+    };
+    let base = if head == "spell" {
+        Filter::Any
+    } else {
+        // "noncreature spell", "blue spell": o sintagma é só adjetivo, e
+        // `parse_filter_phrase` exige substantivo. "card" é o substantivo
+        // neutro do léxico — repõe a cabeça que "spell" ocupava sem estreitar
+        // o conjunto.
+        let noun = head.strip_suffix(" spell")?;
+        let parsed = parse_filter_phrase(noun)
+            .or_else(|_| parse_filter_phrase(&format!("{noun} card")))
+            .ok()?;
+        if parsed.owner.is_some() {
+            return None;
+        }
+        parsed.filter
+    };
+    Some(match qualifier {
+        Some(q) => parse_with_qualifier(q).map(|qf| Filter::And(vec![base, qf])),
+        None => Ok(base),
+    })
 }
 
 /// "target player's graveyard", "each opponent's graveyard", "all
@@ -784,13 +838,18 @@ pub(super) fn qualifier_mana_value(tail: &str) -> Option<Parsed<Filter>> {
     })
 }
 
-/// "with a +1/+1 counter on it"
+/// "with a +1/+1 counter on it", e a mesma checagem com o sujeito no plural:
+/// "creatures you control with +1/+1 counters on them have trample" (Emil,
+/// Vastlands Roamer, Training Regimen, Sphere Grid — texto real, 28/08/2026).
+/// `Filter::HasCounter` testa PRESENÇA, não contagem — "um" e "vários" batem
+/// no mesmo filtro, e a concordância singular/plural do oráculo era a única
+/// coisa que faltava no léxico, não vocabulário de IR novo.
 pub(super) fn qualifier_counter(tail: &str) -> Option<Parsed<Filter>> {
     let kind = match tail {
-        "a +1/+1 counter on it" => CounterKind::PlusOnePlusOne,
-        "a -1/-1 counter on it" => CounterKind::MinusOneMinusOne,
-        "a shield counter on it" => CounterKind::Shield,
-        "a stun counter on it" => CounterKind::Stun,
+        "a +1/+1 counter on it" | "+1/+1 counters on them" => CounterKind::PlusOnePlusOne,
+        "a -1/-1 counter on it" | "-1/-1 counters on them" => CounterKind::MinusOneMinusOne,
+        "a shield counter on it" | "shield counters on them" => CounterKind::Shield,
+        "a stun counter on it" | "stun counters on them" => CounterKind::Stun,
         _ => return None,
     };
     Some(Ok(Filter::HasCounter(kind)))
