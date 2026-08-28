@@ -12,7 +12,7 @@
 
 use mtg_core::ir::{Effect, Filter, ModalOption, ObjRef, PlayerRef, Selector, Value};
 
-use crate::parse::{Parsed, Unsupported};
+use crate::parse::{parse_word_number, Parsed, Unsupported};
 
 use super::amount::{allow_chosen_number, parse_amount};
 use super::cost;
@@ -362,6 +362,15 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     if let Some(effect) = creature_source_damage(s, t)? {
         return Ok(Some(effect));
     }
+    // "divided as you choose among" é sintaxe própria — nem vítima simples nem
+    // composta serve para ela — e por isso é tentada antes de qualquer outro
+    // corte de `rest`, pelo mesmo motivo que `creature_source_damage` vem
+    // primeiro: ela também casa "~ deals ", e deixá-la cair no ramo genérico a
+    // faria virar "damage equal to X to Y" com "Y" sendo a frase inteira de
+    // contagem, que não é vítima nenhuma.
+    if let Some(effect) = divide_damage(s, t)? {
+        return Ok(Some(effect));
+    }
     let Some(rest) = s.strip_prefix("~ deals ") else {
         return Ok(None);
     };
@@ -418,6 +427,138 @@ fn creature_source_damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
         }
     };
     deal_to(Value::PowerOf(source), victim, t).map(Some)
+}
+
+/// Teto de posições para "divided as you choose among N targets".
+///
+/// Espelha `effect_object::MAX_COUNTED_SLOTS`: o motor combina os alvos legais
+/// de cada posição (`cast::target_combinations`), e sem teto um número lido
+/// errado viraria combinatória gigante em silêncio. O maior valor real do
+/// catálogo dentro deste teto é "up to five" (Iron Fist, Hero for Hire);
+/// "up to eight" (Blaster Hulk) fica de fora por causa dele — sem perda, pois
+/// essa carta já reprova antes por um custo dinâmico que este arquivo não
+/// compila. (28/08/2026)
+const MAX_DIVIDE_TARGETS: i32 = 6;
+
+/// "~ deals N damage divided as you choose among <contagem> <alvo>." — CR
+/// 601.2c9 deixa a CONTAGEM de alvos aberta ao lançamento quando o oráculo a
+/// escreve por extenso ("one or two", "one, two, or three", "up to N"), e
+/// `Effect::DivideDamage` já reparte o total só entre as posições de fato
+/// escolhidas (CR 608.2, `resolve::divide_damage`). Uma faixa contada cabe
+/// direto num único `TargetSpec` — a mesma peça que `effect_object` já usa
+/// para "each of one or two targets" —, então a família toda vira `Ok(Some)`
+/// sem precisar de vocabulário novo no IR.
+///
+/// Electrolyze, Arc Mage ("one or two targets"), Aerial Volley, Ignite
+/// Disorder, Fire at Will, Deft Dismissal ("one, two, or three target ...")
+/// são o texto real por trás desta forma (28/08/2026).
+///
+/// "any number of ..." fica de fora de propósito: não tem teto impresso
+/// nenhum, e inventar um trocaria a mágica por outra mais fraca (teto baixo)
+/// ou mais forte (teto alto) que a de verdade. Como a frase já foi reconhecida
+/// até aqui — só a contagem escapou do vocabulário —, o retorno é `Err`, não
+/// `Ok(None)`: sem isso o motivo relatado voltaria a ser a frase inteira,
+/// escondendo que o texto ENTENDIDO é exatamente "divided as you choose
+/// among", só a extensão de "any number" que falta no IR.
+fn divide_damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("~ deals ") else {
+        return Ok(None);
+    };
+    const MARKER: &str = " damage divided as you choose among ";
+    let Some((amount_text, tail)) = rest.split_once(MARKER) else {
+        return Ok(None);
+    };
+    let amount = parse_amount(amount_text)?;
+    let tail = tail.trim();
+    let Some((min, max, victim)) = split_divide_range(tail) else {
+        return Err(Unsupported::text(
+            format!("dano dividido entre '{}'", trim_for_reason(tail)),
+            s,
+        ));
+    };
+    let mark = t.specs.len();
+    let refs = match divide_victims(victim, min, max, t) {
+        Ok(refs) => refs,
+        Err(what) => {
+            t.specs.truncate(mark);
+            return Err(what);
+        }
+    };
+    let targets = target_indices(refs)?;
+    Ok(Some(Effect::DivideDamage { total: amount, targets }))
+}
+
+/// Separa a faixa de contagem escrita por extenso do sintagma de alvo que vem
+/// depois dela. `None` cobre "any number of ..." e qualquer sintaxe que não
+/// seja uma das três formas fixas que o oráculo usa.
+///
+/// O corte usa o literal `" target"` porque ele sobra igual nas duas saídas:
+/// em "... two targets" o resto é `"s"` (plural sem substantivo, CR 115.1); em
+/// "... two target creatures" o resto é `" creatures"` (o sintagma de
+/// permanente, para [`parse_filter_phrase`] ler). As duas formas dividem o
+/// mesmo separador porque `"targets"` É `"target"` mais o `s` do plural.
+fn split_divide_range(tail: &str) -> Option<(u8, u8, &str)> {
+    let (count_phrase, after_target) = tail.split_once(" target")?;
+    let (min, max) = if let Some(word) = count_phrase.strip_prefix("up to ") {
+        (0, parse_word_number(word)?)
+    } else {
+        // "one or two" -> [1, 2]; "one, two, or three" -> [1, 2, 3]. O
+        // primeiro e o último número da lista são o mínimo e o máximo — o meio
+        // só confirma que a sequência é contígua, e o oráculo nunca pula um
+        // número no meio de uma faixa escrita por extenso.
+        let nums: Vec<i32> = count_phrase
+            .split(',')
+            .flat_map(|part| part.split(" or "))
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(parse_word_number)
+            .collect::<Option<Vec<i32>>>()?;
+        if nums.len() < 2 {
+            return None;
+        }
+        (*nums.first()?, *nums.last()?)
+    };
+    if min < 0 || !(1..=MAX_DIVIDE_TARGETS).contains(&max) || min >= max {
+        return None;
+    }
+    Some((u8::try_from(min).ok()?, u8::try_from(max).ok()?, after_target))
+}
+
+/// As posições de alvo da divisão, já no coletor.
+///
+/// Bare `"targets"` (sobra `"s"` de [`split_divide_range`]) é qualquer alvo
+/// legal, o mesmo cardápio de `Targets::any_target`. Com substantivo depois
+/// ("target creatures ...") o sintagma vai para [`parse_filter_phrase`], que
+/// já entende "and/or" e qualificador — é o mesmo caminho de
+/// `effect_object::counted_battlefield`, só que sem duplicar a função porque
+/// ela é privada ao arquivo dela.
+fn divide_victims(after_target: &str, min: u8, max: u8, t: &mut Targets) -> Parsed<Vec<ObjRef>> {
+    if after_target.trim() == "s" {
+        return t.any_targets_count(min, max, "targets");
+    }
+    let core = after_target.trim();
+    let parsed = parse_filter_phrase(core)?;
+    let mut selector = Selector::battlefield(parsed.filter);
+    selector.owner_scope = parsed.owner;
+    // Uma posição escolhe um objeto — mesma marca de
+    // `effect_object::counted_battlefield`, ver o comentário de lá.
+    selector.max = Some(1);
+    t.objects_count(min, max, selector, core)
+}
+
+/// `ObjRef::Target` -> índice cru, para `Effect::DivideDamage::targets`.
+///
+/// `objects_count`/`any_targets_count` só devolvem `Target`, mas o tipo de
+/// retorno delas é `ObjRef` genérico — outra variante ali seria bug de quem
+/// escreveu a função coletora, não texto mal lido, e por isso vira `Err` em
+/// vez de `unwrap`.
+fn target_indices(refs: Vec<ObjRef>) -> Parsed<Vec<u8>> {
+    refs.into_iter()
+        .map(|r| match r {
+            ObjRef::Target(i) => Ok(i),
+            _ => Err(Unsupported::new("dano dividido: alvo sem posição de pilha")),
+        })
+        .collect()
 }
 
 /// A vítima de dano pode ser "any target", jogador ou permanente — e pode ser
@@ -1214,6 +1355,165 @@ mod tests_that_many {
             0,
         );
         assert!(!out.playable, "forma de vários jogadores não pode entrar jogável");
+    }
+}
+
+/// Família "divided as you choose among" (`Effect::DivideDamage`, CR 608.2).
+/// Módulo próprio pelo mesmo motivo dos de cima: sessão paralela editando este
+/// mesmo arquivo na mesma rodada, sem colidir no fim de um módulo compartilhado.
+/// (28/08/2026)
+#[cfg(test)]
+mod tests_divide_damage {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::ir::{Effect, Filter, Keyword, TargetKind, Value};
+    use mtg_core::types::CardType;
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some("Instant".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Electrolyze, texto real: "one or two targets" é `1..=2` sem
+    /// substantivo — qualquer alvo legal (CR 115.1), como `Targets::any_target`
+    /// contado. A segunda frase ("Draw a card") prova que o efeito continua
+    /// compondo em `Sequence` normalmente depois da divisão.
+    #[test]
+    fn one_or_two_bare_targets_divides_between_them() {
+        let out = compile_card(
+            &spell(
+                "Electrolyze",
+                "{1}{U}{R}",
+                "Electrolyze deals 2 damage divided as you choose among one or two targets. Draw a card.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        assert_eq!(
+            steps[0],
+            Effect::DivideDamage { total: Value::Const(2), targets: vec![0, 1] }
+        );
+        assert_eq!(out.def.spell_targets.len(), 1, "uma faixa contada, um spec só");
+        assert_eq!(out.def.spell_targets[0].min, 1);
+        assert_eq!(out.def.spell_targets[0].max, 2);
+    }
+
+    /// Aerial Volley, texto real: "one, two, or three target creatures with
+    /// flying" é a faixa de três por extenso, com substantivo — o dano se
+    /// divide só entre criaturas voadoras, não qualquer alvo. Prova que
+    /// `divide_victims` manda o sintagma para `parse_filter_phrase` e não para
+    /// o caminho de "targets" nu.
+    #[test]
+    fn one_two_or_three_target_creatures_reads_the_filter() {
+        let out = compile_card(
+            &spell(
+                "Aerial Volley",
+                "{G}",
+                "Aerial Volley deals 3 damage divided as you choose among one, two, or three target creatures with flying.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::DivideDamage { total: Value::Const(3), targets: vec![0, 1, 2] })
+        );
+        assert_eq!(out.def.spell_targets.len(), 1);
+        assert_eq!(out.def.spell_targets[0].min, 1);
+        assert_eq!(out.def.spell_targets[0].max, 3);
+        match &out.def.spell_targets[0].kind {
+            TargetKind::Object(selector) => {
+                assert_eq!(
+                    selector.filter,
+                    Filter::And(vec![Filter::HasType(CardType::Creature), Filter::HasKeyword(Keyword::Flying)])
+                );
+            }
+            other => panic!("esperava alvo de objeto, veio {other:?}"),
+        }
+    }
+
+    /// "up to N" também é faixa fixa — `0..=N`, lançável sem escolher alvo
+    /// nenhum (CR 601.2c). Texto sintético no formato real de Iron Fist, Hero
+    /// for Hire ("up to five targets"), isolado da habilidade ativada inteira
+    /// para testar só a frase de dano.
+    #[test]
+    fn up_to_n_bare_targets_is_optional_from_zero() {
+        let out = compile_card(
+            &spell(
+                "Probe Up To Five",
+                "{3}{R}",
+                "Probe Up To Five deals 5 damage divided as you choose among up to five targets.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::DivideDamage {
+                total: Value::Const(5),
+                targets: vec![0, 1, 2, 3, 4]
+            })
+        );
+        assert_eq!(out.def.spell_targets[0].min, 0);
+        assert_eq!(out.def.spell_targets[0].max, 5);
+    }
+
+    /// TRAVA A RECUSA — Conflagrate, texto real: "any number of" não tem teto
+    /// impresso, e inventar um trocaria a mágica por outra. A frase já foi
+    /// RECONHECIDA (o motivo não pode voltar a ser genérico) — é
+    /// `divide_damage` quem recusa, não o despachante de frase desconhecida.
+    #[test]
+    fn any_number_of_still_rejects_with_its_own_reason() {
+        let out = compile_card(
+            &spell(
+                "Conflagrate",
+                "{X}{R}{R}",
+                "Conflagrate deals X damage divided as you choose among any number of targets.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "'any number of' não tem teto, não podia entrar jogável");
+        let reason = out.reason.unwrap_or_default();
+        assert!(
+            reason.contains("dano dividido"),
+            "motivo devia vir de divide_damage, veio '{reason}'"
+        );
+    }
+
+    /// TRAVA A RECUSA — acima do teto de posições (`MAX_DIVIDE_TARGETS`) a
+    /// carta continua recusada pelo mesmo motivo de "any number of": o teto
+    /// existe para não virar combinatória gigante em silêncio, e Blaster Hulk
+    /// ("up to eight targets") é o caso real que fica de fora dele.
+    #[test]
+    fn above_the_slot_cap_still_rejects() {
+        let out = compile_card(
+            &spell(
+                "Probe Up To Eight",
+                "{6}{R}{R}",
+                "Probe Up To Eight deals 8 damage divided as you choose among up to eight targets.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "acima do teto não podia entrar jogável");
     }
 }
 
