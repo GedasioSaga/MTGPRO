@@ -260,6 +260,7 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     counters::remove_counters,
     counters::double_counters,
     effect_object::put_from_graveyard,
+    effect_object::put_on_library,
     effect_object::regenerate,
     effect_object::freeze,
     transform::transform_self,

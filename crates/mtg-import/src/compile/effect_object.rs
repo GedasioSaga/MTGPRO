@@ -1161,6 +1161,59 @@ pub(super) fn put_from_graveyard(s: &str, t: &mut Targets) -> Parsed<Option<Effe
     graveyard_destination(target, owner_is_you, dest).map(Some)
 }
 
+/// "Put target creature on top of its owner's library." (Griptide, Repel,
+/// Time Ebb, Excommunicate, catálogo real) e "Put all creatures on the bottom
+/// of their owners' libraries." (Terminus, Hallowed Burial).
+///
+/// Diferente de [`put_from_graveyard`]: aqui o objeto sai do CAMPO DE
+/// BATALHA, não do cemitério — mas o efeito de destino é o MESMO
+/// `Effect::PutOnTopOfLibrary`/`PutOnBottomOfLibrary` que
+/// `graveyard_destination` já usa. Confirmado em `engine/resolve.rs`: os dois
+/// braços só olham o DONO do objeto e movem para a biblioteca dele —
+/// `move_object_top`/`move_object` não fazem pergunta nenhuma sobre a zona de
+/// onde ele estava. Por isso não é pedido de IR nem fiação nova no motor, só
+/// o sufixo que faltava reconhecer aqui.
+///
+/// As quatro grafias do possessivo espelham `HAND_SUFFIXES`: sujeito no
+/// singular concorda com "its owner's", sujeito no plural (ou "each of") com
+/// "their owners'". (28/08/2026)
+pub(super) fn put_on_library(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("put ") else {
+        return Ok(None);
+    };
+    if let Some(subject) = TOP_LIBRARY_SUFFIXES.iter().find_map(|suf| rest.strip_suffix(suf)) {
+        if let Some(effect) =
+            spread_counted(subject, t, |target| Effect::PutOnTopOfLibrary { target })?
+        {
+            return Ok(Some(effect));
+        }
+        let target = parse_object_phrase(subject, t)?;
+        return Ok(Some(Effect::PutOnTopOfLibrary { target }));
+    }
+    if let Some(subject) = BOTTOM_LIBRARY_SUFFIXES.iter().find_map(|suf| rest.strip_suffix(suf)) {
+        if let Some(effect) =
+            spread_counted(subject, t, |target| Effect::PutOnBottomOfLibrary { target })?
+        {
+            return Ok(Some(effect));
+        }
+        let target = parse_object_phrase(subject, t)?;
+        return Ok(Some(Effect::PutOnBottomOfLibrary { target }));
+    }
+    Ok(None)
+}
+
+const TOP_LIBRARY_SUFFIXES: [&str; 3] = [
+    " on top of its owner's library",
+    " on top of their owner's library",
+    " on top of their owners' libraries",
+];
+
+const BOTTOM_LIBRARY_SUFFIXES: [&str; 3] = [
+    " on the bottom of its owner's library",
+    " on the bottom of their owner's library",
+    " on the bottom of their owners' libraries",
+];
+
 /// "It doesn't untap during its controller's next untap step" — a segunda frase
 /// de "Tap target creature. ...".
 ///
@@ -2090,5 +2143,80 @@ mod tests {
     fn mass_control_phrase_ignores_non_control_subject() {
         assert_eq!(super::mass_control_phrase("creatures"), None);
         assert_eq!(super::mass_control_phrase("creatures with flying"), None);
+    }
+
+    // -----------------------------------------------------------------
+    // "put ... on top/bottom of ... library" a partir do CAMPO (28/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Griptide (catálogo real): o efeito de "bounce pro topo" mais comum do
+    /// oráculo, sem reconhecedor até esta rodada.
+    #[test]
+    fn put_target_creature_on_top_of_its_owners_library() {
+        let out = super::super::compile_card(
+            &instant("Griptide", "Put target creature on top of its owner's library."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::PutOnTopOfLibrary { target: ObjRef::Target(0) })
+        );
+    }
+
+    /// Terminus (catálogo real): sujeito de MASSA sem "target" nenhum — "all
+    /// creatures" — e a grafia plural do possessivo, "their owners'
+    /// libraries".
+    #[test]
+    fn put_all_creatures_on_the_bottom_mass_form() {
+        let out = super::super::compile_card(
+            &sorcery(
+                "Terminus",
+                "Put all creatures on the bottom of their owners' libraries.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::PutOnBottomOfLibrary { target }) = &out.def.spell_effect else {
+            panic!("esperava PutOnBottomOfLibrary: {:?}", out.def.spell_effect);
+        };
+        assert!(matches!(target, ObjRef::All(_)), "o alvo é a coleção: {target:?}");
+        assert!(out.def.spell_targets.is_empty(), "coleção não é alvo");
+    }
+
+    /// Plow Under (catálogo real): alvo contado (dois) com a MESMA grafia
+    /// plural do possessivo — a aritmética de posição de `spread_counted` vale
+    /// aqui igual a `destroy`/`tap`.
+    #[test]
+    fn put_two_target_lands_on_top_counted() {
+        let out = super::super::compile_card(
+            &sorcery("Plow Under", "Put two target lands on top of their owners' libraries."),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::Sequence(vec![
+                Effect::PutOnTopOfLibrary { target: ObjRef::Target(0) },
+                Effect::PutOnTopOfLibrary { target: ObjRef::Target(1) },
+            ]))
+        );
+        assert_eq!(out.def.spell_targets[0].min, 2);
+        assert_eq!(out.def.spell_targets[0].max, 2);
+    }
+
+    /// Oust (catálogo real): "second from the top" não é nem topo nem fundo —
+    /// `Effect` não tem posição arbitrária de biblioteca, e a carta continua
+    /// reprovando de propósito.
+    #[test]
+    fn put_into_library_second_from_top_stays_unsupported() {
+        let out = super::super::compile_card(
+            &instant(
+                "Despejo Provisório",
+                "Put target creature into its owner's library second from the top.",
+            ),
+            0,
+        );
+        assert!(!out.playable);
     }
 }
