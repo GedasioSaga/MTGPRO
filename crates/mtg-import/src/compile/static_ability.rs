@@ -1441,10 +1441,52 @@ const SELF_PHRASE: &str = "~";
 /// Sintagma que `parse_selector_phrase` traduz para `Filter::AttachedHost`.
 const ATTACHED_PHRASE: &str = "enchanted creature";
 
+/// "you control a Desert or there is a Desert card in your graveyard"
+/// (Solitary Camel) — condição composta por "and"/"or" de DUAS condições
+/// completas, cada uma já reconhecida sozinha por [`parse_condition`].
+///
+/// `Condition::And`/`Condition::Or` já existem no IR e `engine/query.rs`
+/// já os avalia (`eval_condition`) — não faltava motor, faltava reconhecer o
+/// conector. Até 28/08/2026 nenhuma chamada deste módulo produzia as duas
+/// variantes.
+///
+/// Corte por `split_once`, não por `?` dentro de laço: cada lado só vale se
+/// os DOIS baterem como condição completa. Recorte falso não fecha — "an
+/// opponent controls a black or blue creature" tenta o "or" de "black or
+/// blue", mas "a black" sozinho não é condição (falta substantivo) e "blue
+/// creature" não começa com nenhum prefixo que esta função reconheça; a
+/// função devolve `None` e quem chamou segue para a leitura de frase única,
+/// que já sabe ler a disjunção de cor DENTRO do seletor.
+fn compound_condition(t: &str) -> Option<(Condition, Option<&'static str>)> {
+    if let Some((left, right)) = t.split_once(" and ") {
+        if let (Some((lc, la)), Some((rc, ra))) = (parse_condition(left), parse_condition(right)) {
+            return Some((Condition::And(vec![lc, rc]), la.or(ra)));
+        }
+    }
+    if let Some((left, right)) = t.split_once(" or ") {
+        if let (Some((lc, la)), Some((rc, ra))) = (parse_condition(left), parse_condition(right)) {
+            return Some((Condition::Or(vec![lc, rc]), la.or(ra)));
+        }
+    }
+    None
+}
+
 /// Texto da condição -> [`Condition`], mais o sintagma a que um pronome
 /// posterior se refere.
 pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static str>)> {
     let t = text.trim();
+    // Composta ("X or Y" / "X and Y") ANTES de qualquer forma simples: cada
+    // ramo abaixo casa por PREFIXO e `return`a assim que o prefixo bate, sem
+    // recuar quando o resto não fecha ("you control " some prefix de "you
+    // control a desert or there is a desert card in your graveyard", e a
+    // função inteira devolveria `None` na primeira tentativa, sem chance de a
+    // frase ser composta). Tentar a composta primeiro não rouba frase simples
+    // nenhuma: ela só aceita quando OS DOIS LADOS, sozinhos, já são condição
+    // reconhecida por esta mesma função — um recorte falso ("a black" / "blue
+    // creature" de "a black or blue creature") nunca fecha dos dois lados.
+    if let Some(found) = compound_condition(t) {
+        return Some(found);
+    }
     if t == "it's your turn" {
         return Some((Condition::IsYourTurn, Some(SELF_PHRASE)));
     }
@@ -1873,6 +1915,55 @@ mod as_long_as_tests {
             Condition::Exists(Selector::battlefield(Filter::HasType(CardType::Artifact)).yours())
         );
         assert_eq!(a.affects, Selector::battlefield(Filter::IsSelf));
+    }
+
+    /// Solitary Camel: "~ has lifelink as long as you control a Desert or
+    /// there is a Desert card in your graveyard." Duas condições completas
+    /// já reconhecidas sozinhas, ligadas por "or" — `Condition::Or` já existe
+    /// no IR e `engine/query::eval_condition` já o avalia; faltava o
+    /// reconhecedor do conector, não motor.
+    #[test]
+    fn condicao_composta_com_or() {
+        let par = "~ has lifelink as long as you control a desert or there is a desert card in your graveyard";
+        let a = compile(par);
+        let no_campo =
+            Condition::Exists(Selector::battlefield(Filter::HasSubtype("Desert".to_string())).yours());
+        // "desert card": o substantivo "card" não filtra nada sozinho
+        // (`selector::noun_filter`) e por isso entra como `Filter::Any` em
+        // conjunção com o subtipo — o mesmo que "a Desert card" significa em
+        // qualquer outro seletor do compilador.
+        let no_cemiterio = Condition::Exists(Selector {
+            zone: ZoneScope::Graveyard,
+            filter: Filter::And(vec![Filter::HasSubtype("Desert".to_string()), Filter::Any]),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        });
+        assert_eq!(a.condition, Condition::Or(vec![no_campo, no_cemiterio]));
+        assert_eq!(a.modification, StaticMod::GrantKeywords(vec![Keyword::Lifelink]));
+    }
+
+    /// Recorte falso não fecha: "a black" sozinho não é condição (falta
+    /// substantivo) e "blue creature" não começa com nenhum prefixo que
+    /// `parse_condition` reconheça — a disjunção de cor continua resolvida
+    /// DENTRO do seletor, não pela condição composta nova.
+    #[test]
+    fn or_dentro_do_seletor_nao_vira_condicao_composta() {
+        let a = compile("as long as an opponent controls a black or blue creature, ~ gets +1/+1");
+        // A disjunção de cor é distribuída pelo léxico de seletor ANTES de
+        // `parse_condition` ver a frase — a condição chega inteira, nunca
+        // partida em duas por `compound_condition`. Comparar contra a árvore
+        // exata (em vez de só checar que não é `Condition::Or` no topo) prova
+        // que o recorte falso de "or" não aconteceu em lugar nenhum da frase.
+        let esperado = Condition::Exists(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::Or(vec![
+                Filter::And(vec![Filter::HasColor(Color::Black), Filter::HasType(CardType::Creature)]),
+                Filter::And(vec![Filter::HasColor(Color::Blue), Filter::HasType(CardType::Creature)]),
+            ]),
+            owner_scope: Some(PlayerRef::Opponents),
+            max: None,
+        });
+        assert_eq!(a.condition, esperado);
     }
 
     #[test]
