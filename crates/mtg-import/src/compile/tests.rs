@@ -4429,6 +4429,39 @@ fn detention_chariot_exila_ate_o_veiculo_sair() {
     assert_eq!(ability.effect, Effect::Exile { target: ObjRef::Target(0), until_source_leaves: true });
 }
 
+/// Liminal Hold (carta real, texto integral, 28/08/2026): a mesma capacidade
+/// composta com DUAS coisas que já existiam separadas — alvo contado ("up to
+/// one target", `spread_counted`) e uma segunda frase na mesma habilidade
+/// (`effect::parse_effect_block` junta em `Effect::Sequence`). Prova que o
+/// sufixo de duração não precisa de tratamento especial em nenhuma das duas:
+/// ele já sai da frase antes de `spread_counted` ver o sintagma, e a frase
+/// seguinte ("You gain 2 life.") nem chega a `exile` porque `split_sentences`
+/// já a separou. Motivo de antes: `objeto 'up to one target nonland
+/// permanent'`.
+#[test]
+fn liminal_hold_alvo_contado_e_ganho_de_vida_depois() {
+    let out = compile_card(
+        &card(
+            "Liminal Hold",
+            "Enchantment",
+            "{2}{W}",
+            "When this enchantment enters, exile up to one target nonland permanent an opponent controls until this enchantment leaves the battlefield. You gain 2 life.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let triggered: Vec<_> = out.def.triggered().collect();
+    assert_eq!(triggered.len(), 1);
+    let ability = triggered[0].1;
+    assert_eq!(
+        ability.effect,
+        Effect::Sequence(vec![
+            Effect::Exile { target: ObjRef::Target(0), until_source_leaves: true },
+            Effect::GainLife { amount: Value::Const(2), player: PlayerRef::You },
+        ])
+    );
+}
+
 /// Calix, Destiny's Hand (−3, carta real, isolada como ativada porque
 /// habilidade de lealdade é outra capacidade): "until target enchantment you
 /// control leaves the battlefield" NÃO é "até a FONTE sair" — é até um
