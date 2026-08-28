@@ -1076,6 +1076,12 @@ const IRREGULAR_PLURALS: &[(&str, &str)] = &[
 /// impressa com este exato subtipo) antes de entrar aqui — subtipo inventado
 /// vira `Filter::HasSubtype` que nunca casa, e a carta compilaria fazendo
 /// menos do que promete.
+///
+/// "hero" entrou pelo mesmo crivo, na mesma data: o contraponto de "villain"
+/// no mesmo conjunto Marvel (`type_line_text` confirma "Legendary Creature —
+/// Human Hero" e afins), e sem ele "Heroes you control get +2/+2" e "each
+/// other Hero you control" caíam com o motivo `substantivo 'hero'` — a
+/// palavra sendo tratada como se fosse o sujeito da frase.
 const SUBTYPES: &[&str] = &[
     "advisor", "aetherborn", "alicorn", "alien", "ally", "angel", "antelope", "ape", "arcane",
     "archer", "archon",
@@ -1090,7 +1096,7 @@ const SUBTYPES: &[&str] = &[
     "elf", "elk", "equipment", "eye", "faerie", "fish", "food", "forest", "fox", "fractal",
     "frog",
     "fungus", "gargoyle", "gate", "giant", "gnome", "goat", "goblin", "god", "golem", "gorgon",
-    "gremlin", "griffin", "hag", "halfling", "harpy", "hellion", "hippogriff", "homarid",
+    "gremlin", "griffin", "hag", "halfling", "harpy", "hellion", "hero", "hippogriff", "homarid",
     "homunculus", "horror", "horse", "human", "hydra", "illusion", "imp", "insect", "island",
     "jackal", "jellyfish", "juggernaut", "kavu", "kirin", "kithkin", "klingon", "knight",
     "kobold", "kor", "kraken", "kree", "leech", "leviathan", "lhurgoyf", "licid", "lizard",
@@ -1206,6 +1212,7 @@ mod posse_e_disjuncao_tests {
     fn subtipos_novos_reconhecem_singular_e_plural() {
         for (singular, plural, subtype) in [
             ("villain", "villains", "Villain"),
+            ("hero", "heroes", "Hero"),
             ("mount", "mounts", "Mount"),
             ("saproling", "saprolings", "Saproling"),
             ("detective", "detectives", "Detective"),
