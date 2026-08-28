@@ -31,12 +31,34 @@ pub(super) fn parse_cost(text: &str) -> Parsed<Cost> {
 }
 
 fn parse_cost_part(s: &str) -> Parsed<Cost> {
+    if let Some(found) = parse_conjunction(s) {
+        return found;
+    }
     for &rule in registry::COST_RULES {
         if let Some(found) = rule(s) {
             return found;
         }
     }
     Err(Unsupported::new(format!("custo '{s}'")))
+}
+
+/// "Discard a card and sacrifice a creature": duas parcelas de VERBOS
+/// diferentes, ligadas por "and" em vez de vírgula. A vírgula é a forma
+/// dominante de custo composto e já sai antes desta função em [`parse_cost`];
+/// "and" aparece quando o oráculo escreve só duas parcelas, e a semântica é a
+/// mesma (CR 601.2f soma todas as cláusulas de custo adicional impressas).
+///
+/// Só entra em jogo quando as DUAS metades, sozinhas, já fecham como custo
+/// reconhecido — devolver `None` deixa `parse_cost_part` tentar a frase
+/// inteira do jeito de sempre. É essa condição que impede a função de roubar
+/// frase de um filtro que por acaso tem " and " dentro sem ser composto: se um
+/// dos dois lados não fechar como custo sozinho, o texto nunca era duas
+/// parcelas para começar.
+fn parse_conjunction(s: &str) -> Option<Parsed<Cost>> {
+    let (left, right) = s.split_once(" and ")?;
+    let left = parse_cost_part(left.trim()).ok()?;
+    let right = parse_cost_part(right.trim()).ok()?;
+    Some(Ok(Cost::Composite(vec![left, right])))
 }
 
 /// "{T}"
