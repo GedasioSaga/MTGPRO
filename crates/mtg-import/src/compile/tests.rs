@@ -3746,3 +3746,55 @@ fn it_ainda_prefere_o_alvo_mais_recente_que_a_mencao_a_fonte() {
          {steps:?}"
     );
 }
+
+/// "Each other creature you control that's a Fungus or Saproling gets
+/// +1/+1." (Sporecrown Thallid) — "Saproling" era subtipo ausente de
+/// `selector::SUBTYPES`; a carta inteira reprovava com `substantivo
+/// 'saproling'` antes de ele entrar na lista. (28/08/2026)
+#[test]
+fn subtipo_saproling_reconhecido_na_disjuncao_com_fungus() {
+    let out = compile_card(
+        &creature(
+            "Sporecrown Thallid",
+            "2",
+            "2",
+            "Each other creature you control that's a Fungus or Saproling gets +1/+1.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Static(s)) = out.def.abilities.first() else {
+        panic!("esperava estática, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(s.affects.owner_scope, Some(PlayerRef::You));
+    assert_eq!(
+        s.affects.filter,
+        Filter::And(vec![
+            Filter::And(vec![Filter::IsOther, Filter::HasType(CardType::Creature)]),
+            Filter::Or(vec![
+                Filter::HasSubtype("Fungus".to_string()),
+                Filter::HasSubtype("Saproling".to_string()),
+            ]),
+        ]),
+        "seletor da estática: {:?}",
+        s
+    );
+}
+
+/// "{3}{W}: Put a +1/+1 counter on target Mount or Vehicle." (Daring
+/// Mechanic) — "Mount" é o subtipo introduzido em Bloomburrow; sem ele na
+/// lista a habilidade ativada inteira reprovava. "Vehicle" já compilava
+/// antes, prova de que a disjunção em si não era o problema.
+#[test]
+fn subtipo_mount_reconhecido_na_disjuncao_com_vehicle() {
+    let out = compile_card(
+        &creature(
+            "Daring Mechanic",
+            "2",
+            "2",
+            "{3}{W}: Put a +1/+1 counter on target Mount or Vehicle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+}

@@ -937,40 +937,58 @@ const IRREGULAR_PLURALS: &[(&str, &str)] = &[
     ("efreeti", "efreet"),
     ("mice", "mouse"),
     ("djinni", "djinn"),
+    // "ox" já está em `SUBTYPES`; o plural em inglês não segue `-s`/`-es`.
+    ("oxen", "ox"),
 ];
 
 /// Subtipos vistos em pelo menos oito cartas do catálogo, menos as palavras que
 /// também são inglês comum ("time", "class", "elder") e menos nome de
 /// planeswalker: nessas o ganho é nulo e o risco de casar um sintagma que não é
 /// alvo é real.
+///
+/// "alicorn", "aurochs", "citizen", "detective", "doctor", "fractal", "locus",
+/// "mount", "nephilim", "saproling", "spawn", "town" (subtipo de terreno,
+/// "Land — Town") , "villain" e "zubera" entraram em 28/08/2026: confirmados
+/// contra `type_line_text` do bulk (cada um aparece em pelo menos uma carta
+/// impressa com este exato subtipo) antes de entrar aqui — subtipo inventado
+/// vira `Filter::HasSubtype` que nunca casa, e a carta compilaria fazendo
+/// menos do que promete.
 const SUBTYPES: &[&str] = &[
-    "advisor", "aetherborn", "alien", "ally", "angel", "antelope", "ape", "arcane", "archer",
-    "archon",
+    "advisor", "aetherborn", "alicorn", "alien", "ally", "angel", "antelope", "ape", "arcane",
+    "archer", "archon",
     "artificer", "assassin", "assembly-worker", "astartes", "atog", "attraction", "aura",
-    "avatar", "azra", "badger", "barbarian", "bard", "basilisk", "bat", "bear", "beast",
-    "berserker", "bird", "boar", "camel", "cat", "cave", "centaur", "chimera", "cleric",
-    "clown", "clue", "construct", "contraption", "crab", "crocodile", "curse", "cyborg",
-    "cyclops", "dauthi", "demon", "desert", "devil", "dinosaur", "djinn", "dog", "dragon",
+    "aurochs", "avatar", "azra", "badger", "barbarian", "bard", "basilisk", "bat", "bear",
+    "beast",
+    "berserker", "bird", "boar", "camel", "cat", "cave", "centaur", "chimera", "citizen",
+    "cleric", "clown", "clue", "construct", "contraption", "crab", "crocodile", "curse",
+    "cyborg", "cyclops", "dauthi", "demon", "desert", "detective", "devil", "dinosaur",
+    "djinn", "doctor", "dog", "dragon",
     "drake", "drone", "druid", "dryad", "dwarf", "efreet", "eldrazi", "elemental", "elephant",
-    "elf", "elk", "equipment", "eye", "faerie", "fish", "food", "forest", "fox", "frog",
+    "elf", "elk", "equipment", "eye", "faerie", "fish", "food", "forest", "fox", "fractal",
+    "frog",
     "fungus", "gargoyle", "gate", "giant", "gnome", "goat", "goblin", "god", "golem", "gorgon",
     "gremlin", "griffin", "hag", "halfling", "harpy", "hellion", "hippogriff", "homarid",
     "homunculus", "horror", "horse", "human", "hydra", "illusion", "imp", "insect", "island",
     "jackal", "jellyfish", "juggernaut", "kavu", "kirin", "kithkin", "klingon", "knight",
     "kobold", "kor", "kraken", "kree", "leech", "leviathan", "lhurgoyf", "licid", "lizard",
-    "manticore", "mercenary", "merfolk", "metathran", "minotaur", "mole", "monk", "monkey",
-    "moonfolk", "mountain", "mouse", "mutant", "myr", "necron", "nightmare", "nightstalker",
+    "locus", "manticore", "mercenary", "merfolk", "metathran", "minotaur", "mole", "monk",
+    "monkey",
+    "moonfolk", "mount", "mountain", "mouse", "mutant", "myr", "necron", "nephilim",
+    "nightmare", "nightstalker",
     "ninja", "nomad", "nymph", "octopus", "ogre", "ooze", "orc", "otter", "ouphe", "ox",
     "peasant", "pegasus", "pest", "phoenix", "phyrexian", "pilot", "pirate", "plains", "plant",
     "praetor", "rabbit", "raccoon", "ranger", "rat", "rebel", "rhino", "rigger", "robot",
-    "rogue", "saga", "salamander", "samurai", "satyr", "scarecrow", "scorpion", "scout",
+    "rogue", "saga", "salamander", "samurai", "saproling", "satyr", "scarecrow", "scorpion",
+    "scout",
     "serpent", "shade", "shaman", "shapeshifter", "shark", "shrine", "siren", "skeleton",
     "slith", "sliver", "sloth", "slug", "snake", "soldier", "soltari", "sorcerer", "spacecraft",
-    "specter", "spellshaper", "sphinx", "spider", "spike", "spirit", "squid", "squirrel",
-    "swamp", "symbiote", "thopter", "thrull", "tiefling", "treefolk", "troll", "turtle",
-    "tyranid", "unicorn", "vampire", "vedalken", "vehicle", "wall", "warlock", "warrior",
+    "spawn", "specter", "spellshaper", "sphinx", "spider", "spike", "spirit", "squid",
+    "squirrel",
+    "swamp", "symbiote", "thopter", "thrull", "tiefling", "town", "treefolk", "troll", "turtle",
+    "tyranid", "unicorn", "vampire", "vedalken", "vehicle", "villain", "wall", "warlock",
+    "warrior",
     "weird", "werewolf", "whale", "wizard", "wolf", "wolverine", "worm", "wraith", "wurm",
-    "yeti", "zombie",
+    "yeti", "zombie", "zubera",
 ];
 
 /// Zona padrão dos seletores criados aqui. Existe só para deixar explícito que
@@ -1054,5 +1072,56 @@ mod posse_e_disjuncao_tests {
         assert_eq!(filtro("artifacts, creatures, and enchantments"), esperado);
         assert_eq!(filtro("artifacts, creatures, and/or enchantments"), esperado);
         assert_eq!(filtro("artifacts, creatures, or enchantments"), esperado);
+    }
+
+    /// Subtipos que faltavam em `SUBTYPES` (28/08/2026), cada um confirmado
+    /// contra `type_line_text` do bulk antes de entrar na lista — ver o
+    /// comentário da constante. Sem eles cada palavra derrubava a carta
+    /// inteira com o motivo genérico `substantivo '<palavra>'`, mesmo em
+    /// frases de resto trivial ("Other Villains you control get +2/+2").
+    #[test]
+    fn subtipos_novos_reconhecem_singular_e_plural() {
+        for (singular, plural, subtype) in [
+            ("villain", "villains", "Villain"),
+            ("mount", "mounts", "Mount"),
+            ("saproling", "saprolings", "Saproling"),
+            ("detective", "detectives", "Detective"),
+            ("citizen", "citizens", "Citizen"),
+            ("doctor", "doctors", "Doctor"),
+            ("fractal", "fractals", "Fractal"),
+            ("locus", "locuses", "Locus"),
+            ("nephilim", "nephilim", "Nephilim"),
+            ("alicorn", "alicorns", "Alicorn"),
+            ("spawn", "spawns", "Spawn"),
+            ("town", "towns", "Town"),
+            ("zubera", "zuberas", "Zubera"),
+        ] {
+            assert_eq!(
+                filtro(singular),
+                Filter::HasSubtype(subtype.to_string()),
+                "singular '{singular}' não bateu"
+            );
+            assert_eq!(
+                filtro(plural),
+                Filter::HasSubtype(subtype.to_string()),
+                "plural '{plural}' não bateu"
+            );
+        }
+        // "aurochs" já é plural em inglês (como "sheep"); "oxen" é o plural
+        // irregular do "ox" que já existia na lista.
+        assert_eq!(filtro("aurochs"), Filter::HasSubtype("Aurochs".to_string()));
+        assert_eq!(filtro("oxen"), Filter::HasSubtype("Ox".to_string()));
+        // "Eldrazi Spawn creature" é os DOIS subtipos ao mesmo tempo (CR
+        // 205.3b não junta as duas palavras num subtipo só) — cada palavra
+        // vira o seu próprio `HasSubtype`, combinados por `And` como
+        // qualquer sequência de adjetivos.
+        assert_eq!(
+            filtro("eldrazi spawn creature"),
+            Filter::And(vec![
+                Filter::HasSubtype("Eldrazi".to_string()),
+                Filter::HasSubtype("Spawn".to_string()),
+                Filter::HasType(CardType::Creature),
+            ])
+        );
     }
 }
