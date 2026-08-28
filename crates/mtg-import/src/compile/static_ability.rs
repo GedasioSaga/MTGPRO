@@ -23,8 +23,8 @@ use super::counters::counter_kind;
 use super::keyword::parse_keyword_line;
 use super::registry;
 use super::selector::{
-    parse_filter_phrase, parse_selector_phrase, qualifier_keyword, qualifier_power_or_toughness,
-    subtype_of,
+    parse_filter_phrase, parse_selector_phrase, parse_with_qualifier, qualifier_keyword,
+    qualifier_power_or_toughness, subtype_of,
 };
 use super::text::{color_by_name, trim_for_reason};
 
@@ -476,7 +476,10 @@ fn multiplier(
 // ---------------------------------------------------------------------------
 
 /// "Artifact spells you cast cost {1} less to cast." / "Noncreature spells cost
-/// {1} more to cast."
+/// {1} more to cast." / "Creature spells you cast cost {1} less to cast for
+/// each creature you control with a +1/+1 counter on it." / "Instant and
+/// sorcery spells you cast cost {1} less to cast for each oil counter on this
+/// artifact."
 ///
 /// Só a forma que o motor sabe executar. `cast::cost_delta` varre o campo de
 /// batalha à procura de estáticas, então o modificador tem de morar num
@@ -484,6 +487,13 @@ fn multiplier(
 /// afinidade e parentes — descreve a carta enquanto ela ainda está na mão, zona
 /// que aquela varredura não visita: aceitá-la daria uma carta que cobra o custo
 /// cheio e mente no log.
+///
+/// O desconto pode variar com o estado do jogo (28/08/2026): `cost_delta` avalia
+/// `eval_value` com `ctx.source` apontando para o PERMANENTE que concede o
+/// desconto (a própria Hamza, o próprio Animar), nunca para a mágica na pilha —
+/// por isso `ObjRef::SelfObject`/`~` do lado da quantidade sempre acerta a fonte
+/// certa, mesmo que o filtro do lado da mágica fale de outro objeto inteiramente.
+/// As duas metades da frase vivem em referenciais diferentes de propósito.
 pub(super) fn spell_cost_modifier(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
     let Some((subject, tail)) = lower.split_once(" cost {") else {
         return Ok(Vec::new());
@@ -499,16 +509,66 @@ pub(super) fn spell_cost_modifier(lower: &str, original: &str) -> Parsed<Vec<Abi
     let Some(filter) = spell_filter(subject) else {
         return Ok(Vec::new());
     };
-    let modification = match direction {
-        "less to cast" => StaticMod::CostReduction(Value::Const(n), filter.clone()),
-        "more to cast" => StaticMod::CostIncrease(Value::Const(n), filter.clone()),
-        _ => return Ok(Vec::new()),
+    let (less, rest) = match direction.strip_prefix("less to cast") {
+        Some(rest) => (true, rest),
+        None => match direction.strip_prefix("more to cast") {
+            Some(rest) => (false, rest),
+            None => return Ok(Vec::new()),
+        },
+    };
+    let amount = match rest.strip_prefix(" for each ") {
+        // "for each X" - o mesmo bônus proporcional de `pt_bonus_per_selector`,
+        // só que multiplicando o desconto em vez do P/T.
+        Some(noun) => match counted_cost_value(noun) {
+            Some(v) => pt_times_count(n, v),
+            None => return Ok(Vec::new()),
+        },
+        // Sem cauda: "" é o fim exato da frase, e qualquer outra coisa
+        // ("less to cast if you control...", "less to cast during your turn")
+        // é condição ou restrição que este reconhecedor não lê — devolver
+        // vazio deixa o motivo genérico assumir, em vez de cortar a mágica
+        // pela metade.
+        None if rest.is_empty() => Value::Const(n),
+        None => return Ok(Vec::new()),
+    };
+    let modification = if less {
+        StaticMod::CostReduction(amount, filter.clone())
+    } else {
+        StaticMod::CostIncrease(amount, filter.clone())
     };
     // `affects` não é lido no cálculo de custo — quem manda ali é o filtro de
     // dentro do `StaticMod`. Fica o conjunto honesto mesmo assim, porque é o
     // que a UI mostra.
     let affects = Selector { zone: ZoneScope::Stack, filter, owner_scope: None, max: None };
     Ok(vec![build(affects, modification, original)])
+}
+
+/// Quantidade de "for each X" do desconto: marcador na própria fonte
+/// (`Value::CountersOn(SelfObject, _)`, mesmo desenho de [`pt_bonus_per_counter`])
+/// ou contagem de objetos em campo/cemitério (`Value::Count`, mesmo caminho de
+/// [`counted_selector`]). A fonte aqui é sempre quem concede o desconto — nunca
+/// um pronome que precise de antecedente, porque nenhuma frase real do catálogo
+/// usa "it" nesta posição.
+fn counted_cost_value(noun: &str) -> Option<Value> {
+    // O corte por " counter on " só decide o caminho quando a CABEÇA inteira é
+    // um nome de marcador conhecido — "creature you control with a +1/+1
+    // counter on it" também contém " counter on ", mas ali quem se conta é a
+    // CRIATURA, não o marcador, e `kind_word` seria a frase toda, não um nome
+    // de marcador. `counter_kind` falhando é o sinal de que a frase é de
+    // seletor, não de marcador, e por isso cai para `counted_selector` embaixo
+    // em vez de recusar.
+    if let Some((kind_word, location)) = noun.split_once(" counter on ") {
+        if let Some(kind) = counter_kind(kind_word) {
+            if matches!(
+                location,
+                "~" | "this creature" | "this artifact" | "this equipment" | "this permanent"
+                    | "this enchantment"
+            ) {
+                return Some(Value::CountersOn(ObjRef::SelfObject, kind));
+            }
+        }
+    }
+    counted_selector(noun).map(Value::Count)
 }
 
 /// Sujeito de modificador de custo: "white creature spells you cast".
@@ -518,15 +578,36 @@ pub(super) fn spell_cost_modifier(lower: &str, original: &str) -> Parsed<Vec<Abi
 /// permanente ("instant", "sorcery"). Qualquer palavra fora desta lista curta
 /// devolve `None`, e a carta continua não jogável — é o que precisa acontecer
 /// com "spells you cast from your graveyard", que o motor não sabe restringir.
+///
+/// O qualificador de " with " É emprestado de [`super::selector`]
+/// (28/08/2026): "spells you cast with mana value 5 or greater" pede o mesmo
+/// léxico de `QUALIFIER_RULES` que já lê "with power 2 or less" em seletor de
+/// campo de batalha, e duplicá-lo aqui só criaria duas fontes livres para
+/// divergir. Por isso o corte em " with " vem ANTES da detecção de quem
+/// lança: no oráculo o qualificador some depois de "you cast", não antes.
 fn spell_filter(subject: &str) -> Option<Filter> {
-    let (head, caster) = match subject.strip_suffix(" you cast") {
+    let (head, qualifier) = match subject.split_once(" with ") {
+        Some((head, tail)) => (head, Some(parse_with_qualifier(tail).ok()?)),
+        None => (subject, None),
+    };
+    let (head, caster) = match head.strip_suffix(" you cast") {
         Some(head) => (head, Some(PlayerRef::You)),
-        None => match subject.strip_suffix(" your opponents cast") {
+        None => match head.strip_suffix(" your opponents cast") {
             Some(head) => (head, Some(PlayerRef::Opponents)),
-            None => (subject, None),
+            None => (head, None),
         },
     };
+    // "Elemental spells and Warrior spells": duas cabeças de "spells", uma por
+    // alternativa. `spell_type_filter` só sabe ler "spells" no fim da frase
+    // inteira — sem esta normalização "warrior" (sem "spells" colado) passava,
+    // mas "elemental spells" (com "spells" sobrando no meio) reprovava a
+    // alternativa inteira, e a conjunção com ela.
+    let head = head.replace(" spells and ", " and ");
     let base = spell_type_filter(head.strip_suffix("spells")?.trim())?;
+    let base = match qualifier {
+        Some(q) => Filter::And(vec![base, q]),
+        None => base,
+    };
     Some(match caster {
         Some(who) => Filter::And(vec![base, Filter::ControlledBy(who)]),
         None => base,
@@ -706,6 +787,75 @@ fn pt_times_count(per_counter: i32, count: Value) -> Value {
         1 => count,
         n => Value::Mul(Box::new(Value::Const(n)), Box::new(count)),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Bônus proporcional a QUANTIDADE DE OBJETOS (camada 7c, CR 613.4)
+// ---------------------------------------------------------------------------
+
+/// "~ gets +1/+0 for each artifact you control." / "This creature gets +1/+1
+/// for each legendary creature you control." / "Equipped creature gets +1/+1
+/// for each Swamp you control." / "~ gets +1/+1 for each land card in your
+/// graveyard."
+///
+/// Irmã de [`pt_bonus_per_counter`]: lá quem varia é marcador num objeto só
+/// (`Value::CountersOn`), aqui é a QUANTIDADE DE OBJETOS que casam um filtro
+/// (`Value::Count(Selector)`) — caminho que `engine/query::eval_value` já
+/// resolve (`Value::Count(sel) => clamp_len(gather(game, sel, ctx).len())`) e
+/// que `engine/layers.rs` já lê nos dois lados de `ModifyPT`. Não faltava
+/// motor, faltava reconhecer o sintagma: até 28/08/2026 só
+/// `pt_bonus_per_counter` lia "for each", e só quando a cauda terminava em
+/// "counter on <algo>" — "for each artifact you control" sobrava e derrubava
+/// o parágrafo inteiro.
+///
+/// Roda DEPOIS de `pt_bonus_per_counter` na ordem de despacho — aquela função
+/// é chamada antes desta tabela em `parse_static`, e intercepta primeiro — por
+/// isso esta aqui não precisa excluir "counter on" explicitamente: se a cauda
+/// fosse de marcador, já teria sido consumida ali.
+///
+/// O sintagma depois de "for each" é resolvido por [`counted_selector`], que
+/// escolhe a zona; o filtro em si é o MESMO léxico de `parse_filter_phrase`
+/// que já lê "you control" / "your opponents control" / disjunção / subtipo —
+/// reconhecedor novo aqui seria reconhecedor duplicado. Sintagma que aquela
+/// família não sabe ler ("of its colors", "attached to it", contagem de
+/// valores distintos) devolve `Vec` vazio: gap de `selector`, não regressão
+/// desta função.
+pub(super) fn pt_bonus_per_selector(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    for verb in [" gets ", " get "] {
+        let Some((subject, tail)) = lower.split_once(verb) else { continue };
+        let Some((bonus, noun)) = tail.split_once(" for each ") else { continue };
+        let Some((p, t)) = parse_whole_pt_bonus(bonus) else { continue };
+        let Some(selector) = counted_selector(noun) else { continue };
+        let Ok(affects) = parse_selector_phrase(subject) else { continue };
+        let count = Value::Count(selector);
+        let modification =
+            StaticMod::ModifyPT(pt_times_count(p, count.clone()), pt_times_count(t, count));
+        return Ok(vec![build(affects, modification, original)]);
+    }
+    Ok(Vec::new())
+}
+
+/// Seletor de "for each <sintagma>": campo de batalha por padrão, cemitério
+/// quando a cauda diz "in your graveyard" — as duas zonas que aparecem no
+/// catálogo real para este bônus.
+fn counted_selector(noun: &str) -> Option<Selector> {
+    if let Some(head) = noun.strip_suffix(" in your graveyard") {
+        let phrase = parse_filter_phrase(head).ok()?;
+        // Dono duplicado ("creature you control in your graveyard") não é
+        // frase de oráculo; se aparecer é sinal de corte errado, e a recusa é
+        // mais segura que escolher um dos dois donos.
+        if phrase.owner.is_some() {
+            return None;
+        }
+        return Some(Selector {
+            zone: ZoneScope::Graveyard,
+            filter: phrase.filter,
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        });
+    }
+    let phrase = parse_filter_phrase(noun).ok()?;
+    Some(Selector { zone: ZoneScope::Battlefield, filter: phrase.filter, owner_scope: phrase.owner, max: None })
 }
 
 // ---------------------------------------------------------------------------
@@ -1451,5 +1601,196 @@ mod as_long_as_tests {
                 Value::Mul(Box::new(Value::Const(2)), Box::new(contagem)),
             )
         );
+    }
+}
+
+/// Testes das duas capacidades de 28/08/2026: P/T que soma a QUANTIDADE de
+/// objetos que casam um filtro (`pt_bonus_per_selector`), e desconto de
+/// lançamento com o mesmo desenho (`spell_cost_modifier` estendida). Módulo
+/// próprio, e não dentro de `as_long_as_tests`, pelo mesmo motivo de
+/// `quantidade_tests` em `amount.rs`: sessão que edita `parse_static` em
+/// paralelo não pode colidir num `mod` que já existia antes dela chegar.
+#[cfg(test)]
+mod pt_e_custo_por_contagem_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use mtg_core::types::CardType;
+
+    fn estatica(par: &str) -> StaticAbility {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a)]) => a.clone(),
+            other => panic!("não compilou como estática única: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Nim Lasher, Salvage Slasher, Mephitic Ooze e Nim Shrieker (catálogo
+    /// real, 28/08/2026): o mesmo texto exato, uma criatura Phyrexian que
+    /// cresce com o total de artefatos do controlador. `engine/query::eval_value`
+    /// já sabe contar `Value::Count`; faltava o parser ler "for each <X> you
+    /// control" fora do caso de marcador.
+    #[test]
+    fn bonus_por_quantidade_de_objetos_no_campo() {
+        let a = estatica("~ gets +1/+0 for each artifact you control");
+        let esperado = Selector::battlefield(Filter::HasType(CardType::Artifact)).yours();
+        assert_eq!(
+            a.modification,
+            StaticMod::ModifyPT(Value::Count(esperado.clone()), Value::Const(0))
+        );
+        assert_eq!(a.affects, Selector::battlefield(Filter::IsSelf));
+    }
+
+    /// Borderland Behemoth: "other Giant" exclui a própria fonte do controle —
+    /// sem `Filter::IsOther` a criatura contaria a si mesma, e o bônus real
+    /// seria sempre um a menos do que o texto promete.
+    #[test]
+    fn bonus_exclui_a_propria_fonte_com_other() {
+        let a = estatica("~ gets +4/+4 for each other giant you control");
+        let esperado = Selector::battlefield(Filter::And(vec![
+            Filter::IsOther,
+            Filter::HasSubtype("Giant".to_string()),
+        ]))
+        .yours();
+        let contagem = Value::Count(esperado);
+        assert_eq!(
+            a.modification,
+            StaticMod::ModifyPT(
+                Value::Mul(Box::new(Value::Const(4)), Box::new(contagem.clone())),
+                Value::Mul(Box::new(Value::Const(4)), Box::new(contagem)),
+            )
+        );
+    }
+
+    /// Knight of the Reliquary: a zona muda para cemitério quando a cauda diz
+    /// "in your graveyard" — mesma disciplina de `graveyard_condition`, só que
+    /// para produzir `Value`, não `Condition`.
+    #[test]
+    fn bonus_conta_no_cemiterio() {
+        let a = estatica("~ gets +1/+1 for each land card in your graveyard");
+        let esperado = Selector {
+            zone: ZoneScope::Graveyard,
+            filter: Filter::And(vec![Filter::HasType(CardType::Land), Filter::Any]),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        assert_eq!(a.modification, StaticMod::ModifyPT(Value::Count(esperado.clone()), Value::Count(esperado)));
+    }
+
+    /// Sintagma que a família `selector` não sabe ler continua derrubando o
+    /// parágrafo, não imprimindo uma criatura que não cresce do jeito certo.
+    #[test]
+    fn recusa_o_que_o_seletor_nao_expressa() {
+        // Contagem de CORES do objeto, não de objetos que casam filtro.
+        recusa("~ gets +1/+1 for each of its colors");
+        // "attached to it" não é filtro que `parse_filter_phrase` resolve —
+        // não existe `Filter` para "objetos anexados a X" na direção reversa
+        // de `AttachedHost`.
+        recusa("equipped creature gets +1/+1 for each equipment attached to it");
+    }
+
+    /// Brighthearth Banneret / Ballyrush Banneret / Stonybrook Banneret
+    /// (catálogo real): duas cabeças de "spells", uma por alternativa. Sem a
+    /// normalização em `spell_filter`, "elemental spells and warrior" sobrava
+    /// com o "spells" da primeira parcela e a alternativa inteira reprovava.
+    #[test]
+    fn desconto_com_duas_cabecas_de_spells() {
+        let a = estatica("elemental spells and warrior spells you cast cost {1} less to cast");
+        assert_eq!(
+            a.modification,
+            StaticMod::CostReduction(
+                Value::Const(1),
+                Filter::And(vec![
+                    Filter::Or(vec![
+                        Filter::HasSubtype("Elemental".to_string()),
+                        Filter::HasSubtype("Warrior".to_string()),
+                    ]),
+                    Filter::ControlledBy(PlayerRef::You),
+                ])
+            )
+        );
+    }
+
+    /// Spectacle Mage e parentes: qualificador de mana value depois de "you
+    /// cast", emprestado do mesmo léxico de `QUALIFIER_RULES` que já resolve
+    /// "with power 2 or less" em seletor de campo de batalha.
+    #[test]
+    fn desconto_com_qualificador_de_mana_value() {
+        let a = estatica("spells you cast with mana value 5 or greater cost {1} less to cast");
+        assert_eq!(
+            a.modification,
+            StaticMod::CostReduction(
+                Value::Const(1),
+                Filter::And(vec![
+                    Filter::And(vec![Filter::Any, Filter::ManaValueAtLeast(5)]),
+                    Filter::ControlledBy(PlayerRef::You),
+                ])
+            )
+        );
+    }
+
+    /// Hamza, Guardian of Arashin: o desconto varia com a QUANTIDADE de
+    /// criaturas com +1/+1 — mesmo léxico de seletor de
+    /// `pt_bonus_per_selector`, só que multiplicando o desconto em vez do P/T.
+    #[test]
+    fn desconto_varia_com_quantidade_de_criaturas() {
+        let a = estatica(
+            "creature spells you cast cost {1} less to cast for each creature you control with a +1/+1 counter on it",
+        );
+        let selector = Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::And(vec![
+                Filter::HasType(CardType::Creature),
+                Filter::HasCounter(mtg_core::types::CounterKind::PlusOnePlusOne),
+            ]),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        assert_eq!(
+            a.modification,
+            StaticMod::CostReduction(
+                Value::Count(selector),
+                Filter::And(vec![Filter::HasType(CardType::Creature), Filter::ControlledBy(PlayerRef::You)])
+            )
+        );
+    }
+
+    /// Animar, Soul of Elements / Mindsplice Apparatus: o desconto varia com
+    /// marcador na PRÓPRIA fonte da habilidade — `ObjRef::SelfObject` aqui é o
+    /// permanente que concede o desconto, nunca a mágica que está sendo paga,
+    /// porque `cast::cost_delta` avalia `eval_value` com `ctx.source` = o
+    /// permanente, não o objeto na pilha.
+    #[test]
+    fn desconto_varia_com_marcador_na_propria_fonte() {
+        let a = estatica(
+            "instant and sorcery spells you cast cost {1} less to cast for each oil counter on this artifact",
+        );
+        assert_eq!(
+            a.modification,
+            StaticMod::CostReduction(
+                Value::CountersOn(ObjRef::SelfObject, mtg_core::types::CounterKind::Named("oil".to_string())),
+                Filter::And(vec![
+                    Filter::Or(vec![Filter::HasType(CardType::Instant), Filter::HasType(CardType::Sorcery)]),
+                    Filter::ControlledBy(PlayerRef::You),
+                ])
+            )
+        );
+    }
+
+    /// "This spell costs {N} less to cast" continua fora, mesmo depois da
+    /// extensão: `cast::cost_delta` só varre permanentes no campo de batalha, e
+    /// a mágica que dá o próprio desconto nunca é um permanente enquanto está
+    /// sendo paga. Compilar isto imprimiria uma carta que cobra o preço cheio e
+    /// mente no log — texto normalizado NÃO troca "this spell" por "~"
+    /// (`SELF_PHRASES` em `text.rs` não inclui "spell"), então nem chega a
+    /// competir com o resto da família.
+    #[test]
+    fn recusa_desconto_autorreferente_da_propria_magica() {
+        recusa("this spell costs {1} less to cast for each artifact you control");
     }
 }

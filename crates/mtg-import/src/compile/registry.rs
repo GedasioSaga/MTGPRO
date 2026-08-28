@@ -143,6 +143,7 @@ pub(super) const TRIGGER_RULES: &[TriggerRule] = &[
 pub(super) const STATIC_RULES: &[StaticRule] = &[
     static_ability::plural_pt_bonus,
     static_ability::singular_pt_bonus,
+    static_ability::pt_bonus_per_selector,
     static_ability::grant_keywords,
     static_ability::cant_block,
     static_ability::cant_attack,
