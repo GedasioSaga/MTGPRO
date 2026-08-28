@@ -275,7 +275,39 @@ fn split_intervening_condition(lower: &str) -> (Cow<'_, str>, Condition) {
     if let Some(cond) = damage_target_is_creature(lower) {
         return (Cow::Borrowed(lower), cond);
     }
+    if let Some(found) = blocks_a_creature_qualified(lower) {
+        return found;
+    }
     (Cow::Borrowed(lower), Condition::Always)
+}
+
+/// "Whenever ~ blocks a creature with flying, ..." (Frostweb Spider,
+/// High-Rise Sawjack e mais seis cartas reais do catálogo) — o qualificador
+/// mira a criatura ATACANTE, e não é campo de `TriggerCondition::Blocks`:
+/// aquele `Selector` filtra quem `~` é (sempre a própria fonte, aqui), nunca
+/// quem ela bloqueia. Quem ela bloqueia é o `trigger_source` que o motor já
+/// preenche (`engine/triggers.rs`: `trigger_source: Some(*attacker)`) — a
+/// mesma técnica de [`damage_target_is_creature`]. Sem ambiguidade nenhuma:
+/// um bloqueio tem exatamente UM atacante por evento (`GameEvent::Blocked
+/// { attacker, blockers }` é por atacante, CR 509.1h), diferente do lado
+/// "becomes blocked", onde o motor só guarda o PRIMEIRO bloqueador — por
+/// isso só esta direção entra. A frase é reescrita sem o qualificador porque
+/// o resto do reconhecimento cai em `self_blocks`, que já sabe montar
+/// `TriggerCondition::Blocks` sozinho. (28/08/2026)
+fn blocks_a_creature_qualified(lower: &str) -> Option<(Cow<'_, str>, Condition)> {
+    let rest = lower.strip_prefix("whenever ~ blocks a creature ")?;
+    let (negated, tail) = if let Some(t) = rest.strip_prefix("with ") {
+        (false, t)
+    } else if let Some(t) = rest.strip_prefix("without ") {
+        (true, t)
+    } else {
+        return None;
+    };
+    let (qualifier_text, body) = tail.split_once(", ")?;
+    let filter = parse_with_qualifier(qualifier_text).ok()?;
+    let filter = if negated { Filter::Not(Box::new(filter)) } else { filter };
+    let rewritten = format!("whenever ~ blocks, {body}");
+    Some((Cow::Owned(rewritten), Condition::Matches(ObjRef::TriggerSource, filter)))
 }
 
 /// "Whenever ~ deals combat damage to a creature, ..." — o TIPO do alvo não é
@@ -747,18 +779,29 @@ pub(super) fn whenever_you_cast(lower: &str) -> Option<(TriggerCondition, &str, 
 }
 
 /// "Whenever another creature you control enters, ..."
+///
+/// O sujeito passa por [`subject`], não por `parse_selector_phrase` direto:
+/// The Dogronmaster e Grovetender Druids (cartas reais do catálogo) escrevem
+/// "~ or another Dragon or Dog enters"/"~ or another Ally you control
+/// enters" — a mesma forma composta que `subject_permanent_event` já sabe
+/// ler para "attacks"/"dies" de sujeito livre, só que estas duas funções
+/// chamavam `parse_selector_phrase` sem passar por ele. Antes só funcionava
+/// por acaso quando a frase não usava "~ or another " — que é exatamente
+/// a redação destas cartas. (28/08/2026)
 pub(super) fn whenever_enters(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
     let body = lower.strip_prefix("whenever ")?;
-    let (subject, rest) = body.split_once(" enters, ")?;
-    let sel = parse_selector_phrase(subject).ok()?;
+    let (phrase, rest) = body.split_once(" enters, ")?;
+    let sel = subject(phrase)?;
     Some((TriggerCondition::EntersBattlefield(sel), rest.trim(), false))
 }
 
-/// "Whenever another creature you control dies, ..."
+/// "Whenever another creature you control dies, ..." — mesma correção de
+/// [`whenever_enters`], pela mesma carta real (Shadow the Hedgehog: "~ or
+/// another creature you control with flash or haste dies, ...").
 pub(super) fn whenever_dies(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
     let body = lower.strip_prefix("whenever ")?;
-    let (subject, rest) = body.split_once(" dies, ")?;
-    let sel = parse_selector_phrase(subject).ok()?;
+    let (phrase, rest) = body.split_once(" dies, ")?;
+    let sel = subject(phrase)?;
     Some((TriggerCondition::Dies(sel), rest.trim(), false))
 }
 
@@ -1840,5 +1883,75 @@ mod lexico_tests {
             "whenever ~ deals combat damage to defending player, defending player discards a card",
         );
         assert_eq!(t.trigger, TriggerCondition::DealsCombatDamageToPlayer(self_sel()));
+    }
+
+    /// Frostweb Spider, High-Rise Sawjack e Crimson Roc (cartas reais do
+    /// catálogo): o qualificador da criatura atacante vira `intervening_if`
+    /// sobre `ObjRef::TriggerSource`, e o gatilho em si continua sendo
+    /// `Blocks(~)` puro — a mesma leitura de `damage_target_is_creature`.
+    #[test]
+    fn bloqueia_criatura_com_qualificador_vira_condicao_de_intervencao() {
+        let com_voar = gatilho("whenever ~ blocks a creature with flying, ~ gets +2/+0 until end of turn");
+        assert_eq!(com_voar.trigger, TriggerCondition::Blocks(self_sel()));
+        assert_eq!(
+            com_voar.intervening_if,
+            Condition::Matches(ObjRef::TriggerSource, Filter::HasKeyword(mtg_core::ir::Keyword::Flying))
+        );
+
+        let sem_voar = gatilho(
+            "whenever ~ blocks a creature without flying, ~ gets +1/+0 and gains first strike until end of turn",
+        );
+        assert_eq!(sem_voar.trigger, TriggerCondition::Blocks(self_sel()));
+        assert_eq!(
+            sem_voar.intervening_if,
+            Condition::Matches(
+                ObjRef::TriggerSource,
+                Filter::Not(Box::new(Filter::HasKeyword(mtg_core::ir::Keyword::Flying)))
+            )
+        );
+
+        // A direção OPOSTA continua de fora: `trigger_source` de
+        // `BecomesBlocked` é só o PRIMEIRO bloqueador, e com dois ou mais o
+        // motor não sabe se o qualificador vale para algum deles.
+        assert!(nao_reconhecido(
+            "whenever ~ becomes blocked by a creature with flying, ~ gets +2/+0 until end of turn"
+        ));
+    }
+
+    /// The Dogronmaster e Blood Artist (cartas reais do catálogo): "~ or
+    /// another X enters/dies" é a mesma forma composta que
+    /// `subject_permanent_event` já lê para "attacks", só que
+    /// `whenever_enters`/`whenever_dies` chamavam `parse_selector_phrase`
+    /// direto, sem passar pelo `subject` que descasca o "~ or another ". O
+    /// gatilho de entrada usa a cláusula simplificada (sem "the battlefield
+    /// under your control", que The Dogronmaster também tem impresso): essa
+    /// cauda continua sem reconhecedor, é gap separado desta correção.
+    #[test]
+    fn self_ou_outra_criatura_vira_sujeito_composto_em_entra_e_morre() {
+        let entra = gatilho("whenever ~ or another dragon or dog enters, draw a card");
+        let TriggerCondition::EntersBattlefield(sel) = entra.trigger else {
+            panic!("não virou entrada")
+        };
+        assert_eq!(
+            sel.filter,
+            Filter::Or(vec![
+                Filter::HasSubtype("Dragon".to_string()),
+                Filter::HasSubtype("Dog".to_string()),
+            ])
+        );
+
+        let morre = gatilho("whenever ~ or another creature dies, draw a card");
+        assert_eq!(
+            morre.trigger,
+            TriggerCondition::Dies(Selector::battlefield(Filter::HasType(CardType::Creature)))
+        );
+
+        // "with flash or haste" continua de fora: nenhum `QUALIFIER_RULE`
+        // sabe ligar dois qualificadores com "or" (Shadow the Hedgehog,
+        // carta real do catálogo, fica sem compilar por este motivo, não
+        // pela correção desta rodada).
+        assert!(nao_reconhecido(
+            "whenever ~ or another creature you control with flash or haste dies, draw a card"
+        ));
     }
 }
