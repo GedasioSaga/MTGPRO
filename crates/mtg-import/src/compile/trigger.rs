@@ -290,9 +290,10 @@ fn split_intervening_condition(lower: &str) -> (Cow<'_, str>, Condition) {
 /// (28/08/2026)
 fn damage_target_is_creature(lower: &str) -> Option<Condition> {
     const MARKER: &str = " deals combat damage to a creature, ";
-    lower
-        .contains(MARKER)
-        .then(|| Condition::Matches(ObjRef::TriggerSource, Filter::HasType(CardType::Creature)))
+    lower.contains(MARKER).then_some(Condition::Matches(
+        ObjRef::TriggerSource,
+        Filter::HasType(CardType::Creature),
+    ))
 }
 
 /// "Whenever you cast a spell **during an opponent's turn**, ..." — o mesmo
