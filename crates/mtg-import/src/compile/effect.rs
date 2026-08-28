@@ -515,7 +515,14 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
 /// é a MESMA frase com o sujeito retomado por pronome (Goblin Chainwhirler,
 /// "when this creature enters, it deals 1 damage to each opponent...";
 /// Skysovereign, Consul Flagship, "whenever ~ enters or attacks, it deals 3
-/// damage to target creature..." — texto real, 28/08/2026).
+/// damage to target creature..." — texto real, 28/08/2026); "have ~ deal "/
+/// "have it deal " é a MESMA frase de novo, na forma causativa que o oráculo
+/// usa dentro de "you may have ~ deal N damage..." (Cosi's Ravager, Lys Alana
+/// Bowmaster; "have it deal": Laccolith Titan, Aether Charge, Snapping
+/// Thragg — texto real, 28/08/2026). `optional` já cortou o "you may " antes
+/// de `parse_sentence` chegar aqui; o que sobra é só a troca de "deals" por
+/// "deal" depois do sujeito, e por isso reaproveita o mesmo corte de vítima
+/// embaixo.
 ///
 /// `it_deals_damage` (acima) já paga o preço de resolver o antecedente de "it"
 /// para a forma "equal to its power", porque ali o valor da PRÓPRIA fonte
@@ -527,10 +534,12 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
 /// (`parse_object_phrase` erra), a frase continua fora — não vira `~` por
 /// adivinhação.
 fn damage_source_prefix<'a>(s: &'a str, t: &mut Targets) -> Option<&'a str> {
-    if let Some(rest) = s.strip_prefix("~ deals ") {
-        return Some(rest);
+    for prefix in ["~ deals ", "have ~ deal "] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            return Some(rest);
+        }
     }
-    let rest = s.strip_prefix("it deals ")?;
+    let rest = ["it deals ", "have it deal "].into_iter().find_map(|p| s.strip_prefix(p))?;
     let mark = t.specs.len();
     match parse_object_phrase("it", t) {
         Ok(_) => Some(rest),
@@ -623,7 +632,12 @@ fn creature_damages_itself(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
 /// adivinhar — outra fonte poderia "it" apontar para nada e a carta jogaria
 /// dano fantasma.
 fn it_deals_damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
-    let Some(victim) = s.strip_prefix("it deals damage equal to its power to ") else {
+    // "have it deal damage equal to its power to X" é a mesma frase na forma
+    // causativa de "you may have it deal ..." (Laccolith Titan, Laccolith Rig
+    // — texto real, 28/08/2026), depois de `optional` cortar o "you may ".
+    const PREFIXES: [&str; 2] =
+        ["it deals damage equal to its power to ", "have it deal damage equal to its power to "];
+    let Some(victim) = PREFIXES.iter().find_map(|p| s.strip_prefix(p)) else {
         return Ok(None);
     };
     let mark = t.specs.len();
@@ -2183,6 +2197,64 @@ mod tests_it_deals_damage {
             "sem antecedente não podia entrar jogável: {:?}",
             out.def.spell_effect
         );
+    }
+
+    /// O único gatilho disparado da carta, com o campo `optional` junto — é
+    /// ele, e não `Effect::May`, que carrega "você pode" de uma habilidade
+    /// DISPARADA (`card::TriggeredAbility::optional`); `Effect::May` é só para
+    /// "you may" dentro do efeito de uma MÁGICA.
+    fn triggered_ability(out: &Compiled) -> &mtg_core::card::TriggeredAbility {
+        match out.def.abilities.iter().find(|a| matches!(a, Ability::Triggered(_))) {
+            Some(Ability::Triggered(t)) => t,
+            _ => panic!("carta sem habilidade disparada: {:?}", out.def.abilities),
+        }
+    }
+
+    /// Cosi's Ravager, texto real: "have ~ deal N damage to X" é a forma
+    /// causativa que o oráculo usa dentro de "you may have ~ deal ..." —
+    /// `optional` (aqui, o CAMPO do gatilho) já registra o "você pode", e
+    /// `damage_source_prefix` aceita "have ~ deal " ao lado de "~ deals "
+    /// pelo mesmo motivo que aceita "it deals ": é a MESMA frase, só noutra
+    /// flexão do verbo. Landfall é palavra de habilidade e some na
+    /// normalização (`text::ABILITY_WORDS`), então não aparece no texto lido.
+    #[test]
+    fn have_self_deal_is_the_same_sentence_in_the_causative_form() {
+        let out = compile_card(
+            &creature(
+                "Cosi's Ravager",
+                "Landfall \u{2014} Whenever a land you control enters, you may have this creature deal 1 damage to target player or planeswalker.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(!out.second_pass, "tinha de vir deste compilador, nao do mtg-oracle");
+        let trigger = triggered_ability(&out);
+        assert!(trigger.optional, "\"you may\" tinha de virar optional: true");
+        assert!(matches!(trigger.effect, Effect::DealDamage { amount: Value::Const(1), .. }));
+    }
+
+    /// Laccolith Titan, texto real (só a primeira frase — a segunda, "if you
+    /// do, this creature assigns no combat damage this turn", é capacidade à
+    /// parte e continua fora de propósito): "have it deal damage equal to its
+    /// power to X" é a mesma generalização causativa, agora dentro de
+    /// `it_deals_damage`, onde a fonte resolvida IMPORTA (vira `PowerOf`).
+    #[test]
+    fn have_it_deal_equal_to_its_power_is_the_same_sentence_in_the_causative_form() {
+        let out = compile_card(
+            &creature(
+                "Probe Laccolith Titan",
+                "Whenever this creature becomes blocked, you may have it deal damage equal to its power to target creature.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        assert!(!out.second_pass, "tinha de vir deste compilador, nao do mtg-oracle");
+        let trigger = triggered_ability(&out);
+        assert!(trigger.optional, "\"you may\" tinha de virar optional: true");
+        assert!(matches!(
+            trigger.effect,
+            Effect::DealDamage { amount: Value::PowerOf(ObjRef::TriggerObject), .. }
+        ));
     }
 
     /// Gibbering Fiend, texto real: quantidade CONSTANTE (não "equal to its
