@@ -3663,3 +3663,86 @@ fn remove_all_com_this_artifact_continua_fora() {
         out.reason
     );
 }
+
+/// "Sacrifice another creature or artifact: Put a +1/+1 counter on this
+/// creature. It gains menace until end of turn." (Vito's Inquisitor) — a
+/// primeira frase age sobre a FONTE ("~", depois de `text::paragraphs`
+/// normalizar "this creature") e não empurra alvo nenhum, porque não é
+/// "target": sem `Targets::note_self_object`, "it" não tinha absolutamente
+/// nenhum antecedente para retomar, e a carta reprovava com o motivo genérico
+/// `objeto 'it'`. (28/08/2026)
+#[test]
+fn it_retoma_a_fonte_quando_a_frase_anterior_age_sobre_ela_sem_alvo() {
+    let out = compile_card(
+        &creature(
+            "Vito's Inquisitor",
+            "2",
+            "2",
+            "{B}, Sacrifice another creature or artifact: Put a +1/+1 counter on this creature. \
+             It gains menace until end of turn.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(a) = out.def.abilities.iter().find_map(|ab| match ab {
+        Ability::Activated(a) => Some(a),
+        _ => None,
+    }) else {
+        panic!("esperava habilidade ativada: {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        a.effect,
+        Effect::Sequence(vec![
+            Effect::AddCounters {
+                target: ObjRef::SelfObject,
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::c(1),
+            },
+            Effect::GrantKeywords {
+                target: ObjRef::SelfObject,
+                keywords: vec![Keyword::Menace],
+                duration: Duration::EndOfTurn,
+            },
+        ])
+    );
+}
+
+/// Negativo do teste acima: quando um alvo de verdade aparece DEPOIS da
+/// menção à fonte, é o alvo que "it" retoma, não a fonte — a regra é "quem o
+/// texto citou por último", nunca "a fonte sempre que ela aparecer antes em
+/// algum lugar". Sem este desempate por posição, uma implementação ingênua
+/// que sempre preferisse a fonte trocaria o alvo de "It gains indestructible"
+/// pela própria criatura, uma carta diferente da impressa.
+#[test]
+fn it_ainda_prefere_o_alvo_mais_recente_que_a_mencao_a_fonte() {
+    let out = compile_card(
+        &creature(
+            "Antecedente Sintético",
+            "2",
+            "2",
+            "{1}: This creature gets +1/+1 until end of turn. Destroy target artifact. \
+             It gains indestructible until end of turn.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(a) = out.def.abilities.iter().find_map(|ab| match ab {
+        Ability::Activated(a) => Some(a),
+        _ => None,
+    }) else {
+        panic!("esperava habilidade ativada: {:?}", out.def.abilities);
+    };
+    let Effect::Sequence(steps) = &a.effect else {
+        panic!("esperava sequência de três passos: {:?}", a.effect);
+    };
+    assert!(
+        steps.contains(&Effect::GrantKeywords {
+            target: ObjRef::Target(0),
+            keywords: vec![Keyword::Indestructible],
+            duration: Duration::EndOfTurn,
+        }),
+        "\"it gains indestructible\" tinha de apontar para o ALVO (o artefato \
+         destruído), que é o antecedente mais recente, não para `SelfObject`: \
+         {steps:?}"
+    );
+}

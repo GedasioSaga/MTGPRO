@@ -18,6 +18,15 @@ use crate::parse::{Parsed, Unsupported};
 #[derive(Debug, Default)]
 pub(super) struct Targets {
     pub(super) specs: Vec<TargetSpec>,
+    /// Quantos alvos já existiam quando a FONTE ("~"/"itself") foi mencionada
+    /// como objeto pela última vez — "Put a +1/+1 counter on this creature.
+    /// It gains menace." não escolhe alvo nenhum na primeira frase, então sem
+    /// este marcador "it" não teria antecedente algum. Guarda a posição, não
+    /// um booleano, porque a segunda frase pode citar um alvo de verdade
+    /// depois da fonte ("... this creature. Destroy target artifact. It..."),
+    /// e aí é o alvo que "it" retoma — quem apareceu escrito por último no
+    /// texto, não uma prioridade fixa entre os dois. (28/08/2026)
+    self_mention_at: Option<usize>,
 }
 
 impl Targets {
@@ -180,5 +189,40 @@ impl Targets {
             matches!(spec.kind, TargetKind::Player(_))
                 .then(|| u8::try_from(*bases.get(i)?).ok())?
         })
+    }
+
+    /// Marca que a FONTE ("~"/"itself") acaba de ser lida como objeto — ponto
+    /// de referência para ["Self::last_it_antecedent"] disputar recência com o
+    /// último alvo.
+    pub(super) fn note_self_object(&mut self) {
+        self.self_mention_at = Some(self.specs.len());
+    }
+
+    /// Antecedente de "it": o último alvo de objeto OU a última menção da
+    /// própria fonte, o que tiver sido escrito depois no texto.
+    ///
+    /// Ao contrário de [`Self::last_object`] (usado por "that X"), este não
+    /// tem preferência fixa por alvo — a fonte não empurra `TargetSpec`
+    /// nenhum, então sem comparar as duas posições "it" nunca resolveria para
+    /// ela mesmo quando é claramente quem o texto acabou de citar.
+    pub(super) fn last_it_antecedent(&self) -> Option<ObjRef> {
+        let bases = mtg_core::ir::target_slot_bases(&self.specs);
+        let target = self.specs.iter().enumerate().rev().find_map(|(i, spec)| {
+            if !matches!(spec.kind, TargetKind::Object(_) | TargetKind::ObjectOrPlayer(..)) {
+                return None;
+            }
+            Some((i, u8::try_from(*bases.get(i)?).ok()?))
+        });
+        match (target, self.self_mention_at) {
+            // A fonte só vence quando foi mencionada DEPOIS deste alvo — se
+            // `self_mention_at` for menor ou igual ao índice do alvo, o alvo
+            // já existia (ou foi criado) depois dela.
+            (Some((i, idx)), Some(seq)) => {
+                Some(if seq > i { ObjRef::SelfObject } else { ObjRef::Target(idx) })
+            }
+            (Some((_, idx)), None) => Some(ObjRef::Target(idx)),
+            (None, Some(_)) => Some(ObjRef::SelfObject),
+            (None, None) => None,
+        }
     }
 }

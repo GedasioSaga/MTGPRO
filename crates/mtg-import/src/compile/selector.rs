@@ -37,6 +37,11 @@ pub(super) struct FilterPhrase {
 pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRef> {
     let phrase = phrase.trim();
     if phrase == "~" || phrase == "itself" {
+        // Sem alvo nenhum para empurrar, a fonte citada como objeto só fica
+        // rastreável para o "it" de uma frase seguinte se alguém a anotar —
+        // "Put a +1/+1 counter on this creature. It gains menace." não tem
+        // outro jeito de ligar as duas frases. (28/08/2026)
+        t.note_self_object();
         return Ok(ObjRef::SelfObject);
     }
     // "target player's graveyard", "each opponent's graveyard": o objeto não é
@@ -224,6 +229,14 @@ fn matches_antecedent(phrase: &str, description: &str) -> bool {
 /// só está ligado enquanto o corpo daquele gatilho é compilado. "Exile it." de
 /// uma mágica continua reprovando, que é o certo.
 fn resolve_anaphora(phrase: &str, t: &Targets) -> Option<ObjRef> {
+    // "it" é o único pronome que a fonte também pode retomar — "that
+    // creature" carrega tipo e a fonte não tem descrição para casar contra
+    // ele, então esse continua só olhando alvo. `last_it_antecedent` já
+    // decide sozinho entre alvo e fonte pela ordem do texto; só cai para o
+    // antecedente de gatilho quando NENHUM dos dois existe nesta habilidade.
+    if phrase == "it" {
+        return t.last_it_antecedent().or_else(|| resolve_trigger_anaphora(phrase));
+    }
     if let Some((index, description)) = t.last_object() {
         if matches_antecedent(phrase, description) {
             return Some(ObjRef::Target(index));
