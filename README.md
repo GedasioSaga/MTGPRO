@@ -102,7 +102,7 @@ Decisões que valem a explicação:
 ## Rodando
 
 ```bash
-cargo run -p mtg-server          # http://127.0.0.1:8787
+cargo run --release -p mtg-server # http://127.0.0.1:8787 — PARA JOGAR, use release
 cd web && npm install && npm run dev
 ```
 

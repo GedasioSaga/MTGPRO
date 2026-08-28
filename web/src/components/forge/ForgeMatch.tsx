@@ -20,14 +20,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import type { CardView, ChoiceFrame, ChoiceOption, GameView, ObjectId, PlayerId, Step } from '../../types/protocol'
-import { defenderObject, defenderPlayer, isPlaneswalker } from '../../types/protocol'
-import { findPassOption, useMatchStore } from '../../state/matchStore'
+import type { CardView, ChoiceFrame, ChoiceOption, Defender, GameView, ObjectId, PlayerId, Step } from '../../types/protocol'
+import { STEP_LABEL, STEP_SEQUENCE, defenderObject, defenderPlayer, isPlaneswalker } from '../../types/protocol'
+import { findOfferDrawOption, findPassOption, useMatchStore } from '../../state/matchStore'
 import type { CombatDraft } from '../board/TargetArrows'
 import { TargetArrows } from '../board/TargetArrows'
 import { CardBrowser } from '../hud/CardBrowser'
 import { StatsPanel } from '../hud/StatsPanel'
 import { AutoSize } from './AutoSize'
+import { MatchBooting } from './MatchBooting'
 import { Dock } from './dock/Dock'
 import { Field } from './field/Field'
 import { Hand } from './hand/Hand'
@@ -65,40 +66,35 @@ import type { DockButtonId, EmCombate, TargetingArcsState } from './panels'
 import { DEFAULT_MATCH_LAYOUT, docTitle, seatLayout, seatOfDoc } from './layout'
 import type { DockLayout, DocId } from './layout'
 import { buildMatchState, resolve, seatOrderFrom, UnseenTracker } from './matchState'
-import { PLAY_AREA, SKIN } from './skin'
+import { FONT_SIZE, FORGE_FONT_STACK, PLAY_AREA, SKIN } from './skin'
 import type { MatchState } from './types'
 import './forge.css'
 
 /**
- * Botões do dock sem despachante de ação no protocolo hoje. `human.rs` não
- * expõe macro, auto-yield, alpha strike nem offer draw — desenhar o botão
- * como se funcionasse seria a UI mentindo. `VDock.java:663` usa alfa 0.38
- * para "existe, mas está desligado"; `DockPanel` já aplica isso sozinho
- * quando `disabled[id]` é `true`.
+ * `offerDraw` despacha EXATAMENTE como o End Turn: `Action::OfferDraw`
+ * (`crates/mtg-core/src/action.rs`) é uma opção normal dentro de
+ * `choice.options` durante `Priority` — só para o assento humano e só com
+ * mais de um jogador vivo (`engine::cast::enumerate_priority`, defeito 8) —,
+ * e a negociação inteira roda sozinha, dentro da mesma chamada síncrona: o
+ * motor pergunta a cada bot via `Agent::accepts_draw`
+ * (`Game::resolver_oferta_de_empate`, `engine/mod.rs`) antes de responder.
+ * Não precisou de mensagem de protocolo nova nem de mexer em `sim.rs` — achar
+ * a opção pelo rótulo e responder o índice dela, igual a `findPassOption`.
+ * Ver `findOfferDrawOption` (`state/matchStore.ts`) e
+ * `handleOfferDrawRequest` abaixo.
+ *
+ * Os outros seis que este comentário listava antes (`autoPass`,
+ * `yieldSettings`, `macroRecord`, `macroPlay`, `alphaStrike`,
+ * `autoYieldsAndTriggers`) SAÍRAM daqui — todos rodam inteiramente no
+ * cliente (resposta automática a `ChoiceFrame`, montagem do plano de ataque,
+ * `ArmStop` que já existe no protocolo) e não precisam de mensagem nova
+ * nenhuma. Ver os efeitos de automação e `handleDockAction` abaixo.
  *
  * `concede` NÃO está aqui: abandonar o duelo não depende do protocolo do
  * motor — é só sair da tela de partida, e isso o cliente já sabe fazer
  * (`onVoltarAoMenu`). Ver `handleConcedeRequest` abaixo.
  */
-const DOCK_DISABLED_STATIC: Partial<Record<DockButtonId, boolean>> = {
-  autoPass: true,
-  yieldSettings: true,
-  macroRecord: true,
-  macroPlay: true,
-  alphaStrike: true,
-  autoYieldsAndTriggers: true,
-  offerDraw: true,
-}
-
-const NO_PROTOCOL_REASON: Partial<Record<DockButtonId, string>> = {
-  autoPass: 'Sem suporte no protocolo hoje',
-  yieldSettings: 'Sem suporte no protocolo hoje',
-  macroRecord: 'Sem suporte no protocolo hoje',
-  macroPlay: 'Sem suporte no protocolo hoje',
-  alphaStrike: 'Sem suporte no protocolo hoje',
-  autoYieldsAndTriggers: 'Sem suporte no protocolo hoje',
-  offerDraw: 'Sem suporte no protocolo hoje',
-}
+const DOCK_DISABLED_STATIC: Partial<Record<DockButtonId, boolean>> = {}
 
 /**
  * Cruza `choice.options` com os objetos que cada uma toca — mão OU campo,
@@ -170,15 +166,149 @@ function TargetArrowsGate({
   return null
 }
 
+/**
+ * Item 2 (Yield Settings): a tela que lista os 12 passos e liga/desliga cada
+ * um em `armedSteps` — o mesmo `ArmStop` que a trilha de fases (`Field`) já
+ * manda por clique num chip. Não existe arquivo próprio para isto: a lista de
+ * "ARQUIVOS SEUS" desta tarefa não inclui um componente de modal novo, então
+ * mora aqui, do mesmo jeito que `TargetArrowsGate` acima já mora local a este
+ * arquivo em vez de em `focusStore.ts`.
+ *
+ * Sem CSS novo (`forge.css` está fora do escopo desta tarefa): tudo em
+ * `style` inline, com os tokens de `SKIN` que o resto do arquivo já usa.
+ */
+function YieldSettingsModal({
+  armedSteps,
+  onToggle,
+  onClose,
+}: {
+  armedSteps: ReadonlySet<Step>
+  onToggle: (step: Step) => void
+  onClose: () => void
+}): ReactElement {
+  return (
+    <div
+      role="presentation"
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(0, 0, 0, 0.55)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 200,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-label="Yield Settings"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: SKIN.THEME.css,
+          color: SKIN.TEXT.css,
+          fontFamily: FORGE_FONT_STACK,
+          fontSize: FONT_SIZE.default,
+          borderRadius: 6,
+          padding: '16px 20px',
+          minWidth: 260,
+          maxHeight: '80vh',
+          overflowY: 'auto',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+        }}
+      >
+        <h3 style={{ margin: '0 0 4px', fontSize: FONT_SIZE.default + 2 }}>Yield Settings</h3>
+        <p style={{ margin: '0 0 12px', opacity: 0.8 }}>
+          Pare nestes passos mesmo quando não houver nada para decidir.
+        </p>
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {STEP_SEQUENCE.map((step) => (
+            <li key={step} style={{ padding: '4px 0' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={armedSteps.has(step)} onChange={() => onToggle(step)} />
+                {STEP_LABEL[step]}
+              </label>
+            </li>
+          ))}
+        </ul>
+        <button
+          type="button"
+          onClick={onClose}
+          style={{
+            marginTop: 12,
+            background: SKIN.ACTIVE.css,
+            color: SKIN.TEXT.css,
+            border: 'none',
+            borderRadius: 4,
+            padding: '6px 14px',
+            cursor: 'pointer',
+          }}
+        >
+          Fechar
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * `ServerFrame::Notice` na tela — hoje só o aviso de mana perdida em
+ * silêncio (defeito "virei 3 land e do nada acabou o meu turno",
+ * `human.rs::avisar_mana_perdida_em_silencio`). Some sozinho (o `useEffect`
+ * de `notice` em `ForgeMatch`) ou no clique — as duas saídas chamam
+ * `dismissNotice`, então não há diferença de estado entre elas.
+ */
+function NoticeBanner({ message, onDismiss }: { message: string; onDismiss: () => void }): ReactElement {
+  return (
+    <div
+      role="status"
+      onClick={onDismiss}
+      title="Clique para dispensar"
+      style={{
+        // `fixed`, e não `absolute`: `forge-match__content` é posicionado via
+        // `forge.css` (fora do escopo desta tarefa), e este componente não
+        // pode assumir que aquele container tem `position: relative` — fixo
+        // à viewport funciona não importa como o ancestral está posicionado.
+        position: 'fixed',
+        top: 10,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        background: SKIN.THEME.css,
+        color: SKIN.TEXT.css,
+        border: `1px solid ${SKIN.ACTIVE.css}`,
+        borderRadius: 4,
+        padding: '6px 16px',
+        fontFamily: FORGE_FONT_STACK,
+        fontSize: FONT_SIZE.default,
+        maxWidth: '70%',
+        textAlign: 'center',
+        cursor: 'pointer',
+        zIndex: 100,
+        boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+      }}
+    >
+      {message}
+    </div>
+  )
+}
+
 export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | null {
   const view = useMatchStore((s) => s.view)
   const cards = useMatchStore((s) => s.cards)
+  // Só a tela de embarque (`MatchBooting`) lê estes três, e ela só existe
+  // enquanto não há mesa — depois disso os valores param de mudar e não
+  // custam re-render nenhum.
+  const connection = useMatchStore((s) => s.connection)
+  const offline = useMatchStore((s) => s.offline)
+  const error = useMatchStore((s) => s.error)
   const choice = useMatchStore((s) => s.choice)
   const answerChoice = useMatchStore((s) => s.answerChoice)
   const rejected = useMatchStore((s) => s.rejected)
   const declareAttack = useMatchStore((s) => s.declareAttack)
   const declareBlock = useMatchStore((s) => s.declareBlock)
   const armStop = useMatchStore((s) => s.armStop)
+  const notice = useMatchStore((s) => s.notice)
+  const dismissNotice = useMatchStore((s) => s.dismissNotice)
 
   // Identidade estável (ver `focusStore.ts`) — passar isto como `onFocus`
   // para baixo não muda de referência entre renders, e ler `setFocus` (sem
@@ -189,6 +319,11 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // A opção que passa a prioridade — mesma conta que o botão "End Turn" do
   // dock usa (handleDockAction abaixo). Uma só fonte de verdade.
   const passOption = useMemo(() => findPassOption(choice), [choice])
+  // A opção que propõe empate — mesma conta para o botão "Offer Draw" do
+  // dock. `null` quando a pergunta corrente não é uma janela de prioridade do
+  // assento humano, e é isso que mantém o botão desligado (ver `dockDisabled`
+  // abaixo).
+  const offerDrawOption = useMemo(() => findOfferDrawOption(choice), [choice])
   const linksDaPergunta = useMemo(() => linkChoiceToObjects(choice), [choice])
 
   // Carta com o menuzinho de desempate aberto — no máximo uma na mesa, por
@@ -198,6 +333,18 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // Pergunta nova (ou respondida): o menu de uma pergunta anterior não pode
   // sobreviver para a próxima, senão reabriria sozinho sem clique nenhum.
   useEffect(() => setPickerCardId(null), [choice])
+
+  // `ServerFrame::Notice` (defeito "virei 3 land e do nada acabou o meu
+  // turno"): some sozinho depois de um tempo — é um recado, não uma
+  // pergunta, e não deveria exigir clique nenhum para desaparecer. `id`
+  // entra na dependência (não só a existência de `notice`) para dois avisos
+  // seguidos com o MESMO texto reiniciarem o relógio — sem isso o segundo
+  // sumiria junto com o primeiro, antes do seu próprio tempo.
+  useEffect(() => {
+    if (notice === null) return
+    const t = window.setTimeout(() => dismissNotice(), 6000)
+    return () => window.clearTimeout(t)
+  }, [notice, dismissNotice])
 
   // Estado do fim de turno.
   //
@@ -215,6 +362,88 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const [endTurnArmed, setEndTurnArmed] = useState(false)
   const [skipMode, setSkipMode] = useState(false)
   const skipStartTurnRef = useRef<number | null>(null)
+
+  /**
+   * Passos com parada armada (defeito 11) — precisa vir ANTES do efeito de
+   * `skipMode` logo abaixo, que passa a consultar este conjunto.
+   *
+   * UM conjunto só, mostrado em TODAS as trilhas da mesa — não um por
+   * assento. Isto reverte uma decisão anterior deste arquivo (o comentário
+   * antigo dizia que "duas trilhas não podem compartilhar um conjunto só"),
+   * e a razão da reversão é o que o motor de fato construiu: `HumanAgent.
+   * paradas_armadas` (`human.rs`) é um `HashSet<Step>` só, por CONEXÃO — não
+   * por assento visto na tela. Parar em "Upkeep" para quando o passo é
+   * Upkeep, seja de quem for a vez; não existe "Upkeep só quando é a MINHA
+   * vez" no protocolo hoje (isso exigiria uma segunda dimensão — de quem é o
+   * turno — que `ArmStopFrame` não carrega). Modelar como um conjunto por
+   * assento-exibido seria a tela prometendo uma distinção que o servidor não
+   * faz, e a trilha do oponente mostraria um estado que nunca é o real.
+   */
+  const [armedSteps, setArmedSteps] = useState<ReadonlySet<Step>>(() => new Set())
+  const toggleStop = useCallback(
+    (step: Step) => {
+      const ligar = !armedSteps.has(step)
+      setArmedSteps((atual) => {
+        const proximo = new Set(atual)
+        if (ligar) proximo.add(step)
+        else proximo.delete(step)
+        return proximo
+      })
+      // `seat` é sempre `LOCAL_SEAT`: é o único assento humano da mesa, e é
+      // o único que o servidor aceita (`routes.rs::parada_pertence_ao_assento`
+      // recusa qualquer outro com `ServerFrame::Error`, que ENCERRA a conexão
+      // — ver o comentário de `MatchStore.armStop`).
+      armStop(LOCAL_SEAT, step, ligar)
+    },
+    [armedSteps, armStop],
+  )
+
+  // ---------------------------------------------------------------------
+  // Botões do dock que rodam inteiramente no cliente (pedido do dono do
+  // projeto: os SETE botões mortos do dock, implementados de verdade, na
+  // ordem "o que muda mais a vida de quem joga contra bot primeiro").
+  // ---------------------------------------------------------------------
+
+  /**
+   * 1) Auto-Pass — o irmão CONTÍNUO de `skipMode` acima: `skipMode` existe
+   * para "pular até o turno do oponente" e se desliga sozinho quando o turno
+   * vira; Auto-Pass é para ficar ligado o jogo INTEIRO, respondendo "Passar"
+   * toda vez que isso for uma opção — até o jogador desligar de novo.
+   */
+  const [autoPass, setAutoPass] = useState(false)
+
+  /**
+   * 2) Yield Settings — só abre/fecha o modal que lista os 12 passos e
+   * chama `toggleStop` (acima) por checkbox. O motor já tem `ArmStop`; isto
+   * é a tela que faltava para configurar em lote em vez de passo a passo na
+   * trilha de fases.
+   */
+  const [yieldSettingsOpen, setYieldSettingsOpen] = useState(false)
+
+  /**
+   * 3) Auto Yields & Triggers — Auto-Pass mais um segundo gatilho: quando
+   * NÃO há opção de passar mas a pergunta é um `ConfirmOptional` do motor
+   * ("Sim"/"Não" — `human.rs::rotular` para `Action::Confirm`, sempre estas
+   * duas strings exatas), responde "Não" sozinho. `ConfirmOptional` só cobre
+   * decisão de "pode fazer algo, não É obrigado" (gatilho opcional, réplica
+   * de sacrifício, etc. — `resolve.rs`/`stack.rs`/`replacement.rs`), nunca
+   * uma escolha de alvo/modo/ordem, então "declinar sozinho" nunca decide
+   * pelo jogador algo que só ele pode decidir.
+   */
+  const [autoYields, setAutoYields] = useState(false)
+
+  /**
+   * 6/7) Macro Record / Macro Play — escopo HONESTO (pedido explícito da
+   * tarefa): grava só a sequência de ÍNDICES de `answerChoice` que o
+   * JOGADOR deu manualmente (não o que a automação acima respondeu sozinha —
+   * ver a condição em `handleAnswer`), e reproduz enquanto o RÓTULO na mesma
+   * posição bater com o gravado, parando na primeira divergência. Nunca
+   * adivinha uma correspondência aproximada.
+   */
+  const [macroRecording, setMacroRecording] = useState(false)
+  const [macroSteps, setMacroSteps] = useState<readonly { label: string; index: number }[]>([])
+  const [macroPlaying, setMacroPlaying] = useState(false)
+  const [macroCursor, setMacroCursor] = useState(0)
 
   // Pergunta nova: a confirmação de uma pergunta anterior não sobrevive para
   // a próxima — senão um "tem certeza?" armado ficaria pendurado numa
@@ -234,13 +463,23 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // modo desliga e devolve o controle — em vez de travar o jogo.
   useEffect(() => {
     if (!skipMode || choice === null) return
+    // Parada armada (Yield Settings, item 2) VENCE o End Turn também: sem
+    // isto, armar "Upkeep" e clicar End Turn atravessaria o Upkeep do mesmo
+    // jeito, e a parada pareceria não ter efeito nenhum bem no caso em que o
+    // jogador mais espera vê-la funcionar — pulando o turno. Desliga o modo
+    // (não só "pausa"): é a mesma reação de "sem opção de passar" logo
+    // abaixo, devolver o controle em vez de travar.
+    if (view !== null && armedSteps.has(view.step)) {
+      setSkipMode(false)
+      return
+    }
     const pass = findPassOption(choice)
     if (pass === null) {
       setSkipMode(false)
       return
     }
     answerChoice(pass.index)
-  }, [skipMode, choice, answerChoice])
+  }, [skipMode, choice, view, armedSteps, answerChoice])
 
   // O turno virou: chegamos no turno do oponente, que era o objetivo — o
   // modo desliga sozinho.
@@ -248,6 +487,71 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     if (!skipMode || skipStartTurnRef.current === null) return
     if (view !== null && view.turn !== skipStartTurnRef.current) setSkipMode(false)
   }, [skipMode, view])
+
+  /**
+   * O motor dos itens 1 e 3 (Auto-Pass, Auto Yields & Triggers) e da
+   * reprodução do item 7 (Macro Play) — um efeito SÓ, para nunca dois
+   * responderem a MESMA pergunta na mesma passagem (duas chamadas de
+   * `answerChoice` para o mesmo `seq` seriam uma corrida: a segunda chegaria
+   * ao servidor depois que a primeira já fechou a pergunta, e ele a
+   * descartaria como resposta de pergunta velha — silenciosamente errado, não
+   * um erro visível). A ordem de prioridade dentro do efeito é a ordem que
+   * importa quando mais de um modo está ligado ao mesmo tempo: parada armada
+   * e `skipMode` (tratados nos efeitos acima) vencem tudo; Macro Play vence
+   * Auto-Pass/Auto Yields (é uma decisão gravada, mais específica que uma
+   * regra geral); Auto-Pass vence Auto Yields (que é o superconjunto —
+   * "passar" já é a primeira coisa que ele tentaria fazer de qualquer jeito).
+   */
+  useEffect(() => {
+    if (choice === null) return
+    if (skipMode) return // dono da vez é o efeito de End Turn acima
+    if (view !== null && armedSteps.has(view.step)) return // idem: parada armada vence
+
+    if (macroPlaying) {
+      const passo = macroSteps[macroCursor]
+      if (passo === undefined) {
+        setMacroPlaying(false) // gravação acabou — devolve o controle
+        return
+      }
+      const opcao = choice.options[passo.index]
+      if (opcao === undefined || opcao.label !== passo.label) {
+        setMacroPlaying(false) // primeira divergência: para, nunca adivinha
+        return
+      }
+      setMacroCursor((c) => c + 1)
+      answerChoice(passo.index)
+      return
+    }
+
+    if (autoPass) {
+      const pass = findPassOption(choice)
+      if (pass !== null) {
+        answerChoice(pass.index)
+        return
+      }
+    }
+
+    if (autoYields) {
+      const pass = findPassOption(choice)
+      if (pass !== null) {
+        answerChoice(pass.index)
+        return
+      }
+      // Sem opção de passar: só o gatilho opcional Sim/Não conta como
+      // "yield" (ver o comentário de `autoYields` acima). `choice.options`
+      // de QUALQUER outra pergunta nunca tem exatamente estas duas strings
+      // ("Sim"/"Não" só saem de `Action::Confirm`, `human.rs::rotular`), e
+      // "Não" é a resposta que RECUSA a ação opcional — a leitura correta de
+      // "yield" em MTG (abrir mão da chance, não tomá-la).
+      if (choice.options.length === 2) {
+        const sim = choice.options.find((o) => o.label === 'Sim')
+        const nao = choice.options.find((o) => o.label === 'Não')
+        if (sim !== undefined && nao !== undefined) {
+          answerChoice(nao.index)
+        }
+      }
+    }
+  }, [choice, view, armedSteps, skipMode, macroPlaying, macroCursor, macroSteps, autoPass, autoYields, answerChoice])
 
   // Toda resposta que o JOGADOR deu — OK, uma carta, um item da lista —
   // desarma a confirmação e desliga o modo de pular ("desligue o modo também
@@ -260,9 +564,21 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       setSkipMode(false)
       setEndTurnArmed(false)
       setConcedeArmed(false)
+      // Macro Record (item 6): só grava aqui, o único chokepoint por onde
+      // passa toda resposta MANUAL do jogador a um `ChoiceFrame`. O efeito de
+      // automação acima chama `answerChoice` direto, sem passar por
+      // `handleAnswer` — de propósito: o que a máquina responde sozinha não é
+      // decisão do jogador, e gravar isso enfiaria "ruído automático" numa
+      // macro que deveria ser só as escolhas que ELE fez.
+      if (macroRecording && choice !== null) {
+        const opcao = choice.options[index]
+        if (opcao !== undefined) {
+          setMacroSteps((atual) => [...atual, { label: opcao.label, index }])
+        }
+      }
       answerChoice(index)
     },
-    [answerChoice],
+    [answerChoice, macroRecording, choice],
   )
 
   // Primeiro clique arma o aviso ("tem certeza?"); segundo clique confirma e
@@ -293,6 +609,19 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     }
     onVoltarAoMenu()
   }, [concedeArmed, onVoltarAoMenu])
+
+  // Sem arme/confirmação: `Action::OfferDraw` só existe no cardápio quando o
+  // motor já a colocou lá (`offerDrawOption`), e recusar a oferta continua
+  // sendo a resposta padrão de cada bot (`Agent::accepts_draw`, `false` por
+  // padrão) — um clique perdido custa, no pior caso, um "não" imediato, não
+  // uma decisão irreversível como abandonar a partida. Passa por
+  // `handleAnswer` (não por `answerChoice` direto) para herdar o mesmo
+  // desarme de `skipMode`/`endTurnArmed`/`concedeArmed` e a gravação de macro
+  // que qualquer outra resposta manual do jogador já tem.
+  const handleOfferDrawRequest = useCallback(() => {
+    if (offerDrawOption === null) return
+    handleAnswer(offerDrawOption.index)
+  }, [offerDrawOption, handleAnswer])
 
   // O modo de escolher alvo (defeito 7). `null` = ninguém escolhendo nada.
   //
@@ -335,17 +664,58 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       setModoCombate(null)
       return
     }
-    if (view.step === 'DeclareAttackers') {
+    // O PASSO NÃO BASTA — a PERGUNTA é que manda.
+    //
+    // Estar no passo `DeclareAttackers` não quer dizer que o motor esteja
+    // pedindo atacantes. Dentro do mesmo passo o jogador também recebe
+    // janelas de PRIORIDADE comuns (para conjurar um instantâneo, tapar uma
+    // fonte), e sem nenhuma criatura apta o motor nem chega a pedir
+    // atacantes — `eligible_attackers` volta vazio e a requisição não
+    // acontece.
+    //
+    // Ligando o modo pelo passo, o cliente abria o combate em cima de uma
+    // pergunta comum e respondia com `declareAttack`. O servidor descartava
+    // isso em silêncio até 28/08/2026; assim que passou a responder, o
+    // relato virou "Recusado: esta pergunta não é de combate" com o campo
+    // vazio de criaturas. A recusa estava certa — quem estava errado era o
+    // cliente.
+    //
+    // O rótulo do `prompt` é o que existe HOJE no fio para distinguir
+    // (`human.rs::perguntar`, braços `DeclareAttackers`/`DeclareBlockers`).
+    // É acoplamento por string, e está anotado como tal: o certo é o
+    // `ChoiceFrame` carregar o TIPO da requisição num campo próprio, e aí
+    // estas duas comparações somem.
+    const pedeAtacantes = choice.prompt === 'Declarar atacantes'
+    const pedeBloqueadores = choice.prompt === 'Declarar bloqueadores'
+
+    if (view.step === 'DeclareAttackers' && pedeAtacantes) {
       const jogadores: JogadorNaPartida[] = view.players.map((p) => ({ id: p.id, hasLost: p.hasLost }))
       const planeswalkers: PermanenteControlado[] = view.cards
         .filter((c) => c.zone === 'Battlefield' && isPlaneswalker(c))
         .map((c) => ({ id: c.id, controller: c.controller }))
       const defensores = defensoresLegais(LOCAL_SEAT, jogadores, planeswalkers)
-      const criaturasElegiveis = view.cards.filter((c) => c.isLegalTarget).map((c) => c.id)
+      // A LISTA VEM DA PERGUNTA, não de um filtro nosso.
+      //
+      // Era `view.cards.filter(c => c.isLegalTarget)` — sem dono, sem zona.
+      // `isLegalTarget` é o realce genérico de "algo aceso nesta pergunta", e
+      // numa janela de ataque isso inclui carta do OPONENTE e carta que nem é
+      // criatura. Qualquer id desses entrando no plano faz
+      // `combat::validate_attack_assignment` devolver `BadObject`, e o motor
+      // recusa a atribuição INTEIRA — uma escolha errada derruba as certas
+      // junto, que é o pior formato possível para o jogador entender.
+      //
+      // As opções "Atacar com X" que o motor mandou já SÃO `eligible_attackers`
+      // enumerado por ele, com o `ObjectId` em `objects[0]`. Usar isso elimina
+      // a divergência entre o que a tela deixa clicar e o que o motor aceita —
+      // duas listas com a mesma pergunta sempre divergem na primeira mudança.
+      const criaturasElegiveis = choice.options
+        .filter((o) => o.objects.length === 1 && o.index !== passOption?.index)
+        .map((o) => o.objects[0])
+        .filter((id): id is ObjectId => id !== undefined)
       setModoCombate({ tipo: 'ataque', modo: abrirAtaque(LOCAL_SEAT, criaturasElegiveis, defensores) })
       return
     }
-    if (view.step === 'DeclareBlockers') {
+    if (view.step === 'DeclareBlockers' && pedeBloqueadores) {
       const planeswalkers: PermanenteControlado[] = view.cards
         .filter((c) => c.zone === 'Battlefield' && isPlaneswalker(c))
         .map((c) => ({ id: c.id, controller: c.controller }))
@@ -374,6 +744,29 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     if (modoCombate.tipo === 'ataque') declareAttack(paresAtaque(modoCombate.modo))
     else declareBlock(paresBloqueio(modoCombate.modo))
   }, [modoCombate, declareAttack, declareBlock])
+
+  /**
+   * 4) Alpha Strike — só PREENCHE o plano de ataque com toda criatura apta
+   * atacando o defensor corrente ("isto é um atalho que preenche a lista
+   * inteira", pedido explícito da tarefa); não manda nada sozinho. Quem
+   * confirma continua sendo o "OK" de sempre (`handleConfirmarCombate`, o
+   * botão do `PromptPanel`) — Alpha Strike é um atalho de PREENCHER, não de
+   * DESPACHAR, então uma escolha errada de defensor ainda dá para corrigir
+   * antes de confirmar, igual a qualquer outro plano montado à mão.
+   *
+   * Sobrescreve o plano inteiro (não soma às atribuições que já existiam):
+   * "declarar TODAS as criaturas aptas" não é "declarar as que faltavam" —
+   * uma criatura que o jogador já tinha mandado para OUTRO defensor também é
+   * reatribuída ao corrente, porque isto é "atacar com tudo", não "completar
+   * o que já estava montado".
+   */
+  const handleAlphaStrike = useCallback(() => {
+    if (modoCombate === null || modoCombate.tipo !== 'ataque') return
+    const defensor = modoCombate.modo.defensorCorrente
+    if (defensor === null) return // nenhum defensor na mesa — nada para atacar
+    const plano: [ObjectId, Defender][] = modoCombate.modo.criaturasElegiveis.map((id) => [id, defensor])
+    setModoCombate({ tipo: 'ataque', modo: { ...modoCombate.modo, plano } })
+  }, [modoCombate])
 
   /** Aplica o que a máquina de alvo mandou fazer. Um lugar só. */
   const aplicarEfeito = useCallback(
@@ -588,26 +981,95 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // `passOption` — é o único jeito de o jogador PARAR o modo no meio de uma
   // janela sem pergunta pendente (eventos ainda escoando entre um "Passar" e
   // o próximo).
+  //
+  // `alphaStrike` (item 4) só faz sentido dentro do próprio combate de
+  // ataque — fora dele não há plano nenhum para preencher.
+  // `macroRecord`/`macroPlay` (itens 6-7) são mutuamente exclusivos entre si
+  // (gravar E reproduzir ao mesmo tempo não tem leitura — qual delas manda?)
+  // e `macroPlay` também depende de ter algo gravado.
   const dockDisabled = useMemo<Partial<Record<DockButtonId, boolean>>>(
-    () => ({ ...DOCK_DISABLED_STATIC, endTurn: !skipMode && passOption === null }),
-    [passOption, skipMode],
+    () => ({
+      ...DOCK_DISABLED_STATIC,
+      endTurn: !skipMode && passOption === null,
+      // Requisito 8 da tarefa: habilitado SÓ quando a opção existe na
+      // pergunta corrente. Sem arme/confirmação (ver `handleOfferDrawRequest`
+      // acima), então não há um segundo estado a checar aqui como em `endTurn`.
+      offerDraw: offerDrawOption === null,
+      // Estar em Declare Attackers NÃO basta: sem defensor corrente,
+      // `handleAlphaStrike` retorna sem fazer nada, e um botão que aceita o
+      // clique e não faz nada é pior que um botão desligado — é a UI mentindo.
+      // Acontece de verdade quando todo oponente e todo planeswalker já saíram
+      // da mesa como alvo legal.
+      alphaStrike:
+        modoCombate === null ||
+        modoCombate.tipo !== 'ataque' ||
+        modoCombate.modo.defensorCorrente === null ||
+        modoCombate.modo.criaturasElegiveis.length === 0,
+      macroRecord: macroPlaying,
+      macroPlay: macroRecording || macroSteps.length === 0,
+    }),
+    [passOption, offerDrawOption, skipMode, modoCombate, macroPlaying, macroRecording, macroSteps],
   )
   const dockDisabledReason = useMemo<Partial<Record<DockButtonId, string>>>(() => {
-    const base =
-      passOption !== null ? NO_PROTOCOL_REASON : { ...NO_PROTOCOL_REASON, endTurn: 'Nenhuma prioridade para passar agora' }
+    // `alphaStrike` só ganha um motivo quando está de fato desabilitado — o
+    // botão HABILITADO não deveria carregar um texto de "por que não
+    // funciona" no tooltip. `macroRecord`/`macroPlay` são diferentes: os
+    // dois mostram uma descrição do que vão FAZER mesmo habilitados (o
+    // `dockTooltip` de `DockPanel` já trata isto como sufixo informativo, não
+    // como alerta — `${label} — ${reason}` para qualquer botão, ligado ou
+    // não).
+    const base: Partial<Record<DockButtonId, string>> = {
+      ...(passOption === null ? { endTurn: 'Nenhuma prioridade para passar agora' } : {}),
+      ...(offerDrawOption === null
+        ? { offerDraw: 'Só disponível na sua janela de prioridade' }
+        : {}),
+      ...(modoCombate === null || modoCombate.tipo !== 'ataque'
+        ? { alphaStrike: 'Só durante Declare Attackers' }
+        : modoCombate.modo.defensorCorrente === null
+          ? { alphaStrike: 'Nenhum defensor legal na mesa' }
+          : modoCombate.modo.criaturasElegiveis.length === 0
+            ? { alphaStrike: 'Nenhuma criatura apta a atacar' }
+            : {}),
+      macroRecord: macroPlaying
+        ? 'Reproduzindo uma macro — pare antes de gravar'
+        : 'Grava a sequência de escolhas manuais',
+      macroPlay: macroRecording
+        ? 'Gravando — pare para poder reproduzir'
+        : macroSteps.length === 0
+          ? 'Nada gravado ainda'
+          : `Reproduz ${macroSteps.length} escolha(s) gravada(s)`,
+    }
     const comEndTurn = skipMode
       ? { ...base, endTurn: 'Pulando até o turno do oponente — clique para parar' }
       : endTurnArmed
         ? { ...base, endTurn: 'Clique de novo para confirmar' }
         : base
     return concedeArmed ? { ...comEndTurn, concede: 'Clique de novo para abandonar a partida' } : comEndTurn
-  }, [passOption, skipMode, endTurnArmed, concedeArmed])
+  }, [
+    passOption,
+    offerDrawOption,
+    skipMode,
+    endTurnArmed,
+    concedeArmed,
+    modoCombate,
+    macroPlaying,
+    macroRecording,
+    macroSteps,
+  ])
   // Realce ligado/desligado (mesma cor de aba ativa do skin) para o botão
   // mostrar que a confirmação está armada ou que o modo está rodando —
   // requisito 4 da tarefa, sem precisar de estado novo em `DockPanel`.
   const dockToggled = useMemo<Partial<Record<DockButtonId, boolean>>>(
-    () => ({ endTurn: endTurnArmed || skipMode, concede: concedeArmed }),
-    [endTurnArmed, skipMode, concedeArmed],
+    () => ({
+      endTurn: endTurnArmed || skipMode,
+      concede: concedeArmed,
+      autoPass,
+      yieldSettings: yieldSettingsOpen,
+      autoYieldsAndTriggers: autoYields,
+      macroRecord: macroRecording,
+      macroPlay: macroPlaying,
+    }),
+    [endTurnArmed, skipMode, concedeArmed, autoPass, yieldSettingsOpen, autoYields, macroRecording, macroPlaying],
   )
 
   const handleDockAction = useCallback(
@@ -619,6 +1081,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         case 'concede':
           handleConcedeRequest()
           return
+        case 'offerDraw':
+          handleOfferDrawRequest()
+          return
         case 'targetingArcs':
           setTargetingArcs((current) =>
             current === 'off' ? 'mouseover' : current === 'mouseover' ? 'on' : 'off',
@@ -627,50 +1092,59 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         case 'viewDeckList':
           setDeckBrowserOpen(true)
           return
+        // 1) Auto-Pass — só alterna o estado; a resposta em si sai do efeito
+        // combinado declarado logo acima de `handleAnswer`.
+        case 'autoPass':
+          setAutoPass((atual) => !atual)
+          return
+        // 2) Yield Settings — abre o modal; os checkboxes lá dentro chamam
+        // `toggleStop`, o mesmo `ArmStop` que a trilha de fases já usa.
+        case 'yieldSettings':
+          setYieldSettingsOpen(true)
+          return
+        // 3) Auto Yields & Triggers — mesma mecânica do Auto-Pass, ver o
+        // efeito combinado.
+        case 'autoYieldsAndTriggers':
+          setAutoYields((atual) => !atual)
+          return
+        // 4) Alpha Strike — preenche o plano; não despacha (ver o comentário
+        // de `handleAlphaStrike`).
+        case 'alphaStrike':
+          handleAlphaStrike()
+          return
+        // 6) Macro Record — liga limpando a gravação anterior; desliga
+        // preservando o que foi gravado, pronto para o Macro Play.
+        case 'macroRecord':
+          setMacroRecording((atual) => {
+            const ligando = !atual
+            if (ligando) setMacroSteps([])
+            return ligando
+          })
+          return
+        // 7) Macro Play — liga do início da gravação; um segundo clique
+        // interrompe a reprodução no meio (o mesmo que a primeira
+        // divergência faria sozinha).
+        case 'macroPlay':
+          setMacroPlaying((atual) => {
+            const ligando = !atual
+            if (ligando) setMacroCursor(0)
+            return ligando
+          })
+          return
+        // `playPause`/`stepEvent`/`speedCycle` leem e escrevem `matchStore`
+        // direto (ver o comentário no topo de `DockPanel.tsx`) — não passam
+        // por `onAction`, então nunca chegam aqui.
         default:
-          // autoPass, yieldSettings, macroRecord, macroPlay, alphaStrike,
-          // autoYieldsAndTriggers, offerDraw: `dockDisabled` já desenha
-          // estes desligados — este clique não deveria nem chegar aqui.
-          // Sobra só como rede de segurança.
           return
       }
     },
-    [handleEndTurnRequest, handleConcedeRequest],
+    [handleEndTurnRequest, handleConcedeRequest, handleOfferDrawRequest, handleAlphaStrike],
   )
 
-  /**
-   * Passos com parada armada (defeito 11).
-   *
-   * UM conjunto só, mostrado em TODAS as trilhas da mesa — não um por
-   * assento. Isto reverte uma decisão anterior deste arquivo (o comentário
-   * antigo dizia que "duas trilhas não podem compartilhar um conjunto só"),
-   * e a razão da reversão é o que o motor de fato construiu: `HumanAgent.
-   * paradas_armadas` (`human.rs`) é um `HashSet<Step>` só, por CONEXÃO — não
-   * por assento visto na tela. Parar em "Upkeep" para quando o passo é
-   * Upkeep, seja de quem for a vez; não existe "Upkeep só quando é a MINHA
-   * vez" no protocolo hoje (isso exigiria uma segunda dimensão — de quem é o
-   * turno — que `ArmStopFrame` não carrega). Modelar como um conjunto por
-   * assento-exibido seria a tela prometendo uma distinção que o servidor não
-   * faz, e a trilha do oponente mostraria um estado que nunca é o real.
-   */
-  const [armedSteps, setArmedSteps] = useState<ReadonlySet<Step>>(() => new Set())
-  const toggleStop = useCallback(
-    (step: Step) => {
-      const ligar = !armedSteps.has(step)
-      setArmedSteps((atual) => {
-        const proximo = new Set(atual)
-        if (ligar) proximo.add(step)
-        else proximo.delete(step)
-        return proximo
-      })
-      // `seat` é sempre `LOCAL_SEAT`: é o único assento humano da mesa, e é
-      // o único que o servidor aceita (`routes.rs::parada_pertence_ao_assento`
-      // recusa qualquer outro com `ServerFrame::Error`, que ENCERRA a conexão
-      // — ver o comentário de `MatchStore.armStop`).
-      armStop(LOCAL_SEAT, step, ligar)
-    },
-    [armedSteps, armStop],
-  )
+  // `armedSteps`/`toggleStop` moraram aqui antes; subiram para perto de
+  // `skipStartTurnRef` porque o efeito de `skipMode` passou a depender deles
+  // (ver o comentário lá) e um hook não pode ler estado declarado depois dele
+  // no mesmo componente.
 
   // Quantas permanentes de cada oponente ainda não foram olhadas. Vive num ref
   // porque é memória entre renders, não estado que provoca render: mudar o
@@ -799,9 +1273,28 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     [match],
   )
 
-  // Sem partida não há tela de partida. Quem cuida do vazio é o `MatchScreen`,
-  // que monta a tela de abertura por cima.
-  if (match === null) return null
+  // Sem partida ainda. NÃO devolve `null`: devolver `null` aqui era a "tela
+  // preta sem loading" — `MatchSetup` só se desenha em `connection ===
+  // 'idle'`, então entre mandar começar e o primeiro `init` chegar do motor
+  // não sobrava ninguém para ocupar a área, e o usuário encarava um retângulo
+  // preto liso. Agora quem ocupa é `MatchBooting`, dentro do MESMO casco da
+  // mesa, para o fundo e a moldura não piscarem na troca.
+  if (match === null) {
+    return (
+      <div className="forge-match" style={{ background: SKIN.THEME2.css }}>
+        <div className="forge-match__content">
+          {connection === 'idle' ? null : (
+            <MatchBooting
+              connection={connection}
+              offline={offline}
+              error={error}
+              onVoltarAoMenu={onVoltarAoMenu}
+            />
+          )}
+        </div>
+      </div>
+    )
+  }
 
   const painel = { match, onFocus }
 
@@ -986,6 +1479,16 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
           onClose={() => setZonaAberta(null)}
         />
       ) : null}
+
+      {yieldSettingsOpen ? (
+        <YieldSettingsModal
+          armedSteps={armedSteps}
+          onToggle={toggleStop}
+          onClose={() => setYieldSettingsOpen(false)}
+        />
+      ) : null}
+
+      {notice !== null ? <NoticeBanner message={notice.message} onDismiss={dismissNotice} /> : null}
     </div>
   )
 }

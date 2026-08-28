@@ -31,6 +31,10 @@ import { clsx } from 'clsx'
 import { motion, useReducedMotion } from 'motion/react'
 import { EASE } from '../../../fx/fxMotion'
 import type { ChoiceFrame, ChoiceOption } from '../../../types/protocol'
+// Uma definição só de "qual das opções é a oferta de empate", compartilhada
+// com o botão do dock (`ForgeMatch`) — duas definições divergiriam na
+// primeira mudança de rótulo.
+import { findOfferDrawOption } from '../../../state/matchStore'
 import type { PanelProps, MatchState } from '../types'
 import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import { status } from '../../../design/tokens'
@@ -137,10 +141,29 @@ export function PromptPanel({
   // — essas duas categorias já têm representação própria (o botão da
   // direita e o realce na carta) e repeti-las aqui seria o mesmo menu
   // aparecendo duas vezes.
+  //
+  // TERCEIRA categoria com representação própria: propor empate, que mora no
+  // botão do dock. Ela precisa sair daqui por um motivo que só apareceu
+  // jogando, em 28/08/2026: `okOption` é `panelOptions[0] ?? passOption`, e
+  // "Propor empate" é a única opção sem carta que existe em TODA janela de
+  // prioridade. Bastou ela entrar na lista para o botão OK deixar de ser
+  // "OK" e virar "Propor empate" — o jogador ficou sem o botão de seguir em
+  // frente e relatou "não estou conseguindo passar de turno".
+  //
+  // Não é o mesmo defeito da enumeração no motor, que foi corrigido em
+  // `cast.rs` (a ordem) e em `human.rs` (a contagem). Aquilo fazia o motor
+  // PERGUNTAR demais; isto faz a tela ESCOLHER errado o que perguntar. Duas
+  // camadas, dois consertos, e o segundo só apareceu depois do primeiro.
+  const ofertaDeEmpate = findOfferDrawOption(choice)
   const panelOptions: ChoiceOption[] =
     choice === null
       ? []
-      : choice.options.filter((o) => o.objects.length === 0 && o.index !== passOption?.index)
+      : choice.options.filter(
+          (o) =>
+            o.objects.length === 0 &&
+            o.index !== passOption?.index &&
+            o.index !== ofertaDeEmpate?.index,
+        )
 
   // Binário puro: exatamente duas opções, nenhuma delas "passar" — cabem
   // inteiras nos dois botões principais (ex.: mulligan "Ficar"/"Mulligar").
@@ -179,10 +202,25 @@ export function PromptPanel({
   // divergirem).
   const escolhendoAlvo = alvoDe !== null
   const emCombateAtivo = emCombate !== null
+  // COM ZERO ESCOLHIDOS O BOTÃO MUDA DE NOME, e isso não é capricho.
+  //
+  // "Confirmar ataque (0)" é a interface pedindo para confirmar uma coisa que
+  // não existe. O jogador lê "confirmar ataque", não quer atacar, e conclui
+  // que não há saída — foi exatamente o relato de 28/08/2026: *"ficou
+  // perguntando para eu confirmar o ataque mas não tem como confirmar ataque,
+  // eu não quero atacar"*. O botão funcionava (CR 508.1d, declarar zero é
+  // resposta legítima, e `human.rs::esperar_combate_aceita_declarar_zero_atacantes`
+  // prova que o servidor aceita); o que estava quebrado era o NOME dele.
+  //
+  // Com zero, o nome do botão é a ação que ele executa: não atacar.
   const okLabel = emCombateAtivo
     ? emCombate.tipo === 'ataque'
-      ? `Confirmar ataque (${emCombate.contagem})`
-      : `Confirmar bloqueio (${emCombate.contagem})`
+      ? emCombate.contagem === 0
+        ? 'Não atacar'
+        : `Confirmar ataque (${emCombate.contagem})`
+      : emCombate.contagem === 0
+        ? 'Não bloquear'
+        : `Confirmar bloqueio (${emCombate.contagem})`
     : okEhPassar
       ? 'OK'
       : (okOption?.label ?? 'OK')
@@ -194,10 +232,15 @@ export function PromptPanel({
   // fazer — o jogador que clicou na mágica por engano quer voltar, não pular o
   // turno. Mesma decisão do Forge, que troca o rótulo por Cancel durante um
   // `InputSelectTargets`.
+  // Em combate o botão da direita não é botão: é o lugar onde a tela diz o que
+  // fazer. "Declarando ataque…" descrevia o ESTADO e deixava o jogador sem
+  // saber qual é o gesto; desabilitado do lado de um "Confirmar", ele ainda
+  // parecia um botão quebrado — o padrão que este projeto passou a caçar.
+  // Agora ele diz a AÇÃO que falta.
   const cancelLabelResolved = emCombateAtivo
     ? emCombate.tipo === 'ataque'
-      ? 'Declarando ataque…'
-      : 'Declarando bloqueio…'
+      ? 'Clique nas criaturas para atacar'
+      : 'Clique nas criaturas para bloquear'
     : escolhendoAlvo
       ? 'Cancelar alvo'
       : cancelOption !== null
@@ -292,14 +335,34 @@ export function PromptPanel({
   // render. Passado o prazo um bot decide (`crates/mtg-server/src/human.rs`);
   // o jogador precisa ver isso chegando.
   const [remainingMs, setRemainingMs] = useState(0)
+  /**
+   * O prazo desta pergunta acabou.
+   *
+   * Estado PRÓPRIO, e não `remainingMs === 0`, por um detalhe que importa:
+   * `remainingMs` nasce em 0 e só é preenchido pelo efeito abaixo, então o
+   * derivado marcaria "expirado" no primeiro quadro de toda pergunta nova.
+   *
+   * Serve para parar de oferecer botão que não vale mais. Passado o prazo, a
+   * reserva já decidiu no servidor e a pergunta fechou lá; clicar aqui manda
+   * uma resposta com `seq` velho, que o motor descarta. Até 28/08/2026 esse
+   * descarte era mudo dos dois lados — o servidor agora avisa
+   * (`human.rs::avisar_resposta_atrasada`) e a tela agora nem deixa clicar.
+   * Foi essa combinação que produziu "cliquei em Confirmar ataque e não
+   * aconteceu nada".
+   */
+  const [expirou, setExpirou] = useState(false)
   useEffect(() => {
     if (choice === null) return
     const fim = Date.now() + choice.timeoutMs
     setRemainingMs(choice.timeoutMs)
+    setExpirou(false)
     const id = window.setInterval(() => {
       const resta = Math.max(0, fim - Date.now())
       setRemainingMs(resta)
-      if (resta === 0) window.clearInterval(id)
+      if (resta === 0) {
+        setExpirou(true)
+        window.clearInterval(id)
+      }
     }, 250)
     return () => window.clearInterval(id)
   }, [choice])
@@ -385,7 +448,9 @@ export function PromptPanel({
           botões, e some junto com a pergunta. */}
       {choice !== null ? (
         <p className={clsx('forgePrompt__timer', apertado && 'forgePrompt__timer--tight')}>
-          {segundos}s — sem resposta, um bot decide por você
+          {expirou
+            ? 'Tempo esgotado — um bot decidiu por você e a partida seguiu'
+            : `${segundos}s — sem resposta, um bot decide por você`}
         </p>
       ) : null}
 
@@ -413,12 +478,20 @@ export function PromptPanel({
       ) : null}
 
       <div className="forgePrompt__actions">
-        <PromptButton label={okLabel} tone="primary" onClick={handleOk} disabled={okDisabled} />
+        <PromptButton
+          label={expirou ? "Tempo esgotado" : okLabel}
+          tone="primary"
+          onClick={handleOk}
+          /* `expirou` desliga os dois botoes: passado o prazo a reserva ja
+             decidiu no servidor e esta pergunta fechou la. Deixar clicavel
+             era prometer uma acao que o motor descarta. */
+          disabled={okDisabled || expirou}
+        />
         <PromptButton
           label={cancelLabelResolved}
           tone="secondary"
           onClick={handleCancel}
-          disabled={cancelDisabled}
+          disabled={cancelDisabled || expirou}
         />
       </div>
     </div>

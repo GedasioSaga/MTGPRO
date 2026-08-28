@@ -10,15 +10,22 @@
  * legalidade e outras impressões no servidor — uma carta de PARTIDA
  * (`CardView`) não tem `oracleId`, e mostrar "consultando legalidade…" para
  * uma carta que já está em jogo seria informação que não faz sentido aqui.
- * O que sobra em comum é só a moldura (`Card`, `metal-plate`, portal pro
- * `body`) — pouco o bastante para justificar um componente PRÓPRIO, pequeno,
- * em vez de forçar util alheio a fazer um papel que não é o dele.
+ * O que sobra em comum é só a moldura (`metal-plate`, portal pro `body`) —
+ * pouco o bastante para justificar um componente PRÓPRIO, pequeno, em vez de
+ * forçar util alheio a fazer um papel que não é o dele.
+ *
+ * **A carta aqui é `CardFace`, não `Card`, desde 27/08/2026.** Esta era a
+ * última superfície da MESA que desenhava a carta montada em HTML mesmo
+ * quando a imagem impressa existia — todas as outras (campo, mão, pilha, log,
+ * painel de imagem) já passam por `CardFace`, que tenta a imagem primeiro e
+ * só cai na moldura enquanto ela não chega. O usuário pediu "eu quero só
+ * imagem"; era aqui que a exceção morava.
  */
 
 import { useEffect, useRef } from 'react'
 import type { ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import { Card } from '../../card/Card'
+import { CardFace } from '../play/CardFace'
 import type { CardView } from '../../../types/protocol'
 
 export interface ZoneModalProps {
@@ -85,7 +92,7 @@ export function ZoneModal({ title, cards, aviso = null, onClose }: ZoneModalProp
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,150px))] justify-start gap-x-5 gap-y-6">
               {cards.map((card) => (
-                <Card key={card.id} card={card} size="medium" detailOnHover={false} />
+                <CardFace key={card.id} card={card} size="medium" detailOnHover={false} />
               ))}
             </div>
           )}

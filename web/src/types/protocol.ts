@@ -567,6 +567,21 @@ export interface RejectedFrame {
   message: string
 }
 
+/**
+ * Aviso best-effort, sem pergunta nem erro (`protocol.rs::ServerFrame::Notice`).
+ *
+ * Hoje o único emissor é `human.rs::avisar_mana_perdida_em_silencio`: a
+ * prioridade do seu assento passou SOZINHA (nenhuma escolha possível) com
+ * mana ainda no pool, que CR 500.4 esvazia ao fim do passo sem avisar
+ * ninguém — o defeito relatado como "virei 3 land e do nada acabou o meu
+ * turno". Não fecha nem abre pergunta nenhuma.
+ */
+export interface NoticeFrame {
+  type: 'notice'
+  player: number
+  message: string
+}
+
 export type ServerFrame =
   | InitFrame
   | EventsFrame
@@ -574,6 +589,7 @@ export type ServerFrame =
   | ErrorFrame
   | ChoiceFrame
   | RejectedFrame
+  | NoticeFrame
 
 /** Um assento pedido no frame `start`. */
 export interface SeatFrame {
@@ -675,6 +691,15 @@ export function isServerFrame(value: unknown): value is ServerFrame {
     // (`protocol.rs::ServerFrame::Rejected`), o cliente que jogava fora.
     const f = value as { seq?: unknown; message?: unknown } // guarda de runtime — narrowed abaixo antes de confiar
     return typeof f.seq === 'number' && typeof f.message === 'string'
+  }
+  if (tag === 'notice') {
+    // Mesmo cuidado do braço `rejected` acima: sem este braço o frame cai no
+    // `return` genérico de baixo (que não reconhece `notice`) e
+    // `matchSocket.ts::parseFrame` descarta o aviso em silêncio — a mesma
+    // classe de bug que o comentário do braço `rejected` documenta, só que
+    // desta vez o preço é o jogador nunca saber por que o turno andou sozinho.
+    const f = value as { player?: unknown; message?: unknown }
+    return typeof f.player === 'number' && typeof f.message === 'string'
   }
   return tag === 'init' || tag === 'events' || tag === 'done'
 }

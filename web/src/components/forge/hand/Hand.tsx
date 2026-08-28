@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import type { ReactElement } from 'react'
 import { clsx } from 'clsx'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
@@ -54,7 +54,13 @@ const INSTANT = { duration: 0 }
  * que o empacotador calculou e anima as transições — comprar, jogar, reflow e
  * hover — que são a única diferença deliberada em relação ao Forge original.
  */
-export function Hand({
+/**
+ * `React.memo` de comparador padrão — mesma lógica de `PlayArea.tsx`: o
+ * defeito medido é a mão redesenhando 25 vezes por segundo parada, e a saída
+ * é `cards` chegar estável (`matchState.ts::stableList`), não comparar
+ * conteúdo aqui por carta a cada quadro.
+ */
+export const Hand = memo(function Hand({
   cards,
   width,
   height,
@@ -187,4 +193,4 @@ export function Hand({
       </AnimatePresence>
     </div>
   )
-}
+})

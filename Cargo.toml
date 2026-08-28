@@ -48,3 +48,33 @@ futures-util = "0.3"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+# O MOTOR É OTIMIZADO MESMO EM DEBUG. Isto não é preferência de gosto.
+#
+# Medido em 27/08/2026: o servidor que o usuário tinha rodando era
+# `target/debug/mtg-server.exe` (PID 34532, caminho conferido no processo
+# vivo), porque `cargo run -p mtg-server` — o comando do README — compila em
+# debug, e sem `[profile.dev]` o Cargo usa `opt-level = 0`.
+#
+# A decisão da IA é aritmética densa: `mtg_ai::eval::Snapshot::from_game`
+# varre o campo inteiro por decisão, e `heuristic::Ctx::after` clona o
+# snapshot e reavalia UMA VEZ POR AÇÃO LEGAL candidata. Em `opt-level = 0`
+# isso roda uma ordem de grandeza mais devagar, e o sintoma relatado foi
+# exatamente "o bot demora a responder".
+#
+# `opt-level = 2` (e não 3) nos quatro pacotes do motor: pega quase toda a
+# velocidade sem o custo de compilação de `lto`/`codegen-units = 1`, que
+# pertencem ao perfil de release. O pacote em que se está editando continua
+# recompilando rápido, porque só ESTES quatro sobem de nível — não o crate
+# inteiro do workspace.
+[profile.dev.package.mtg-core]
+opt-level = 2
+
+[profile.dev.package.mtg-ai]
+opt-level = 2
+
+[profile.dev.package.mtg-db]
+opt-level = 2
+
+[profile.dev.package.mtg-oracle]
+opt-level = 2

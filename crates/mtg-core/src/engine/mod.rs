@@ -81,6 +81,22 @@ pub trait Agent: Send {
     fn is_human(&self) -> bool {
         false
     }
+    /// Aceita a oferta de empate de outro jogador (CR 104.4a)?
+    ///
+    /// `false` por padrão — todo bot, script de teste e `FirstLegalAgent`
+    /// herdam sem tocar em nada, exatamente como `is_human`. Sem um padrão
+    /// seguro, os 1034 testes que constroem `Agent` sem pensar em empate
+    /// passariam a aceitar qualquer oferta por acidente.
+    ///
+    /// Chamado fora do ciclo normal de `Action`/`Request`:
+    /// `Game::resolver_oferta_de_empate` empresta o agente do jeito de
+    /// `Game::ask` (linha 340 acima) e pergunta direto, porque um empate por
+    /// acordo não é uma decisão que compete com as outras da vez de ninguém
+    /// — é uma pergunta lateral, feita a cada assento vivo que não é quem
+    /// ofereceu.
+    fn accepts_draw(&mut self, _game: &Game) -> bool {
+        false
+    }
 }
 
 /// Agente que sempre escolhe a primeira ação legal. Usado como placeholder
@@ -396,6 +412,38 @@ impl Game {
             }
             _ => None,
         }
+    }
+
+    /// CR 104.4a — empate por acordo exige que TODOS os jogadores concordem.
+    /// Pergunta a cada assento ainda na partida, exceto `proponente`, e para
+    /// no primeiro "não": um único recuso já invalida o acordo, não há razão
+    /// para incomodar o resto da mesa.
+    ///
+    /// Mesmo padrão de empréstimo de `ask` (linha 340 acima): tira o agente
+    /// da lista com `mem::replace` por um `FirstLegalAgent` para poder passar
+    /// `&Game` imutável para `accepts_draw`, e devolve antes de seguir para o
+    /// próximo — inclusive no caminho de saída antecipada, para nunca deixar
+    /// um assento com o placeholder depois de retornar.
+    pub fn resolver_oferta_de_empate(&mut self, proponente: PlayerId) -> bool {
+        let respondentes: Vec<PlayerId> = self
+            .state
+            .players
+            .iter()
+            .filter(|p| !p.has_lost && p.id != proponente)
+            .map(|p| p.id)
+            .collect();
+
+        for player in respondentes {
+            let idx = player.index();
+            let placeholder: Box<dyn Agent> = Box::new(FirstLegalAgent);
+            let mut agent = std::mem::replace(&mut self.agents[idx], placeholder);
+            let aceitou = agent.accepts_draw(self);
+            self.agents[idx] = agent;
+            if !aceitou {
+                return false;
+            }
+        }
+        true
     }
 
     /// Ações legais para uma request específica.

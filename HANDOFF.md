@@ -24,9 +24,257 @@ Pronto quando **as cinco** valerem, cada uma verificável por terceiro:
 |---|---|---|
 | 1 | **Commander jogável** | Uma partida de Commander 1×3 roda do começo ao fim: zona de comando, imposto de comandante, 21 de dano de comandante, identidade de cor validando o baralho. Sem pânico, sem trava. |
 | 2 | **Montar baralho** | O usuário monta um dos 11 baralhos dele no editor e a partida aceita a lista. |
-| 3 | **Jogar contra a IA** | Existe `HumanAgent` e o usuário toma decisões pelo WebSocket. Hoje **não existe** — o jogo é 100% automático. |
+| 3 | **Jogar contra a IA** | Existe `HumanAgent` e o usuário toma decisões pelo WebSocket. **FEITO e verificado no navegador em 27/08 (noite)** — mulligan respondido, `Turno 1 — Main 1`, prompt "Sua vez de agir", cartas jogáveis destacadas. Ver *Verificado NO NAVEGADOR* abaixo. |
 | 4 | **IA forte** | Winrate medido contra baseline, e nenhuma jogada obviamente burra em revisão manual de partida. **Falta definir a barra numericamente.** |
 | 5 | **Campo de batalha** | Vence comparação cega contra `docs/ref/forge/interface-overview.png` (Forge desktop, 3 jogadores). **A bar mudou em 27/08** — ver abaixo. |
+
+## Evidência — a rodada do travamento (27/08, noite)
+
+O usuário jogou de verdade e relatou seis coisas: tela preta ao iniciar, botões
+mortos, cartas em dois estilos, bugs de regra, bot lento, e "EXTREMAMENTE
+TRAVADO". **Duas das causas não eram código.**
+
+### O que NÃO era código, e vinha primeiro
+
+| Achado | Como foi medido | Estado |
+|---|---|---|
+| **Disco C: com 0 byte livre** (476 GB usados) | `cargo test` morreu com `failed printing to stdout: Espaço insuficiente no disco. (os error 112)`; `Get-PSDrive` confirmou `LivreGB 0` | `cargo clean` liberou **14,84 GB** → **13,63 GB livres**. Com disco cheio o navegador não grava cache HTTP, então **toda imagem de carta era rebaixada do Scryfall a cada partida** |
+| **O servidor rodava em `debug`** | `Get-CimInstance Win32_Process` no PID 34532 (o que escutava a 8787) devolveu `target\debug\mtg-server.exe` | `README` agora manda `--release`; `Cargo.toml` ganhou `[profile.dev.package.*] opt-level = 2` para `mtg-core`/`mtg-ai`/`mtg-db`/`mtg-oracle` |
+
+`AppData\Local` segue com **126,5 GB** (`Temp` = 12,4 GB) e o OneDrive com
+74,6 GB — não foram tocados.
+
+### A imagem da carta custava 11,5× o necessário
+
+Medido com `curl -w "%{size_download}"` na mesma carta (`f7c6aba3`):
+
+| variante | bytes |
+|---|---|
+| `png` (o que a mesa usava) | **840.967** |
+| `large` | 110.788 |
+| `normal` (o que passou a usar) | **72.885** |
+
+Além do download, o PNG é 745×1040 — **~3,1 MB de bitmap decodificado por
+carta**, ~80 MB numa mesa de 26 permanentes. O canto arredondado que
+justificava o PNG já era resolvido por `border-radius: var(--r)` em
+`play.css:92`. Troca de uma linha em `cardImage.ts:41`.
+
+**Isso também explica a "divisão estranha de cartas".** `CardFace.tsx:169-173`
+desenha a moldura montada **enquanto a imagem não chega**; com 840 KB ela
+demorava, e a mesa ficava com metade impressa e metade montada. Não eram dois
+tipos de carta — era a mesma carta em dois estados de carregamento.
+
+### A camada de efeitos estava órfã da mesa
+
+`fx/fxAnchors.ts` posiciona cada efeito procurando `data-fx-card`,
+`data-fx-hand`, `data-fx-player`, `data-fx-stack` e `data-fx-steps` no DOM.
+Depois do porte do Forge **o único desses que a mesa ainda emitia era
+`data-fx-shake`** — os outros cinco só existem em `fx/FxDemo.tsx`, que não
+entra em partida. Cada função caía no palpite dela (`stepsRect()` devolve uma
+faixa de 6%×46% no meio do viewport), e o resultado era efeito desenhado em
+cima de nada: o `TURN 12` atravessando a tela e a coluna fantasma escrita
+`END COMBAT` que o usuário capturou.
+
+Decisão dele: **tirar tudo da mesa**, porque o Forge desktop não tem banner de
+turno, vinheta, tremor nem partícula. Saíram `FxLayer` e `Hud`/`Toast` de
+`MatchScreen`, e com eles **37 arquivos inalcançáveis** (112,9 KB de TS +
+16 KB de `fx.css`), confirmados por script de alcançabilidade a partir de
+`main.tsx` — incluindo `import()` dinâmico, senão `mock/demoMatch.ts` teria
+sido apagado por engano. `fx/particles/` **ficou**: é do `MenuScreen`.
+
+### O ciclo de vida da partida tinha dois buracos
+
+Diagrama: `docs/diagrams/ciclo-de-vida-da-partida.html`.
+
+| Defeito | Causa, com arquivo:linha | Correção |
+|---|---|---|
+| Tela preta ao iniciar | `MatchSetup.tsx:317` só desenha o lobby em `connection === 'idle'`; `ForgeMatch` devolvia `null` sem mesa. Entre `start()` e o primeiro `init` **ninguém ocupava a área** | `forge/MatchBooting.tsx` — degraus que acendem pelo estado real da conexão, sem barra de porcentagem inventada |
+| "Concedo e o Duelo volta pra partida anterior" | `matchStore.ts::teardown` fechava o socket mas **não devolvia `connection` a `'idle'`** | `ESTADO_INICIAL` extraído; `teardown` faz `set({ ...ESTADO_INICIAL })` |
+
+### A pauta de animação era de um produto que não existe mais
+
+`view.rs::suggested_duration_ms` foi calibrado quando o MTGPRO era um simulador
+**que se assiste**. Com o humano na mesa, a mesma pausa virou espera — e
+metade dela pagava por animação que acabou de ser apagada (`TurnStart` segurava
+900 ms pela faixa de turno que não existe mais).
+
+| turno tranquilo (1 `TurnStart` + 12 `StepChange` + 1 compra) | antes | depois |
+|---|---|---|
+| espera por turno, por jogador | **3.920 ms** | **1.490 ms** |
+
+### Os bugs de regra: o motor estava certo
+
+Escrevi teste de reprodução para o relato *"virei 3 mana e quando iria jogar um
+myr incolor o jogo não deixou"*:
+`cast.rs::tres_terrenos_tapados_pagam_custo_generico_de_tres`.
+
+**Ele passa.** `{3}` genérico é pago com `{R}{R}{R}`, antes e depois de tapar,
+e lançar consome o pool. Olhando a captura de novo com isso em mãos: o prompt
+dizia *"Azorius Control: prioridade em fase principal pré-combate"* — **era o
+turno do oponente**, e Palladium Myr é criatura, tempo de feitiço. O motor
+recusou certo.
+
+O defeito real ali é de legibilidade, não de regra: a tela não deixa óbvio de
+quem é o turno, e clicar numa carta impossível não diz por quê. O teste fica
+como cobertura de regressão.
+
+Segue em aberto, com endereço: `human.rs:586-588`
+(`vale_perguntar = legal.len() > 1`) faz o agente humano passar **em silêncio**
+quando só resta `PassPriority`. O motor está certo em não perguntar o que não
+tem escolha; falta a tela SABER que isso aconteceu — é o relato *"virei 3 land
+e do nada acabou o meu turno"*.
+
+### O `npx tsc` desta máquina MENTE — e por três horas eu acreditei nele
+
+Achado do dia, e o mais perigoso: `npx tsc -p tsconfig.app.json --noEmit
+--incremental false` imprimiu `TypeScript: No errors found` com **dois erros de
+tipo reais** no projeto. O binário direto acusou os dois:
+
+```
+./node_modules/.bin/tsc -p tsconfig.app.json --noEmit --incremental false
+src/components/hud/MatchSetup.tsx:818:28 - error TS2322: ...
+Found 1 error   →   exit=2
+```
+
+É a mesma família do `npm run lint` já documentado: o proxy RTK lê a saída da
+ferramenta como outro formato e informa sucesso onde houve falha. **No portão
+deste projeto, chame o binário direto** — `./node_modules/.bin/tsc` e
+`./node_modules/.bin/oxlint`. Um subagente que reporta "portão fechado, No
+errors found" pode estar repetindo a mentira de boa-fé; confira você mesmo.
+
+Descobri por acidente, testando se o sentinela de exaustividade novo
+(`matchState.ts::CAMPOS_DE_CARTA_COMPARADOS`) de fato pegava um campo
+esquecido. Apaguei `commanderTax` de propósito, `npx tsc` disse que estava
+tudo bem, e foi essa contradição que expôs o proxy. **Guarda que nunca falhou
+não é guarda** — testar a guarda foi o que encontrou o buraco.
+
+### Portão de validade — todos verdes, medidos com o binário direto
+
+| Verificação | Comando | Resultado |
+|---|---|---|
+| Clippy | `cargo clippy --all-targets --all-features -- -D warnings -W clippy::unwrap_used -W clippy::expect_used` | **exit 0** |
+| Testes Rust | `cargo test --workspace` | **1034 passed, 0 failed**, 6 ignorados |
+| Tipos | `./node_modules/.bin/tsc -p tsconfig.app.json --noEmit --incremental false` | **exit 0** |
+| Lint | `./node_modules/.bin/oxlint` | 0 erros, 7 avisos pré-existentes |
+| Build | `npm run build` | exit 0 — CSS 171,80 kB → **147,82 kB** |
+| Testes do front | `node --test --experimental-strip-types` (6 arquivos) | **54/54** |
+
+### Verificado NO NAVEGADOR, com motor release de verdade
+
+Não deduzido do código: `mtg-server` release na 8787, Vite na 5173, Playwright
+em 1920×1080. Capturas em `docs/shots/r9-*.png`.
+
+| O que o usuário relatou | O que a tela mostrou depois |
+|---|---|
+| "fica essa tela preta sem loading" | `Duelo` → lobby → `Iniciar duelo` → **a mesa aparece direto**, sem vão preto (`r9-mesa-apos-iniciar.png`) |
+| "divisão estranha de cartas" | mão inteira em imagem impressa do Scryfall (`r9-mesa-jogando.png`). O "meio sintético" que eu mesmo suspeitei era a **caixa de texto real** do terreno básico — Mountain tem o símbolo de mana grande impresso ali |
+| "a maioria desses botões não funcionam" | **11 dos 14 ativos**; os 3 desligados dizem por quê: `Macro Play — Nada gravado ainda`, `Alpha Strike — Só durante Declare Attackers`, `Offer Draw — Precisa de resposta dos bots` |
+| "se eu concedo e aperto duelo de novo ele volta pra anterior" | conceder → menu → `Duelo` → **lobby**, com `BARALHOS VINDOS DO MOTOR`, contagem por formato e **semente nova** (928559401 ≠ 1053993609) (`r9-segundo-duelo.png`) |
+| "a jogabilidade é errada" | partida viva e interativa: mulligan respondido, avanço para `Turno 1 — Main 1`, prompt `Sua vez de agir`, quatro terrenos com borda verde de jogável (`r9-prompt-vivo.png`, `r9-mesa-jogando.png`) |
+
+Console: **0 erros** em toda a sessão de teste.
+
+### Os 7 botões mortos do dock, um por um
+
+O usuário decidiu implementar os sete, não apenas marcá-los como indisponíveis.
+Estado final, lido do `aria-label` da tela ao vivo:
+
+| Botão | Estado | Como funciona |
+|---|---|---|
+| Auto-Pass | **ativo** | responde "Passar" continuamente, sem se desligar na virada de turno |
+| Yield Settings | **ativo** | modal com os 12 passos, ligado ao `ClientMessage::ArmStop` que já existia |
+| Auto Yields & Triggers | **ativo** | superconjunto do Auto-Pass; declina `ConfirmOptional` |
+| Alpha Strike | **ativo em combate** | preenche o plano de ataque com toda criatura apta; desabilitado com motivo fora de Declare Attackers, **ou sem defensor legal** |
+| Macro Record | **ativo** | grava índice + rótulo de cada resposta manual |
+| Macro Play | **ativo com algo gravado** | reproduz enquanto o rótulo bater; para na primeira divergência |
+| Offer Draw | **ativo** | CR 104.4a, acordo unânime — ver abaixo |
+
+`Alpha Strike` só ficou honesto depois de uma revisão: ele estava habilitado
+durante Declare Attackers mesmo sem defensor legal, e o clique retornava em
+silêncio. **Botão habilitado que não faz nada é pior que botão desligado** — o
+desligado ao menos é honesto.
+
+### Offer Draw: o motor já tinha as peças
+
+O primeiro builder devolveu este como bloqueado, dizendo que exigiria um canal
+novo entre assentos. Conferindo, **`Action::Concede` (`action.rs:147`) e
+`turn::force_draw` (`turn.rs:1420`) já existiam** — faltava só o *acordo*.
+
+- `Agent::accepts_draw`, default `false`, então **nenhum dos agentes existentes
+  precisou mudar** para compilar.
+- `Game::resolver_oferta_de_empate` pergunta a cada assento vivo que não seja o
+  proponente, pelo mesmo empréstimo de agente (`mem::replace`) que `Game::ask`
+  já usava, e para no primeiro "não".
+- `enumerate_priority` só oferece a ação ao assento **humano** — mesma porta do
+  `ActivateManaAbility`, para não poluir a árvore de busca do bot.
+- `HeuristicBot::accepts_draw` aceita quando a própria avaliação da posição cai
+  abaixo de `-3 × LETHAL_THREAT`, reusando a escala já calibrada de `eval.rs`.
+
+**Prova de que a variante nova não perturbou a IA:** mesma semente, antes e
+depois — `21 turnos, 8.894 ms` → `21 turnos, 8.892 ms`, mesmo vencedor, mesmos
+162 lotes de evento.
+
+**Prova de que o teste tem dente.** Escrevi dois testes de mesa de quatro que
+faltavam (assento eliminado não vota nem bloqueia; a consulta para no primeiro
+"não"), e **testei a guarda mutando o código**: removendo o filtro
+`!p.has_lost` de `resolver_oferta_de_empate`, o teste do assento eliminado
+falha. Guarda que nunca falhou não é guarda — foi essa mesma disciplina que
+descobriu a mentira do `npx tsc`.
+
+Na tela, com motor release: `Offer Draw` habilitado, clique enviado, bot
+recusou no turno 1 (posição não é perdida), `outcome` continuou `Ongoing`,
+20×20 (`docs/shots/r9-offer-draw-recusado.png`). O caminho de aceitação está
+coberto por `tests/offer_draw.rs::todos_aceitam_termina_em_empate`.
+
+Suíte final: **1041 passed, 0 failed** (era 1034).
+
+### Offer Draw quebrou o jogo em TRÊS lugares, e o usuário achou os três
+
+Ele foi jogar e voltou com dois relatos. Ambos eram regressão desta feature.
+Vale registrar porque a revisão passou nos dois — perguntou pelas coisas
+erradas.
+
+**Relato 1: "do nada virou propor empate ao invés de ok e passar de fase".**
+`Action::OfferDraw` era enumerada em TODA janela de prioridade do assento
+humano, e isso derrubou duas guardas de uma vez:
+
+| Guarda | Como quebrou |
+|---|---|
+| `human.rs::vale_perguntar` = `legal.len() > 1` | com a oferta sempre presente, a lista nunca mais tinha tamanho 1 — o motor passou a **perguntar em todo passo**, inclusive Untap/Upkeep/Draw. É o afogamento que o comentário de `Cena` mediu em 64 perguntas por 14 turnos |
+| `human.rs::cardapio_so_mana` (`_ => return None`) | a oferta na lista fazia devolver `None` sempre — a supressão de mana-pura, o defeito 8 inteiro, virou código morto |
+
+E o `push` estava **antes** da varredura da mão (`cast.rs`), então a oferta era
+sempre índice 1 — na frente de "Jogar Mountain".
+
+Correções: a oferta foi para o **fim** da enumeração; `acoes_de_jogo()` não a
+conta; `cardapio_so_mana` a ignora explicitamente.
+
+**Relato 2: "por que ainda não mudou para OK? não to conseguindo passar de
+turno".** O primeiro conserto não bastou, e o segundo defeito é de outra
+camada. `PromptPanel.tsx:157` faz `okOption = panelOptions[0] ?? passOption`, e
+`panelOptions` é "toda opção que não toca carta e não é passar". A oferta cai
+exatamente aí, e é a única do tipo que existe em toda janela — então ela
+**sequestrava o botão OK**, deixando o jogador sem o botão de seguir em frente.
+Corrigido excluindo-a de `panelOptions`, reusando `findOfferDrawOption` para
+não haver duas definições de "qual opção é a oferta".
+
+**A lição, que é sobre revisão e não sobre empate:** eu revisei esta feature
+por *honestidade do botão* e por *CR 104.4a*. Passou nas duas. A pergunta que
+faltou foi **"o que uma ação nova em toda janela faz com quem CONTA ou ORDENA
+a lista de ações legais?"** — e havia três consumidores contando ou ordenando,
+em duas camadas. Ação onipresente é um tipo de mudança diferente de ação nova:
+ela altera o denominador de todo mundo.
+
+Os dois consertos têm teste com dente, verificado por mutação: revertendo cada
+um, `propor_empate_sozinha_nao_transforma_momento_morto_em_pergunta` e
+`propor_empate_nao_quebra_o_cardapio_de_mana_pura` falham.
+
+Medido na tela depois: Untap/Upkeep/Draw atravessados **sem pergunta**;
+primeira pergunta em `PrecombatMain`; opções `["Passar", "Jogar Mountain",
+"Propor empate"]` nessa ordem; botões `["OK", "End Turn"]`; e o `Offer Draw` do
+dock segue habilitado (`docs/shots/r9-ok-de-volta.png`).
+
+---
 
 ## Evidência — o jogador passou a jogar (27/08, frente 3)
 
@@ -949,6 +1197,27 @@ Scryfall default_cards ──► mtg-import printings ──► tabela `printing
 ---
 
 ## PRÓXIMOS PASSOS
+
+### O que a rodada de 27/08 (noite) deixou aberto, com endereço
+
+Nenhum destes bloqueia jogar. Estão em ordem do que mais incomoda quem joga.
+
+| # | Aberto | Endereço |
+|---|---|---|
+| 1 | **"View Deck List" mente.** O botão tem o nome do Forge, que mostra o baralho DA PARTIDA, mas abre o catálogo global do Scryfall (~32 mil cartas). Defeito pré-existente, não introduzido agora. | `forge/ForgeMatch.tsx:920-923` chama `hud/CardBrowser.tsx:100-106`. Precisa que o motor exponha a lista do assento — hoje o cliente só conhece mão, campo, cemitério e exílio. |
+| 2 | **A miniatura do lobby é uma letra, não arte.** No `quest-duels.png` do Forge cada linha tem arte real da carta; a nossa tem a inicial do baralho num quadrado. É o maior vão visual restante contra a bar. | `hud/MatchSetup.tsx`, `matchSetup__deckThumb`. A arte existe: `deck.commander` já vem do motor e `card/artLookup.ts` resolve nome → URL. |
+| 3 | **Auto-Pass, Yield Settings e Auto Yields vivem só no cliente.** Funcionam, mas não sobrevivem a um F5 nem a reconexão. | `forge/ForgeMatch.tsx`; para persistir precisariam virar estado de sessão no `human.rs`, como `paradas_armadas` já é. |
+| 4 | **A tela não diz de quem é o turno com força suficiente.** O relato "não me deixou jogar o Myr" era o motor recusando CERTO (turno do oponente, criatura é tempo de feitiço) — e a tela não explicava. Clicar numa carta impossível continua não dizendo por quê. | `forge/panels/PromptPanel.tsx` já mostra "Priority:" e "Turn:"; falta a recusa aparecer ao clicar. `human.rs` já tem o canal (`ServerFrame::Notice`). |
+| 5 | **Ficha fora da lista curada cai em busca carta a carta no Scryfall.** Seis fichas têm URL fixa; o resto vai a `cards/named?exact=`, sujeito a limite de taxa e a correspondência aproximada errada. | `card/artLookup.ts:51-58`, `ART_DE_FICHA`. |
+
+O gauntlet visual da mesa **não foi reaberto** nesta rodada: o trabalho foi de
+jogabilidade e de defeito medido, não de disputa de gosto. A bar da frente 5
+continua `docs/ref/forge/interface-overview.png`, e o último veredito registrado
+continua sendo o de 27/08 de manhã (perdeu, vão nomeado: campo de batalha sem
+arte de fundo). Esse vão **segue aberto** — as capturas de hoje
+(`docs/shots/r9-mesa-jogando.png`) mostram o mesmo retângulo escuro.
+
+---
 
 **A ordem abaixo mudou de critério em 20/08.** Não é mais "capacidade com mais
 cartas na tabela" — é **alavanca estrutural**, porque o rendimento foi medido e

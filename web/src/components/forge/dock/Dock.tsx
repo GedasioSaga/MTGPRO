@@ -323,7 +323,40 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
   // `dragStateRef`/`layoutRef` evita reabrir os listeners a cada
   // pointermove, que é o que aconteceria se `dragState` estivesse nas deps.
   useEffect(() => {
+    // COALESCER EM UM QUADRO. `pointermove` nativo dispara na taxa do
+    // dispositivo — mouse gamer de 1000 Hz manda mil eventos por segundo — e
+    // cada um chamava `setLayout`/`setDragState` direto. Como o `Dock` desenha
+    // a mesa inteira (campo, mão, todos os painéis), isso era uma árvore
+    // completa de re-render por evento de mouse, muito acima dos ~60 quadros
+    // que a tela consegue mostrar.
+    //
+    // O sintoma foi relatado assim, arrastando a divisória em 28/08/2026:
+    // "fui mexer no tamanho, começou a flicar tudo tremendo". Não era o
+    // layout errado — era a tela tentando desenhar mais vezes do que dá.
+    //
+    // Agora o evento só ANOTA a coordenada e agenda um quadro; o quadro
+    // trabalha com a posição MAIS RECENTE e descarta as intermediárias, que é
+    // o que o olho veria de qualquer jeito. O arraste continua 1:1 com o
+    // mouse — muda a frequência, não a conta.
+    // O ponto guarda os MESMOS nomes de campo do evento nativo
+    // (`clientX`/`clientY`) de propósito: o corpo de `aplicarMovimento` é o
+    // antigo `onMove`, linha por linha, sem uma única troca de nome. Menos
+    // superfície para errar num arraste que já é geometria delicada.
+    type Ponto = { clientX: number; clientY: number }
+    let quadro: number | null = null
+    let ultimoPonto: Ponto | null = null
+
     function onMove(e: globalThis.PointerEvent) {
+      ultimoPonto = { clientX: e.clientX, clientY: e.clientY }
+      if (quadro !== null) return
+      quadro = requestAnimationFrame(() => {
+        quadro = null
+        const ponto = ultimoPonto
+        if (ponto !== null) aplicarMovimento(ponto)
+      })
+    }
+
+    function aplicarMovimento(e: Ponto) {
       const pending = pendingRef.current
       if (pending && dragStateRef.current === null) {
         const dx = e.clientX - pending.x
@@ -429,6 +462,10 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
     return () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      // Quadro agendado que nunca vai rodar: sem isto, desmontar a mesa no
+      // meio de um arraste deixaria um `setLayout` pendente disparando em
+      // componente já desmontado.
+      if (quadro !== null) cancelAnimationFrame(quadro)
     }
   }, [])
 

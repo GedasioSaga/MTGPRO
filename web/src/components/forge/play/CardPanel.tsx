@@ -19,6 +19,7 @@
 
 import clsx from 'clsx'
 import { motion, useReducedMotion } from 'motion/react'
+import { memo, useMemo } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import type { CardView, ChoiceOption } from '../../../types/protocol'
 import { CardFace } from './CardFace'
@@ -57,7 +58,7 @@ export interface CardPanelProps {
 const ENTER_EASE = [0.16, 1, 0.3, 1] as const
 const MOVE_EASE = [0.4, 0, 0.2, 1] as const
 
-export function CardPanel({
+function CardPanelComponent({
   placed,
   choiceOptions,
   pickerOpen = false,
@@ -72,9 +73,15 @@ export function CardPanel({
   // mesmo nome para `.forgeCardFace`, ver `CardFace.tsx`) — sem ele a carta
   // ficaria presa no tamanho nominal de `CARD_SIZES.board` (150px) em vez da
   // largura que a busca binária de `playArea.ts` escolheu para ESTA mesa.
-  const cardStyle: CSSProperties & { '--cw-nominal'?: string } = {
-    '--cw-nominal': `${rect.w}px`,
-  }
+  //
+  // `useMemo` por `rect.w`, não objeto literal solto: `CardFace` é
+  // `React.memo` de comparador raso (ver o comentário lá) — um objeto `style`
+  // novo a cada render quebraria essa comparação mesmo com `rect.w` igual ao
+  // quadro anterior, e a carta voltaria a redesenhar por nada.
+  const cardStyle: CSSProperties & { '--cw-nominal'?: string } = useMemo(
+    () => ({ '--cw-nominal': `${rect.w}px` }),
+    [rect.w],
+  )
 
   const playable = choiceOptions !== undefined && choiceOptions.length > 0
   const showPicker = pickerOpen && playable && choiceOptions.length > 1
@@ -192,3 +199,40 @@ export function CardPanel({
     </motion.div>
   )
 }
+
+/**
+ * Comparador PRÓPRIO, não igualdade profunda — o que a tarefa pede quando o
+ * simples não basta: `placed` é um objeto novo a cada chamada de
+ * `packPlayArea` (`empacotarCampo.ts`, fora do meu diretório; não posso
+ * garantir que ele reaproveite `PlacedCard`), então comparar `placed` por
+ * referência faria este memo NUNCA bater mesmo com a carta parada. A saída
+ * não é `JSON.stringify`/igualdade profunda de `placed` inteiro — isso
+ * pagaria o custo por carta a cada quadro, o mesmo custo que o memo existe
+ * para evitar. Em vez disso, compara só os campos que `CardPanel`/`CardFace`
+ * REALMENTE desenham: `card` por REFERÊNCIA (já estável via `matchState.ts::
+ * stableCard` — comparação de conteúdo já aconteceu lá, uma vez, não aqui,
+ * por carta, a cada quadro), a geometria (`rect`, `stackIndex`, `stackSize`,
+ * `hidden`) por valor (poucos números, barato), e o resto dos props por
+ * referência — `choiceOptions` vem de `choiceLinks.get(id)` (`ForgeMatch.
+ * tsx`), que devolve a MESMA referência de array enquanto o `Map` não muda.
+ */
+function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps): boolean {
+  const a = anterior.placed
+  const b = proximo.placed
+  return (
+    a.card === b.card &&
+    a.rect.x === b.rect.x &&
+    a.rect.y === b.rect.y &&
+    a.rect.w === b.rect.w &&
+    a.rect.h === b.rect.h &&
+    a.stackIndex === b.stackIndex &&
+    a.stackSize === b.stackSize &&
+    a.hidden === b.hidden &&
+    anterior.choiceOptions === proximo.choiceOptions &&
+    anterior.pickerOpen === proximo.pickerOpen &&
+    anterior.onCardChoice === proximo.onCardChoice &&
+    anterior.onFocus === proximo.onFocus
+  )
+}
+
+export const CardPanel = memo(CardPanelComponent, mesmaCartaPosicionada)

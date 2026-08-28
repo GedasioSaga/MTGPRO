@@ -9,6 +9,7 @@
  */
 
 import clsx from 'clsx'
+import { memo } from 'react'
 import type { ReactNode } from 'react'
 import { useReducedMotion } from 'motion/react'
 import { CRITICAL, FIELD, FORGE_FONT_STACK, SKIN } from '../skin'
@@ -78,7 +79,22 @@ export interface FieldProps {
   className?: string
 }
 
-export function Field({
+/**
+ * `React.memo` de comparador PADRÃO — mais hígiene que ganho hoje, e por
+ * honestidade vale registrar por quê: `ForgeMatch.tsx::render` cria
+ * `onOpenZone`/`onEscolherJogador` como arrow function nova a cada chamada, e
+ * `children` (o `<AutoSize><PlayArea/></AutoSize>` do campo) é elemento JSX
+ * novo a cada render dali — nenhum dos dois é meu arquivo para estabilizar.
+ * Com isso, a comparação rasa quase nunca bate e `Field` continua
+ * redesenhando a cada quadro. NÃO dá para excluir `children` do comparador
+ * para forçar o bail: React reconciliaria com a árvore VELHA de `children`, e
+ * é exatamente o "memoização errada congela a mesa num quadro velho" que a
+ * tarefa pede para evitar. O ganho de verdade mora um nível abaixo — em
+ * `PlayArea`, que É memoizável (não recebe `children`) e É onde o custo por
+ * carta de fato vive; `Field` em si é barato (alguns `div`, um retrato, uma
+ * trilha de 12 células).
+ */
+export const Field = memo(function Field({
   seat,
   currentStep,
   mirror = false,
@@ -161,6 +177,23 @@ export function Field({
               title={`${seat.name}: prioridade`}
             />
           )}
+          {/* DE QUEM É A VEZ, ESCRITO.
+              O anel amarelo de `--active-turn` já dizia isso, mas ele contorna
+              a faixa INTEIRA — fica longe do avatar, que é onde o olho procura
+              "quem é quem", e some do enquadramento assim que o jogador olha
+              só a coluna de estatísticas. O ponto teal ao lado é PRIORIDADE,
+              outra pergunta, e sem rótulo os dois viram um adorno só.
+              Relatado em 28/08/2026: "nesses momentos não sei quem é a vez".
+              Duas letras no lugar certo resolvem o que 3px de contorno a 900px
+              de distância não resolviam. */}
+          {seat.isActive && (
+            <span
+              className="forge-field__turn-badge forge-caps"
+              title={`É a vez de ${seat.name}`}
+            >
+              Vez
+            </span>
+          )}
           <div
             className={clsx(
               'forge-field__life-bar',
@@ -208,4 +241,4 @@ export function Field({
       </div>
     </div>
   )
-}
+})

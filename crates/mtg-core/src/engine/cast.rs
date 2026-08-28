@@ -1532,7 +1532,6 @@ fn enumerate_priority(game: &Game, player: PlayerId) -> (Vec<Action>, Vec<String
     // o comentário de `Agent::is_human`: para o bot isto é ruído puro, então
     // nem entra na enumeração.
     let human = game.agents.get(player.index()).map(|a| a.is_human()).unwrap_or(false);
-
     let mut hand = zone_objects(game, ZoneId::hand(player));
     hand.sort_unstable();
 
@@ -1603,6 +1602,21 @@ fn enumerate_priority(game: &Game, player: PlayerId) -> (Vec<Action>, Vec<String
                 collect_mana_activation_actions(game, player, obj, &mut actions);
             }
         }
+    }
+
+    // CR 104.4a — propor empate só faz sentido para o assento humano (o bot
+    // não tem com quem "conversar" fora da árvore de busca, mesma razão de
+    // `ActivateManaAbility` acima) e só quando sobra alguém para responder.
+    //
+    // **POR ÚLTIMO, e isso não é arrumação.** Estava logo depois de
+    // `PassPriority`, portanto sempre no índice 1 — na frente de jogar um
+    // terreno, de conjurar, de ativar qualquer coisa. A tela lê essa ordem, e
+    // o resultado medido em 28/08/2026 foi "Propor empate" virar o botão
+    // principal do prompt no lugar do OK, com o jogador perguntando por que a
+    // opção de passar tinha sumido. Propor empate é a ação mais rara da mesa;
+    // ela vai no fim da lista, atrás de tudo que se faz de verdade num turno.
+    if human && turn::alive_count(&game.state) > 1 {
+        actions.push(Action::OfferDraw);
     }
 
     (actions, notes)
@@ -2536,6 +2550,19 @@ mod tests_mana_manual {
         def
     }
 
+    /// Criatura artefato de custo `{3}` — o Palladium Myr do relato de
+    /// 27/08/2026: "virei 3 mana e quando iria jogar um myr incolor o jogo
+    /// não deixou". Genérico puro, nenhum símbolo colorido, para o teste
+    /// medir exatamente a regra de que `{3}` se paga com mana de qualquer
+    /// cor (CR 202.1).
+    fn myr(id: u32) -> CardDef {
+        let mut def = card(id, "Myr de Teste", vec![CardType::Artifact, CardType::Creature]);
+        def.power = Some(2);
+        def.toughness = Some(2);
+        def.mana_cost = crate::mana::ManaCost { symbols: vec![ManaSymbol::Generic(3)] };
+        def
+    }
+
     /// Instantâneo sintético que custa `{R}` — só para provar que o pool
     /// flutuante é gasto antes de tapar outra fonte (requisito 4).
     fn choque(id: u32) -> CardDef {
@@ -2691,6 +2718,76 @@ mod tests_mana_manual {
             game.state.player(P0).mana_pool.colored[Color::Red.index()],
             0,
             "o {{R}} flutuante tinha que ser gasto no pagamento"
+        );
+    }
+
+    /// O relato de 27/08/2026, reproduzido: "virei 3 mana e quando iria jogar
+    /// um myr incolor o jogo não deixou".
+    ///
+    /// Três Montanhas desviradas e um `{3}` na mão. A jogada tem que estar
+    /// disponível nos DOIS momentos, e por caminhos diferentes:
+    ///
+    /// - ANTES de tapar, porque `solve_mana` conta as fontes desviradas além
+    ///   do pool — é o que faz a carta aparecer como jogável de saída;
+    /// - DEPOIS de tapar as três, porque aí o pool tem {R}{R}{R} e `{3}` é
+    ///   genérico, que CR 202.1 manda pagar com mana de qualquer cor.
+    ///
+    /// O segundo é o que o relato acusa. Se ele quebrar, o sintoma no jogo é
+    /// duplo e foi exatamente o que o usuário viu: a carta não pode ser
+    /// lançada E o turno acaba sozinho, porque sem `CastSpell` na lista sobra
+    /// só `PassPriority`, e `human.rs::vale_perguntar` (`legal.len() > 1`)
+    /// para de perguntar quando só resta passar.
+    #[test]
+    fn tres_terrenos_tapados_pagam_custo_generico_de_tres() {
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(HumanoDeMentira), Box::new(FirstLegalAgent)];
+        let mut game = mesa(vec![montanha(0), myr(1)], agents);
+        let mtns: Vec<ObjectId> =
+            (0..3).map(|_| spawn(&mut game, P0, 0, ZoneId::BATTLEFIELD)).collect();
+        let myr_obj = spawn(&mut game, P0, 1, ZoneId::hand(P0));
+
+        let lanca_o_myr = |g: &Game| {
+            priority_actions(g, P0)
+                .iter()
+                .any(|a| matches!(a, Action::CastSpell { object, .. } if *object == myr_obj))
+        };
+
+        assert!(
+            lanca_o_myr(&game),
+            "com 3 fontes desviradas, o {{3}} tinha que aparecer como lançável ANTES de tapar"
+        );
+
+        for mtn in &mtns {
+            let tap = Action::ActivateManaAbility { source: *mtn, index: 0, color: None };
+            execute(&mut game, P0, tap).expect("tapar Montanha desvirada é legal");
+        }
+
+        assert_eq!(
+            game.state.player(P0).mana_pool.colored[Color::Red.index()],
+            3,
+            "as três Montanhas tinham que ter deixado {{R}}{{R}}{{R}} flutuando"
+        );
+        assert!(
+            lanca_o_myr(&game),
+            "CR 202.1: {{3}} é genérico e se paga com mana de QUALQUER cor — \
+             com {{R}}{{R}}{{R}} no pool o Myr tinha que continuar lançável"
+        );
+
+        // E lançar de verdade tem que consumir o pool, não pedir fonte nova
+        // (não há nenhuma: as três Montanhas já estão tapadas).
+        let conjurar = Action::CastSpell {
+            object: myr_obj,
+            face: 0,
+            targets: Vec::new(),
+            x: 0,
+            modes: Vec::new(),
+            mana_plan: Vec::new(),
+        };
+        execute(&mut game, P0, conjurar).expect("o Myr tinha que ser lançável com o pool cheio");
+        assert_eq!(
+            game.state.player(P0).mana_pool.colored[Color::Red.index()],
+            0,
+            "o pagamento tinha que zerar o pool"
         );
     }
 }

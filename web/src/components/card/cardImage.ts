@@ -7,11 +7,28 @@ import type { CardView } from '../../types/protocol'
  * CDN do Scryfall — mesmo identificador de imagem, outro formato e outro
  * recorte.
  *
- * `/png/` e não `/jpg/`: o PNG do Scryfall já vem com cantos arredondados e
- * fundo transparente (`https://scryfall.com/docs/api/images`), então girar
- * 90° (carta virada) e empilhar as camadas de jogo por cima funciona sem
- * precisar de máscara própria — é assim que o Forge desenha a carta em jogo
- * (`CardPanel.java`), e é o motivo desta troca.
+ * `/normal/` e NÃO `/png/`. O PNG do Scryfall vem com canto arredondado e
+ * fundo transparente, o que dispensaria máscara própria — mas custa caro
+ * demais para uma mesa inteira. Medido em 27/08/2026, na mesma carta
+ * (Palladium Myr, `f7c6aba3`):
+ *
+ * | formato  | bytes   |
+ * |----------|---------|
+ * | `png`    | 840.967 |
+ * | `large`  | 110.788 |
+ * | `normal` |  72.885 |
+ *
+ * **11,5× de diferença**, e o custo real é maior que o download: o PNG é
+ * 745×1040, então o navegador guarda ~3,1 MB de bitmap decodificado POR
+ * CARTA. Numa mesa de 26 permanentes isso é ~22 MB de rede e ~80 MB de
+ * textura — a causa medida do travamento, e também da "divisão estranha"
+ * entre carta impressa e carta montada: a moldura de `CardFace.tsx` só
+ * aparece enquanto a imagem não chegou, e com 840 KB ela demora a chegar.
+ *
+ * O canto arredondado que o PNG dava de graça é `border-radius: var(--r)`
+ * em `.forgeCardFace__img` (`forge/play/play.css`), que já existia e custa
+ * ~zero. `object-fit: contain` cobre a diferença de proporção (488×680 do
+ * `normal` contra os 5:7 da vaga).
  *
  * Devolve `null` quando a URL não tem essa forma:
  *  - arte local (`/api/art/...`, o seletor de tapete — não é do Scryfall);
@@ -36,7 +53,7 @@ export function wholeCardImageUrl(artCropUrl: string | null): string | null {
   // arte nova quando o Scryfall reimprime uma carta.
   const match = /^https:\/\/cards\.scryfall\.io\/art_crop\/(.+?)\.jpg(\?.*)?$/.exec(artCropUrl)
   if (match === null) return null
-  return `https://cards.scryfall.io/png/${match[1]}.png${match[2] ?? ''}`
+  return `https://cards.scryfall.io/normal/${match[1]}.jpg${match[2] ?? ''}`
 }
 
 /**

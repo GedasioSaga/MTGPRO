@@ -500,3 +500,30 @@
     opacity: 1;
   }
 }
+
+/*
+ * "VEZ" — de quem é o turno, escrito, no canto do avatar.
+ *
+ * Fica em CIMA à esquerda, oposto ao selo de prioridade (que é teal, redondo,
+ * no canto superior direito): duas perguntas diferentes, dois cantos, duas
+ * cores, uma delas com palavra. Amarelo é a mesma `--forge-active-turn` do
+ * contorno da faixa, então quem já aprendeu o anel reconhece o mesmo código.
+ *
+ * `pointer-events: none` porque o avatar VIRA BOTÃO durante o modo de alvo, e
+ * um selo capturando o clique roubaria a escolha do jogador.
+ */
+.forge-field__turn-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 2;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--forge-active-turn, #ffdd4a);
+  color: #1a1a1a;
+  font-size: 8px;
+  line-height: 1.4;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.55);
+  pointer-events: none;
+}

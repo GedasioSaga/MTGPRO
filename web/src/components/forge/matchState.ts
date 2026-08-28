@@ -10,10 +10,22 @@
  * vizinho — um bug que só aparece quando alguém perde o jogo e sai da mesa.
  *
  * Então a indexação acontece UMA vez, aqui, e é função pura: mesmo `GameView`,
- * mesmo resultado. Sem React, sem store, testável direto.
+ * mesmo resultado — no VALOR. Desde a memoização abaixo (`stableCard`/
+ * `stableList`), "mesmo resultado" deixou de significar "mesmo objeto": duas
+ * chamadas com conteúdo idêntico podem devolver `CardView`/`Seat` com
+ * IDENTIDADE de referência diferente da primeira vez que o conteúdo apareceu,
+ * porque a função lembra o que devolveu da última vez (cache de módulo, não
+ * argumento) para reaproveitar a referência quando nada mudou. Continua
+ * testável e sem React — só não é mais hermética a chamadas anteriores.
+ *
+ * Isso é deliberado, não um vazamento: `matchStore.ts::viewPatch` (linhas
+ * 516-521) manda um `CardView` NOVO por objeto a cada quadro do WebSocket —
+ * 25 vezes por segundo, mesmo parado — e sem devolver a MESMA referência para
+ * conteúdo idêntico, nenhum `React.memo` rio abaixo (`CardFace`, `CardPanel`,
+ * `PlayArea`, `Hand`, `Field`) teria como saber que não precisa redesenhar.
  */
 
-import type { CardView, GameView, ObjectId, PlayerId } from '../../types/protocol'
+import type { CardView, Defender, GameView, ObjectId, PlayerId } from '../../types/protocol'
 import type { MatchState, Seat } from './types'
 
 /** Índice `id -> carta`. O `GameView.cards` é lista; quase todo consumo é lookup. */
@@ -57,6 +69,243 @@ function battlefieldOf(view: GameView, seat: PlayerId, byId: Record<ObjectId, Ca
   return resolve(view.battlefield[seat], byId).filter((c) => c.controller === seat)
 }
 
+// ---------------------------------------------------------------------------
+// Estabilidade de referência entre quadros
+// ---------------------------------------------------------------------------
+//
+// O motor manda um `GameView` inteiro novo por quadro (25/s, `MIN_FRAME_MS`
+// em `matchStore.ts`), e `viewPatch` (linhas 516-521 do mesmo arquivo) monta
+// `cards` do zero a cada vez — todo `CardView` da mesa é um objeto novo,
+// mesmo quando NADA nele mudou. Sem tratamento, isso empurra objeto novo para
+// dentro de `Seat.battlefield`/`Seat.hand` 25 vezes por segundo, e todo
+// `React.memo` de `CardFace`/`CardPanel`/`PlayArea`/`Hand`/`Field` vê "props
+// novas" a cada quadro e redesenha mesmo com a mesa parada.
+//
+// A correção é comparar CONTEÚDO e devolver a referência ANTIGA quando bate:
+// devolver o objeto de ontem no lugar de um objeto novo com os MESMOS valores
+// é seguro por definição — quem lê qualquer campo lê o mesmo valor de um
+// jeito ou de outro, e só a identidade de referência muda. É exatamente essa
+// identidade que os `React.memo` comparam.
+
+/**
+ * Compara duas listas campo a campo (por `Object.is`, elemento a elemento),
+ * não a lista em si. Serve tanto para os arrays escalares de `CardView`
+ * (`blocking`, `blockedBy`, `keywords`, `attachments`) quanto para as listas
+ * de cartas já estabilizadas de `Seat` (`battlefield`/`hand`), onde comparar
+ * por referência já é suficiente — os elementos passaram por `stableCard`.
+ */
+function sameArray<T>(a: readonly T[], b: readonly T[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+/** `counters: [string, number][]` — par por par, não a referência do par. */
+function sameCounters(a: CardView['counters'], b: CardView['counters']): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false
+  }
+  return true
+}
+
+/**
+ * `Defender` é um enum de payload — `{ Player: id }`, `{ Planeswalker: id }`
+ * ou `{ Battle: id }` (`protocol.ts:129-132`). Comparar só o id destacado
+ * confundiria um planeswalker com uma batalha de mesmo id; compara a FORMA
+ * inteira.
+ */
+function sameDefender(a: Defender | null, b: Defender | null): boolean {
+  if (a === b) return true
+  if (a === null || b === null) return false
+  if ('Player' in a) return 'Player' in b && a.Player === b.Player
+  if ('Planeswalker' in a) return 'Planeswalker' in b && a.Planeswalker === b.Planeswalker
+  return 'Battle' in b && a.Battle === b.Battle
+}
+
+/**
+ * Verdadeiro quando `a` e `b` desenhariam EXATAMENTE a mesma carta — toda a
+ * superfície de `CardView` (`protocol.ts:236-275`), campo a campo. Precisa
+ * ser exaustivo: `stableCard` descarta `b` e devolve `a` no lugar dele quando
+ * isto der `true`, então um campo esquecido aqui viraria um campo PRESO no
+ * valor antigo — a mesa mostraria um contador ou um dano marcado de dois
+ * quadros atrás sem que o `CardView` novo (que o motor de fato mandou) jamais
+ * chegasse a aparecer.
+ */
+/**
+ * SENTINELA DE EXAUSTIVIDADE — não apague, e leia antes de mexer em `CardView`.
+ *
+ * O perigo de `sameCard` não é errar: é ficar DESATUALIZADO. Acrescentar um
+ * campo a `CardView` sem acrescentar a comparação aqui faz `stableCard`
+ * devolver a referência antiga para uma carta que de fato mudou, e o campo
+ * novo congela no valor de dois quadros atrás. Não quebra teste, não quebra
+ * tipo, não aparece em revisão — só a mesa para de contar a verdade.
+ *
+ * Este objeto força o compilador a ser o vigia: `Record<keyof CardView, true>`
+ * exige UMA entrada por campo de `CardView`. Campo novo lá, erro de tipo aqui,
+ * na mesma mudança em que o esquecimento aconteceria.
+ *
+ * Ao adicionar uma linha, adicione TAMBÉM a comparação correspondente em
+ * `sameCard` — o compilador cobra a chave, não a comparação.
+ */
+const CAMPOS_DE_CARTA_COMPARADOS = {
+  id: true, name: true, manaCost: true, manaValue: true, typeLine: true,
+  oracleText: true, flavorText: true, colors: true, power: true, toughness: true,
+  basePower: true, baseToughness: true, loyalty: true, damage: true, tapped: true,
+  faceDown: true, summoningSick: true, attacking: true, blocking: true, blockedBy: true,
+  counters: true, keywords: true, attachedTo: true, attachments: true, isToken: true,
+  controller: true, owner: true, zone: true, artKey: true, rarity: true,
+  setCode: true, isLegalTarget: true, isActionable: true, isCommander: true,
+  commanderTax: true,
+} satisfies Record<keyof CardView, true>
+
+function sameCard(a: CardView, b: CardView): boolean {
+  if (a === b) return true
+  void CAMPOS_DE_CARTA_COMPARADOS
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.manaCost === b.manaCost &&
+    a.manaValue === b.manaValue &&
+    a.typeLine === b.typeLine &&
+    a.oracleText === b.oracleText &&
+    a.flavorText === b.flavorText &&
+    a.colors === b.colors &&
+    a.power === b.power &&
+    a.toughness === b.toughness &&
+    a.basePower === b.basePower &&
+    a.baseToughness === b.baseToughness &&
+    a.loyalty === b.loyalty &&
+    a.damage === b.damage &&
+    a.tapped === b.tapped &&
+    a.faceDown === b.faceDown &&
+    a.summoningSick === b.summoningSick &&
+    sameDefender(a.attacking, b.attacking) &&
+    sameArray(a.blocking, b.blocking) &&
+    sameArray(a.blockedBy, b.blockedBy) &&
+    sameCounters(a.counters, b.counters) &&
+    sameArray(a.keywords, b.keywords) &&
+    a.attachedTo === b.attachedTo &&
+    sameArray(a.attachments, b.attachments) &&
+    a.isToken === b.isToken &&
+    a.controller === b.controller &&
+    a.owner === b.owner &&
+    a.zone === b.zone &&
+    a.artKey === b.artKey &&
+    a.rarity === b.rarity &&
+    a.setCode === b.setCode &&
+    a.isLegalTarget === b.isLegalTarget &&
+    a.isActionable === b.isActionable &&
+    a.isCommander === b.isCommander &&
+    a.commanderTax === b.commanderTax
+  )
+}
+
+/** Os seis compartimentos do `manaPool` — tupla curta, comparação direta. */
+function sameManaPool(a: Seat['manaPool'], b: Seat['manaPool']): boolean {
+  if (a === b) return true
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+/**
+ * Verdadeiro quando `a` e `b` desenhariam o mesmo assento — toda a superfície
+ * de `Seat` (`types.ts:96-115`). `battlefield`/`hand` comparam por
+ * REFERÊNCIA, não por conteúdo: quando a comparação chega aqui os dois já
+ * passaram por `stableList`, que só troca de referência quando o conteúdo de
+ * fato mudou — recomparar por valor aqui seria refazer o mesmo trabalho.
+ */
+function sameSeat(a: Seat, b: Seat): boolean {
+  if (a === b) return true
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.life === b.life &&
+    a.poison === b.poison &&
+    a.isActive === b.isActive &&
+    a.hasPriority === b.hasPriority &&
+    a.hasLost === b.hasLost &&
+    a.isLocal === b.isLocal &&
+    a.handCount === b.handCount &&
+    a.libraryCount === b.libraryCount &&
+    a.graveyardCount === b.graveyardCount &&
+    a.exileCount === b.exileCount &&
+    a.commandCount === b.commandCount &&
+    sameManaPool(a.manaPool, b.manaPool) &&
+    a.battlefield === b.battlefield &&
+    a.hand === b.hand
+  )
+}
+
+/**
+ * Cache de identidade entre chamadas de `buildMatchState`.
+ *
+ * Módulo, não `useRef`: esta função não é um hook (é chamada de fora de
+ * componente nenhum, em `ForgeMatch.tsx:714`, com só três argumentos fixos —
+ * não é meu arquivo para acrescentar um quarto parâmetro de cache). O estado
+ * vive no fechamento do módulo, e isso é seguro quanto ao VALOR devolvido:
+ * `stableCard`/`stableList`/`sameSeat` só reaproveitam um objeto antigo
+ * quando o novo teria conteúdo EXATAMENTE igual (comparações exaustivas
+ * acima) — reusar é indistinguível de recriar, para quem só lê os campos.
+ *
+ * Sem reset entre partidas de propósito: se uma partida nova reusar um `id`
+ * de uma partida anterior por coincidência, a carta só é tratada como "a
+ * mesma" se `sameCard` dissesse que sim de qualquer forma — ou seja, se o
+ * conteúdo já é idêntico. Não há janela para um campo antigo vazar por trás
+ * de uma carta que na verdade mudou.
+ */
+const cardCache = new Map<ObjectId, CardView>()
+const listCache = new Map<string, CardView[]>()
+const seatCache = new Map<PlayerId, Seat>()
+
+/**
+ * Esvazia os três caches. Chamado por `matchStore::teardown`, no fim de cada
+ * partida.
+ *
+ * O comentário acima explica por que reter é seguro quanto ao VALOR, e isso
+ * continua verdade — `sameCard` é exaustivo (ver `CAMPOS_DE_CARTA_COMPARADOS`),
+ * então nunca se devolve referência errada. O problema é outro: **memória**.
+ * Sem reset, todo `ObjectId` que já passou pela mesa fica preso no `Map` até a
+ * aba ser recarregada, e cresce a cada partida.
+ *
+ * Isso não era alcançável até 27/08/2026 — reiniciar partida exigia recarregar
+ * a página, porque `teardown` não zerava `connection` e o lobby nunca voltava.
+ * Consertar aquele defeito **criou** este: agora dá para encadear partida atrás
+ * de partida na mesma aba, que é exatamente o caso que faz o `Map` crescer sem
+ * teto. Os dois andam juntos, e por isso a limpeza mora no mesmo `teardown`.
+ */
+export function esquecerMesa(): void {
+  cardCache.clear()
+  listCache.clear()
+  seatCache.clear()
+}
+
+/** Devolve a MESMA referência do quadro anterior quando o conteúdo da carta não mudou. */
+function stableCard(card: CardView): CardView {
+  const previous = cardCache.get(card.id)
+  const stable = previous !== undefined && sameCard(previous, card) ? previous : card
+  cardCache.set(card.id, stable)
+  return stable
+}
+
+/**
+ * Mesma ideia de `stableCard`, para as listas de cartas de um assento
+ * (`battlefield`/`hand`). `key` distingue assento E zona — `"2:hand"` não é
+ * `"2:battlefield"` — para o cache de uma zona não pisar no da outra.
+ */
+function stableList(key: string, next: CardView[]): CardView[] {
+  const previous = listCache.get(key)
+  const stable = previous !== undefined && sameArray(previous, next) ? previous : next
+  listCache.set(key, stable)
+  return stable
+}
+
 /**
  * Monta os assentos na ordem em que eles sentam à mesa.
  *
@@ -72,9 +321,21 @@ export function buildMatchState(
   // O store já mantém um índice; se ele vier vazio, reconstrói do próprio view.
   const byId = Object.keys(cards).length > 0 ? cards : indexCards(view.cards)
 
+  // Passa cada carta pela cache de identidade ANTES de indexar por assento —
+  // é o que faz `battlefieldOf`/`resolve` logo abaixo devolverem listas com
+  // as MESMAS referências de carta do quadro anterior quando nada mudou (ver
+  // o bloco "Estabilidade de referência entre quadros", acima).
+  const stableById: Record<ObjectId, CardView> = {}
+  for (const card of Object.values(byId)) {
+    const estavel = stableCard(card)
+    stableById[estavel.id] = estavel
+  }
+
   const seats: Seat[] = view.players.map((player) => {
     const id = player.id
-    return {
+    const battlefield = stableList(`${id}:battlefield`, battlefieldOf(view, id, stableById))
+    const hand = stableList(`${id}:hand`, resolve(view.hands[id], stableById))
+    const built: Seat = {
       id,
       name: player.name,
       life: player.life,
@@ -96,12 +357,21 @@ export function buildMatchState(
         player.manaPool.colored[4],
         player.manaPool.colorless,
       ] as const,
-      battlefield: battlefieldOf(view, id, byId),
-      hand: resolve(view.hands[id], byId),
+      battlefield,
+      hand,
     }
+    // Mesmo truque de `stableCard`, um nível acima: se nada no assento mudou
+    // (nem vida, nem mana, nem as listas — já estáveis pelas duas linhas
+    // acima), o `Seat` inteiro reaproveita a referência antiga. É essa
+    // referência que chega como prop `seat` em `Field.tsx` e por trás de
+    // `cards` em `PlayArea.tsx`/`Hand.tsx`.
+    const previous = seatCache.get(id)
+    const stable = previous !== undefined && sameSeat(previous, built) ? previous : built
+    seatCache.set(id, stable)
+    return stable
   })
 
-  return { view, seats, byId, localSeat }
+  return { view, seats, byId: stableById, localSeat }
 }
 
 /**

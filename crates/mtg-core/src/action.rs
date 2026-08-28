@@ -145,6 +145,11 @@ impl Request {
 pub enum Action {
     PassPriority,
     Concede,
+    /// CR 104.4a — propor empate. Só entra em `legal_actions_for` para o
+    /// assento humano (`Agent::is_human`) e só quando há mais de um jogador
+    /// vivo: ver `engine::cast::enumerate_priority`. A resolução — perguntar
+    /// a cada outro assento vivo — é `Game::resolver_oferta_de_empate`.
+    OfferDraw,
 
     PlayLand {
         object: ObjectId,
@@ -246,6 +251,7 @@ impl Action {
         match self {
             Action::PassPriority => "pass",
             Action::Concede => "concede",
+            Action::OfferDraw => "offer draw",
             Action::PlayLand { .. } => "play land",
             Action::CastSpell { .. } => "cast",
             Action::ActivateAbility { .. } => "activate",

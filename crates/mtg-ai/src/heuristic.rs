@@ -55,6 +55,18 @@ const WASTED_REMOVAL: i64 = 900;
 /// Mirar o próprio material com efeito hostil quase nunca é o que se quer.
 const SELF_HARM: i64 = 5_000;
 
+/// Abaixo deste placar `accepts_draw` aceita empate: a posição está clara e
+/// inequivocamente perdida, não só "uma troca ruim". Reaproveita a mesma
+/// escala calibrada de `eval::evaluate` em vez de inventar um número do zero
+/// — três vezes `LETHAL_THREAT` (2.700) é mais pesado que o próprio termo de
+/// "vou morrer no próximo ataque" sozinho, então só dispara quando o material
+/// JÁ está muito atrás por cima da ameaça de morte, não numa única troca
+/// isolada (qualquer partida tem várias). Aceitar empate cedo demais destrói
+/// a força medida do bot (88,5% contra aleatório, ver `Agent::is_human`);
+/// aceitar tarde demais é uma ferramenta que o bot nunca usa. Negativo porque
+/// `eval::evaluate` é positivo quando EU estou melhor (ver o comentário dela).
+const ACCEPT_DRAW_THRESHOLD: i64 = -3 * eval::LETHAL_THREAT;
+
 // ---------------------------------------------------------------------------
 // Bot
 // ---------------------------------------------------------------------------
@@ -64,11 +76,18 @@ pub struct HeuristicBot {
     /// Contador de decisões: entra no `jitter` para que duas decisões
     /// diferentes não recebam exatamente o mesmo ruído de desempate.
     decisions: u64,
+    /// O próprio assento nesta partida — só `accepts_draw` precisa disto.
+    /// `bot_by_name` (`bots.rs`) constrói o bot sem saber ainda em que
+    /// cadeira ele vai sentar; a resposta chega sozinha na primeira `decide`
+    /// de verdade, porque `Game::ask` (`engine/mod.rs`) só chama `decide` no
+    /// agente que ocupa `request.player()` — então todo `me` calculado ali é
+    /// sempre o próprio assento. `None` até essa primeira vez.
+    seat: Option<PlayerId>,
 }
 
 impl HeuristicBot {
     pub fn new(seed: u64) -> HeuristicBot {
-        HeuristicBot { seed, decisions: 0 }
+        HeuristicBot { seed, decisions: 0, seat: None }
     }
 }
 
@@ -107,12 +126,28 @@ impl Agent for HeuristicBot {
         let Some(me) = request.player() else {
             return first.clone();
         };
+        self.seat = Some(me);
         let s = snapshot_for(game, me, request);
         let ctx = Ctx { game, s: &s, me, request };
         pick_best(legal, self.seed, self.decisions, |action| score(&ctx, action))
     }
 
     fn on_game_end(&mut self, _game: &Game, _outcome: GameOutcome) {}
+
+    /// Aceita empate quando a posição está clara e inequivocamente perdida
+    /// (ver `ACCEPT_DRAW_THRESHOLD`) — mesmo avaliador estático que decide
+    /// toda outra jogada, não uma heurística nova escrita só para isto.
+    fn accepts_draw(&mut self, game: &Game) -> bool {
+        let Some(me) = self.seat else {
+            // Nunca teve uma `decide` de verdade nesta partida ainda — sem
+            // saber o próprio assento não há como montar `Snapshot::from_game`.
+            // Recusar é o lado seguro: um bot que não tem leitura nenhuma da
+            // posição não tem base para dizer que está perdendo.
+            return false;
+        };
+        let s = Snapshot::from_game(game, me);
+        eval::evaluate(&s) <= ACCEPT_DRAW_THRESHOLD
+    }
 }
 
 /// Varre a lista uma vez e devolve o **primeiro** máximo estrito. Empate
@@ -231,6 +266,14 @@ fn score_priority(ctx: &Ctx, action: &Action) -> i64 {
         }
         // Conceder nunca é a jogada.
         Action::Concede => -WIN_BONUS,
+        // `enumerate_priority` só oferece isto ao assento humano
+        // (`Agent::is_human`), então o bot nunca vê `OfferDraw` de verdade
+        // aqui — decisão de empate dele é `accepts_draw`, lida direto da
+        // posição, não desta varredura por nota. A nota só existe para não
+        // cair no catch-all silencioso se essa porta um dia se abrir: empate
+        // por profundidade de busca não é a mesma pergunta que "a posição
+        // está perdida", então vale tão pouco quanto conceder.
+        Action::OfferDraw => -WIN_BONUS,
         _ => 0,
     }
 }
@@ -802,6 +845,9 @@ pub(crate) fn lookahead_score(ctx: &Ctx, action: &Action) -> i64 {
         // busca rasa precisa desta exceção, senão nunca desenvolve mana.
         Action::PlayLand { .. } => LAND_SCORE,
         Action::Concede => -WIN_BONUS,
+        // Mesma razão do `score_priority` acima: `GreedyBot` também não é o
+        // assento que recebe `OfferDraw` de verdade.
+        Action::OfferDraw => -WIN_BONUS,
         Action::Attack { .. } | Action::Block { .. } => score_combat_declaration(ctx, action),
         _ => {
             let delta = ctx.delta(action);

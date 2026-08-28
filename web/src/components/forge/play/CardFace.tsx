@@ -25,7 +25,7 @@
  * fora) abririam dois popups ao mesmo tempo. Este componente é o único dono
  * do hover-zoom agora, em qualquer dos dois estados (fallback ou imagem).
  */
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView } from '../../../types/protocol'
@@ -66,7 +66,24 @@ export interface CardFaceProps {
   onSelect?: () => void
 }
 
-export function CardFace({
+/**
+ * `React.memo` com o comparador PADRÃO (raso), de propósito — é o caso
+ * crítico do defeito medido (uma instância por carta, custo de estilo alto,
+ * até dezenas na mesa ao mesmo tempo). Um comparador próprio faria igualdade
+ * PROFUNDA de `card` para compensar props instáveis, e isso é a armadilha:
+ * comparar campo a campo custa tanto quanto o hover que se quer evitar —
+ * escala com o tamanho de `CardView`, por carta, a cada quadro.
+ *
+ * O que faz a comparação rasa bastar é a REFERÊNCIA de `card` já vir estável:
+ * `matchState.ts::stableCard` devolve o mesmo objeto de quadro em quadro
+ * enquanto o conteúdo da carta não muda, então "carta igual" e "mesma
+ * referência" já são a mesma pergunta antes de chegar aqui. O único prop de
+ * objeto além de `card` é `style`; `CardPanel.tsx` memoiza esse valor por
+ * `rect.w`, então também chega estável. O resto (`size`, `fill`,
+ * `detailOnHover`, `className`, `interactive`) são primitivos — comparação
+ * por valor já é o que `Object.is` faz.
+ */
+export const CardFace = memo(function CardFace({
   card,
   size,
   fill = false,
@@ -227,7 +244,7 @@ export function CardFace({
       {anchor !== null ? <CardDetail card={card} anchor={anchor} /> : null}
     </div>
   )
-}
+})
 
 /**
  * Rótulo acessível da carta. Réplica compacta de `describe()` em

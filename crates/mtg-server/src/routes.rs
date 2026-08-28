@@ -828,6 +828,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             // chamado de dentro do agente humano), porque é ele quem tem a
             // regra — o servidor só encaminha identificadores.
             Ok(ClientMessage::DeclareAttack { seq, assignments }) => {
+                warn!(seq, pares = assignments.len(), "DIAG: declareAttack recebido no routes");
                 encaminhar_resposta(
                     &out_tx,
                     &mut respostas,
@@ -1065,8 +1066,13 @@ async fn encaminhar_resposta(
     match respostas.as_ref() {
         Some(tx) => {
             if tx.send(resposta).is_err() {
-                // A partida acabou e o agente foi dropado. Silêncio: o
-                // cliente respondeu tarde, não errou.
+                // A partida acabou e o agente foi dropado. Não é erro do
+                // cliente — ele respondeu tarde — então continua sem
+                // `ServerFrame::Error`. Mas DEIXA RASTRO: sem o log, uma
+                // resposta que evapora aqui é indistinguível de uma que o
+                // agente ignorou por `seq`, e as duas exigem investigações
+                // completamente diferentes.
+                warn!("resposta do cliente chegou depois do fim da partida; descartada");
                 *respostas = None;
             }
         }
@@ -1464,6 +1470,34 @@ mod tests {
 
     /// Cliente antigo manda `deckA`/`deckB` e mais nada. Se isto quebrar, a
     /// versão publicada da UI para de iniciar partida sem aviso de compilador.
+    /// O FIO DO ATAQUE, capturado do navegador em 28/08/2026 e colado aqui
+    /// sem editar uma vírgula.
+    ///
+    /// O jogador clicava "Confirmar ataque (1)", o cliente mandava isto, e o
+    /// servidor não respondia nada — nem `Rejected`, nem `Error`. Este teste
+    /// separa as duas explicações possíveis: ou a mensagem não desserializa
+    /// (e o bug é de contrato), ou desserializa (e o bug é depois). Sem ele a
+    /// investigação fica escolhendo hipótese por gosto.
+    #[test]
+    fn declare_attack_do_navegador_desserializa() {
+        let raw = r#"{"type":"declareAttack","seq":4,"assignments":[[25,{"Player":1}]]}"#;
+        match serde_json::from_str::<ClientMessage>(raw) {
+            Ok(ClientMessage::DeclareAttack { seq, assignments }) => {
+                assert_eq!(seq, 4, "o seq tem que atravessar o fio intacto");
+                assert_eq!(
+                    assignments,
+                    vec![(
+                        mtg_core::ids::ObjectId(25),
+                        mtg_core::event::Defender::Player(mtg_core::ids::PlayerId(1))
+                    )],
+                    "o par (criatura, defensor) tem que chegar exatamente como saiu do cliente"
+                );
+            }
+            Ok(outra) => panic!("desserializou como outra variante: {outra:?}"),
+            Err(err) => panic!("o frame REAL do navegador não desserializa: {err}"),
+        }
+    }
+
     #[test]
     fn start_antigo_continua_desserializando() {
         let raw = r#"{"type":"start","deckA":"goblin-onslaught","deckB":"azorius-control","seed":9}"#;

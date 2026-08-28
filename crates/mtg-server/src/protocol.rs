@@ -233,6 +233,18 @@ pub enum ServerFrame {
         seq: u64,
         message: String,
     },
+    /// Aviso best-effort, sem pergunta nem erro: a prioridade do assento
+    /// `player` passou em SILÊNCIO (nenhuma escolha possível — `human.rs::
+    /// vale_perguntar` devolveu `false`) enquanto havia mana no pool, que CR
+    /// 500.4 esvazia ao fim do passo sem avisar ninguém. Sem isto o relato
+    /// era "virei 3 land e do nada acabou o meu turno": o motor estava
+    /// CERTO em não perguntar (não havia escolha de verdade), só a tela não
+    /// sabia dizer por quê o turno tinha andado sozinho. Não fecha nem abre
+    /// pergunta — a `seq` em aberto (se houver) continua exatamente a mesma.
+    Notice {
+        player: usize,
+        message: String,
+    },
 }
 
 /// Uma opção legal, já rotulada pelo servidor.

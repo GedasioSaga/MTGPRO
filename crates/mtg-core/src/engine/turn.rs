@@ -772,6 +772,21 @@ pub fn give_priority(game: &mut Game) {
                 // Desistir é uma ação: a sequência de passes recomeça.
                 game.state.consecutive_passes = 0;
             }
+            Action::OfferDraw => {
+                // CR 104.4a — precisa de unanimidade entre quem ainda está na
+                // mesa. `resolver_oferta_de_empate` já exclui `player` (é
+                // quem propôs, não quem responde) e para no primeiro "não".
+                if game.resolver_oferta_de_empate(player) {
+                    force_draw(game, "empate acordado");
+                } else {
+                    game.state
+                        .push_log("oferta de empate recusada".to_string(), Some(player));
+                }
+                // Propor é uma ação, aceita ou não: a sequência de passes
+                // recomeça e a prioridade continua com quem ofereceu — mesmo
+                // tratamento do braço de `Concede` acima.
+                game.state.consecutive_passes = 0;
+            }
             other => {
                 if let Err(err) = cast::execute(game, player, other) {
                     game.state
@@ -794,7 +809,7 @@ fn empty_mana_pools(game: &mut Game) {
     }
 }
 
-fn alive_count(state: &GameState) -> usize {
+pub(crate) fn alive_count(state: &GameState) -> usize {
     state.players.iter().filter(|p| !p.has_lost).count()
 }
 

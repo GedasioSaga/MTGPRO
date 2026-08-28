@@ -163,22 +163,50 @@ pub enum MatchEvent {
 impl MatchEvent {
     /// Duração sugerida da animação, em milissegundos. A UI pode ignorar, mas
     /// ter o ritmo definido no motor mantém desktop e mobile sincronizados.
+    ///
+    /// **Os valores caíram ~3× em 27/08/2026, e o motivo é que o produto
+    /// mudou.** Esta tabela foi calibrada quando o MTGPRO era um simulador
+    /// que se ASSISTE: dois bots jogando, o humano olhando. Ali, pausa longa
+    /// é ritmo — dá tempo de ler o que aconteceu.
+    ///
+    /// Hoje o humano SENTA na mesa, e a mesma pausa vira espera. Num turno
+    /// tranquilo o ritmo antigo somava `900` de `TurnStart` mais doze
+    /// `StepChange` de `220` — quase 4 segundos parado por turno, por
+    /// jogador, sem nada acontecendo na tela. O relato foi "as animações são
+    /// lentas" e "EXTREMAMENTE TRAVADO".
+    ///
+    /// E metade dessa espera pagava por animação que **não existe mais**: a
+    /// `FxLayer` saiu da mesa no mesmo dia (banner de turno, vinheta, tremor,
+    /// partícula — nada disso está no Forge desktop). `TurnStart` esperava
+    /// 900 ms pela faixa que anunciava o turno; a faixa foi apagada, então a
+    /// espera passou a ser por tela nenhuma. Por isso ele é o que mais cai.
+    ///
+    /// O que a duração ainda compra, e por isso não vai a zero: o tempo de
+    /// LER a mesa mudar. Carta que entra, criatura que morre, vida que muda —
+    /// tudo isso precisa de um instante para o olho registrar, ou a partida
+    /// vira um piscar. A ordem relativa entre os eventos foi preservada:
+    /// quanto mais consequência o evento tem, mais tempo ele segura.
+    ///
+    /// Quem quiser mais lento ainda tem o controle de velocidade do dock
+    /// (`0,5×` a `8×`, `matchStore::clampSpeed`), que divide estes valores.
     pub fn suggested_duration_ms(&self) -> u32 {
         match self {
-            MatchEvent::TurnStart { .. } => 900,
-            MatchEvent::StepChange { .. } => 220,
-            MatchEvent::SpellCast { .. } => 700,
-            MatchEvent::SpellResolved { .. } => 450,
-            MatchEvent::SpellCountered { .. } => 650,
-            MatchEvent::AbilityTriggered { .. } => 600,
-            MatchEvent::CardMoved { .. } | MatchEvent::CardDrawn { .. } => 380,
-            MatchEvent::AttackersDeclared { .. } => 800,
-            MatchEvent::BlockersDeclared { .. } => 700,
-            MatchEvent::DamageDealt { .. } | MatchEvent::DamageToPlayer { .. } => 520,
-            MatchEvent::LifeChanged { .. } => 400,
-            MatchEvent::Died { .. } | MatchEvent::Destroyed { .. } => 600,
-            MatchEvent::GameOver { .. } => 1600,
-            _ => 260,
+            MatchEvent::TurnStart { .. } => 260,
+            MatchEvent::StepChange { .. } => 90,
+            MatchEvent::SpellCast { .. } => 260,
+            MatchEvent::SpellResolved { .. } => 180,
+            MatchEvent::SpellCountered { .. } => 240,
+            MatchEvent::AbilityTriggered { .. } => 220,
+            MatchEvent::CardMoved { .. } | MatchEvent::CardDrawn { .. } => 150,
+            MatchEvent::AttackersDeclared { .. } => 280,
+            MatchEvent::BlockersDeclared { .. } => 260,
+            MatchEvent::DamageDealt { .. } | MatchEvent::DamageToPlayer { .. } => 200,
+            MatchEvent::LifeChanged { .. } => 160,
+            MatchEvent::Died { .. } | MatchEvent::Destroyed { .. } => 220,
+            // O fim da partida continua sendo um MOMENTO, não um evento —
+            // é a única pausa que o jogador quer que exista.
+            MatchEvent::GameOver { .. } => 900,
+            _ => 100,
         }
     }
 }

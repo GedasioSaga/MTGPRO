@@ -235,10 +235,34 @@ impl HumanAgent {
                     return Some(index)
                 }
                 Resposta::ArmarParada { passo, armar } => self.aplicar_parada(passo, armar),
-                // Índice fora da faixa, pergunta velha, ou resposta de
-                // combate chegando fora de uma requisição de combate: descarta
-                // e segue esperando o que serve.
-                _ => {}
+                // DUAS falhas diferentes caem aqui, e confundi-las manda o
+                // aviso errado para o jogador:
+                //
+                // - `seq` DIFERENTE: a resposta chegou depois de o prazo ter
+                //   estourado e a reserva ter decidido. Culpa do relógio, não
+                //   dele — ver `avisar_resposta_atrasada`.
+                // - `seq` IGUAL e índice fora da faixa: o cliente mandou uma
+                //   posição que não existe no cardápio. Isso é defeito de
+                //   cliente, a pergunta continua aberta, e dizer "você
+                //   respondeu tarde" seria mentira. Recusa observável.
+                Resposta::Escolha { seq: s, .. } if s != seq => {
+                    self.avisar_resposta_atrasada(s, seq)
+                }
+                Resposta::Escolha { index, .. } => {
+                    warn!(index, opcoes, seq, "índice fora do cardápio");
+                    self.rejeitar(seq, "opção inexistente no cardápio desta pergunta");
+                }
+                Resposta::Ataque { seq: s, .. } | Resposta::Bloqueio { seq: s, .. }
+                    if s != seq =>
+                {
+                    self.avisar_resposta_atrasada(s, seq)
+                }
+                // Atribuição de combate numa pergunta que NÃO é de combate,
+                // com o `seq` certo: o cliente respondeu a coisa errada.
+                Resposta::Ataque { .. } | Resposta::Bloqueio { .. } => {
+                    warn!(seq, "atribuição de combate fora de requisição de combate");
+                    self.rejeitar(seq, "esta pergunta não é de combate");
+                }
             }
         }
     }
@@ -264,6 +288,7 @@ impl HumanAgent {
         seq: u64,
         legal: &[Action],
     ) -> Option<Action> {
+        warn!(seq, "DIAG: esperar_combate aguardando");
         let prazo = Instant::now() + self.limite;
         loop {
             match self.proxima_resposta(prazo)? {
@@ -271,23 +296,38 @@ impl HumanAgent {
                 Resposta::Escolha { seq: s, index } if s == seq && index < legal.len() => {
                     return Some(legal[index].clone());
                 }
-                Resposta::Escolha { .. } => {}
+                // DESCARTE COM RASTRO. Estes três braços existem para ignorar
+                // resposta de uma pergunta ANTERIOR — legítimo, e por isso
+                // eles não recusam nem avisam o cliente. Mas descartar em
+                // silêncio ABSOLUTO custou uma noite de depuração em
+                // 28/08/2026: o jogador clicava "Confirmar ataque", a
+                // mensagem chegava íntegra ao servidor, e a única pista era o
+                // `humano não respondeu em 120s` dois minutos depois. Sem o
+                // log, não havia como distinguir "seq velha, ignorei certo" de
+                // "seq nova que eu deveria ter aceito".
+                Resposta::Escolha { seq: s, .. } => self.avisar_resposta_atrasada(s, seq),
                 Resposta::Ataque { seq: s, assignments } if s == seq => {
                     let tentativa = Action::Attack { assignments };
                     match game.validate_combat_action(request, &tentativa) {
                         Some(valida) => return Some(valida),
-                        None => self.rejeitar(seq, "atribuição de ataque ilegal"),
+                        None => {
+                            warn!(seq, "atribuição de ataque recusada pela validação");
+                            self.rejeitar(seq, "atribuição de ataque ilegal");
+                        }
                     }
                 }
-                Resposta::Ataque { .. } => {}
+                Resposta::Ataque { seq: s, .. } => self.avisar_resposta_atrasada(s, seq),
                 Resposta::Bloqueio { seq: s, assignments } if s == seq => {
                     let tentativa = Action::Block { assignments };
                     match game.validate_combat_action(request, &tentativa) {
                         Some(valida) => return Some(valida),
-                        None => self.rejeitar(seq, "atribuição de bloqueio ilegal"),
+                        None => {
+                            warn!(seq, "atribuição de bloqueio recusada pela validação");
+                            self.rejeitar(seq, "atribuição de bloqueio ilegal");
+                        }
                     }
                 }
-                Resposta::Bloqueio { .. } => {}
+                Resposta::Bloqueio { seq: s, .. } => self.avisar_resposta_atrasada(s, seq),
             }
         }
     }
@@ -327,6 +367,57 @@ impl HumanAgent {
         let quadro = ServerFrame::Rejected { seq, message: motivo.to_string() };
         let _ = self.saida.blocking_send(quadro);
     }
+
+    /// A resposta chegou para uma pergunta que JÁ FECHOU. Avisa, em vez de
+    /// engolir.
+    ///
+    /// Como isso acontece: o prazo de resposta é de 120s
+    /// (`LIMITE_PADRAO`). Estourado, a reserva decide, o motor segue, e a
+    /// pergunta seguinte ganha um `seq` novo. Se o jogador clicar depois
+    /// disso — porque a tela ainda mostra o prompt velho — a resposta chega
+    /// com o `seq` antigo e cai nos braços de descarte de `esperar`/
+    /// `esperar_combate`.
+    ///
+    /// Até 28/08/2026 esse descarte era **absolutamente mudo**: nada voltava
+    /// ao cliente, nada ia para o log. Da cadeira do jogador o efeito era
+    /// "cliquei em Confirmar ataque e não aconteceu nada", indistinguível de
+    /// botão quebrado — e foi assim que o defeito chegou até mim, depois de
+    /// uma noite de investigação por eliminação.
+    ///
+    /// `Notice` e não `Rejected`: `Rejected` significa "a pergunta `seq`
+    /// continua aberta, tente de novo", e aqui ela justamente não continua. O
+    /// que o jogador precisa saber é que perdeu a vez naquela decisão.
+    fn avisar_resposta_atrasada(&self, recebida: u64, esperada: u64) {
+        warn!(recebida, esperada, "resposta de pergunta já encerrada; avisando o cliente");
+        let quadro = ServerFrame::Notice {
+            player: self.assento,
+            message: "Sua resposta chegou tarde: o tempo daquela decisão acabou e um bot \
+                      decidiu por você. A partida já seguiu."
+                .to_string(),
+        };
+        let _ = self.saida.blocking_send(quadro);
+    }
+
+    /// O aviso do defeito relatado "virei 3 land e do nada acabou o meu
+    /// turno" (ver o comentário grande no topo do arquivo). Chamado só do
+    /// caminho SILENCIOSO de `decide` — `vale_perguntar` já devolveu `false`,
+    /// então esta é exatamente a passagem de prioridade que não vira
+    /// pergunta nenhuma. Best-effort e sem retorno, igual a `rejeitar`: se o
+    /// socket já morreu não há para quem avisar, e isso não é motivo para
+    /// interromper a decisão.
+    fn avisar_mana_perdida_em_silencio(&self, game: &Game) {
+        let Some(estado) = game.state.players.get(self.assento) else { return };
+        if !vale_avisar_mana_perdida(&estado.mana_pool) {
+            return;
+        }
+        let quadro = ServerFrame::Notice {
+            player: self.assento,
+            message: "Prioridade passou sozinha com mana no pool — ela se perde ao fim \
+                       do passo (CR 500.4) e não havia mais nada para gastar nela agora."
+                .to_string(),
+        };
+        let _ = self.saida.blocking_send(quadro);
+    }
 }
 
 impl Agent for HumanAgent {
@@ -351,6 +442,7 @@ impl Agent for HumanAgent {
         let parada_armada = self.paradas_armadas.contains(&game.state.step);
 
         if !vale_perguntar(legal, parada_armada) {
+            self.avisar_mana_perdida_em_silencio(game);
             return legal.first().cloned().unwrap_or(Action::PassPriority);
         }
 
@@ -584,7 +676,40 @@ fn dobrar_opcoes(
 /// preferência sobre a regra de base, com `||`. Não é perguntar por
 /// perguntar à toa: é o jogador que pediu, ao armar.
 fn vale_perguntar(legal: &[Action], parada_armada: bool) -> bool {
-    legal.len() > 1 || parada_armada
+    acoes_de_jogo(legal) > 1 || parada_armada
+}
+
+/// Quantas ações da lista são de JOGO — as que mudam a partida.
+///
+/// `Action::OfferDraw` não conta, e ignorá-la aqui é obrigatório, não uma
+/// preferência. Ela é enumerada em TODA janela de prioridade do assento humano
+/// (`cast::enumerate_priority`), então contá-la faria `legal.len()` nunca mais
+/// valer 1 — e `vale_perguntar` passaria a devolver `true` em todo passo de
+/// todo turno, inclusive Untap, Upkeep e Draw, onde não há absolutamente nada
+/// a decidir.
+///
+/// Foi exatamente o que aconteceu em 28/08/2026, medido na tela: o jogador
+/// levou uma pergunta no passo de compra cujo único botão era "Propor
+/// empate". É o afogamento que o comentário de `Cena` mediu em 64 perguntas
+/// por 14 turnos, de volta por uma porta nova.
+///
+/// Propor empate continua disponível: quando o motor pergunta por um motivo
+/// REAL, a opção está lá na lista, no fim. O que ela não pode é ser o motivo
+/// da pergunta.
+fn acoes_de_jogo(legal: &[Action]) -> usize {
+    legal.iter().filter(|a| !matches!(a, Action::OfferDraw)).count()
+}
+
+/// `true` quando vale mandar `ServerFrame::Notice` de mana perdida
+/// (`HumanAgent::avisar_mana_perdida_em_silencio`): só quando o pool tem
+/// alguma coisa. Pool vazio não perde nada ao fim do passo, e avisar ali
+/// seria ruído sem motivo — o mesmo cuidado de `vale_perguntar` contra o
+/// dilúvio de perguntas, aplicado a avisos.
+///
+/// Função pura, separada do envio do frame, para ser testável sem montar um
+/// `Game` — mesmo padrão de `dobrar_opcoes`.
+fn vale_avisar_mana_perdida(pool: &mtg_core::ManaPool) -> bool {
+    !pool.is_empty()
 }
 
 /// Identidade de uma cena "só mana": `Some(fontes)` quando `legal` não tem
@@ -605,6 +730,12 @@ fn cardapio_so_mana(
     for acao in legal {
         match acao {
             Action::PassPriority => {}
+            // Mesma razão de `acoes_de_jogo`: `OfferDraw` aparece em TODA
+            // janela do humano, e sem esta linha o `_ => return None` abaixo
+            // fazia esta função devolver `None` sempre — matando a supressão
+            // de mana-pura inteira (`mana_only_passou_em`) e trazendo de volta
+            // o afogamento do defeito 8, uma pergunta "quer tapar?" por passo.
+            Action::OfferDraw => {}
             Action::ActivateManaAbility { source, index, color } => {
                 fontes.push((*source, *index, *color));
             }
@@ -664,6 +795,7 @@ fn rotular(game: &Game, acao: &Action) -> String {
     match acao {
         Action::PassPriority => "Passar".to_string(),
         Action::Concede => "Conceder".to_string(),
+        Action::OfferDraw => "Propor empate".to_string(),
         Action::PlayLand { object, .. } => format!("Jogar {}", nome(game, *object)),
         Action::CastSpell { object, targets, x, modes, .. } => {
             format!(
@@ -902,6 +1034,7 @@ fn objetos_de(acao: &Action) -> Vec<u32> {
         }
         Action::PassPriority
         | Action::Concede
+        | Action::OfferDraw
         | Action::Mulligan
         | Action::KeepHand
         | Action::Confirm { .. }
@@ -1023,6 +1156,45 @@ mod tests {
         );
     }
 
+    /// ESTES DOIS RÓTULOS SÃO CONTRATO COM A TELA, não texto solto.
+    ///
+    /// `web/src/components/forge/ForgeMatch.tsx` liga o modo de combate
+    /// comparando `choice.prompt` com estas strings exatas. Precisa comparar
+    /// porque estar no PASSO `DeclareAttackers` não significa que o motor
+    /// esteja pedindo atacantes — no mesmo passo o jogador recebe janelas de
+    /// prioridade comuns, e sem criatura apta a requisição nem acontece.
+    ///
+    /// Sem este teste, renomear a pergunta aqui quebraria o combate na tela
+    /// em silêncio: o cliente pararia de abrir o modo, ou pior, voltaria a
+    /// abri-lo na pergunta errada — que foi o defeito relatado em 28/08/2026
+    /// ("Recusado: esta pergunta não é de combate", com o campo vazio).
+    ///
+    /// O acoplamento por string é a solução POSSÍVEL hoje, não a boa: o certo
+    /// é `ChoiceFrame` carregar o tipo da requisição num campo próprio. Até
+    /// lá, este teste é o que segura a ponta.
+    #[test]
+    fn rotulo_das_perguntas_de_combate_e_contrato_com_a_tela() {
+        let atacantes = Request::DeclareAttackers {
+            player: mtg_core::ids::PlayerId::P0,
+            eligible: Vec::new(),
+        };
+        let bloqueadores = Request::DeclareBlockers {
+            player: mtg_core::ids::PlayerId::P0,
+            attackers: Vec::new(),
+            eligible: Vec::new(),
+        };
+        assert_eq!(
+            perguntar(&atacantes),
+            "Declarar atacantes",
+            "ForgeMatch.tsx compara com esta string para abrir o modo de ataque"
+        );
+        assert_eq!(
+            perguntar(&bloqueadores),
+            "Declarar bloqueadores",
+            "ForgeMatch.tsx compara com esta string para abrir o modo de bloqueio"
+        );
+    }
+
     #[test]
     fn uma_acao_legal_nao_pergunta() {
         // O dilúvio de prioridade morre aqui: é justamente nos momentos
@@ -1030,6 +1202,30 @@ mod tests {
         assert!(!vale_perguntar(&[Action::PassPriority], false));
         assert!(!vale_perguntar(&[], false));
         assert!(vale_perguntar(&[Action::PassPriority, Action::Mulligan], false));
+    }
+
+    /// REGRESSÃO de 28/08/2026, relatada da tela: no passo de compra apareceu
+    /// uma pergunta cujo único botão era "Propor empate".
+    ///
+    /// `Action::OfferDraw` é enumerada em TODA janela de prioridade do assento
+    /// humano, então contá-la fazia `legal.len()` nunca mais valer 1 e o motor
+    /// perguntava em todo passo de todo turno. Este teste é o que impede a
+    /// porta de reabrir: passar a ser a ÚNICA companhia de `PassPriority` não
+    /// pode transformar um momento morto em pergunta.
+    #[test]
+    fn propor_empate_sozinha_nao_transforma_momento_morto_em_pergunta() {
+        assert!(
+            !vale_perguntar(&[Action::PassPriority, Action::OfferDraw], false),
+            "passar e propor empate não é decisão: é o mesmo momento morto de antes"
+        );
+        // Mas uma ação de jogo DE VERDADE ao lado continua perguntando, e a
+        // oferta segue na lista para quem quiser usá-la.
+        assert!(vale_perguntar(
+            &[Action::PassPriority, Action::OfferDraw, Action::Mulligan],
+            false
+        ));
+        // E a parada armada continua vencendo tudo (defeito 11).
+        assert!(vale_perguntar(&[Action::PassPriority, Action::OfferDraw], true));
     }
 
     /// O CORAÇÃO do defeito 11: sem o segundo parâmetro, uma parada armada
@@ -1041,6 +1237,18 @@ mod tests {
     fn parada_armada_pergunta_mesmo_com_uma_acao_so() {
         assert!(vale_perguntar(&[Action::PassPriority], true));
         assert!(vale_perguntar(&[], true));
+    }
+
+    /// Defeito relatado "virei 3 land e do nada acabou o meu turno": só
+    /// avisa quando há de fato mana a perder. Cobre a borda (pool vazio, o
+    /// caso comum — nenhuma fonte tapada) e o caso típico (uma fonte de
+    /// vermelho tapada e não gasta).
+    #[test]
+    fn avisa_mana_perdida_so_quando_o_pool_tem_algo() {
+        assert!(!vale_avisar_mana_perdida(&mtg_core::ManaPool::default()));
+        let mut cheio = mtg_core::ManaPool::default();
+        cheio.add(Some(mtg_core::Color::Red), 1);
+        assert!(vale_avisar_mana_perdida(&cheio));
     }
 
     #[test]
@@ -1307,6 +1515,30 @@ mod tests {
         );
     }
 
+    /// A MESMA regressão de 28/08/2026, pelo outro lado.
+    ///
+    /// `cardapio_so_mana` fecha com `_ => return None`, então `OfferDraw` na
+    /// lista fazia ela devolver `None` em toda cena — e `mana_only_passou_em`,
+    /// que é a supressão inteira do defeito 8, virou código morto sem que
+    /// nenhum teste acusasse. O sintoma seria uma pergunta "quer tapar?" por
+    /// passo, o turno inteiro, com todo terreno desvirado na mesa.
+    #[test]
+    fn propor_empate_nao_quebra_o_cardapio_de_mana_pura() {
+        let game = jogo_minimo();
+        let com_oferta =
+            [Action::PassPriority, Action::OfferDraw, ativar_mana(1, None)];
+        let sem_oferta = [Action::PassPriority, ativar_mana(1, None)];
+        assert_eq!(
+            cardapio_so_mana(&game, &com_oferta),
+            cardapio_so_mana(&game, &sem_oferta),
+            "a oferta de empate não é ação de mana nem ação de jogo: a cena é a MESMA com e sem ela"
+        );
+        assert!(
+            cardapio_so_mana(&game, &com_oferta).is_some(),
+            "com uma fonte desvirada e a pilha vazia, isto continua sendo cena de mana pura"
+        );
+    }
+
     /// Pilha não-vazia cancela a supressão: há algo real para reagir, e a
     /// resposta anterior ("não, obrigado") não fala sobre ISSO.
     #[test]
@@ -1517,6 +1749,46 @@ mod tests {
         let resultado = agente.esperar_combate(&game, &request, 1, &legal);
         assert_eq!(resultado, Some(Action::Attack { assignments: montado }));
         assert!(rx.try_recv().is_err(), "atribuição válida não gera Rejected");
+    }
+
+    /// CR 508.1d — declarar ZERO atacantes é resposta legítima, não estado
+    /// incompleto. É o "eu não quero atacar", e o jogador precisa conseguir
+    /// sair do passo de combate por ele.
+    ///
+    /// Relatado da tela em 28/08/2026: *"ficou perguntando para eu confirmar
+    /// o ataque mas não tem como confirmar ataque, eu não quero atacar"*. O
+    /// caminho estava certo do socket para baixo — este teste é o que garante
+    /// que continue: se `validate_attack_assignment` um dia passar a recusar
+    /// lista vazia, o jogador fica preso no passo de combate sem saída, e o
+    /// sintoma seria indistinguível de botão quebrado.
+    #[test]
+    fn esperar_combate_aceita_declarar_zero_atacantes() {
+        let (game, a1) = jogo_com_atacante();
+        let request = Request::DeclareAttackers {
+            player: mtg_core::ids::PlayerId::P0,
+            eligible: vec![a1],
+        };
+        let legal = game.legal_actions_for(&request);
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente =
+            HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        respondo
+            .send(Resposta::Ataque { seq: 1, assignments: Vec::new() })
+            .expect("canal de resposta vivo");
+
+        let resultado = agente.esperar_combate(&game, &request, 1, &legal);
+        assert_eq!(
+            resultado,
+            Some(Action::Attack { assignments: Vec::new() }),
+            "declarar zero atacantes tem que ser aceito — é como o jogador diz 'não vou atacar'"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "não atacar não é ilegal: nenhum Rejected pode sair, senão a tela trava no passo de combate"
+        );
     }
 
     /// O CORAÇÃO da recusa observável: uma atribuição ilegal (id inventado)

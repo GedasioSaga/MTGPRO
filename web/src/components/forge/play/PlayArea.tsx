@@ -7,7 +7,7 @@
  */
 
 import { AnimatePresence } from 'motion/react'
-import { useMemo, type ReactElement } from 'react'
+import { memo, useMemo, type ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
 import type { CardGrouping } from '../types'
@@ -41,7 +41,18 @@ export interface PlayAreaProps {
   onFocus?: (card: CardView | null) => void
 }
 
-export function PlayArea({
+/**
+ * `React.memo` de comparador PADRÃO — o defeito medido é 25 redesenhos por
+ * segundo mesmo com a mesa parada; a saída é fazer `cards` chegar com a MESMA
+ * referência de array nesses quadros. Isso é trabalho de `matchState.ts::
+ * stableList` (roda uma vez, no topo, por assento), não deste componente —
+ * duplicar a comparação de conteúdo aqui, por assento, a cada quadro, custaria
+ * o mesmo que redesenhar. Os demais props (`width`/`height` de `AutoSize`,
+ * `mirror`, `maxStackDepth`, `grouping`) já são primitivos, e `onFocus`/
+ * `choiceLinks`/`onCardChoice` já têm identidade estável em `ForgeMatch.tsx`
+ * (`useFocusStore`/`useMemo`/`useCallback`) — comparação rasa já basta.
+ */
+export const PlayArea = memo(function PlayArea({
   cards,
   width,
   height,
@@ -82,4 +93,4 @@ export function PlayArea({
       </div>
     </div>
   )
-}
+})

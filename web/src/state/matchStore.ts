@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { MatchSocket } from '../net/matchSocket'
 import type { MatchSocketStatus } from '../net/matchSocket'
 import { registrarFimDePartida } from '../components/profile/historico'
+import { esquecerMesa } from '../components/forge/matchState'
 import { suggestedDurationMs } from '../types/protocol'
 import type {
   CardView,
@@ -84,6 +85,13 @@ export interface MatchStore {
    * sem precisar lembrar de zerar o campo em todo caminho que troca `choice`.
    */
   rejected: { seq: number; message: string } | null
+  /**
+   * O último `ServerFrame::Notice` — um recado sem pergunta nem erro (hoje só
+   * o aviso de mana perdida em silêncio, `human.rs::avisar_mana_perdida_em_silencio`).
+   * `id` é um contador local (não vem do servidor) para quem exibe saber que
+   * é um recado NOVO mesmo que o texto se repita.
+   */
+  notice: { message: string; id: number } | null
 
   start: (setup: TableSetup) => void
   /** Responde a pergunta em aberto. `index` e posicao em `choice.options`. */
@@ -107,6 +115,9 @@ export interface MatchStore {
    * assento certo. Não responde pergunta nenhuma: é pedido de estado.
    */
   armStop: (seat: PlayerId, step: Step, armed: boolean) => void
+  /** Dispensa o recado atual. Quem mostra chama isto ao fechar (clique ou
+   *  temporizador) — o servidor não espera resposta nenhuma para `Notice`. */
+  dismissNotice: () => void
   pause: () => void
   resume: () => void
   setSpeed: (speed: number) => void
@@ -132,8 +143,29 @@ let pendingDone: DoneFrame | null = null
 // Fora da store pelo mesmo motivo que `pendingDone`: enquanto a fila de
 // eventos nao esvazia, isto nao e estado renderizavel — e um recado guardado.
 let pendingChoice: ChoiceFrame | null = null
+/** Fonte do `id` de `MatchStore.notice` — só cresce, nunca é lido de volta do
+ *  servidor. Existe para dois `Notice` seguidos com o MESMO texto ainda
+ *  contarem como recados diferentes para quem exibe (reiniciar o temporizador
+ *  de auto-esconder, por exemplo). */
+let noticeSeq = 0
 
-export const useMatchStore = create<MatchStore>((set, get) => ({
+/**
+ * Todo campo de DADO da store no estado de "nenhuma partida em cena".
+ *
+ * Existe como constante — e não escrito à mão duas vezes — porque `teardown`
+ * precisa devolver EXATAMENTE isto, e não devolvia. O defeito que isso
+ * corrige: `teardown` fechava o socket e limpava a fila, mas deixava
+ * `connection` no valor final da partida anterior (`done`/`live`). Como
+ * `hud/MatchSetup.tsx` só desenha o lobby quando `connection === 'idle'`,
+ * conceder → menu → "Duelo" caía direto na mesa MORTA da partida anterior,
+ * sem lobby e sem partida nova. Era o defeito relatado como "se eu concedo e
+ * aperto duelo de novo, ele só volta para a anterior".
+ *
+ * Os métodos ficam de fora de propósito: identidade de função é estável em
+ * Zustand e recriá-las a cada `teardown` invalidaria todo seletor que as
+ * guarda em dependência de efeito.
+ */
+const ESTADO_INICIAL = {
   view: null,
   cards: {},
   playerNames: [],
@@ -152,6 +184,24 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
   durationMs: 0,
   choice: null,
   rejected: null,
+  notice: null,
+} satisfies Omit<
+  MatchStore,
+  | 'start'
+  | 'answerChoice'
+  | 'declareAttack'
+  | 'declareBlock'
+  | 'armStop'
+  | 'dismissNotice'
+  | 'pause'
+  | 'resume'
+  | 'setSpeed'
+  | 'step'
+  | 'teardown'
+>
+
+export const useMatchStore = create<MatchStore>((set, get) => ({
+  ...ESTADO_INICIAL,
 
   start: (setup) => {
     const { format, seats, seed, speed } = setup
@@ -159,6 +209,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
     queue = []
     pendingDone = null
     pendingChoice = null
+    noticeSeq = 0
     socket?.close()
 
     set({
@@ -180,6 +231,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
       durationMs: 0,
       choice: null,
       rejected: null,
+      notice: null,
     })
 
     socket = new MatchSocket({
@@ -240,6 +292,8 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
     socket?.send({ type: 'armStop', seat, step, armed })
   },
 
+  dismissNotice: () => set({ notice: null }),
+
   pause: () => {
     if (!get().playing) return
     clearTimer()
@@ -276,6 +330,14 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
     queue = []
     pendingDone = null
     pendingChoice = null
+    // O estado RENDERIZÁVEL volta ao zero junto com o transporte. Antes só o
+    // transporte era desmontado, e a store guardava a mesa anterior inteira —
+    // `view`, `connection`, `outcome`. Ver `ESTADO_INICIAL`.
+    set({ ...ESTADO_INICIAL })
+    // E o cache de identidade da mesa também. Ele vive em módulo, fora de
+    // React, então nada o desmonta junto com a tela — sem isto, toda carta de
+    // toda partida da sessão fica retida até a aba recarregar.
+    esquecerMesa()
   },
 }))
 
@@ -328,6 +390,14 @@ function handleFrame(frame: ServerFrame, set: SetState, get: GetState): void {
       // animar", o jogador está olhando a mesa agora mesmo, esperando saber
       // por que o clique em OK não avançou.
       set({ rejected: { seq: frame.seq, message: frame.message } })
+      break
+
+    case 'notice':
+      // Igual a `rejected`: não passa pela fila de eventos. O jogador está
+      // olhando a mesa agora — não há nada para "esperar acabar de animar",
+      // e o recado (mana perdida) já é sobre algo que acabou de acontecer.
+      noticeSeq += 1
+      set({ notice: { message: frame.message, id: noticeSeq } })
       break
 
     case 'error':
@@ -579,4 +649,23 @@ const PASS_LABEL = 'Passar'
 export function findPassOption(choice: ChoiceFrame | null): ChoiceOption | null {
   if (choice === null) return null
   return choice.options.find((o) => o.label === PASS_LABEL && o.objects.length === 0) ?? null
+}
+
+/**
+ * Rótulo exato que `human.rs::rotular` devolve para `Action::OfferDraw` —
+ * mesma garantia de `PASS_LABEL` acima: é o valor fixo que o motor sempre
+ * manda para essa ação específica.
+ */
+const OFFER_DRAW_LABEL = 'Propor empate'
+
+/**
+ * A opção que propõe empate, dentro da pergunta em aberto — ou `null` quando
+ * esta pergunta não tem uma. Só existe durante `Priority`, e só para o
+ * assento humano com mais de um jogador vivo
+ * (`engine::cast::enumerate_priority`, defeito 8): nas demais perguntas, ou
+ * no assento do bot, a opção simplesmente não está em `choice.options`.
+ */
+export function findOfferDrawOption(choice: ChoiceFrame | null): ChoiceOption | null {
+  if (choice === null) return null
+  return choice.options.find((o) => o.label === OFFER_DRAW_LABEL && o.objects.length === 0) ?? null
 }

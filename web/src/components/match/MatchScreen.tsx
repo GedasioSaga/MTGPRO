@@ -1,9 +1,7 @@
 import { useEffect } from 'react'
 import type { ReactElement } from 'react'
 import { ForgeMatch } from '../forge/ForgeMatch'
-import { Hud } from '../hud/Hud'
 import { MatchSetup } from '../hud/MatchSetup'
-import { FxLayer } from '../../fx/FxLayer'
 import { useMatchStore } from '../../state/matchStore'
 
 /**
@@ -17,6 +15,35 @@ import { useMatchStore } from '../../state/matchStore'
  *
  * O teclado da partida mora hoje onde a decisão mora: `PromptPanel` trata
  * 1-9, Enter e Escape, porque é ele que sabe quais opções existem.
+ */
+
+/*
+ * A CAMADA DE EFEITOS E O HUD SAÍRAM DA MESA EM 27/08/2026.
+ *
+ * Não foi gosto: `FxLayer` estava ÓRFÃ da mesa do Forge. Ela posiciona cada
+ * efeito por `fx/fxAnchors.ts`, que procura `data-fx-card`, `data-fx-hand`,
+ * `data-fx-player`, `data-fx-stack` e `data-fx-steps` no DOM. Depois do porte,
+ * o único desses atributos que a mesa ainda emitia era `data-fx-shake` — os
+ * outros cinco só existem em `fx/FxDemo.tsx`, que é a tela de demonstração e
+ * não entra em partida nenhuma.
+ *
+ * Sem âncora, cada função de `fxAnchors` cai no palpite dela: `stepsRect()`
+ * devolve uma faixa de `6% × 46%` no meio do viewport, `handPoint()` chuta
+ * `90%` da altura, `cardRect()` chuta o centro da tela. O resultado eram
+ * efeitos desenhados em cima de nada — o "TURN 12" atravessando a tela e a
+ * coluna fantasma escrita "END COMBAT" que o usuário capturou em 27/08.
+ *
+ * E o Forge desktop não tem nada disso: nem banner de turno, nem vinheta, nem
+ * tremor de tela, nem partícula. Ele anuncia turno e passo na trilha de fases
+ * e no log do dock, que é onde a informação já mora aqui também. Manter a
+ * camada exigiria marcar cinco âncoras novas para reproduzir um efeito que a
+ * referência não faz.
+ *
+ * `Hud`/`Toast` saíram pelo mesmo motivo: aviso de conexão em balão flutuante
+ * sobre o tabuleiro é vocabulário da mesa antiga; no Forge isso é linha de log.
+ *
+ * O que NÃO saiu: `fx/particles/` continua vivo e é do `MenuScreen`, que o
+ * monta sozinho (`menu/MenuScreen.tsx:174`). Apagar o módulo quebraria o menu.
  */
 
 /*
@@ -47,12 +74,10 @@ export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement 
       {/* Sem `table-felt`: o feltro era da mesa antiga, que desenhava o tapete
           ela mesma. A tela do Forge é uma janela de painéis, e o fundo dela
           vive em `forge.css`. */}
-      <div className="app-shell__table" data-fx-shake>
+      <div className="app-shell__table">
         <ForgeMatch onVoltarAoMenu={onVoltarAoMenu} />
       </div>
 
-      <Hud />
-      <FxLayer />
       {/* A pergunta do jogador não é mais um painel flutuante por cima da
           mesa — mora no `PromptPanel` do Forge (`forge/panels/PromptPanel.tsx`),
           que é onde ela sempre devia estar. O `ChoicePanel` que cobria a mão

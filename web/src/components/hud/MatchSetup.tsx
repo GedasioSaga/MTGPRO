@@ -1,16 +1,18 @@
 import { clsx } from 'clsx'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import { fetchDecks, fetchFormats } from '../../net/api'
 import type { DeckInfo, FormatInfo } from '../../net/api'
 import { useMatchStore } from '../../state/matchStore'
 import { usePreferenciasStore } from '../../state/preferenciasStore'
 import type { SeatFrame } from '../../types/protocol'
+import { SKIN, TARGETING_ARROW_FALLBACK } from '../forge/skin'
+import type { SkinColor } from '../forge/skin'
 import { CardBrowser } from './CardBrowser'
 import { VoltarAoMenu } from '../nav/VoltarAoMenu'
-import { Divider } from '../ui/Divider'
 import { IconButton } from '../ui/IconButton'
+import './matchSetup.css'
 
 /**
  * Os decks de `crates/mtg-cards/src/decks.rs`, com o id no formato que o
@@ -94,6 +96,48 @@ const MAX_SEED = 0x7fffffff
 const MAX_SEATS = 4
 const SEAT_NUMERAL: readonly string[] = ['I', 'II', 'III', 'IV']
 
+/**
+ * A cor de identidade de cada assento, uma por aba/numeral/linha selecionada.
+ *
+ * Sourced de `skin.ts`, não inventada: `SKIN.ACTIVE` é o azul que já é "o"
+ * acento do Forge nesta base (mesmo tom da barra de rolagem em `forge.css`),
+ * e as outras três são `TARGETING_ARROW_FALLBACK` — as cores de seta de alvo
+ * que o skin não define e que foram medidas do screenshot de referência
+ * (`skin.ts`, comentário de `TARGETING_ARROW_FALLBACK`). Quatro cores porque
+ * `MAX_SEATS` é 4.
+ */
+const SEAT_TINT: readonly SkinColor[] = [
+  SKIN.ACTIVE,
+  TARGETING_ARROW_FALLBACK.normal,
+  TARGETING_ARROW_FALLBACK.combat,
+  TARGETING_ARROW_FALLBACK.planeswalker,
+]
+
+/** `style` com a custom property que `matchSetup.css` lê para tingir o assento. */
+interface SeatTintStyle extends CSSProperties {
+  '--seat-tint': string
+}
+
+/**
+ * A custom property, a partir de uma cor JÁ resolvida.
+ *
+ * Existe por um motivo de tipo, não de organização: TypeScript roda a checagem
+ * de propriedade EXCEDENTE em literal de objeto escrito direto no lugar do
+ * argumento. `style={{ '--seat-tint': x }}` é literal, e `--seat-tint` não
+ * existe em `CSSProperties`, então ele reprova — mesmo com `satisfies
+ * SeatTintStyle`, porque `satisfies` confere o tipo mas não desliga a checagem
+ * na atribuição seguinte. Passar pelo RETORNO de uma função mata a checagem,
+ * que é por isso que `seatTintStyle(index)` sempre funcionou nas outras três
+ * chamadas e só a linha da lista de baralho quebrava.
+ */
+function tintStyle(css: string): SeatTintStyle {
+  return { '--seat-tint': css }
+}
+
+function seatTintStyle(index: number): SeatTintStyle {
+  return tintStyle(SEAT_NUMERAL[index] !== undefined ? SEAT_TINT[index].css : SEAT_TINT[0].css)
+}
+
 /** Escolha de um assento. `commander` vazio = usa o da própria lista. */
 interface SeatChoice {
   deck: string
@@ -136,7 +180,23 @@ function deckViolations(deck: DeckInfo, slug: string): readonly string[] {
 }
 
 /**
- * Tela de abertura. Fica no lugar da mesa enquanto nenhuma partida começou
+ * A linha de descrição de um baralho na lista grande do centro. Ilegal fala
+ * primeiro — é o que impede a mesa de começar, então é a informação que mais
+ * importa naquele instante. Legal cai para o que a lista TEM: contagem de
+ * cartas e comandante, cada um só se o servidor mandou (`cardCount` e
+ * `commander` são opcionais — as listas embutidas de fallback não trazem
+ * `cardCount` nenhuma).
+ */
+function deckSubtitle(deck: DeckInfo, formatSlug: string): string {
+  const violations = deckViolations(deck, formatSlug)
+  if (violations.length > 0) return violations.join(' · ')
+  const parts: string[] = []
+  if (deck.cardCount !== undefined) parts.push(`${deck.cardCount} cartas`)
+  if (deck.commander !== null && deck.commander !== undefined) parts.push(`Comandante: ${deck.commander}`)
+  return parts.length > 0 ? parts.join(' · ') : 'Baralho legal neste formato'
+}
+
+/** Tela de abertura. Fica no lugar da mesa enquanto nenhuma partida começou
  * (`connection === 'idle'`) e some assim que `start` é chamado — quem controla
  * a partida a partir daí é o HUD.
  */
@@ -173,6 +233,10 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   // de abertura em vez de substitui-la: a escolha de baralho continua intacta
   // atras dela quando o usuario volta.
   const [browsing, setBrowsing] = useState(false)
+  // Qual assento o centro mostra agora. So apresentacao — o estado de cada
+  // assento (deck/bot/human/commander) continua vivo em `seats` mesmo fora
+  // de tela, exatamente como as quatro colunas simultaneas faziam antes.
+  const [activeSeat, setActiveSeat] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -228,6 +292,13 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   )
 
   const activeSeats = useMemo(() => seats.slice(0, seatCount), [seats, seatCount])
+
+  // O assento em foco no centro nunca pode apontar para fora da mesa atual —
+  // trocar de formato pode reduzir `seatCount` (Duelo tem so 2), e sem isto o
+  // centro ficaria mostrando um assento que a mesa nao tem mais.
+  useEffect(() => {
+    setActiveSeat((current) => Math.min(current, seatCount - 1))
+  }, [seatCount])
 
   /**
    * Troca de formato reescreve a mesa: o número de jogadores volta para dentro
@@ -302,6 +373,10 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   const fade = reduceMotion ? undefined : { duration: 0.26, ease: [0.16, 1, 0.3, 1] as const }
   const rise = (delay: number) =>
     reduceMotion ? undefined : { duration: 0.42, delay, ease: [0.16, 1, 0.3, 1] as const }
+  // Troca de aba de assento: acao de media frequencia (algumas vezes por
+  // sessao, nao dezenas por dia), entao ganha um deslize curto — abaixo de
+  // 300ms, ease-out por ser entrada em tela (emil-kowalski-ui-craft).
+  const seatSwap = reduceMotion ? undefined : { duration: 0.16, ease: [0.16, 1, 0.3, 1] as const }
 
   const commanderNames = useMemo(
     () =>
@@ -311,13 +386,32 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
     [decks],
   )
 
+  const size =
+    format.exactDeckSize !== null
+      ? `${format.exactDeckSize} cartas`
+      : `mínimo ${format.minDeckSize} cartas`
+
+  /**
+   * O assento em foco. O `??` cobre `activeSeat` fora de faixa depois de
+   * diminuir o número de jogadores.
+   *
+   * NÃO entra na condição de visibilidade da tela, e isso é deliberado. Ele
+   * entrava, e o efeito era que uma lista de assentos vazia — `/api/formats`
+   * devolvendo `maxPlayers <= 0` para algum formato, dado que o cliente não
+   * valida — apagava a tela INTEIRA, junto com o "Voltar ao menu". O usuário
+   * ficaria preso numa tela preta sem saída, que é o modo de falha exato que
+   * `MatchBooting` foi escrito para acabar. Visibilidade é do estado da
+   * conexão; assento ausente é problema do miolo, e o miolo resolve abaixo.
+   */
+  const seat: SeatChoice | undefined = activeSeats[activeSeat] ?? activeSeats[0]
+
   return (
     <>
       <AnimatePresence>
         {connection === 'idle' ? (
           <motion.div
             key="match-setup"
-            className="fixed inset-0 z-[200] grid place-items-center overflow-y-auto p-6"
+            className="matchSetup"
             initial={reduceMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 1.015 }}
@@ -328,99 +422,122 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
             <motion.form
               onSubmit={handleSubmit}
               aria-label="Configuração da partida"
-              className="glass relative w-full max-w-[1180px] rounded-2xl px-8 py-7 sm:px-10 [@media(max-height:900px)]:py-5"
+              className="matchSetup__shell"
               initial={reduceMotion ? false : { opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={rise(0.04)}
             >
-              <Poster live={live} format={format} seatCount={seatCount} />
+              <NavRail
+                formats={ordered}
+                selected={formatSlug}
+                onSelect={chooseFormat}
+                onVoltarAoMenu={onVoltarAoMenu}
+                browsing={browsing}
+              />
 
-              {serverError !== null ? <ServerRejection message={serverError} /> : null}
+              <div className="matchSetup__center">
+                <header className="matchSetup__header">
+                  <h1 className="matchSetup__title">Selecionar baralhos</h1>
+                  <p className="matchSetup__subtitle">
+                    {seatCount} bots, um baralho cada, nenhuma mão humana. {formatLabel(format)},{' '}
+                    {size}.
+                  </p>
+                  <span
+                    className={clsx('matchSetup__engineBadge', live && 'matchSetup__engineBadge--live')}
+                  >
+                    <span className="matchSetup__engineDot" aria-hidden="true" />
+                    {live ? 'Baralhos vindos do motor' : 'Motor offline — baralhos embutidos'}
+                  </span>
+                </header>
 
-              <div className="mt-6 flex flex-wrap items-end gap-6">
-                <FormatField
-                  formats={ordered}
-                  selected={formatSlug}
-                  onSelect={chooseFormat}
-                />
-                <PlayerCountField
-                  value={seatCount}
-                  min={format.minPlayers}
-                  max={format.maxPlayers}
-                  onChange={setSeatCount}
-                />
+                {serverError !== null ? <ServerRejection message={serverError} /> : null}
+
+                <div className="matchSetup__seatTabs" role="tablist" aria-label="Assento em edição">
+                  {activeSeats.map((entry, index) => (
+                    <button
+                      key={index}
+                      type="button"
+                      role="tab"
+                      aria-selected={index === activeSeat}
+                      className={clsx(
+                        'matchSetup__seatTab',
+                        index === activeSeat && 'matchSetup__seatTab--selected',
+                      )}
+                      style={seatTintStyle(index)}
+                      onClick={() => setActiveSeat(index)}
+                    >
+                      <span className="matchSetup__seatTabNumeral" aria-hidden="true">
+                        {SEAT_NUMERAL[index]}
+                      </span>
+                      Jogador {index + 1}
+                      {entry.human ? (
+                        <span className="matchSetup__seatTabHuman" aria-hidden="true">
+                          ●
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={activeSeat}
+                    className="matchSetup__seatPanel matchSetup__scroll"
+                    initial={reduceMotion ? false : { opacity: 0, x: 6 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: -6 }}
+                    transition={seatSwap}
+                  >
+                    {seat === undefined ? (
+                      /* Só acontece se o formato vier do servidor sem assento
+                         nenhum. O miolo some, o resto da tela fica — inclusive
+                         o "Voltar ao menu" do trilho esquerdo. */
+                      <p className="matchSetup__empty">
+                        Este formato não declarou nenhum assento. Escolha outro no trilho à
+                        esquerda, ou volte ao menu.
+                      </p>
+                    ) : (
+                      <SeatPanel
+                        index={activeSeat}
+                        seat={seat}
+                        decks={decks}
+                        formatSlug={formatSlug}
+                        requiresCommander={format.requiresCommander}
+                        commanderNames={commanderNames}
+                        onPatch={patchSeat}
+                      />
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+
+                {blocked ? (
+                  <ViolationPanel problems={problems} format={format} onJump={setActiveSeat} />
+                ) : null}
+
+                <div className="matchSetup__footer">
+                  <button
+                    type="submit"
+                    disabled={blocked}
+                    title={blocked ? 'Corrija as violações de legalidade para iniciar' : undefined}
+                    className="matchSetup__start"
+                  >
+                    {seatCount === 2 ? 'Iniciar duelo' : `Iniciar mesa de ${seatCount}`}
+                  </button>
+                </div>
               </div>
 
-              <div
-                className={clsx(
-                  'mt-6 grid items-start gap-5',
-                  seatCount === 2
-                    ? 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'
-                    : 'grid-cols-2',
-                )}
-              >
-                {activeSeats.map((seat, index) => (
-                  <SeatColumnWithDivider
-                    key={index}
-                    index={index}
-                    seatCount={seatCount}
-                    seat={seat}
-                    decks={decks}
-                    formatSlug={formatSlug}
-                    requiresCommander={format.requiresCommander}
-                    commanderNames={commanderNames}
-                    onPatch={patchSeat}
-                    reduceMotion={reduceMotion === true}
-                  />
-                ))}
-              </div>
-
-              {blocked ? <ViolationPanel problems={problems} format={format} /> : null}
-
-              <Divider className="mt-6" />
-
-              <div className="mt-5 flex flex-wrap items-end gap-5">
-                <SeedField
-                  value={seedText}
-                  onChange={setSeedText}
-                  onRoll={() => setSeedText(String(randomSeed()))}
-                />
-                <SpeedField value={speed} onChange={setSpeed} />
-                {/* Com o catálogo aberto, `Escape` é dele: fecha a sobreposição
-                    em vez de largar a configuração inteira. */}
-                <VoltarAoMenu
-                  className="ml-auto"
-                  atalhoEsc={!browsing}
-                  onBack={onVoltarAoMenu}
-                />
-                <button
-                  type="button"
-                  onClick={() => setBrowsing(true)}
-                  className={clsx(
-                    'metal-plate caps cursor-pointer rounded-lg px-6 py-3.5',
-                    'text-[13px] tracking-wide-caps text-ink',
-                    'transition-[filter] duration-[var(--duration-micro)] ease-standard hover:brightness-125',
-                  )}
-                >
-                  Explorar cartas
-                </button>
-                <button
-                  type="submit"
-                  disabled={blocked}
-                  title={blocked ? 'Corrija as violações de legalidade para iniciar' : undefined}
-                  className={clsx(
-                    'metal-plate sheen caps min-w-[236px] rounded-lg px-8 py-3.5',
-                    'text-[15px] tracking-wide-caps',
-                    '[box-shadow:var(--shadow-e3),inset_0_1px_0_var(--color-edge-gloss),0_0_28px_-10px_var(--accent)]',
-                    'transition-[filter,transform] duration-[var(--duration-micro)] ease-standard',
-                    blocked
-                      ? 'cursor-not-allowed text-ink-faint opacity-50'
-                      : 'cursor-pointer text-accent-bright hover:brightness-125 active:scale-[0.985]',
-                  )}
-                >
-                  {seatCount === 2 ? 'Iniciar duelo' : `Iniciar mesa de ${seatCount}`}
-                </button>
-              </div>
+              <SubRail
+                seatCount={seatCount}
+                minPlayers={format.minPlayers}
+                maxPlayers={format.maxPlayers}
+                onSeatCount={setSeatCount}
+                seed={seedText}
+                onSeed={setSeedText}
+                onRollSeed={() => setSeedText(String(randomSeed()))}
+                speed={speed}
+                onSpeed={setSpeed}
+                onExplore={() => setBrowsing(true)}
+              />
             </motion.form>
           </motion.div>
         ) : null}
@@ -435,65 +552,11 @@ function orderOf(slug: string, order: readonly string[]): number {
   return index === -1 ? order.length : index
 }
 
-/** Feltro sob holofote atrás do pôster — a mesa aparece antes da partida. */
+/** Feltro sob holofote atrás da casca — a mesa aparece antes da partida. */
 function Backdrop() {
   return (
-    <div aria-hidden="true" className="table-felt absolute inset-0 -z-10">
-      <div className="absolute inset-0 bg-[radial-gradient(120%_90%_at_50%_-10%,rgba(240,178,63,0.12),transparent_58%),radial-gradient(110%_80%_at_50%_110%,rgba(124,110,242,0.12),transparent_58%)]" />
-      <div className="absolute inset-0 bg-[radial-gradient(130%_105%_at_50%_45%,transparent_38%,rgba(0,0,0,0.72)_100%)]" />
-    </div>
-  )
-}
-
-function Poster({
-  live,
-  format,
-  seatCount,
-}: {
-  live: boolean
-  format: FormatInfo
-  seatCount: number
-}) {
-  const size =
-    format.exactDeckSize !== null
-      ? `${format.exactDeckSize} cartas`
-      : `mínimo ${format.minDeckSize} cartas`
-  return (
-    <header className="text-center">
-      <p className="caps text-hud text-ink-muted">Magic: The Gathering</p>
-      <h1 className="mt-2 font-display text-[42px] leading-none tracking-caps text-ink-strong uppercase">
-        Simulador de Duelos
-      </h1>
-      <Ornament />
-      <p className="text-balance mx-auto max-w-[56ch] text-[13.5px] text-ink-muted">
-        {seatCount} bots, um baralho cada, nenhuma mão humana. {formatLabel(format)}, {size}.
-        Escolha a mesa e assista.
-      </p>
-      <p className="caps text-hud mt-3 text-ink-faint">
-        {live ? 'Baralhos vindos do motor' : 'Motor offline — baralhos embutidos'}
-      </p>
-    </header>
-  )
-}
-
-function Ornament() {
-  return (
-    <div aria-hidden="true" className="my-4 flex items-center justify-center gap-3">
-      <span className="rule-soft h-px w-24" />
-      <span className="size-1.5 rotate-45 bg-accent/75" />
-      <span className="rule-soft h-px w-24" />
-    </div>
-  )
-}
-
-function Versus() {
-  return (
-    <div aria-hidden="true" className="flex h-full flex-col items-center gap-3 pt-14">
-      <span className="w-px flex-1 bg-gradient-to-b from-transparent via-edge-strong to-transparent" />
-      <span className="metal-plate caps grid size-11 place-items-center rounded-full text-[13px] text-ink">
-        VS
-      </span>
-      <span className="w-px flex-1 bg-gradient-to-b from-transparent via-edge-strong to-transparent" />
+    <div aria-hidden="true" className="matchSetup__backdrop table-felt">
+      <div className="matchSetup__backdropGlow" />
     </div>
   )
 }
@@ -501,90 +564,72 @@ function Versus() {
 /** O que o servidor respondeu ao recusar o último `start`. */
 function ServerRejection({ message }: { message: string }) {
   return (
-    <div
-      role="alert"
-      className="mt-5 rounded-lg border border-danger/45 bg-danger/10 px-4 py-3 text-[13px] text-ink"
-    >
-      <p className="caps text-hud text-danger">O motor recusou a mesa</p>
-      <ul className="mt-2 space-y-1">
+    <div role="alert" className="matchSetup__banner">
+      <p className="matchSetup__bannerTitle">O motor recusou a mesa</p>
+      <ul className="matchSetup__bannerList">
         {message.split('\n').map((line, index) => (
-          <li key={index} className="leading-snug">
-            {line}
-          </li>
+          <li key={index}>{line}</li>
         ))}
       </ul>
     </div>
   )
 }
 
-function FormatField({
+/**
+ * Trilho de navegação primário — o formato decide a mesa inteira (jogadores
+ * possíveis, legalidade de cada deck), então é ele que ocupa o nav, no mesmo
+ * papel que o menu de modo do Forge tem sobre o resto da tela.
+ */
+function NavRail({
   formats,
   selected,
   onSelect,
+  onVoltarAoMenu,
+  browsing,
 }: {
   formats: readonly FormatInfo[]
   selected: string
   onSelect: (format: FormatInfo) => void
+  onVoltarAoMenu: () => void
+  browsing: boolean
 }) {
   return (
-    <div>
-      <span className="caps text-hud block text-ink-muted">Formato</span>
-      <div
-        className="metal-well mt-2 flex gap-1 rounded-md p-1"
-        role="radiogroup"
-        aria-label="Formato da partida"
-      >
-        {formats.map((format) => (
-          <Segment
-            key={format.slug}
-            selected={format.slug === selected}
-            title={`${format.deckCount} baralho(s) legal(is) neste formato`}
-            onSelect={() => onSelect(format)}
-          >
-            {formatLabel(format)}
-          </Segment>
-        ))}
-      </div>
-    </div>
-  )
-}
+    <aside className="matchSetup__railNav matchSetup__scroll">
+      <p className="matchSetup__brand">Magic: The Gathering</p>
 
-function PlayerCountField({
-  value,
-  min,
-  max,
-  onChange,
-}: {
-  value: number
-  min: number
-  max: number
-  onChange: (next: number) => void
-}) {
-  const options = [2, 3, 4]
-  return (
-    <div>
-      <span className="caps text-hud block text-ink-muted">Jogadores</span>
-      <div
-        className="metal-well mt-2 flex gap-1 rounded-md p-1"
-        role="radiogroup"
-        aria-label="Número de jogadores"
-      >
-        {options.map((count) => {
-          const allowed = count >= min && count <= max
-          return (
-            <Segment
-              key={count}
-              selected={count === value}
-              disabled={!allowed}
-              title={allowed ? undefined : 'O formato escolhido é de duelo'}
-              onSelect={() => onChange(count)}
+      <div>
+        <p className="matchSetup__navLabel">Formato</p>
+        <div className="matchSetup__navList" role="radiogroup" aria-label="Formato da partida">
+          {formats.map((entry) => (
+            <button
+              key={entry.slug}
+              type="button"
+              role="radio"
+              aria-checked={entry.slug === selected}
+              title={`${entry.deckCount} baralho(s) legal(is) neste formato`}
+              className={clsx(
+                'matchSetup__navItem',
+                entry.slug === selected && 'matchSetup__navItem--selected',
+              )}
+              onClick={() => onSelect(entry)}
             >
-              <span className="tabular-nums">{count}</span>
-            </Segment>
-          )
-        })}
+              <span>{formatLabel(entry)}</span>
+              <span className="matchSetup__navCount">{entry.deckCount}</span>
+            </button>
+          ))}
+        </div>
       </div>
-    </div>
+
+      <div className="matchSetup__backSlot">
+        {/* Com o catálogo aberto, `Escape` é dele: fecha a sobreposição em
+            vez de largar a configuração inteira. */}
+        <VoltarAoMenu
+          className="matchSetup__backBtn"
+          atalhoEsc={!browsing}
+          onBack={onVoltarAoMenu}
+        />
+      </div>
+    </aside>
   )
 }
 
@@ -592,29 +637,41 @@ function PlayerCountField({
 function ViolationPanel({
   problems,
   format,
+  onJump,
 }: {
   problems: readonly SeatProblem[]
   format: FormatInfo
+  onJump: (seat: number) => void
 }) {
   return (
-    <div
-      role="alert"
-      className="mt-6 rounded-lg border border-danger/45 bg-danger/10 px-4 py-3 text-[13px] text-ink"
-    >
-      <p className="caps text-hud text-danger">
+    <div role="alert" className="matchSetup__banner">
+      <p className="matchSetup__bannerTitle">
         Legalidade em {formatLabel(format)} — corrija para iniciar
       </p>
-      <div className="mt-2 space-y-2">
+      <div style={{ display: 'grid', gap: 6 }}>
         {problems.map((problem) => (
           <div key={problem.seat}>
-            <p className="text-[12.5px] font-semibold text-ink-strong">
+            <button
+              type="button"
+              onClick={() => onJump(problem.seat)}
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                margin: 0,
+                font: 'inherit',
+                fontWeight: 600,
+                fontSize: '12.5px',
+                color: '#fff',
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
               Jogador {problem.seat + 1} — {problem.deckName}
-            </p>
-            <ul className="mt-1 ml-4 list-disc space-y-0.5">
+            </button>
+            <ul className="matchSetup__bannerList">
               {problem.messages.map((message, index) => (
-                <li key={index} className="leading-snug">
-                  {message}
-                </li>
+                <li key={index}>{message}</li>
               ))}
             </ul>
           </div>
@@ -624,35 +681,22 @@ function ViolationPanel({
   )
 }
 
-interface SeatColumnProps {
+interface SeatPanelProps {
   index: number
-  seatCount: number
   seat: SeatChoice
   decks: readonly DeckInfo[]
   formatSlug: string
   requiresCommander: boolean
   commanderNames: readonly string[]
   onPatch: (index: number, patch: Partial<SeatChoice>) => void
-  reduceMotion: boolean
-}
-
-/** A coluna do assento, com o "VS" entre os dois primeiros quando é duelo. */
-function SeatColumnWithDivider(props: SeatColumnProps) {
-  return (
-    <>
-      <SeatColumn {...props} />
-      {props.seatCount === 2 && props.index === 0 ? <Versus /> : null}
-    </>
-  )
 }
 
 /**
- * `data-seat` reaponta `--accent` para a cor do assento (ver
- * `design/theme.css`), então tudo dentro da coluna herda a cor certa sem que
- * um único componente filho saiba de qual lado está. O tema só define dois
- * assentos, então o terceiro e o quarto reaproveitam as duas cores.
+ * O conteúdo do centro para UM assento — a linha grande por escolha que o
+ * Forge usa em `quest-duels.png` (miniatura + nome + descrição + seletor à
+ * direita), em vez da listinha de texto rolável de 4 linhas da tela antiga.
  */
-function SeatColumn({
+function SeatPanel({
   index,
   seat,
   decks,
@@ -660,44 +704,33 @@ function SeatColumn({
   requiresCommander,
   commanderNames,
   onPatch,
-  reduceMotion,
-}: SeatColumnProps) {
+}: SeatPanelProps) {
   const selectedDeck = decks.find((entry) => entry.id === seat.deck) ?? decks[0]
   const declared = selectedDeck?.commander ?? null
 
   return (
-    <motion.fieldset
-      data-seat={index % 2}
-      className="min-w-0"
-      initial={reduceMotion ? false : { opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={
-        reduceMotion ? undefined : { duration: 0.44, delay: 0.1 + index * 0.05, ease: [0.16, 1, 0.3, 1] }
-      }
-    >
+    <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
       <legend className="sr-only">Jogador {index + 1}</legend>
 
-      <div className="flex items-center gap-2.5">
-        <span className="metal-plate accent-ring numeral grid size-8 place-items-center rounded-full text-[14px] text-accent-bright">
-          {SEAT_NUMERAL[index]}
-        </span>
-        <span className="caps text-hud text-ink-muted">Jogador {index + 1}</span>
-      </div>
+      <div className="matchSetup__seatHead">
+        <div className="matchSetup__seatWho">
+          <span className="matchSetup__numeral" style={seatTintStyle(index)} aria-hidden="true">
+            {SEAT_NUMERAL[index]}
+          </span>
+          <span className="matchSetup__seatName">Jogador {index + 1}</span>
+        </div>
 
-      <div
-        className="metal-well mt-3 max-h-[168px] [@media(max-height:900px)]:max-h-[128px] overflow-y-auto rounded-lg p-1.5"
-        role="radiogroup"
-        aria-label={`Baralho do jogador ${index + 1}`}
-      >
-        {decks.map((entry) => (
-          <DeckRow
-            key={entry.id}
-            deck={entry}
-            selected={entry.id === seat.deck}
-            legal={deckIsLegal(entry, formatSlug)}
-            onSelect={() => onPatch(index, { deck: entry.id, commander: '' })}
-          />
-        ))}
+        {/* Quem senta. Fica ao lado do numeral de proposito: marcado, o bot
+            deixa de ser o adversario e vira a sua reserva. */}
+        <button
+          type="button"
+          aria-pressed={seat.human}
+          className={clsx('matchSetup__humanToggle', seat.human && 'matchSetup__humanToggle--on')}
+          style={seat.human ? seatTintStyle(index) : undefined}
+          onClick={() => onPatch(index, { human: !seat.human })}
+        >
+          {seat.human ? 'Você joga neste assento' : 'Eu jogo neste assento'}
+        </button>
       </div>
 
       {requiresCommander ? (
@@ -710,23 +743,13 @@ function SeatColumn({
         />
       ) : null}
 
-      {/* Quem senta. Fica ACIMA da escolha de bot de proposito: marcado, o
-          bot deixa de ser o adversario e vira a sua reserva, e a ordem de
-          leitura tem que contar essa historia na ordem certa. */}
-      <button
-        type="button"
-        aria-pressed={seat.human}
-        className={clsx(
-          'metal-plate accent-ring mt-3 w-full rounded-md px-3 py-2 text-[13px]',
-          seat.human ? 'text-accent-bright' : 'text-ink-muted',
-        )}
-        onClick={() => onPatch(index, { human: !seat.human })}
+      <div
+        className="matchSetup__field"
+        role="radiogroup"
+        aria-label={seat.human ? `Reserva do jogador ${index + 1}` : `Bot do jogador ${index + 1}`}
       >
-        {seat.human ? 'Voce joga neste assento' : 'Eu jogo neste assento'}
-      </button>
-
-      <div className="mt-3" role="radiogroup" aria-label={seat.human ? `Reserva do jogador ${index + 1}` : `Bot do jogador ${index + 1}`}>
-        <div className="metal-well flex gap-1 rounded-md p-1">
+        <span className="matchSetup__fieldLabel">{seat.human ? 'Reserva' : 'Bot'}</span>
+        <div className="matchSetup__segRow">
           {BOTS.map((option) => (
             <Segment
               key={option.kind}
@@ -738,13 +761,31 @@ function SeatColumn({
             </Segment>
           ))}
         </div>
-        <p className="mt-2 text-[12px] leading-4 text-ink-faint">
+        <p className="matchSetup__botHint">
           {seat.human
             ? 'Decide por voce se a conexao cair ou o prazo passar.'
             : BOTS.find((option) => option.kind === seat.bot)?.blurb}
         </p>
       </div>
-    </motion.fieldset>
+
+      <div
+        className="matchSetup__deckList"
+        role="radiogroup"
+        aria-label={`Baralho do jogador ${index + 1}`}
+      >
+        {decks.map((entry) => (
+          <DeckRow
+            key={entry.id}
+            deck={entry}
+            selected={entry.id === seat.deck}
+            legal={deckIsLegal(entry, formatSlug)}
+            subtitle={deckSubtitle(entry, formatSlug)}
+            tint={SEAT_TINT[index]}
+            onSelect={() => onPatch(index, { deck: entry.id, commander: '' })}
+          />
+        ))}
+      </div>
+    </fieldset>
   )
 }
 
@@ -764,15 +805,15 @@ function CommanderField({
 }) {
   const id = `commander-${seat}`
   return (
-    <div className="mt-3">
-      <label htmlFor={id} className="caps text-hud block text-ink-muted">
+    <div className="matchSetup__field">
+      <label htmlFor={id} className="matchSetup__fieldLabel">
         Comandante
       </label>
       <select
         id={id}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="metal-well mt-2 w-full cursor-pointer rounded-md px-3 py-2 text-[13px] text-ink-strong outline-none"
+        className="matchSetup__select"
       >
         <option value="">
           {declared === null ? 'Padrão da lista' : `${declared} (da lista)`}
@@ -791,13 +832,20 @@ function DeckRow({
   deck,
   selected,
   legal,
+  subtitle,
+  tint,
   onSelect,
 }: {
   deck: DeckInfo
   selected: boolean
   legal: boolean
+  subtitle: string
+  tint: SkinColor
   onSelect: () => void
 }) {
+  const colors = deck.colorIdentity !== undefined && deck.colorIdentity.length > 0
+    ? deck.colorIdentity.join('')
+    : null
   return (
     <button
       type="button"
@@ -805,30 +853,24 @@ function DeckRow({
       aria-checked={selected}
       onClick={onSelect}
       title={legal ? undefined : 'Não é legal no formato escolhido'}
+      style={selected ? tintStyle(tint.css) : undefined}
       className={clsx(
-        'flex w-full cursor-pointer items-center gap-3 rounded-md px-2.5 py-2 text-left',
-        'transition-[background-color,color] duration-[var(--duration-micro)] ease-standard',
-        selected ? 'bg-accent-bg text-ink-strong' : 'text-ink hover:bg-white/6',
+        'matchSetup__deckRow',
+        selected && 'matchSetup__deckRow--selected',
+        !legal && 'matchSetup__deckRow--illegal',
       )}
     >
-      <span
-        aria-hidden="true"
-        className={clsx(
-          'caps grid size-7 shrink-0 place-items-center rounded-full text-[12px] ring-1 ring-inset',
-          selected
-            ? 'bg-accent/20 text-accent-bright ring-accent/50'
-            : 'bg-black/30 text-ink-faint ring-edge-hair',
-        )}
-      >
+      <span className="matchSetup__deckThumb" aria-hidden="true">
         {deck.name.charAt(0)}
+        {colors !== null ? <span className="matchSetup__deckColors">{colors}</span> : null}
       </span>
-      <span className={clsx('min-w-0 flex-1 truncate text-[13.5px]', legal ? '' : 'opacity-55')}>
-        {deck.name}
+      <span className="matchSetup__deckMeta">
+        <span className="matchSetup__deckName">{deck.name}</span>
+        <span className={clsx('matchSetup__deckSub', !legal && 'matchSetup__deckSub--illegal')}>
+          {subtitle}
+        </span>
       </span>
-      {legal ? null : (
-        <span className="caps shrink-0 text-[10px] tracking-wide-caps text-danger">ilegal</span>
-      )}
-      {selected ? <span aria-hidden="true" className="size-1.5 rotate-45 bg-accent" /> : null}
+      <span className="matchSetup__deckRadio" aria-hidden="true" />
     </button>
   )
 }
@@ -855,71 +897,94 @@ function Segment({
       disabled={disabled}
       title={title}
       onClick={onSelect}
-      className={clsx(
-        'flex-1 rounded-sm px-2 py-1.5 text-[12px] font-semibold',
-        'transition-[background-color,color] duration-[var(--duration-micro)] ease-standard',
-        disabled
-          ? 'cursor-not-allowed text-ink-faint opacity-40'
-          : 'cursor-pointer',
-        selected && !disabled
-          ? 'bg-accent text-ink-inverse'
-          : disabled
-            ? ''
-            : 'text-ink-muted hover:bg-white/8 hover:text-ink-strong',
-      )}
+      className={clsx('matchSetup__seg', selected && !disabled && 'matchSetup__seg--selected')}
     >
       {children}
     </button>
   )
 }
 
-function SeedField({
-  value,
-  onChange,
-  onRoll,
+/** Submenu à direita: ajustes finos que não decidem a mesa, só como ela roda. */
+function SubRail({
+  seatCount,
+  minPlayers,
+  maxPlayers,
+  onSeatCount,
+  seed,
+  onSeed,
+  onRollSeed,
+  speed,
+  onSpeed,
+  onExplore,
 }: {
-  value: string
-  onChange: (next: string) => void
-  onRoll: () => void
+  seatCount: number
+  minPlayers: number
+  maxPlayers: number
+  onSeatCount: (next: number) => void
+  seed: string
+  onSeed: (next: string) => void
+  onRollSeed: () => void
+  speed: number
+  onSpeed: (next: number) => void
+  onExplore: () => void
 }) {
+  const options = [2, 3, 4]
   return (
-    <div>
-      <label htmlFor="match-seed" className="caps text-hud block text-ink-muted">
-        Semente
-      </label>
-      <div className="mt-2 flex items-center gap-2">
-        <input
-          id="match-seed"
-          type="number"
-          min={0}
-          max={MAX_SEED}
-          inputMode="numeric"
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className="metal-well w-[168px] rounded-md px-3 py-2 font-mono text-[13px] tabular-nums text-ink-strong outline-none"
-        />
-        <IconButton label="Sortear semente" icon={<DiceIcon />} tone="metal" onClick={onRoll} />
+    <aside className="matchSetup__railSub matchSetup__scroll">
+      <div className="matchSetup__field" role="radiogroup" aria-label="Número de jogadores">
+        <span className="matchSetup__fieldLabel">Jogadores</span>
+        <div className="matchSetup__segRow">
+          {options.map((count) => {
+            const allowed = count >= minPlayers && count <= maxPlayers
+            return (
+              <Segment
+                key={count}
+                selected={count === seatCount}
+                disabled={!allowed}
+                title={allowed ? undefined : 'O formato escolhido é de duelo'}
+                onSelect={() => onSeatCount(count)}
+              >
+                {count}
+              </Segment>
+            )
+          })}
+        </div>
       </div>
-    </div>
-  )
-}
 
-function SpeedField({ value, onChange }: { value: number; onChange: (next: number) => void }) {
-  return (
-    <div>
-      <span className="caps text-hud block text-ink-muted">Velocidade</span>
-      <div
-        className="metal-well mt-2 flex gap-1 rounded-md p-1"
-        role="radiogroup"
-        aria-label="Velocidade inicial"
-      >
-        {SPEEDS.map((option) => (
-          <Segment key={option} selected={option === value} onSelect={() => onChange(option)}>
-            <span className="tabular-nums">{option}×</span>
-          </Segment>
-        ))}
+      <div className="matchSetup__field">
+        <label htmlFor="match-seed" className="matchSetup__fieldLabel">
+          Semente
+        </label>
+        <div className="matchSetup__seedRow">
+          <input
+            id="match-seed"
+            type="number"
+            min={0}
+            max={MAX_SEED}
+            inputMode="numeric"
+            value={seed}
+            onChange={(event) => onSeed(event.target.value)}
+            className="matchSetup__seedInput"
+          />
+          <IconButton label="Sortear semente" icon={<DiceIcon />} tone="metal" onClick={onRollSeed} />
+        </div>
       </div>
-    </div>
+
+      <div className="matchSetup__field" role="radiogroup" aria-label="Velocidade inicial">
+        <span className="matchSetup__fieldLabel">Velocidade</span>
+        <div className="matchSetup__segRow">
+          {SPEEDS.map((option) => (
+            <Segment key={option} selected={option === speed} onSelect={() => onSpeed(option)}>
+              {option}×
+            </Segment>
+          ))}
+        </div>
+      </div>
+
+      <button type="button" onClick={onExplore} className="matchSetup__explore">
+        Explorar cartas
+      </button>
+    </aside>
   )
 }
 
