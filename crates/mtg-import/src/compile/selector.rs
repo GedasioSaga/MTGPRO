@@ -39,6 +39,16 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
     if phrase == "~" || phrase == "itself" {
         return Ok(ObjRef::SelfObject);
     }
+    // "target player's graveyard", "each opponent's graveyard": o objeto não é
+    // um permanente que `parse_filter_phrase` saiba descrever — é a ZONA
+    // inteira de um jogador. Vem antes da anáfora e do resto da função de
+    // propósito: nenhum dos dois vocabulários fala de zona, e tentar encaixar
+    // "graveyard" em `noun_filter` misturaria "creature in your graveyard"
+    // (tipo de carta, família de outro arquivo) com "your graveyard" (a zona
+    // toda), que são conceitos diferentes.
+    if let Some(zone) = parse_zone_object_phrase(phrase, t) {
+        return zone;
+    }
     if let Some(antecedent) = resolve_anaphora(phrase, t) {
         return Ok(antecedent);
     }
@@ -100,6 +110,44 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
         }
     }
     Err(Unsupported::new(format!("objeto '{}'", trim_for_reason(phrase))))
+}
+
+/// "target player's graveyard", "each opponent's graveyard", "all
+/// graveyards": o efeito age sobre a zona INTEIRA de um ou mais jogadores, não
+/// sobre um permanente escolhido dentro dela.
+///
+/// `None` quer dizer "não é este idioma" — o chamador segue para o resto de
+/// `parse_object_phrase`. As formas com "target " empurram um alvo de
+/// JOGADOR (CR 115.1: "target player" é alvo legal por si), e é o índice
+/// desse alvo que vira `owner_scope`; as com "each " não têm alvo nenhum,
+/// porque "each opponent" já nomeia o conjunto sem escolha.
+fn parse_zone_object_phrase(phrase: &str, t: &mut Targets) -> Option<Parsed<ObjRef>> {
+    if phrase == "all graveyards" {
+        return Some(Ok(ObjRef::All(graveyard_selector(None))));
+    }
+    if let Some(rest) = phrase.strip_prefix("target ") {
+        let pool = match rest {
+            "player's graveyard" => PlayerRef::Each,
+            "opponent's graveyard" => PlayerRef::Opponents,
+            _ => return None,
+        };
+        return Some(
+            t.player(pool, phrase).map(|who| ObjRef::All(graveyard_selector(Some(who)))),
+        );
+    }
+    let who = match phrase {
+        "each opponent's graveyard" => PlayerRef::Opponents,
+        "each player's graveyard" => PlayerRef::Each,
+        _ => return None,
+    };
+    Some(Ok(ObjRef::All(graveyard_selector(Some(who)))))
+}
+
+/// Seletor que varre o cemitério inteiro do(s) jogador(es) de `owner_scope`.
+/// `None` cobre todos — é o que "all graveyards" pede (CR 400.2: cada
+/// jogador tem o seu, e a carta fala dos de todo mundo juntos).
+fn graveyard_selector(owner_scope: Option<PlayerRef>) -> Selector {
+    Selector { zone: ZoneScope::Graveyard, filter: Filter::Any, owner_scope, max: None }
 }
 
 thread_local! {
@@ -218,6 +266,22 @@ pub(super) fn parse_player_phrase(phrase: &str, t: &mut Targets) -> Parsed<Optio
     // "that player" retoma o jogador que uma frase anterior escolheu como
     // alvo. Sem alvo antes ele fica sem antecedente e o sintagma não é de
     // jogador nenhum — que é o mesmo `None` de qualquer palavra desconhecida.
+    //
+    // Cai a tentação de completar com `PlayerRef::TriggerPlayer` quando não
+    // há alvo (o padrão de "whenever a player casts a spell..., ~ deals 2
+    // damage to that player", CR 603.2): a tabela `PLAYER_RULES`/`SENTENCE_
+    // RULES` chama esta função de qualquer corpo — mágica, ativada OU
+    // gatilho —, e `parse_player_phrase` não sabe em qual dos três está. Sem
+    // essa distinção, "That player discards a card." (uma mágica solta, sem
+    // gatilho e sem alvo algum) também resolveria para `TriggerPlayer` e
+    // compilaria como jogável fazendo NADA em partida — o teste
+    // `aquele_jogador_sem_antecedente_nao_vira_voce` existe exatamente para
+    // barrar isto. O antecedente de gatilho certo (`TRIGGER_ANTECEDENT`) não
+    // serve de guarda aqui: `trigger::event_object` devolve `None` para
+    // `SpellCast`/eventos de jogador de propósito, então ele nunca está
+    // ligado nos casos que este pronome precisaria acertar. Resolver isto
+    // pede um sinal que hoje só existe em `trigger.rs` (fora desta rodada,
+    // ver `ficou_de_fora`). (28/08/2026)
     if p == "that player" {
         return Ok(t.last_player().map(PlayerRef::Target));
     }

@@ -2970,3 +2970,93 @@ fn fog_com_this_turn_nao_compila_como_estatica() {
         out.def.abilities
     );
 }
+
+/// Tormod's Crypt: "exile target player's graveyard" não fala de um
+/// permanente, fala da zona inteira de um jogador escolhido como alvo. O
+/// alvo é de JOGADOR (CR 115.1 — "target player" é alvo legal por si), e o
+/// `owner_scope` do seletor de cemitério é o `PlayerRef::Target` que esse
+/// alvo produz — não um `Filter` novo, porque cemitério não é permanente.
+#[test]
+fn tormods_crypt_exila_o_cemiterio_do_jogador_alvo() {
+    let c = card(
+        "Tormod's Crypt",
+        "Artifact",
+        "{0}",
+        "{T}, Sacrifice this artifact: Exile target player's graveyard.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let activated: Vec<_> = out.def.activated().collect();
+    assert_eq!(activated.len(), 1, "uma habilidade ativada só");
+    let ability = activated[0].1;
+    assert_eq!(
+        ability.effect,
+        Effect::Exile {
+            target: ObjRef::All(Selector {
+                zone: ZoneScope::Graveyard,
+                filter: Filter::Any,
+                owner_scope: Some(PlayerRef::Target(0)),
+                max: None,
+            }),
+            until_source_leaves: false,
+        }
+    );
+    assert_eq!(ability.targets.len(), 1, "o alvo é o jogador, não uma carta do cemitério");
+    assert!(matches!(ability.targets[0].kind, TargetKind::Player(PlayerRef::Each)));
+}
+
+/// Morningtide: "exile all graveyards" não escolhe jogador nenhum — é a
+/// união dos cemitérios de TODOS (CR 400.2, cada jogador tem o seu). Por
+/// isso `owner_scope` fica `None` e a mágica não pede alvo algum.
+#[test]
+fn morningtide_exila_todos_os_cemiterios_sem_alvo() {
+    let c = card("Morningtide", "Sorcery", "{1}{W}", "Exile all graveyards.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Exile {
+            target: ObjRef::All(Selector {
+                zone: ZoneScope::Graveyard,
+                filter: Filter::Any,
+                owner_scope: None,
+                max: None,
+            }),
+            until_source_leaves: false,
+        })
+    );
+    assert!(out.def.spell_targets.is_empty(), "\"all graveyards\" não escolhe jogador");
+}
+
+/// Dauntless Scrapbot (primeira frase): "exile each opponent's graveyard"
+/// não tem "target" nenhum — "each opponent" já nomeia o conjunto de
+/// jogadores sem escolha, então não deveria empurrar alvo algum. Mesma
+/// diferença que `parse_object_phrase` já faz entre "target creature" e
+/// "each creature you control" para permanente, agora para cemitério.
+#[test]
+fn each_opponents_graveyard_nao_pede_alvo() {
+    let c = creature(
+        "Dauntless Scrapbot",
+        "1",
+        "1",
+        "When this creature enters, exile each opponent's graveyard.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let triggered: Vec<_> = out.def.triggered().collect();
+    assert_eq!(triggered.len(), 1);
+    let ability = triggered[0].1;
+    assert_eq!(
+        ability.effect,
+        Effect::Exile {
+            target: ObjRef::All(Selector {
+                zone: ZoneScope::Graveyard,
+                filter: Filter::Any,
+                owner_scope: Some(PlayerRef::Opponents),
+                max: None,
+            }),
+            until_source_leaves: false,
+        }
+    );
+    assert!(ability.targets.is_empty(), "\"each opponent\" não escolhe ninguém");
+}
