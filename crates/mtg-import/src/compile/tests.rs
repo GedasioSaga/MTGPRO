@@ -1498,10 +1498,15 @@ fn buscar_para_o_cemiterio() {
 }
 
 /// Destino repartido entre as cartas achadas ("uma no campo, a outra na mão")
-/// não cabe num `SearchDest` só. Fica fora em vez de mandar as duas ao mesmo
-/// lugar, que daria ao jogador uma carta melhor que a impressa.
+/// virou DUAS buscas de "até uma" cada, uma por destino (28/08/2026). A
+/// premissa antiga — que um `SearchDest` só sabe um destino para todas — segue
+/// verdadeira, mas deixou de travar a carta: `ask_select` já pede seleção com
+/// mínimo zero (CR 701.19b), então declinar a primeira busca e aceitar a
+/// segunda dá ao jogador exatamente a mesma escolha que o texto descreve
+/// quando só uma das duas é achada. Cultivate e Kodama's Reach são a mesma
+/// frase.
 #[test]
-fn buscar_com_destino_repartido_fica_fora() {
+fn buscar_com_destino_repartido_vira_duas_buscas() {
     let out = compile_card(
         &card(
             "Nissa's Pilgrimage",
@@ -1511,7 +1516,76 @@ fn buscar_com_destino_repartido_fica_fora() {
         ),
         0,
     );
-    assert!(!out.playable, "destino repartido não cabe num SearchDest só");
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    assert_eq!(steps.len(), 2, "uma busca por destino, sem embaralhar à parte");
+    let filtro_terra_basica =
+        Filter::And(vec![Filter::HasSupertype(Supertype::Basic), Filter::HasType(CardType::Land)]);
+    assert_eq!(
+        steps[0],
+        Effect::SearchLibrary {
+            count: Value::Const(1),
+            filter: filtro_terra_basica.clone(),
+            player: PlayerRef::You,
+            dest: SearchDest::Battlefield { tapped: true },
+        }
+    );
+    assert_eq!(
+        steps[1],
+        Effect::SearchLibrary {
+            count: Value::Const(1),
+            filter: filtro_terra_basica,
+            player: PlayerRef::You,
+            dest: SearchDest::Hand,
+        }
+    );
+}
+
+/// A ordem das duas metades também compila: "the other" pode vir depois de
+/// qualquer destino, e o guarda de contagem só aceita "até duas" — "the
+/// other" não existe para nenhum outro número.
+#[test]
+fn buscar_com_destino_repartido_mao_e_cemiterio() {
+    let out = compile_card(
+        &card(
+            "Fork in the Road",
+            "Sorcery",
+            "{1}{G}",
+            "Search your library for up to two basic land cards, reveal them, put one into your hand and the other into your graveyard, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava sequência, veio {:?}", out.def.spell_effect);
+    };
+    let Effect::SearchLibrary { dest: dest_a, .. } = &steps[0] else {
+        panic!("esperava busca, veio {:?}", steps[0])
+    };
+    let Effect::SearchLibrary { dest: dest_b, .. } = &steps[1] else {
+        panic!("esperava busca, veio {:?}", steps[1])
+    };
+    assert_eq!(*dest_a, SearchDest::Hand);
+    assert_eq!(*dest_b, SearchDest::Graveyard);
+}
+
+/// "Up to three ... one here and the other there" não é gramatical — "the
+/// other" só existe para duas. Sem o guarda de contagem a carta compilaria uma
+/// regra que o oráculo não escreve; fica de fora.
+#[test]
+fn destino_duplo_exige_contagem_dois() {
+    let out = compile_card(
+        &card(
+            "Falso Cultivate",
+            "Sorcery",
+            "{3}{G}",
+            "Search your library for up to three basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "destino duplo com contagem != 2 não é frase real");
 }
 
 /// Dano por frase em vez de número: o valor é lido do estado na resolução.

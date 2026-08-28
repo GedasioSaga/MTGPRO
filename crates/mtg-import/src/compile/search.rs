@@ -144,6 +144,7 @@ pub(super) fn search_library(
     // sujeito jogador que sequencia depois da busca (ver comentário acima).
     let mut what = String::new();
     let mut dest: Option<SearchDest> = None;
+    let mut duplo: Option<(SearchDest, SearchDest)> = None;
     let mut shuffles = false;
     let mut em_clausulas = false;
     let mut depois_da_busca: Vec<Effect> = Vec::new();
@@ -159,12 +160,20 @@ pub(super) fn search_library(
             Some(Clausula::Destino(d)) => {
                 em_clausulas = true;
                 // Dois destinos diferentes na mesma busca ("put one onto the
-                // battlefield tapped and the other into your hand") repartem as
-                // cartas achadas, e um `SearchDest` só sabe um destino para todas.
-                if dest.is_some_and(|antigo| antigo != d) {
+                // battlefield tapped and the other into your hand") chegam por
+                // `Clausula::DestinoDuplo`, não por aqui — misturar as duas
+                // formas na mesma frase não é nada que o oráculo escreva.
+                if duplo.is_some() || dest.is_some_and(|antigo| antigo != d) {
                     return Ok(None);
                 }
                 dest = Some(d);
+            }
+            Some(Clausula::DestinoDuplo(a, b)) => {
+                em_clausulas = true;
+                if dest.is_some() || duplo.is_some() {
+                    return Ok(None);
+                }
+                duplo = Some((a, b));
             }
             None if em_clausulas => {
                 if dono != Dono::Voce || viu_embaralha {
@@ -182,10 +191,35 @@ pub(super) fn search_library(
             }
         }
     }
+    let (count, filter) = search_subject(&what)?;
+    // "put one onto the battlefield tapped and the other into your hand"
+    // reparte as cartas achadas entre DOIS destinos, e um `SearchLibrary` só
+    // conhece um. A tradução fiel não é escolher um dos dois (pior: as duas
+    // cartas iriam para o mesmo lugar, um upgrade que o oráculo não imprime) —
+    // é reconhecer que "até duas, uma aqui e a outra ali" é o mesmo que duas
+    // buscas independentes de "até uma" cada, uma por destino. `ask_select`
+    // já pede seleção com mínimo zero (CR 701.19b), então declinar a primeira
+    // e aceitar a segunda dá ao jogador exatamente a mesma escolha que o texto
+    // describe para quando só uma carta é achada. Só fecha quando a busca
+    // original pedia exatamente duas: "a outra" não existe para nenhum outro
+    // número.
+    if let Some((a, b)) = duplo {
+        if count != Value::Const(2) {
+            return Ok(None);
+        }
+        let mut sequencia = vec![
+            Effect::SearchLibrary { count: Value::Const(1), filter: filter.clone(), player: player.clone(), dest: a },
+            Effect::SearchLibrary { count: Value::Const(1), filter, player, dest: b },
+        ];
+        sequencia.append(&mut depois_da_busca);
+        // O motor já embaralha ao fim de CADA `SearchLibrary` (CR 701.19c), então
+        // as duas buscas desta sequência já embaralham a biblioteca duas vezes
+        // sozinhas — o "then shuffle" do texto não precisa de um terceiro efeito.
+        return Ok(Some(Effect::Sequence(sequencia)));
+    }
     let Some(dest) = dest else {
         return Ok(None);
     };
-    let (count, filter) = search_subject(&what)?;
     let search = Effect::SearchLibrary { count, filter, player: player.clone(), dest };
     // O motor já embaralha ao fim da busca (CR 701.19c), mas o IR espelha o
     // texto impresso, não a conveniência do interpretador. A exceção é o topo:
@@ -214,6 +248,8 @@ enum Clausula {
     SemEfeito,
     Embaralha,
     Destino(SearchDest),
+    /// "put one X and the other Y" — um destino para cada carta achada.
+    DestinoDuplo(SearchDest, SearchDest),
 }
 
 /// Quebra o corpo em segmentos, guardando o separador que veio antes de cada um.
@@ -225,14 +261,18 @@ enum Clausula {
 fn segmentos(body: &str) -> Vec<(&'static str, &str)> {
     let mut out = Vec::new();
     for (i, apos_virgula) in body.split(", ").enumerate() {
+        let sep_virgula = if i > 0 { ", " } else { "" };
+        // "put one onto the battlefield tapped and the other into your hand"
+        // é UMA cláusula de destino duplo, não duas: quebrar pelo " and " comum
+        // a partiria em "put one onto the battlefield tapped" e "the other into
+        // your hand", e nenhuma das duas metades sozinha diz para onde a carta
+        // vai. Fica inteira para `clausula` reconhecer o par.
+        if apos_virgula.contains(" and the other ") {
+            out.push((sep_virgula, apos_virgula));
+            continue;
+        }
         for (j, seg) in apos_virgula.split(" and ").enumerate() {
-            let sep = if j > 0 {
-                " and "
-            } else if i > 0 {
-                ", "
-            } else {
-                ""
-            };
+            let sep = if j > 0 { " and " } else { sep_virgula };
             out.push((sep, seg));
         }
     }
@@ -264,6 +304,15 @@ fn clausula(part: &str, dono: Dono) -> Option<Clausula> {
         "then shuffle" | "shuffle" => return Some(Clausula::Embaralha),
         _ => {}
     }
+    // "put one onto the battlefield tapped and the other into your hand" — cada
+    // metade descreve um destino, e as duas juntas são a cláusula inteira: só
+    // vale como par, nunca como duas cláusulas soltas (ver `segmentos`).
+    if let Some(resto) = part.strip_prefix("put one ") {
+        let (a_txt, b_txt) = resto.split_once(" and the other ")?;
+        let a = parse_dest_phrase(a_txt, dono)?;
+        let b = parse_dest_phrase(b_txt, dono)?;
+        return Some(Clausula::DestinoDuplo(a, b));
+    }
     // "put it into your hand" — o pronome é a carta achada, e o oráculo alterna
     // entre quatro formas para a mesma coisa.
     const PRONOMES: [&str; 4] = ["it", "them", "that card", "those cards"];
@@ -271,6 +320,15 @@ fn clausula(part: &str, dono: Dono) -> Option<Clausula> {
     let resto = PRONOMES
         .iter()
         .find_map(|p| resto.strip_prefix(p).and_then(|r| r.strip_prefix(' ')))?;
+    parse_dest_phrase(resto, dono).map(Clausula::Destino)
+}
+
+/// O que vem depois do verbo "put" (e do pronome, quando há um): "into your
+/// hand", "onto the battlefield tapped", "on top". Compartilhado entre a
+/// cláusula de destino único e as duas metades de [`Clausula::DestinoDuplo`],
+/// porque o vocabulário de destino é o mesmo nos dois lugares — só muda o que
+/// vem antes dele na frase.
+fn parse_dest_phrase(resto: &str, dono: Dono) -> Option<SearchDest> {
     let seu = dono.possessivo();
     let dest = match resto {
         _ if resto == format!("into {seu} hand") => SearchDest::Hand,
@@ -292,7 +350,7 @@ fn clausula(part: &str, dono: Dono) -> Option<Clausula> {
         _ if resto == format!("on top of {seu} library") => SearchDest::TopOfLibrary,
         _ => return None,
     };
-    Some(Clausula::Destino(dest))
+    Some(dest)
 }
 
 /// Troca a desinência de terceira pessoa pelo imperativo, se ela estiver ali.
@@ -307,10 +365,22 @@ fn despluraliza(part: &str, terceira: &str, imperativo: &str) -> String {
     }
 }
 
-/// "a basic land card" -> (1, terreno básico); "up to two creature cards" -> (2, criatura).
+/// "a basic land card" -> (1, terreno básico); "up to two creature cards" -> (2, criatura);
+/// "any number of land cards" -> (sem teto, terreno).
 fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
     let trimmed = phrase.trim();
-    let (count, rest) = split_count(trimmed.strip_prefix("up to ").unwrap_or(trimmed));
+    let (count, rest) = match trimmed.strip_prefix("any number of ") {
+        // O texto não põe teto nenhum — quem limita é a própria biblioteca, e
+        // `search_library` já capa a seleção em `candidates.len()`
+        // (`engine/resolve.rs`, CR 701.19b). Um `Value::Const` bem acima de
+        // qualquer biblioteca real expressa "sem limite" sem precisar de uma
+        // variante nova em `Value`.
+        Some(rest) => (Value::Const(i32::MAX), rest),
+        None => {
+            let (n, rest) = split_count(trimmed.strip_prefix("up to ").unwrap_or(trimmed));
+            (Value::Const(i32::from(n)), rest)
+        }
+    };
     // Artigo não filtra nada: "a card" é uma carta qualquer.
     let rest = rest.trim_start_matches("an ").trim_start_matches("a ").trim();
     let (head, qualifier) = match rest.split_once(" with ") {
@@ -335,7 +405,7 @@ fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
     if parsed.owner.is_some() {
         return Err(Unsupported::new(format!("busca por '{}'", trim_for_reason(rest))));
     }
-    Ok((Value::Const(i32::from(count)), parsed.filter))
+    Ok((count, parsed.filter))
 }
 
 /// "basic island, mountain, or plains" -> "basic island, basic mountain, basic plains".
