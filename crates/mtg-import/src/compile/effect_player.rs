@@ -366,6 +366,17 @@ pub(super) fn add_mana(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parse
     if what == "one mana of any color" {
         return Ok(Some(Effect::AddManaAnyColor { count: Value::c(1), player }));
     }
+    // "Add two mana in any combination of colors." (Manamorphose, Cosmic
+    // Crucible, Wizard's Rockets com X): a MESMA regra CR 106.9 de "one mana
+    // of any color" acima — cada mana da soma escolhe cor por conta própria —,
+    // só que "in any combination" é como o oráculo escreve isto quando são
+    // DUAS OU MAIS. Não confundir com "N mana of any UMA cor" (mesma cor para
+    // todas): aquela forma continua de fora pelo motivo já documentado no
+    // topo da função — `AddManaAnyColor` não tem como amarrar as N escolhas a
+    // uma cor só.
+    if let Some(count_text) = what.strip_suffix(" mana in any combination of colors") {
+        return Ok(Some(Effect::AddManaAnyColor { count: parse_amount(count_text)?, player }));
+    }
     if let Some(effect) = restricted_pool_mana(what, &player) {
         return Ok(Some(effect));
     }
@@ -821,5 +832,38 @@ mod tests {
             "gain life equal to the number of Zombies and Vampires you control"
         )
         .is_none());
+    }
+
+    /// Recorte de Manamorphose e Cosmic Crucible: "add two mana in any
+    /// combination of colors" — mesma semântica de "one mana of any color"
+    /// (CR 106.9, cada mana escolhe cor por conta própria), só que com N > 1.
+    #[test]
+    fn duas_manas_em_qualquer_combinacao_de_cores() {
+        assert_eq!(
+            efeito("add two mana in any combination of colors"),
+            Effect::AddManaAnyColor { count: Value::Const(2), player: PlayerRef::You }
+        );
+    }
+
+    /// Recorte de Wizard's Rockets: a mesma forma com "X" no lugar do número
+    /// fixo — `parse_amount("x")` já devolve `Value::X` sozinho, então não
+    /// precisa de tratamento à parte.
+    #[test]
+    fn x_manas_em_qualquer_combinacao_de_cores() {
+        assert_eq!(
+            efeito("add x mana in any combination of colors"),
+            Effect::AddManaAnyColor { count: Value::X, player: PlayerRef::You }
+        );
+    }
+
+    /// Negativo: "in any combination of {U}, {B}, and/or {R}" (Relic of
+    /// Sauron, Vivi Ornitier) é um cardápio FECHADO de cores, não as cinco.
+    /// Se este reconhecedor casasse pelo prefixo "mana in any combination of"
+    /// sozinho, a carta produziria mana de QUALQUER cor — mais liberdade do
+    /// que o texto dá. `strip_suffix(" ... colors")` exige a palavra "colors"
+    /// exata no fim, e um cardápio fechado nunca termina assim.
+    #[test]
+    fn combinacao_de_cores_fechada_nao_vira_cinco_cores() {
+        assert_eq!(add_mana(PlayerRef::You, "add two mana in any combination of {u}, {b}, and/or {r}", &mut Targets::default()).unwrap(), None);
     }
 }
