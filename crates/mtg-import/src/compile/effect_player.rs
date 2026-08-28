@@ -172,6 +172,68 @@ fn expand_shared_x(s: &str) -> Option<String> {
     Some(rewritten)
 }
 
+/// Subconjunto de regras seguro para [`parse_compound_subject`]: nenhuma
+/// destas funções toca `Targets`, então repetir a mesma regra para os dois
+/// lados do "and" nunca desloca índice de alvo de ninguém. Fica de fora
+/// `search::search_library` e `effect_object::gain_control` — os dois usam
+/// `t` para alvo de objeto, e duas buscas/dois controles no mesmo período
+/// empurrariam alvo duas vezes sem que este reconhecedor tenha como saber se
+/// é isso que o texto quer — e fica de fora `effect_object::create_token`,
+/// que sempre atribui a ficha a "você": aplicá-lo ao segundo jogador criaria
+/// a ficha do lado errado.
+const COMPOUND_SAFE_RULES: &[registry::PlayerRule] = &[
+    draw, gain_life, lose_life, discard, mill, scry, surveil, sacrifice, add_mana,
+    shuffle_library, extra_turn, win_game, lose_game,
+];
+
+/// Resolve um sintagma de jogador ISOLADO — a frase inteira, sem verbo
+/// depois — para [`parse_compound_subject`]. Cobre os mesmos dois casos que
+/// não passam por `parse_player_phrase` no laço de `SUBJECTS` abaixo
+/// (`defending player`, `each other player`); o resto cai no reconhecedor
+/// geral de sintagma de jogador.
+fn resolve_lone_subject(phrase: &str, t: &mut Targets) -> Parsed<Option<PlayerRef>> {
+    match phrase {
+        "defending player" => Ok(Some(PlayerRef::TriggerPlayer)),
+        "each other player" => Ok(Some(PlayerRef::Opponents)),
+        _ => parse_player_phrase(phrase, t),
+    }
+}
+
+/// "you and target opponent each draw a card" (Farsight Adept, Secret
+/// Rendezvous) — sujeito composto por DOIS jogadores que sofrem o MESMO
+/// efeito, um de cada vez. Diferente de [`split_player_clauses`], que junta
+/// VERBOS diferentes do MESMO sujeito: aqui o sujeito é que dobra e o verbo é
+/// um só, repetido para cada lado.
+///
+/// `None` quando qualquer parte não resolve — sujeito que não é jogador
+/// (`target permanent`, no "you and target permanent you control each gain
+/// protection"), ou verbo fora de [`COMPOUND_SAFE_RULES`] — e a frase segue
+/// para o caminho normal, que já reprovava sozinho: isto nunca piora um
+/// resultado, só melhora o que a checagem extra alcança.
+fn parse_compound_subject(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some((heads, verb_phrase)) = s.split_once(" each ") else {
+        return Ok(None);
+    };
+    let Some((first, second)) = heads.split_once(" and ") else {
+        return Ok(None);
+    };
+    let Some(a) = resolve_lone_subject(first.trim(), t)? else {
+        return Ok(None);
+    };
+    let Some(b) = resolve_lone_subject(second.trim(), t)? else {
+        return Ok(None);
+    };
+    for &rule in COMPOUND_SAFE_RULES {
+        if let Some(effect_a) = rule(a.clone(), verb_phrase, t)? {
+            let Some(effect_b) = rule(b.clone(), verb_phrase, t)? else {
+                return Ok(None);
+            };
+            return Ok(Some(Effect::Sequence(vec![effect_a, effect_b])));
+        }
+    }
+    Ok(None)
+}
+
 /// Frases cujo sujeito é jogador: "you draw a card", "each opponent loses 2 life".
 pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     let rewritten = expand_shared_x(s);
@@ -184,6 +246,14 @@ pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<E
     // "have" daqui é só destrinchar a mesma frase que "target opponent discard
     // a card" sozinha já reconhece.
     let s = s.strip_prefix("have ").unwrap_or(s);
+    // Sujeito composto ("you and target opponent each ...") precisa ser
+    // tentado ANTES do laço de `SUBJECTS`: "you " sozinho já é prefixo de
+    // "you and target opponent each draw a card", e o laço abaixo consumiria
+    // só o "you" deixando "and target opponent each draw a card" como resto —
+    // que nenhum verbo de `PLAYER_RULES` reconhece.
+    if let Some(effect) = parse_compound_subject(s, t)? {
+        return Ok(Some(effect));
+    }
     let mut found: Option<(PlayerRef, &str)> = None;
     for &subject in SUBJECTS {
         if let Some(rest) = s.strip_prefix(subject) {
@@ -970,6 +1040,87 @@ mod tests {
         let mut t = Targets::default();
         assert_eq!(
             extra_turn(PlayerRef::You, "take three extra turns after this one", &mut t).unwrap(),
+            None
+        );
+    }
+
+    /// Recorte de Farsight Adept e Secret Rendezvous: sujeito composto, o
+    /// segundo é um alvo de verdade e precisa entrar na lista de alvos.
+    #[test]
+    fn sujeito_composto_voce_e_oponente_alvo_compram() {
+        let mut t = Targets::default();
+        assert_eq!(
+            parse_player_sentence("you and target opponent each draw a card", &mut t).unwrap(),
+            Some(Effect::Sequence(vec![
+                Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You },
+                Effect::DrawCards { count: Value::Const(1), player: PlayerRef::Target(0) },
+            ]))
+        );
+        assert_eq!(t.specs.len(), 1, "o segundo sujeito é ALVO — só ele entra na lista");
+    }
+
+    /// Recorte de Secret Rendezvous: mesma forma, quantidade maior que um.
+    #[test]
+    fn sujeito_composto_com_quantidade() {
+        assert_eq!(
+            efeito("you and target opponent each draw three cards"),
+            Effect::Sequence(vec![
+                Effect::DrawCards { count: Value::Const(3), player: PlayerRef::You },
+                Effect::DrawCards { count: Value::Const(3), player: PlayerRef::Target(0) },
+            ])
+        );
+    }
+
+    /// Recorte de Infernal Offering: mesma forma, outro verbo da família
+    /// (`sacrifice`), para provar que `COMPOUND_SAFE_RULES` não é um atalho
+    /// hardcoded para `draw` sozinho.
+    #[test]
+    fn sujeito_composto_sacrifica() {
+        assert_eq!(
+            efeito("you and target opponent each sacrifice a creature"),
+            Effect::Sequence(vec![
+                Effect::Sacrifice {
+                    player: PlayerRef::You,
+                    count: Value::Const(1),
+                    filter: Filter::HasType(mtg_core::types::CardType::Creature),
+                },
+                Effect::Sacrifice {
+                    player: PlayerRef::Target(0),
+                    count: Value::Const(1),
+                    filter: Filter::HasType(mtg_core::types::CardType::Creature),
+                },
+            ])
+        );
+    }
+
+    /// Negativo: "you and target permanent you control each gain protection"
+    /// (Guardian Archon) — o segundo sujeito não é jogador nenhum, é um
+    /// permanente. `resolve_lone_subject` tem de recusar em vez de inventar um
+    /// jogador que o texto não nomeia.
+    #[test]
+    fn sujeito_composto_com_permanente_nao_e_dois_jogadores() {
+        let mut t = Targets::default();
+        assert_eq!(
+            parse_compound_subject(
+                "you and target permanent you control each gain protection from the chosen player",
+                &mut t
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    /// Negativo: "you and target opponent each create a Treasure token"
+    /// (Thran Spider) — `create_token` está de propósito FORA de
+    /// `COMPOUND_SAFE_RULES` porque sempre atribui a ficha a "você"; aplicado
+    /// ao segundo jogador criaria a ficha do lado errado. A frase deve
+    /// continuar reprovando, não compilar torto.
+    #[test]
+    fn sujeito_composto_com_verbo_fora_da_lista_segura_nao_compila() {
+        let mut t = Targets::default();
+        assert_eq!(
+            parse_compound_subject("you and target opponent each create a treasure token", &mut t)
+                .unwrap(),
             None
         );
     }
