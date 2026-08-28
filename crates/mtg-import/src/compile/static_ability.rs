@@ -28,7 +28,32 @@ use super::selector::{
 };
 use super::text::{color_by_name, trim_for_reason};
 
+/// Corta o prefixo "descend {n} — " de um parágrafo, se houver.
+///
+/// `text::strip_ability_word` (compile/text.rs, compartilhado por toda
+/// família) só reconhece a palavra de habilidade sozinha — "descend" — e o
+/// oráculo real nunca imprime isso sem o número de nível ("Descend 4",
+/// "Descend 8"). Consertar ali afetaria todo reconhecedor que lê parágrafo;
+/// aqui dentro corta-se só o suficiente para o corpo (sempre um "as long as"
+/// por extenso, CR 702.171) chegar íntegro às regras de baixo. Falha
+/// devolvendo o parágrafo inteiro, nunca pânico: "descend" sem o formato
+/// exato continua caindo no motivo genérico de antes.
+fn strip_descend_prefix(lower: &str) -> &str {
+    let Some(rest) = lower.strip_prefix("descend ") else { return lower };
+    let digits_len = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    if digits_len == 0 {
+        return lower;
+    }
+    rest[digits_len..].strip_prefix(" \u{2014} ").unwrap_or(lower)
+}
+
 pub(super) fn parse_static(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    // "Descend N — ..." (Duskmourn): o dígito impresso é só decoração da
+    // palavra de habilidade, o corpo já diz "four or more"/"eight or more"
+    // por extenso. `text::strip_ability_word` só apaga o prefixo quando o
+    // cabeçalho é EXATAMENTE "descend" — "descend 4"/"descend 8" sobra e
+    // derruba o parágrafo inteiro antes de qualquer regra daqui rodar.
+    let lower = strip_descend_prefix(lower);
     // Texto que começa com gatilho não é estático. Sem esta guarda, um " get "
     // no meio de um gatilho não reconhecido faz o parser estático engasgar e
     // reportar um motivo que não tem nada a ver com o problema real.
@@ -835,21 +860,55 @@ pub(super) fn pt_bonus_per_selector(lower: &str, original: &str) -> Parsed<Vec<A
     Ok(Vec::new())
 }
 
+/// "permanent card(s)" dentro do CEMITÉRIO — não pode passar por
+/// `parse_filter_phrase` cru.
+///
+/// `selector::noun_filter` traduz "permanent" para `Filter::Any` (e "card"
+/// também), porque no campo de batalha a palavra não filtra nada: todo objeto
+/// ali JÁ é um permanente. No cemitério isso deixa de ser verdade — instantâneo
+/// e feitiço também vão parar lá — e `Any` contaria essas cartas junto,
+/// fazendo "quatro ou mais permanent cards" (Descend, Limiar de permanente)
+/// disparar cedo demais com uma mão cheia de mágicas não-permanentes. Os seis
+/// tipos são os únicos que a CR 110.1 chama de permanente.
+fn graveyard_permanent_card_filter() -> Filter {
+    Filter::Or(vec![
+        Filter::HasType(CardType::Creature),
+        Filter::HasType(CardType::Artifact),
+        Filter::HasType(CardType::Enchantment),
+        Filter::HasType(CardType::Land),
+        Filter::HasType(CardType::Planeswalker),
+        Filter::HasType(CardType::Battle),
+    ])
+}
+
+/// Filtro de um sintagma "for each <X>"/"there are <X>" já reduzido à zona
+/// CEMITÉRIO — compartilhado por [`counted_selector`] e [`graveyard_condition`].
+/// Intercepta "permanent card(s)" ANTES de `parse_filter_phrase` pelo motivo do
+/// comentário de [`graveyard_permanent_card_filter`].
+fn graveyard_noun_filter(noun: &str) -> Option<Filter> {
+    let singular = noun.trim().trim_end_matches('s');
+    if singular == "permanent card" {
+        return Some(graveyard_permanent_card_filter());
+    }
+    let phrase = parse_filter_phrase(noun).ok()?;
+    // Dono duplicado ("creature you control in your graveyard") não é frase de
+    // oráculo; se aparecer é sinal de corte errado, e a recusa é mais segura
+    // que escolher um dos dois donos.
+    if phrase.owner.is_some() {
+        return None;
+    }
+    Some(phrase.filter)
+}
+
 /// Seletor de "for each <sintagma>": campo de batalha por padrão, cemitério
 /// quando a cauda diz "in your graveyard" — as duas zonas que aparecem no
 /// catálogo real para este bônus.
 fn counted_selector(noun: &str) -> Option<Selector> {
     if let Some(head) = noun.strip_suffix(" in your graveyard") {
-        let phrase = parse_filter_phrase(head).ok()?;
-        // Dono duplicado ("creature you control in your graveyard") não é
-        // frase de oráculo; se aparecer é sinal de corte errado, e a recusa é
-        // mais segura que escolher um dos dois donos.
-        if phrase.owner.is_some() {
-            return None;
-        }
+        let filter = graveyard_noun_filter(head)?;
         return Some(Selector {
             zone: ZoneScope::Graveyard,
-            filter: phrase.filter,
+            filter,
             owner_scope: Some(PlayerRef::You),
             max: None,
         });
@@ -1201,16 +1260,9 @@ fn graveyard_condition(rest: &str) -> Option<Condition> {
         if noun.contains(" among ") {
             return None;
         }
-        let phrase = parse_filter_phrase(noun).ok()?;
-        if phrase.owner.is_some() {
-            return None;
-        }
-        let selector = Selector {
-            zone: ZoneScope::Graveyard,
-            filter: phrase.filter,
-            owner_scope: Some(PlayerRef::You),
-            max: None,
-        };
+        let filter = graveyard_noun_filter(noun)?;
+        let selector =
+            Selector { zone: ZoneScope::Graveyard, filter, owner_scope: Some(PlayerRef::You), max: None };
         return Some(Condition::Compare(Value::Count(selector), cmp, Value::Const(n)));
     }
     None
@@ -1802,5 +1854,39 @@ mod pt_e_custo_por_contagem_tests {
     #[test]
     fn recusa_desconto_autorreferente_da_propria_magica() {
         recusa("this spell costs {1} less to cast for each artifact you control");
+    }
+
+    /// Basking Capybara (catálogo real, Duskmourn): "Descend 4 — " é palavra
+    /// de habilidade com nível impresso, e `text::strip_ability_word` só
+    /// reconhece "descend" sozinho — "descend 4" sobrava e derrubava a carta
+    /// inteira antes de qualquer regra de `as_long_as` rodar.
+    #[test]
+    fn descend_com_nivel_perde_o_prefixo_e_compila_a_condicao() {
+        let par = "descend 4 \u{2014} ~ gets +3/+0 as long as there are four or more permanent cards in your graveyard";
+        let a = estatica(par);
+        assert_eq!(a.modification, StaticMod::ModifyPT(Value::Const(3), Value::Const(0)));
+        let cemiterio = Selector {
+            zone: ZoneScope::Graveyard,
+            // "permanent cards" não pode virar `Filter::Any`: o cemitério tem
+            // instantâneo e feitiço também, e nenhum dos dois é permanente
+            // (CR 110.1). `graveyard_noun_filter` expande para os seis tipos.
+            filter: graveyard_permanent_card_filter(),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        assert_eq!(a.condition, Condition::Compare(Value::Count(cemiterio), Cmp::Ge, Value::Const(4)));
+        // O texto guardado é o parágrafo inteiro impresso, "Descend 4" incluso:
+        // é o que a UI mostra, e cortar o prefixo do texto seria imprimir carta
+        // diferente da que o jogador tem na mão.
+        assert_eq!(a.text, par);
+    }
+
+    /// "descend" sem nível não é frase real de nenhuma carta impressa — a
+    /// função tem de devolver o parágrafo intacto em vez de cortar algo que
+    /// não é o prefixo esperado, senão uma frase que por acaso começa com
+    /// "descend " perderia texto por engano.
+    #[test]
+    fn descend_sem_travessao_nao_e_cortado() {
+        recusa("descend into the depths");
     }
 }
