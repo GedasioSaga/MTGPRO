@@ -805,6 +805,29 @@ pub(super) fn whenever_dies(lower: &str) -> Option<(TriggerCondition, &str, bool
     Some((TriggerCondition::Dies(sel), rest.trim(), false))
 }
 
+/// "Whenever a nontoken creature is put into your graveyard from the
+/// battlefield, ..." — Bridge from Below, Purgatory, Jinxed Ring, Prowess of
+/// the Fair (cartas reais do catálogo).
+///
+/// "Your" aqui não é sobre CONTROLE — é sobre DONO do cemitério (CR 400.2:
+/// toda carta vai para o cemitério do seu dono, não do controlador). Por
+/// isso vira `Filter::OwnedBy(You)` amarrado ao filtro do sujeito, e não
+/// `owner_scope`: um permanente roubado ainda vai para o cemitério de quem o
+/// possui, não de quem o controlava quando morreu. Só "from the
+/// battlefield" entra, pela mesma razão de `self_dies`: "from anywhere"
+/// (Bone Rattler) e "from your library" (Creeping Chill) descrevem
+/// transições de zona que `Dies` (CR 700.4, campo → cemitério) não cobre —
+/// aceitá-las faria a carta perder o gatilho quando a carta vem de outro
+/// lugar. (28/08/2026)
+pub(super) fn dies_into_your_graveyard(lower: &str) -> Option<(TriggerCondition, &str, bool)> {
+    let body = lower.strip_prefix("whenever ").or_else(|| lower.strip_prefix("when "))?;
+    let (phrase, rest) = body.split_once(" is put into your graveyard from the battlefield, ")?;
+    let mut sel = subject(phrase)?;
+    let from_graveyard = sel.filter == Filter::IsSelf;
+    sel.filter = Filter::And(vec![sel.filter, Filter::OwnedBy(PlayerRef::You)]);
+    Some((TriggerCondition::Dies(sel), rest.trim(), from_graveyard))
+}
+
 // ---------------------------------------------------------------------------
 // Sujeito livre, gatilho composto, estrutura de turno e conjuração
 // ---------------------------------------------------------------------------
@@ -1952,6 +1975,30 @@ mod lexico_tests {
         // pela correção desta rodada).
         assert!(nao_reconhecido(
             "whenever ~ or another creature you control with flash or haste dies, draw a card"
+        ));
+    }
+
+    /// Jinxed Ring (carta real do catálogo, corpo simplificado para
+    /// "~ deals 1 damage to you" — o original é idêntico): "your" no destino
+    /// é DONO do cemitério (CR 400.2), não controle, e por isso vira
+    /// `Filter::OwnedBy(You)` amarrado ao sujeito livre. "From anywhere"
+    /// (Bone Rattler) e "from your library" (Creeping Chill), ambas cartas
+    /// reais, continuam de fora — são outra transição de zona.
+    #[test]
+    fn morre_no_cemiterio_do_dono_exige_ownedby() {
+        let base = subject("a nontoken permanent").expect("sintagma válido");
+        let t = gatilho(
+            "whenever a nontoken permanent is put into your graveyard from the battlefield, ~ deals 1 damage to you",
+        );
+        let TriggerCondition::Dies(sel) = t.trigger else { panic!("não virou morte") };
+        assert_eq!(sel.filter, Filter::And(vec![base.filter, Filter::OwnedBy(PlayerRef::You)]));
+        assert!(!t.triggers_from_graveyard, "sujeito livre não segue disparando do cemitério");
+
+        assert!(nao_reconhecido(
+            "whenever a nontoken creature is put into your graveyard from anywhere, exile it"
+        ));
+        assert!(nao_reconhecido(
+            "when ~ is put into your graveyard from your library, you may exile it"
         ));
     }
 }

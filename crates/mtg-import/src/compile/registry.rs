@@ -135,6 +135,11 @@ pub(super) const TRIGGER_RULES: &[TriggerRule] = &[
     trigger::player_event,
     trigger::casts_spell,
     trigger::counters_put_on,
+    // Mais específica que `subject_permanent_event`: a cauda "is put into
+    // your graveyard from the battlefield" nunca casa com o "a graveyard"
+    // (sem dono) que `EVENT_TAILS` já cobre, então a ordem entre as duas não
+    // muda carta nenhuma — só documentada aqui pela leitura (28/08/2026).
+    trigger::dies_into_your_graveyard,
     trigger::subject_permanent_event,
 ];
 
