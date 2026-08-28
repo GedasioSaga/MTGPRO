@@ -14,7 +14,7 @@ use mtg_core::ir::{
     Selector, Value, ZoneScope,
 };
 use mtg_core::state::CHOSEN_CREATURE_TYPE;
-use mtg_core::types::{CardType, TypeLine};
+use mtg_core::types::{CardType, Supertype, TypeLine};
 
 use crate::parse::{parse_word_number, Parsed, Unsupported};
 
@@ -662,6 +662,14 @@ fn spell_type_filter(head: &str) -> Option<Filter> {
 fn spell_word_filter(word: &str) -> Option<Filter> {
     if let Some(t) = spell_card_type(word) {
         return Some(Filter::HasType(t));
+    }
+    // "Legendary spells you cast cost {1} less to cast" (Kethis, the Hidden
+    // Hand): supertipo, não tipo de carta — CR 601.2f não distingue os dois
+    // lados da checagem de custo, e `cast::cost_delta` já resolve
+    // `Filter::HasSupertype` por `query::matches_filter` (o mesmo caminho que
+    // já serve o supertipo em seletor de campo de batalha).
+    if word == "legendary" {
+        return Some(Filter::HasSupertype(Supertype::Legendary));
     }
     if let Some(rest) = word.strip_prefix("non") {
         if let Some(t) = spell_card_type(rest) {
@@ -1923,6 +1931,24 @@ mod pt_e_custo_por_contagem_tests {
                 Value::CountersOn(ObjRef::SelfObject, mtg_core::types::CounterKind::Named("oil".to_string())),
                 Filter::And(vec![
                     Filter::Or(vec![Filter::HasType(CardType::Instant), Filter::HasType(CardType::Sorcery)]),
+                    Filter::ControlledBy(PlayerRef::You),
+                ])
+            )
+        );
+    }
+
+    /// Kethis, the Hidden Hand (catálogo real): supertipo, não tipo de carta —
+    /// `spell_card_type` nunca reconheceria "legendary" porque `CardType` não
+    /// tem essa variante (CR 205.4a a separa em `Supertype`).
+    #[test]
+    fn desconto_por_supertipo_lendario() {
+        let a = estatica("legendary spells you cast cost {1} less to cast");
+        assert_eq!(
+            a.modification,
+            StaticMod::CostReduction(
+                Value::Const(1),
+                Filter::And(vec![
+                    Filter::HasSupertype(mtg_core::types::Supertype::Legendary),
                     Filter::ControlledBy(PlayerRef::You),
                 ])
             )
