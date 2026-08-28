@@ -137,8 +137,45 @@ fn split_player_clauses(rest: &str) -> Option<Vec<Clause<'_>>> {
     parts.into_iter().map(classify_clause).collect()
 }
 
+/// "you gain X life and draw X cards, where X is the number of creatures you
+/// control" (Camaraderie) — o oráculo define a variável UMA VEZ no fim do
+/// período e cada cláusula anterior a lê, não uma por cláusula.
+/// `parse_amount`/`parse_card_count` (`amount.rs`) já sabem ler "X, where X
+/// is ..." e "X cards, where X is ..." sozinhos, mas só quando a frase
+/// INTEIRA é feita de "X life"/"X cards" — aqui "X life" é só um PEDAÇO,
+/// colado a outra cláusula por "and". Em vez de duplicar a gramática de
+/// quantidade aqui, reescreve cada pedaço para a forma "equal to
+/// <quantidade>" que os dois reconhecedores já entendem, e deixa o resto do
+/// despachante (`split_player_clauses` + `PLAYER_RULES`) seguir do jeito de
+/// sempre — cada cláusula reavalia a MESMA quantidade, o que é fiel porque
+/// nenhum efeito desta família muda o conjunto que ela conta antes do
+/// próximo ler (ganhar vida ou comprar carta não altera "creatures you
+/// control").
+///
+/// `None` quando a frase não tem a marca ", where x is " ou quando, tendo a
+/// marca, nenhuma das duas formas conhecidas aparece na cabeça — sinal de que
+/// é uma construção que este reconhecedor não cobre (`~ deals X damage...`,
+/// por exemplo, é `effect::damage`, não esta família), e mexer sem achar
+/// "x life"/"x cards" perderia a cláusula de fora em silêncio.
+fn expand_shared_x(s: &str) -> Option<String> {
+    let (head, amount_phrase) = s.split_once(", where x is ")?;
+    if !head.contains("x life") && !head.contains("x cards") && !head.contains("x card ") {
+        return None;
+    }
+    // "x cards" antes de "x card ": a segunda forma é PREFIXO de substring da
+    // primeira ("x card" cabe dentro de "x cards"), e trocá-la primeiro
+    // deixaria um "s" órfão colado no fim da frase reescrita.
+    let rewritten = head
+        .replace("x cards", &format!("cards equal to {amount_phrase}"))
+        .replace("x card ", &format!("card equal to {amount_phrase} "))
+        .replace("x life", &format!("life equal to {amount_phrase}"));
+    Some(rewritten)
+}
+
 /// Frases cujo sujeito é jogador: "you draw a card", "each opponent loses 2 life".
 pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let rewritten = expand_shared_x(s);
+    let s = rewritten.as_deref().unwrap_or(s);
     // "you may have target opponent discard a card" (Ebon Dragon, Nath of the
     // Gilt-Leaf): depois que `effect::optional` descasca o "you may ", sobra
     // "have target opponent discard a card" — o "have" é a construção causativa
@@ -710,6 +747,68 @@ mod tests {
             efeito("have target player lose 3 life"),
             Effect::LoseLife { amount: Value::Const(3), player: PlayerRef::Target(0) }
         );
+    }
+
+    /// Recorte de Camaraderie: "you gain X life and draw X cards, where X is
+    /// the number of creatures you control" — a MESMA quantidade em duas
+    /// cláusulas do mesmo sujeito. Antes de `expand_shared_x` a frase inteira
+    /// reprovava com o motivo `frase 'you gain x life and draw x cards'`
+    /// porque nem `parse_life_amount` nem `parse_card_count` viam "X life"/"X
+    /// cards" como a frase INTEIRA — cada um via só a metade colada a si.
+    #[test]
+    fn valor_compartilhado_x_ganha_vida_e_compra() {
+        let esperado = parse_amount("the number of creatures you control").expect("quantidade");
+        assert_eq!(
+            efeito("you gain x life and draw x cards, where x is the number of creatures you control"),
+            Effect::Sequence(vec![
+                Effect::GainLife { amount: esperado.clone(), player: PlayerRef::You },
+                Effect::DrawCards { count: esperado, player: PlayerRef::You },
+            ])
+        );
+    }
+
+    /// Recorte de Lich Lord of Unx: "target player loses X life and mills X
+    /// cards, where X is the number of Zombies you control" — mesmo mecanismo
+    /// de `valor_compartilhado_x_ganha_vida_e_compra`, com sujeito ALVO (não
+    /// `you`) e SEM vírgula antes do "and", para provar que a extração não
+    /// depende de onde a vírgula da lista de cláusulas cai.
+    #[test]
+    fn valor_compartilhado_x_com_sujeito_alvo() {
+        let esperado = parse_amount("the number of zombies you control").expect("quantidade");
+        assert_eq!(
+            efeito(
+                "target player loses x life and mills x cards, where x is the number of zombies you control"
+            ),
+            Effect::Sequence(vec![
+                Effect::LoseLife { amount: esperado.clone(), player: PlayerRef::Target(0) },
+                Effect::Mill { count: esperado, player: PlayerRef::Target(0) },
+            ])
+        );
+    }
+
+    /// Recorte de Blight Pile: a forma de UMA cláusula só ("each opponent
+    /// loses X life, where X is ...") também precisa passar por
+    /// `expand_shared_x`, não só a composta — `parse_life_amount` sozinho
+    /// nunca viu esta forma porque ela nunca termina a frase em " life" (tem
+    /// a cláusula "where" colada depois da vírgula).
+    #[test]
+    fn valor_compartilhado_x_uma_clausula_so() {
+        let esperado =
+            parse_amount("the number of creatures with defender you control").expect("quantidade");
+        assert_eq!(
+            efeito("each opponent loses x life, where x is the number of creatures with defender you control"),
+            Effect::LoseLife { amount: esperado, player: PlayerRef::Opponents }
+        );
+    }
+
+    /// Negativo: `expand_shared_x` só reescreve quando encontra "x life"/"x
+    /// cards"/"x card " na cabeça — "~ deals x damage, where x is ..." é
+    /// `effect::damage`, não esta família, e a marca ", where x is " sozinha
+    /// não basta para acionar a reescrita.
+    #[test]
+    fn marca_where_sem_x_life_ou_x_cards_nao_reescreve() {
+        assert!(expand_shared_x("~ deals x damage, where x is the number of creatures you control")
+            .is_none());
     }
 
     /// Negativo: "and" no MEIO de uma quantidade ("Zombies and Vampires you
