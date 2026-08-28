@@ -119,7 +119,11 @@ pub(super) fn parse_static(lower: &str, original: &str) -> Parsed<Vec<Ability>> 
 /// paralelo — uma linha nova ali e conflito garantido. A ordem que importa e a
 /// mesma dos dois jeitos, porque quem chama esta funcao ja a chama primeiro.
 fn regras_de_conjuncao(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
-    pt_bonus_com_palavra_chave(lower, original)
+    let com_palavra_chave = pt_bonus_com_palavra_chave(lower, original)?;
+    if !com_palavra_chave.is_empty() {
+        return Ok(com_palavra_chave);
+    }
+    pt_bonus_com_restricao_de_bloqueio(lower, original)
 }
 
 /// Monta a estática já com a condição e o texto, que são iguais em todas.
@@ -190,6 +194,53 @@ pub(super) fn pt_bonus_com_palavra_chave(lower: &str, original: &str) -> Parsed<
                 original,
             ),
             build(affects, StaticMod::GrantKeywords(kws), original),
+        ]);
+    }
+    Ok(Vec::new())
+}
+
+/// "Enchanted creature gets +1/+0 and can't be blocked." / "... and can't be
+/// blocked except by creatures with flying." / "... and can't be blocked by
+/// creatures with flying."
+///
+/// TERCEIRA modificação da mesma família de `pt_bonus_com_palavra_chave`:
+/// `ModifyPT` (camada 7c) e `CantBeBlocked`/`CantBeBlockedExceptBy` (evasão
+/// estática, CR 509.1b) são ramos distintos do `match` de
+/// `engine/layers.rs::apply` — conferi antes de emitir. Reaproveita
+/// `block_restriction_filter` de [`cant_be_blocked`]: mesmo léxico de "by
+/// X"/"except by X" (cor, subtipo, palavra-chave do bloqueador), e duplicá-lo
+/// aqui criaria duas fontes livres para divergir.
+///
+/// "can't be blocked by more than one creature" (Meltstrider's Resolve,
+/// Wolfrider's Saddle) fica de fora de propósito: é restrição de QUANTIDADE
+/// de bloqueadores, não de QUEM pode bloquear, e `CantBeBlockedExceptBy` só
+/// modela a segunda — `block_restriction_filter` recusa a frase sozinho
+/// ("more than one creature" não é sintagma de cor/subtipo/palavra-chave), e
+/// por isso a devolução aqui é vazia, não forçada.
+pub(super) fn pt_bonus_com_restricao_de_bloqueio(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    for verbo in [" gets ", " get "] {
+        let Some((subject, tail)) = lower.split_once(verbo) else { continue };
+        let Some((bonus, rest)) = tail.split_once(" and can't be blocked") else { continue };
+        let Some((p, t)) = parse_whole_pt_bonus(bonus) else { continue };
+        let evasion = if rest.is_empty() {
+            StaticMod::CantBeBlocked
+        } else if let Some(tail) = rest.strip_prefix(" except by ") {
+            match block_restriction_filter(tail) {
+                Some(f) => StaticMod::CantBeBlockedExceptBy(f),
+                None => continue,
+            }
+        } else if let Some(tail) = rest.strip_prefix(" by ") {
+            match block_restriction_filter(tail) {
+                Some(f) => StaticMod::CantBeBlockedExceptBy(Filter::Not(Box::new(f))),
+                None => continue,
+            }
+        } else {
+            continue;
+        };
+        let affects = parse_selector_phrase(subject)?;
+        return Ok(vec![
+            build(affects.clone(), StaticMod::ModifyPT(Value::Const(p), Value::Const(t)), original),
+            build(affects, evasion, original),
         ]);
     }
     Ok(Vec::new())
@@ -956,14 +1007,54 @@ pub(super) fn pt_bonus_per_selector(lower: &str, original: &str) -> Parsed<Vec<A
         let Some((subject, tail)) = lower.split_once(verb) else { continue };
         let Some((bonus, noun)) = tail.split_once(" for each ") else { continue };
         let Some((p, t)) = parse_whole_pt_bonus(bonus) else { continue };
-        let Some(selector) = counted_selector(noun) else { continue };
+        // Mão de jogador (28/08/2026) antes de campo de batalha/cemitério: as
+        // duas nunca competem pela mesma frase — `hand_count_value` só aceita
+        // "card in ...hand", e `counted_selector` nunca casa esse sufixo.
+        let count = match hand_count_value(noun, subject) {
+            Some(v) => v,
+            None => match counted_selector(noun) {
+                Some(selector) => Value::Count(selector),
+                None => continue,
+            },
+        };
         let Ok(affects) = parse_selector_phrase(subject) else { continue };
-        let count = Value::Count(selector);
         let modification =
             StaticMod::ModifyPT(pt_times_count(p, count.clone()), pt_times_count(t, count));
         return Ok(vec![build(affects, modification, original)]);
     }
     Ok(Vec::new())
+}
+
+/// "~ gets +1/+1 for each card in your hand." / "... in your opponent's
+/// hand." / "... in your opponents' hands." / "Enchanted creature gets +1/+1
+/// for each card in its controller's hand."
+///
+/// `Value::CardsInHandOf` já soma cartas de TODOS os jogadores que o
+/// `PlayerRef` resolve (`engine/query::eval_value`, visto em
+/// `player_condition`) — "opponents' hands" no plural é a mesma variante que
+/// "opponent's hand" no singular, e nenhuma das duas precisa de tratamento
+/// especial de multiplayer.
+///
+/// "its controller" retoma o SUJEITO da frase (a criatura encantada ou
+/// equipada), nunca o controlador da PRÓPRIA fonte da habilidade: a
+/// Aura/Equipment pode ter dono diferente do hospedeiro (troca de controle),
+/// e `condition_subject` já resolve esse pronome do mesmo jeito que
+/// `as_long_as` resolve "it" numa condição. Sujeito que `condition_subject`
+/// não alcança (filtro plural como "creatures you control") não tem "its"
+/// que faça sentido, e por isso essa forma recusa em vez de adivinhar.
+fn hand_count_value(noun: &str, subject: &str) -> Option<Value> {
+    let rest = noun.trim().strip_prefix("card in ")?;
+    match rest {
+        "your hand" => Some(Value::CardsInHandOf(PlayerRef::You)),
+        "your opponent's hand" | "your opponents' hand" | "your opponents' hands" => {
+            Some(Value::CardsInHandOf(PlayerRef::Opponents))
+        }
+        "its controller's hand" => {
+            let (obj, _) = condition_subject(subject)?;
+            Some(Value::CardsInHandOf(PlayerRef::ControllerOf(Box::new(obj))))
+        }
+        _ => None,
+    }
 }
 
 /// "permanent card(s)" dentro do CEMITÉRIO — não pode passar por
@@ -2363,5 +2454,219 @@ mod pt_fixo_e_condicao_tests {
             max: None,
         };
         assert_eq!(a.condition, Condition::Not(Box::new(Condition::Exists(esperado))));
+    }
+}
+
+/// Testes de 28/08/2026 (rodada 3): P/T que soma cartas na MÃO de um
+/// jogador, não objetos em campo — `pt_bonus_per_selector` estendida com
+/// `hand_count_value`. Módulo próprio pelo mesmo motivo dos anteriores: sessão
+/// que edita `parse_static` em paralelo não pode colidir num `mod` que já
+/// existia antes dela chegar.
+#[cfg(test)]
+mod pt_por_mao_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn estatica(par: &str) -> StaticAbility {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a)]) => a.clone(),
+            other => panic!("não compilou como estática única: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Empyrial Plate / Empyrial Armor (catálogo real): a mesma frase, uma em
+    /// Equipment e outra em Aura — `Value::CardsInHandOf(PlayerRef::You)` já é
+    /// lido por `engine/query::eval_value`, faltava só o parser reconhecer
+    /// "card in your hand" como quantidade e não como seletor de campo.
+    #[test]
+    fn bonus_por_cartas_na_propria_mao() {
+        let a = estatica("equipped creature gets +1/+1 for each card in your hand");
+        assert_eq!(
+            a.modification,
+            StaticMod::ModifyPT(
+                Value::CardsInHandOf(PlayerRef::You),
+                Value::CardsInHandOf(PlayerRef::You)
+            )
+        );
+        assert_eq!(a.affects, Selector::battlefield(Filter::AttachedHost));
+
+        let b = estatica("enchanted creature gets +1/+1 for each card in your hand");
+        assert_eq!(b.modification, a.modification);
+    }
+
+    /// Dread Slag / Grim Strider (catálogo real): a própria fonte, com sinal
+    /// negativo — o fator diferente de 1 continua multiplicando a contagem,
+    /// mesma disciplina de `fator_maior_que_um_multiplica_a_contagem`.
+    #[test]
+    fn bonus_negativo_por_cartas_na_mao_com_fator() {
+        let a = estatica("~ gets -4/-4 for each card in your hand");
+        let mao = Value::CardsInHandOf(PlayerRef::You);
+        assert_eq!(
+            a.modification,
+            StaticMod::ModifyPT(
+                Value::Mul(Box::new(Value::Const(-4)), Box::new(mao.clone())),
+                Value::Mul(Box::new(Value::Const(-4)), Box::new(mao)),
+            )
+        );
+        assert_eq!(a.affects, Selector::battlefield(Filter::IsSelf));
+    }
+
+    /// Enemy of Enlightenment (catálogo real): "opponents' hands", plural —
+    /// `PlayerRef::Opponents` já soma TODOS os oponentes dentro de
+    /// `eval_value`, então multiplayer não precisa de variante nova.
+    #[test]
+    fn bonus_por_cartas_na_mao_dos_oponentes() {
+        // Fator -1 continua passando por `Mul`, mesma disciplina de
+        // `bonus_negativo_por_cartas_na_mao_com_fator`: só 0 e 1 escapam dela.
+        let a = estatica("~ gets -1/-1 for each card in your opponents' hands");
+        let mao = Value::CardsInHandOf(PlayerRef::Opponents);
+        assert_eq!(
+            a.modification,
+            StaticMod::ModifyPT(
+                Value::Mul(Box::new(Value::Const(-1)), Box::new(mao.clone())),
+                Value::Mul(Box::new(Value::Const(-1)), Box::new(mao)),
+            )
+        );
+
+        // Singular e a forma "opponent's" (mesa de dois) são a mesma variante.
+        let b = estatica("~ gets -1/-1 for each card in your opponent's hand");
+        assert_eq!(a.modification, b.modification);
+    }
+
+    /// Righteous Authority (catálogo real): "its controller's hand" retoma a
+    /// criatura ENCANTADA, não o controlador da Aura — `condition_subject`
+    /// resolve "enchanted creature" para `ObjRef::Attached`, e
+    /// `PlayerRef::ControllerOf` around ele é quem `resolve_players` já sabe
+    /// ler (`engine/query.rs`).
+    #[test]
+    fn bonus_por_cartas_na_mao_do_controlador_do_hospedeiro() {
+        let a = estatica("enchanted creature gets +1/+1 for each card in its controller's hand");
+        assert_eq!(
+            a.modification,
+            StaticMod::ModifyPT(
+                Value::CardsInHandOf(PlayerRef::ControllerOf(Box::new(ObjRef::Attached))),
+                Value::CardsInHandOf(PlayerRef::ControllerOf(Box::new(ObjRef::Attached))),
+            )
+        );
+    }
+
+    /// Nyxathid (catálogo real): "the chosen player's hand" não tem
+    /// `PlayerRef` nenhum que resolva "o jogador escolhido" — recusar é mais
+    /// seguro que confundir com "its controller" ou com "you".
+    ///
+    /// Sujeito plural também recusa a forma "its": "creatures you control"
+    /// não é UM objeto, e `condition_subject` corretamente não resolve pronome
+    /// nenhum para um filtro coletivo.
+    #[test]
+    fn recusa_pronome_sem_antecedente_resolvivel() {
+        recusa("~ gets -1/-1 for each card in the chosen player's hand");
+        recusa("creatures you control get +1/+1 for each card in its controller's hand");
+    }
+}
+
+/// Testes de 28/08/2026 (rodada 3): P/T combinado com evasão estática
+/// (`pt_bonus_com_restricao_de_bloqueio`) — terceira modificação da mesma
+/// família de `pt_bonus_com_palavra_chave`. Módulo próprio pelo mesmo motivo
+/// dos anteriores.
+#[cfg(test)]
+mod pt_e_evasao_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn duas(par: &str) -> (StaticAbility, StaticAbility) {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a), Ability::Static(b)]) => (a.clone(), b.clone()),
+            other => panic!("não compilou como DUAS estáticas: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Aether Tunnel / Cryptic Coat (catálogo real): a forma sem cauda
+    /// nenhuma — evasão total, mesmo `StaticMod` de [`cant_be_blocked`].
+    #[test]
+    fn bonus_e_evasao_total() {
+        let (pt, ev) = duas("enchanted creature gets +1/+0 and can't be blocked");
+        assert_eq!(pt.modification, StaticMod::ModifyPT(Value::Const(1), Value::Const(0)));
+        assert_eq!(ev.modification, StaticMod::CantBeBlocked);
+        assert_eq!(pt.affects, Selector::battlefield(Filter::AttachedHost));
+        assert_eq!(ev.affects, pt.affects);
+
+        // "equipped" e verbo no plural também passam pelo mesmo caminho.
+        let (pt2, _) = duas("spiders you control get +1/+1 and can't be blocked by creatures with defender");
+        assert_eq!(pt2.modification, StaticMod::ModifyPT(Value::Const(1), Value::Const(1)));
+    }
+
+    /// Dust Corona / Skyblinder Staff (catálogo real): "by X" fecha a porta
+    /// para quem casa com X — mesma polaridade de `cant_be_blocked`.
+    #[test]
+    fn bonus_e_evasao_por_tipo_de_bloqueador() {
+        let (_, ev) = duas("enchanted creature gets +2/+0 and can't be blocked by creatures with flying");
+        assert_eq!(
+            ev.modification,
+            StaticMod::CantBeBlockedExceptBy(Filter::Not(Box::new(Filter::HasKeyword(Keyword::Flying))))
+        );
+    }
+
+    /// Treetop Bracers / Saddle of the Cavalier (catálogo real): "except by
+    /// X" abre exclusivamente para quem casa — inclui o qualificador de
+    /// poder/resistência que `block_creature_qualifier` já resolve.
+    #[test]
+    fn bonus_e_evasao_except_by() {
+        let (_, ev) = duas("equipped creature gets +3/+3 and can't be blocked by creatures with power 3 or less");
+        assert_eq!(
+            ev.modification,
+            StaticMod::CantBeBlockedExceptBy(Filter::Not(Box::new(Filter::PowerAtMost(3))))
+        );
+
+        let (_, ev2) =
+            duas("enchanted creature gets +1/+1 and can't be blocked except by creatures with flying");
+        assert_eq!(
+            ev2.modification,
+            StaticMod::CantBeBlockedExceptBy(Filter::HasKeyword(Keyword::Flying))
+        );
+    }
+
+    /// A condição do "as long as" vale para as DUAS metades, mesma disciplina
+    /// de `conjuncao_dentro_de_as_long_as` — o corpo desta família passa pelo
+    /// mesmo `run_static_rules` que tenta `regras_de_conjuncao` primeiro.
+    /// Vortex Runner / Jace's Sentinel / Ichor Synthesizer (catálogo real).
+    #[test]
+    fn bonus_e_evasao_dentro_de_as_long_as() {
+        let par = "as long as you control eight or more lands, ~ gets +1/+0 and can't be blocked";
+        let (pt, ev) = duas(par);
+        let esperada = Condition::Compare(
+            Value::Count(Selector::battlefield(Filter::HasType(CardType::Land)).yours()),
+            Cmp::Ge,
+            Value::Const(8),
+        );
+        assert_eq!(pt.condition, esperada);
+        assert_eq!(ev.condition, esperada);
+        assert_eq!(ev.modification, StaticMod::CantBeBlocked);
+    }
+
+    /// "by more than one creature" não é restrição de QUEM bloqueia — é
+    /// restrição de QUANTIDADE, que `CantBeBlockedExceptBy` não modela.
+    /// Compilar só o P/T e descartar a evasão imprimiria uma criatura maior
+    /// e sem a proteção que o oráculo promete — tudo-ou-nada, mesma
+    /// disciplina do resto do módulo.
+    #[test]
+    fn recusa_restricao_de_quantidade_de_bloqueadores() {
+        recusa("equipped creature gets +1/+1 and can't be blocked by more than one creature");
+        // Cauda que não é nem "by" nem "except by" também recusa, em vez de
+        // imprimir uma criatura maior sem a condição de bloqueio prometida.
+        recusa("enchanted creature gets +2/+2 and can't be blocked unless it's attacking its owner");
     }
 }
