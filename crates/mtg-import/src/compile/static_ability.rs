@@ -1529,7 +1529,16 @@ pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static 
         // sobre marcador na própria fonte, não carta no cemitério — tentado
         // primeiro porque `graveyard_condition` reprova sem custo (exige
         // sufixo " in your graveyard" que esta frase não tem).
-        let condition = there_counter_condition(rest).or_else(|| graveyard_condition(rest));
+        //
+        // "there are no cards in your graveyard/library" (Gorilla Titan,
+        // Living Conundrum, 29/08/2026): `graveyard_condition` só lê
+        // CONTAGEM ("seven or more") — zero é EXISTÊNCIA negada, mesma forma
+        // de `graveyard_existence`, só que sobre a zona inteira em vez de um
+        // cartão nomeado. `zero_cards_condition` entra por último porque só
+        // ela conhece a zona Library, que nenhuma das outras duas alcança.
+        let condition = there_counter_condition(rest)
+            .or_else(|| graveyard_condition(rest))
+            .or_else(|| zero_cards_condition(rest));
         return condition.map(|c| (c, Some(SELF_PHRASE)));
     }
     // "there is a Desert card in your graveyard" / "there's a Lesson card in
@@ -1709,6 +1718,23 @@ fn graveyard_condition_for(rest: &str, who: PlayerRef, suffix: &str) -> Option<C
 /// esta função pelo nome antigo.
 fn graveyard_condition(rest: &str) -> Option<Condition> {
     graveyard_condition_for(rest, PlayerRef::You, " in your graveyard")
+}
+
+/// "no cards in your graveyard" (Gorilla Titan) / "no cards in your library"
+/// (Living Conundrum) — contagem ZERO de uma zona inteira, não a presença de
+/// um cartão nomeado. `Not(Exists(...))` reaproveita o mesmo par
+/// `Condition`/`Selector` que `control_condition`/`graveyard_existence` já
+/// usam para "nenhum" — a diferença é só a ZONA, e `ZoneScope::Library` já é
+/// lido por `engine/query.rs::players_in_scope`, então não falta motor.
+fn zero_cards_condition(rest: &str) -> Option<Condition> {
+    let body = rest.strip_prefix("no cards ")?;
+    let zone = match body {
+        "in your graveyard" => ZoneScope::Graveyard,
+        "in your library" => ZoneScope::Library,
+        _ => return None,
+    };
+    let selector = Selector { zone, filter: Filter::Any, owner_scope: Some(PlayerRef::You), max: None };
+    Some(Condition::Not(Box::new(Condition::Exists(selector))))
 }
 
 /// "exactly one tide counter on ~" / "exactly three tide counters on ~"
@@ -3235,5 +3261,72 @@ mod existe_um_no_estado_tests {
     #[test]
     fn predicado_desconhecido_continua_recusando() {
         recusa("~ gets +1/+1 as long as a creature you control is monstrous");
+    }
+}
+
+/// Testes de 29/08/2026 (rodada de "during"/"as long as"): "there are no
+/// cards in your <zona>" — contagem ZERO de graveyard/library, distinta de
+/// `graveyard_condition` (que só lê "seven or more"/"three or fewer").
+#[cfg(test)]
+mod zero_cartas_na_zona_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn compile(par: &str) -> StaticAbility {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a)]) => a.clone(),
+            other => panic!("não compilou como estática única: {other:?}"),
+        }
+    }
+
+    fn duas(par: &str) -> (StaticAbility, StaticAbility) {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a), Ability::Static(b)]) => (a.clone(), b.clone()),
+            other => panic!("não compilou como DUAS estáticas: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Gorilla Titan (catálogo real): a carta inteira vira jogável com esta
+    /// regra — o único outro parágrafo é "Trample", palavra-chave sozinha.
+    #[test]
+    fn bonus_sem_cartas_no_cemiterio() {
+        let a = compile("~ gets +4/+4 as long as there are no cards in your graveyard");
+        assert_eq!(a.modification, StaticMod::ModifyPT(Value::Const(4), Value::Const(4)));
+        let cemiterio =
+            Selector { zone: ZoneScope::Graveyard, filter: Filter::Any, owner_scope: Some(PlayerRef::You), max: None };
+        assert_eq!(a.condition, Condition::Not(Box::new(Condition::Exists(cemiterio))));
+    }
+
+    /// Living Conundrum (catálogo real): a mesma contagem zero, agora sobre a
+    /// LIBRARY — zona que `graveyard_condition`/`graveyard_existence` nunca
+    /// alcançam, e corpo em conjunção (P/T fixo + duas palavras-chave).
+    #[test]
+    fn pt_fixo_e_palavras_chave_sem_cartas_na_biblioteca() {
+        let par =
+            "as long as there are no cards in your library, ~ has base power and toughness 10/10 and has flying and vigilance";
+        let (pt, kw) = duas(par);
+        let biblioteca =
+            Selector { zone: ZoneScope::Library, filter: Filter::Any, owner_scope: Some(PlayerRef::You), max: None };
+        let esperada = Condition::Not(Box::new(Condition::Exists(biblioteca)));
+        assert_eq!(pt.modification, StaticMod::SetPT(Value::Const(10), Value::Const(10)));
+        assert_eq!(kw.modification, StaticMod::GrantKeywords(vec![Keyword::Flying, Keyword::Vigilance]));
+        assert_eq!(pt.condition, esperada);
+        assert_eq!(kw.condition, esperada);
+    }
+
+    /// Zona fora do vocabulário fechado ("hand"/"exile") continua recusando —
+    /// `zero_cards_condition` não generaliza para qualquer palavra depois de
+    /// "in your ".
+    #[test]
+    fn zona_desconhecida_continua_recusando() {
+        recusa("~ gets +1/+1 as long as there are no cards in your hand");
+        recusa("~ gets +1/+1 as long as there are no cards in your exile");
     }
 }
