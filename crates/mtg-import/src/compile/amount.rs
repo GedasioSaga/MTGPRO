@@ -55,6 +55,17 @@ fn parse_dynamic_amount(t: &str) -> Option<Parsed<Value>> {
     if let Some((head, tail)) = t.split_once(" plus ") {
         return Some(sum_of(head, tail));
     }
+    // "the number of cards in your hand minus 4" (Ivory Tower, Black Vise, The
+    // Archimandrite) e "three minus X" (Slumbering Trudge): a mesma soma de
+    // duas parcelas de `sum_of`, com o sinal invertido — `Value::Sub` já existe
+    // no IR, faltava só o vocabulário. Vem na MESMA posição de "plus", pelo
+    // mesmo motivo: cortar a frase inteira antes de qualquer prefixo genérico
+    // ("the number of ", mais abaixo) tentar consumi-la primeiro e sobrar
+    // "cards in your hand minus 4" para o analisador de zona, que não sabe de
+    // subtração e reprova com o motivo errado (substantivo 'in'). (29/08/2026)
+    if let Some((head, tail)) = t.split_once(" minus ") {
+        return Some(difference_of(head, tail));
+    }
     if let Some(rest) = t.strip_prefix("twice ") {
         let inner = parse_amount(rest);
         return Some(inner.map(|v| Value::Mul(Box::new(Value::Const(2)), Box::new(v))));
@@ -238,6 +249,16 @@ fn sum_of(head: &str, tail: &str) -> Parsed<Value> {
     let a = parse_amount(head)?;
     let b = parse_amount(tail)?;
     Ok(Value::Add(Box::new(a), Box::new(b)))
+}
+
+/// A metade subtrativa de [`sum_of`]. As duas parcelas continuam
+/// independentes: se qualquer lado não for uma quantidade que o IR expressa
+/// (ex.: "its toughness" sem antecedente), a subtração inteira reprova — nunca
+/// aproxima descartando o lado que falhou.
+fn difference_of(head: &str, tail: &str) -> Parsed<Value> {
+    let a = parse_amount(head)?;
+    let b = parse_amount(tail)?;
+    Ok(Value::Sub(Box::new(a), Box::new(b)))
 }
 
 /// "cards in your hand", "creatures you control", "creature cards in your
@@ -957,6 +978,45 @@ mod quantidade_tests {
     #[test]
     fn numero_por_extenso_desconhecido_nao_vira_multiplicador() {
         assert!(parse_amount("many times x").is_err());
+    }
+
+    /// "the number of cards in your hand minus 4" (Ivory Tower, Black Vise,
+    /// Iron Maiden, The Archimandrite): a mesma soma de `sum_of`, sinal
+    /// invertido. Antes desta regra a frase inteira caía no prefixo "the
+    /// number of " e sobrava "cards in your hand minus 4" para `count_of`, que
+    /// reprovava com o motivo errado (substantivo 'in') porque nenhum sufixo
+    /// de zona termina em "minus 4". (29/08/2026)
+    #[test]
+    fn subtracao_de_duas_parcelas() {
+        assert_eq!(
+            valor("the number of cards in your hand minus 4"),
+            Value::Sub(
+                Box::new(Value::CardsInHandOf(PlayerRef::You)),
+                Box::new(Value::Const(4))
+            )
+        );
+    }
+
+    /// "three minus X" (Slumbering Trudge: "...equal to three minus X"): a
+    /// ordem inversa da anterior — a constante vem primeiro, o X depois — e
+    /// `difference_of` não presume qual lado é qual, só chama `parse_amount`
+    /// nos dois. (29/08/2026)
+    #[test]
+    fn subtracao_com_constante_a_esquerda_e_x_a_direita() {
+        assert_eq!(
+            valor("three minus x"),
+            Value::Sub(Box::new(Value::Const(3)), Box::new(Value::X))
+        );
+    }
+
+    /// Um dos dois lados sem quantidade reconhecida ("its toughness" sem
+    /// antecedente de gatilho, Blood Lust: "...where X is its toughness minus
+    /// 1") reprova a subtração INTEIRA — nunca vira "minus 1" sozinho, que
+    /// seria outra carta.
+    #[test]
+    fn subtracao_com_lado_sem_quantidade_reprova_inteira() {
+        let erro = parse_amount("its toughness minus 1").unwrap_err();
+        assert_eq!(erro.reason, "quantidade 'its toughness'");
     }
 
     /// "the total number of cards in all players' hands" (Multani,
