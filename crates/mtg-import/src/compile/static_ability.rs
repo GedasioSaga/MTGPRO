@@ -1350,9 +1350,25 @@ fn split_condition(lower: &str) -> Option<(String, String)> {
     }
     // "it's untapped" atrás do corpo retoma o sujeito do corpo. À frente não há
     // antecedente nenhum, e por isso a troca só acontece nesta ordem.
+    //
+    // A troca só é segura quando o sujeito do corpo é um antecedente FIXO de
+    // um objeto só (`~`/"enchanted creature", os mesmos que `condition_subject`
+    // reconhece) — 29/08/2026, achado testando "Each land gets +2/+2 as long
+    // as it's a creature" (Earth Surge): substituir "it" por um sujeito
+    // PLURAL/quantificado ("each land") e deixar a condição virar
+    // `Condition::Exists` fabricaria um gatilho GLOBAL ("um terreno qualquer
+    // é criatura" liga o bônus em TODOS os terrenos) onde o oráculo pede um
+    // filtro POR OBJETO ("cada terreno que FOR criatura") — o IR não tem
+    // "condição por objeto dentro do afeta", só `Condition` compartilhada por
+    // toda a `StaticAbility`, e forçar aqui imprimiria bônus em terreno que
+    // não é criatura nenhuma. Sem a troca, "it is a creature" não casa
+    // sujeito nenhum e o parágrafo cai no motivo genérico — errado por
+    // ausência, não por excesso.
     let condition = match subject_of_body(body) {
-        Some(subject) => replace_leading_pronoun(condition.trim(), subject),
-        None => condition.trim().to_string(),
+        Some(subject) if subject == SELF_PHRASE || subject == ATTACHED_PHRASE => {
+            replace_leading_pronoun(condition.trim(), subject)
+        }
+        _ => condition.trim().to_string(),
     };
     Some((condition, body.to_string()))
 }
@@ -3261,6 +3277,19 @@ mod existe_um_no_estado_tests {
     #[test]
     fn predicado_desconhecido_continua_recusando() {
         recusa("~ gets +1/+1 as long as a creature you control is monstrous");
+    }
+
+    /// Earth Surge (catálogo real, achado medindo o ganho desta rodada):
+    /// "Each land gets +2/+2 as long as it's a creature" — o "it" retoma
+    /// "each land", o MESMO conjunto que recebe o bônus, não um conjunto
+    /// alheio como o de Sanwell acima. Virar `Exists` global imprimiria
+    /// bônus em terreno NENHUM-criatura só porque outro terreno em algum
+    /// canto do campo é criatura — `split_condition` recusa a troca de
+    /// pronome para sujeito plural/quantificado de propósito (ver o
+    /// comentário lá), e o parágrafo tem de continuar reprovando.
+    #[test]
+    fn nao_vira_existencial_global_quando_pronome_retoma_o_proprio_afeta() {
+        recusa("each land gets +2/+2 as long as it's a creature");
     }
 }
 
