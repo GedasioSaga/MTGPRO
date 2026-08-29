@@ -258,12 +258,23 @@ pub(super) fn push_trigger_antecedent(description: String) -> TriggerAntecedent 
     TriggerAntecedent(TRIGGER_ANTECEDENT.with(|cell| cell.borrow_mut().replace(description)))
 }
 
+/// "it" e as variantes de gênero que o oráculo usa para personagem con nome
+/// próprio — objeto ("him"/"her": "put a +1/+1 counter on him", Wan Shi Tong,
+/// Red Hulk) e sujeito ("he"/"she": "He gains indestructible", Hercules —
+/// textos reais, 29/08/2026): mesmo pronome retomando o mesmo tipo de
+/// antecedente, só que flexionado por gênero e caso gramatical. `Filter`/
+/// `ObjRef` não têm gênero nem caso — a diferença é só de superfície, e por
+/// isso as quatro caem no mesmo caminho de "it" em vez de pedir léxico novo.
+fn is_it_pronoun(phrase: &str) -> bool {
+    matches!(phrase, "it" | "him" | "her" | "he" | "she")
+}
+
 /// O pronome casa com este antecedente? "it" retoma qualquer objeto; "that
 /// creature" só retoma antecedente cuja descrição diz "creature" — é o que
 /// impede "aquele artefato" apontar para a criatura escolhida duas frases
 /// atrás.
 fn matches_antecedent(phrase: &str, description: &str) -> bool {
-    if phrase == "it" {
+    if is_it_pronoun(phrase) {
         return true;
     }
     let Some(noun) = phrase.strip_prefix("that ") else { return false };
@@ -298,12 +309,12 @@ fn matches_antecedent(phrase: &str, description: &str) -> bool {
 /// só está ligado enquanto o corpo daquele gatilho é compilado. "Exile it." de
 /// uma mágica continua reprovando, que é o certo.
 fn resolve_anaphora(phrase: &str, t: &Targets) -> Option<ObjRef> {
-    // "it" é o único pronome que a fonte também pode retomar — "that
-    // creature" carrega tipo e a fonte não tem descrição para casar contra
-    // ele, então esse continua só olhando alvo. `last_it_antecedent` já
-    // decide sozinho entre alvo e fonte pela ordem do texto; só cai para o
+    // "it"/"him"/"her" são o único pronome que a fonte também pode retomar —
+    // "that creature" carrega tipo e a fonte não tem descrição para casar
+    // contra ele, então esse continua só olhando alvo. `last_it_antecedent`
+    // já decide sozinho entre alvo e fonte pela ordem do texto; só cai para o
     // antecedente de gatilho quando NENHUM dos dois existe nesta habilidade.
-    if phrase == "it" {
+    if is_it_pronoun(phrase) {
         return t.last_it_antecedent().or_else(|| resolve_trigger_anaphora(phrase));
     }
     // "they"/"them" retomam o ÚLTIMO GRUPO (`ObjRef::All`) devolvido como

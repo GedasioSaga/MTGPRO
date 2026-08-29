@@ -4858,3 +4858,49 @@ fn dono_ou_controlador_e_disjuncao_das_duas_relacoes() {
         Filter::And(vec![Filter::HasType(CardType::Creature), Filter::OwnedBy(PlayerRef::You)])
     );
 }
+
+/// "Whenever Hercules attacks, put a +1/+1 counter on him. He gains
+/// indestructible until end of turn." (Hercules, Olympian Hero — texto real,
+/// 29/08/2026): "him"/"he" são o mesmo pronome de "it", só flexionado para
+/// personagem com nome — antes desta regra as duas frases reprovavam com
+/// `substantivo 'him'`/`objeto 'he'` mesmo o antecedente (a própria fonte)
+/// estando disponível pelo mesmo caminho que já resolve "it".
+#[test]
+fn him_e_he_retomam_o_mesmo_antecedente_que_it() {
+    let out = compile_card(
+        &creature(
+            "Hercules",
+            "4",
+            "4",
+            "Whenever Hercules attacks, put a +1/+1 counter on him. He gains indestructible until end of turn.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let (_, ability) = out
+        .def
+        .triggered()
+        .find(|(_, a)| matches!(a.trigger, TriggerCondition::Attacks(_)))
+        .expect("gatilho de ataque");
+    let Effect::Sequence(steps) = &ability.effect else {
+        panic!("esperava Sequence de duas frases: {:?}", ability.effect);
+    };
+    assert_eq!(steps.len(), 2);
+    // As duas frases apontam para a MESMA fonte — "him" na primeira e "he" na
+    // segunda não são objetos diferentes.
+    let Effect::AddCounters { target: ObjRef::TriggerObject, .. } = &steps[0] else {
+        panic!("primeira frase deveria mirar TriggerObject: {:?}", steps[0]);
+    };
+    let Effect::GrantKeywords { target: ObjRef::TriggerObject, keywords, .. } = &steps[1] else {
+        panic!("segunda frase deveria mirar TriggerObject: {:?}", steps[1]);
+    };
+    assert_eq!(keywords, &vec![Keyword::Indestructible]);
+}
+
+/// Sem antecedente nenhum, "he"/"him" continuam sem referência — não viram
+/// suposição nenhuma, igual ao que já vale para "they" sem grupo anterior.
+#[test]
+fn he_sem_antecedente_continua_reprovando() {
+    let out = compile_card(&card("Fake He", "Instant", "{1}{W}", "He gains flying until end of turn."), 0);
+    assert!(!out.playable, "sem antecedente, 'he' nao devia compilar");
+}
