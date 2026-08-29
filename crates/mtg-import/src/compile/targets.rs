@@ -27,14 +27,39 @@ pub(super) struct Targets {
     /// e aí é o alvo que "it" retoma — quem apareceu escrito por último no
     /// texto, não uma prioridade fixa entre os dois. (28/08/2026)
     self_mention_at: Option<usize>,
-    /// Último grupo (`ObjRef::All`) devolvido como objeto, para "they"/"them"
-    /// retomarem o MESMO conjunto na frase seguinte — "Untap all creatures
-    /// you control. They gain hexproof..." (Join Shields, Flying Crane
-    /// Technique). Diferente de `self_mention_at`, um grupo não ocupa posição
-    /// em `specs` (não é escolha nem alvo), então não há índice para guardar
-    /// — só o próprio seletor, para reconstruir o mesmo `ObjRef::All`.
+    /// Último grupo (`ObjRef::All`) devolvido como objeto, com a frase que o
+    /// descreveu, para "they"/"them" e "those X" retomarem o MESMO conjunto na
+    /// frase seguinte — "Untap all creatures you control. They gain
+    /// hexproof..." (Join Shields, Flying Crane Technique), "Put a +1/+1
+    /// counter on each creature you control. Those creatures gain
+    /// vigilance..." (Felidar Retreat). Diferente de `self_mention_at`, um
+    /// grupo não ocupa posição em `specs` (não é escolha nem alvo), então não
+    /// há índice para guardar — só o seletor (para reconstruir o mesmo
+    /// `ObjRef::All`) e a frase (para o demonstrativo com substantivo checar
+    /// que o tipo bate — "those creatures" não pode retomar um grupo de
+    /// artefatos). (29/08/2026)
+    last_all: Option<(Selector, String)>,
+    /// Estamos compilando o CORPO de uma habilidade disparada? Sinal para
+    /// "that player"/"that mana"-like pronomes de jogador sem alvo escolhido
+    /// nesta habilidade retomarem `PlayerRef::TriggerPlayer` — o jogador que
+    /// o evento do gatilho carrega (`TriggerContext::trigger_player`:
+    /// controlador de quem conjurou, dono do upkeep, etc. —
+    /// `engine/triggers.rs::match_condition`).
+    ///
+    /// Só existe porque `parse_player_phrase` é chamado tanto do corpo de
+    /// gatilho quanto do corpo de mágica/habilidade ativada, e as duas
+    /// leituras de "that player" são diferentes: sem gatilho, "that player"
+    /// SÓ pode retomar um alvo de jogador já escolhido nesta habilidade —
+    /// completar com o jogador do disparo faria uma mágica solta como "That
+    /// player discards a card." compilar como jogável sem fazer nada em
+    /// partida (motivo já revertido uma vez, ver comentário em
+    /// `parse_player_phrase`). Este campo é a metade que fica em
+    /// `targets.rs`: quem compila o corpo do gatilho (`trigger.rs`) ainda
+    /// precisa marcar esta `Targets` como tal ANTES de chamar
+    /// `parse_effect_block`, com [`Self::mark_trigger_body`] — sem essa
+    /// chamada o sinal nunca liga e o comportamento fica igual ao de hoje.
     /// (29/08/2026)
-    last_all: Option<Selector>,
+    in_trigger_body: bool,
 }
 
 impl Targets {
@@ -235,10 +260,11 @@ impl Targets {
     }
 
     /// Marca que `selector` acaba de ser devolvido como um GRUPO de objetos
-    /// (`ObjRef::All`) — ponto de referência para
-    /// [`Self::last_all_antecedent`] retomar o mesmo conjunto.
-    pub(super) fn note_all(&mut self, selector: Selector) {
-        self.last_all = Some(selector);
+    /// (`ObjRef::All`), descrito por `description` (a frase do oráculo que o
+    /// gerou) — ponto de referência para [`Self::last_all_antecedent`] e
+    /// [`Self::last_all_matching`] retomarem o mesmo conjunto.
+    pub(super) fn note_all(&mut self, selector: Selector, description: &str) {
+        self.last_all = Some((selector, description.to_string()));
     }
 
     /// Antecedente de "they"/"them": o último GRUPO de objetos devolvido,
@@ -248,6 +274,43 @@ impl Targets {
     /// nenhuma frase anterior devolveu um grupo assim (alvo único, "it",
     /// "that X" continuam noutro caminho — este é só para o plural).
     pub(super) fn last_all_antecedent(&self) -> Option<ObjRef> {
-        self.last_all.clone().map(ObjRef::All)
+        self.last_all.as_ref().map(|(selector, _)| ObjRef::All(selector.clone()))
+    }
+
+    /// Antecedente de "those X" — o demonstrativo plural COM substantivo:
+    /// "Put a +1/+1 counter on each creature you control. Those creatures
+    /// gain vigilance..." (Felidar Retreat, Spider-Man). Ao contrário de
+    /// [`Self::last_all_antecedent`] ("they"/"them", sem substantivo para
+    /// checar), aqui `noun` (já singular — "creatures" chega como
+    /// "creature") precisa aparecer na frase que gerou o grupo, para que
+    /// "those artifacts" não retome um grupo de criaturas só porque as duas
+    /// frases vieram na mesma habilidade — a mesma disciplina de
+    /// [`super::selector::matches_antecedent`] para o singular, aplicada ao
+    /// plural. (29/08/2026)
+    pub(super) fn last_all_matching(&self, noun: &str) -> Option<ObjRef> {
+        let (selector, description) = self.last_all.as_ref()?;
+        description.contains(noun).then(|| ObjRef::All(selector.clone()))
+    }
+
+    /// Liga [`Self::in_trigger_body`] para o resto da vida desta `Targets` —
+    /// chamar antes de compilar o corpo de uma habilidade disparada. Nunca
+    /// precisa desligar: cada habilidade ganha sua própria `Targets` nova
+    /// (`Targets::default()`), então o sinal nunca vaza para a próxima.
+    ///
+    /// `allow(dead_code)` porque o único chamador hoje é o teste em
+    /// `selector.rs` (`that_player_sem_alvo_retoma_o_jogador_do_disparo_
+    /// quando_sinalizado`): quem compila o corpo de gatilho de verdade é
+    /// `parse_triggered`, em `trigger.rs` — fora dos arquivos desta rodada
+    /// (ver `ficou_de_fora`). Tirar o allow no dia em que essa chamada
+    /// existir.
+    #[allow(dead_code)]
+    pub(super) fn mark_trigger_body(&mut self) {
+        self.in_trigger_body = true;
+    }
+
+    /// Estamos dentro do corpo de uma habilidade disparada? Ver o comentário
+    /// do campo `in_trigger_body` para o porquê.
+    pub(super) fn in_trigger_body(&self) -> bool {
+        self.in_trigger_body
     }
 }

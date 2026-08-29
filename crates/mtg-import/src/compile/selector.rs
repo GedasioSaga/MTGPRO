@@ -123,13 +123,13 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
                 let target_player = t.player(who, phrase)?;
                 let mut selector = Selector::battlefield(parsed.filter);
                 selector.owner_scope = Some(target_player);
-                t.note_all(selector.clone());
+                t.note_all(selector.clone(), phrase);
                 return Ok(ObjRef::All(selector));
             }
             let parsed = parse_filter_phrase(rest)?;
             let mut selector = Selector::battlefield(parsed.filter);
             selector.owner_scope = parsed.owner;
-            t.note_all(selector.clone());
+            t.note_all(selector.clone(), phrase);
             return Ok(ObjRef::All(selector));
         }
     }
@@ -139,7 +139,7 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
         if let Ok(parsed) = parse_filter_phrase(phrase) {
             let mut selector = Selector::battlefield(parsed.filter);
             selector.owner_scope = parsed.owner;
-            t.note_all(selector.clone());
+            t.note_all(selector.clone(), phrase);
             return Ok(ObjRef::All(selector));
         }
     }
@@ -334,6 +334,27 @@ fn resolve_anaphora(phrase: &str, t: &Targets) -> Option<ObjRef> {
     if phrase == "they" || phrase == "them" {
         return t.last_all_antecedent();
     }
+    // "those creatures", "those artifacts": o mesmo antecedente de "they"/
+    // "them", só que com o substantivo dito — e por isso com uma checagem a
+    // mais, para não retomar um grupo de tipo errado só porque foi o único
+    // grupo desta habilidade. Só entra quando o antecedente NÃO mudou de zona
+    // nem de composição entre as duas frases (contador, +N/+N, ganhar
+    // palavra-chave, virar-se sob seu controle) — "destroy each creature X.
+    // Those creatures..." não é este caminho: o efeito antes já tirou o grupo
+    // do campo, e reconsultar o mesmo seletor aqui acharia zero objetos. Os
+    // exemplos reais do oráculo ("Put a +1/+1 counter on each creature you
+    // control. Those creatures gain vigilance...", Felidar Retreat; "Untap
+    // those creatures", Call for Aid, War Flare, Mob Rule) nunca fazem isso —
+    // um carteiro anterior tentou o caminho mais amplo ("those X" sempre que
+    // há QUALQUER grupo antes, sem noun-check) e reverteu. (29/08/2026)
+    if let Some(noun) = phrase.strip_prefix("those ") {
+        let singular = noun.strip_suffix('s').unwrap_or(noun);
+        if noun_filter(singular).is_some() {
+            if let Some(obj) = t.last_all_matching(singular) {
+                return Some(obj);
+            }
+        }
+    }
     if let Some((index, description)) = t.last_object() {
         if matches_antecedent(phrase, description) {
             return Some(ObjRef::Target(index));
@@ -389,26 +410,34 @@ pub(super) fn parse_selector_phrase(phrase: &str) -> Parsed<Selector> {
 pub(super) fn parse_player_phrase(phrase: &str, t: &mut Targets) -> Parsed<Option<PlayerRef>> {
     let p = phrase.trim();
     // "that player" retoma o jogador que uma frase anterior escolheu como
-    // alvo. Sem alvo antes ele fica sem antecedente e o sintagma não é de
-    // jogador nenhum — que é o mesmo `None` de qualquer palavra desconhecida.
+    // alvo — CR 601.2c, o mesmo antecedente de `last_object` para objeto, só
+    // que para jogador. Achando alvo, é ele sempre: um alvo explícito nesta
+    // habilidade é mais específico que qualquer jogador do disparo, e os dois
+    // nunca competem no oráculo (uma habilidade não escolhe alvo de jogador
+    // E fala do disparo ao mesmo tempo).
     //
-    // Cai a tentação de completar com `PlayerRef::TriggerPlayer` quando não
-    // há alvo (o padrão de "whenever a player casts a spell..., ~ deals 2
-    // damage to that player", CR 603.2): a tabela `PLAYER_RULES`/`SENTENCE_
-    // RULES` chama esta função de qualquer corpo — mágica, ativada OU
-    // gatilho —, e `parse_player_phrase` não sabe em qual dos três está. Sem
-    // essa distinção, "That player discards a card." (uma mágica solta, sem
-    // gatilho e sem alvo algum) também resolveria para `TriggerPlayer` e
-    // compilaria como jogável fazendo NADA em partida — o teste
-    // `aquele_jogador_sem_antecedente_nao_vira_voce` existe exatamente para
-    // barrar isto. O antecedente de gatilho certo (`TRIGGER_ANTECEDENT`) não
-    // serve de guarda aqui: `trigger::event_object` devolve `None` para
-    // `SpellCast`/eventos de jogador de propósito, então ele nunca está
-    // ligado nos casos que este pronome precisaria acertar. Resolver isto
-    // pede um sinal que hoje só existe em `trigger.rs` (fora desta rodada,
-    // ver `ficou_de_fora`). (28/08/2026)
+    // Sem alvo, o disparo decide: "Whenever an opponent casts a spell..., ~
+    // deals 2 damage to that player" (Eidolon of the Great Revel, Mindsparker,
+    // Spellshock — CR 603.2) e "At the beginning of each player's upkeep, ...
+    // deals 1 damage to that player" (Copper Tablet, Sulfuric Vortex) não
+    // escolhem alvo nenhum — quem "that player" nomeia é o jogador que o
+    // MOTOR já grava no disparo (`TriggerContext::trigger_player`: o
+    // controlador de quem conjurou/sacrificou/etc, ou o dono do passo —
+    // `engine/triggers.rs::match_condition`), e `PlayerRef::TriggerPlayer` já
+    // é exatamente essa leitura (é o mesmo `PlayerRef` de "defending player",
+    // acima). `Targets::in_trigger_body` é o que distingue os dois corpos:
+    // sem ele, "That player discards a card." (uma mágica solta, sem gatilho
+    // e sem alvo algum) também resolveria para `TriggerPlayer` — que fora de
+    // disparo o motor lê como conjunto vazio — e compilaria jogável fazendo
+    // NADA em partida. O teste `aquele_jogador_sem_antecedente_nao_vira_voce`
+    // prova que a mágica solta continua reprovando; quem liga o sinal para o
+    // corpo de gatilho é `trigger.rs`, fora dos arquivos desta rodada — ver
+    // `ficou_de_fora`. (29/08/2026)
     if p == "that player" {
-        return Ok(t.last_player().map(PlayerRef::Target));
+        if let Some(i) = t.last_player() {
+            return Ok(Some(PlayerRef::Target(i)));
+        }
+        return Ok(t.in_trigger_body().then_some(PlayerRef::TriggerPlayer));
     }
     // "that creature's controller", "~'s owner": o genitivo aponta para um
     // objeto, e quem reconhece objeto já existe. Só a própria fonte e a
@@ -1322,6 +1351,90 @@ mod anafora_tests {
         let c = card("Fake They", "Instant", "{1}{U}", "They gain flying until end of turn.");
         let out = compile_card(&c, 0);
         assert!(!out.playable, "sem antecedente, 'they' nao devia compilar");
+    }
+
+    /// "Put a +1/+1 counter on each creature you control. Those creatures
+    /// gain vigilance until end of turn." (Felidar Retreat, Spider-Man, Miles
+    /// Morales) — "those creatures" tinha de retomar o MESMO grupo que "each
+    /// creature you control" descreveu, igual a "they"/"them", só que com o
+    /// substantivo checado.
+    #[test]
+    fn those_x_retoma_o_grupo_com_substantivo_certo() {
+        let c = card(
+            "Fake Those Creatures",
+            "Sorcery",
+            "{2}{G}",
+            "Put a +1/+1 counter on each creature you control. Those creatures gain vigilance until end of turn.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        let Effect::AddCounters { target: ObjRef::All(counter_sel), .. } = &steps[0] else {
+            panic!("primeiro passo deveria ser AddCounters sobre um grupo: {:?}", steps[0]);
+        };
+        let Effect::GrantKeywords { target: ObjRef::All(grant_sel), keywords, .. } = &steps[1] else {
+            panic!("segundo passo deveria ser GrantKeywords sobre um grupo: {:?}", steps[1]);
+        };
+        assert_eq!(counter_sel, grant_sel);
+        assert_eq!(keywords, &vec![Keyword::Vigilance]);
+    }
+
+    /// "those artifacts" não pode retomar um grupo de CRIATURAS só porque foi
+    /// o único grupo desta habilidade — é exatamente a checagem que falta em
+    /// "they"/"them" (sem substantivo para checar) e que o demonstrativo com
+    /// substantivo precisa ter, ou "those X" apontaria para o tipo errado
+    /// sempre que o texto mistura dois grupos na mesma habilidade.
+    #[test]
+    fn those_x_com_substantivo_errado_nao_retoma() {
+        let c = card(
+            "Fake Those Wrong Noun",
+            "Sorcery",
+            "{2}{G}",
+            "Put a +1/+1 counter on each creature you control. Those artifacts gain vigilance until end of turn.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(!out.playable, "substantivo errado nao devia achar antecedente");
+    }
+
+    /// `Targets::in_trigger_body` é o sinal que falta para "that player" sem
+    /// alvo escolhido retomar o jogador do disparo — quem liga o sinal é
+    /// `trigger.rs` (fora dos arquivos desta rodada), então o teste chama o
+    /// mecanismo direto, como `trigger.rs` chamaria antes de compilar o
+    /// corpo. Ver o comentário de `parse_player_phrase` sobre "that player".
+    #[test]
+    fn that_player_sem_alvo_retoma_o_jogador_do_disparo_quando_sinalizado() {
+        let mut t = Targets::default();
+        t.mark_trigger_body();
+        let who = parse_player_phrase("that player", &mut t).expect("nao deveria reprovar");
+        assert_eq!(who, Some(PlayerRef::TriggerPlayer));
+    }
+
+    /// Sem o sinal (o caso de hoje, para mágica/habilidade ativada — nunca
+    /// para gatilho, que `trigger.rs` ainda não liga), "that player" sem alvo
+    /// continua sem antecedente. É o que impede "That player discards a
+    /// card." (mágica solta) de compilar fazendo nada em partida —
+    /// `aquele_jogador_sem_antecedente_nao_vira_voce`, em `tests.rs`, prova
+    /// isso pelo caminho de carta inteira; este prova o mecanismo isolado.
+    #[test]
+    fn that_player_sem_alvo_e_sem_sinal_continua_sem_antecedente() {
+        let mut t = Targets::default();
+        let who = parse_player_phrase("that player", &mut t).expect("nao deveria reprovar");
+        assert_eq!(who, None);
+    }
+
+    /// Alvo escolhido nesta habilidade vence o sinal de disparo — os dois
+    /// nunca deviam competir no oráculo de verdade (uma habilidade não
+    /// escolhe alvo de jogador E fala do disparo ao mesmo tempo), mas se
+    /// algum dia competirem, o alvo explícito é a leitura mais específica.
+    #[test]
+    fn that_player_com_alvo_escolhido_vence_o_sinal_de_disparo() {
+        let mut t = Targets::default();
+        t.mark_trigger_body();
+        t.player(PlayerRef::Opponents, "target opponent").expect("nao deveria reprovar");
+        let who = parse_player_phrase("that player", &mut t).expect("nao deveria reprovar");
+        assert_eq!(who, Some(PlayerRef::Target(0)));
     }
 }
 
