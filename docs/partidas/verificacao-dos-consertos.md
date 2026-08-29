@@ -61,3 +61,32 @@ ainda resolvendo no mesmo turno). CR 104.3b e CR 800.4a valendo.
   caminhos, sem partida.
 - **Rótulos de gatilho** (`b6305d5`): validado por teste direto em
   `rotular`/`detalhe`/`perguntar`, sem ler o prompt renderizado na tela.
+
+## Candidato medido, NÃO consertado: perguntas só-de-mana vazam
+
+Medido na semente 123, 33 turnos, quatro assentos manuais, com o seletor
+passando sempre que a única ação era tapar terreno:
+
+**135 perguntas cujo único "ação de jogo" era ativar mana, distribuídas em 57
+pares (turno, assento) — média 2,37 por turno por jogador, pior caso 5.**
+
+O desenho pretendido é **uma por turno**: `HumanAgent::mana_only_passou_em`
+lembra que o jogador recusou tapar e a recusa expira no turno seguinte. Os
+testes `ativacao_manual_de_mana_nao_afoga_o_jogador_entre_passos` e
+`a_recusa_de_tapar_mana_expira_no_turno_seguinte` fixam isso.
+
+A hipótese do vazamento é que a recusa é lembrada por **cena** (o conteúdo do
+cardápio), e cada terreno que tapa muda o cardápio — cena nova, pergunta nova.
+Turno 31, assento 2, foram 5 perguntas.
+
+**Por que não consertei:** a correção óbvia — tirar `ActivateManaAbility` da
+contagem de `acoes_de_jogo`, como já foi feito para `OfferDraw` e `Concede` —
+quebra os dois testes acima, que são deliberados e documentam a intenção de
+perguntar uma vez. Trocar "uma vez por turno" por "nunca" é decisão de desenho,
+não conserto de defeito, e não é minha para tomar sozinho. O caminho que
+provavelmente respeita a intenção é chavear a recusa por (turno, assento) em vez
+de por cena.
+
+Reproduzir: rodar a mesa com um seletor que responda "Passar" sempre que as
+únicas opções não-`Passar`/`Propor` forem `Ativar ... (mana)`, e contar as
+perguntas agrupando por turno e assento.
