@@ -2007,6 +2007,13 @@ mod tests {
             owner_scope: Some(PlayerRef::Target(0)),
             max: None,
         };
+        // Medido como DELTA, e nao como total: `game_with` ja distribui a mao
+        // inicial, entao P1 tem sete cartas antes das duas que este teste poe
+        // la. Afirmar "sobrou 1" so valeria com mao vazia, e a premissa errada
+        // fazia o teste falhar num mecanismo que estava certo.
+        let mao_antes = turn::zone_objects(&game, ZoneId::hand(PlayerId::P1)).len();
+        let cemiterio_antes = turn::zone_objects(&game, ZoneId::graveyard(PlayerId::P1)).len();
+
         let effect = Effect::Sequence(vec![
             Effect::Reveal { source: hand_of_target.clone() },
             Effect::ChooseFromZone { source: hand_of_target, chooser: PlayerRef::You },
@@ -2028,13 +2035,18 @@ mod tests {
         // na mão (P1), não por quem escolheu (P0, CR 701.8 invertido).
         assert_eq!(
             turn::zone_objects(&game, ZoneId::hand(PlayerId::P1)).len(),
-            1,
-            "uma das duas cartas devia ter saído da mão"
+            mao_antes - 1,
+            "exatamente UMA carta devia ter saído da mão de quem revelou"
         );
         assert_eq!(
             turn::zone_objects(&game, ZoneId::graveyard(PlayerId::P1)).len(),
-            1,
-            "a carta escolhida devia estar no cemitério de quem a revelou"
+            cemiterio_antes + 1,
+            "a carta escolhida devia estar no cemitério de quem a revelou, não no de quem escolheu"
+        );
+        assert_eq!(
+            turn::zone_objects(&game, ZoneId::graveyard(PlayerId::P0)).len(),
+            0,
+            "CR 701.8 invertido: quem ESCOLHE não é quem descarta"
         );
     }
 

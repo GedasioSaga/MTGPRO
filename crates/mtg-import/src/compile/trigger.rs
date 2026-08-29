@@ -461,6 +461,16 @@ fn retarget_to_trigger_source(effect: Effect) -> Effect {
             random,
         },
         Mill { count, player } => Mill { count: retarget_value(count), player: retarget_player(player) },
+        // As tres que chegaram junto com "revelar" (28/08/2026). Nenhuma delas
+        // aponta para a criatura do combate por si so, mas todas carregam algo
+        // que a troca alcanca — e deixar qualquer uma de fora seria a "troca
+        // pela metade" que o `match` exaustivo existe para impedir.
+        DiscardObject { target } => DiscardObject { target: retarget_obj(target) },
+        Reveal { source } => Reveal { source: retarget_selector(source) },
+        ChooseFromZone { source, chooser } => ChooseFromZone {
+            source: retarget_selector(source),
+            chooser: retarget_player(chooser),
+        },
         Scry { count, player } => Scry { count: retarget_value(count), player: retarget_player(player) },
         Surveil { count, player } => {
             Surveil { count: retarget_value(count), player: retarget_player(player) }
