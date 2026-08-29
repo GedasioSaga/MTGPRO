@@ -1273,6 +1273,32 @@ pub(super) fn counters_put_on(lower: &str) -> Option<(TriggerCondition, &str, bo
     Some((TriggerCondition::CounterAdded(sel, kind), rest.trim(), false))
 }
 
+/// "Whenever one or more creatures you control deal combat damage to a
+/// player, ..." — o motor já dispara `DealsCombatDamageToPlayer` por objeto
+/// (`engine/triggers.rs`), então "um ou mais" não muda quantas vezes a
+/// habilidade soa: é a MESMA condição de sujeito livre que
+/// `subject_permanent_event` reconhece no singular ("a creature you control
+/// deals combat damage to a player"). Só não cabe em [`EVENT_TAILS`] porque o
+/// verbo aqui concorda no plural ("deal", não "deals") — mesmo motivo de
+/// `counters_put_on`, por isso mora do lado dela, também antes de
+/// `subject_permanent_event` na tabela.
+///
+/// Cartas reais do catálogo: Ongoing Investigation, Grim Hireling, Nature's
+/// Will, Descendants' Fury. "One of them" no corpo (Kaito, Dancing Shadow)
+/// continua de fora de propósito — o antecedente de gatilho aponta para UM
+/// objeto (`ObjRef::TriggerObject`), e "um deles" pede escolher dentro de um
+/// CONJUNTO que a habilidade disparada não guarda.
+pub(super) fn one_or_more_creatures_deal_combat_damage(
+    lower: &str,
+) -> Option<(TriggerCondition, &str, bool)> {
+    let body = lower.strip_prefix("whenever one or more ")?;
+    let (subject_phrase, rest) = body
+        .split_once(" deal combat damage to a player, ")
+        .or_else(|| body.split_once(" deal combat damage to an opponent, "))?;
+    let sel = subject(subject_phrase)?;
+    Some((TriggerCondition::DealsCombatDamageToPlayer(sel), rest.trim(), false))
+}
+
 /// Um evento simples de `~`, para montar gatilho composto.
 fn self_event(word: &str) -> Option<TriggerCondition> {
     let c = match word {
@@ -2442,5 +2468,35 @@ mod lexico_tests {
                 duration: mtg_core::ir::Duration::EndOfTurn,
             }
         );
+    }
+
+    // -----------------------------------------------------------------
+    // "One or more creatures you control deal combat damage" (28/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Ongoing Investigation, Grim Hireling, Nature's Will (cartas reais do
+    /// catálogo): "um ou mais" é ênfase, não contagem — o motor dispara por
+    /// objeto (`engine/triggers.rs`), e a condição é a MESMA de "a creature
+    /// you control deals combat damage to a player" no singular.
+    #[test]
+    fn one_or_more_creatures_you_control_deal_combat_damage() {
+        let t = gatilho(
+            "whenever one or more creatures you control deal combat damage to a player, investigate",
+        );
+        let TriggerCondition::DealsCombatDamageToPlayer(sel) = t.trigger else {
+            panic!("não virou evento de dano de combate a jogador: {:?}", t.trigger)
+        };
+        assert_eq!(sel.filter, Filter::HasType(CardType::Creature));
+        assert_eq!(sel.owner_scope, Some(PlayerRef::You));
+        assert!(!t.triggers_from_graveyard);
+    }
+
+    /// "Attack" (sem dano) não é a cauda que esta regra reconhece — sem este
+    /// teste, um recorte apressado de `split_once` poderia aceitar a frase
+    /// inteira como sujeito e devolver um seletor sem sentido nenhum em vez de
+    /// simplesmente recusar.
+    #[test]
+    fn one_or_more_creatures_attack_is_not_claimed_by_the_damage_rule() {
+        assert!(nao_reconhecido("whenever one or more creatures you control attack, draw a card"));
     }
 }

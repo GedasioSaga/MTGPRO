@@ -136,6 +136,11 @@ pub(super) const TRIGGER_RULES: &[TriggerRule] = &[
     trigger::player_event,
     trigger::casts_spell,
     trigger::counters_put_on,
+    // Mesmo motivo de `counters_put_on`: sujeito no plural antes do verbo
+    // flexionado no plural ("deal", não "deals"), então não cabe em
+    // `EVENT_TAILS` e precisa vir antes de `subject_permanent_event`.
+    // (28/08/2026)
+    trigger::one_or_more_creatures_deal_combat_damage,
     // Mais específica que `subject_permanent_event`: a cauda "is put into
     // your graveyard from the battlefield" nunca casa com o "a graveyard"
     // (sem dono) que `EVENT_TAILS` já cobre, então a ordem entre as duas não
