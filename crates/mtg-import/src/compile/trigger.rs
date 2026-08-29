@@ -257,16 +257,20 @@ fn singularize_clause(after: &str) -> Cow<'_, str> {
 /// antes de bloqueio ou remoção. Sem esta reescrita a carta não compila de jeito
 /// nenhum, o que é pior. (21/08/2026)
 fn split_intervening_condition(lower: &str) -> (Cow<'_, str>, Condition) {
-    // Batalhão: "~ e pelo menos N outras criaturas atacam" é N+1 criaturas
-    // atacando sob seu controle — inclusive a própria fonte, que também está
-    // atacando neste instante.
+    // Batalhão: "~ e pelo menos N outra(s) X atacam/ataca" é N+1 atacantes sob
+    // seu controle — inclusive a própria fonte, que também está atacando
+    // neste instante.
     if let Some(rest) = lower.strip_prefix("whenever ~ and at least ") {
-        if let Some((count, tail)) = rest.split_once(" other creatures attack, ") {
-            if let Some(total) = parse_word_number(count).and_then(|n| u8::try_from(n + 1).ok()) {
-                return (
-                    Cow::Owned(format!("whenever ~ attacks, {tail}")),
-                    Condition::YouControlAtLeast(total, Filter::Attacking),
-                );
+        if let Some((count, noun_and_tail)) = rest.split_once(" other ") {
+            if let Some((noun, tail)) = noun_and_tail.split_once(" attack, ") {
+                let filter = battalion_noun_filter(noun);
+                let total = parse_word_number(count).and_then(|n| u8::try_from(n + 1).ok());
+                if let (Some(filter), Some(total)) = (filter, total) {
+                    return (
+                        Cow::Owned(format!("whenever ~ attacks, {tail}")),
+                        Condition::YouControlAtLeast(total, filter),
+                    );
+                }
             }
         }
     }
@@ -293,7 +297,25 @@ fn split_intervening_condition(lower: &str) -> (Cow<'_, str>, Condition) {
     if let Some(found) = blocks_or_becomes_blocked_qualified(lower) {
         return found;
     }
+    if let Some(found) = blocks_qualified(lower) {
+        return found;
+    }
     (Cow::Borrowed(lower), Condition::Always)
+}
+
+/// O substantivo do batalhão: genérico ("creature"/"creatures", qualquer
+/// atacante) ou um subtipo ("Warrior"/"Warriors", Paired Tactician — carta
+/// real do catálogo). A fonte sempre satisfaz o subtipo citado — senão a
+/// carta não teria escrito o próprio subtipo dela na cláusula —, então o
+/// filtro vale tanto para ela quanto para as outras que a frase conta.
+fn battalion_noun_filter(noun: &str) -> Option<Filter> {
+    match noun {
+        "creature" | "creatures" => Some(Filter::Attacking),
+        word => {
+            let subtype = subtype_of(word)?;
+            Some(Filter::And(vec![Filter::Attacking, Filter::HasSubtype(subtype)]))
+        }
+    }
 }
 
 /// "Whenever ~ blocks a creature with flying, ..." (Frostweb Spider,
@@ -348,6 +370,21 @@ fn blocks_a_creature_qualified(lower: &str) -> Option<(Cow<'_, str>, Condition)>
 fn blocks_or_becomes_blocked_qualified(lower: &str) -> Option<(Cow<'_, str>, Condition)> {
     let rest = lower.strip_prefix("whenever ~ blocks or becomes blocked by ")?;
     let (qualifier, body) = rest.split_once(", ")?;
+    let filter = qualifier_creature_filter(qualifier)?;
+    let rewritten = format!("whenever ~ blocks or becomes blocked, {body}");
+    Some((Cow::Owned(rewritten), Condition::Matches(ObjRef::TriggerSource, filter)))
+}
+
+/// Sintagma nominal "a/an/one or more <qualificador> creature(s)" na posição
+/// de quem ~ bloqueia ou é bloqueada por — fatorado de
+/// [`blocks_or_becomes_blocked_qualified`] porque [`blocks_qualified`] (mais
+/// abaixo) precisa exatamente da mesma leitura para a direção "blocks"
+/// sozinha. `None` quando não há nada para filtrar ("a creature" puro, o
+/// próprio evento já garante isso) ou quando o sintagma nomeia um DONO
+/// explícito ("a creature an opponent controls"): dono não é campo de
+/// `Filter`, só de `Selector.owner_scope`, e `Condition::Matches` só aceita
+/// `Filter`. (29/08/2026)
+fn qualifier_creature_filter(qualifier: &str) -> Option<Filter> {
     let bare = qualifier
         .strip_prefix("a ")
         .or_else(|| qualifier.strip_prefix("an "))
@@ -357,15 +394,29 @@ fn blocks_or_becomes_blocked_qualified(lower: &str) -> Option<(Cow<'_, str>, Con
         return None;
     }
     let selector = parse_selector_phrase(bare).ok()?;
-    // Dono explícito ("by a creature an opponent controls") não é campo de
-    // `Condition::Matches` — só `Filter` entra ali, e nenhuma carta desta
-    // amostra usa a forma com dono. Aceitar em silêncio jogaria a exigência
-    // fora; melhor recusar e deixar a carta reprovar do jeito de sempre.
     if selector.owner_scope.is_some() {
         return None;
     }
-    let rewritten = format!("whenever ~ blocks or becomes blocked, {body}");
-    Some((Cow::Owned(rewritten), Condition::Matches(ObjRef::TriggerSource, selector.filter)))
+    Some(selector.filter)
+}
+
+/// "Whenever ~ blocks <qualificador>, ..." quando o qualificador descreve o
+/// ATACANTE por adjetivo/tipo/cor direto, não por "with X"/"without X" (essa
+/// forma já é [`blocks_a_creature_qualified`]). Rashka the Slayer (carta real
+/// do catálogo): "blocks one or more black creatures". Só a direção "blocks"
+/// entra aqui — o atacante de um evento `Blocked` é sempre UM só (CR 509.1h),
+/// então `ObjRef::TriggerSource` é exato, sem a ambiguidade de "primeiro
+/// bloqueador" que barra a direção oposta (ver o teste
+/// `bloqueia_criatura_com_qualificador_vira_condicao_de_intervencao`, que
+/// prova que "becomes blocked by <qualificador>" sozinho — sem o "blocks or"
+/// que soma as duas metades — continua, e deve continuar, sem reconhecedor).
+/// (29/08/2026)
+fn blocks_qualified(lower: &str) -> Option<(Cow<'_, str>, Condition)> {
+    let rest = lower.strip_prefix("whenever ~ blocks ")?;
+    let (qualifier, body) = rest.split_once(", ")?;
+    let filter = qualifier_creature_filter(qualifier)?;
+    let rewritten = format!("whenever ~ blocks, {body}");
+    Some((Cow::Owned(rewritten), Condition::Matches(ObjRef::TriggerSource, filter)))
 }
 
 /// "Whenever ~ deals combat damage to a creature, ..." — o TIPO do alvo não é
