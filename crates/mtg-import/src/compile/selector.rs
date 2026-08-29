@@ -431,6 +431,16 @@ pub(super) fn parse_player_phrase(phrase: &str, t: &mut Targets) -> Parsed<Optio
         "each player" => PlayerRef::Each,
         "target player" => return t.player(PlayerRef::Each, p).map(Some),
         "target opponent" => return t.player(PlayerRef::Opponents, p).map(Some),
+        // "it deals 1 damage to defending player" (Falkenrath Perforator,
+        // Tormentor's Helm, Barret Wallace — texto real, 29/08/2026): CR
+        // 506.4d só define "defending player" dentro de combate, então ao
+        // contrário de "that player" (pronome livre, comentário acima) esta
+        // frase nunca aparece fora de um gatilho de ataque/bloqueio no
+        // oráculo de verdade — não há corpo de mágica solta para ambiguar
+        // contra. Mesmo `PlayerRef` que `strip_owner` já usa para "creatures
+        // defending player controls"; fora de gatilho de ataque o motor
+        // devolve conjunto vazio em vez de inventar alguém.
+        "defending player" => PlayerRef::TriggerPlayer,
         _ => return Ok(None),
     };
     Ok(Some(who))

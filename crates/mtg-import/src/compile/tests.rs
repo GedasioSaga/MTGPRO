@@ -4937,3 +4937,31 @@ fn that_permanent_retoma_alvo_de_tipo_disjuntivo() {
         panic!("'that permanent' deveria apontar para o alvo 0: {:?}", steps[1]);
     };
 }
+
+/// "Whenever this creature attacks, it deals 1 damage to defending player."
+/// (Falkenrath Perforator, texto real, 29/08/2026) — antes desta regra a
+/// vítima reprovava com `objeto 'defending player'` porque `parse_player_
+/// phrase` não conhecia a frase e o despachante de dano caía para o caminho
+/// de objeto, que também não sabe ler jogador nenhum.
+#[test]
+fn defending_player_e_o_jogador_do_ataque() {
+    let out = compile_card(
+        &creature(
+            "Falkenrath Perforator",
+            "2",
+            "1",
+            "Whenever this creature attacks, it deals 1 damage to defending player.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let (_, ability) = out
+        .def
+        .triggered()
+        .find(|(_, a)| matches!(a.trigger, TriggerCondition::Attacks(_)))
+        .expect("gatilho de ataque");
+    assert_eq!(
+        ability.effect,
+        Effect::DealDamageToPlayer { amount: Value::Const(1), player: PlayerRef::TriggerPlayer }
+    );
+}
