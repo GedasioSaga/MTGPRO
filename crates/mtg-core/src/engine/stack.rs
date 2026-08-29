@@ -845,7 +845,29 @@ fn resolve_triggered(
 
     // CR 603.5 — a escolha de "você pode" acontece na resolução.
     if ability.optional && !item.optional_confirmed {
-        let prompt = ability.text.clone();
+        // O nome da carta vai no PROMPT pela mesma razão de
+        // `ask_targets_by_label`: um "Sim/Não" que não diz de qual carta é a
+        // pergunta não é escolha, é sorteio com etapa extra. Numa mesa de
+        // quatro em Commander vários gatilhos opcionais competem pela mesma
+        // janela, e o texto de oráculo sozinho não identifica nenhum.
+        //
+        // Só dá para resolver DAQUI: `Request::ConfirmOptional` carrega uma
+        // `String` e nada mais, e `resolve_top` já tirou o item da pilha
+        // (`pop()`) antes desta pergunta — quando ela chega em
+        // `mtg-server/src/human.rs` não sobrou nada em `game.state.stack`
+        // para aquele arquivo consultar (ver o comentário de
+        // `substituir_til`, que documenta o mesmo beco).
+        //
+        // O nome sai de `item.card`/`item.face`, e não de
+        // `game.card_name(source)`, porque na RESOLUÇÃO a fonte pode já ter
+        // saído do campo ou transformado — é a mesma razão pela qual `fire`
+        // grava a face no item.
+        let fonte = game
+            .db
+            .face(item.card, item.face)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| game.card_name(source));
+        let prompt = format!("{fonte}: {}", ability.text);
         let action = game.ask(Request::ConfirmOptional {
             player: item.controller,
             prompt,
@@ -1610,28 +1632,75 @@ mod tests {
         }
     }
 
+    /// Agente que registra tudo que lhe perguntam e RECUSA todo "você pode".
+    ///
+    /// Existe para a metade oposta de `Interrogado`: aceitar a recusa e
+    /// executar o efeito assim mesmo seria a mesma mentira do defeito
+    /// original, só invertida — um "may" que não obedece à resposta é um
+    /// botão que não dispara nada.
+    #[derive(Clone, Default)]
+    struct Recusa(std::sync::Arc<std::sync::Mutex<Vec<Request>>>);
+
+    impl crate::engine::Agent for Recusa {
+        fn name(&self) -> &str {
+            "recusa"
+        }
+        fn decide(&mut self, _game: &Game, request: &Request, legal: &[Action]) -> Action {
+            if let Ok(mut log) = self.0.lock() {
+                log.push(request.clone());
+            }
+            if matches!(request, Request::ConfirmOptional { .. }) {
+                return Action::Confirm { yes: false };
+            }
+            if let Request::ChooseModes { options, .. } = request {
+                let ultimo = options.len().saturating_sub(1) as u8;
+                if let Some(a) = legal.iter().find(|a| {
+                    matches!(a, Action::ChooseModes { modes } if modes.first().copied() == Some(ultimo))
+                }) {
+                    return a.clone();
+                }
+            }
+            legal.first().cloned().unwrap_or(Action::PassPriority)
+        }
+    }
+
+    /// Mesa de quatro com Nath no campo de P3, `p3` no assento dele e o
+    /// gatilho de manutenção AINDA NÃO disparado.
+    fn mesa_de_nath(p3: Box<dyn crate::engine::Agent>) -> Game {
+        let agents: Vec<Box<dyn crate::engine::Agent>> = vec![
+            Box::new(crate::engine::FirstLegalAgent),
+            Box::new(crate::engine::FirstLegalAgent),
+            Box::new(crate::engine::FirstLegalAgent),
+            p3,
+        ];
+        let mut game = game_with_agents(nath_card(), agents);
+        put_on_battlefield(&mut game, PlayerId(3));
+        game.state.active_player = PlayerId(3);
+        game.state.pending_triggers.clear();
+        game
+    }
+
+    /// Contagem de cartas na mão dos quatro — a mesma medida que
+    /// `docs/partidas/mesa-2.md` usou para dizer que nada tinha acontecido.
+    fn maos(game: &Game) -> Vec<usize> {
+        (0..4)
+            .map(|i| turn::zone_objects(game, ZoneId::hand(PlayerId(i as u8))).len())
+            .collect()
+    }
+
     /// Mesa de quatro com Nath no campo de P3 e o gatilho de manutenção dele
     /// já na pilha. Devolve a partida e o registro de perguntas feitas a P3.
     fn mesa_com_gatilho_de_nath() -> (Game, std::sync::Arc<std::sync::Mutex<Vec<Request>>>) {
         let interrogado = Interrogado::default();
         let registro = std::sync::Arc::clone(&interrogado.0);
-        let agents: Vec<Box<dyn crate::engine::Agent>> = vec![
-            Box::new(crate::engine::FirstLegalAgent),
-            Box::new(crate::engine::FirstLegalAgent),
-            Box::new(crate::engine::FirstLegalAgent),
-            Box::new(interrogado),
-        ];
-        let mut game = game_with_agents(nath_card(), agents);
-        let nath = put_on_battlefield(&mut game, PlayerId(3));
+        let mut game = mesa_de_nath(Box::new(interrogado));
 
-        game.state.active_player = PlayerId(3);
-        game.state.pending_triggers.clear();
         game.state.event_queue = vec![GameEvent::StepBegan { step: crate::event::Step::Upkeep }];
         super::super::triggers::collect(&mut game);
         assert_eq!(
             game.state.pending_triggers.len(),
             1,
-            "a manutenção de quem controla Nath ({nath}) tem que disparar o gatilho"
+            "a manutenção de quem controla Nath tem que disparar o gatilho"
         );
         put_triggers_on_stack(&mut game);
         (game, registro)
@@ -1703,6 +1772,133 @@ mod tests {
             depois[2],
             antes[2] - 1,
             "P2 foi o alvo escolhido: é a mão dele que encolhe (antes {antes:?}, depois {depois:?})"
+        );
+        for outro in [0usize, 1, 3] {
+            assert_eq!(
+                depois[outro], antes[outro],
+                "ninguém além do alvo descarta (jogador {outro}; antes {antes:?}, depois {depois:?})"
+            );
+        }
+    }
+
+    /// A OUTRA pergunta do achado 1 de `docs/partidas/mesa-2.md`: o "you may".
+    ///
+    /// O relatório diz que ela nunca chegou ao assento manual. O log da
+    /// própria partida (`target/partidas/m2/log.txt`, `seq":42`) mostra que
+    /// chegou — com "Sim"/"Não" e tudo. O que ele NÃO diz é de qual carta é a
+    /// pergunta: o prompt era o texto de oráculo cru, sem nome nenhum, e numa
+    /// mesa de quatro isso é indistinguível de qualquer outro gatilho
+    /// opcional na mesma janela.
+    #[test]
+    fn o_voce_pode_pergunta_e_diz_de_qual_carta_e() {
+        let (mut game, registro) = mesa_com_gatilho_de_nath();
+
+        resolve_top(&mut game);
+
+        let perguntas = match registro.lock() {
+            Ok(p) => p.clone(),
+            Err(e) => panic!("registro de perguntas envenenado: {e}"),
+        };
+        let Some(Request::ConfirmOptional { prompt, player }) = perguntas
+            .iter()
+            .find(|r| matches!(r, Request::ConfirmOptional { .. }))
+            .cloned()
+        else {
+            panic!(
+                "CR 603.5: um gatilho 'you may' tem que perguntar na resolução; \
+                 perguntas feitas: {perguntas:?}"
+            );
+        };
+        assert_eq!(player, PlayerId(3), "quem decide o 'você pode' é o controlador");
+        assert!(
+            prompt.contains("Nath of the Gilt-Leaf"),
+            "o Sim/Não precisa dizer de qual carta é a pergunta: {prompt}"
+        );
+        assert!(
+            prompt.contains("discard a card at random"),
+            "o texto da habilidade não pode sumir do prompt: {prompt}"
+        );
+    }
+
+    /// A recusa é obedecida. Um "você pode" que descarta mesmo com "Não" é o
+    /// mesmo defeito do achado 1 pelo avesso — a mesa mentindo sobre o que a
+    /// decisão do jogador vale.
+    #[test]
+    fn recusar_o_voce_pode_nao_faz_ninguem_descartar() {
+        let recusa = Recusa::default();
+        let registro = std::sync::Arc::clone(&recusa.0);
+        let mut game = mesa_de_nath(Box::new(recusa));
+        game.state.event_queue = vec![GameEvent::StepBegan { step: crate::event::Step::Upkeep }];
+        super::super::triggers::collect(&mut game);
+        put_triggers_on_stack(&mut game);
+        let antes = maos(&game);
+
+        resolve_top(&mut game);
+
+        let perguntas = match registro.lock() {
+            Ok(p) => p.clone(),
+            Err(e) => panic!("registro de perguntas envenenado: {e}"),
+        };
+        assert!(
+            perguntas
+                .iter()
+                .any(|r| matches!(r, Request::ConfirmOptional { .. })),
+            "sem a pergunta não há recusa para obedecer: {perguntas:?}"
+        );
+        assert_eq!(
+            maos(&game),
+            antes,
+            "recusado o 'você pode', nenhuma mão pode encolher"
+        );
+    }
+
+    /// O caminho de VERDADE, o mesmo que a mesa 2 percorreu: o passo de
+    /// manutenção começa, o gatilho vai para a pilha na próxima prioridade
+    /// (CR 603.3) e resolve dentro do laço de prioridade — nada montado à mão.
+    ///
+    /// Os testes acima chamam `resolve_top` direto; este prova que a corrente
+    /// inteira fecha sozinha, que é o que faltava para dizer que a mecânica de
+    /// Nath funciona numa partida e não só no módulo.
+    #[test]
+    fn manutencao_de_nath_resolve_sozinha_no_laco_de_prioridade() {
+        let interrogado = Interrogado::default();
+        let registro = std::sync::Arc::clone(&interrogado.0);
+        let mut game = mesa_de_nath(Box::new(interrogado));
+        let antes = maos(&game);
+
+        // O que `turn::run_step` faz num passo de manutenção, com as duas
+        // funções públicas que ele usa.
+        game.state.step = crate::event::Step::Upkeep;
+        game.state.event_queue.push(GameEvent::StepBegan { step: crate::event::Step::Upkeep });
+        super::super::triggers::fire_step_triggers(&mut game);
+        turn::give_priority(&mut game);
+
+        let perguntas = match registro.lock() {
+            Ok(p) => p.clone(),
+            Err(e) => panic!("registro de perguntas envenenado: {e}"),
+        };
+        assert!(
+            perguntas
+                .iter()
+                .any(|r| matches!(r, Request::ChooseModes { .. })),
+            "o alvo tem que ser perguntado ao controlador (CR 603.3d): {perguntas:?}"
+        );
+        assert!(
+            perguntas
+                .iter()
+                .any(|r| matches!(r, Request::ConfirmOptional { .. })),
+            "o 'você pode' tem que ser perguntado na resolução (CR 603.5): {perguntas:?}"
+        );
+        assert!(
+            game.state.stack.is_empty(),
+            "o gatilho não pode ficar pendurado na pilha ao fim do passo"
+        );
+        let depois = maos(&game);
+        assert_eq!(
+            depois[2],
+            antes[2] - 1,
+            "P2 foi o oponente escolhido: é a mão dele que encolhe \
+             (antes {antes:?}, depois {depois:?})"
         );
         for outro in [0usize, 1, 3] {
             assert_eq!(
