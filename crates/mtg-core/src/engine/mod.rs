@@ -280,6 +280,23 @@ pub struct Game {
     /// Não faz parte de `GameState` porque não é estado de jogo — não é
     /// observável por carta nenhuma e não vai para o replay.
     pub replacement_effect_depth: u32,
+    /// CR 107.3b — o X com que uma mágica foi lançada, mantido só até a
+    /// entrada do permanente que ela cria consumi-lo. `(objeto, x)`: a chave
+    /// pelo objeto é o que impede um X pendente de vazar para uma entrada de
+    /// OUTRO objeto que aconteça no meio do caminho — cópia extra que um
+    /// efeito de substituição traga, ficha criada por um acompanhante — antes
+    /// de o original ser lido.
+    ///
+    /// Vive aqui, e não no `EvalCtx` que `entering_battlefield` monta (que só
+    /// tem `source`/`controller`), porque o valor só existe entre
+    /// `stack::resolve_spell` e `replacement::apply_one`: dar a `move_object`
+    /// um parâmetro para isso tocaria os ~40 chamadores do motor que nunca
+    /// lançam mágica com X. `None` é a resposta certa em todo outro caminho de
+    /// entrada — reanimar, copiar, criar por efeito — porque X só existe
+    /// enquanto a mágica que o carrega está sendo lançada: CR 107.3b diz que
+    /// um permanente que entra sem ter sido lançado tem X = 0, e o
+    /// `EvalCtx::default()` já é 0 sem precisar deste campo.
+    pub pending_enter_x: Option<(ObjectId, u32)>,
 }
 
 impl Game {
@@ -303,6 +320,7 @@ impl Game {
             decisions_made: 0,
             seed,
             replacement_effect_depth: 0,
+            pending_enter_x: None,
         };
         // CR 903.6 — o comandante sai do deck e vai para a zona de comando
         // antes do embaralho, para que o embaralho não dependa dele.

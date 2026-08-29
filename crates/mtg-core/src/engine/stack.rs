@@ -717,7 +717,17 @@ fn resolve_spell(game: &mut Game, item: &StackItem, object: ObjectId, ctx: &mut 
         // A face vem junto: `turn::move_object` preserva a face vinda da pilha
         // (CR 712.11), que é o que faz a face de trás de uma MDFC entrar de
         // trás e não de frente.
+        //
+        // CR 107.3b — o X desta mágica precisa sobreviver até a substituição
+        // de entrada (`replacement::apply_one`) resolver "~ enters with X
+        // counters", e `move_object` não tem parâmetro para isso — ver o
+        // comentário de `Game::pending_enter_x` para o porquê de ir pelo
+        // canal lateral em vez de mudar a assinatura. Limpo logo depois de
+        // `move_object` retornar, tenha a substituição consumido o valor ou
+        // não: nenhuma entrada futura pode herdar o X desta mágica.
+        game.pending_enter_x = Some((object, ctx.x));
         turn::move_object(game, object, ZoneId::BATTLEFIELD);
+        game.pending_enter_x = None;
         if let Some(e) = effect {
             resolve::resolve_effect(game, &e, ctx);
         }
@@ -1423,8 +1433,9 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::testkit::*;
     use super::*;
+    use crate::card::{ReplacementAbility, ReplacementEvent};
     use crate::ir::{Selector, TargetKind};
-    use crate::types::CardType;
+    use crate::types::{CardType, CounterKind};
 
     fn spell_card_with_target() -> Vec<CardDef> {
         let mut land = card(0, "Terreno de Teste", vec![CardType::Land]);
@@ -1477,6 +1488,84 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, GameEvent::SpellResolved { .. })),
             "mágica que não resolve não pode emitir SpellResolved"
+        );
+    }
+
+    /// Criatura com `EntersWithCounters(PlusOnePlusOne, Value::X)`, no molde de
+    /// Benevolent Hydra / Apocalypse Hydra: "~ enters the battlefield with X
+    /// +1/+1 counters on it."
+    fn hydra_de_teste() -> CardDef {
+        let mut hydra = card(1, "Hidra de Teste", vec![CardType::Creature]);
+        hydra.abilities.push(Ability::Replacement(ReplacementAbility {
+            event: ReplacementEvent::EntersWithCounters(CounterKind::PlusOnePlusOne, Value::X),
+            replacement: Effect::Nothing,
+            text: "~ enters the battlefield with X +1/+1 counters on it.".to_string(),
+        }));
+        hydra
+    }
+
+    #[test]
+    fn x_da_magica_lancada_chega_aos_marcadores_de_entrada_cr_107_3b() {
+        // Prova a costura inteira: stack.rs (x_value no EvalCtx) ->
+        // Game::pending_enter_x -> replacement.rs::apply_one -> o permanente
+        // tem os marcadores certos DEPOIS de resolver, não só o IR certo.
+        let mut land = card(0, "Terreno de Teste", vec![CardType::Land]);
+        land.power = None;
+        land.toughness = None;
+        let mut game = game_with(vec![land, hydra_de_teste()]);
+        let owner = PlayerId::P0;
+
+        // Mesmo truque de `magica_sem_alvo_legal_nao_resolve_e_vai_ao_cemiterio`:
+        // pega um objeto de teste já existente, força a zona da pilha e troca a
+        // definição para a hidra antes de empurrar como mágica lançada com X=4.
+        let spell = put_on_battlefield(&mut game, owner);
+        turn::move_object(&mut game, spell, ZoneId::STACK);
+        if let Some(o) = game.state.object_mut(spell) {
+            o.card = crate::ids::CardDefId(1);
+        }
+        push_spell(&mut game, spell, owner, Vec::new(), 4, Vec::new());
+
+        resolve_top(&mut game);
+
+        let battlefield = turn::zone_objects(&game, ZoneId::BATTLEFIELD);
+        assert!(battlefield.contains(&spell), "a hidra precisa ter resolvido para o campo");
+        assert_eq!(
+            game.state.object(spell).map(|o| o.counter(&CounterKind::PlusOnePlusOne)),
+            Some(4),
+            "X=4 no lançamento precisa virar 4 marcadores +1/+1 na entrada"
+        );
+    }
+
+    #[test]
+    fn hidra_que_entra_sem_ter_sido_lancada_tem_x_zero_cr_107_3b() {
+        // CR 107.3b — permanente que entra SEM ter sido lançado (reanimado,
+        // colocado por efeito, copiado) tem X = 0. Aqui isso é literal: o
+        // objeto vai direto da biblioteca para o campo por `turn::move_object`,
+        // nunca passa por `push_spell`/`resolve_spell`, então
+        // `Game::pending_enter_x` nunca é escrito e o `EvalCtx::default()` de
+        // `apply_one` fica em 0. Sem este teste, herdar X de outra fonte por
+        // engano faria a hidra entrar com contador demais em silêncio.
+        let mut land = card(0, "Terreno de Teste", vec![CardType::Land]);
+        land.power = None;
+        land.toughness = None;
+        let mut game = game_with(vec![land, hydra_de_teste()]);
+        let owner = PlayerId::P0;
+
+        let obj = turn::zone_objects(&game, ZoneId::library(owner))
+            .first()
+            .copied()
+            .expect("biblioteca de teste vazia");
+        if let Some(o) = game.state.object_mut(obj) {
+            o.card = crate::ids::CardDefId(1);
+        }
+        turn::move_object(&mut game, obj, ZoneId::BATTLEFIELD);
+
+        let battlefield = turn::zone_objects(&game, ZoneId::BATTLEFIELD);
+        assert!(battlefield.contains(&obj), "a hidra precisa ter entrado no campo");
+        assert_eq!(
+            game.state.object(obj).map(|o| o.counter(&CounterKind::PlusOnePlusOne)),
+            Some(0),
+            "entrada sem lançamento precisa ter X=0 (CR 107.3b), nunca herdar X alheio"
         );
     }
 

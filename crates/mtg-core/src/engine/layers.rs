@@ -828,6 +828,7 @@ mod tests {
             decisions_made: 0,
             seed: 7,
             replacement_effect_depth: 0,
+            pending_enter_x: None,
         }
     }
 

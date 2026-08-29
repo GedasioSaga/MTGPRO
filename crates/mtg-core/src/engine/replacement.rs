@@ -385,7 +385,22 @@ fn apply_one(game: &mut Game, event: &mut EntersBattlefield, chosen: Applicable)
             // instante da entrada, e o permanente já está na lista da zona
             // quando esta função roda: "para cada outra criatura que você
             // controla" conta o campo com ele dentro, que é o que a regra pede.
-            let ctx = EvalCtx::for_source(chosen.source, controller);
+            let mut ctx = EvalCtx::for_source(chosen.source, controller);
+            // CR 107.3b — `X` só tem valor quando ESTE permanente está entrando
+            // porque a mágica que o criou foi lançada com X: `chosen.source` é
+            // sempre o próprio objeto que entra (ver a nota de módulo sobre
+            // auto-substituição), então o par só casa quando é o X **desta**
+            // entrada, nunca o de uma entrada alheia que aconteça no meio do
+            // caminho. `take()` consome: a mesma mágica nunca entra duas vezes,
+            // e uma criatura reanimada ou copiada depois não tem X pendente
+            // nenhum para herdar — o `EvalCtx::default()` acima já a deixa em 0,
+            // que é exatamente o que a regra manda para quem entra sem ter sido
+            // lançado.
+            if game.pending_enter_x.is_some_and(|(obj, _)| obj == chosen.source) {
+                if let Some((_, x)) = game.pending_enter_x.take() {
+                    ctx.x = x;
+                }
+            }
             let n = query::eval_value(game, amount, &ctx);
             if n > 0 {
                 event.counters.push((kind.clone(), n));
