@@ -66,6 +66,13 @@ pub(super) fn parse_triggered(lower: &str, original: &str) -> Parsed<Vec<Ability
     // antecedente vale só enquanto este corpo é compilado, e some no `Drop` —
     // pronome de mágica ou de habilidade ativada continua sem antecedente.
     let _antecedent = trigger_antecedent(&trigger, body).map(push_trigger_antecedent);
+    // "That player" sem alvo declarado só tem referente DENTRO de corpo de
+    // gatilho, onde o jogador do evento existe (`PlayerRef::TriggerPlayer`).
+    // Numa mágica solta não existe, e sem este sinal `targets.rs` não tem como
+    // distinguir os dois: já foi tentado sem ele e revertido, porque fazia
+    // "that player discards a card" compilar e não fazer NADA em partida.
+    // Cada habilidade tem sua própria `Targets`, então o sinal não vaza.
+    targets.mark_trigger_body();
     let effect = parse_effect_block(body, &mut targets)?;
     // "That creature" num gatilho de bloqueio nomeia a OUTRA criatura do
     // combate, nunca a fonte — mas `selector.rs` só sabe resolver antecedente

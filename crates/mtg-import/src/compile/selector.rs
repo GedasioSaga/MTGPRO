@@ -1398,6 +1398,43 @@ mod anafora_tests {
         assert!(!out.playable, "substantivo errado nao devia achar antecedente");
     }
 
+    /// O antecedente guardado é o SELETOR, não a lista de objetos — então
+    /// retomá-lo depois de um efeito que muda controle acha conjunto vazio.
+    ///
+    /// Texto de Broadcast Takeover, que compilava jogável e jogava errado até
+    /// 29/08/2026: depois da primeira frase quem controla os artefatos é você,
+    /// e "artefatos que seus oponentes controlam" não casa mais nenhum — as
+    /// duas frases seguintes resolviam contra nada, em silêncio. Falhar aqui é
+    /// o resultado certo (`grupo_sobrevive_a_frase_seguinte`, em `targets.rs`).
+    #[test]
+    fn grupo_por_controlador_nao_e_retomado_depois_de_mudar_controle() {
+        let c = card(
+            "Fake Broadcast Takeover",
+            "Sorcery",
+            "{3}{R}",
+            "Gain control of all artifacts your opponents control until end of turn. \
+             Untap them. They gain haste until end of turn.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(!out.playable, "grupo por controlador nao sobrevive a mudanca de controle");
+    }
+
+    /// O contraponto do teste acima: grupo que NÃO depende de controlador
+    /// continua sendo retomado. Texto de Mob Rule — "all creatures with power
+    /// 4 or greater" não deixa de casar porque você passou a controlá-las.
+    #[test]
+    fn grupo_sem_dono_e_retomado_mesmo_depois_de_mudar_controle() {
+        let c = card(
+            "Fake Mob Rule",
+            "Sorcery",
+            "{5}{R}",
+            "Gain control of all creatures with power 4 or greater until end of turn. \
+             Untap those creatures. They gain haste until end of turn.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "{:?}", out.reason);
+    }
+
     /// `Targets::in_trigger_body` é o sinal que falta para "that player" sem
     /// alvo escolhido retomar o jogador do disparo — quem liga o sinal é
     /// `trigger.rs` (fora dos arquivos desta rodada), então o teste chama o

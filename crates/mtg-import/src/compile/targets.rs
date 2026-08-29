@@ -13,6 +13,34 @@ use mtg_core::types::CardType;
 
 use crate::parse::{Parsed, Unsupported};
 
+/// Um grupo só pode ser retomado por anáfora ("they", "them", "those X") se o
+/// seletor que o descreve ainda casar o MESMO conjunto ao ser reavaliado na
+/// frase seguinte — o antecedente guardado é o seletor, não a lista de objetos.
+///
+/// `owner_scope` é onde isso quebra. `matches_selector`
+/// (`mtg-core/src/engine/query.rs`) filtra pelo controlador **atual** do
+/// objeto, então um grupo definido pelo controlador desaparece inteiro depois
+/// de um efeito que muda controle — e "ganhar controle e então mexer no grupo"
+/// é justamente a forma em que essas frases aparecem:
+///
+/// - **Broadcast Takeover**, "Gain control of all artifacts your opponents
+///   control until end of turn. Untap them. They gain haste until end of
+///   turn." — compilava jogável e as duas frases seguintes resolviam contra
+///   conjunto VAZIO, porque depois da primeira quem controla os artefatos é
+///   você, não os oponentes. Defeito real fechado aqui, não hipótese.
+/// - **Call for Aid**, "all creatures target opponent controls", igual.
+///
+/// `You` é estável no sentido que importa: ganhar controle move objeto PARA
+/// você, então o grupo só cresce e nunca perde membro que já estava nele
+/// (Felidar Retreat, War Flare). `None` não olha controlador nenhum — Mob Rule
+/// ("all creatures with power 4 or greater") é segura por isso, e continua
+/// jogável.
+///
+/// Falha fechado: sem certeza, a carta continua não-jogável. (29/08/2026)
+fn grupo_sobrevive_a_frase_seguinte(selector: &Selector) -> bool {
+    matches!(selector.owner_scope, None | Some(PlayerRef::You))
+}
+
 /// Acumula os alvos exigidos por uma habilidade, na ordem em que aparecem no
 /// texto. O índice devolvido é o que o IR usa em `ObjRef::Target`.
 #[derive(Debug, Default)]
@@ -53,12 +81,9 @@ pub(super) struct Targets {
     /// completar com o jogador do disparo faria uma mágica solta como "That
     /// player discards a card." compilar como jogável sem fazer nada em
     /// partida (motivo já revertido uma vez, ver comentário em
-    /// `parse_player_phrase`). Este campo é a metade que fica em
-    /// `targets.rs`: quem compila o corpo do gatilho (`trigger.rs`) ainda
-    /// precisa marcar esta `Targets` como tal ANTES de chamar
-    /// `parse_effect_block`, com [`Self::mark_trigger_body`] — sem essa
-    /// chamada o sinal nunca liga e o comportamento fica igual ao de hoje.
-    /// (29/08/2026)
+    /// `parse_player_phrase`). Quem liga é `trigger.rs::parse_triggered`, com
+    /// [`Self::mark_trigger_body`], logo antes de `parse_effect_block` — no
+    /// mesmo ponto em que o antecedente de objeto é empurrado. (29/08/2026)
     in_trigger_body: bool,
 }
 
@@ -274,7 +299,8 @@ impl Targets {
     /// nenhuma frase anterior devolveu um grupo assim (alvo único, "it",
     /// "that X" continuam noutro caminho — este é só para o plural).
     pub(super) fn last_all_antecedent(&self) -> Option<ObjRef> {
-        self.last_all.as_ref().map(|(selector, _)| ObjRef::All(selector.clone()))
+        let (selector, _) = self.last_all.as_ref()?;
+        grupo_sobrevive_a_frase_seguinte(selector).then(|| ObjRef::All(selector.clone()))
     }
 
     /// Antecedente de "those X" — o demonstrativo plural COM substantivo:
@@ -289,21 +315,16 @@ impl Targets {
     /// plural. (29/08/2026)
     pub(super) fn last_all_matching(&self, noun: &str) -> Option<ObjRef> {
         let (selector, description) = self.last_all.as_ref()?;
-        description.contains(noun).then(|| ObjRef::All(selector.clone()))
+        (description.contains(noun) && grupo_sobrevive_a_frase_seguinte(selector))
+            .then(|| ObjRef::All(selector.clone()))
     }
 
     /// Liga [`Self::in_trigger_body`] para o resto da vida desta `Targets` —
     /// chamar antes de compilar o corpo de uma habilidade disparada. Nunca
     /// precisa desligar: cada habilidade ganha sua própria `Targets` nova
     /// (`Targets::default()`), então o sinal nunca vaza para a próxima.
-    ///
-    /// `allow(dead_code)` porque o único chamador hoje é o teste em
-    /// `selector.rs` (`that_player_sem_alvo_retoma_o_jogador_do_disparo_
-    /// quando_sinalizado`): quem compila o corpo de gatilho de verdade é
-    /// `parse_triggered`, em `trigger.rs` — fora dos arquivos desta rodada
-    /// (ver `ficou_de_fora`). Tirar o allow no dia em que essa chamada
-    /// existir.
-    #[allow(dead_code)]
+    /// Ligado por `trigger.rs::parse_triggered` antes de
+    /// `parse_effect_block`, no mesmo ponto do antecedente de objeto.
     pub(super) fn mark_trigger_body(&mut self) {
         self.in_trigger_body = true;
     }
