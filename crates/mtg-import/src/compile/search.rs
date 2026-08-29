@@ -51,6 +51,42 @@
 //! O conserto certo é do lado do IR e está reportado: `Effect::May` precisa de
 //! um campo `who: PlayerRef`, como `Effect::UnlessPays` já tem. Enquanto ele
 //! não vier, esta é a leitura que joga a carta certa em toda linha menos essa.
+//!
+//! # Duas famílias medidas nesta rodada (28/08/2026) e por que ficaram de fora
+//!
+//! ## "search your library and/or graveyard for a card named X" (41 cartas)
+//!
+//! Quase toda a família Superfriends de March of the Machine: "you may search
+//! your library and/or graveyard for a card named <planeswalker>, reveal it,
+//! and put it into your hand. If you search your library this way, shuffle."
+//! O sintagma sozinho abriria (`abre_busca` ganharia uma terceira abertura, e
+//! o cemitério viraria um `Effect::ChooseFromZone` com `Selector { zone:
+//! Graveyard, filter: HasName(...) }` seguido de `Effect::ReturnToHand {
+//! target: ObjRef::Remembered(0) }` — o mesmo par que Duress já usa para
+//! "that player discards that card"). O que trava é a ÚLTIMA oração: "If you
+//! search your library this way, shuffle." vem depois de um PONTO, então
+//! `text::split_sentences` a entrega para `effect::parse_effect_block` como
+//! frase própria — e nenhuma regra reconhece "if you search ... this way,
+//! shuffle" como frase de jogador. Sem um rider ali (do mesmo tipo que
+//! `NEW_TARGETS_RIDER` já é para "you may choose new targets for the copy"),
+//! a frase 2 desta função nunca chega a ser tentada: a carta reprova na frase
+//! 3, que mora em `effect.rs`, fora do escopo deste arquivo. Pedido de IR:
+//! nenhum — pedido de RIDER em `effect::parse_effect_block`.
+//!
+//! ## "search your library for a card named ~" (17 cartas: Screaming Seahawk,
+//! Avarax, Elvish Clancaller, Whisper Squad...)
+//!
+//! Todas buscam OUTRA cópia de SI MESMAS. `search_noun_phrase` recusa `~` de
+//! propósito (ver o comentário lá): o nome verdadeiro da carta já virou `~`
+//! em `text::paragraphs`, bem antes de `rest`/`body` chegarem a esta função, e
+//! um `Filter::HasName("~")` procuraria uma carta que não existe — busca vazia
+//! e muda para sempre. O conserto não é vocabulário de IR novo (`HasName(String)`
+//! já bastaria com o nome de verdade); é ENCANAMENTO: `PlayerRule` (registry.rs)
+//! não carrega o nome da carta, só `player`/`rest`/`t`. Threading o nome por
+//! toda a tabela de `PLAYER_RULES` — cada função já implementada teria a
+//! assinatura mudada — é mudança grande demais para uma rodada de escopo
+//! fechado em dois arquivos; fica registrado para quem tiver escopo em
+//! `registry.rs` inteiro.
 
 use mtg_core::ir::{Effect, Filter, PlayerRef, SearchDest, Value};
 
