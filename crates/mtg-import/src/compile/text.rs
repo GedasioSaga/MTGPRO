@@ -118,14 +118,43 @@ pub(super) fn paragraphs(text: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Quantas palavras do texto que falhou sobrevivem em `unsupported_reason`.
+///
+/// Eram 6 até 29/08/2026. Medido nesse dia: 66,7% do balde de cartas não
+/// jogáveis (15.356 de 23.026, `medida_antes.db`) batia **exatamente** nesse
+/// teto — ou seja, o motivo gravado no banco era um corte, não a frase
+/// inteira, e motivos genuinamente diferentes colapsavam na mesma sexta
+/// palavra ("objeto 'the top card of your library'" e "objeto 'the top card
+/// of their library'" viravam os dois "objeto 'the top card of'"). Quem
+/// consulta `unsupported_reason` direto no banco (é o fluxo do "BANCO PARA
+/// AMOSTRAR" de toda rodada) via essa régua cega.
+///
+/// 16 foi escolhido medindo a distribuição real: entre os bloqueios que HOJE
+/// guardam o trecho inteiro (`unsupported_pattern`, não truncado), a mediana
+/// tem 11 palavras e o 80º percentil tem 18 — 16 cobre a maioria das frases
+/// completas sem se aproximar do extremo (89 palavras no maior caso), que
+/// tornaria cada carta seu próprio motivo único e destruiria o agrupamento em
+/// `ImportStats::unplayable_reasons` (`crates/mtg-import/src/lib.rs`).
+const REASON_WORD_CAP: usize = 16;
+
+/// Teto de caracteres, na mesma proporção do teto de palavras (6 palavras /
+/// 60 chars ⇒ ~16 palavras / ~120 chars). Continua existindo para o caso raro
+/// de poucas palavras muito longas (nomes de carta compostos, por exemplo).
+const REASON_CHAR_CAP: usize = 120;
+
 /// Trecho curto e estável do texto que não compilou. Serve para agrupar
 /// motivos; texto inteiro faria um bucket por carta e não agregaria nada.
+///
+/// Corta em caractere, não em byte: truncar um `String` no meio de um
+/// caractere multi-byte (aspa curva, travessão) faz `String::truncate`
+/// entrar em pânico, e texto de oráculo tem os dois.
 pub(super) fn trim_for_reason(text: &str) -> String {
-    let mut out: String = text.split_whitespace().take(6).collect::<Vec<_>>().join(" ");
-    if out.len() > 60 {
-        out.truncate(60);
+    let short: String = text.split_whitespace().take(REASON_WORD_CAP).collect::<Vec<_>>().join(" ");
+    if short.chars().count() > REASON_CHAR_CAP {
+        short.chars().take(REASON_CHAR_CAP).collect()
+    } else {
+        short
     }
-    out
 }
 
 pub(super) fn split_sentences(text: &str) -> Vec<String> {
@@ -188,4 +217,58 @@ pub(super) fn color_by_name(name: &str) -> Option<Color> {
 /// residual — o compilador travava na palavra, não na regra.
 pub(super) fn sem_efeito_residual(lower: &str) -> bool {
     matches!(lower.trim(), "devoid")
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn trim_for_reason_keeps_short_phrases_whole() {
+        assert_eq!(trim_for_reason("it"), "it");
+        assert_eq!(trim_for_reason("that player"), "that player");
+    }
+
+    #[test]
+    fn trim_for_reason_cuts_at_sixteen_words() {
+        let long = "one two three four five six seven eight nine ten eleven \
+                     twelve thirteen fourteen fifteen sixteen seventeen eighteen";
+        assert_eq!(
+            trim_for_reason(long),
+            "one two three four five six seven eight nine ten eleven twelve \
+             thirteen fourteen fifteen sixteen"
+        );
+    }
+
+    #[test]
+    fn trim_for_reason_does_not_collapse_what_a_six_word_cap_would_have() {
+        // O caso concreto que motivou a mudança: duas frases que só divergem
+        // depois da sexta palavra não podem virar o mesmo motivo.
+        let a = trim_for_reason("the top card of your library is exiled");
+        let b = trim_for_reason("the top card of their library is exiled");
+        assert_ne!(a, b, "motivos diferentes não podem colapsar no mesmo texto");
+    }
+
+    #[test]
+    fn trim_for_reason_char_cap_does_not_panic_on_multibyte_boundary() {
+        // Aspa curva (U+2019, 3 bytes em UTF-8) posicionada para cair bem em
+        // cima do limite de caractere se o corte fosse feito em byte.
+        let word = "a’b’c’d’e’f’g’h’i’j’k’l’m’n’o’p’q’r’s’t’u’v’w’x’y’z’aa’bb’cc";
+        let text = format!("{word} extra tail words that push past the cap");
+        // Não deve entrar em pânico, e o resultado tem de ser UTF-8 válido —
+        // o próprio tipo `String` já garante isso, então só a ausência de
+        // pânico é o que se está provando aqui.
+        let out = trim_for_reason(&text);
+        assert!(out.chars().count() <= REASON_CHAR_CAP);
+    }
+
+    #[test]
+    fn trim_for_reason_respects_char_cap_on_few_long_words() {
+        // Poucas palavras, mas cada uma enorme: o teto de palavras não
+        // protege sozinho, precisa do teto de caracteres.
+        let text = format!("{} {}", "a".repeat(200), "b".repeat(200));
+        let out = trim_for_reason(&text);
+        assert_eq!(out.chars().count(), REASON_CHAR_CAP);
+    }
 }

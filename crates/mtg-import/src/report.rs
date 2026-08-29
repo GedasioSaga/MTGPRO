@@ -493,6 +493,31 @@ impl CoverageReport {
     pub fn rank_prefixes(&self, top: usize, words: usize) -> (usize, Vec<PatternRow>) {
         CoverageReport::to_rows(self.tally_by(|p| prefix_of(p, words)), top)
     }
+
+    /// Motivos crus mais frequentes entre os bloqueios **sem** trecho de
+    /// texto — a outra metade do balde, que as duas tabelas acima não tocam
+    /// porque `tally_by` só itera `pending`.
+    ///
+    /// `capability_rows` já agrupa esses motivos por capacidade, mas a
+    /// agregação esconde a frase exata: "objeto 'it'" e "objeto 'that
+    /// player'" caem os dois em `vocabulario-de-seletor`, e é exatamente a
+    /// frase — não a capacidade — que diz qual pronome resolver primeiro.
+    /// Sem esta tabela, ver o motivo cru exigia consulta direta no banco.
+    ///
+    /// Agrupa pelo texto **literal** do motivo, não normalizado: motivo já é
+    /// uma forma curta e estável (`"<tipo> '<trecho>'"`) construída por
+    /// `trim_for_reason` no compilador, não texto de oráculo cru — não tem
+    /// número nem subtipo para colapsar.
+    pub fn rank_reasons(&self, top: usize) -> (usize, Vec<PatternRow>) {
+        let mut buckets: BTreeMap<String, Tally> = BTreeMap::new();
+        for blocked in &self.no_snippet {
+            if blocked.text.is_empty() {
+                continue;
+            }
+            buckets.entry(blocked.text.clone()).or_default().add(&blocked.name, blocked.mask);
+        }
+        CoverageReport::to_rows(buckets, top)
+    }
 }
 
 /// Primeiras `words` palavras, com reticências quando há mais texto.
@@ -717,10 +742,35 @@ fn push_pattern_sections(out: &mut String, report: &CoverageReport, top: usize) 
         "\n### Por começo de frase ({PREFIX_WORDS} primeiras palavras, {prefix_distinct} distintos)\n\n"
     ));
     push_table(out, &prefixes);
+
+    push_reason_section(out, report, top);
+}
+
+/// A tabela de evidência para a outra metade do balde: bloqueios que não
+/// deixaram trecho de texto, só motivo. As duas tabelas acima nunca a cobrem
+/// — `rank`/`rank_prefixes` só iteram `pending` — e sem ela o motivo cru só
+/// aparecia consultando `unsupported_reason` direto no banco.
+fn push_reason_section(out: &mut String, report: &CoverageReport, top: usize) {
+    if report.blocked_without_snippet() == 0 {
+        return;
+    }
+    let (distinct, rows) = report.rank_reasons(top);
+    out.push_str(&format!(
+        "\n### Motivos sem trecho de texto mais frequentes ({distinct} distintos)\n\n\
+         Cada linha é o motivo cru (`unsupported_reason`) que o compilador registrou quando \
+         não sobrou trecho de texto para normalizar — o prefixo (`objeto '`, `gatilho '`, \
+         `sintagma '`, …) é o que decide a capacidade acima; o texto entre aspas é o que muda \
+         de carta para carta, e é ele que diz qual pronome ou frase resolver primeiro.\n\n"
+    ));
+    push_table_with_header(out, &rows, "Motivo cru");
 }
 
 fn push_table(out: &mut String, rows: &[PatternRow]) {
-    out.push_str("| # | Cartas | Padrão normalizado | Exemplo |\n");
+    push_table_with_header(out, rows, "Padrão normalizado");
+}
+
+fn push_table_with_header(out: &mut String, rows: &[PatternRow], pattern_header: &str) {
+    out.push_str(&format!("| # | Cartas | {pattern_header} | Exemplo |\n"));
     out.push_str("|---|---|---|---|\n");
     for (i, row) in rows.iter().enumerate() {
         out.push_str(&format!(
@@ -1150,5 +1200,63 @@ mod tests {
         // E os números do pool aparecem de fato no texto gerado.
         assert!(first.contains("## Cobertura por pool"));
         assert!(first.contains("| Pauper | 1 | 0 | 0.0% |"));
+    }
+
+    // -----------------------------------------------------------------------
+    // Motivos sem trecho de texto (rank_reasons)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn rank_reasons_groups_no_snippet_blocks_by_literal_reason() {
+        let mut r = CoverageReport::new();
+        let m = PoolMask::empty();
+        r.add_blocked_without_snippet("objeto 'it'", "Alpha", m);
+        r.add_blocked_without_snippet("objeto 'it'", "Beta", m);
+        r.add_blocked_without_snippet("objeto 'that player'", "Gamma", m);
+
+        let (distinct, rows) = r.rank_reasons(10);
+        assert_eq!(distinct, 2, "dois motivos distintos, não um por carta");
+        assert_eq!(rows[0].cards, 2, "a maior frequência vem primeiro");
+        assert_eq!(rows[0].pattern, "objeto 'it'");
+        assert_eq!(rows[0].example, "Alpha", "exemplo estável, não o primeiro lido");
+        assert_eq!(rows[1].cards, 1);
+        assert_eq!(rows[1].pattern, "objeto 'that player'");
+    }
+
+    #[test]
+    fn rank_reasons_ignores_pending_blocks() {
+        // `rank`/`rank_prefixes` já cobrem `pending`; `rank_reasons` cobriria
+        // o mesmo texto duas vezes se não os separasse.
+        let mut r = CoverageReport::new();
+        r.add_text_block("scry 2", "Text Card", PoolMask::empty());
+        r.add_blocked_without_snippet("objeto 'it'", "Reason Card", PoolMask::empty());
+
+        let (distinct, rows) = r.rank_reasons(10);
+        assert_eq!(distinct, 1);
+        assert_eq!(rows[0].example, "Reason Card");
+        assert!(!rows.iter().any(|row| row.example == "Text Card"));
+    }
+
+    #[test]
+    fn markdown_shows_raw_reasons_section_only_when_there_are_any() {
+        let with_reasons = {
+            let mut r = CoverageReport::new();
+            r.add_blocked_without_snippet("objeto 'it'", "Alpha", PoolMask::empty());
+            r
+        };
+        let md = to_markdown(&with_reasons, &CoverageHeader::default(), "2026-08-18", 5);
+        assert!(md.contains("Motivos sem trecho de texto mais frequentes"));
+        assert!(md.contains("objeto 'it'"));
+
+        let without_reasons = {
+            let mut r = CoverageReport::new();
+            r.add_text_block("scry 2", "Alpha", PoolMask::empty());
+            r
+        };
+        let md_empty = to_markdown(&without_reasons, &CoverageHeader::default(), "2026-08-18", 5);
+        assert!(
+            !md_empty.contains("Motivos sem trecho de texto mais frequentes"),
+            "seção vazia não deve aparecer"
+        );
     }
 }
