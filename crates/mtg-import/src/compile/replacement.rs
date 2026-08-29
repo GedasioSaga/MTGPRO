@@ -234,11 +234,23 @@ pub(super) fn enters_with_counters(lower: &str, original: &str) -> Option<Abilit
     }
     let (count_word, kind_word) = count_part.rsplit_once(' ')?;
     let kind = counters::counter_kind(kind_word)?;
-    // `X` sai fora: quem aplica esta substituição avalia o valor com um
-    // contexto sem X, então "entra com X marcadores" entraria com zero.
-    let n = parse_word_number(count_word)?;
+    // CR 107.3b — "X" agora é aceito: `engine/replacement.rs::apply_one` lê o
+    // valor com que a mágica foi lançada por `Game::pending_enter_x`, escrito
+    // por `stack::resolve_spell` só até a substituição de entrada consumi-lo.
+    // Até 28/08/2026 esta função recusava a carta inteira aqui — devolver
+    // `Value::Const` para um texto com "X" teria avaliado com X sempre 0, em
+    // silêncio, porque o motor não carregava o valor até aquele ponto; a
+    // recusa era a degradação segura enquanto essa metade não existia.
+    // Continua sendo `Value::Const(0)` para quem entra sem ter sido lançado
+    // — reanimado, copiado, criado por efeito — porque `EvalCtx::default()`
+    // já zera `x` e nenhuma linha aqui precisa reescrever essa regra.
+    let amount = if count_word.eq_ignore_ascii_case("x") {
+        Value::X
+    } else {
+        Value::Const(parse_word_number(count_word)?)
+    };
     Some(Ability::Replacement(ReplacementAbility {
-        event: ReplacementEvent::EntersWithCounters(kind, Value::Const(n)),
+        event: ReplacementEvent::EntersWithCounters(kind, amount),
         replacement: Effect::Nothing,
         text: original.to_string(),
     }))
@@ -653,6 +665,34 @@ mod tests {
             Some(Ability::Replacement(r)) => r.event,
             other => panic!("não compilou como substituição: {other:?}"),
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // "~ enters with X counters on it" — a forma FIXA aceita X (29/08/2026)
+    // -----------------------------------------------------------------------
+
+    /// Benevolent Hydra / Apocalypse Hydra. Até 28/08/2026 esta função
+    /// recusava a carta inteira aqui — ver o comentário em
+    /// `enters_with_counters` sobre por que a recusa era a degradação segura
+    /// enquanto `engine/replacement.rs::apply_one` não carregava X até a
+    /// substituição de entrada (`Game::pending_enter_x`). Ligado o motor, o
+    /// IR passa a carregar `Value::X` em vez de recusar.
+    #[test]
+    fn x_na_forma_fixa_vira_value_x() {
+        assert_eq!(
+            evento_dinamico("~ enters the battlefield with x +1/+1 counters on it"),
+            ReplacementEvent::EntersWithCounters(CounterKind::PlusOnePlusOne, Value::X)
+        );
+    }
+
+    /// Número por extenso continua `Const` — X não muda o caminho de quem não
+    /// usa X, e as duas formas continuam produzindo `Value` diferentes.
+    #[test]
+    fn numero_por_extenso_continua_const() {
+        assert_eq!(
+            evento_dinamico("~ enters with three +1/+1 counters on it"),
+            ReplacementEvent::EntersWithCounters(CounterKind::PlusOnePlusOne, Value::Const(3))
+        );
     }
 
     /// Squad Captain: a forma mais simples do padrão — um marcador por

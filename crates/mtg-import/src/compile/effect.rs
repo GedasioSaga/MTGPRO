@@ -738,11 +738,22 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
 /// sem `parse_condition` reconhecer a condição a carta continua reprovando
 /// pelo motivo de sempre — nunca vira `Condition::Always`, que tornaria o
 /// efeito incondicional em silêncio.
+///
+/// `effect_player::reveal_top_card_if_type` é tentada ANTES do caminho
+/// genérico abaixo, e não como recuperação de um `Err` dele — ver o
+/// comentário dela para o porquê: "it" nesta família aponta para a carta que
+/// a frase ANTERIOR olhou (`ObjRef::Remembered(0)`), nunca para o sujeito que
+/// `parse_condition` resolveria para qualquer "it's" solto, e as duas leituras
+/// COMPILAM sem erro — a diferença é silenciosa, não uma falha que o caminho
+/// genérico acusaria. (29/08/2026)
 pub(super) fn if_then(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     let s = s.strip_prefix("then ").unwrap_or(s);
     let Some(rest) = s.strip_prefix("if ") else {
         return Ok(None);
     };
+    if let Some(effect) = super::effect_player::reveal_top_card_if_type(rest)? {
+        return Ok(Some(effect));
+    }
     let Some((cond_text, effect_text)) = rest.split_once(", ") else {
         return Ok(None);
     };

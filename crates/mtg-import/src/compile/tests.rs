@@ -1395,12 +1395,29 @@ fn entrar_com_marcador_de_escudo_continua_fora() {
     assert!(!compile_card(&c, 0).playable);
 }
 
-/// `X` entra com zero: quem aplica a substituição avalia o valor num contexto
-/// sem X. Uma hidra 0/0 que entrasse assim morreria na entrada.
+/// `X` agora compila para `Value::X`. Até 28/08/2026 esta função recusava a
+/// carta inteira: quem aplicava a substituição (`engine/replacement.rs::apply_one`)
+/// avaliava o valor num `EvalCtx` que nunca carregava X, e devolver
+/// `Value::Const` para um texto com "X" teria avaliado com X sempre 0, em
+/// silêncio — pior do que recusar a carta. Consertado em 29/08/2026:
+/// `stack::resolve_spell` grava o X do lançamento em `Game::pending_enter_x`
+/// e `apply_one` o consome antes de avaliar o `Value` do evento (CR 107.3b),
+/// então a substituição agora enxerga o X real e a carta compila.
+///
+/// Uma hidra 0/0 lançada com X=0 ainda morre na entrada — isso é CR 704.5g
+/// fazendo o trabalho dela, não o bug que este teste travava antes.
 #[test]
-fn entrar_com_x_marcadores_continua_fora() {
+fn entrar_com_x_marcadores_compila() {
     let c = creature("Benevolent Hydra", "0", "0", "This creature enters with X +1/+1 counters on it.");
-    assert!(!compile_card(&c, 0).playable);
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Replacement(r)) = out.def.abilities.first() else {
+        panic!("esperava substituição, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        r.event,
+        ReplacementEvent::EntersWithCounters(CounterKind::PlusOnePlusOne, Value::X)
+    );
 }
 
 #[test]
