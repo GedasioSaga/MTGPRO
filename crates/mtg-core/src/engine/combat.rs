@@ -2584,4 +2584,77 @@ mod tests {
             "o mesmo bloqueador não pode aparecer duas vezes no conjunto"
         );
     }
+
+    /// Achado (docs/partidas/mesa-1.md, achado #1): numa mesa de quatro
+    /// jogadores, "Atacar com X" nunca perguntava contra quem. A reprodução
+    /// registrada é exatamente este cenário — UM atacante, três oponentes
+    /// vivos — então este teste fixa que `attack_options` já enumera um
+    /// `Action::Attack` distinto por defensor legal (a escolha existe no
+    /// nível do motor) e que cada um deles, quando aceito, ataca de fato quem
+    /// o cardápio prometeu — nunca outro assento escolhido em silêncio.
+    #[test]
+    fn cardapio_de_ataque_com_um_atacante_oferece_cada_defensor_de_quatro_jogadores() {
+        let mut game = build_players(vec![creature(0, "Peregrino", 2, 2, &[])], 4);
+        let attacker = deploy(&mut game, PlayerId::P0, CardDefId(0));
+
+        let options = attack_options(&game, PlayerId::P0, &[attacker]);
+        assert_eq!(
+            options.len(),
+            4,
+            "com um atacante e três oponentes: não atacar + um ataque por defensor"
+        );
+        assert!(
+            options
+                .iter()
+                .any(|a| matches!(a, Action::Attack { assignments } if assignments.is_empty())),
+            "\"não atacar\" continua sendo opção legal"
+        );
+        for defender in [PlayerId::P1, PlayerId(2), PlayerId(3)] {
+            let esperado = Action::Attack {
+                assignments: vec![(attacker, Defender::Player(defender))],
+            };
+            assert!(
+                options.contains(&esperado),
+                "o cardápio precisa oferecer \"atacar {defender}\" como opção própria, \
+                 não escondida atrás de uma única opção genérica"
+            );
+        }
+
+        // A regra que não se quebra: se o cardápio ofereceu "atacar P2" e o
+        // jogador escolheu essa opção, o motor executa CONTRA P2 — nunca
+        // contra o defensor que `ranked_defenders` prioriza por padrão (que,
+        // sem esta prova, poderia ser o único que o cardápio de fato aplica).
+        declare_attackers(&mut game, &[(attacker, Defender::Player(PlayerId(2)))]);
+        let Some(obj) = game.state.object(attacker) else {
+            panic!("{attacker} sumiu do campo durante a declaração");
+        };
+        assert_eq!(
+            obj.combat.attacking,
+            Some(Defender::Player(PlayerId(2))),
+            "a ação aceita tem de resultar no ataque exatamente a quem ela anunciava"
+        );
+    }
+
+    /// Espelho do teste acima: com um só defensor legal, não há o que
+    /// perguntar — o cardápio não deve multiplicar a mesma jogada.
+    #[test]
+    fn cardapio_de_ataque_com_um_so_defensor_nao_pergunta_a_toa() {
+        let mut game = build(vec![creature(0, "Peregrino", 2, 2, &[])]);
+        let attacker = deploy(&mut game, PlayerId::P0, CardDefId(0));
+
+        let options = attack_options(&game, PlayerId::P0, &[attacker]);
+        assert_eq!(
+            options,
+            vec![
+                Action::Attack {
+                    assignments: Vec::new()
+                },
+                Action::Attack {
+                    assignments: vec![(attacker, Defender::Player(PlayerId::P1))]
+                },
+            ],
+            "com um único oponente, só existe \"não atacar\" e \"atacar o único alvo\" — \
+             pergunta de uma opção só é ruído"
+        );
+    }
 }
