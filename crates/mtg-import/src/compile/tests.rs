@@ -4554,6 +4554,104 @@ fn until_outro_alvo_sair_nao_e_ate_a_fonte_sair() {
     );
 }
 
+/// Unhallowed Pact (carta real, texto integral, 29/08/2026): "return that card
+/// to the battlefield under your control" sem cláusula de cemitério nenhuma —
+/// o sujeito já é o próprio objeto do gatilho de morte, e não um "from
+/// a/your graveyard" que `return_from_graveyard` esperaria. Motivo de antes:
+/// `frase 'return that card to the battlefield'`.
+#[test]
+fn unhallowed_pact_reanima_o_que_encantava() {
+    let out = compile_card(
+        &card(
+            "Unhallowed Pact",
+            "Enchantment \u{2014} Aura",
+            "{2}{B}{B}",
+            "Enchant creature\nWhen enchanted creature dies, return that card to the battlefield under your control.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let triggered: Vec<_> = out.def.triggered().collect();
+    assert_eq!(triggered.len(), 1, "só o gatilho de morte: {:?}", out.def.abilities);
+    assert_eq!(
+        triggered[0].1.effect,
+        Effect::ReturnFromGraveyardToBattlefield { target: ObjRef::TriggerObject }
+    );
+}
+
+/// Unholy Indenture (carta real, texto integral, 29/08/2026): a mesma
+/// reanimação de `Unhallowed Pact`, mais o rider "with a +1/+1 counter on
+/// it" — duas ações sobre o MESMO objeto sem precisar de `ObjRef::Remembered`,
+/// porque `ObjRef::TriggerObject` já é estável entre as duas (o motor não
+/// troca o ID do objeto ao mudar de zona, `engine/resolve.rs`).
+#[test]
+fn unholy_indenture_reanima_com_marcador() {
+    let out = compile_card(
+        &card(
+            "Unholy Indenture",
+            "Enchantment \u{2014} Aura",
+            "{3}{B}",
+            "Enchant creature\nWhen enchanted creature dies, return that card to the battlefield under your control with a +1/+1 counter on it.",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let triggered: Vec<_> = out.def.triggered().collect();
+    assert_eq!(triggered.len(), 1);
+    assert_eq!(
+        triggered[0].1.effect,
+        Effect::Sequence(vec![
+            Effect::ReturnFromGraveyardToBattlefield { target: ObjRef::TriggerObject },
+            Effect::AddCounters {
+                target: ObjRef::TriggerObject,
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::Const(1),
+            },
+        ])
+    );
+}
+
+/// "under its owner's control" NÃO é o mesmo efeito que "under your control":
+/// o motor sempre atribui o controlador da HABILIDADE
+/// (`engine/resolve.rs::resolve`), nunca o dono, e uma criatura roubada que
+/// morre devolvida assim voltaria para o LADRÃO, não para a dona — o oposto do
+/// que a carta promete. A carta continua reprovando pelo motivo de sempre em
+/// vez de mentir sobre o controlador.
+#[test]
+fn reanimar_sob_o_dono_nao_e_reanimar_sob_o_controlador() {
+    let out = compile_card(
+        &card(
+            "Pacto Falso",
+            "Enchantment \u{2014} Aura",
+            "{2}{W}",
+            "Enchant creature\nWhen enchanted creature dies, return that card to the battlefield under its owner's control.",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "'under its owner's control' não pode virar ReturnFromGraveyardToBattlefield: {:?}",
+        out.def.abilities
+    );
+}
+
+/// Condicional na cauda ("if it's a Samurai card", Oathkeeper, Takeno's
+/// Daisho — recorte real): `Effect::ReturnFromGraveyardToBattlefield` não tem
+/// ramo condicional, e aceitar a frase inteira faria a reanimação acontecer
+/// SEMPRE, mesmo quando a criatura morta não é Samurai. Continua reprovando.
+#[test]
+fn reanimar_condicional_fica_de_fora() {
+    let out = compile_card(
+        &card(
+            "Guardiao Falso",
+            "Enchantment \u{2014} Aura",
+            "{1}{W}",
+            "Enchant creature\nWhen enchanted creature dies, return that card to the battlefield under your control if it's a Samurai card.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "condicional não vira reanimação incondicional: {:?}", out.def.abilities);
+}
 
 /// Extinguish All Hope: "nonenchantment" faltava no léxico de adjetivo, e
 /// nenhum outro tipo de carta negado ("nonartifact", "noncreature"...) casa a

@@ -22,7 +22,9 @@ use super::amount::{parse_amount, parse_pt_bonus_with_duration, parse_whole_pt_b
 use super::counters::counter_kind;
 use super::keyword::parse_keyword_line;
 use super::registry;
-use super::selector::{parse_filter_phrase, parse_object_phrase, parse_selector_phrase};
+use super::selector::{
+    parse_filter_phrase, parse_object_phrase, parse_selector_phrase, resolve_trigger_anaphora,
+};
 use super::token_body;
 use super::targets::Targets;
 use super::text::{capitalize, color_by_name, split_duration, trim_for_reason};
@@ -406,6 +408,77 @@ const HAND_SUFFIXES: [&str; 4] = [
     " to their owners' hands",
     " to its owners' hands",
 ];
+
+/// "When enchanted creature dies, return that card to the battlefield under
+/// your control[, with a KIND counter on it]." (False Demise, Minion's
+/// Return, Fool's Demise, Unhallowed Pact, Unholy Indenture — a família de
+/// Auras de reanimação, catálogo real, 29/08/2026).
+///
+/// Não passa por `split_graveyard_source`: não existe cláusula "from a/your
+/// graveyard" nenhuma aqui — o sujeito já É o objeto do próprio gatilho de
+/// morte. `Effect::ReturnFromGraveyardToBattlefield` (`engine/resolve.rs`) só
+/// move o que ainda está no cemitério, então apontar direto para o objeto do
+/// gatilho é seguro sem passar pela zona explicitamente.
+///
+/// "that card" não casa a anáfora genérica de `parse_object_phrase`:
+/// `matches_antecedent` (selector.rs) exige que a descrição do antecedente
+/// CONTENHA a palavra do sintagma, e a descrição de um gatilho de morte
+/// termina sempre em "permanent" (o TIPO do que morreu, ex. "creature
+/// permanent") — nunca em "card", mesmo a criatura tendo virado carta de
+/// cemitério pela regra (CR 400.7). "it" não tem esse problema porque
+/// `matches_antecedent` casa "it" incondicionalmente; por isso o mesmo
+/// `resolve_trigger_anaphora("it")` é reaproveitado aqui só para CONFIRMAR que
+/// existe um antecedente de gatilho vivo — sem inventar um objeto quando não
+/// há gatilho nenhum por trás.
+///
+/// Só "under YOUR control" entra: o motor sempre atribui o controlador do
+/// EFEITO (`ctx.controller`) a quem reanima, e não tem como devolver para o
+/// DONO quando os dois divergem — a mesma exclusão deliberada que
+/// `graveyard_destination` já faz para "under its owner's control" (ver nota
+/// ali). É por isso que Salvation Swan, Luminous Broodmoth e toda a família
+/// "under its owner's control" continuam fora: reconhecer a frase e devolver
+/// para o controlador errado seria pior do que reprovar. Condicional
+/// ("... if it's a Samurai card", Oathkeeper) também fica de fora:
+/// `ReturnFromGraveyardToBattlefield` não tem ramo condicional.
+const RETURN_UNDER_YOUR_CONTROL: &str = " to the battlefield under your control";
+
+pub(super) fn return_dies_to_battlefield(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(rest) = s.strip_prefix("return ") else {
+        return Ok(None);
+    };
+    let Some((subject, tail)) = rest.split_once(RETURN_UNDER_YOUR_CONTROL) else {
+        return Ok(None);
+    };
+    if subject != "it" && subject != "that card" {
+        return Ok(None);
+    }
+    let Some(target) = resolve_trigger_anaphora("it") else {
+        return Ok(None);
+    };
+    let restore = Effect::ReturnFromGraveyardToBattlefield { target: target.clone() };
+    if tail.is_empty() {
+        return Ok(Some(restore));
+    }
+    // "with a +1/+1 counter on it" — o único rider que a amostra real mostrou
+    // junto desta frase. Qualquer outra cauda reprova pelo motivo de sempre em
+    // vez de mentir que a carta não tem rider nenhum.
+    let counter_word = tail
+        .strip_prefix(" with a ")
+        .or_else(|| tail.strip_prefix(" with an "))
+        .and_then(|r| r.strip_suffix(" counter on it"));
+    let Some(kind_word) = counter_word else {
+        return Err(Unsupported::new(format!(
+            "volta ao campo com '{}'",
+            trim_for_reason(tail)
+        )));
+    };
+    let kind = counter_kind(kind_word)
+        .ok_or_else(|| Unsupported::new(format!("marcador '{kind_word}'")))?;
+    Ok(Some(Effect::Sequence(vec![
+        restore,
+        Effect::AddCounters { target, kind, count: Value::Const(1) },
+    ])))
+}
 
 pub(super) fn counter_spell(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     let Some(rest) = s.strip_prefix("counter ") else {

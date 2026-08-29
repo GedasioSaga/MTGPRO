@@ -282,6 +282,12 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     effect_object::untap,
     effect_object::return_from_graveyard,
     effect_object::return_to_hand,
+    // "return that card to the battlefield under your control" sem cláusula
+    // de cemitério: o sujeito já é o objeto do próprio gatilho de morte, não
+    // um sintagma "from a/your graveyard" que `return_from_graveyard` (acima)
+    // já teria consumido. As duas nunca casam a mesma frase, então a ordem
+    // entre elas não muda carta nenhuma — só documentada aqui pela leitura.
+    effect_object::return_dies_to_battlefield,
     effect_object::counter_spell,
     effect_object::copy_spell,
     effect_object::fight,
