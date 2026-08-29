@@ -691,23 +691,26 @@ fn modal_with_targets_inside_a_trigger_is_rejected() {
 
 #[test]
 fn modal_headers_without_a_fixed_count_stay_unsupported() {
-    // "choose one or both" SAIU deste teste em 28/08/2026: deixou de ser uma
-    // faixa sem contagem fixa porque `effect::parse_choose_one_or_both`
-    // (compile/effect.rs) passou a reescrevê-la em três opções mutuamente
-    // exclusivas — "só a primeira", "só a segunda" e "as duas" — com
-    // `choose: 1` fixo entre elas; a cobertura dessa forma agora mora em
-    // `compile::effect::tests_choose_one_or_both`. "one or more" continua sem
-    // contagem fixa nenhuma (o teto pode ser qualquer tamanho da lista de
-    // modos), e por isso é quem prova esta trava agora.
+    // "choose one or both" SAIU deste teste em 28/08/2026, e "choose one or
+    // more" SAIU em 29/08/2026 pelo mesmo motivo: as duas deixaram de ser uma
+    // faixa sem contagem fixa porque `effect::parse_choose_one_or_both` e
+    // `effect::parse_choose_one_or_more` (compile/effect.rs) passaram a
+    // reescrevê-las em opções mutuamente exclusivas — todo SUBCONJUNTO não
+    // vazio dos modos, "choose: 1" fixo entre elas; a cobertura de "one or
+    // more" agora mora em `compile::effect::tests_choose_one_or_more`.
+    // "choose up to one" continua sem contagem fixa nenhuma — o teto é 1, mas
+    // o PISO é zero, e nem `parse_choose_one_or_both` nem `parse_choose_one_
+    // or_more` cobrem "escolher zero" — e por isso é quem prova esta trava
+    // agora.
     let c = card(
-        "Test Or More",
+        "Test Up To One",
         "Sorcery",
         "{3}{U}",
-        "Choose one or more \u{2014}\n\u{2022} Draw a card.\n\u{2022} You gain 2 life.",
+        "Choose up to one \u{2014}\n\u{2022} Draw a card.\n\u{2022} You gain 2 life.",
     );
     let out = compile_card(&c, 0);
     assert!(!out.playable);
-    assert_eq!(out.reason.as_deref(), Some("modal 'choose one or more \u{2014}'"));
+    assert_eq!(out.reason.as_deref(), Some("modal 'choose up to one \u{2014}'"));
 }
 
 #[test]

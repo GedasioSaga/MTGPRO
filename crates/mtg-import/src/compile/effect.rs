@@ -96,6 +96,11 @@ fn parse_modal(lower: &str) -> Parsed<Effect> {
     if is_choose_one_or_both(head) {
         return parse_choose_one_or_both(parts, head);
     }
+    // Mesmo motivo do braço de cima, generalizado de dois modos para N. Ver o
+    // comentário de `parse_choose_one_or_more`.
+    if is_choose_one_or_more(head) {
+        return parse_choose_one_or_more(parts, head);
+    }
     let choose = modal_choose(head).ok_or_else(|| {
         Unsupported::text(format!("modal '{}'", trim_for_reason(head)), head)
     })?;
@@ -215,6 +220,103 @@ fn parse_choose_one_or_both<'a>(
             effect: Effect::Sequence(vec![effect_first, effect_second_in_both]),
         },
     ];
+    if options.iter().any(|o| !o.targets.is_empty()) {
+        return Ok(Effect::ModalTargeted { choose: 1, options });
+    }
+    let plain = options.into_iter().map(|o| (o.label, o.effect)).collect();
+    Ok(Effect::Modal { choose: 1, options: plain })
+}
+
+/// Cabeçalho exato "choose one or more", sem cauda — mesma exigência de
+/// [`is_choose_one_or_both`] e pelo mesmo motivo: "... choose one or more.
+/// Each mode must target a different player." (Vindictive Lich, Balor) pede
+/// uma restrição que o IR não expressa (CR 601.2b, "cada modo tem de ter alvo
+/// diferente"), e aceitar a carta sem ela deixaria o motor repetir o MESMO
+/// jogador em dois modos — legal para o motor, ilegal pela carta. Essas
+/// continuam reprovando pelo motivo de sempre, sem chegar a
+/// [`parse_choose_one_or_more`].
+fn is_choose_one_or_more(head: &str) -> bool {
+    head.trim_end_matches(['\u{2014}', '-', ' ']).trim() == "choose one or more"
+}
+
+/// Teto de modos para "choose one or more" — espelha [`MAX_DIVIDE_TARGETS`]:
+/// a saída fiel enumera todo SUBCONJUNTO não vazio dos modos (2^n - 1 opções
+/// sintéticas), e sem teto um cabeçalho com muitos modos viraria milhares de
+/// opções em silêncio. O maior real do catálogo hoje é cinco (Final Act,
+/// Casualties of War, Sublime Epiphany — 31 opções); seis cobre isso com
+/// folga sem abrir a porta para uma explosão de verdade.
+const MAX_CHOOSE_ONE_OR_MORE_MODES: usize = 6;
+
+/// "Choose one or more —" seguido de N modos (Rankle's Prank, Kill! Maim!
+/// Burn!, Final Act, Casualties of War, Sublime Epiphany — texto real,
+/// 29/08/2026). Generaliza [`parse_choose_one_or_both`] de dois modos para N.
+///
+/// `Effect::Modal`/`Effect::ModalTargeted` guardam `choose: u8`, uma contagem
+/// FIXA (CR 601.2b: o controlador sempre escolhe os mesmos `choose` modos) —
+/// e "um ou mais" não é uma contagem, são `2^n - 1`. A saída fiel reescreve a
+/// escolha em toda combinação não vazia dos modos — mutuamente exclusivas e
+/// exaustivas — e pede `choose: 1` dentre elas, cada combinação resolvendo os
+/// modos incluídos na ORDEM IMPRESSA (CR 601.2b), não na ordem em que os bits
+/// da máscara caem.
+///
+/// Quando um modo pede alvo, cada combinação que o inclui precisa da sua
+/// PRÓPRIA lista — o mesmo truque de `t_both` que `parse_choose_one_or_both`
+/// faz para duas combinações, aqui repetido para `2^n - 1`: cada combinação
+/// recompila os modos incluídos, em ordem, sobre um `Targets` que começa
+/// vazio e acumula. `solo_target_counts` é o cinto de segurança generalizado
+/// da checagem de `parse_choose_one_or_both` — se um modo, ao ver o alvo de
+/// um modo anterior já no coletor, resolvesse uma anáfora para ELE em vez de
+/// criar o seu próprio, o número de alvos novos divergiria do modo isolado, e
+/// a combinação cai em `Unsupported` em vez de ficar com um alvo a menos em
+/// silêncio.
+fn parse_choose_one_or_more<'a>(parts: impl Iterator<Item = &'a str>, head: &str) -> Parsed<Effect> {
+    let bodies: Vec<&str> =
+        parts.map(str::trim).map(strip_mode_label).filter(|b| !b.is_empty()).collect();
+    if bodies.len() < 2 || bodies.len() > MAX_CHOOSE_ONE_OR_MORE_MODES {
+        return Err(Unsupported::text(format!("modal '{}'", trim_for_reason(head)), head));
+    }
+    // Cada modo, sozinho, pede quantos alvos? É a régua que toda combinação
+    // confere contra si mesma logo abaixo.
+    let mut solo_target_counts = Vec::with_capacity(bodies.len());
+    for body in &bodies {
+        let mut t = Targets::default();
+        parse_effect_block(body, &mut t)?;
+        solo_target_counts.push(t.specs.len());
+    }
+    let n = bodies.len();
+    let mut options: Vec<ModalOption> = Vec::with_capacity((1usize << n) - 1);
+    for mask in 1..(1usize << n) {
+        let mut t = Targets::default();
+        let mut label = String::new();
+        let mut chosen: Vec<Effect> = Vec::new();
+        for (i, body) in bodies.iter().enumerate() {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            let before = t.specs.len();
+            let effect = parse_effect_block(body, &mut t)?;
+            if t.specs.len() - before != solo_target_counts[i] {
+                return Err(Unsupported::text(
+                    format!("modal '{}': um modo depende de outro", trim_for_reason(head)),
+                    head,
+                ));
+            }
+            if !label.is_empty() {
+                label.push(' ');
+            }
+            label.push_str(&capitalize(body));
+            chosen.push(effect);
+        }
+        // A máscara nunca é zero (o laço começa em 1), então `chosen` sempre
+        // tem ao menos um efeito — `swap_remove` em vez de `expect`/`unwrap`
+        // porque o gate de clippy do projeto proíbe os dois em código de
+        // produção.
+        let effect = match chosen.len() {
+            1 => chosen.swap_remove(0),
+            _ => Effect::Sequence(chosen),
+        };
+        options.push(ModalOption { label, targets: t.specs, effect });
+    }
     if options.iter().any(|o| !o.targets.is_empty()) {
         return Ok(Effect::ModalTargeted { choose: 1, options });
     }
@@ -2609,6 +2711,156 @@ mod tests_choose_one_or_both {
             0,
         );
         assert!(!out.playable, "restrição sem representação no IR não podia entrar jogável: {:?}", out.def.spell_effect);
+    }
+}
+
+/// Família "choose one or more" (`parse_choose_one_or_more`). Módulo próprio
+/// pelo mesmo motivo dos de cima. (29/08/2026)
+#[cfg(test)]
+mod tests_choose_one_or_more {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::ir::{Effect, ObjRef};
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some("Instant".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Três modos, CADA UM com alvo próprio (a forma mais exigente:
+    /// `ModalTargeted`, `2^3 - 1 = 7` opções). Não é o texto exato de nenhuma
+    /// carta — mistura três verbos já provados noutras famílias (`destroy`,
+    /// `tap`) para isolar só o mecanismo de combinação desta capacidade dos
+    /// gaps de vocabulário de outra ("each player ..." das cartas reais de
+    /// "choose one or more" pede sujeito que este arquivo ainda não cobre).
+    #[test]
+    fn three_targeted_modes_expand_to_seven_combinations() {
+        let out = compile_card(
+            &spell(
+                "Escolha Tripla de Teste",
+                "{2}{U}{R}",
+                "Choose one or more \u{2014}\n\u{2022} Destroy target artifact.\n\u{2022} Destroy target creature.\n\u{2022} Tap target land.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::ModalTargeted { choose, options }) = out.def.spell_effect.as_ref() else {
+            panic!("esperava ModalTargeted, veio {:?}", out.def.spell_effect);
+        };
+        assert_eq!(*choose, 1);
+        assert_eq!(options.len(), 7, "2^3 - 1 combinações não vazias");
+        // Máscara 1 (só o primeiro modo): um alvo, Destroy simples.
+        assert_eq!(options[0].targets.len(), 1);
+        assert_eq!(
+            options[0].effect,
+            Effect::Destroy { target: ObjRef::Target(0), no_regeneration: false }
+        );
+        // Máscara 4 (só o terceiro modo, sozinho): reindexa para Target(0)
+        // mesmo sendo o terceiro modo impresso — cada combinação começa do
+        // zero, não herda posição do modo que ficou de fora.
+        assert_eq!(options[3].targets.len(), 1);
+        assert_eq!(options[3].effect, Effect::Tap { target: ObjRef::Target(0) });
+        // Máscara 5 (primeiro + terceiro modo): dois alvos, na ORDEM
+        // IMPRESSA (destroy antes de tap), não na ordem dos bits da máscara.
+        assert_eq!(options[4].targets.len(), 2);
+        assert_eq!(
+            options[4].effect,
+            Effect::Sequence(vec![
+                Effect::Destroy { target: ObjRef::Target(0), no_regeneration: false },
+                Effect::Tap { target: ObjRef::Target(1) },
+            ])
+        );
+        // Máscara 7 (os três): três alvos, os três efeitos em sequência.
+        assert_eq!(options[6].targets.len(), 3);
+        assert_eq!(
+            options[6].effect,
+            Effect::Sequence(vec![
+                Effect::Destroy { target: ObjRef::Target(0), no_regeneration: false },
+                Effect::Destroy { target: ObjRef::Target(1), no_regeneration: false },
+                Effect::Tap { target: ObjRef::Target(2) },
+            ])
+        );
+    }
+
+    /// Variante de Final Act sem alvo (a carta real tem cinco modos; três
+    /// bastam para provar o mecanismo sem depender de "exile all graveyards"
+    /// e "each opponent loses all counters", vocabulário de outra família):
+    /// NENHUM modo pede alvo — a família cai em `Effect::Modal`, não
+    /// `ModalTargeted`, mesma distinção de `parse_choose_one_or_both`.
+    #[test]
+    fn three_untargeted_modes_stay_plain_modal() {
+        let out = compile_card(
+            &spell(
+                "Final Act de Teste",
+                "{4}{W}{W}",
+                "Choose one or more \u{2014}\n\u{2022} Destroy all artifacts.\n\u{2022} Destroy all creatures.\n\u{2022} Destroy all enchantments.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Modal { choose, options }) = out.def.spell_effect.as_ref() else {
+            panic!("esperava Modal, veio {:?}", out.def.spell_effect);
+        };
+        assert_eq!(*choose, 1);
+        assert_eq!(options.len(), 7, "2^3 - 1 combinações não vazias");
+        assert!(out.def.spell_targets.is_empty());
+    }
+
+    /// TRAVA A RECUSA — Vindictive Lich, Balor, texto real: "choose one or
+    /// more. Each mode must target a different player" é a mesma restrição
+    /// adicional que `each_mode_targets_a_different_player_still_rejects`
+    /// já trava para "choose one or both". `is_choose_one_or_more` só casa o
+    /// cabeçalho EXATO, e por isso a cauda extra faz a carta continuar
+    /// reprovando em vez de deixar o motor repetir o MESMO jogador em dois
+    /// modos.
+    #[test]
+    fn each_mode_targets_a_different_player_still_rejects() {
+        let mut card = spell(
+            "Probe Vindictive Lich",
+            "{3}{B}{B}",
+            "When this creature dies, choose one or more. Each mode must target a different player.\n\u{2022} Target opponent sacrifices a creature of their choice.\n\u{2022} Target opponent discards two cards.\n\u{2022} Target opponent loses 5 life.",
+        );
+        card.type_line = Some("Creature \u{2014} Zombie".to_string());
+        card.power = Some("2".to_string());
+        card.toughness = Some("2".to_string());
+        let out = compile_card(&card, 0);
+        assert!(!out.playable, "restrição sem representação no IR não podia entrar jogável: {:?}", out.def.spell_effect);
+    }
+
+    /// TRAVA A RECUSA. Um modo depende do outro para casar (o segundo é uma
+    /// oração que só faz sentido depois do primeiro rodar) — `parse_effect_
+    /// block` recompilado sozinho tem de reprovar exatamente como reprova
+    /// isolado, senão a combinação criaria alvo a menos em silêncio.
+    /// `search_library` (não incluído nos arquivos desta rodada) não entra
+    /// aqui; o texto abaixo é sintético só para provar que `Unsupported`
+    /// nalgum modo isolado derruba a mágica inteira, não apenas o modo.
+    #[test]
+    fn a_mode_that_does_not_compile_alone_rejects_the_whole_card() {
+        let out = compile_card(
+            &spell(
+                "Modo Impossivel de Teste",
+                "{2}{U}",
+                "Choose one or more \u{2014}\n\u{2022} Destroy target artifact.\n\u{2022} Frobnicate the sprocket twice.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "modo que nao compila sozinho nao podia entrar jogavel: {:?}", out.def.spell_effect);
     }
 }
 
