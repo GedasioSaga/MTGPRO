@@ -199,8 +199,17 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 reveal_top_of_library(game, p, n, ctx);
             }
         }
+        Effect::RevealUntil { filter, count, player } => {
+            let n = count_of(game, count, ctx);
+            for p in players_of(game, player, ctx) {
+                reveal_until(game, p, n, filter, ctx);
+            }
+        }
         Effect::SortRevealed { matches, matched, rest } => {
             sort_revealed(game, matches, *matched, *rest, ctx);
+        }
+        Effect::SortLastRevealed { matched, rest } => {
+            sort_last_revealed(game, *matched, *rest, ctx);
         }
         Effect::ChooseFromZone { source, chooser } => choose_from_zone(game, source, chooser, ctx),
         Effect::PutOnTopOfLibrary { target } => {
@@ -982,6 +991,53 @@ fn reveal_top_of_library(game: &mut Game, player: PlayerId, count: usize, ctx: &
     ctx.remembered.extend(cards);
 }
 
+/// "Reveal cards from the top of your library until you reveal N \<filtro\>
+/// card(s)." — outra metade da família documentada em
+/// [`crate::ir::Effect::RevealUntil`]. Ao contrário de `reveal_top_of_library`
+/// (contagem fixa e conhecida antes de revelar), aqui o motor revela do topo
+/// UMA carta de cada vez e só para quando `count` delas casarem `filter` — ou
+/// a biblioteca acabar primeiro (CR 701.16a não obriga achar).
+///
+/// Toda carta revelada pelo caminho — casada ou não — vai para
+/// `ctx.remembered`, na ordem em que saiu do topo, igual a
+/// `reveal_top_of_library`. Quando o filtro é reafirmado na segunda frase
+/// ("put all \<filtro\> cards revealed this way..."), quem reparte é o mesmo
+/// `sort_revealed` que a outra metade da família usa. Para a forma singular
+/// ("that card", sem reafirmar o filtro) o consumidor é `sort_last_revealed`,
+/// logo abaixo, e É POR ISSO que esta função também grava em
+/// `ctx.chosen_number` se a busca ACHOU (1) ou a biblioteca esgotou sem achar
+/// (0, CR 701.16a) — sem esse sinal a última carta revelada por uma busca que
+/// FALHOU (um MISS, não a carta que o texto promete) pararia na mão ou no
+/// campo como se tivesse casado. `sort_revealed` não lê esse sinal — ele
+/// reaplica o próprio filtro e por isso não corre esse risco.
+fn reveal_until(game: &mut Game, player: PlayerId, count: usize, filter: &Filter, ctx: &mut EvalCtx) {
+    if count == 0 {
+        ctx.chosen_number = 0;
+        return;
+    }
+    let library = turn::zone_objects(game, ZoneId::library(player));
+    let mut revealed = Vec::new();
+    let mut found = 0usize;
+    for card in library {
+        revealed.push(card);
+        if query::matches_filter(game, card, filter, ctx) {
+            found += 1;
+            if found >= count {
+                break;
+            }
+        }
+    }
+    ctx.chosen_number = if found >= count { 1 } else { 0 };
+    if revealed.is_empty() {
+        return;
+    }
+    let names: Vec<String> = revealed.iter().map(|&o| game.card_name(o)).collect();
+    let text = format!("revelou do topo ate achar: {}", names.join(", "));
+    game.state.push_log(text.clone(), Some(player));
+    game.push_event(MatchEvent::Log { text });
+    ctx.remembered.extend(revealed);
+}
+
 /// "Put all \<filtro\> cards revealed this way into \<matched\> and the rest
 /// into \<rest\>." — segunda metade da família, ver
 /// [`crate::ir::Effect::RevealTopOfLibrary`]. Consome o lote que a chamada
@@ -1006,6 +1062,25 @@ fn sort_revealed(
     move_revealed(game, miss, rest);
 }
 
+/// "Put that card into \<matched\> and the rest \<rest\>." — segunda metade
+/// da forma singular de [`crate::ir::Effect::RevealUntil`], ver o comentário
+/// de [`crate::ir::Effect::SortLastRevealed`]. Ao contrário de
+/// `sort_revealed`, não reaplica filtro nenhum: `reveal_until` já marcou em
+/// `ctx.chosen_number` se a busca achou, e quando achou a carta que casou é
+/// sempre a ÚLTIMA do lote — é ela, e só ela, que sai como `matched`.
+fn sort_last_revealed(game: &mut Game, matched: RevealDest, rest: RevealDest, ctx: &mut EvalCtx) {
+    let mut batch = std::mem::take(&mut ctx.remembered);
+    let found = ctx.chosen_number == 1;
+    // Biblioteca esgotada sem achar (`found == false`): não existe "a carta
+    // que casou" nenhuma, e tratar a última revelada como se tivesse casado
+    // seria exatamente o erro silencioso que a regra da capacidade proíbe —
+    // por isso o lote inteiro vira `rest` neste caso, nenhuma carta some para
+    // `matched`.
+    let hit: Vec<ObjectId> = if found { batch.pop().into_iter().collect() } else { Vec::new() };
+    move_revealed(game, hit, matched);
+    move_revealed(game, batch, rest);
+}
+
 /// Move um lote já revelado para o destino pedido — cada carta para a zona do
 /// seu PRÓPRIO dono, nunca de quem controla o efeito (CR 400.2, zona de carta
 /// é sempre relativa ao dono).
@@ -1028,12 +1103,26 @@ fn move_revealed(game: &mut Game, cards: Vec<ObjectId>, dest: RevealDest) {
     };
     for obj in cards {
         let Some(owner) = owner_of(game, obj) else { continue };
-        let target_zone = match dest {
-            RevealDest::Hand => ZoneId::hand(owner),
-            RevealDest::Graveyard => ZoneId::graveyard(owner),
-            RevealDest::BottomOfLibrary { .. } => ZoneId::library(owner),
-        };
-        turn::move_object(game, obj, target_zone);
+        match dest {
+            RevealDest::Hand => turn::move_object(game, obj, ZoneId::hand(owner)),
+            RevealDest::Graveyard => turn::move_object(game, obj, ZoneId::graveyard(owner)),
+            RevealDest::BottomOfLibrary { .. } => turn::move_object(game, obj, ZoneId::library(owner)),
+            RevealDest::Exile => turn::move_object(game, obj, ZoneId::EXILE),
+            // Mesma ordem de `put_found_card`/`SearchDest::Battlefield`: o
+            // controlador é atribuído ANTES da mudança de zona, porque o
+            // movimento já roda a substituição de entrada (CR 614.12) e já
+            // emite `EnteredBattlefield` com ele.
+            RevealDest::Battlefield { tapped } => {
+                if let Some(o) = game.state.object_mut(obj) {
+                    o.controller = owner;
+                }
+                if tapped {
+                    turn::move_onto_battlefield_tapped(game, obj);
+                } else {
+                    turn::move_object(game, obj, ZoneId::BATTLEFIELD);
+                }
+            }
+        }
     }
 }
 
@@ -1965,7 +2054,7 @@ mod tests {
     use crate::ids::CardDefId;
     use crate::mana::{ColorSet, ManaCost};
     use crate::state::GameOutcome;
-    use crate::types::{CardType, Rarity, TypeLine};
+    use crate::types::{CardType, Rarity, Supertype, TypeLine};
     use std::sync::Arc;
 
     /// Agente que responde de uma fila roteirizada e passa quando ela acaba.
@@ -2026,6 +2115,58 @@ mod tests {
             PlayerConfig { name: "B".to_string(), deck, commander: None },
         ];
         let agents: Vec<Box<dyn Agent>> = vec![Scripted::boxed(answers), Scripted::boxed(Vec::new())];
+        let config = GameConfig { allow_mulligan: false, ..GameConfig::default() };
+        match Game::new(Arc::new(db), players, agents, config, 42) {
+            Ok(g) => g,
+            Err(err) => panic!("montagem de teste falhou: {err}"),
+        }
+    }
+
+    /// Segunda carta de teste, exigida por `reveal_until`/`sort_last_revealed`:
+    /// `game_with` só cadastra "Grizzly Bears", e um baralho de UM tipo só não
+    /// prova busca nenhuma — toda carta revelada seria criatura, "até achar
+    /// terreno" nunca teria um MISS de verdade para separar do MATCH.
+    fn island() -> CardDef {
+        CardDef {
+            id: CardDefId(1),
+            name: "Island".to_string(),
+            mana_cost: ManaCost::FREE,
+            type_line: TypeLine {
+                supertypes: vec![Supertype::Basic],
+                types: vec![CardType::Land],
+                subtypes: vec!["Island".to_string()],
+            },
+            color_override: None,
+            power: None,
+            toughness: None,
+            loyalty: None,
+            abilities: Vec::new(),
+            spell_effect: None,
+            spell_targets: Vec::new(),
+            oracle_text: String::new(),
+            flavor_text: None,
+            rarity: Rarity::Common,
+            set_code: "TST".to_string(),
+            collector_number: "2".to_string(),
+            artist: None,
+            art_key: None,
+        }
+    }
+
+    /// Baralho misto (metade urso, metade ilha) para provar que `reveal_until`
+    /// de fato PARA no primeiro terreno em vez de revelar a biblioteca
+    /// inteira — o que `game_with` (baralho homogêneo) não consegue exercitar.
+    fn game_with_lands_and_bears() -> Game {
+        let mut db = CardDatabase::new(vec![bear(), island()]);
+        db.reindex();
+        let deck: Vec<CardDefId> =
+            vec![CardDefId(0); 5].into_iter().chain(vec![CardDefId(1); 5]).collect();
+        let players = vec![
+            PlayerConfig { name: "A".to_string(), deck: deck.clone(), commander: None },
+            PlayerConfig { name: "B".to_string(), deck, commander: None },
+        ];
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Scripted::boxed(Vec::new()), Scripted::boxed(Vec::new())];
         let config = GameConfig { allow_mulligan: false, ..GameConfig::default() };
         match Game::new(Arc::new(db), players, agents, config, 42) {
             Ok(g) => g,
@@ -2141,6 +2282,93 @@ mod tests {
             0,
             "CR 701.8 invertido: quem ESCOLHE não é quem descarta"
         );
+    }
+
+    /// Recorte de Clifftop Lookout: "reveal cards from the top of your
+    /// library until you reveal a land card. Put that card onto the
+    /// battlefield tapped and the rest on the bottom of your library in a
+    /// random order." Prova as duas coisas que a rodada pediu: a carta que
+    /// casou realmente sai do topo, entra virada no campo, e o log público
+    /// registra o que foi revelado — e as que NÃO casaram (os "misses" pelo
+    /// caminho) voltam para a MESMA biblioteca, não somem nem vão para a
+    /// mão por engano.
+    #[test]
+    fn clifftop_lookout_revela_ate_terreno_poe_virado_e_devolve_o_resto() {
+        let mut game = game_with_lands_and_bears();
+        let mut ctx = ctx_of(&game);
+        ctx.controller = PlayerId::P0;
+
+        // Reordena o topo à mão: `move_object_top` empurra cada chamada para
+        // o topo absoluto, então construir [urso, urso, ilha, ...] exige
+        // empurrar a ilha primeiro e os ursos depois, na ordem inversa da
+        // pilha final.
+        let library = turn::zone_objects(&game, ZoneId::library(PlayerId::P0));
+        let bears: Vec<ObjectId> =
+            library.iter().copied().filter(|&o| game.card_name(o) == "Grizzly Bears").take(2).collect();
+        let island = library
+            .iter()
+            .copied()
+            .find(|&o| game.card_name(o) == "Island")
+            .expect("baralho de teste sem ilha");
+        assert_eq!(bears.len(), 2, "baralho de teste sem ursos suficientes");
+        turn::move_object_top(&mut game, island, ZoneId::library(PlayerId::P0));
+        for &b in bears.iter().rev() {
+            turn::move_object_top(&mut game, b, ZoneId::library(PlayerId::P0));
+        }
+        let topo = turn::zone_objects(&game, ZoneId::library(PlayerId::P0));
+        assert_eq!(&topo[0..3], &[bears[0], bears[1], island], "topo não ficou na ordem esperada");
+
+        let biblioteca_antes = turn::zone_objects(&game, ZoneId::library(PlayerId::P0)).len();
+        let campo_antes = turn::zone_objects(&game, ZoneId::BATTLEFIELD).len();
+        let mao_antes = turn::zone_objects(&game, ZoneId::hand(PlayerId::P0)).len();
+
+        let effect = Effect::Sequence(vec![
+            Effect::RevealUntil {
+                filter: Filter::HasType(CardType::Land),
+                count: Value::Const(1),
+                player: PlayerRef::You,
+            },
+            Effect::SortLastRevealed {
+                matched: RevealDest::Battlefield { tapped: true },
+                rest: RevealDest::BottomOfLibrary { random: true },
+            },
+        ]);
+        resolve_effect(&mut game, &effect, &mut ctx);
+
+        // A revelação é PÚBLICA — mesma exigência do teste de Duress acima.
+        assert!(
+            game.match_events.iter().any(|e| matches!(e, MatchEvent::Log { text } if text.contains("Island"))),
+            "reveal_until não emitiu MatchEvent::Log com o nome da carta revelada: {:?}",
+            game.match_events
+        );
+
+        // A ilha (a que casou) foi para o campo, VIRADA.
+        assert!(
+            turn::zone_objects(&game, ZoneId::BATTLEFIELD).contains(&island),
+            "a carta que casou devia estar no campo de batalha"
+        );
+        assert_eq!(
+            game.state.object(island).map(|o| o.tapped),
+            Some(true),
+            "\"onto the battlefield tapped\" não deixou a carta virada"
+        );
+        assert_eq!(
+            turn::zone_objects(&game, ZoneId::BATTLEFIELD).len(),
+            campo_antes + 1,
+            "exatamente UMA carta devia ter entrado no campo"
+        );
+
+        // Os dois ursos (miss) voltaram para a MESMA biblioteca — não foram
+        // para a mão, nem descartados, nem ficaram presos em `ctx.remembered`.
+        assert_eq!(mao_antes, turn::zone_objects(&game, ZoneId::hand(PlayerId::P0)).len(), "miss não devia ir para a mão");
+        let biblioteca_depois = turn::zone_objects(&game, ZoneId::library(PlayerId::P0));
+        assert_eq!(
+            biblioteca_depois.len(),
+            biblioteca_antes - 1,
+            "só a carta que casou devia ter saído da biblioteca (os misses voltam pro fundo)"
+        );
+        assert!(biblioteca_depois.contains(&bears[0]) && biblioteca_depois.contains(&bears[1]), "os dois misses devem continuar na biblioteca");
+        assert!(ctx.remembered.is_empty(), "o lote transitório devia ter sido consumido inteiro");
     }
 
     fn log_count(game: &Game, needle: &str) -> usize {

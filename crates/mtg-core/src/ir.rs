@@ -517,15 +517,26 @@ pub enum SearchDest {
 /// Onde uma carta revelada do topo da biblioteca ([`Effect::SortRevealed`])
 /// vai parar.
 ///
-/// Só três formas — o catálogo inteiro da família "reveal the top N" só usa
-/// estas: nunca a mão/cemitério de OUTRO jogador (ver o comentário de
-/// `SortRevealed`), e nunca o campo de batalha nesta variante específica (as
-/// cartas que entram direto no campo escrevem "onto the battlefield" com
-/// sintaxe própria, e ficam de fora até essa forma ganhar reconhecedor).
+/// Cinco formas — o catálogo inteiro das duas famílias que produzem
+/// `SortRevealed` ("reveal the top N" e "reveal ... until ...", ver
+/// [`Effect::RevealUntil`]) só usa estas: nunca a mão/cemitério de OUTRO
+/// jogador (ver o comentário de `SortRevealed`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RevealDest {
     Hand,
     Graveyard,
+    /// "onto the battlefield" / "onto the battlefield tapped" — só aparece
+    /// como destino da carta que CASOU (nunca do resto), e sempre sob o
+    /// controle de quem revelou: nenhuma carta do catálogo entrega a
+    /// permanente achada ao dono da biblioteca revelada quando os dois
+    /// divergem, porque a família inteira só revela a PRÓPRIA biblioteca
+    /// (29/08/2026, ver [`Effect::RevealUntil`]).
+    Battlefield { tapped: bool },
+    /// "exile all other cards revealed this way" — sempre o resto, nunca a
+    /// carta casada (Sacred Guide, Aesthetic Consultation, Spoils of the
+    /// Vault): o catálogo usa isto para "queimar" o que não serviu, e exílio
+    /// aqui é zona compartilhada — CR 400.2 não amarra exílio a dono.
+    Exile,
     /// Embaixo da biblioteca. `random` distingue "in a random order" (embaralha
     /// o lote antes de empilhar — Muxus, Niv-Mizzet Reborn) de "in any order"
     /// (ordem à escolha de quem revelou). O motor não modela a segunda escolha
@@ -660,6 +671,27 @@ pub enum Effect {
     /// zona por si só —, mas já saíram da ordem de topo, então nada mais pode
     /// vê-las nem revelá-las de novo enquanto o lote não for repartido.
     RevealTopOfLibrary { count: Value, player: PlayerRef },
+    /// "Reveal cards from the top of your library until you reveal a
+    /// \<filter\> card." — a outra metade da família "reveal the top", ao
+    /// lado de `RevealTopOfLibrary`: ali a contagem revelada é FIXA e escrita
+    /// no texto; aqui é a CONDIÇÃO DE PARADA que decide quantas cartas saem —
+    /// o motor revela do topo, uma de cada vez, até achar `count` que casem
+    /// `filter` (CR 701.16a: biblioteca curta revela o que houver e para
+    /// mesmo sem achar, nunca trava a resolução). Toda carta revelada pelo
+    /// caminho — casada ou não — cai no MESMO lote transitório de
+    /// `ctx.remembered` que `RevealTopOfLibrary` usa.
+    ///
+    /// O compilador (`compile::effect_player::reveal_until`) só emite `count
+    /// == 1`: é o único caso em que "a última carta revelada" é
+    /// inequivocamente "a carta que casou", que é a leitura que
+    /// `SortLastRevealed` (abaixo) precisa para repartir sem reafirmar
+    /// `filter` na segunda frase — o oráculo desta forma singular nunca
+    /// reescreve o filtro, só diz "that card". Quando o oráculo REAFIRMA o
+    /// filtro na segunda frase ("put all \<filtro\> cards revealed this
+    /// way..."), a partilha correta continua sendo `SortRevealed`, a mesma
+    /// que `RevealTopOfLibrary` usa — as duas famílias produzem o mesmo lote
+    /// e aceitam o mesmo consumidor.
+    RevealUntil { filter: Filter, count: Value, player: PlayerRef },
     /// "Put all \<filtro\> cards revealed this way into \<matched\> and the
     /// rest into \<rest\>." — fecha a família aberta por `RevealTopOfLibrary`
     /// (mesmo `Sequence`, sentença seguinte). Opera sobre o lote que aquele
@@ -670,6 +702,19 @@ pub enum Effect {
     /// inteira do catálogo fala de "sua mão"/"seu cemitério", nunca da mão de
     /// outro jogador —, então nenhum `PlayerRef` extra é necessário aqui.
     SortRevealed { matches: Filter, matched: RevealDest, rest: RevealDest },
+    /// "Put that card into \<matched\> and the rest \<rest\>." — a OUTRA forma
+    /// de repartir o lote de `ctx.remembered`, irmã de `SortRevealed` acima e
+    /// exclusiva de [`Effect::RevealUntil`] com `count` igual a 1: o oráculo
+    /// desta família nunca reafirma o filtro na segunda frase (só diz "that
+    /// card", nunca "the \<filtro\> card revealed this way"), então não há
+    /// `Filter` aqui para reler — quem decidiu qual carta é "essa" já foi a
+    /// resolução de `RevealUntil`, e o sinal chega por `ctx.chosen_number`
+    /// (1 achou, 0 biblioteca esgotou sem achar — CR 701.16a), não por um
+    /// campo deste `Effect`. Sem esse sinal a última carta revelada por uma
+    /// busca QUE FALHOU (um MISS, não a carta que o texto promete) pararia na
+    /// mão ou no campo como se tivesse casado — o mesmo erro silencioso que a
+    /// regra da capacidade proíbe.
+    SortLastRevealed { matched: RevealDest, rest: RevealDest },
     /// "you choose a X card from it" (Duress e a família Thoughtseize) — quem
     /// escolhe é `chooser`, o controlador do EFEITO, não o dono da zona: a
     /// inversão que `Sacrifice`/`Discard` nunca carregam (CR 701.1, 701.8
