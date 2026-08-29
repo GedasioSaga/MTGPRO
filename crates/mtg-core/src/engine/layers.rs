@@ -466,6 +466,7 @@ fn collect_static_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
                 StaticMod::PreventAllDamage => ModKind::PreventAllDamage,
                 StaticMod::PreventCombatDamage => ModKind::PreventCombatDamage,
                 StaticMod::PreventNoncombatDamage => ModKind::PreventNoncombatDamage,
+                StaticMod::DoesNotUntap => ModKind::DoesNotUntap,
                 // Ver comentário gêmeo em `collect_runtime_mods`.
                 StaticMod::CantBeBlockedExceptBy(_) => continue,
                 // Camada 7a é intrínseca e vale fora do campo de batalha:

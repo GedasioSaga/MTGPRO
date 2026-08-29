@@ -243,6 +243,12 @@ pub enum StaticMod {
     /// Como `PreventAllDamage`, mas só dano que NÃO é de combate — "Prevent
     /// all noncombat damage that would be dealt to ~".
     PreventNoncombatDamage,
+    /// CR 502-family — "~ doesn't untap during its controller's untap step."
+    /// A leitura no passo de desvirar (`engine/turn.rs::untap_permanent`) e o
+    /// `ModKind::DoesNotUntap` de `engine/layers.rs` já existiam e estavam
+    /// testados; faltava só esta variante de autoria para o compilador ter
+    /// o que emitir.
+    DoesNotUntap,
 }
 
 /// Efeito de substituição (CR 614). Aplicado antes do evento acontecer.

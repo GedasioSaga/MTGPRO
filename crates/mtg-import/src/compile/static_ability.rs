@@ -416,6 +416,37 @@ pub(super) fn cant_attack(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
     Ok(vec![build(affects, StaticMod::CantAttack, original)])
 }
 
+/// "Enchanted creature doesn't untap during its controller's untap step." /
+/// "Enchanted permanent doesn't untap during its controller's untap step." /
+/// "Equipped creature doesn't untap during its controller's untap step."
+///
+/// CR 502-family, forma INCONDICIONAL e PERMANENTE — sempre "during its
+/// controller's untap step", casada por SUFIXO exato:
+///
+/// - "doesn't untap during YOUR untap step" (Jasconian Isle e afins) fala da
+///   própria fonte, não do que ela afeta, e é outro sujeito — não casa aqui
+///   porque o sufixo é "its controller's", não "your".
+/// - "doesn't untap ... during its controller's NEXT untap step" (efeito de
+///   UMA vez, disparado por habilidade ativada/gatilho — CR 611/603, não CR
+///   604.3) e "doesn't untap ... if X" (condicional, ex.: marcador de
+///   depleção) não sobram depois do `strip_suffix`: o "next"/"if ..." fica no
+///   meio ou no fim e derruba o parágrafo inteiro, em vez de imprimir uma
+///   restrição mais ampla ou mais curta do que o oráculo promete.
+///
+/// `StaticMod::DoesNotUntap` só existia do lado da execução —
+/// `engine/turn.rs::untap_permanent` já lê `Characteristics::does_not_untap`
+/// e `engine/layers.rs::ModKind::DoesNotUntap` já converte — sem variante de
+/// autoria nenhuma para o compilador emitir. Ver
+/// `docs/taxonomia/metade-do-motor-ja-existe.md`.
+pub(super) fn does_not_untap(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    let Some(subject) = lower.strip_suffix(" doesn't untap during its controller's untap step")
+    else {
+        return Ok(Vec::new());
+    };
+    let affects = parse_selector_phrase(subject)?;
+    Ok(vec![build(affects, StaticMod::DoesNotUntap, original)])
+}
+
 /// "~ can't be blocked." / "~ can't be blocked by X." / "~ can't be blocked
 /// except by X." — CR 509.1b, evasão estática impressa na própria criatura.
 ///
@@ -1276,7 +1307,8 @@ fn filtro_mora_em_affects(modification: &StaticMod) -> bool {
         | StaticMod::CantBeBlocked
         | StaticMod::PreventAllDamage
         | StaticMod::PreventCombatDamage
-        | StaticMod::PreventNoncombatDamage => true,
+        | StaticMod::PreventNoncombatDamage
+        | StaticMod::DoesNotUntap => true,
         StaticMod::CharacteristicPT(_, _)
         | StaticMod::CantBeBlockedExceptBy(_)
         | StaticMod::CostReduction(_, _)
