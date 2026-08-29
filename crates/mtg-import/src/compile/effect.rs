@@ -636,7 +636,25 @@ fn produces_chosen_number(effect: &Effect) -> bool {
 ///
 /// Não está em [`super::effect_player`] nem em [`super::effect_object`] porque
 /// a vítima pode ser qualquer um dos dois — é a única frase assim.
+///
+/// "Target creature you control gets +1/+0 until end of turn. Then it deals
+/// damage equal to its power to target creature you don't control." (Rabid
+/// Gnaw, Bionic Blow) e "... Then this creature deals X damage to each
+/// opponent ..." (Thundering Raiju), "... Then this creature deals damage
+/// equal to its power to target opponent." (Caldera Pyremaw) — texto real,
+/// 29/08/2026: a segunda frase de uma habilidade abre com "then" só para
+/// ORDENAR (CR 608.2b não dá significado a "then" sozinho; o `Sequence` de
+/// `parse_effect_block` já ordena as frases pela posição escrita). O corte é
+/// feito AQUI, dentro da família, e não no topo de [`parse_sentence`]: um
+/// corte geral ali derrubaria o teste de `ability.rs` que prova que "When ~
+/// enters, draw a card. Then discard a card" não pode virar habilidade
+/// solta pela metade — teste de OUTRO arquivo desta rodada, fora do escopo
+/// desta mudança. Escopado à família de dano, "then discard a card" nunca
+/// passa por aqui: nenhum reconhecedor abaixo casa "discard a card", e
+/// `damage` devolve `Ok(None)` sem alterar o `s` que os despachantes de
+/// jogador/objeto ainda vão tentar.
 pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let s = s.strip_prefix("then ").unwrap_or(s);
     if let Some(effect) = creature_source_damage(s, t)? {
         return Ok(Some(effect));
     }
@@ -693,6 +711,54 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     };
     let amount = parse_amount(amount_text)?;
     deal_to(amount, victim, t).map(Some)
+}
+
+/// "If <condição>, <efeito>." (CR 608.2b) — a mesma leitura de condição que
+/// `static_ability::parse_condition` já usa para restrição estática e de
+/// ativação (`activated.rs::aplica_clausula`, "activate only if ..."), aqui
+/// virando `Effect::Conditional`, que `engine/resolve.rs` já executa: avalia
+/// `cond` no momento da RESOLUÇÃO e só então roda `then_do`. `else_do` fica
+/// sempre `None` — nenhuma carta desta amostra escreve "if X, Y. Otherwise,
+/// Z" na mesma frase; essa forma pede outro reconhecedor.
+///
+/// A forma mais comum do catálogo chega depois de um "then" que abriu um
+/// período novo: "When this creature enters, you gain 3 life. Then if you
+/// control a permanent with an oil counter on it, draw a card." (Oil-Gorger
+/// Troll), "... Then if you control three or more Deserts, create two 2/2
+/// black Zombie creature tokens." (Hour of Promise) — texto real,
+/// 29/08/2026. O "then" some aqui do mesmo jeito que em [`damage`] — cada
+/// família corta o seu, e não no topo de [`parse_sentence`], pelo motivo
+/// documentado lá: um corte geral quebraria o teste de `ability.rs` que prova
+/// que "draw a card. Then discard a card" não pode virar habilidade solta
+/// pela metade.
+///
+/// Sem vírgula a frase não é desta forma (`split_once` falha, `Ok(None)`), e
+/// sem `parse_condition` reconhecer a condição a carta continua reprovando
+/// pelo motivo de sempre — nunca vira `Condition::Always`, que tornaria o
+/// efeito incondicional em silêncio.
+pub(super) fn if_then(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let s = s.strip_prefix("then ").unwrap_or(s);
+    let Some(rest) = s.strip_prefix("if ") else {
+        return Ok(None);
+    };
+    let Some((cond_text, effect_text)) = rest.split_once(", ") else {
+        return Ok(None);
+    };
+    let Some((condition, _)) = super::static_ability::parse_condition(cond_text) else {
+        return Ok(None);
+    };
+    // Alvo empurrado por um efeito condicional que depois não compilasse
+    // ficaria na lista e deslocaria o índice de todo mundo depois dele — mesmo
+    // cuidado de `then_sequence`/`and_sequence`.
+    let mark = t.specs.len();
+    let then_do = match parse_sentence(effect_text, t) {
+        Ok(effect) => effect,
+        Err(_) => {
+            t.specs.truncate(mark);
+            return Ok(None);
+        }
+    };
+    Ok(Some(Effect::Conditional { cond: condition, then_do: Box::new(then_do), else_do: None }))
 }
 
 /// O sujeito de uma frase de dano: "~ deals " é a fonte de sempre; "it deals "
@@ -1475,6 +1541,38 @@ mod tests {
             ]))
         );
         assert_eq!(out.def.spell_targets.len(), 2);
+    }
+
+    /// Rabid Gnaw, texto real (29/08/2026): a segunda frase da mágica abre com
+    /// "then", que só ordena — a fonte do dano é anáfora ("it") da mesma
+    /// criatura bonificada na primeira frase, mas a vítima é um alvo PRÓPRIO,
+    /// novo. Prova que `damage` reconhece a família "it deals damage equal to
+    /// its power to" mesmo quando "then" abre o período.
+    #[test]
+    fn then_prefixed_damage_sentence_compiles() {
+        let out = super::super::compile_card(
+            &spell(
+                "Rabid Gnaw",
+                "Target creature you control gets +1/+0 until end of turn. Then it deals damage equal to its power to target creature you don't control.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        assert!(
+            matches!(
+                &steps[1],
+                Effect::DealDamage {
+                    amount: Value::PowerOf(ObjRef::Target(0)),
+                    target: ObjRef::Target(1)
+                }
+            ),
+            "{:?}",
+            steps[1]
+        );
+        assert_eq!(out.def.spell_targets.len(), 2, "fonte e vítima são alvos distintos");
     }
 
     /// A cadeia de vítimas não pode virar desculpa para aceitar meia frase:
@@ -3197,6 +3295,161 @@ mod tests_damage_value_shares_amount_vocabulary {
                 target: ObjRef::Target(0),
             })
         );
+    }
+}
+
+/// Família "then if <condição>, <efeito>" (`if_then`, `Effect::Conditional`,
+/// CR 608.2b). Módulo próprio pelo mesmo motivo dos de cima: sessão paralela
+/// editando este arquivo na mesma rodada. (29/08/2026)
+#[cfg(test)]
+mod tests_if_then {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::card::Ability;
+    use mtg_core::ir::{Cmp, Condition, Effect, PlayerRef, Value};
+
+    use crate::compile::{compile_card, Compiled};
+    use crate::scryfall::ScryfallCard;
+
+    fn creature(name: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{2}{W}".to_string()),
+            type_line: Some("Creature — Human Soldier".to_string()),
+            oracle_text: Some(text.to_string()),
+            power: Some("2".to_string()),
+            toughness: Some("2".to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// O efeito da unica habilidade disparada da carta.
+    fn triggered_effect(out: &Compiled) -> &Effect {
+        match out.def.abilities.iter().find(|a| matches!(a, Ability::Triggered(_))) {
+            Some(Ability::Triggered(t)) => &t.effect,
+            _ => panic!("carta sem habilidade disparada: {:?}", out.def.abilities),
+        }
+    }
+
+    /// Isolado do padrão real do catálogo (Docent of Perfection: "Whenever
+    /// you cast an instant or sorcery spell, create a 1/1 blue Human Wizard
+    /// creature token. Then if you control three or more Wizards, transform
+    /// this creature." — texto real, 29/08/2026), trocando "transform" (fora
+    /// do escopo desta regra) por um efeito que já compila, para isolar só a
+    /// interação gatilho + `if_then`: duas frases no MESMO corpo de gatilho, a
+    /// segunda condicional. `engine/resolve.rs::Effect::Conditional` avalia a
+    /// contagem de campo na resolução — não vira `Condition::Always` por
+    /// aproximação.
+    #[test]
+    fn then_if_inside_a_trigger_body_compiles() {
+        let out = compile_card(
+            &creature(
+                "Probe Docent",
+                "Whenever you cast an instant or sorcery spell, you gain 1 life. Then if you control three or more Humans, draw a card.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Effect::Sequence(steps) = triggered_effect(&out) else {
+            panic!("esperava Sequence, veio {:?}", triggered_effect(&out));
+        };
+        assert!(matches!(steps[0], Effect::GainLife { amount: Value::Const(1), player: PlayerRef::You }));
+        assert!(
+            matches!(
+                &steps[1],
+                Effect::Conditional { then_do, else_do: None, .. }
+                    if matches!(**then_do, Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You })
+            ),
+            "{:?}",
+            steps[1]
+        );
+    }
+
+    /// TRAVA A RECUSA — Oil-Gorger Troll, texto real: "you control a permanent
+    /// with an oil counter on it" ainda não fecha em `static_ability::
+    /// parse_condition` (o léxico de qualificador de marcador que
+    /// `selector::qualifier_counter` cobre para ALVO não é, hoje, o mesmo
+    /// caminho que `owned_selector` usa para CONDIÇÃO). `if_then` devolve
+    /// `Ok(None)` e a carta continua reprovando pelo motivo de sempre — prova
+    /// que a regra não força a barra quando a condição não fecha. Pedido de
+    /// cobertura futura em `static_ability.rs` (fora do escopo desta peça).
+    #[test]
+    fn oil_counter_qualifier_condition_still_rejects() {
+        let out = compile_card(
+            &creature(
+                "Oil-Gorger Troll",
+                "When this creature enters, you gain 3 life. Then if you control a permanent with an oil counter on it, draw a card.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "{:?}", out.def.abilities);
+    }
+
+    /// Hour of Promise, texto de oráculo real: a condição é contagem em campo
+    /// ("three or more Deserts"), a mesma forma que `static_ability::
+    /// control_condition` já lê para restrição estática — aqui reaproveitada
+    /// sem duplicar léxico.
+    #[test]
+    fn then_if_you_control_n_or_more_reads_the_count() {
+        let out = compile_card(
+            &{
+                let mut c = creature(
+                    "Probe Hour of Promise",
+                    "Then if you control three or more Deserts, create two 2/2 black Zombie creature tokens.",
+                );
+                c.type_line = Some("Sorcery".to_string());
+                c.power = None;
+                c.toughness = None;
+                c
+            },
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Conditional { cond, then_do, else_do: None }) = &out.def.spell_effect else {
+            panic!("esperava Conditional, veio {:?}", out.def.spell_effect);
+        };
+        assert!(
+            matches!(cond, Condition::Compare(Value::Count(_), Cmp::Ge, Value::Const(3))),
+            "{cond:?}"
+        );
+        assert!(matches!(**then_do, Effect::CreateToken { .. }), "{then_do:?}");
+    }
+
+    /// TRAVA A RECUSA — Sphinx of Lost Truths, texto real: "it wasn't kicked"
+    /// não é condição que `static_ability::parse_condition` reconheça (estado
+    /// de kicker não tem vocabulário de `Condition` nenhum). Sem a condição,
+    /// `if_then` devolve `Ok(None)` e a frase cai no motivo genérico — nunca
+    /// vira `Condition::Always`, que tornaria o descarte incondicional.
+    #[test]
+    fn unrecognized_condition_still_rejects() {
+        let out = compile_card(
+            &creature(
+                "Probe Sphinx Sem Kicker",
+                "When this creature enters, draw three cards. Then if it wasn't kicked, discard three cards.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "condição de kicker não podia entrar jogável: {:?}", out.def.abilities);
+    }
+
+    /// TRAVA A RECUSA — frase "if" sem vírgula não é desta forma; `split_once`
+    /// falha e a função devolve `Ok(None)` em vez de tratar a frase inteira
+    /// como condição sem efeito nenhum.
+    #[test]
+    fn if_without_comma_still_rejects() {
+        let out = compile_card(
+            &creature("Probe If Sem Virgula", "When this creature enters, if you control a Human."),
+            0,
+        );
+        assert!(!out.playable, "{:?}", out.def.abilities);
     }
 }
 

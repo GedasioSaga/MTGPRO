@@ -582,6 +582,16 @@ fn retarget_to_trigger_source(effect: Effect) -> Effect {
         SortRevealed { matches, matched, rest } => {
             SortRevealed { matches: retarget_filter(matches), matched, rest }
         }
+        // Par da família "reveal ... until ..." (29/08/2026): nenhum dos dois
+        // carrega `ObjRef` — `RevealUntil` só tem filtro, quantidade e
+        // jogador, `SortLastRevealed` só os dois destinos já resolvidos —
+        // mesmo motivo do par `RevealTopOfLibrary`/`SortRevealed` logo acima.
+        RevealUntil { filter, count, player } => RevealUntil {
+            filter: retarget_filter(filter),
+            count: retarget_value(count),
+            player: retarget_player(player),
+        },
+        SortLastRevealed { matched, rest } => SortLastRevealed { matched, rest },
         Scry { count, player } => Scry { count: retarget_value(count), player: retarget_player(player) },
         Surveil { count, player } => {
             Surveil { count: retarget_value(count), player: retarget_player(player) }

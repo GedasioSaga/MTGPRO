@@ -4758,3 +4758,210 @@ fn noncolorless_nao_e_palavra_do_lexico() {
     assert!(!out.playable);
     assert_eq!(out.reason.as_deref(), Some("substantivo 'noncolorless'"));
 }
+
+/// "Destroy target creature with a counter on it." (Hunter of Eyeblights,
+/// texto real) — o oráculo não diz qual marcador, e antes desta regra a
+/// frase reprovava com `qualificador 'a counter on it'` porque o léxico só
+/// sabia ler os quatro tipos nomeados (+1/+1, -1/-1, shield, stun).
+#[test]
+fn contador_generico_sem_tipo_e_qualquer_marcador() {
+    let out = compile_card(
+        &creature(
+            "Hunter of Eyeblights",
+            "2",
+            "2",
+            "{2}{B}, {T}: Destroy target creature with a counter on it.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let (_, ability) = out.def.activated().next().expect("habilidade ativada");
+    let Effect::Destroy { target: ObjRef::Target(0), .. } = &ability.effect else {
+        panic!("esperava Destroy sobre o alvo 0: {:?}", ability.effect);
+    };
+    let Some(spec) = ability.targets.first() else { panic!("esperava um alvo") };
+    let TargetKind::Object(sel) = &spec.kind else { panic!("esperava alvo de objeto") };
+    assert_eq!(
+        sel.filter,
+        Filter::And(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::Or(vec![
+                Filter::HasCounter(CounterKind::PlusOnePlusOne),
+                Filter::HasCounter(CounterKind::MinusOneMinusOne),
+                Filter::HasCounter(CounterKind::Loyalty),
+                Filter::HasCounter(CounterKind::Charge),
+                Filter::HasCounter(CounterKind::Stun),
+                Filter::HasCounter(CounterKind::Shield),
+            ]),
+        ])
+    );
+}
+
+/// A mesma frase no plural: "Each creature you control with a counter on it
+/// has ward {1}." (Cathedral Acolyte, texto real) — concordância singular/
+/// plural do sujeito, mesmo filtro.
+#[test]
+fn contador_generico_no_plural_tambem_reconhece() {
+    let out = compile_card(
+        &creature(
+            "Cathedral Acolhyte Test",
+            "2",
+            "2",
+            "Each creature you control with a counter on it has ward {1}.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+}
+
+/// Teste negativo: "with a counter" sem "on it" continua fora do léxico —
+/// não é a mesma frase, e aceitar o prefixo sozinho abriria a porta para
+/// "with a counter of protection" e outras frases que o oráculo nunca escreve
+/// assim.
+#[test]
+fn contador_sem_on_it_continua_reprovando() {
+    let out =
+        compile_card(&card("Teste", "Instant", "{1}{B}", "Destroy target creature with a counter."), 0);
+    assert!(!out.playable);
+}
+
+/// "Exile target permanent you own or control." (Telim'Tor's Edict, texto
+/// real) — antes desta regra, "you own or control" caía no caminho da
+/// disjunção genérica (" or " no meio do sufixo) e "own" virava a primeira
+/// parcela sem substantivo, reprovando com `substantivo 'you'`.
+#[test]
+fn dono_ou_controlador_e_disjuncao_das_duas_relacoes() {
+    let out = compile_card(
+        &card("Telim'Tor's Edict", "Sorcery", "{2}{B}", "Exile target permanent you own or control."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Exile { target: ObjRef::Target(0), .. }) = &out.def.spell_effect else {
+        panic!("esperava Exile sobre o alvo 0: {:?}", out.def.spell_effect);
+    };
+    let TargetKind::Object(sel) = &out.def.spell_targets[0].kind else {
+        panic!("esperava alvo de objeto");
+    };
+    assert_eq!(
+        sel.filter,
+        Filter::And(vec![
+            Filter::Any,
+            Filter::Or(vec![Filter::OwnedBy(PlayerRef::You), Filter::ControlledBy(PlayerRef::You)]),
+        ])
+    );
+    // "you own" sozinho continua só posse — a disjunção é exclusiva de
+    // "own or control" junto, não um efeito colateral de "own" ter passado a
+    // aceitar qualquer coisa depois dele.
+    let so = super::selector::parse_filter_phrase("creature you own").expect("sintagma");
+    assert_eq!(
+        so.filter,
+        Filter::And(vec![Filter::HasType(CardType::Creature), Filter::OwnedBy(PlayerRef::You)])
+    );
+}
+
+/// "Whenever Hercules attacks, put a +1/+1 counter on him. He gains
+/// indestructible until end of turn." (Hercules, Olympian Hero — texto real,
+/// 29/08/2026): "him"/"he" são o mesmo pronome de "it", só flexionado para
+/// personagem com nome — antes desta regra as duas frases reprovavam com
+/// `substantivo 'him'`/`objeto 'he'` mesmo o antecedente (a própria fonte)
+/// estando disponível pelo mesmo caminho que já resolve "it".
+#[test]
+fn him_e_he_retomam_o_mesmo_antecedente_que_it() {
+    let out = compile_card(
+        &creature(
+            "Hercules",
+            "4",
+            "4",
+            "Whenever Hercules attacks, put a +1/+1 counter on him. He gains indestructible until end of turn.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let (_, ability) = out
+        .def
+        .triggered()
+        .find(|(_, a)| matches!(a.trigger, TriggerCondition::Attacks(_)))
+        .expect("gatilho de ataque");
+    let Effect::Sequence(steps) = &ability.effect else {
+        panic!("esperava Sequence de duas frases: {:?}", ability.effect);
+    };
+    assert_eq!(steps.len(), 2);
+    // As duas frases apontam para a MESMA fonte — "him" na primeira e "he" na
+    // segunda não são objetos diferentes.
+    let Effect::AddCounters { target: ObjRef::TriggerObject, .. } = &steps[0] else {
+        panic!("primeira frase deveria mirar TriggerObject: {:?}", steps[0]);
+    };
+    let Effect::GrantKeywords { target: ObjRef::TriggerObject, keywords, .. } = &steps[1] else {
+        panic!("segunda frase deveria mirar TriggerObject: {:?}", steps[1]);
+    };
+    assert_eq!(keywords, &vec![Keyword::Indestructible]);
+}
+
+/// Sem antecedente nenhum, "he"/"him" continuam sem referência — não viram
+/// suposição nenhuma, igual ao que já vale para "they" sem grupo anterior.
+#[test]
+fn he_sem_antecedente_continua_reprovando() {
+    let out = compile_card(&card("Fake He", "Instant", "{1}{W}", "He gains flying until end of turn."), 0);
+    assert!(!out.playable, "sem antecedente, 'he' nao devia compilar");
+}
+
+/// "Gain control of target artifact or creature until end of turn. Untap
+/// that permanent." (Systems Override, prefixo real da carta, 29/08/2026):
+/// o alvo anterior é uma DISJUNÇÃO de tipos ("artifact or creature"), e
+/// "permanent" — o supertipo que CR 110.1 dá a qualquer coisa no campo de
+/// batalha — é como o oráculo retoma isso sem repetir a disjunção inteira.
+/// Antes desta regra a segunda frase reprovava com `objeto 'that permanent'`
+/// porque a descrição do alvo ("target artifact or creature") não contém a
+/// palavra "permanent" literalmente.
+#[test]
+fn that_permanent_retoma_alvo_de_tipo_disjuntivo() {
+    let out = compile_card(
+        &card(
+            "Systems Override",
+            "Sorcery",
+            "{3}{U}{U}",
+            "Gain control of target artifact or creature until end of turn. Untap that permanent.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava Sequence de duas frases: {:?}", out.def.spell_effect);
+    };
+    let Effect::GainControl { target: ObjRef::Target(0), .. } = &steps[0] else {
+        panic!("primeira frase deveria ganhar controle do alvo 0: {:?}", steps[0]);
+    };
+    // "that permanent" aponta para O MESMO alvo — não um novo alvo, não a
+    // fonte.
+    let Effect::Untap { target: ObjRef::Target(0) } = &steps[1] else {
+        panic!("'that permanent' deveria apontar para o alvo 0: {:?}", steps[1]);
+    };
+}
+
+/// "Whenever this creature attacks, it deals 1 damage to defending player."
+/// (Falkenrath Perforator, texto real, 29/08/2026) — antes desta regra a
+/// vítima reprovava com `objeto 'defending player'` porque `parse_player_
+/// phrase` não conhecia a frase e o despachante de dano caía para o caminho
+/// de objeto, que também não sabe ler jogador nenhum.
+#[test]
+fn defending_player_e_o_jogador_do_ataque() {
+    let out = compile_card(
+        &creature(
+            "Falkenrath Perforator",
+            "2",
+            "1",
+            "Whenever this creature attacks, it deals 1 damage to defending player.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let (_, ability) = out
+        .def
+        .triggered()
+        .find(|(_, a)| matches!(a.trigger, TriggerCondition::Attacks(_)))
+        .expect("gatilho de ataque");
+    assert_eq!(
+        ability.effect,
+        Effect::DealDamageToPlayer { amount: Value::Const(1), player: PlayerRef::TriggerPlayer }
+    );
+}

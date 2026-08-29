@@ -234,6 +234,11 @@ pub(super) const SENTENCE_RULES: &[SentenceRule] = &[
     // de " and " que ele deliberadamente NÃO separa. (28/08/2026)
     effect::and_sequence,
     effect::damage,
+    // "if <condição>, <efeito>" (CR 608.2b): prefixo próprio ("if "), nunca
+    // colide com nenhuma regra acima ou abaixo — entra aqui, depois de
+    // `damage`, só para ficar perto da família de "then" que ela compartilha
+    // (ver o comentário de `effect::if_then`). (29/08/2026)
+    effect::if_then,
     effect_player::parse_player_sentence,
     effect_object::parse_object_sentence,
 ];
@@ -267,6 +272,14 @@ pub(super) const PLAYER_RULES: &[PlayerRule] = &[
     // nem entre si, então a ordem das duas aqui não muda carta nenhuma.
     effect_player::reveal_top_of_library,
     effect_player::sort_revealed,
+    // "reveal cards from the top of your library until you reveal a <filtro>
+    // card" / "put that card into X and the rest Y" (29/08/2026): MESMA
+    // família de "reveal the top" acima, só que a contagem revelada é uma
+    // condição de parada, não um número — ver o comentário de
+    // `Effect::RevealUntil` (ir.rs) para o porquê de ter consumidor próprio
+    // (`put_last_revealed`) em vez de reaproveitar `sort_revealed`.
+    effect_player::reveal_until,
+    effect_player::put_last_revealed,
     search::search_library,
     // "gain control of" casa pelo mesmo verbo "gain " de `gain_life`, mas o
     // teste `ganhar_controle_nao_e_ganhar_vida` (tests.rs) já cobre a ordem:

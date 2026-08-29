@@ -258,12 +258,23 @@ pub(super) fn push_trigger_antecedent(description: String) -> TriggerAntecedent 
     TriggerAntecedent(TRIGGER_ANTECEDENT.with(|cell| cell.borrow_mut().replace(description)))
 }
 
+/// "it" e as variantes de gênero que o oráculo usa para personagem con nome
+/// próprio — objeto ("him"/"her": "put a +1/+1 counter on him", Wan Shi Tong,
+/// Red Hulk) e sujeito ("he"/"she": "He gains indestructible", Hercules —
+/// textos reais, 29/08/2026): mesmo pronome retomando o mesmo tipo de
+/// antecedente, só que flexionado por gênero e caso gramatical. `Filter`/
+/// `ObjRef` não têm gênero nem caso — a diferença é só de superfície, e por
+/// isso as quatro caem no mesmo caminho de "it" em vez de pedir léxico novo.
+fn is_it_pronoun(phrase: &str) -> bool {
+    matches!(phrase, "it" | "him" | "her" | "he" | "she")
+}
+
 /// O pronome casa com este antecedente? "it" retoma qualquer objeto; "that
 /// creature" só retoma antecedente cuja descrição diz "creature" — é o que
 /// impede "aquele artefato" apontar para a criatura escolhida duas frases
 /// atrás.
 fn matches_antecedent(phrase: &str, description: &str) -> bool {
-    if phrase == "it" {
+    if is_it_pronoun(phrase) {
         return true;
     }
     let Some(noun) = phrase.strip_prefix("that ") else { return false };
@@ -281,7 +292,16 @@ fn matches_antecedent(phrase: &str, description: &str) -> bool {
     // criatura que morreu sendo exatamente o antecedente certo. Os demais
     // substantivos continuam exigindo a palavra na descricao: so "card" vale
     // para qualquer tipo. (29/08/2026)
-    noun == "card" || description.contains(noun)
+    //
+    // "permanent" e o mesmo genérico do OUTRO lado da mesa: CR 110.1 chama de
+    // "permanente" qualquer objeto no campo de batalha, e o oráculo troca por
+    // ele quando o alvo anterior é uma disjunção de tipos ("target artifact
+    // or creature... Untap that permanent.", Systems Override, Join the
+    // Winning Team, Tawnos's Tinkering — texto real). `last_object` só
+    // devolve alvo de `TargetKind::Object`/`ObjectOrPlayer`, e todo alvo desta
+    // família que este arquivo cria é `Selector::battlefield` — "permanent"
+    // nunca teria como retomar algo que já saiu do campo. (29/08/2026)
+    matches!(noun, "card" | "permanent") || description.contains(noun)
 }
 
 /// Pronome ou demonstrativo que retoma um objeto já mencionado: "it", "that
@@ -298,12 +318,12 @@ fn matches_antecedent(phrase: &str, description: &str) -> bool {
 /// só está ligado enquanto o corpo daquele gatilho é compilado. "Exile it." de
 /// uma mágica continua reprovando, que é o certo.
 fn resolve_anaphora(phrase: &str, t: &Targets) -> Option<ObjRef> {
-    // "it" é o único pronome que a fonte também pode retomar — "that
-    // creature" carrega tipo e a fonte não tem descrição para casar contra
-    // ele, então esse continua só olhando alvo. `last_it_antecedent` já
-    // decide sozinho entre alvo e fonte pela ordem do texto; só cai para o
+    // "it"/"him"/"her" são o único pronome que a fonte também pode retomar —
+    // "that creature" carrega tipo e a fonte não tem descrição para casar
+    // contra ele, então esse continua só olhando alvo. `last_it_antecedent`
+    // já decide sozinho entre alvo e fonte pela ordem do texto; só cai para o
     // antecedente de gatilho quando NENHUM dos dois existe nesta habilidade.
-    if phrase == "it" {
+    if is_it_pronoun(phrase) {
         return t.last_it_antecedent().or_else(|| resolve_trigger_anaphora(phrase));
     }
     // "they"/"them" retomam o ÚLTIMO GRUPO (`ObjRef::All`) devolvido como
@@ -411,6 +431,16 @@ pub(super) fn parse_player_phrase(phrase: &str, t: &mut Targets) -> Parsed<Optio
         "each player" => PlayerRef::Each,
         "target player" => return t.player(PlayerRef::Each, p).map(Some),
         "target opponent" => return t.player(PlayerRef::Opponents, p).map(Some),
+        // "it deals 1 damage to defending player" (Falkenrath Perforator,
+        // Tormentor's Helm, Barret Wallace — texto real, 29/08/2026): CR
+        // 506.4d só define "defending player" dentro de combate, então ao
+        // contrário de "that player" (pronome livre, comentário acima) esta
+        // frase nunca aparece fora de um gatilho de ataque/bloqueio no
+        // oráculo de verdade — não há corpo de mágica solta para ambiguar
+        // contra. Mesmo `PlayerRef` que `strip_owner` já usa para "creatures
+        // defending player controls"; fora de gatilho de ataque o motor
+        // devolve conjunto vazio em vez de inventar alguém.
+        "defending player" => PlayerRef::TriggerPlayer,
         _ => return Ok(None),
     };
     Ok(Some(who))
@@ -510,8 +540,8 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
     // flying you control"); por isso o sufixo de dono é tentado dos dois lados
     // do corte, e não só no começo.
     let mut extra: Vec<Filter> = Vec::new();
-    if let Some(who) = posse {
-        extra.push(Filter::OwnedBy(who));
+    if let Some(f) = posse {
+        extra.push(f);
     }
     if let Some(f) = other_than {
         extra.push(f);
@@ -679,14 +709,30 @@ fn strip_other_than(phrase: &str) -> (&str, Option<Filter>) {
 
 /// Separa o sufixo que diz de quem o permanente é DONO — outra relação que
 /// "control", e por isso outro sufixo e outro filtro.
-fn strip_ownership(phrase: &str) -> (&str, Option<PlayerRef>) {
+///
+/// "you own or control" (Telim'Tor's Edict, texto real, 29/08/2026) é as DUAS
+/// relações ao mesmo tempo, ditas juntas porque o efeito quer valer tanto se
+/// você perdeu o controle de algo seu quanto se você controla algo alheio —
+/// e por isso vira `Or`, não um sufixo novo de posse pura. `ControlledBy` é o
+/// mesmo `Filter` que testa dono, só que por `view.controller()`; nenhum
+/// vocabulário novo, só a combinação que faltava no léxico.
+fn strip_ownership(phrase: &str) -> (&str, Option<Filter>) {
+    if let Some(head) = phrase.strip_suffix(" you own or control") {
+        return (
+            head.trim(),
+            Some(Filter::Or(vec![
+                Filter::OwnedBy(PlayerRef::You),
+                Filter::ControlledBy(PlayerRef::You),
+            ])),
+        );
+    }
     for (suffix, who) in [
         (" you own", PlayerRef::You),
         (" an opponent owns", PlayerRef::Opponents),
         (" your opponents own", PlayerRef::Opponents),
     ] {
         if let Some(head) = phrase.strip_suffix(suffix) {
-            return (head.trim(), Some(who));
+            return (head.trim(), Some(Filter::OwnedBy(who)));
         }
     }
     (phrase, None)
@@ -867,7 +913,28 @@ pub(super) fn qualifier_mana_value(tail: &str) -> Option<Parsed<Filter>> {
 /// `Filter::HasCounter` testa PRESENÇA, não contagem — "um" e "vários" batem
 /// no mesmo filtro, e a concordância singular/plural do oráculo era a única
 /// coisa que faltava no léxico, não vocabulário de IR novo.
+///
+/// "with a counter on it" / "with counters on them" (Hunter of Eyeblights,
+/// Razorfin Abolisher, Cathedral Acolyte — texto real, 29/08/2026): o oráculo
+/// não diz QUAL marcador, e a tradução fiel de "qualquer marcador" é a
+/// disjunção de todo tipo que o motor sabe contar (CR 122.3 não distingue tipo
+/// de marcador para este idioma). `Filter::Or` é IR que já existe, não
+/// vocabulário novo. Fica de fora só `CounterKind::Named` — marcador de nome
+/// livre ("oil", "wish"...) que `compile::counters` gera; enumerar aquele
+/// léxico aqui exigiria importar de um arquivo fora desta família nesta
+/// rodada, e nenhuma carta vista até agora tem APENAS um marcador nomeado
+/// como único jeito de casar "a counter on it".
 pub(super) fn qualifier_counter(tail: &str) -> Option<Parsed<Filter>> {
+    if matches!(tail, "a counter on it" | "counters on them") {
+        return Some(Ok(Filter::Or(vec![
+            Filter::HasCounter(CounterKind::PlusOnePlusOne),
+            Filter::HasCounter(CounterKind::MinusOneMinusOne),
+            Filter::HasCounter(CounterKind::Loyalty),
+            Filter::HasCounter(CounterKind::Charge),
+            Filter::HasCounter(CounterKind::Stun),
+            Filter::HasCounter(CounterKind::Shield),
+        ])));
+    }
     let kind = match tail {
         "a +1/+1 counter on it" | "+1/+1 counters on them" => CounterKind::PlusOnePlusOne,
         "a -1/-1 counter on it" | "-1/-1 counters on them" => CounterKind::MinusOneMinusOne,

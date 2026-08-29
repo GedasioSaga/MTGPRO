@@ -779,6 +779,93 @@ fn parse_reveal_dest_phrase(text: &str) -> Option<RevealDest> {
     }
 }
 
+/// "Reveal cards from the top of your library until you reveal a \<filtro\>
+/// card." — abre a forma de "reveal the top" cuja contagem NÃO é fixa (essa é
+/// [`reveal_top_of_library`], acima): quantas cartas saem da biblioteca
+/// depende de achar o filtro, não de um número impresso. Fecha com
+/// [`put_last_revealed`], logo abaixo, que lê a segunda frase do mesmo
+/// período.
+///
+/// Só a forma singular ("a"/"an \<filtro\> card") produz `RevealUntil`: a
+/// segunda frase desta família nunca reafirma o filtro por extenso, só diz
+/// "that card" — e `Effect::SortLastRevealed` (ver o comentário em `ir.rs`)
+/// só sabe qual carta é "essa" quando a parada foi de UMA carta. "reveal
+/// cards ... until you reveal two/three/X \<filtro\> cards" é outra forma, de
+/// contagem maior, cuja segunda frase reafirma o filtro no plural ("those
+/// \<filtro\> cards") — este reconhecedor não fecha essa forma de propósito,
+/// em vez de arriscar meia partilha.
+pub(super) fn reveal_until(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
+    let tail = [
+        "reveals cards from the top of your library until you reveal ",
+        "reveal cards from the top of your library until you reveal ",
+        "reveals cards from the top of their library until you reveal ",
+        "reveal cards from the top of their library until you reveal ",
+    ]
+    .iter()
+    .find_map(|v| rest.strip_prefix(v));
+    let Some(tail) = tail else { return Ok(None) };
+    let (n, phrase) = split_count(tail);
+    if n != 1 {
+        return Ok(None);
+    }
+    let filter = parse_card_filter(phrase)?;
+    Ok(Some(Effect::RevealUntil { filter, count: Value::Const(1), player }))
+}
+
+/// "Put that card into \<matched\> and the rest \<rest\>." — fecha o período
+/// aberto por [`reveal_until`], acima. "That card" não reafirma o filtro —
+/// quem decidiu qual carta é "essa" já foi a resolução de `RevealUntil`
+/// (`Effect::SortLastRevealed`, ver o comentário em `ir.rs`), e por isso este
+/// reconhecedor não precisa ler filtro nenhum, só os dois destinos.
+///
+/// Só `PlayerRef::You` fecha, pelo mesmo motivo de [`sort_revealed`]: o
+/// catálogo inteiro desta forma fala de "sua" biblioteca.
+pub(super) fn put_last_revealed(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
+    if player != PlayerRef::You {
+        return Ok(None);
+    }
+    let Some(tail) = rest.strip_prefix("put that card ") else { return Ok(None) };
+    let Some((matched_text, rest_text)) = tail.split_once(" and ") else { return Ok(None) };
+    let Some(matched) = parse_matched_reveal_dest(matched_text) else { return Ok(None) };
+    let Some(rest_dest) = parse_last_rest_dest(rest_text) else { return Ok(None) };
+    Ok(Some(Effect::SortLastRevealed { matched, rest: rest_dest }))
+}
+
+/// Onde a carta que casou o filtro de `reveal_until` vai parar. Só três
+/// formas — o catálogo desta frase nunca manda "essa carta" para o cemitério
+/// nem para baixo da biblioteca, só mão ou campo (virado ou não).
+fn parse_matched_reveal_dest(text: &str) -> Option<RevealDest> {
+    match text {
+        "into your hand" => Some(RevealDest::Hand),
+        "onto the battlefield" => Some(RevealDest::Battlefield { tapped: false }),
+        "onto the battlefield tapped" => Some(RevealDest::Battlefield { tapped: true }),
+        _ => None,
+    }
+}
+
+/// Onde o resto do lote revelado (tudo que NÃO casou) vai parar. Aceita as
+/// duas formas com "the rest" (mesmo vocabulário de [`parse_reveal_dest_phrase`],
+/// acima) e mais duas que só aparecem nesta frase singular: "exile all other
+/// cards revealed this way" (Sacred Guide, Aesthetic Consultation) e "all
+/// other cards revealed this way into your graveyard" (Hermit Druid) — as
+/// duas nomeiam o MESMO conjunto ("all other" = "the rest", já que só uma
+/// carta casou), só com sintaxe diferente da forma "the rest ...".
+fn parse_last_rest_dest(text: &str) -> Option<RevealDest> {
+    match text {
+        "the rest on the bottom of your library in any order" => {
+            Some(RevealDest::BottomOfLibrary { random: false })
+        }
+        "the rest on the bottom of your library in a random order" => {
+            Some(RevealDest::BottomOfLibrary { random: true })
+        }
+        "the rest into your graveyard" | "all other cards revealed this way into your graveyard" => {
+            Some(RevealDest::Graveyard)
+        }
+        "exile all other cards revealed this way" => Some(RevealDest::Exile),
+        _ => None,
+    }
+}
+
 /// "You choose a nonland card from it." (Duress e a família Thoughtseize),
 /// sozinha ou seguida de "and exile that card"/"and exile it" no MESMO
 /// período (Castigate, Night Terrors quando o exílio está na mesma frase).
@@ -1709,6 +1796,149 @@ mod tests {
         assert_eq!(
             sort_revealed(PlayerRef::You, "put target creature card from your hand onto the battlefield", &mut t)
                 .unwrap(),
+            None
+        );
+    }
+
+    /// Recorte de Clifftop Lookout: "reveal cards from the top of your
+    /// library until you reveal a land card. Put that card onto the
+    /// battlefield tapped and the rest on the bottom of your library in a
+    /// random order." — duas frases separadas por ponto, do mesmo jeito que
+    /// `mulch_revela_quatro_e_reparte_terrenos` testa a família de contagem
+    /// fixa: cada uma compila sozinha, e o elo entre elas (`ctx.chosen_number`
+    /// + `ctx.remembered`) é assunto da resolução, não da compilação.
+    #[test]
+    fn clifftop_lookout_revela_ate_achar_terreno_e_poe_virado() {
+        let mut t = Targets::default();
+        let s1 = parse_player_sentence(
+            "reveal cards from the top of your library until you reveal a land card",
+            &mut t,
+        )
+        .unwrap()
+        .unwrap_or_else(|| panic!("primeira frase não compilou"));
+        assert_eq!(
+            s1,
+            Effect::RevealUntil {
+                filter: Filter::HasType(mtg_core::types::CardType::Land),
+                count: Value::Const(1),
+                player: PlayerRef::You,
+            }
+        );
+
+        let s2 = parse_player_sentence(
+            "put that card onto the battlefield tapped and the rest on the bottom of your library in a random order",
+            &mut t,
+        )
+        .unwrap()
+        .unwrap_or_else(|| panic!("segunda frase não compilou"));
+        assert_eq!(
+            s2,
+            Effect::SortLastRevealed {
+                matched: RevealDest::Battlefield { tapped: true },
+                rest: RevealDest::BottomOfLibrary { random: true },
+            }
+        );
+    }
+
+    /// Recorte de Sacred Guide: o resto do lote pode ser exilado em vez de ir
+    /// para a mão/cemitério/fundo — a forma "exile all other cards revealed
+    /// this way" que só aparece nesta frase singular.
+    #[test]
+    fn sacred_guide_exila_o_resto() {
+        let mut t = Targets::default();
+        let effect = parse_player_sentence(
+            "put that card into your hand and exile all other cards revealed this way",
+            &mut t,
+        )
+        .unwrap()
+        .unwrap_or_else(|| panic!("frase não compilou"));
+        assert_eq!(
+            effect,
+            Effect::SortLastRevealed { matched: RevealDest::Hand, rest: RevealDest::Exile }
+        );
+    }
+
+    /// Recorte de Hermit Druid: "Put that card into your hand and all other
+    /// cards revealed this way into your graveyard." — a MESMA ideia de "o
+    /// resto" ("all other cards revealed this way"), só que com a sintaxe da
+    /// forma plural em vez de "the rest ...". Prova que
+    /// `parse_last_rest_dest` reconhece as duas nomeações do mesmo conjunto.
+    #[test]
+    fn hermit_druid_manda_o_resto_pro_cemiterio() {
+        let mut t = Targets::default();
+        let effect = parse_player_sentence(
+            "put that card into your hand and all other cards revealed this way into your graveyard",
+            &mut t,
+        )
+        .unwrap()
+        .unwrap_or_else(|| panic!("frase não compilou"));
+        assert_eq!(
+            effect,
+            Effect::SortLastRevealed { matched: RevealDest::Hand, rest: RevealDest::Graveyard }
+        );
+    }
+
+    /// Recorte de Vivien, Nature's Avenger: sujeito "você" imperativo, destino
+    /// campo de batalha SEM "tapped" — prova que `parse_matched_reveal_dest`
+    /// não exige a cláusula de virado.
+    #[test]
+    fn reveal_until_poe_no_campo_sem_virar() {
+        let mut t = Targets::default();
+        assert_eq!(
+            parse_player_sentence("reveal cards from the top of your library until you reveal a creature card", &mut t)
+                .unwrap(),
+            Some(Effect::RevealUntil {
+                filter: Filter::HasType(mtg_core::types::CardType::Creature),
+                count: Value::Const(1),
+                player: PlayerRef::You,
+            })
+        );
+        let effect =
+            parse_player_sentence("put that card onto the battlefield and the rest on the bottom of your library in a random order", &mut t)
+                .unwrap()
+                .unwrap_or_else(|| panic!("frase não compilou"));
+        assert_eq!(
+            effect,
+            Effect::SortLastRevealed {
+                matched: RevealDest::Battlefield { tapped: false },
+                rest: RevealDest::BottomOfLibrary { random: true },
+            }
+        );
+    }
+
+    /// Negativo: "until you reveal two land cards" tem contagem 2, não 1 — a
+    /// segunda frase desta família reafirmaria o filtro no plural ("those
+    /// land cards"), que este reconhecedor não fecha (ver o comentário de
+    /// `reveal_until`). Aceitar aqui e produzir `count: Const(1)` mentiria
+    /// sobre quantas cartas a busca para.
+    #[test]
+    fn reveal_until_nao_aceita_contagem_maior_que_um() {
+        let mut t = Targets::default();
+        assert_eq!(
+            reveal_until(
+                PlayerRef::You,
+                "reveal cards from the top of your library until you reveal two land cards",
+                &mut t
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    /// Negativo: sujeito diferente de "você" não fecha `put_last_revealed` —
+    /// mesma restrição de `sort_revealed`, e pelo mesmo motivo: o catálogo
+    /// desta forma singular também só fala da PRÓPRIA biblioteca de quem
+    /// revelou.
+    #[test]
+    fn put_last_revealed_so_fecha_para_voce() {
+        let mut t = Targets::default();
+        assert_eq!(
+            put_last_revealed(
+                PlayerRef::Opponents,
+                "put that card into your hand and the rest into your graveyard",
+                &mut t
+            )
+            .unwrap(),
             None
         );
     }
