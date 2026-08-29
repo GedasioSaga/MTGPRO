@@ -442,7 +442,10 @@ const HAND_SUFFIXES: [&str; 4] = [
 /// `ReturnFromGraveyardToBattlefield` não tem ramo condicional.
 const RETURN_UNDER_YOUR_CONTROL: &str = " to the battlefield under your control";
 
-pub(super) fn return_dies_to_battlefield(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+// `_t`: a assinatura de `SentenceRule` exige o coletor de alvos, mas esta regra
+// nao empurra alvo nenhum — o objeto vem de `ObjRef::TriggerObject`, a criatura
+// que a Aura encantava e que acabou de morrer.
+pub(super) fn return_dies_to_battlefield(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
     let Some(rest) = s.strip_prefix("return ") else {
         return Ok(None);
     };
