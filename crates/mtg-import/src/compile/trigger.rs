@@ -290,6 +290,9 @@ fn split_intervening_condition(lower: &str) -> (Cow<'_, str>, Condition) {
     if let Some(found) = blocks_a_creature_qualified(lower) {
         return found;
     }
+    if let Some(found) = blocks_or_becomes_blocked_qualified(lower) {
+        return found;
+    }
     (Cow::Borrowed(lower), Condition::Always)
 }
 
@@ -317,6 +320,52 @@ fn blocks_a_creature_qualified(lower: &str) -> Option<(Cow<'_, str>, Condition)>
     let filter = if negated { Filter::Not(Box::new(filter)) } else { filter };
     let rewritten = format!("whenever ~ blocks, {body}");
     Some((Cow::Owned(rewritten), Condition::Matches(ObjRef::TriggerSource, filter)))
+}
+
+/// "Whenever ~ blocks or becomes blocked by <qualificador>, ..." — Deathgazer,
+/// Ghost Hounds, Abomination, Serra Inquisitors, Rock Basilisk, Dwarven
+/// Soldier, Amphibious Kavu, Cockatrice, Thicket Basilisk, Dread Specter,
+/// Gorgon Recluse (cartas reais do catálogo): o mesmo molde de
+/// [`blocks_a_creature_qualified`], estendido ao par bloqueia/é bloqueada que
+/// [`self_compound`] já sabe montar como `Any`. O qualificador nunca descreve
+/// `~` — descreve a OUTRA criatura do combate, que é `ObjRef::TriggerSource`
+/// nas duas pernas do evento (mesma leitura de `damage_target_is_creature`
+/// para dano, e a mesma aproximação de "primeiro bloqueador" que
+/// `self_combat_condition`/`retarget_to_trigger_source` já aceitam para "that
+/// creature" no corpo — não é aproximação nova, é a mesma, só aplicada à
+/// condição em vez de ao pronome).
+///
+/// "A "/"an "/"one or more " somem antes do sintagma normal por dois motivos:
+/// não mudam o CONJUNTO descrito, só a redação, e sem tirar "an " daqui "an
+/// equipped creature" nunca bateria com o caso especial de
+/// `parse_selector_phrase` (que exige o sintagma começar literalmente em
+/// "equipped "). Fica de fora de propósito quando o qualificador é só
+/// "creature": não há nada para filtrar ali (todo atacante e todo bloqueador
+/// já É criatura), e a frase sem esta função continua caindo em
+/// `self_compound`/`trim_event`, que já sabe cortar esse sufixo — tocar nela
+/// aqui só trocaria `Condition::Always` por um `Matches` sempre verdadeiro,
+/// sem mudar carta nenhuma.
+fn blocks_or_becomes_blocked_qualified(lower: &str) -> Option<(Cow<'_, str>, Condition)> {
+    let rest = lower.strip_prefix("whenever ~ blocks or becomes blocked by ")?;
+    let (qualifier, body) = rest.split_once(", ")?;
+    let bare = qualifier
+        .strip_prefix("a ")
+        .or_else(|| qualifier.strip_prefix("an "))
+        .or_else(|| qualifier.strip_prefix("one or more "))
+        .unwrap_or(qualifier);
+    if bare == "creature" || bare == "creatures" {
+        return None;
+    }
+    let selector = parse_selector_phrase(bare).ok()?;
+    // Dono explícito ("by a creature an opponent controls") não é campo de
+    // `Condition::Matches` — só `Filter` entra ali, e nenhuma carta desta
+    // amostra usa a forma com dono. Aceitar em silêncio jogaria a exigência
+    // fora; melhor recusar e deixar a carta reprovar do jeito de sempre.
+    if selector.owner_scope.is_some() {
+        return None;
+    }
+    let rewritten = format!("whenever ~ blocks or becomes blocked, {body}");
+    Some((Cow::Owned(rewritten), Condition::Matches(ObjRef::TriggerSource, selector.filter)))
 }
 
 /// "Whenever ~ deals combat damage to a creature, ..." — o TIPO do alvo não é
@@ -2508,5 +2557,77 @@ mod lexico_tests {
     #[test]
     fn one_or_more_creatures_attack_is_not_claimed_by_the_damage_rule() {
         assert!(nao_reconhecido("whenever one or more creatures you control attack, draw a card"));
+    }
+
+    // -----------------------------------------------------------------
+    // "Blocks or becomes blocked by <qualificador>" (29/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Ghost Hounds (carta real do catálogo): o qualificador da OUTRA
+    /// criatura do combate vira `intervening_if` sobre `TriggerSource`, e a
+    /// condição de disparo continua sendo o `Any` puro que `self_compound`
+    /// já montava. Sem esta regra a carta reprovava com o motivo "gatilho
+    /// 'whenever ~ blocks or becomes blocked'": `self_compound` via "by a
+    /// white creature" e não achava evento conhecido para essa metade.
+    #[test]
+    fn blocks_or_becomes_blocked_by_creature_com_cor_vira_condicao() {
+        let t = gatilho(
+            "whenever ~ blocks or becomes blocked by a white creature, ~ gains first strike until end of turn",
+        );
+        assert_eq!(
+            t.trigger,
+            TriggerCondition::Any(vec![
+                TriggerCondition::Blocks(self_sel()),
+                TriggerCondition::BecomesBlocked(self_sel()),
+            ])
+        );
+        // `parse_selector_phrase` lê "white creature" inteiro (adjetivo de cor
+        // + substantivo), diferente de `blocks_a_creature_qualified`, que só
+        // recebe o que vem depois de "with " — por isso o filtro aqui carrega
+        // os dois lados, não a cor sozinha.
+        assert_eq!(
+            t.intervening_if,
+            Condition::Matches(
+                ObjRef::TriggerSource,
+                Filter::And(vec![
+                    Filter::HasColor(mtg_core::mana::Color::White),
+                    Filter::HasType(CardType::Creature),
+                ])
+            )
+        );
+    }
+
+    /// Dwarven Soldier e Amphibious Kavu (cartas reais do catálogo): "one or
+    /// more X" e "X and/or Y" no qualificador não mudam o CONJUNTO, só a
+    /// redação — o "one or more" some antes do sintagma normal, e "and/or"
+    /// já é `Filter::Or` de sempre.
+    #[test]
+    fn blocks_or_becomes_blocked_com_um_ou_mais_e_disjuncao() {
+        let subtipo = gatilho(
+            "whenever ~ blocks or becomes blocked by one or more orcs, ~ gets +0/+2 until end of turn",
+        );
+        assert_eq!(
+            subtipo.intervening_if,
+            Condition::Matches(ObjRef::TriggerSource, Filter::HasSubtype("Orc".to_string()))
+        );
+
+        let cores = gatilho(
+            "whenever ~ blocks or becomes blocked by one or more blue and/or black creatures, ~ gets +3/+3 until end of turn",
+        );
+        let Condition::Matches(ObjRef::TriggerSource, Filter::Or(alts)) = cores.intervening_if
+        else {
+            panic!("qualificador com and/or não virou disjunção: {:?}", cores.intervening_if)
+        };
+        assert_eq!(alts.len(), 2);
+    }
+
+    /// "By a creature" sem qualificador nenhum continua pelo caminho de
+    /// sempre (`self_compound`/`trim_event`): nada a filtrar além do que o
+    /// próprio evento já garante, então `intervening_if` fica `Always`, não
+    /// um `Matches` redundante.
+    #[test]
+    fn blocks_or_becomes_blocked_sem_qualificador_continua_sem_condicao() {
+        let t = gatilho("whenever ~ blocks or becomes blocked by a creature, draw a card");
+        assert_eq!(t.intervening_if, Condition::Always);
     }
 }
