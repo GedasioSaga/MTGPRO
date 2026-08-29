@@ -1556,7 +1556,20 @@ pub(super) fn parse_condition(text: &str) -> Option<(Condition, Option<&'static 
             return Some((condition, Some(SELF_PHRASE)));
         }
     }
-    object_condition(t)
+    if let Some(found) = object_condition(t) {
+        return Some(found);
+    }
+    // "an artifact creature you control is attacking" (Sanwell, catálogo
+    // real): diferente de `object_condition`, o sujeito aqui não é um
+    // antecedente FIXO ("~"/"enchanted X") — é um CONJUNTO quantificado, e a
+    // condição certa é `Exists`, não `Matches`. Tentada por ÚLTIMO: só entra
+    // depois que toda forma fixa e impessoal acima já falhou, então nunca
+    // rouba frase que outro ramo já resolve.
+    let (subject, rest) = t.split_once(" is ")?;
+    let state = state_filter(rest.trim())?;
+    let mut selector = parse_selector_phrase(subject).ok()?;
+    selector.filter = Filter::And(vec![selector.filter, state]);
+    Some((Condition::Exists(selector), Some(SELF_PHRASE)))
 }
 
 /// "an artifact", "three or more artifacts", "no creatures", "exactly one
@@ -1740,7 +1753,7 @@ fn graveyard_existence_of(noun: &str) -> Option<Condition> {
 }
 
 /// "~ is untapped", "enchanted creature is green", "~ has seven or more quest
-/// counters on it".
+/// counters on it", "~ entered this turn".
 fn object_condition(t: &str) -> Option<(Condition, Option<&'static str>)> {
     if let Some((subject, rest)) = t.split_once(" is ") {
         let (obj, antecedent) = condition_subject(subject)?;
@@ -1750,6 +1763,18 @@ fn object_condition(t: &str) -> Option<(Condition, Option<&'static str>)> {
     if let Some((subject, rest)) = t.split_once(" has ") {
         let (obj, antecedent) = condition_subject(subject)?;
         return counter_condition(obj, rest.trim()).map(|c| (c, Some(antecedent)));
+    }
+    // "~ entered this turn" (Crew Captain, Thrasta, Zurgo and Ojutai) / "~
+    // entered the battlefield this turn" (Shardmage's Rescue, Keldon Strike
+    // Team) — sickness de invocação (CR 302.6) já é `Filter::SummoningSick`,
+    // e `engine/query.rs::matches_filter` já sabe testá-lo; faltava só o
+    // parser reconhecer a frase. Verbo "entered" (não "is"/"has"), por isso
+    // mora fora dos dois ramos acima em vez de dentro de `state_filter`.
+    for suffix in [" entered this turn", " entered the battlefield this turn"] {
+        if let Some(subject) = t.strip_suffix(suffix) {
+            return condition_subject(subject)
+                .map(|(obj, antecedent)| (Condition::Matches(obj, Filter::SummoningSick), Some(antecedent)));
+        }
     }
     None
 }
@@ -3048,5 +3073,167 @@ mod pt_e_restricao_de_combate_tests {
     fn recusa_restricao_de_combate_qualificada() {
         recusa("enchanted creature gets +3/+2 and can't attack alone");
         recusa("enchanted creature gets +2/+2 and can't attack you or planeswalkers you control");
+    }
+}
+
+/// Testes de 29/08/2026 (rodada de "during"/"as long as"): condição "~
+/// entered this turn" — CR 302.6, sickness de invocação já modelada por
+/// `Filter::SummoningSick` no motor. `object_condition` faltava só reconhecer
+/// o VERBO "entered" — os outros dois ramos da mesma função só leem "is"/
+/// "has".
+#[cfg(test)]
+mod entrou_neste_turno_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn compile(par: &str) -> StaticAbility {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a)]) => a.clone(),
+            other => panic!("não compilou como estática única: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Crew Captain (catálogo real): forma SUFIXO — "it" retoma "this
+    /// creature", já virado "~" pelo corpo antes do "as long as".
+    #[test]
+    fn indestrutivel_se_entrou_neste_turno() {
+        let a = compile("~ has indestructible as long as it entered this turn");
+        assert_eq!(a.modification, StaticMod::GrantKeywords(vec![Keyword::Indestructible]));
+        assert_eq!(a.condition, Condition::Matches(ObjRef::SelfObject, Filter::SummoningSick));
+    }
+
+    /// Thrasta, Tempest's Roar / Zurgo and Ojutai (catálogo real): mesma
+    /// forma, outra palavra-chave — prova que a condição não está amarrada a
+    /// "indestructible".
+    #[test]
+    fn hexproof_se_entrou_neste_turno() {
+        let a = compile("~ has hexproof as long as it entered this turn");
+        assert_eq!(a.modification, StaticMod::GrantKeywords(vec![Keyword::Hexproof]));
+        assert_eq!(a.condition, Condition::Matches(ObjRef::SelfObject, Filter::SummoningSick));
+    }
+
+    /// Shardmage's Rescue (catálogo real): forma PREFIXO, e o corpo fala de
+    /// OUTRO objeto (`enchanted creature`, o `Attached`) — a condição é sobre
+    /// a própria Aura, o efeito é sobre quem ela encanta. As duas metades não
+    /// precisam do mesmo antecedente.
+    #[test]
+    fn aura_concede_hexproof_se_ela_mesma_entrou_neste_turno() {
+        let a = compile("as long as ~ entered this turn, enchanted creature has hexproof");
+        assert_eq!(a.affects, Selector::battlefield(Filter::AttachedHost));
+        assert_eq!(a.modification, StaticMod::GrantKeywords(vec![Keyword::Hexproof]));
+        assert_eq!(a.condition, Condition::Matches(ObjRef::SelfObject, Filter::SummoningSick));
+    }
+
+    /// Keldon Strike Team (catálogo real): "entered the battlefield this
+    /// turn" por extenso, não a forma curta "entered this turn" — sufixo
+    /// diferente, mesmo `Filter`.
+    #[test]
+    fn keyword_plural_se_entrou_no_campo_neste_turno() {
+        let a = compile("as long as ~ entered the battlefield this turn, creatures you control have haste");
+        assert_eq!(a.affects, Selector::battlefield(Filter::HasType(CardType::Creature)).yours());
+        assert_eq!(a.modification, StaticMod::GrantKeywords(vec![Keyword::Haste]));
+        assert_eq!(a.condition, Condition::Matches(ObjRef::SelfObject, Filter::SummoningSick));
+    }
+
+    /// "it attacked this turn" / "it hasn't dealt damage yet" continuam sem
+    /// `Filter` correspondente no IR — recusar é o certo, não aproximar para
+    /// `SummoningSick`, que descreveria uma condição diferente da impressa.
+    #[test]
+    fn nao_confunde_com_outros_estados_de_turno() {
+        recusa("~ has indestructible as long as it attacked this turn");
+        recusa("~ has hexproof as long as it hasn't dealt damage yet");
+    }
+}
+
+/// Testes de 29/08/2026 (rodada de "during"/"as long as"): condição
+/// EXISTENCIAL sobre um CONJUNTO ("a Foo you control is BAR"), distinta de
+/// `object_condition` — aquela só resolve antecedente FIXO ("~"/"enchanted
+/// X"). `Condition::Exists` e `Filter::Attacking`/`Filter::Untapped` já
+/// existiam nos dois lados (parser teria de reconhecer, motor já executa);
+/// faltava a frase.
+#[cfg(test)]
+mod existe_um_no_estado_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn compile(par: &str) -> StaticAbility {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a)]) => a.clone(),
+            other => panic!("não compilou como estática única: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa: {par}"
+        );
+    }
+
+    /// Sanwell, Avenger Ace (catálogo real): "an artifact creature you
+    /// control is attacking" não é UM objeto fixo — é "existe algum". Errar
+    /// isso para `Matches` nem compilaria (`condition_subject` não conhece
+    /// sujeito comum nenhum), então o risco aqui é o oposto: não reconhecer.
+    #[test]
+    fn previne_dano_enquanto_existe_artefato_atacando() {
+        let a = compile(
+            "as long as an artifact creature you control is attacking, prevent all damage that would be dealt to ~",
+        );
+        let esperado = Selector::battlefield(Filter::And(vec![
+            Filter::And(vec![Filter::HasType(CardType::Artifact), Filter::HasType(CardType::Creature)]),
+            // `state_filter` sempre repõe "permanent" para o adjetivo solo
+            // ("attacking" -> "attacking permanent") — o mesmo caminho que já
+            // produz `Filter::And([Attacking, Any])` no teste de
+            // `object_condition` para "it's attacking" (ver `Filter::Any`
+            // sobrando dali). Documentado aqui em vez de reescrito porque
+            // simplificar essa reposição é mudar `state_filter` para todo
+            // chamador, fora do escopo desta rodada.
+            Filter::And(vec![Filter::Attacking, Filter::Any]),
+        ]))
+        .yours();
+        assert_eq!(a.condition, Condition::Exists(esperado));
+        assert_eq!(a.modification, StaticMod::PreventAllDamage);
+    }
+
+    /// Guarda contra rouba-frase: sujeito comum sem dono explícito não pode
+    /// virar seletor de jogador nenhum por acaso — "a creature is attacking"
+    /// (sem "you control") ainda tem de reconhecer, mas SEM travar o dono, e
+    /// isto prova que a ausência de "you control" não quebra a função nem
+    /// produz `owner_scope` inventado.
+    #[test]
+    fn sem_dono_explicito_nao_inventa_controlador() {
+        let a = compile("~ has hexproof as long as a creature is untapped");
+        let esperado = Selector::battlefield(Filter::And(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::And(vec![Filter::Untapped, Filter::Any]),
+        ]));
+        assert_eq!(a.condition, Condition::Exists(esperado));
+    }
+
+    /// Antecedente fixo continua indo por `object_condition`/`Matches`, não
+    /// por esta forma nova: garante que a ordem de tentativa (`object_condition`
+    /// primeiro) não regrediu nenhum dos testes antigos da família.
+    #[test]
+    fn antecedente_fixo_continua_sendo_matches_nao_exists() {
+        let a = compile("~ gets +4/+8 as long as ~ is untapped");
+        assert_eq!(
+            a.condition,
+            Condition::Matches(ObjRef::SelfObject, Filter::And(vec![Filter::Untapped, Filter::Any]))
+        );
+    }
+
+    /// Predicado que `state_filter` não reconhece continua reprovando — o
+    /// vocabulário fechado de `parse_condition` não vira mais permissivo por
+    /// causa desta forma nova.
+    #[test]
+    fn predicado_desconhecido_continua_recusando() {
+        recusa("~ gets +1/+1 as long as a creature you control is monstrous");
     }
 }
