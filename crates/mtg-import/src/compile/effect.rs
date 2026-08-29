@@ -538,6 +538,9 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     if let Some(effect) = creature_source_damage(s, t)? {
         return Ok(Some(effect));
     }
+    if let Some(effect) = that_creature_source_damage(s, t)? {
+        return Ok(Some(effect));
+    }
     if let Some(effect) = creature_damages_itself(s, t)? {
         return Ok(Some(effect));
     }
@@ -655,6 +658,42 @@ fn creature_source_damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
         }
     };
     deal_to(Value::PowerOf(source), victim, t).map(Some)
+}
+
+/// "Put a +1/+1 counter on target creature you control. Then that creature
+/// deals damage equal to its power to target creature you don't control."
+/// (Hunter's Edge, Domri's Ambush, Colossal Collision, Felling Blow — texto
+/// real, 29/08/2026): mesma família de [`creature_source_damage`], mas o
+/// SUJEITO é anáfora de um alvo que uma frase ANTERIOR desta mesma habilidade
+/// já colocou no coletor, não o sintagma "target creature you control"
+/// escrito de novo — a contagem já subiu na frase de cima, e é o MESMO alvo
+/// que causa o dano.
+///
+/// O texto sempre vem em DUAS frases separadas por ponto, a segunda abrindo
+/// com "Then" (maiúsculo antes da normalização): `split_sentences` corta no
+/// ponto, e a marca de ordem "then" chega aqui como o primeiro token, do
+/// mesmo jeito que [`unless_pays`] já descarta um "then" líder na oração
+/// principal. Descartado, porque o `Sequence` que `parse_effect_block` monta
+/// já ordena as duas frases sozinho.
+///
+/// Só "that creature" entra — o mesmo vocabulário fechado que
+/// [`parse_damage_value`] usa para "that card's power" via [`Targets::
+/// last_object`] — e só quando o último alvo de objeto já coletado é
+/// descrito como criatura: sem essa checagem um "that creature" sem
+/// antecedente de criatura apontaria para um objeto sem poder de criatura
+/// nenhum, e a carta jogaria dano fantasma.
+fn that_creature_source_damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let s = s.strip_prefix("then ").unwrap_or(s);
+    let Some(victim) = s.strip_prefix("that creature deals damage equal to its power to ") else {
+        return Ok(None);
+    };
+    let Some((index, description)) = t.last_object() else {
+        return Ok(None);
+    };
+    if !description.contains("creature") {
+        return Ok(None);
+    }
+    deal_to(Value::PowerOf(ObjRef::Target(index)), victim, t).map(Some)
 }
 
 /// "target creature deals damage to itself equal to its power" (Repentance,
@@ -1197,10 +1236,23 @@ fn parse_damage_value(phrase: &str, t: &Targets) -> Option<Value> {
             _ => None,
         };
     }
-    let parsed = parse_filter_phrase(p.strip_prefix("the number of ")?).ok()?;
-    let mut selector = Selector::battlefield(parsed.filter);
-    selector.owner_scope = parsed.owner;
-    Some(Value::Count(selector))
+    // Todo o resto do vocabulário de quantidade — contagem em campo, mão,
+    // cemitério, biblioteca ou exílio; marcador sobre um objeto; soma de duas
+    // parcelas; "twice"/"N times"; característica de OUTRO objeto via
+    // antecedente de gatilho — já existe em `amount::parse_amount`, chamado
+    // de seis arquivos diferentes. Antes desta linha esta função reescrevia
+    // sozinha só a fatia "the number of <filtro de campo>" do mesmo léxico, e
+    // toda quantidade de dano fora dessa forma reprovava mesmo quando o motor
+    // já sabia lê-la — era o motivo de mais de 70 cartas na amostra de
+    // "~ deals damage equal to the ..." (Time Bomb: "equal to the number of
+    // time counters on it"; Unerring Sling, Corpse Lunge, Fling: quantidade
+    // de custo adicional, que continuam reprovando porque o IR não tem
+    // referência ao objeto sacrificado/exilado como custo — ver
+    // `ficou_de_fora`). `.ok()` descarta o motivo específico de erro: quem
+    // chama já trata `None` como "não é esta frase" e deixa outro
+    // reconhecedor tentar, o mesmo contrato que esta função sempre teve.
+    // (29/08/2026)
+    parse_amount(p).ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -2728,6 +2780,171 @@ mod tests_and_sequence {
             0,
         );
         assert!(out.playable, "{:?}", out.reason);
+    }
+}
+
+/// Família "then that creature deals damage equal to its power to X"
+/// (`that_creature_source_damage`). Módulo próprio pelo mesmo motivo dos de
+/// cima: sessão paralela editando este arquivo na mesma rodada. (29/08/2026)
+#[cfg(test)]
+mod tests_that_creature_source_damage {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::ir::{Effect, ObjRef, Value};
+    use mtg_core::types::CounterKind;
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some("Sorcery".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Hunter's Edge, texto de oráculo real (conferido em `data/catalog.db`,
+    /// 29/08/2026): duas frases separadas por PONTO, a segunda abrindo com
+    /// "Then" — "that creature" retoma o alvo que a primeira frase já pôs no
+    /// campo de +1/+1.
+    #[test]
+    fn that_creature_reads_the_earlier_counter_target() {
+        let out = compile_card(
+            &spell(
+                "Hunter's Edge",
+                "{2}{G}",
+                "Put a +1/+1 counter on target creature you control. Then that creature deals damage equal to its power to target creature you don't control.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        assert_eq!(
+            steps[0],
+            Effect::AddCounters {
+                target: ObjRef::Target(0),
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::Const(1),
+            }
+        );
+        assert_eq!(
+            steps[1],
+            Effect::DealDamage { amount: Value::PowerOf(ObjRef::Target(0)), target: ObjRef::Target(1) }
+        );
+        assert_eq!(out.def.spell_targets.len(), 2);
+    }
+
+    /// TRAVA A RECUSA. O alvo da frase anterior é um ARTEFATO, não uma
+    /// criatura — "that creature" não pode apontar para um objeto sem poder
+    /// de criatura, e a carta continua reprovando em vez de causar dano
+    /// fantasma.
+    #[test]
+    fn that_creature_without_a_prior_creature_target_still_rejects() {
+        let out = compile_card(
+            &spell(
+                "Sem Criatura Antes",
+                "{2}{G}",
+                "Destroy target artifact. Then that creature deals damage equal to its power to any target.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "sem alvo de criatura antes não podia entrar jogável: {:?}", out.def.spell_effect);
+    }
+
+    /// TRAVA A RECUSA. Sem alvo nenhum antes, `last_object` devolve `None` e a
+    /// função tem de recusar, não usar um índice qualquer.
+    #[test]
+    fn that_creature_without_any_prior_target_still_rejects() {
+        let out = compile_card(
+            &spell(
+                "Sem Alvo Antes",
+                "{2}{G}",
+                "Then that creature deals damage equal to its power to any target.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "sem alvo nenhum antes não podia entrar jogável: {:?}", out.def.spell_effect);
+    }
+}
+
+/// Família da correção de [`parse_damage_value`]: a quantidade de
+/// "damage equal to X" delegada a `amount::parse_amount` em vez de um léxico
+/// próprio e mais pobre. Módulo próprio pelo mesmo motivo dos de cima.
+/// (29/08/2026)
+#[cfg(test)]
+mod tests_damage_value_shares_amount_vocabulary {
+    // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando
+    // a premissa falha. O atributo e interno ao modulo de teste, e nao do
+    // arquivo, para o codigo de producao acima seguir coberto pelo lint.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::ir::{Effect, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
+    use mtg_core::types::CardType;
+
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+
+    fn spell(name: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some("Sorcery".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// Spite of Mogis, texto de oráculo real (conferido em `data/catalog.db`,
+    /// 29/08/2026): "the number of instant and sorcery cards in your
+    /// graveyard" é zona (cemitério) e não campo de batalha — o léxico antigo
+    /// só sabia ler "the number of X" contra um seletor de CAMPO, e essa
+    /// quantidade reprovava mesmo com o motor já sabendo contar cemitério
+    /// (`amount::count_of`, usado por seis arquivos diferentes).
+    #[test]
+    fn number_of_cards_in_graveyard_now_reads_via_shared_vocabulary() {
+        let out = compile_card(
+            &spell(
+                "Spite of Mogis",
+                "{3}{B}{R}",
+                "Spite of Mogis deals damage to target creature equal to the number of instant and sorcery cards in your graveyard.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let expected = Selector {
+            zone: ZoneScope::Graveyard,
+            filter: Filter::Or(vec![
+                Filter::HasType(CardType::Instant),
+                Filter::HasType(CardType::Sorcery),
+            ]),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        };
+        assert_eq!(
+            out.def.spell_effect,
+            Some(Effect::DealDamage {
+                amount: Value::Count(expected),
+                target: ObjRef::Target(0),
+            })
+        );
     }
 }
 
