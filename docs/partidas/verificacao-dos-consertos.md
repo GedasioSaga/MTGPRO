@@ -1,0 +1,63 @@
+# Verificação dos consertos, jogando
+
+Cada conserto desta frente foi medido numa partida de verdade, com semente fixa,
+antes e depois. O que segue é o número, não a impressão.
+
+## Soft-lock de flashback
+
+`Coffin Purge` era oferecida mirando a si mesma no cemitério. O clique movia a
+carta para a pilha e a trazia de volta — sem lançar, sem gastar mana, sem
+mensagem — e o cardápio reaparecia idêntico.
+
+Semente 55, quatro assentos manuais, mesmos baralhos:
+
+| Movimento | Antes | Depois |
+|---|---|---|
+| `Graveyard → Stack` | 110 | 1 |
+| `Stack → Exile` | 0 | 1 |
+| `Hand → Battlefield` | 16 | 24 |
+
+O `Stack → Exile: 1` corrige o diagnóstico inicial: a regra de flashback
+(CR 702.34a) **sempre funcionou**. Ela nunca chegava a rodar, porque o
+lançamento era revertido antes dela. E com o loop fora do caminho, 50% mais
+permanentes chegaram ao campo — a partida tinha parado de gastar decisões em
+nada.
+
+Reproduzir o antigo: reverter o `options.retain(...)` em
+`cast::target_combinations`. O teste
+`magica_do_cemiterio_nao_se_oferece_como_proprio_alvo` falha nesse estado.
+
+## Rótulo de ataque
+
+Semente 77, quatro assentos manuais, seletor priorizando terreno → ataque →
+mágica. **63 turnos, 35 declarações de ataque, 37 danos a jogador, um jogador
+eliminado.**
+
+16 rótulos de ataque distintos, todos nomeando o defensor:
+
+```
+Atacar: Ghitu Lavarunner → 01-jazal-goldmane
+Atacar: Ghitu Lavarunner → 11-radha-heir-to-keld
+Atacar: Ghitu Lavarunner → 01-jazal-goldmane, Mountain Bandit → 05-bristly-bill-spine-sower
+```
+
+Antes do conserto, esses 16 chegavam à tela como **a mesma etiqueta**, e a
+escolha de contra quem atacar — a decisão mais importante do turno numa mesa de
+quatro — virava sorteio. O motor sempre ofereceu as opções separadas
+(`combat::attack_options`); quem as achatava era `human.rs::rotular`.
+
+## Eliminação
+
+No mesmo jogo, o assento 0 chegou a 0 de vida no turno 63, ficou com
+`hasLost=true`, e os outros três seguiram jogando (`outcome: Ongoing`, combate
+ainda resolvendo no mesmo turno). CR 104.3b e CR 800.4a valendo.
+
+## O que ainda não foi verificado jogando
+
+- **Concede** (`b94dd7e`): tem teste de unidade provando que uma
+  `Resposta::Conceder` pendente devolve `Action::Concede` na hora, mas ninguém
+  clicou no botão do dock numa partida real.
+- **CR 302.6 em habilidade de mana** (`4c0fb2c`): teste de unidade cobre os três
+  caminhos, sem partida.
+- **Rótulos de gatilho** (`b6305d5`): validado por teste direto em
+  `rotular`/`detalhe`/`perguntar`, sem ler o prompt renderizado na tela.
