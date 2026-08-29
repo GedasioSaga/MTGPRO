@@ -174,6 +174,37 @@ pub(super) fn predefined(name: &str) -> Option<TokenSpec> {
                 "{2}, Sacrifice this token: Scry 1, then draw a card.",
             )],
         ),
+        // Powerstone e Vibranium ficam de fora de propósito (28/08/2026,
+        // medido: 19+4 cartas). As duas têm "{T}: Add {C}. This mana can't be
+        // spent to cast a nonartifact spell.", e a restrição não é decorativa
+        // — é a diferença entre a ficha e um Mox liso. `ManaPool` (mana.rs)
+        // não guarda de onde cada mana veio nem o que ele pode pagar; sem
+        // isso, compilar só o "{T}: Add {C}" deixaria o bot gastar aquele
+        // mana em qualquer mágica, folga que a carta impressa não dá. Pedido
+        // de IR: um jeito de o pool lembrar mana com restrição de gasto (e
+        // `resolve_effect`/`cast` de checá-la), do mesmo tipo que
+        // `Effect::AddManaRestricted`/`ColorPool` já fazem para a COR — aqui a
+        // restrição é sobre o TIPO da mágica paga, não a cor produzida.
+        //
+        // Map fica de fora pelo mesmo motivo que qualquer carta com Explorar:
+        // "{1}, {T}, Sacrifice: Target creature you control explores" (5
+        // cartas) não tem `Effect` nenhum para CR 701.51 (virar a carta do
+        // topo, e condicionalmente comprar ou pôr +1/+1). Pedido de IR:
+        // `Effect::Explore`.
+        //
+        // Incubator fica de fora porque a ficha se TRANSFORMA num Construct
+        // cujo P/T nasce da contagem de marcadores +1/+1 que ela já tinha —
+        // `TokenSpec` não carrega uma segunda face (nem `Effect::Transform`
+        // sabe onde achar uma), e inventar o P/T final sem essa face seria
+        // imprimir uma ficha diferente.
+        //
+        // Junk (4 cartas) fica de fora porque a habilidade é "exile the top
+        // card of your library. You may play that card this turn" — nenhum
+        // `Effect` do IR modela "jogável fora da mão até o fim do turno"
+        // (impulso de compra). O motivo agregado é grande no relatório
+        // ("frase 'search your library and/or graveyard for'" e vizinhos
+        // deste mesmo formato aparecem em dezenas de outras cartas fora de
+        // ficha), então este é o pedido de IR de maior alcance dos quatro.
         _ => return None,
     };
     Some(spec)
