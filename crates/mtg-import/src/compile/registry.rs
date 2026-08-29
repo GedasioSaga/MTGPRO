@@ -239,6 +239,17 @@ pub(super) const SENTENCE_RULES: &[SentenceRule] = &[
     // `damage`, só para ficar perto da família de "then" que ela compartilha
     // (ver o comentário de `effect::if_then`). (29/08/2026)
     effect::if_then,
+    // "sacrifice it" / "sacrifice it unless ...": pronome de objeto na
+    // posição de sacrifício. Tem de vir ANTES de `parse_player_sentence` —
+    // aquela função trata tudo depois de "sacrifice " como FILTRO de escolha
+    // (a família comum, "sacrifice a creature") e propaga `Err` de
+    // `parse_filter_phrase("it")?` assim que o sintagma é um pronome,
+    // abortando a habilidade inteira antes de qualquer reconhecedor de
+    // objeto ter a chance. `effect_object::sacrifice_object` só desvia
+    // pronome ("it"/"him"/"her"/"he"/"she") e devolve `Ok(None)` para
+    // qualquer substantivo, então a ordem não tira carta nenhuma da família
+    // comum — só dá ao pronome uma saída que ele não tinha. (29/08/2026)
+    effect_object::sacrifice_object,
     effect_player::parse_player_sentence,
     effect_object::parse_object_sentence,
 ];

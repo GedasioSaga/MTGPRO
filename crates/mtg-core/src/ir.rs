@@ -758,6 +758,19 @@ pub enum Effect {
     Destroy { target: ObjRef, no_regeneration: bool },
     Exile { target: ObjRef, until_source_leaves: bool },
     Sacrifice { player: PlayerRef, count: Value, filter: Filter },
+    /// Sacrifica um objeto JÁ IDENTIFICADO, ao contrário de `Sacrifice` acima
+    /// (que sempre deixa um JOGADOR escolher entre uma quantidade e um
+    /// filtro). Existe para "Sacrifice it." / "Sacrifice ~ unless ..." (Tar
+    /// Pit Warrior, Rotting Giant — texto real, 29/08/2026): o objeto já foi
+    /// identificado por um alvo anterior ou pelo próprio gatilho, e `target`
+    /// aponta para ele via `ObjRef` — nunca via `Filter`, porque `Filter` não
+    /// tem variante de identidade para um `ObjRef` arbitrário (só
+    /// `Filter::IsSelf`, que é sempre a FONTE, nunca `Target(i)` nem
+    /// `TriggerObject`). O irmão exato de `Effect::DiscardObject` acima, pelo
+    /// mesmo motivo (CR 701.1, 701.8, 701.20a): quem sacrifica é o
+    /// CONTROLADOR DO OBJETO apontado, nunca o controlador do efeito — os
+    /// dois divergem sempre que a carta rouba ou mata algo alheio.
+    SacrificeObject { target: ObjRef },
     Tap { target: ObjRef },
     Untap { target: ObjRef },
     /// Não desvira no próximo passo de desvirar do controlador.
@@ -938,6 +951,7 @@ impl Effect {
             | CounterSpell { target, .. }
             | CopySpell { target, .. }
             | RegenerationShield { target }
+            | SacrificeObject { target }
             | GainControl { target, .. } => vec![target.clone()],
             Fight { a, b } => vec![a.clone(), b.clone()],
             AttachTo { equipment, target } => vec![equipment.clone(), target.clone()],
