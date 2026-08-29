@@ -627,6 +627,10 @@ fn retarget_to_trigger_source(effect: Effect) -> Effect {
             count: retarget_value(count),
             filter: retarget_filter(filter),
         },
+        // Mesmo motivo de `DiscardObject` acima: carrega um `ObjRef` livre, e
+        // o `match` exaustivo não deixaria passar sem decidir o que fazer com
+        // ele. (29/08/2026)
+        SacrificeObject { target } => SacrificeObject { target: retarget_obj(target) },
         Tap { target } => Tap { target: retarget_obj(target) },
         Untap { target } => Untap { target: retarget_obj(target) },
         Freeze { target } => Freeze { target: retarget_obj(target) },
@@ -833,6 +837,15 @@ fn event_object(cond: &TriggerCondition) -> Option<&Selector> {
         | T::Taps(s)
         | T::Untaps(s)
         | T::CounterAdded(s, _) => Some(s),
+        // Faltava — "Whenever ~ becomes the target of a spell or ability,
+        // sacrifice it." (Tar Pit Warrior, Phantom Beast, Illusionary
+        // Servant — texto real, 29/08/2026) reprovava com `objeto 'it'`
+        // mesmo depois de `effect_object::sacrifice_object` saber ler o
+        // pronome: o antecedente nunca chegava a ser empurrado porque este
+        // `match` não conhecia `BecomesTarget`. Mesmo acordo dos irmãos
+        // acima — `targeted` é o objeto do evento (CR 115.7), sempre `~`
+        // nesta forma (`self_becomes_target`).
+        T::BecomesTarget { targeted, .. } => Some(targeted),
         // Gatilho composto só oferece antecedente se TODAS as metades
         // trouxerem objeto: bastaria uma sem para o pronome ficar sem
         // referência justamente no disparo em que o motor não preenche nada.

@@ -623,8 +623,10 @@ fn produces_chosen_number(effect: &Effect) -> bool {
         | Effect::Discard { .. }
         | Effect::Mill { .. }
         | Effect::Sacrifice { .. }
+        | Effect::SacrificeObject { .. }
         | Effect::CreateToken { .. }
-        | Effect::AddCounters { .. } => true,
+        | Effect::AddCounters { .. }
+        | Effect::RemoveCounters { .. } => true,
         Effect::Sequence(list) => list.iter().any(produces_chosen_number),
         _ => false,
     }

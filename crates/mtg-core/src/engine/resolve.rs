@@ -284,6 +284,15 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             }
             note_produced(ctx, clamp_count(sacrificed));
         }
+        Effect::SacrificeObject { target } => {
+            let mut sacrificed = 0usize;
+            for obj in objects_of(game, target, ctx) {
+                if sacrifice_object(game, obj) {
+                    sacrificed += 1;
+                }
+            }
+            note_produced(ctx, clamp_count(sacrificed));
+        }
         Effect::Tap { target } => {
             for obj in objects_of(game, target, ctx) {
                 set_tapped(game, obj, true);
@@ -388,9 +397,20 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
         }
         Effect::RemoveCounters { target, kind, count } => {
             let n = value_of(game, count, ctx);
+            // A quantidade REMOVIDA, não a pedida (CR 122.1c): `change_counters`
+            // já recorta para o que havia em cada objeto, e é dela que "remove
+            // that many counters, draw that many cards" (Give // Take) fala —
+            // gravar `n` pedido faria a segunda frase agir sobre um número que
+            // o campo nunca teve.
+            let mut removed = 0i32;
             for obj in objects_of(game, target, ctx) {
-                change_counters(game, obj, kind, -n);
+                // `change_counters` devolve o delta APLICADO, que é <= 0 aqui
+                // porque `-n` é <= 0; negar de volta dá a contagem positiva
+                // que a frase seguinte espera (mesmo acordo de `note_produced`
+                // acima, sempre não-negativo).
+                removed += -change_counters(game, obj, kind, -n);
             }
+            note_produced(ctx, removed);
         }
         Effect::CantBeBlocked { target, duration } => {
             let objs = objects_of(game, target, ctx);
@@ -629,10 +649,12 @@ fn clamp_count(n: usize) -> i32 {
 /// segundo passo roda; um `Value` reavaliado ali devolve zero e a mágica não
 /// compra nada, sem erro nenhum aparecer.
 ///
-/// Produzem quantidade: comprar, descartar, moer, sacrificar, causar dano,
-/// ganhar e perder vida, pôr marcadores e criar fichas. Onde o número pedido e
-/// o realizado podem divergir (compra, descarte, moagem, sacrifício), o gravado
-/// é o **realizado**: é dele que a carta fala.
+/// Produzem quantidade: comprar, descartar, moer, sacrificar (por filtro ou
+/// por objeto já identificado), causar dano, ganhar e perder vida, pôr e
+/// remover marcadores, e criar fichas. Onde o número pedido e o realizado
+/// podem divergir (compra, descarte, moagem, sacrifício, remoção de
+/// marcador — CR 122.1c não deixa remover mais do que o objeto tem), o
+/// gravado é o **realizado**: é dele que a carta fala.
 ///
 /// Limite conhecido, e é contrato com quem compila: o valor é UM número, então
 /// só é fiel quando o passo produtor afeta um jogador só. "Cada jogador
@@ -1358,6 +1380,27 @@ fn sacrifice(
         done += 1;
     }
     done
+}
+
+/// Sacrifica um objeto JÁ IDENTIFICADO — irmã de [`sacrifice`] acima para
+/// "Sacrifice it.", "Sacrifice ~ unless ...": quem chama já sabe qual objeto
+/// (um alvo anterior, ou o próprio disparo), então não há escolha a pedir.
+///
+/// Quem sacrifica é o CONTROLADOR DO OBJETO, nunca o controlador da fonte do
+/// efeito (CR 701.20a) — os dois divergem sempre que a carta rouba ou mata
+/// algo alheio. Devolve se o sacrifício de fato aconteceu: falso quando o
+/// objeto já não está mais no campo de batalha (mudou de zona antes desta
+/// resolução, ou o `ObjRef` não resolveu nada).
+fn sacrifice_object(game: &mut Game, obj: ObjectId) -> bool {
+    let Some(state) = game.state.object(obj) else { return false };
+    if state.zone.kind != ZoneKind::Battlefield {
+        return false;
+    }
+    let controller = state.controller;
+    let owner = state.owner;
+    game.state.emit(GameEvent::Sacrificed { object: obj, controller });
+    turn::move_object(game, obj, ZoneId::graveyard(owner));
+    true
 }
 
 fn set_tapped(game: &mut Game, obj: ObjectId, tapped: bool) {
@@ -2791,5 +2834,112 @@ mod tests {
             "permanente do controlador não pode ser virado por oponente"
         );
         assert_eq!(game.state.extra_turns.len(), 1);
+    }
+
+    /// Recorte de "Slave of Bolas" ("Gain control of target creature. ...
+    /// Sacrifice it at the beginning of the next end step."): a criatura é de
+    /// P1 (dono), mas está sob controle de P0 quando é sacrificada — e a
+    /// FONTE do "sacrifice it" (aqui, `ctx.controller`) é de um terceiro
+    /// papel ainda, P1, simulando uma Aura presa à criatura antes dela ser
+    /// roubada. Três jogadores possíveis, e só um é o certo: `Effect::
+    /// SacrificeObject` existe exatamente porque `Effect::Sacrifice` (que só
+    /// sabe "um JOGADOR escolhe por filtro") não tem como expressar "quem
+    /// sacrifica é o controlador ATUAL de um objeto já identificado" — ver o
+    /// comentário da variante em `ir.rs`.
+    #[test]
+    fn sacrifice_object_sacrifica_pelo_controlador_do_objeto_nao_do_efeito() {
+        let mut game = game_with(Vec::new());
+        let obj = *turn::zone_objects(&game, ZoneId::library(PlayerId::P1))
+            .first()
+            .expect("biblioteca de teste sem objetos");
+        turn::move_object(&mut game, obj, ZoneId::BATTLEFIELD);
+        // Simula o roubo: o objeto continua sendo DE P1 (owner nunca muda de
+        // zona a zona), mas quem o CONTROLA agora é P0.
+        if let Some(o) = game.state.object_mut(obj) {
+            o.controller = PlayerId::P0;
+        }
+
+        let mut ctx = ctx_of(&game);
+        ctx.controller = PlayerId::P1;
+        ctx.targets = vec![TargetChoice::Object(obj)];
+
+        let cemiterio_p1_antes = turn::zone_objects(&game, ZoneId::graveyard(PlayerId::P1)).len();
+
+        resolve_effect(&mut game, &Effect::SacrificeObject { target: ObjRef::Target(0) }, &mut ctx);
+
+        assert!(
+            !game.state.battlefield().contains(obj),
+            "objeto sacrificado não pode continuar no campo de batalha"
+        );
+        assert_eq!(
+            turn::zone_objects(&game, ZoneId::graveyard(PlayerId::P1)).len(),
+            cemiterio_p1_antes + 1,
+            "objeto sacrificado vai para o cemitério do DONO (CR 400.7): P1, não P0"
+        );
+        assert!(
+            game.state.event_queue.iter().any(|e| matches!(
+                e,
+                GameEvent::Sacrificed { object, controller: PlayerId::P0 } if *object == obj
+            )),
+            "quem sacrifica é o CONTROLADOR DO OBJETO (P0), não o controlador do \
+             efeito (P1, em ctx.controller): {:?}",
+            game.state.event_queue
+        );
+    }
+
+    /// Recorte de "Give // Take" ("Remove all +1/+1 counters from target
+    /// creature or planeswalker. Draw that many cards."): a segunda frase
+    /// fala da quantidade REMOVIDA, não da pedida — e CR 122.1c não deixa
+    /// remover mais marcador do que o objeto tem. Pede a remoção de 5 num
+    /// objeto com só 2, e confere que a compra seguinte (`Value::
+    /// ChosenNumber`) tira exatamente 2 cartas, não 5 e não 0.
+    #[test]
+    fn remove_counters_conta_o_removido_nao_o_pedido() {
+        let mut game = game_with(Vec::new());
+        // UM objeto só (não `two_on_battlefield`): a compra que a segunda
+        // frase faz precisa de biblioteca com cartas sobrando, e um segundo
+        // objeto puxado à toa consumiria a carta que faltaria depois.
+        let obj = *turn::zone_objects(&game, ZoneId::library(PlayerId::P0))
+            .first()
+            .expect("biblioteca de teste sem objetos");
+        turn::move_object(&mut game, obj, ZoneId::BATTLEFIELD);
+        if let Some(o) = game.state.object_mut(obj) {
+            o.add_counter(CounterKind::PlusOnePlusOne, 2);
+        }
+
+        let mut ctx = ctx_of(&game);
+        ctx.controller = PlayerId::P0;
+        ctx.targets = vec![TargetChoice::Object(obj)];
+        let mao_antes = turn::zone_objects(&game, ZoneId::hand(PlayerId::P0)).len();
+
+        let effect = Effect::Sequence(vec![
+            Effect::RemoveCounters {
+                target: ObjRef::Target(0),
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::Const(5),
+            },
+            Effect::DrawCards { count: Value::ChosenNumber, player: PlayerRef::You },
+        ]);
+        resolve_effect(&mut game, &effect, &mut ctx);
+
+        assert_eq!(
+            game.state.object(obj).map(|o| o.counter(&CounterKind::PlusOnePlusOne)),
+            Some(0),
+            "os dois marcadores que existiam deviam ter sido removidos"
+        );
+        assert_eq!(
+            turn::zone_objects(&game, ZoneId::hand(PlayerId::P0)).len(),
+            mao_antes + 2,
+            "\"draw that many cards\" tem de comprar o REMOVIDO (2), não o PEDIDO (5)"
+        );
+        assert!(
+            game.state.event_queue.iter().any(|e| matches!(
+                e,
+                GameEvent::CountersRemoved { object, kind: CounterKind::PlusOnePlusOne, amount: 2 }
+                    if *object == obj
+            )),
+            "evento de remoção precisa registrar o delta APLICADO (2), não o pedido (5): {:?}",
+            game.state.event_queue
+        );
     }
 }

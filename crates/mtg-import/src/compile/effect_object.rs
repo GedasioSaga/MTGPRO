@@ -283,6 +283,50 @@ pub(super) fn attach(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     Ok(Some(Effect::AttachTo { equipment, target }))
 }
 
+/// "Sacrifice it." / "Sacrifice ~ unless ..." (por dentro do `main` que
+/// `effect::unless_pays` recompila) — pronome de objeto na posição de
+/// sacrifício.
+///
+/// Regra de despacho, não de família: mora aqui (não em `effect_player.rs`,
+/// onde vive o resto do vocabulário de "sacrifice") e entra em
+/// `registry::SENTENCE_RULES` ANTES de `effect_player::parse_player_sentence`
+/// de propósito. Aquela função trata tudo depois de "sacrifice " como FILTRO
+/// de escolha ("sacrifice a creature", "sacrifice two lands" — a família
+/// comum, muito maior que esta) e propaga `Err` de
+/// `parse_filter_phrase("it")?` assim que o sintagma é um pronome, abortando
+/// a habilidade inteira antes de qualquer reconhecedor de objeto ter a chance
+/// (Tar Pit Warrior, Rotting Giant — texto real, 29/08/2026).
+///
+/// Só desvia pronome de objeto ("it"/"him"/"her"/"he"/"she") — nunca um
+/// substantivo, que continua caindo para a família comum via `Ok(None)`. CR
+/// 701.20a: quem sacrifica é o CONTROLADOR DO OBJETO já identificado, nunca
+/// quem controla o efeito; por isso o IR é `Effect::SacrificeObject
+/// { target }`, resolvido pela MESMA anáfora (`parse_object_phrase`) que
+/// "destroy it"/"exile it" já usam logo abaixo — não um `ObjRef::TriggerObject`
+/// fixo, que seria infiel sempre que o gatilho não for sobre a própria fonte
+/// ("Whenever a creature dies, sacrifice it" aponta para quem morreu, não
+/// para a fonte).
+pub(super) fn sacrifice_object(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    for verb in ["sacrifice ", "sacrifices "] {
+        let Some(rest) = s.strip_prefix(verb) else { continue };
+        if !is_sacrifice_pronoun(rest) {
+            return Ok(None);
+        }
+        let target = parse_object_phrase(rest, t)?;
+        return Ok(Some(Effect::SacrificeObject { target }));
+    }
+    Ok(None)
+}
+
+/// "it"/"him"/"her"/"he"/"she" — mesmo léxico de `selector::is_it_pronoun`
+/// (privado àquele arquivo), duplicado aqui porque é a única checagem que
+/// este arquivo precisa dele: filtra ANTES de chamar `parse_object_phrase`,
+/// para não roubar "sacrifice a creature" (substantivo, não pronome) da
+/// família comum em `effect_player::sacrifice`.
+fn is_sacrifice_pronoun(phrase: &str) -> bool {
+    matches!(phrase, "it" | "him" | "her" | "he" | "she")
+}
+
 pub(super) fn destroy(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     let Some(rest) = s.strip_prefix("destroy ") else {
         return Ok(None);
@@ -2633,6 +2677,90 @@ mod tests {
                 toughness: Value::Count(selector),
                 duration: mtg_core::ir::Duration::EndOfTurn,
             }
+        );
+    }
+
+    // -----------------------------------------------------------------
+    // "Sacrifice it." — pronome de objeto em posição de sacrifício (29/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Tar Pit Warrior (catálogo real): "it" retoma a própria fonte, via o
+    /// antecedente que o gatilho de "torna-se alvo" empurra. Antes desta
+    /// rodada a carta reprovava com `substantivo 'it'` — `parse_filter_phrase`
+    /// tratando o pronome como se fosse o substantivo de um filtro de escolha.
+    #[test]
+    fn sacrifice_it_retoma_a_propria_fonte_via_gatilho() {
+        let out = super::super::compile_card(
+            &permanent(
+                "Tar Pit Warrior",
+                "Creature — Elemental Warrior",
+                "When this creature becomes the target of a spell or ability, sacrifice it.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Ability::Triggered(trig)) = out.def.abilities.first() else {
+            panic!("esperava gatilho: {:?}", out.def.abilities);
+        };
+        assert_eq!(trig.effect, Effect::SacrificeObject { target: ObjRef::TriggerObject });
+    }
+
+    /// Rotting Giant (catálogo real): "sacrifice it unless you exile a card
+    /// from your graveyard" — o pronome chega até aqui de dentro do `main`
+    /// que `effect::unless_pays` recompila, então prova as DUAS metades da
+    /// costura ao mesmo tempo: a recursão de `unless_pays` continua achando
+    /// "sacrifice it" (não só "sacrifice ~") como preço pagável, e o gatilho
+    /// composto "attacks or blocks" ainda empurra antecedente (`T::Any` em
+    /// `event_object`, que já existia).
+    #[test]
+    fn sacrifice_it_unless_recompila_por_dentro_do_unless_pays() {
+        let out = super::super::compile_card(
+            &permanent(
+                "Rotting Giant",
+                "Creature — Zombie Giant",
+                "Whenever this creature attacks or blocks, sacrifice it unless you exile a card from your graveyard.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Ability::Triggered(trig)) = out.def.abilities.first() else {
+            panic!("esperava gatilho: {:?}", out.def.abilities);
+        };
+        assert_eq!(
+            trig.effect,
+            Effect::UnlessPays {
+                who: PlayerRef::You,
+                cost: Cost::ExileFromGraveyard(1, Filter::Any),
+                otherwise: Box::new(Effect::SacrificeObject { target: ObjRef::TriggerObject }),
+            }
+        );
+    }
+
+    /// Guarda de regressão: `sacrifice_object` só desvia PRONOME
+    /// ("it"/"him"/"her"/"he"/"she"). Um substantivo continua caindo para a
+    /// família comum (`effect_player::sacrifice`), que é FILTRO de escolha —
+    /// a ordem nova em `registry::SENTENCE_RULES` não pode roubar esta forma,
+    /// muito mais comum que a de pronome.
+    #[test]
+    fn sacrifice_por_filtro_continua_intacto() {
+        let out = super::super::compile_card(
+            &permanent(
+                "Sacrifício de Prova",
+                "Artifact",
+                "{1}, Sacrifice a creature: Draw a card.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Ability::Activated(act)) = out.def.abilities.first() else {
+            panic!("esperava ativada: {:?}", out.def.abilities);
+        };
+        assert_eq!(
+            act.cost,
+            Cost::Composite(vec![
+                Cost::Mana(vec![ManaSymbol::Generic(1)]),
+                Cost::Sacrifice(1, Filter::HasType(CardType::Creature)),
+            ])
         );
     }
 
