@@ -1866,7 +1866,9 @@ mod tests_that_many {
     // a premissa falha. O atributo e interno ao modulo de teste, e nao do
     // arquivo, para o codigo de producao acima seguir coberto pelo lint.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
-    use mtg_core::ir::{Effect, PlayerRef, Value};
+    use mtg_core::card::Ability;
+    use mtg_core::ir::{Effect, ObjRef, PlayerRef, Value};
+    use mtg_core::types::CounterKind;
 
     use crate::compile::compile_card;
     use crate::scryfall::ScryfallCard;
@@ -1945,13 +1947,22 @@ mod tests_that_many {
         );
     }
 
-    /// RECUSA — Ageless Entity, texto real: "that many" aqui é o tanto de vida
-    /// ganho no EVENTO que disparou o gatilho, não um passo anterior desta
-    /// resolução (a habilidade só tem ESTE passo). Sem antecedente, o sinal
-    /// nunca liga, e a carta continua reprovando pelo mesmo motivo de antes
-    /// desta rodada — não pode silenciosamente virar "ganha 0 marcadores".
+    /// Ageless Entity, texto real: "that many" aqui é o tanto de vida GANHA no
+    /// EVENTO que disparou o gatilho — não um passo anterior desta resolução
+    /// (a habilidade só tem ESTE passo, então `ChosenNumber` nunca ligava).
+    ///
+    /// Antes da rodada que ligou `Value::TriggerAmount` a
+    /// `TriggerContext::amount` (29/08/2026), esta carta reprovava — e a
+    /// recusa era o resultado CERTO até então: sem uma variante que lesse a
+    /// magnitude do evento, deixar compilar teria significado "ganha 0
+    /// marcadores" em silêncio, que é pior que não jogar a carta. Agora que a
+    /// costura texto → IR → execução existe (`TriggerCondition::LifeGained`
+    /// carrega a magnitude, `trigger::trigger_carries_magnitude` liga o sinal,
+    /// `that_quantity` em `amount.rs` emite `Value::TriggerAmount`), a carta
+    /// tem de compilar E o número tem de vir do evento, não de `ChosenNumber`
+    /// nem do poder/resistência de `~`.
     #[test]
-    fn gatilho_sem_passo_anterior_continua_recusado() {
+    fn gatilho_de_vida_ganha_le_a_magnitude_do_evento() {
         let out = compile_card(
             &card(
                 "Probe Ageless Entity",
@@ -1961,7 +1972,40 @@ mod tests_that_many {
             ),
             0,
         );
-        assert!(!out.playable, "gatilho sem passo anterior não pode virar jogável");
+        assert!(out.playable, "{:?}", out.reason);
+        let efeito = match out.def.abilities.iter().find(|a| matches!(a, Ability::Triggered(_))) {
+            Some(Ability::Triggered(t)) => &t.effect,
+            _ => panic!("carta sem habilidade disparada: {:?}", out.def.abilities),
+        };
+        assert_eq!(
+            *efeito,
+            Effect::AddCounters {
+                target: ObjRef::SelfObject,
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::TriggerAmount,
+            },
+            "o marcador colocado tem de vir da magnitude do evento de vida ganha"
+        );
+    }
+
+    /// RECUSA — a MESMA forma de Ageless Entity, mas dita como mágica solta,
+    /// sem gatilho nenhum ao redor: sem evento, não há magnitude nenhuma para
+    /// `Value::TriggerAmount` ler, e o compilador não pode inventar uma. Este
+    /// teste tranca que `trigger_carries_magnitude`/`allow_trigger_amount`
+    /// (`trigger.rs`) só ligam o sinal DENTRO de corpo de gatilho — nunca para
+    /// o vocabulário geral de `parse_amount`.
+    #[test]
+    fn that_many_fora_de_gatilho_continua_recusado() {
+        let out = compile_card(
+            &card(
+                "Probe That Many Solta",
+                "Sorcery",
+                "{1}{W}",
+                "Put that many +1/+1 counters on target creature.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "'that many' sem gatilho nem passo anterior não pode virar jogável");
     }
 
     /// RECUSA — Awaken the Erstwhile, texto real: "each player" produz um

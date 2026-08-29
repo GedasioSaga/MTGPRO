@@ -203,6 +203,32 @@ pub enum Value {
     /// `CardsInHandOf(You)` depois do descarte devolveria zero, e a mágica
     /// compraria nada sem sinal nenhum de erro.
     ChosenNumber,
+    /// A magnitude do EVENTO que disparou o gatilho — o dano de "sempre que ~
+    /// sofrer dano, ela causa aquele tanto de dano a qualquer alvo" (Boros
+    /// Reckoner), a vida ganha/perdida do evento, quantos marcadores acabaram
+    /// de ser colocados.
+    ///
+    /// **Não é [`ChosenNumber`](Value::ChosenNumber), mesmo as duas às vezes
+    /// nascendo do mesmo texto "that much".** `ChosenNumber` lê o número
+    /// PRODUZIDO por uma frase anterior desta MESMA resolução
+    /// (`engine/resolve.rs::note_produced`); esta variante lê
+    /// `TriggerContext::amount` (`state.rs`), gravado no instante em que o
+    /// EVENTO disparou o gatilho — antes da resolução começar, e sem passo
+    /// anterior nenhum. Confundir as duas compila e devolve o número errado em
+    /// silêncio: Boros Reckoner tomaria dano e o efeito devolveria zero,
+    /// porque nenhuma frase anterior "produziu" nada nesta resolução — o
+    /// número inteiro já estava no evento que passou antes de a habilidade
+    /// sequer entrar na pilha.
+    ///
+    /// Quem grava é `engine/triggers.rs::match_condition`, só nas famílias de
+    /// `TriggerCondition` que carregam magnitude de verdade (dano, marcador,
+    /// vida — nunca compra/descarte/terreno jogado, que preenchem o mesmo
+    /// campo com 1 fixo, não com a grandeza do evento); quem lê é
+    /// `engine/query.rs::eval_value`. Fora de corpo de gatilho — mágica solta
+    /// com "that much" — o compilador nunca emite esta variante: não há
+    /// evento nenhum de onde tirar o número, e o motor devolveria 0 de um
+    /// `TriggerContext` vazio, silenciando a mágica inteira.
+    TriggerAmount,
     Add(Box<Value>, Box<Value>),
     Sub(Box<Value>, Box<Value>),
     Mul(Box<Value>, Box<Value>),

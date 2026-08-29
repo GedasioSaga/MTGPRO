@@ -73,6 +73,14 @@ pub(super) fn parse_triggered(lower: &str, original: &str) -> Parsed<Vec<Ability
     // "that player discards a card" compilar e não fazer NADA em partida.
     // Cada habilidade tem sua própria `Targets`, então o sinal não vaza.
     targets.mark_trigger_body();
+    // "That much"/"that many" sem passo anterior nesta resolução só pode
+    // significar a magnitude do EVENTO que disparou o gatilho (Boros
+    // Reckoner) quando a própria condição de disparo carrega essa magnitude —
+    // ver `trigger_carries_magnitude` e `amount::that_quantity`. Como
+    // `_antecedent` acima, o sinal vale só enquanto o corpo desta habilidade
+    // está sendo compilado.
+    let _trigger_amount =
+        trigger_carries_magnitude(&trigger).then(super::amount::allow_trigger_amount);
     let effect = parse_effect_block(body, &mut targets)?;
     // "That creature" num gatilho de bloqueio nomeia a OUTRA criatura do
     // combate, nunca a fonte — mas `selector.rs` só sabe resolver antecedente
@@ -519,6 +527,39 @@ fn self_combat_condition(cond: &TriggerCondition) -> bool {
     }
 }
 
+/// A condição de disparo grava, em `TriggerContext::amount`
+/// (`engine/triggers.rs::match_condition`), um número que é de fato a
+/// MAGNITUDE do evento — não uma presença fixa. Só cinco famílias: dano
+/// causado/recebido, marcador colocado, vida ganha/perdida.
+///
+/// `CardDrawn`/`CardDiscarded`/`LandPlayed` também preenchem `amount`, mas com
+/// `1` fixo (`triggers.rs::player_ctx`, chamado com `1` literal) — ligar o
+/// sinal ali deixaria "that many" compilar para um valor que NUNCA varia
+/// disfarçado de dinâmico, e a carta pareceria fiel sem ser: "whenever you
+/// draw a card, ... that many ..." sempre seria 1, o que é só outro jeito de
+/// escrever `Const(1)` e nenhuma carta real do catálogo lê assim.
+///
+/// `Any` (gatilho composto) só libera o sinal se TODAS as metades carregarem
+/// magnitude — mesma exigência de [`event_object`]: uma metade sem magnitude
+/// dispararia com `amount` zerado e "that much" mentiria zero em silêncio.
+fn trigger_carries_magnitude(cond: &TriggerCondition) -> bool {
+    fn leg(c: &TriggerCondition) -> bool {
+        matches!(
+            c,
+            TriggerCondition::DealsCombatDamage(_)
+                | TriggerCondition::DealsCombatDamageToPlayer(_)
+                | TriggerCondition::DealtDamage(_)
+                | TriggerCondition::CounterAdded(_, _)
+                | TriggerCondition::LifeGained(_)
+                | TriggerCondition::LifeLost(_)
+        )
+    }
+    match cond {
+        TriggerCondition::Any(list) => !list.is_empty() && list.iter().all(leg),
+        other => leg(other),
+    }
+}
+
 /// Troca `ObjRef::TriggerObject` por `ObjRef::TriggerSource` em toda a árvore
 /// de um efeito já compilado.
 ///
@@ -782,7 +823,7 @@ fn retarget_value(value: Value) -> Value {
         Value::Neg(a) => Value::Neg(Box::new(retarget_value(*a))),
         Value::Max(a, b) => Value::Max(Box::new(retarget_value(*a)), Box::new(retarget_value(*b))),
         Value::Min(a, b) => Value::Min(Box::new(retarget_value(*a)), Box::new(retarget_value(*b))),
-        other @ (Value::Const(_) | Value::X | Value::ChosenNumber) => other,
+        other @ (Value::Const(_) | Value::X | Value::ChosenNumber | Value::TriggerAmount) => other,
     }
 }
 

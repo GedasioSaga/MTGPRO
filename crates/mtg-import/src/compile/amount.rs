@@ -143,6 +143,19 @@ fn parse_dynamic_amount(t: &str) -> Option<Parsed<Value>> {
 /// fim), não por lista de verbos: o produzido é o mesmo valor não importa se a
 /// carta descartou, moeu ou sacrificou, e o meio da frase ("as they discarded",
 /// "as was milled") nunca muda o `Value` que sai daqui. (28/08/2026)
+/// A forma "this way" (com o passo produtor escrito por extenso) só pode ser
+/// [`Value::ChosenNumber`]: ela nomeia explicitamente algo que já aconteceu
+/// NESTA resolução ("descartou desta forma", "foi causado desta forma"), e a
+/// única fonte que essa referência conhece é `note_produced`. As formas
+/// "that many"/"that much" sem "this way" são ambíguas — o mesmo texto serve
+/// para "aquela quantidade que a frase anterior produziu" (Heartwarming
+/// Redemption) e para "a magnitude do evento que disparou este gatilho"
+/// (Boros Reckoner: "Whenever ~ is dealt damage, it deals that much damage to
+/// any target" — sem frase anterior nenhuma produzindo nada). Por isso, só
+/// para as formas bare, `chosen_number_available` vence quando os dois sinais
+/// estão ligados (o passo produtor, quando existe, é mais específico e mais
+/// próximo do texto que o pronome que a evento do disparo) e
+/// `trigger_amount_available` é o fallback.
 fn that_quantity(t: &str) -> Option<Parsed<Value>> {
     if matches!(t, "the life lost this way" | "the damage dealt this way")
         || (t.starts_with("as many ") && t.ends_with(" this way"))
@@ -153,7 +166,10 @@ fn that_quantity(t: &str) -> Option<Parsed<Value>> {
     if !matches!(bare, "that many" | "that much") {
         return None;
     }
-    chosen_number_available().then_some(Ok(Value::ChosenNumber))
+    if chosen_number_available() {
+        return Some(Ok(Value::ChosenNumber));
+    }
+    trigger_amount_available().then_some(Ok(Value::TriggerAmount))
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +209,41 @@ pub(super) fn allow_chosen_number() -> ChosenNumberSource {
 
 fn chosen_number_available() -> bool {
     CHOSEN_NUMBER_SOURCE.with(|cell| cell.get())
+}
+
+// ---------------------------------------------------------------------------
+// Sinal de "o corpo deste gatilho tem magnitude de evento" — ver `that_quantity`.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// Verdadeiro só enquanto a frase que está sendo compilada vive dentro do
+    /// corpo de um gatilho cuja `TriggerCondition` grava a magnitude do evento
+    /// em `TriggerContext::amount` (dano, marcador, vida — ver
+    /// `trigger::trigger_carries_magnitude`). Quem liga é `trigger::parse_triggered`,
+    /// antes de compilar o corpo; uma mágica solta, ou o corpo de um gatilho
+    /// que não carrega magnitude, nunca vê este sinal ligado.
+    static TRIGGER_AMOUNT_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// RAII do sinal acima — mesmo padrão de [`ChosenNumberSource`]/`TriggerAntecedent`
+/// (`selector.rs`): liga na criação, restaura o valor de ANTES ao sair de
+/// escopo (não desliga incondicionalmente, para gatilho aninhado dentro de
+/// outro corpo não vazar o desligamento para fora).
+pub(super) struct TriggerAmountSource(bool);
+
+impl Drop for TriggerAmountSource {
+    fn drop(&mut self) {
+        TRIGGER_AMOUNT_SOURCE.with(|cell| cell.set(self.0));
+    }
+}
+
+pub(super) fn allow_trigger_amount() -> TriggerAmountSource {
+    let previous = TRIGGER_AMOUNT_SOURCE.with(|cell| cell.replace(true));
+    TriggerAmountSource(previous)
+}
+
+fn trigger_amount_available() -> bool {
+    TRIGGER_AMOUNT_SOURCE.with(|cell| cell.get())
 }
 
 /// "its power", "that creature's toughness", "~'s mana value" — característica

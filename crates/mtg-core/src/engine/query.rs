@@ -533,6 +533,12 @@ pub fn eval_value(game: &Game, v: &Value, ctx: &EvalCtx) -> i32 {
                 acc.saturating_add(clamp_len(zone_objects(game, ZoneId::hand(id)).len()))
             }),
         Value::ChosenNumber => ctx.chosen_number,
+        // A magnitude do evento que disparou o gatilho (dano, vida,
+        // marcadores) — gravada por `engine/triggers.rs::match_condition`
+        // antes da resolução começar, nunca recalculada aqui. Ver o
+        // comentário de `Value::TriggerAmount` para a distinção com
+        // `ChosenNumber`, que lê um campo diferente do mesmo `EvalCtx`.
+        Value::TriggerAmount => ctx.trigger.amount,
         Value::Add(a, b) => eval_value(game, a, ctx).saturating_add(eval_value(game, b, ctx)),
         Value::Sub(a, b) => eval_value(game, a, ctx).saturating_sub(eval_value(game, b, ctx)),
         Value::Mul(a, b) => eval_value(game, a, ctx).saturating_mul(eval_value(game, b, ctx)),
@@ -826,9 +832,12 @@ mod tests {
     // arquivo, para o codigo de producao acima seguir coberto pelo lint.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use crate::card::{Ability, CardDatabase, CardDef, StaticAbility, StaticMod};
-    use crate::engine::{GameConfig, PlayerConfig};
+    use crate::card::{Ability, CardDatabase, CardDef, StaticAbility, StaticMod, TriggerCondition, TriggeredAbility};
+    use crate::engine::damage::{Damage, DamageTarget};
+    use crate::engine::{damage, stack, triggers, GameConfig, PlayerConfig};
+    use crate::event::DamageKind;
     use crate::ids::CardDefId;
+    use crate::ir::Effect;
     use crate::mana::{Color, ManaCost, ManaSymbol};
     use crate::types::{CardType, CounterKind, Rarity, TypeLine};
     use rand::SeedableRng;
@@ -1380,5 +1389,89 @@ mod tests {
         assert!(!matches_filter(&game, fantasma, &Filter::creature(), &ctx));
         assert!(!can_be_targeted(&game, fantasma, None, PlayerId::P0));
         assert!(layers::characteristics(&game, fantasma).is_none());
+    }
+
+    /// Prova de execução ponta a ponta de `Value::TriggerAmount`: um dano de
+    /// verdade acontece (`damage::deal`), o motor detecta o gatilho
+    /// (`triggers::collect`), a habilidade sobe à pilha
+    /// (`stack::put_triggers_on_stack`) e resolve (`stack::resolve_top`) —
+    /// exatamente o caminho de Boros Reckoner ("Whenever ~ is dealt damage, it
+    /// deals that much damage to any target", simplificado aqui para um
+    /// jogador fixo, porque o que este teste prova é o NÚMERO, não a escolha
+    /// de alvo).
+    ///
+    /// O dano recebido (5) é escolhido diferente do poder impresso da
+    /// criatura (2) de propósito: se a costura estivesse errada e lesse
+    /// `Value::ChosenNumber` (campo `chosen_number`, nunca setado por um
+    /// disparo de gatilho) o resultado seria 0; se lesse `PowerOf(SelfObject)`
+    /// por engano, seria 2. Só a leitura certa de `TriggerContext::amount`
+    /// devolve 5.
+    #[test]
+    fn gatilho_de_dano_recebido_devolve_a_magnitude_do_evento_nao_zero_nem_o_poder() {
+        let mut reckoner = card(0, "Reckoner de Teste", vec![CardType::Creature], Some((2, 2)));
+        reckoner.abilities.push(Ability::Triggered(TriggeredAbility {
+            trigger: TriggerCondition::DealtDamage(Selector::battlefield(Filter::IsSelf)),
+            intervening_if: Condition::Always,
+            targets: Vec::new(),
+            effect: Effect::DealDamageToPlayer {
+                amount: Value::TriggerAmount,
+                player: PlayerRef::Opponents,
+            },
+            optional: false,
+            once_per_turn: false,
+            triggers_from_graveyard: false,
+            text: "Whenever ~ is dealt damage, it deals that much damage to any target."
+                .to_string(),
+        }));
+        let mut game = game_with(vec![reckoner], 8);
+        // Fonte do dano: qualquer outro objeto do jogo, controlado pelo
+        // oponente — o teste não depende de quem causou, só de quanto.
+        let fonte_do_dano = nth(&game, PlayerId::P0, CardDefId(0), 1);
+        let reckoner_id = take(&mut game, PlayerId::P0, CardDefId(0));
+        battlefield(&mut game, reckoner_id, 1);
+
+        let Some(vida_antes) = game.state.players.get(PlayerId::P1.index()).map(|p| p.life) else {
+            panic!("P1 não existe no estado de teste")
+        };
+
+        damage::deal(
+            &mut game,
+            &[Damage {
+                source: fonte_do_dano,
+                controller: Some(PlayerId::P1),
+                target: DamageTarget::Object(reckoner_id),
+                amount: 5,
+                kind: DamageKind::Noncombat,
+                deathtouch: false,
+                lifelink: false,
+                colors: ColorSet::COLORLESS,
+            }],
+        );
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "tomar dano precisa disparar exatamente um gatilho de Reckoner de Teste"
+        );
+        stack::put_triggers_on_stack(&mut game);
+
+        let mut guard = 0;
+        while !game.state.stack.is_empty() {
+            guard += 1;
+            assert!(guard < 10, "pilha não esvaziou");
+            stack::resolve_top(&mut game);
+        }
+
+        let Some(vida_depois) = game.state.players.get(PlayerId::P1.index()).map(|p| p.life)
+        else {
+            panic!("P1 não existe no estado de teste")
+        };
+        assert_eq!(
+            vida_antes - vida_depois,
+            5,
+            "o efeito tem de devolver a MAGNITUDE do evento (5 de dano recebido), \
+             não 0 (bug de ChosenNumber, nunca setado por disparo de gatilho) \
+             nem 2 (bug de ler o poder impresso da criatura)"
+        );
     }
 }
