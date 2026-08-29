@@ -65,6 +65,14 @@ pub enum Resposta {
     /// (cuidado c do defeito 11: parada é por assento, e um cliente só
     /// controla o próprio).
     ArmarParada { passo: mtg_core::event::Step, armar: bool },
+    /// Pedido de desistência (defeito "concede-nao-concede",
+    /// `docs/partidas/interface.md`, achado 3). Igual a `ArmarParada`, NÃO é
+    /// resposta a uma pergunta em aberto — não carrega `seq` nem fecha a
+    /// pergunta corrente. `routes.rs` só encaminha depois de confirmar que
+    /// `seat` é o assento humano desta mesa (mesma checagem de `ArmStop`).
+    /// Sem carga: só existe UM assento por `HumanAgent`, e é sempre o dele
+    /// mesmo que se desiste.
+    Conceder,
 }
 
 /// O que `routes.rs` entrega a `sim` para ligar um assento ao socket.
@@ -139,6 +147,15 @@ pub struct HumanAgent {
     /// chave. `mtg_core::event::Step` é `Copy + Hash + Eq` (`event.rs`), o
     /// `HashSet` compara por valor.
     paradas_armadas: HashSet<mtg_core::event::Step>,
+    /// Pedido de desistência ainda não atendido (defeito
+    /// "concede-nao-concede"). Fica `true` desde a `Resposta::Conceder` até
+    /// `decide` conseguir devolver `Action::Concede` — o que só é possível
+    /// quando ela está em `legal` para a requisição corrente. Persiste entre
+    /// chamadas de propósito: um pedido de desistência que chega no meio de
+    /// uma janela de decisão que não oferece `Action::Concede` (mulligan,
+    /// combate) não pode se perder — ele é tentado de novo na PRÓXIMA vez
+    /// que este assento for consultado.
+    concessao_pendente: bool,
     /// Respostas que `drenar_paradas` tirou do canal mas NÃO eram parada —
     /// ficam aqui, na mesma ordem em que chegaram, para `esperar`/
     /// `esperar_combate` consumirem antes de voltar a ler o canal. Sem isto,
@@ -197,6 +214,7 @@ impl HumanAgent {
             passou_em: None,
             mana_only_passou_em: None,
             paradas_armadas: HashSet::new(),
+            concessao_pendente: false,
             pendentes: VecDeque::new(),
         }
     }
@@ -241,6 +259,7 @@ impl HumanAgent {
                     return Some(index)
                 }
                 Resposta::ArmarParada { passo, armar } => self.aplicar_parada(passo, armar),
+                Resposta::Conceder => self.concessao_pendente = true,
                 // DUAS falhas diferentes caem aqui, e confundi-las manda o
                 // aviso errado para o jogador:
                 //
@@ -299,6 +318,7 @@ impl HumanAgent {
         loop {
             match self.proxima_resposta(prazo)? {
                 Resposta::ArmarParada { passo, armar } => self.aplicar_parada(passo, armar),
+                Resposta::Conceder => self.concessao_pendente = true,
                 Resposta::Escolha { seq: s, index } if s == seq && index < legal.len() => {
                     return Some(legal[index].clone());
                 }
@@ -361,6 +381,7 @@ impl HumanAgent {
         while let Ok(resposta) = self.respostas.try_recv() {
             match resposta {
                 Resposta::ArmarParada { passo, armar } => self.aplicar_parada(passo, armar),
+                Resposta::Conceder => self.concessao_pendente = true,
                 outra => self.pendentes.push_back(outra),
             }
         }
@@ -460,6 +481,26 @@ impl Agent for HumanAgent {
         // (defeito 11). Guarda o que não é parada em `pendentes` — não
         // descarta, senão uma resposta de verdade já na fila se perderia.
         self.drenar_paradas();
+
+        // Defeito "concede-nao-concede": uma desistência pendente vence TUDO
+        // abaixo — inclusive o caminho silencioso de `vale_perguntar` — pela
+        // mesma razão da parada armada logo acima: foi o jogador quem pediu,
+        // e um pedido de mão única não pode esperar a próxima vez que o
+        // motor decida que há "escolha de verdade" para perguntar. Só
+        // dispara quando `Action::Concede` de fato está em `legal` para esta
+        // requisição — `Game::ask` (`mtg-core/src/engine/mod.rs`) descarta
+        // silenciosamente qualquer ação devolvida que não esteja em `legal`,
+        // então devolvê-la fora disso só jogaria a concessão fora sem avisar
+        // ninguém. Quando não está (mulligan, combate — `enumerate_priority`
+        // é só para janelas de prioridade), a flag continua `true` e a
+        // próxima chamada a `decide` deste assento tenta de novo.
+        if self.concessao_pendente {
+            if let Some(concede) = legal.iter().find(|a| matches!(a, Action::Concede)) {
+                self.concessao_pendente = false;
+                return concede.clone();
+            }
+        }
+
         let parada_armada = self.paradas_armadas.contains(&game.state.step);
 
         if !vale_perguntar(legal, parada_armada) {
@@ -717,8 +758,19 @@ fn vale_perguntar(legal: &[Action], parada_armada: bool) -> bool {
 /// Propor empate continua disponível: quando o motor pergunta por um motivo
 /// REAL, a opção está lá na lista, no fim. O que ela não pode é ser o motivo
 /// da pergunta.
+///
+/// `Action::Concede` teria o MESMO problema do dia em que `enumerate_priority`
+/// (`mtg-core`) passar a incluí-la em toda janela de prioridade do assento
+/// humano — hoje ela nunca aparece em `legal` (ver o comentário de
+/// `concessao_pendente` em `decide`), então esta linha ainda não muda
+/// comportamento nenhum observável; ela só evita que o dia em que
+/// `Action::Concede` passar a ser oferecida reabra o mesmo afogamento que
+/// `OfferDraw` já tinha aberto uma vez.
 fn acoes_de_jogo(legal: &[Action]) -> usize {
-    legal.iter().filter(|a| !matches!(a, Action::OfferDraw)).count()
+    legal
+        .iter()
+        .filter(|a| !matches!(a, Action::OfferDraw | Action::Concede))
+        .count()
 }
 
 /// `true` quando vale mandar `ServerFrame::Notice` de mana perdida
@@ -2216,6 +2268,87 @@ mod tests {
         assert!(
             texto.contains("esta carta"),
             "o lugar do '~' precisa virar algo legível: {texto}"
+        );
+    }
+
+    // -------------------------------------------------------------------
+    // Defeito "concede-nao-concede" — o dock manda `Resposta::Conceder`
+    // -------------------------------------------------------------------
+
+    /// O CORAÇÃO do defeito: uma `Resposta::Conceder` pendente faz `decide`
+    /// devolver `Action::Concede` na hora, SEM passar pelo `Choice` de
+    /// sempre — mesmo quando `vale_perguntar` sozinho diria que não há nada
+    /// para perguntar aqui (`Action::Concede` é excluído de `acoes_de_jogo`,
+    /// então `[PassPriority, Concede]` conta como 1 ação de jogo só, igual
+    /// `[PassPriority, OfferDraw]`). Sem o atalho no topo de `decide`, este
+    /// cardápio cairia direto no `return legal.first()` de
+    /// `!vale_perguntar` — e a concessão seria descartada em silêncio, o
+    /// MESMO defeito de novo, só que um passo mais para dentro do servidor.
+    #[test]
+    fn concessao_pendente_dispara_concede_quando_o_motor_oferece() {
+        let game = jogo_minimo();
+        let legal = [Action::PassPriority, Action::Concede];
+        let pedido = Request::Priority { player: mtg_core::ids::PlayerId::P0 };
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente =
+            HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        respondo.send(Resposta::Conceder).expect("canal de resposta vivo");
+
+        let escolha = agente.decide(&game, &pedido, &legal);
+        assert!(
+            matches!(escolha, Action::Concede),
+            "concessão pendente com Action::Concede em legal devia devolvê-la, veio {escolha:?}"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "concessão pendente não deveria abrir um Choice — a decisão já está tomada"
+        );
+    }
+
+    /// O outro lado: hoje `Action::Concede` NUNCA está em `legal` de verdade
+    /// (`cast::enumerate_priority` não a enumera — ver o comentário de
+    /// `concessao_pendente`), então uma `Resposta::Conceder` que chega não
+    /// pode travar nem alterar a decisão da janela ATUAL. Ela também não
+    /// pode ser jogada fora: fica pendente e dispara na PRÓXIMA chamada a
+    /// `decide` deste assento em que `Action::Concede` finalmente aparecer —
+    /// exercitado aqui com duas chamadas seguidas, a segunda já com
+    /// `Action::Concede` no cardápio.
+    #[test]
+    fn concessao_pendente_sem_concede_em_legal_espera_a_proxima_chamada() {
+        let game = jogo_minimo();
+        let pedido = Request::Priority { player: mtg_core::ids::PlayerId::P0 };
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente =
+            HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        respondo.send(Resposta::Conceder).expect("canal de resposta vivo");
+
+        // Primeira chamada: só `PassPriority` legal, `Action::Concede`
+        // AUSENTE — o comportamento tem que ser idêntico ao de
+        // `sem_parada_armada_passo_de_uma_acao_so_nao_pergunta`, como se a
+        // concessão pendente nem existisse.
+        let legal_sem_concede = [Action::PassPriority];
+        let primeira = agente.decide(&game, &pedido, &legal_sem_concede);
+        assert!(primeira.is_pass(), "sem Concede em legal, só resta passar");
+        assert!(
+            rx.try_recv().is_err(),
+            "sem Concede em legal, a concessão pendente não deve gerar Choice nenhum"
+        );
+
+        // Segunda chamada: agora `Action::Concede` está no cardápio (o
+        // motor "acordou" para a possibilidade) — a concessão que ficou
+        // pendente da rodada anterior dispara aqui, sem precisar de uma
+        // segunda `Resposta::Conceder`.
+        let legal_com_concede = [Action::PassPriority, Action::Concede];
+        let segunda = agente.decide(&game, &pedido, &legal_com_concede);
+        assert!(
+            matches!(segunda, Action::Concede),
+            "concessão que ficou pendente devia disparar assim que Concede aparece em legal, veio {segunda:?}"
         );
     }
 }

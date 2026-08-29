@@ -115,6 +115,16 @@ export interface MatchStore {
    * assento certo. Não responde pergunta nenhuma: é pedido de estado.
    */
   armStop: (seat: PlayerId, step: Step, armed: boolean) => void
+  /**
+   * Desiste da partida (defeito "concede-nao-concede",
+   * `docs/partidas/interface.md`, achado 3). `seat` é sempre o assento
+   * humano, mesma regra de `armStop` — o servidor recusa qualquer outro.
+   * Não fecha `choice` nem espera resposta: like `armStop`, é encaminhado
+   * ao assento humano (`Resposta::Conceder`, `human.rs`) para valer assim
+   * que o motor perguntar algo a este jogador de novo, com ou sem pergunta
+   * na tela agora.
+   */
+  concede: (seat: PlayerId) => void
   /** Dispensa o recado atual. Quem mostra chama isto ao fechar (clique ou
    *  temporizador) — o servidor não espera resposta nenhuma para `Notice`. */
   dismissNotice: () => void
@@ -192,6 +202,7 @@ const ESTADO_INICIAL = {
   | 'declareAttack'
   | 'declareBlock'
   | 'armStop'
+  | 'concede'
   | 'dismissNotice'
   | 'pause'
   | 'resume'
@@ -290,6 +301,10 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
 
   armStop: (seat, step, armed) => {
     socket?.send({ type: 'armStop', seat, step, armed })
+  },
+
+  concede: (seat) => {
+    socket?.send({ type: 'concede', seat })
   },
 
   dismissNotice: () => set({ notice: null }),

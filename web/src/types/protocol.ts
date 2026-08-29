@@ -659,6 +659,22 @@ export interface ArmStopFrame {
   armed: boolean
 }
 
+/**
+ * Desiste da partida (defeito "concede-nao-concede",
+ * `docs/partidas/interface.md`, achado 3). `seat` é sempre o assento humano —
+ * o servidor recusa qualquer outro (`routes.rs`, mesma checagem de
+ * `ArmStopFrame`). Ao contrário de `ArmStopFrame`, não é um pedido de ESTADO
+ * que persiste: é uma decisão de mão única, encaminhada como
+ * `Resposta::Conceder` (`human.rs`) para o assento resolver `Action::Concede`
+ * (CR 104.3a) assim que o motor perguntar algo a este jogador de novo — não
+ * responde a nenhum `seq` de `ChoiceFrame` em aberto, porque a vontade de
+ * desistir não depende de existir uma pergunta na tela.
+ */
+export interface ConcedeFrame {
+  type: 'concede'
+  seat: number
+}
+
 export type ClientFrame =
   | StartFrame
   | { type: 'pause' }
@@ -671,6 +687,7 @@ export type ClientFrame =
   | DeclareAttackFrame
   | DeclareBlockFrame
   | ArmStopFrame
+  | ConcedeFrame
 
 /** Guarda de runtime: JSON de rede não é confiável só porque tem tipo. */
 export function isServerFrame(value: unknown): value is ServerFrame {

@@ -399,6 +399,19 @@ fn converter_mensagem(msg: ClientMessage, assento_manual: usize) -> Option<Respo
             }
             Some(Resposta::ArmarParada { passo: step, armar: armed })
         }
+        ClientMessage::Concede { seat } => {
+            // Mesma guarda de `ArmStop` acima: só o próprio assento manual
+            // pode se desistir (defeito "concede-nao-concede").
+            if seat != assento_manual {
+                log_evento(json!({
+                    "evento": "concede_recusado",
+                    "pedido_para_assento": seat,
+                    "assento_manual": assento_manual,
+                }));
+                return None;
+            }
+            Some(Resposta::Conceder)
+        }
         ClientMessage::Start { .. } | ClientMessage::Pause | ClientMessage::Resume | ClientMessage::Step => {
             log_evento(json!({
                 "evento": "mensagem_ignorada",
@@ -421,6 +434,7 @@ fn log_resposta_enviada(assento: usize, resposta: &Resposta) {
         Resposta::ArmarParada { passo, armar } => {
             json!({"tipo": "armar_parada", "passo": passo, "armar": armar})
         }
+        Resposta::Conceder => json!({"tipo": "conceder"}),
     };
     log_evento(json!({"evento": "resposta_enviada", "assento": assento, "modo": "manual", "corpo": corpo}));
 }

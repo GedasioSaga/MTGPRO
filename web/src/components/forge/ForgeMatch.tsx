@@ -90,9 +90,15 @@ import './forge.css'
  * `ArmStop` que já existe no protocolo) e não precisam de mensagem nova
  * nenhuma. Ver os efeitos de automação e `handleDockAction` abaixo.
  *
- * `concede` NÃO está aqui: abandonar o duelo não depende do protocolo do
- * motor — é só sair da tela de partida, e isso o cliente já sabe fazer
- * (`onVoltarAoMenu`). Ver `handleConcedeRequest` abaixo.
+ * `concede` TAMBÉM manda mensagem nova: `ConcedeFrame` (`ClientMessage::
+ * Concede`, `protocol.rs`), o mesmo padrão de `ArmStop` — pedido que não
+ * responde a nenhum `seq` de `ChoiceFrame` em aberto, encaminhado direto ao
+ * `HumanAgent` do servidor (`Resposta::Conceder`, `human.rs`) para resolver
+ * `Action::Concede` assim que o motor perguntar algo a este assento de novo.
+ * Até este defeito ser corrigido, abandonar só fechava o socket e voltava ao
+ * menu (`onVoltarAoMenu`) sem nunca despachar `Action::Concede` — do lado do
+ * motor, desistir e a conexão cair eram o mesmo evento. Ver
+ * `handleConcedeRequest` abaixo.
  */
 const DOCK_DISABLED_STATIC: Partial<Record<DockButtonId, boolean>> = {}
 
@@ -307,6 +313,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const declareAttack = useMatchStore((s) => s.declareAttack)
   const declareBlock = useMatchStore((s) => s.declareBlock)
   const armStop = useMatchStore((s) => s.armStop)
+  const concede = useMatchStore((s) => s.concede)
   const notice = useMatchStore((s) => s.notice)
   const dismissNotice = useMatchStore((s) => s.dismissNotice)
 
@@ -602,13 +609,32 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // Primeiro clique arma o aviso; segundo clique confirma e sai da partida.
   // Diferente do End Turn, não há um terceiro estado contínuo para desligar —
   // abandonar não é um modo, é uma decisão de mão única.
+  //
+  // Até este defeito ser corrigido (docs/partidas/interface.md, achado 3), o
+  // segundo clique só chamava `onVoltarAoMenu()` — fechava o socket e voltava
+  // ao menu sem passar pelo protocolo do motor. `Action::Concede` nunca era
+  // despachada: do lado do servidor, "eu desisti" e "minha conexão caiu"
+  // eram o MESMO evento (a reserva de `HumanAgent` assume o assento), e os
+  // outros jogadores da mesa nunca recebiam as consequências de CR 104.3a
+  // que uma concessão de verdade traria (CR 800.4a — permanentes saem do
+  // jogo).
+  //
+  // Agora o clique manda `ConcedeFrame` (`ClientMessage::Concede`, novo em
+  // `protocol.rs`) ANTES de sair — `concede(LOCAL_SEAT)` chama
+  // `MatchSocket.send`, que empilha a mensagem no socket ainda aberto.
+  // `onVoltarAoMenu()` continua vindo em seguida: quem desistiu não precisa
+  // ficar olhando a mesa, e a consequência da desistência (o motor tirando
+  // este assento da partida, os outros três continuando) acontece do lado
+  // do servidor, para os assentos que ficam — não depende deste cliente
+  // continuar conectado.
   const handleConcedeRequest = useCallback(() => {
     if (!concedeArmed) {
       setConcedeArmed(true)
       return
     }
+    concede(LOCAL_SEAT)
     onVoltarAoMenu()
-  }, [concedeArmed, onVoltarAoMenu])
+  }, [concedeArmed, concede, onVoltarAoMenu])
 
   // Sem arme/confirmação: `Action::OfferDraw` só existe no cardápio quando o
   // motor já a colocou lá (`offerDrawOption`), e recusar a oferta continua

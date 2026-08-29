@@ -125,6 +125,20 @@ pub enum ClientMessage {
         step: Step,
         armed: bool,
     },
+    /// Desiste da partida (defeito "concede-nao-concede",
+    /// `docs/partidas/interface.md`, achado 3). Igual a `ArmStop`, NÃO é
+    /// resposta a uma pergunta em aberto — chega a qualquer momento, e por
+    /// isso não carrega `seq`. `seat` é o assento de quem desiste;
+    /// `routes.rs` recusa qualquer valor que não seja o assento humano desta
+    /// mesa, mesma checagem de `ArmStop` (entrada de cliente é hostil).
+    ///
+    /// Antes deste frame existir, o botão "Concede" do dock só fechava o
+    /// socket e voltava ao menu (`web/src/components/forge/ForgeMatch.tsx`)
+    /// — `Action::Concede` (`mtg-core`) nunca era despachada, e o motor não
+    /// distinguia uma desistência de uma queda de conexão.
+    Concede {
+        seat: usize,
+    },
 }
 
 fn default_speed() -> f64 {

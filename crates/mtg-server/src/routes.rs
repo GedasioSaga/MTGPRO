@@ -852,7 +852,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             // assento humano desta mesa (incluindo mesa sem humano nenhum)
             // é recusado aqui, e nunca chega ao agente.
             Ok(ClientMessage::ArmStop { seat, step, armed }) => {
-                if parada_pertence_ao_assento(assento_humano, seat) {
+                if assento_pertence_ao_humano(assento_humano, seat) {
                     encaminhar_resposta(
                         &out_tx,
                         &mut respostas,
@@ -861,6 +861,18 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     .await;
                 } else {
                     send_error(&out_tx, "parada armada só vale para o seu próprio assento").await;
+                }
+            }
+            // Defeito "concede-nao-concede" (docs/partidas/interface.md,
+            // achado 3): igual a `ArmStop`, não é resposta a pergunta
+            // nenhuma e não carrega `seq` — chega a qualquer momento. Mesmo
+            // cuidado de assento: só o assento humano desta mesa pode se
+            // desistir a si mesmo.
+            Ok(ClientMessage::Concede { seat }) => {
+                if assento_pertence_ao_humano(assento_humano, seat) {
+                    encaminhar_resposta(&out_tx, &mut respostas, Resposta::Conceder).await;
+                } else {
+                    send_error(&out_tx, "concessão só vale para o seu próprio assento").await;
                 }
             }
             Err(err) => {
@@ -1046,15 +1058,20 @@ fn unique_name(base: &str, taken: &mut Vec<String>) -> String {
 /// defeito 9) para o canal do agente. Sem assento humano na mesa, ou com o
 /// agente já dropado (partida acabou, cliente clicou tarde), o comportamento é
 /// o mesmo dos três `ClientMessage` que chamam isto — daí a extração.
-/// `true` quando o pedido de armar/desarmar parada (`ClientMessage::ArmStop`)
-/// pode ser aceito: só quando `seat` é o assento humano desta mesa.
+/// `true` quando um pedido de ESTADO por assento (`ClientMessage::ArmStop`,
+/// `ClientMessage::Concede`) pode ser aceito: só quando `seat` é o assento
+/// humano desta mesa.
 ///
 /// Extraída como função pura — mesmo padrão de `art_name_is_safe` — para
 /// testar a recusa (defeito 11, cuidado c) sem montar um WebSocket de
 /// verdade. `None` cobre tanto "mesa sem humano nenhum" quanto "partida
 /// ainda não começou"; as duas têm de recusar igual, porque não existe
-/// assento nenhum para a parada valer.
-fn parada_pertence_ao_assento(assento_humano: Option<usize>, seat: usize) -> bool {
+/// assento nenhum para o pedido valer. Nasceu batizada para `ArmStop`
+/// (`parada_pertence_ao_assento`) e ganhou o nome genérico quando
+/// `ClientMessage::Concede` (defeito "concede-nao-concede") passou a
+/// precisar da MESMA checagem — a regra nunca foi específica de parada, era
+/// "seat é o assento humano?".
+fn assento_pertence_ao_humano(assento_humano: Option<usize>, seat: usize) -> bool {
     assento_humano == Some(seat)
 }
 
@@ -1216,9 +1233,21 @@ mod tests {
     /// parada de um assento ALHEIO enquanto se está sentado no 0.
     #[test]
     fn parada_de_outro_assento_e_recusada() {
-        assert!(!parada_pertence_ao_assento(None, 0));
-        assert!(!parada_pertence_ao_assento(Some(1), 0));
-        assert!(parada_pertence_ao_assento(Some(0), 0));
+        assert!(!assento_pertence_ao_humano(None, 0));
+        assert!(!assento_pertence_ao_humano(Some(1), 0));
+        assert!(assento_pertence_ao_humano(Some(0), 0));
+    }
+
+    /// Mesma checagem de `parada_de_outro_assento_e_recusada`, agora para
+    /// `ClientMessage::Concede` (defeito "concede-nao-concede") — a função é
+    /// a mesma, e é exatamente esse reaproveitamento que este teste tranca:
+    /// se um dia `assento_pertence_ao_humano` ganhar um caso especial só
+    /// para `ArmStop`, este teste quebra.
+    #[test]
+    fn concessao_de_outro_assento_e_recusada() {
+        assert!(!assento_pertence_ao_humano(None, 0));
+        assert!(!assento_pertence_ao_humano(Some(1), 0));
+        assert!(assento_pertence_ao_humano(Some(0), 0));
     }
 
     #[test]
