@@ -6,10 +6,10 @@ Gerado por `mtg-import sync --coverage`. Não editar à mão.
 - Linhas lidas: 38626
 - Descartadas na entrada: 5108
 - No catálogo: 33518
-- Jogáveis: 10320 (30.8%)
-- Não jogáveis: 23198 (69.2%)
-- Travadas com trecho de texto: 17412 · sem trecho, só com motivo: 5786
-- Tempo de importação: 14.1s
+- Jogáveis: 10324 (30.8%)
+- Não jogáveis: 23194 (69.2%)
+- Travadas com trecho de texto: 17411 · sem trecho, só com motivo: 5783
+- Tempo de importação: 15.5s
 - SQLite gerado: 93.2 MB
 
 ## Cobertura por pool
@@ -18,11 +18,11 @@ A porcentagem crua do catálogo mede mal: ninguém monta deck com o catálogo in
 
 | Pool | No catálogo | Jogáveis | % jogável |
 |---|---|---|---|
-| Catálogo inteiro | 33518 | 10320 | 30.8% |
+| Catálogo inteiro | 33518 | 10324 | 30.8% |
 | Pauper | 10791 | 5526 | 51.2% |
-| Standard | 4885 | 1345 | 27.5% |
-| Modern | 22447 | 7784 | 34.7% |
-| Comuns e incomuns | 20908 | 8515 | 40.7% |
+| Standard | 4885 | 1346 | 27.6% |
+| Modern | 22447 | 7787 | 34.7% |
+| Comuns e incomuns | 20908 | 8518 | 40.7% |
 
 ## O que implementar agora
 
@@ -36,11 +36,11 @@ O vocabulário do IR **já tem** a construção; falta o compilador reconhecer o
 
 | # | Capacidade | Cartas | Pauper | Standard | Modern | Construção do IR que resolve | Exemplo |
 |---|---|---|---|---|---|---|---|
-| 1 | Substantivo, objeto ou sintagma de alvo não reconhecido | 2088 | 537 | 280 | 1305 | 'Selector' e 'Filter' já descrevem estes alvos; falta o parser mapear a palavra | "Brims" Barone, Midway Mobster |
-| 2 | Condição de gatilho não reconhecida | 1644 | 210 | 313 | 954 | 'TriggerCondition' já tem as variantes de gatilho; falta o parser casar a frase | A Girl and Her Dogs |
-| 3 | P/T que depende do estado do jogo | 671 | 121 | 81 | 379 | 'StaticAbility { condition, modification: StaticMod::ModifyPT(Value, Value) }' com 'Value::Count' | Aang, A Lot to Learn |
+| 1 | Substantivo, objeto ou sintagma de alvo não reconhecido | 2088 | 537 | 280 | 1307 | 'Selector' e 'Filter' já descrevem estes alvos; falta o parser mapear a palavra | "Brims" Barone, Midway Mobster |
+| 2 | Condição de gatilho não reconhecida | 1641 | 210 | 312 | 952 | 'TriggerCondition' já tem as variantes de gatilho; falta o parser casar a frase | A Girl and Her Dogs |
+| 3 | P/T que depende do estado do jogo | 669 | 121 | 81 | 377 | 'StaticAbility { condition, modification: StaticMod::ModifyPT(Value, Value) }' com 'Value::Count' | Aang, A Lot to Learn |
 | 4 | Pôr e tirar marcadores | 583 | 118 | 170 | 416 | 'Effect::AddCounters' e 'Effect::RemoveCounters' | Abomination, Terrifying Titan |
-| 5 | Quantidade não reconhecida | 457 | 95 | 57 | 271 | 'Value::Fixed' e 'Value::Count' já expressam a quantidade; falta o parser lê-la | Aberrant Manawurm |
+| 5 | Quantidade não reconhecida | 457 | 95 | 57 | 270 | 'Value::Fixed' e 'Value::Count' já expressam a quantidade; falta o parser lê-la | Aberrant Manawurm |
 | 6 | Redução e aumento de custo de lançamento | 454 | 113 | 111 | 330 | 'StaticAbility' com 'StaticMod::CostReduction' / 'StaticMod::CostIncrease' (aplicadas em 'engine/cast.rs') | Academy Journeymage |
 | 7 | Entra virado, entra com marcadores, substituição de entrada | 379 | 86 | 62 | 245 | 'ReplacementEvent::EntersTapped'/'EntersTappedUnless'/'EntersWithCounters' são executados por 'engine/replacement.rs'; o que sobra é variante de sintagma não parseada | Abandoned Campground |
 | 8 | Sacrificar e descartar | 326 | 61 | 47 | 199 | 'Effect::Sacrifice' e 'Effect::Discard' | Abomination of Gudul |
@@ -67,7 +67,7 @@ Não sai sem vocabulário novo no motor. São os **pedidos de IR**: enquanto nã
 |---|---|---|---|---|---|---|---|
 | 1 | Aura e equipamento: efeito estático sobre o que está anexado | 788 | 332 | 83 | 549 | falta 'Filter::Attached' — 'StaticAbility.affects' é um 'Selector', e nenhum filtro descreve "o que isto encanta" | Abduction |
 | 2 | Palavra-chave sem variante em 'ir::Keyword' | 484 | 201 | 49 | 374 | variante nova em 'ir::Keyword' (devoid, changeling, infect, shadow, bushido, toxic, crew, …) | Adventurer's Airship |
-| 3 | Olhar o topo da biblioteca e escolher | 424 | 111 | 91 | 334 | falta efeito de olhar-e-escolher: 'Effect::Scry' decide topo ou fundo, não põe carta na mão | Acclaimed Contender |
+| 3 | Olhar o topo da biblioteca e escolher | 425 | 111 | 91 | 334 | falta efeito de olhar-e-escolher: 'Effect::Scry' decide topo ou fundo, não põe carta na mão | Acclaimed Contender |
 | 4 | Prevenir dano (com fonte, do próximo N, this turn) | 308 | 155 | 5 | 156 | sabor "total e contínuo" ('PreventAllDamage'/'PreventCombatDamage'/'PreventNoncombatDamage') já compila (24/08/2026) — falta escopo de FONTE ("by artifact sources"), escudo com QUANTIDADE ("prevent the next N damage", precisa de estado que decrementa) e efeito CONTÍNUO TEMPORÁRIO criado por mágica ("this turn", a maioria de Fog/Darkness/Circle of Protection) | Abuna Acolyte |
 | 5 | Ficha com corpo que 'TokenSpec' não descreve | 268 | 39 | 64 | 174 | 'TokenSpec' já tem 'abilities'; o que ainda não cabe é P/T variável ('*/*') e ficha que copia um objeto do jogo | A Killer Among Us |
 | 6 | Escolher tipo ou cor ao entrar no campo | 211 | 26 | 19 | 96 | escolha registrada no objeto: 'Value::ChosenNumber' cobre número, não tipo nem cor | Addle |
@@ -97,13 +97,13 @@ Enquanto esta for a maior linha do relatório, a hora de trabalho mais valiosa �
 
 ## Evidência: os padrões literais por trás dos números
 
-`~` é o nome da própria carta, `N` é qualquer número, `<tipo>` é subtipo de criatura, `<cor>` é cor e `<terreno>` é tipo de terreno básico. 10941 padrões distintos, 285 subtipos de criatura no vocabulário. Estas tabelas servem para **conferir** o agrupamento acima, não para priorizar.
+`~` é o nome da própria carta, `N` é qualquer número, `<tipo>` é subtipo de criatura, `<cor>` é cor e `<terreno>` é tipo de terreno básico. 10939 padrões distintos, 285 subtipos de criatura no vocabulário. Estas tabelas servem para **conferir** o agrupamento acima, não para priorizar.
 
 ### 400 padrões não suportados mais frequentes
 
 | # | Cartas | Padrão normalizado | Exemplo |
 |---|---|---|---|
-| 1 | 191 | `look at the top N cards of your library` | Accumulate Wisdom |
+| 1 | 192 | `look at the top N cards of your library` | Accumulate Wisdom |
 | 2 | 106 | `pay {N}` | Alistair, the Brigadier |
 | 3 | 84 | `this spell can't be countered` | Abrupt Decay |
 | 4 | 65 | `changeling` | Amoeboid Changeling |
@@ -504,11 +504,11 @@ Enquanto esta for a maior linha do relatório, a hora de trabalho mais valiosa �
 | 399 | 5 | `~ doesn't untap during your untap step if it has a depletion counter on it` | Land Cap |
 | 400 | 5 | `~ enters tapped with N charge counters on it` | Vivid Crag |
 
-### Por começo de frase (6 primeiras palavras, 7589 distintos)
+### Por começo de frase (6 primeiras palavras, 7588 distintos)
 
 | # | Cartas | Padrão normalizado | Exemplo |
 |---|---|---|---|
-| 1 | 237 | `look at the top N cards …` | Accumulate Wisdom |
+| 1 | 238 | `look at the top N cards …` | Accumulate Wisdom |
 | 2 | 195 | `this spell costs {N} less to …` | Academy Journeymage |
 | 3 | 106 | `pay {N}` | Alistair, the Brigadier |
 | 4 | 92 | `spend this mana only to cast …` | Abstract Paintmage |

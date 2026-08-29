@@ -90,3 +90,31 @@ de por cena.
 Reproduzir: rodar a mesa com um seletor que responda "Passar" sempre que as
 únicas opções não-`Passar`/`Propor` forem `Ativar ... (mana)`, e contar as
 perguntas agrupando por turno e assento.
+
+## Concede — VERIFICADO JOGANDO, e agora funciona
+
+Semente 91, quatro assentos manuais. O assento 0 concedeu por
+`0 {"type":"concede","seat":0}` no turno 7:
+
+| | |
+|---|---|
+| Opção "Conceder" no cardápio | sim |
+| `hasLost` do assento 0 depois | `true` |
+| Perguntas ao assento 0 depois disso | **0** |
+| Outros três | seguem jogando, `outcome: Ongoing` |
+
+CR 104.3a (conceder a qualquer momento com prioridade) e CR 800.4a (a mesa
+continua sem ele).
+
+O que faltava era `cast::enumerate_priority` nunca incluir `Action::Concede` na
+lista de ações legais — `HumanAgent::decide` só converte a concessão pendente
+quando a ação está lá. O teste de unidade passava porque montava a lista à mão,
+com `Concede` dentro; a partida real nunca a incluía. **É o caso que justifica a
+regra desta frente: teste de unidade não basta aqui.**
+
+Duas armadilhas tratadas no conserto, as duas antecipadas por comentários que já
+existiam no código:
+- a ação só é oferecida ao assento **humano** — um `FirstLegalAgent` pegaria a
+  primeira ação legal e encerraria a partida sozinho;
+- ela fica **fora** da contagem de `acoes_de_jogo`, senão todo passo de todo
+  turno viraria pergunta por causa de uma ação sempre presente.
