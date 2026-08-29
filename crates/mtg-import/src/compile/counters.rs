@@ -70,41 +70,94 @@ use super::text::trim_for_reason;
 /// verificado contra o texto real antes de entrar, pela mesma regra do resto
 /// da lista: só entra o que é contado por habilidade escrita na PRÓPRIA
 /// carta, nunca marcador com regra intrínseca.
-const BOOKKEEPING: [&str; 129] = [
+///
+/// Quarto lote, mais 50 nomes, 29/08/2026: achados varrendo o catálogo por
+/// "‹número/artigo› ‹palavra› counter(s)" nas cartas ainda não jogáveis —
+/// `awakening`, `bait`, `book`, `carrion`, `conqueror`, `corruption`,
+/// `crystal`, `cube`, `curse`, `day`, `death`, `discovery`, `dread`, `duty`,
+/// `enlightened`, `flame`, `hope`, `ingredient`, `intervention`, `judgment`,
+/// `kick`, `landmark`, `loot`, `luck`, `magnet`, `mannequin`, `midway`,
+/// `milk`, `music`, `odor`, `paralyzation`, `phyresis`, `prey`, `promotion`,
+/// `pupa`, `rebuilding`, `refine`, `resonance`, `revival`, `silver`, `sleep`,
+/// `slumber`, `stroopwafel`, `story`, `supply`, `takeover`, `traffic`,
+/// `velocity`, `void`, `vow`. Mesma verificação um a um contra o texto real:
+/// cada um só é lido por uma cláusula escrita na MESMA carta ("for as long as
+/// it has a ‹X› counter on it", "remove a ‹X› counter", "if it has three or
+/// more ‹X› counters"), nunca por regra intrínseca do próprio marcador.
+///
+/// A varredura também achou candidatos que PARECEM bookkeeping e não são —
+/// a mesma armadilha dos lotes anteriores, encontrada de novo:
+/// - `contract` (Miss Highwater) e `token` (The Tokenator, "you get two token
+///   counters") marcam o JOGADOR, não o permanente — a mesma exceção de
+///   `energy`/`poison`/`experience` no topo deste comentário; `CounterKind`/
+///   `ObjRef` só enxergam marcador de OBJETO.
+/// - `ticket` (Ticket Turbotubes, "{TK}") é o mesmo caso de `token`: contador
+///   de jogador com símbolo próprio, não marcador de permanente.
+/// - `haste` (Owen Grady, Evy, Fang Keeper — "a reach, menace, trample, or
+///   haste counter", "a flying counter", "a deathtouch counter") é marcador
+///   de PALAVRA-CHAVE (CR 122.1d): concede a habilidade só por existir no
+///   permanente, a mesma armadilha de `shield`/`flying`/`deathtouch` já
+///   excluída — confirmado pelo teste `vizinhos_de_palavra_chave_continuam_
+///   recusados` mais abaixo, que agora cobre `haste` também.
+/// - `primeval` (Muraganda Eldrazi, "A creature with a primeval counter loses
+///   all abilities and can't gain abilities") tem regra própria explicada em
+///   texto-lembrete, não uma cláusula da carta que a concede — o próprio
+///   card não tem NENHUMA outra frase que leia esse marcador; é o marcador
+///   em si que muda a regra, a mesma armadilha de `shield`.
+/// - `shadow` (Lyna, Minas Morgul) já estava excluído desde o segundo lote —
+///   confirmado de novo: nenhuma das duas cartas escreve "for as long as it
+///   has a shadow counter" com a habilidade Shadow por extenso, então
+///   conceder a habilidade continua sendo regra intrínseca do marcador.
+const BOOKKEEPING: [&str; 179] = [
     "acorn",
     "age",
     "aim",
     "arrow",
     "arrowhead",
     "art",
+    "awakening",
+    "bait",
     "blaze",
     "blessing",
     "blight",
     "blood",
+    "book",
     "bounty",
     "bribery",
     "brick",
     "cage",
+    "carrion",
     "chip",
     "chorus",
     "coin",
     "collection",
     "component",
+    "conqueror",
     "corpse",
+    "corruption",
     "credit",
+    "crystal",
+    "cube",
     "currency",
+    "curse",
+    "day",
+    "death",
     "delay",
     "depletion",
     "descent",
     "despair",
     "devotion",
+    "discovery",
     "divinity",
     "doom",
+    "dread",
     "dream",
+    "duty",
     "echo",
     "egg",
     "elixir",
     "ember",
+    "enlightened",
     "eon",
     "everything",
     "eyeball",
@@ -115,6 +168,7 @@ const BOOKKEEPING: [&str; 129] = [
     "filibuster",
     "film",
     "fire",
+    "flame",
     "flood",
     "foreshadow",
     "fungus",
@@ -129,6 +183,7 @@ const BOOKKEEPING: [&str; 129] = [
     "hit",
     "hole",
     "hoofprint",
+    "hope",
     "hour",
     "hourglass",
     "hunger",
@@ -138,34 +193,49 @@ const BOOKKEEPING: [&str; 129] = [
     "infection",
     "influence",
     "ingenuity",
+    "ingredient",
+    "intervention",
     "invitation",
     "isolation",
     "javelin",
+    "judgment",
     "ki",
+    "kick",
+    "landmark",
+    "loot",
     // Marcador de sabedoria de Saga (CR 714): o motor não implementa a
     // habilidade de capítulo (o gatilho "I —"/"II —" com algarismo romano),
     // então nenhuma Saga de verdade fica jogável por causa disto sozinho —
     // mas cartas QUE FALAM de marcador de sabedoria sem SER uma Saga (Garnet,
     // Princess of Alexandria) continuam podendo contá-lo como qualquer outro.
     "lore",
+    "luck",
+    "magnet",
+    "mannequin",
     "matrix",
     "memory",
+    "midway",
+    "milk",
     "mine",
     "mining",
     "mire",
+    "music",
     "muster",
     "nest",
     "net",
     "night",
+    "odor",
     "oil",
     "omen",
     "ore",
     "page",
     "pain",
     "palliation",
+    "paralyzation",
     "pause",
     "petal",
     "petrification",
+    "phyresis",
     "pin",
     "plague",
     "plan",
@@ -173,8 +243,15 @@ const BOOKKEEPING: [&str; 129] = [
     "point",
     "polyp",
     "pressure",
+    "prey",
+    "promotion",
+    "pupa",
     "quest",
+    "rebuilding",
+    "refine",
     "rejection",
+    "resonance",
+    "revival",
     "ribbon",
     "rope",
     "rust",
@@ -182,25 +259,36 @@ const BOOKKEEPING: [&str; 129] = [
     "scream",
     "shell",
     "shred",
+    "silver",
     "skewer",
+    "sleep",
     "sleight",
     "slime",
+    "slumber",
     "soot",
     "soul",
     "spore",
     "stash",
     "storage",
+    "story",
     "strife",
+    "stroopwafel",
     "study",
+    "supply",
+    "takeover",
     "task",
     "taste",
     "tide",
     "time",
     "tower",
+    "traffic",
     "trap",
     "treasure",
+    "velocity",
     "verse",
+    "void",
     "vortex",
+    "vow",
     "wage",
     "winch",
     "wind",
@@ -1391,5 +1479,138 @@ mod terceiro_lote_bookkeeping_tests {
         assert_eq!(counter_kind("shadow"), None);
         assert_eq!(counter_kind("finality"), None);
         assert_eq!(counter_kind("hone"), None);
+    }
+}
+
+#[cfg(test)]
+mod quarto_lote_bookkeeping_tests {
+    // A carta INTEIRA, não só `counter_kind`: a mesma disciplina dos lotes
+    // anteriores — provar que o nome novo chega até `Ability::Triggered`/
+    // `Ability::Static`, não só que a palavra está na lista.
+    //
+    // As duas cartas reais que motivaram este lote (Chance Encounter e
+    // Weatherlight Compleated) continuam `Unsupported` por OUTRO motivo que
+    // este arquivo não cobre — "whenever you win a coin flip" (gatilho de
+    // moeda, `trigger.rs`) e "it's a Phyrexian creature in addition to its
+    // other types" sem bônus de P/T que o acompanhe (`static_ability.rs`),
+    // respectivamente. Por isso os testes abaixo isolam só a FRASE de
+    // marcador com um gatilho/estática que JÁ compila hoje — a mesma
+    // separação que `terceiro_lote_bookkeeping_tests` já usa para
+    // `fire`/`ember`/`petrification`.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use super::super::compile_card;
+    use crate::scryfall::ScryfallCard;
+    use mtg_core::card::{Ability, StaticMod};
+    use mtg_core::ir::{Cmp, Condition, Keyword, Value};
+
+    fn encantamento(name: &str, mana_cost: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana_cost.to_string()),
+            type_line: Some("Enchantment".to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("uncommon".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// "luck" entrou no quarto lote: o gatilho põe o marcador e a estática lê
+    /// a contagem contra dez, as duas cláusulas escritas na PRÓPRIA carta —
+    /// exatamente a regra que separa bookkeeping de marcador com regra
+    /// intrínseca.
+    #[test]
+    fn luck_poe_e_e_lido_pela_condicao_estatica() {
+        let c = encantamento(
+            "Luck Isolate",
+            "{2}{W}",
+            "Whenever you gain life, put a luck counter on this enchantment.\n\
+             As long as this enchantment has ten or more luck counters on it, it has hexproof.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        let poe_o_marcador = out.def.abilities.iter().any(|a| {
+            matches!(
+                a,
+                Ability::Triggered(t)
+                    if matches!(
+                        &t.effect,
+                        Effect::AddCounters {
+                            target: ObjRef::SelfObject,
+                            kind: CounterKind::Named(n),
+                            count: Value::Const(1),
+                        } if n == "luck"
+                    )
+            )
+        });
+        assert!(poe_o_marcador, "faltou pôr o marcador novo: {:?}", out.def.abilities);
+        let condicao = out.def.abilities.iter().any(|a| {
+            matches!(
+                a,
+                Ability::Static(s)
+                    if matches!(s.modification, StaticMod::GrantKeywords(ref k) if k == &[Keyword::Hexproof])
+                        && matches!(
+                            &s.condition,
+                            Condition::Compare(
+                                Value::CountersOn(ObjRef::SelfObject, CounterKind::Named(n)),
+                                Cmp::Ge,
+                                Value::Const(10),
+                            ) if n == "luck"
+                        )
+            )
+        });
+        assert!(condicao, "faltou a condição estática lendo o marcador: {:?}", out.def.abilities);
+    }
+
+    /// "phyresis" (Weatherlight Compleated), isolada pela mesma separação:
+    /// a contagem alimenta uma condição de característica de verdade
+    /// (`counter_condition`, `static_ability.rs`), não só um `AddCounters`
+    /// solto.
+    #[test]
+    fn phyresis_alimenta_condicao_estatica() {
+        let c = encantamento(
+            "Phyresis Isolate",
+            "{4}{U}",
+            "Whenever a creature you control dies, put a phyresis counter on this enchantment.\n\
+             As long as this enchantment has four or more phyresis counters on it, it has flying.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        let condicao = out.def.abilities.iter().any(|a| {
+            matches!(
+                a,
+                Ability::Static(s)
+                    if matches!(s.modification, StaticMod::GrantKeywords(ref k) if k == &[Keyword::Flying])
+                        && matches!(
+                            &s.condition,
+                            Condition::Compare(
+                                Value::CountersOn(ObjRef::SelfObject, CounterKind::Named(n)),
+                                Cmp::Ge,
+                                Value::Const(4),
+                            ) if n == "phyresis"
+                        )
+            )
+        });
+        assert!(condicao, "faltou a condição estática lendo o marcador: {:?}", out.def.abilities);
+    }
+
+    /// `contract`/`token`/`ticket` marcam o JOGADOR, não o objeto — a mesma
+    /// fronteira de `energy`/`poison`/`experience` do topo do arquivo.
+    /// `haste` é marcador de palavra-chave (a mesma armadilha de
+    /// `shield`/`flying`), e `primeval` tem regra intrínseca explicada em
+    /// texto-lembrete sem cláusula própria na carta. Nenhum dos cinco entrou
+    /// no quarto lote.
+    #[test]
+    fn candidatos_do_quarto_lote_que_nao_sao_bookkeeping_continuam_fora() {
+        assert_eq!(counter_kind("contract"), None);
+        assert_eq!(counter_kind("token"), None);
+        assert_eq!(counter_kind("ticket"), None);
+        assert_eq!(counter_kind("haste"), None);
+        assert_eq!(counter_kind("primeval"), None);
     }
 }
