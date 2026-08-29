@@ -234,6 +234,11 @@ pub(super) const SENTENCE_RULES: &[SentenceRule] = &[
     // de " and " que ele deliberadamente NÃO separa. (28/08/2026)
     effect::and_sequence,
     effect::damage,
+    // "if <condição>, <efeito>" (CR 608.2b): prefixo próprio ("if "), nunca
+    // colide com nenhuma regra acima ou abaixo — entra aqui, depois de
+    // `damage`, só para ficar perto da família de "then" que ela compartilha
+    // (ver o comentário de `effect::if_then`). (29/08/2026)
+    effect::if_then,
     effect_player::parse_player_sentence,
     effect_object::parse_object_sentence,
 ];
