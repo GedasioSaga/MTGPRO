@@ -2688,6 +2688,16 @@ mod tests {
     /// antecedente que o gatilho de "torna-se alvo" empurra. Antes desta
     /// rodada a carta reprovava com `substantivo 'it'` — `parse_filter_phrase`
     /// tratando o pronome como se fosse o substantivo de um filtro de escolha.
+    ///
+    /// **`TriggerSource`, não `TriggerObject`**, e a diferença é a carta
+    /// inteira. Em `BecomesTarget`, `engine/triggers.rs::match_condition` grava
+    /// `trigger_object` = o ITEM DE PILHA que alvejou (é o que Ward precisa
+    /// anular) e `trigger_source` = o objeto alvejado, o `~`. Um item de pilha
+    /// nunca está no campo, então `resolve::sacrifice_object` cairia no guard
+    /// de zona e devolveria `false`: a criatura não seria sacrificada em 100%
+    /// das vezes, com a carta marcada como jogável. Quem corrige é
+    /// `trigger::retarget_to_trigger_source`, e este assert é o que impede a
+    /// correção de ser desfeita sem alguém perceber. (29/08/2026)
     #[test]
     fn sacrifice_it_retoma_a_propria_fonte_via_gatilho() {
         let out = super::super::compile_card(
@@ -2702,7 +2712,7 @@ mod tests {
         let Some(Ability::Triggered(trig)) = out.def.abilities.first() else {
             panic!("esperava gatilho: {:?}", out.def.abilities);
         };
-        assert_eq!(trig.effect, Effect::SacrificeObject { target: ObjRef::TriggerObject });
+        assert_eq!(trig.effect, Effect::SacrificeObject { target: ObjRef::TriggerSource });
     }
 
     /// Rotting Giant (catálogo real): "sacrifice it unless you exile a card

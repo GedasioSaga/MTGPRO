@@ -2887,6 +2887,62 @@ mod tests {
         );
     }
 
+    /// Tar Pit Warrior ("When this creature becomes the target of a spell or
+    /// ability, sacrifice it."): o "it" tem de virar `TriggerSource`, e a
+    /// diferença entre as duas referências é a carta funcionar ou nunca fazer
+    /// nada.
+    ///
+    /// Em `BecomesTarget`, `triggers::match_condition` grava `trigger_object`
+    /// = o ITEM DE PILHA que alvejou (é o que Ward precisa anular) e
+    /// `trigger_source` = o objeto alvejado. Item de pilha não está no campo,
+    /// então `sacrifice_object` cai no guard de zona e devolve `false` sem
+    /// emitir nada — a criatura sobrevive em 100% das vezes, com a carta
+    /// marcada como jogável. O teste prova as duas metades: `TriggerSource`
+    /// sacrifica, `TriggerObject` não mexe em nada. (29/08/2026)
+    #[test]
+    fn sacrifice_it_de_becomes_target_pega_a_criatura_nao_o_item_de_pilha() {
+        let mut game = game_with(Vec::new());
+        let criatura = *turn::zone_objects(&game, ZoneId::library(PlayerId::P0))
+            .first()
+            .expect("biblioteca de teste sem objetos");
+        turn::move_object(&mut game, criatura, ZoneId::BATTLEFIELD);
+
+        // O item de pilha que alvejou: id reservado, nunca no campo — é
+        // exatamente o que `trigger_object` guarda nesta condição.
+        let item_de_pilha = super::stack::reserve_stack_id(&game);
+
+        let mut ctx = ctx_of(&game);
+        ctx.trigger.trigger_object = Some(item_de_pilha);
+        ctx.trigger.trigger_source = Some(criatura);
+
+        // A referência ERRADA não faz nada — e é silenciosa, que é o que a
+        // torna cara: nenhum erro, nenhum evento, a carta parece funcionar.
+        resolve_effect(
+            &mut game,
+            &Effect::SacrificeObject { target: ObjRef::TriggerObject },
+            &mut ctx,
+        );
+        assert!(
+            game.state.battlefield().contains(criatura),
+            "TriggerObject é o item de pilha: não podia sacrificar a criatura"
+        );
+
+        resolve_effect(
+            &mut game,
+            &Effect::SacrificeObject { target: ObjRef::TriggerSource },
+            &mut ctx,
+        );
+        assert!(
+            !game.state.battlefield().contains(criatura),
+            "TriggerSource é a criatura alvejada: tinha de sair do campo"
+        );
+        assert_eq!(
+            turn::zone_objects(&game, ZoneId::graveyard(PlayerId::P0)).len(),
+            1,
+            "a criatura sacrificada vai para o cemitério do dono (CR 400.7)"
+        );
+    }
+
     /// Recorte de "Give // Take" ("Remove all +1/+1 counters from target
     /// creature or planeswalker. Draw that many cards."): a segunda frase
     /// fala da quantidade REMOVIDA, não da pedida — e CR 122.1c não deixa
