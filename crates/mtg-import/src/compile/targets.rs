@@ -27,6 +27,14 @@ pub(super) struct Targets {
     /// e aí é o alvo que "it" retoma — quem apareceu escrito por último no
     /// texto, não uma prioridade fixa entre os dois. (28/08/2026)
     self_mention_at: Option<usize>,
+    /// Último grupo (`ObjRef::All`) devolvido como objeto, para "they"/"them"
+    /// retomarem o MESMO conjunto na frase seguinte — "Untap all creatures
+    /// you control. They gain hexproof..." (Join Shields, Flying Crane
+    /// Technique). Diferente de `self_mention_at`, um grupo não ocupa posição
+    /// em `specs` (não é escolha nem alvo), então não há índice para guardar
+    /// — só o próprio seletor, para reconstruir o mesmo `ObjRef::All`.
+    /// (29/08/2026)
+    last_all: Option<Selector>,
 }
 
 impl Targets {
@@ -224,5 +232,22 @@ impl Targets {
             (None, Some(_)) => Some(ObjRef::SelfObject),
             (None, None) => None,
         }
+    }
+
+    /// Marca que `selector` acaba de ser devolvido como um GRUPO de objetos
+    /// (`ObjRef::All`) — ponto de referência para
+    /// [`Self::last_all_antecedent`] retomar o mesmo conjunto.
+    pub(super) fn note_all(&mut self, selector: Selector) {
+        self.last_all = Some(selector);
+    }
+
+    /// Antecedente de "they"/"them": o último GRUPO de objetos devolvido,
+    /// reconstruído como um novo `ObjRef::All` sobre o MESMO seletor —
+    /// "Untap all creatures you control. They gain hexproof..." fala das
+    /// mesmas criaturas, não de uma escolhida entre elas. `None` quando
+    /// nenhuma frase anterior devolveu um grupo assim (alvo único, "it",
+    /// "that X" continuam noutro caminho — este é só para o plural).
+    pub(super) fn last_all_antecedent(&self) -> Option<ObjRef> {
+        self.last_all.clone().map(ObjRef::All)
     }
 }

@@ -123,11 +123,13 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
                 let target_player = t.player(who, phrase)?;
                 let mut selector = Selector::battlefield(parsed.filter);
                 selector.owner_scope = Some(target_player);
+                t.note_all(selector.clone());
                 return Ok(ObjRef::All(selector));
             }
             let parsed = parse_filter_phrase(rest)?;
             let mut selector = Selector::battlefield(parsed.filter);
             selector.owner_scope = parsed.owner;
+            t.note_all(selector.clone());
             return Ok(ObjRef::All(selector));
         }
     }
@@ -137,6 +139,7 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
         if let Ok(parsed) = parse_filter_phrase(phrase) {
             let mut selector = Selector::battlefield(parsed.filter);
             selector.owner_scope = parsed.owner;
+            t.note_all(selector.clone());
             return Ok(ObjRef::All(selector));
         }
     }
@@ -264,9 +267,21 @@ fn matches_antecedent(phrase: &str, description: &str) -> bool {
         return true;
     }
     let Some(noun) = phrase.strip_prefix("that ") else { return false };
-    noun.split_whitespace().count() == 1
-        && description.contains(noun)
-        && noun_filter(noun).is_some()
+    if noun.split_whitespace().count() != 1 || noun_filter(noun).is_none() {
+        return false;
+    }
+    // "card" e generico como "it": uma vez fora do campo de batalha (mao,
+    // cemiterio, exilio) qualquer objeto - criatura, artefato, o que for - CR
+    // 108.2 diz que ele so e uma carta, e o oraculo troca de substantivo por
+    // isso. "When enchanted creature dies, return that card to its owner's
+    // hand." (Demonic Vigor, Squee's Embrace) tem antecedente "permanent" (o
+    // filtro de `enchanted creature` e `AttachedHost`, que `describe_filter`
+    // em trigger.rs nao descreve por substantivo nenhum) - exigir "card" na
+    // descricao reprovava as duas com o motivo `objeto 'that card'`, mesmo a
+    // criatura que morreu sendo exatamente o antecedente certo. Os demais
+    // substantivos continuam exigindo a palavra na descricao: so "card" vale
+    // para qualquer tipo. (29/08/2026)
+    noun == "card" || description.contains(noun)
 }
 
 /// Pronome ou demonstrativo que retoma um objeto já mencionado: "it", "that
@@ -290,6 +305,14 @@ fn resolve_anaphora(phrase: &str, t: &Targets) -> Option<ObjRef> {
     // antecedente de gatilho quando NENHUM dos dois existe nesta habilidade.
     if phrase == "it" {
         return t.last_it_antecedent().or_else(|| resolve_trigger_anaphora(phrase));
+    }
+    // "they"/"them" retomam o ÚLTIMO GRUPO (`ObjRef::All`) devolvido como
+    // objeto — "Untap all creatures you control. They gain hexproof..."
+    // (Join Shields, Flying Crane Technique, Wake the Past). O plural nunca
+    // aponta para um alvo único, então não compartilha o caminho de "that X"/
+    // `last_object` logo abaixo, que só sabe indexar alvo. (29/08/2026)
+    if phrase == "they" || phrase == "them" {
+        return t.last_all_antecedent();
     }
     if let Some((index, description)) = t.last_object() {
         if matches_antecedent(phrase, description) {
@@ -1124,6 +1147,116 @@ const SUBTYPES: &[&str] = &[
 /// nada neste compilador olha para cemitério ainda.
 #[allow(dead_code)]
 const DEFAULT_ZONE: ZoneScope = ZoneScope::Battlefield;
+
+#[cfg(test)]
+mod anafora_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use crate::compile::compile_card;
+    use crate::scryfall::ScryfallCard;
+    use mtg_core::card::TriggerCondition;
+    use mtg_core::ir::{Effect, Keyword};
+
+    fn card(name: &str, type_line: &str, mana: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana.to_string()),
+            type_line: Some(type_line.to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// "card" retoma qualquer antecedente independente do substantivo da
+    /// descricao — os demais continuam exigindo a palavra presente.
+    #[test]
+    fn that_card_retoma_qualquer_antecedente() {
+        assert!(matches_antecedent("that card", "permanent"));
+        assert!(matches_antecedent("that card", "creature "));
+        assert!(matches_antecedent("that creature", "creature "));
+        assert!(!matches_antecedent("that creature", "land "));
+        // substantivo desconhecido continua reprovando, mesmo com antecedente
+        // presente: o bypass e so para a palavra "card", nao para qualquer
+        // substantivo fora do lexico.
+        assert!(!matches_antecedent("that sandwich", "creature "));
+    }
+
+    /// "When enchanted creature dies, return that card to its owner's hand."
+    /// (Demonic Vigor, Squee's Embrace) — o antecedente do gatilho para
+    /// "enchanted creature dies" e so "permanent" (`Filter::AttachedHost` nao
+    /// tem substantivo em `trigger::describe_filter`), e antes desta regra
+    /// "that card" exigia a palavra "card" ali dentro e nunca casava, mesmo a
+    /// criatura que morreu sendo o antecedente certo — a dupla reprovava com
+    /// o motivo `objeto 'that card'`.
+    #[test]
+    fn that_card_aponta_para_a_criatura_encantada_que_morreu() {
+        let c = card(
+            "Demonic Vigor",
+            "Enchantment \u{2014} Aura",
+            "{1}{B}",
+            "Enchant creature\nEnchanted creature gets +1/+1.\nWhen enchanted creature dies, return that card to its owner's hand.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "{:?}", out.reason);
+        let (_, ability) = out
+            .def
+            .triggered()
+            .find(|(_, a)| matches!(a.trigger, TriggerCondition::Dies(_)))
+            .expect("gatilho de morte");
+        // O IR aponta para o OBJETO QUE MORREU (`TriggerObject`), nao para a
+        // fonte (a aura): e a criatura encantada quem volta para a mao do
+        // dono, e o motor resolve isso mesmo depois dela ja ter mudado de
+        // zona (CR 603.6e — a habilidade usa as ultimas informacoes
+        // conhecidas do objeto).
+        assert_eq!(ability.effect, Effect::ReturnToHand { target: ObjRef::TriggerObject });
+    }
+
+    /// "Untap all creatures you control. They gain hexproof and
+    /// indestructible until end of turn." (Join Shields, Flying Crane
+    /// Technique) — "they" tinha de retomar o MESMO grupo que "all creatures
+    /// you control" descreveu na frase anterior; sem antecedente para plural
+    /// nenhum, a segunda frase reprovava com o motivo `objeto 'they'` mesmo a
+    /// primeira tendo compilado certo.
+    #[test]
+    fn they_retoma_o_grupo_que_all_devolveu() {
+        let c = card(
+            "Join Shields",
+            "Instant",
+            "{2}{W}",
+            "Untap all creatures you control. They gain hexproof and indestructible until end of turn.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        let Effect::Untap { target: ObjRef::All(untap_sel) } = &steps[0] else {
+            panic!("primeiro passo deveria ser Untap sobre um grupo: {:?}", steps[0]);
+        };
+        let Effect::GrantKeywords { target: ObjRef::All(grant_sel), keywords, .. } = &steps[1] else {
+            panic!("segundo passo deveria ser GrantKeywords sobre um grupo: {:?}", steps[1]);
+        };
+        // "they" retomou o MESMO conjunto que "all creatures you control"
+        // descreveu — não um grupo parecido, o mesmo seletor.
+        assert_eq!(untap_sel, grant_sel);
+        assert_eq!(keywords, &vec![Keyword::Hexproof, Keyword::Indestructible]);
+    }
+
+    /// Sem grupo nenhum antes, "they" continua sem antecedente — não vira
+    /// "cada oponente" nem qualquer outra suposição.
+    #[test]
+    fn they_sem_grupo_anterior_continua_reprovando() {
+        let c = card("Fake They", "Instant", "{1}{U}", "They gain flying until end of turn.");
+        let out = compile_card(&c, 0);
+        assert!(!out.playable, "sem antecedente, 'they' nao devia compilar");
+    }
+}
 
 #[cfg(test)]
 mod posse_e_disjuncao_tests {
