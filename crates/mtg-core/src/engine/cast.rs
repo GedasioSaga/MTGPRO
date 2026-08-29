@@ -1622,6 +1622,23 @@ fn enumerate_priority(game: &Game, player: PlayerId) -> (Vec<Action>, Vec<String
         actions.push(Action::OfferDraw);
     }
 
+    // CR 104.3a — conceder é possível a qualquer momento em que o jogador
+    // tenha prioridade. Só para o assento HUMANO, pela mesma razão de
+    // `ActivateManaAbility`/`OfferDraw` acima: um `FirstLegalAgent` (ou
+    // qualquer bot que pegue a primeira ação legal) concederia na primeira
+    // janela em que a ação aparecesse e a partida acabaria sozinha — sem
+    // decisão nenhuma, só um artefato da ordem de `legal`.
+    //
+    // Mesma razão de posição do `OfferDraw` logo acima: vai no FIM da lista,
+    // nunca antes de `PassPriority`. `HumanAgent::acoes_de_jogo`
+    // (`mtg-server/src/human.rs`) já exclui `Action::Concede` da contagem que
+    // decide se vale perguntar — essa exclusão foi escrita ANTES desta linha
+    // existir, prevendo este dia, e sem ela todo passo de todo turno viraria
+    // pergunta só por causa desta ação sempre presente.
+    if human {
+        actions.push(Action::Concede);
+    }
+
     (actions, notes)
 }
 
@@ -2791,6 +2808,46 @@ mod tests_mana_manual {
         assert!(
             !legal.iter().any(|a| matches!(a, Action::ActivateManaAbility { .. })),
             "bot não pode ganhar ação de ativação manual de mana: {legal:?}"
+        );
+    }
+
+    /// Defeito "concede-nao-concede" (`docs/partidas/verificacao-2.md`, seção
+    /// 1): a metade de fora do conserto. `HumanAgent::decide`
+    /// (`mtg-server/src/human.rs`) já sabia transformar uma concessão
+    /// pendente em `Action::Concede` — mas só quando essa ação já estava em
+    /// `legal`, e `enumerate_priority` nunca a colocava lá. Este teste prova
+    /// a metade que faltava: o assento HUMANO em janela de prioridade tem
+    /// `Action::Concede` no cardápio (CR 104.3a — conceder vale a qualquer
+    /// momento em que se tem prioridade), mesmo sem carta nenhuma em campo.
+    #[test]
+    fn humano_ganha_oferta_de_concessao_em_prioridade() {
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(HumanoDeMentira), Box::new(FirstLegalAgent)];
+        let game = mesa(vec![montanha(0)], agents);
+
+        let legal = priority_actions(&game, P0);
+        assert!(
+            legal.iter().any(|a| matches!(a, Action::Concede)),
+            "assento humano em janela de prioridade tem que poder conceder (CR 104.3a): {legal:?}"
+        );
+    }
+
+    /// A outra armadilha que o próprio pedido do conserto nomeia: o BOT não
+    /// pode ganhar esta opção. Um `FirstLegalAgent` pega sempre a primeira
+    /// ação legal — se `Action::Concede` aparecesse na lista dele, a partida
+    /// se encerraria sozinha na primeira janela de prioridade, sem decisão
+    /// nenhuma, só um artefato de `enumerate_priority` ter esquecido de
+    /// filtrar por `is_human()`.
+    #[test]
+    fn bot_nunca_ganha_oferta_de_concessao() {
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(FirstLegalAgent), Box::new(FirstLegalAgent)];
+        let game = mesa(vec![montanha(0)], agents);
+
+        let legal = priority_actions(&game, P0);
+        assert!(
+            !legal.iter().any(|a| matches!(a, Action::Concede)),
+            "bot não pode ganhar a opção de conceder — ele concederia sozinho na primeira janela: {legal:?}"
         );
     }
 
