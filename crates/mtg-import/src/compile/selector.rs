@@ -867,7 +867,28 @@ pub(super) fn qualifier_mana_value(tail: &str) -> Option<Parsed<Filter>> {
 /// `Filter::HasCounter` testa PRESENÇA, não contagem — "um" e "vários" batem
 /// no mesmo filtro, e a concordância singular/plural do oráculo era a única
 /// coisa que faltava no léxico, não vocabulário de IR novo.
+///
+/// "with a counter on it" / "with counters on them" (Hunter of Eyeblights,
+/// Razorfin Abolisher, Cathedral Acolyte — texto real, 29/08/2026): o oráculo
+/// não diz QUAL marcador, e a tradução fiel de "qualquer marcador" é a
+/// disjunção de todo tipo que o motor sabe contar (CR 122.3 não distingue tipo
+/// de marcador para este idioma). `Filter::Or` é IR que já existe, não
+/// vocabulário novo. Fica de fora só `CounterKind::Named` — marcador de nome
+/// livre ("oil", "wish"...) que `compile::counters` gera; enumerar aquele
+/// léxico aqui exigiria importar de um arquivo fora desta família nesta
+/// rodada, e nenhuma carta vista até agora tem APENAS um marcador nomeado
+/// como único jeito de casar "a counter on it".
 pub(super) fn qualifier_counter(tail: &str) -> Option<Parsed<Filter>> {
+    if matches!(tail, "a counter on it" | "counters on them") {
+        return Some(Ok(Filter::Or(vec![
+            Filter::HasCounter(CounterKind::PlusOnePlusOne),
+            Filter::HasCounter(CounterKind::MinusOneMinusOne),
+            Filter::HasCounter(CounterKind::Loyalty),
+            Filter::HasCounter(CounterKind::Charge),
+            Filter::HasCounter(CounterKind::Stun),
+            Filter::HasCounter(CounterKind::Shield),
+        ])));
+    }
     let kind = match tail {
         "a +1/+1 counter on it" | "+1/+1 counters on them" => CounterKind::PlusOnePlusOne,
         "a -1/-1 counter on it" | "-1/-1 counters on them" => CounterKind::MinusOneMinusOne,

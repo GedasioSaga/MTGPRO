@@ -4758,3 +4758,69 @@ fn noncolorless_nao_e_palavra_do_lexico() {
     assert!(!out.playable);
     assert_eq!(out.reason.as_deref(), Some("substantivo 'noncolorless'"));
 }
+
+/// "Destroy target creature with a counter on it." (Hunter of Eyeblights,
+/// texto real) — o oráculo não diz qual marcador, e antes desta regra a
+/// frase reprovava com `qualificador 'a counter on it'` porque o léxico só
+/// sabia ler os quatro tipos nomeados (+1/+1, -1/-1, shield, stun).
+#[test]
+fn contador_generico_sem_tipo_e_qualquer_marcador() {
+    let out = compile_card(
+        &creature(
+            "Hunter of Eyeblights",
+            "2",
+            "2",
+            "{2}{B}, {T}: Destroy target creature with a counter on it.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let (_, ability) = out.def.activated().next().expect("habilidade ativada");
+    let Effect::Destroy { target: ObjRef::Target(0), .. } = &ability.effect else {
+        panic!("esperava Destroy sobre o alvo 0: {:?}", ability.effect);
+    };
+    let Some(spec) = ability.targets.first() else { panic!("esperava um alvo") };
+    let TargetKind::Object(sel) = &spec.kind else { panic!("esperava alvo de objeto") };
+    assert_eq!(
+        sel.filter,
+        Filter::And(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::Or(vec![
+                Filter::HasCounter(CounterKind::PlusOnePlusOne),
+                Filter::HasCounter(CounterKind::MinusOneMinusOne),
+                Filter::HasCounter(CounterKind::Loyalty),
+                Filter::HasCounter(CounterKind::Charge),
+                Filter::HasCounter(CounterKind::Stun),
+                Filter::HasCounter(CounterKind::Shield),
+            ]),
+        ])
+    );
+}
+
+/// A mesma frase no plural: "Each creature you control with a counter on it
+/// has ward {1}." (Cathedral Acolyte, texto real) — concordância singular/
+/// plural do sujeito, mesmo filtro.
+#[test]
+fn contador_generico_no_plural_tambem_reconhece() {
+    let out = compile_card(
+        &creature(
+            "Cathedral Acolhyte Test",
+            "2",
+            "2",
+            "Each creature you control with a counter on it has ward {1}.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+}
+
+/// Teste negativo: "with a counter" sem "on it" continua fora do léxico —
+/// não é a mesma frase, e aceitar o prefixo sozinho abriria a porta para
+/// "with a counter of protection" e outras frases que o oráculo nunca escreve
+/// assim.
+#[test]
+fn contador_sem_on_it_continua_reprovando() {
+    let out =
+        compile_card(&card("Teste", "Instant", "{1}{B}", "Destroy target creature with a counter."), 0);
+    assert!(!out.playable);
+}
