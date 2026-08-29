@@ -514,6 +514,28 @@ pub enum SearchDest {
     Graveyard,
 }
 
+/// Onde uma carta revelada do topo da biblioteca ([`Effect::SortRevealed`])
+/// vai parar.
+///
+/// Só três formas — o catálogo inteiro da família "reveal the top N" só usa
+/// estas: nunca a mão/cemitério de OUTRO jogador (ver o comentário de
+/// `SortRevealed`), e nunca o campo de batalha nesta variante específica (as
+/// cartas que entram direto no campo escrevem "onto the battlefield" com
+/// sintaxe própria, e ficam de fora até essa forma ganhar reconhecedor).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RevealDest {
+    Hand,
+    Graveyard,
+    /// Embaixo da biblioteca. `random` distingue "in a random order" (embaralha
+    /// o lote antes de empilhar — Muxus, Niv-Mizzet Reborn) de "in any order"
+    /// (ordem à escolha de quem revelou). O motor não modela a segunda escolha
+    /// por jogador; como nenhuma carta do catálogo observa essa ordem de fora
+    /// de uma consulta ao topo da própria biblioteca, manter a ordem em que as
+    /// cartas foram reveladas é uma escolha legal entre as que "any order"
+    /// permite, nunca uma aproximação da carta.
+    BottomOfLibrary { random: bool },
+}
+
 /// Um modo de [`Effect::ModalTargeted`]: rótulo, alvos **do modo** e efeito.
 ///
 /// A numeração de `ObjRef::Target(i)` dentro de `effect` é local: `Target(0)`
@@ -628,6 +650,26 @@ pub enum Effect {
     /// aconteceu (log e evento público), que é exatamente o que "revelar" quer
     /// dizer e nenhum efeito produzia antes (28/08/2026).
     Reveal { source: Selector },
+    /// "Reveal the top N cards of your library." — abre a família mais comum
+    /// de "reveal the top" do catálogo (Mulch, Merfolk Wayfinder, Sylvan
+    /// Messenger, Wrenn and Seven...). Ao contrário de `Reveal` acima, este
+    /// efeito MOVE informação para fora da resolução: as cartas saem da
+    /// biblioteca para um lote transitório, guardado em `ctx.remembered`, que
+    /// a frase seguinte da mesma habilidade (`SortRevealed`) reparte. Até lá
+    /// as cartas continuam fisicamente na biblioteca — CR 701.16 não muda
+    /// zona por si só —, mas já saíram da ordem de topo, então nada mais pode
+    /// vê-las nem revelá-las de novo enquanto o lote não for repartido.
+    RevealTopOfLibrary { count: Value, player: PlayerRef },
+    /// "Put all \<filtro\> cards revealed this way into \<matched\> and the
+    /// rest into \<rest\>." — fecha a família aberta por `RevealTopOfLibrary`
+    /// (mesmo `Sequence`, sentença seguinte). Opera sobre o lote que aquele
+    /// efeito acabou de guardar em `ctx.remembered`, e não sobre um
+    /// `Selector`: as cartas já saíram da biblioteca no instante desta
+    /// resolução, e um seletor por zona não teria mais o que encontrar nela.
+    /// O destino de cada carta é sempre a zona do PRÓPRIO dono — a família
+    /// inteira do catálogo fala de "sua mão"/"seu cemitério", nunca da mão de
+    /// outro jogador —, então nenhum `PlayerRef` extra é necessário aqui.
+    SortRevealed { matches: Filter, matched: RevealDest, rest: RevealDest },
     /// "you choose a X card from it" (Duress e a família Thoughtseize) — quem
     /// escolhe é `chooser`, o controlador do EFEITO, não o dono da zona: a
     /// inversão que `Sacrifice`/`Discard` nunca carregam (CR 701.1, 701.8

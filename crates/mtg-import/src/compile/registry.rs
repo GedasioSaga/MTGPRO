@@ -260,6 +260,13 @@ pub(super) const PLAYER_RULES: &[PlayerRule] = &[
     // cobertura, 28/08/2026).
     effect_player::reveal_hand,
     effect_player::choose_from_revealed_hand,
+    // "reveal the top N cards of your library" / "put all X revealed this way
+    // into your hand and the rest into Y" (28/08/2026): duas frases da MESMA
+    // família, cada uma reconhecida sozinha e ligadas em tempo de resolução
+    // via `ctx.remembered` — não compartilham prefixo nem com o bloco acima
+    // nem entre si, então a ordem das duas aqui não muda carta nenhuma.
+    effect_player::reveal_top_of_library,
+    effect_player::sort_revealed,
     search::search_library,
     // "gain control of" casa pelo mesmo verbo "gain " de `gain_life`, mas o
     // teste `ganhar_controle_nao_e_ganhar_vida` (tests.rs) já cobre a ordem:

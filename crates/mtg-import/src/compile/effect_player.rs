@@ -8,7 +8,9 @@
 //!
 //! Efeito novo = uma função aqui + uma linha em `PLAYER_RULES`.
 
-use mtg_core::ir::{ColorPool, Effect, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
+use mtg_core::ir::{
+    ColorPool, Effect, Filter, ObjRef, PlayerRef, RevealDest, Selector, Value, ZoneScope,
+};
 
 use crate::parse::{parse_mana_cost, Parsed};
 
@@ -687,6 +689,94 @@ pub(super) fn reveal_hand(player: PlayerRef, rest: &str, _t: &mut Targets) -> Pa
     }
     let selector = Selector { zone: ZoneScope::Hand, filter: Filter::Any, owner_scope: Some(player), max: None };
     Ok(Some(Effect::Reveal { source: selector }))
+}
+
+/// "Reveal the top card of your library." / "Reveal the top four cards of
+/// your library." — abre a família mais frequente de "reveal the top" do
+/// catálogo (Mulch, Dark Confidant, Merfolk Wayfinder, Wrenn and Seven...).
+/// Fecha com [`sort_revealed`] logo abaixo, que lê a segunda frase do mesmo
+/// período.
+///
+/// Aceita "reveal"/"reveals" e "your"/"their" nas quatro combinações, do
+/// mesmo jeito que [`reveal_hand`] acima: a carta nunca escreve pronome que
+/// não bate com o sujeito, então as quatro formas juntas não abrem porta
+/// para ler frase que a carta não tem — só evitam repetir a função quatro
+/// vezes.
+pub(super) fn reveal_top_of_library(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(tail) =
+        ["reveals the top ", "reveal the top "].iter().find_map(|v| rest.strip_prefix(v))
+    else {
+        return Ok(None);
+    };
+    if tail == "card of your library" || tail == "card of their library" {
+        return Ok(Some(Effect::RevealTopOfLibrary { count: Value::Const(1), player }));
+    }
+    let Some(count_text) = tail
+        .strip_suffix(" cards of your library")
+        .or_else(|| tail.strip_suffix(" cards of their library"))
+    else {
+        return Ok(None);
+    };
+    let count = parse_amount(count_text)?;
+    Ok(Some(Effect::RevealTopOfLibrary { count, player }))
+}
+
+/// "Put all land cards revealed this way into your hand and the rest into
+/// your graveyard." / "... and the rest on the bottom of your library in
+/// any order." — fecha a família aberta por [`reveal_top_of_library`], acima.
+///
+/// Opera sobre o lote que a frase ANTERIOR do mesmo período acabou de revelar
+/// (`Effect::SortRevealed` lê `ctx.remembered` na resolução, não um seletor de
+/// zona — ver o comentário do próprio `Effect`), e por isso não confere
+/// antecedente nenhum aqui: ao contrário de [`choose_from_revealed_hand`],
+/// que precisa saber QUEM foi revelado para montar o seletor, aqui o
+/// vínculo é inteiramente do motor. Uma carta que usasse esta frase sem
+/// `RevealTopOfLibrary` antes simplesmente reverteria um lote vazio — o
+/// mesmo "nada a repartir" que `choose_from_zone` já trata sem cair a
+/// partida.
+///
+/// Só `PlayerRef::You` fecha: o catálogo inteiro escreve "sua mão"/"seu
+/// cemitério" para o jogador que revelou, nunca a zona de outro jogador —
+/// não há carta real que revele DO seu topo e entregue a mão a um oponente.
+pub(super) fn sort_revealed(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
+    if player != PlayerRef::You {
+        return Ok(None);
+    }
+    let Some(tail) = rest.strip_prefix("put all ") else { return Ok(None) };
+    let Some((filter_phrase, tail)) = tail.split_once(" cards revealed this way ") else {
+        return Ok(None);
+    };
+    let Some((matched_text, rest_text)) = tail.split_once(" and the rest ") else {
+        return Ok(None);
+    };
+    // As duas metades do período usam o MESMO vocabulário de destino — só o
+    // lado casado nunca escreve "on the bottom" (nenhuma carta do catálogo
+    // manda o lote que CASOU para o fundo da biblioteca e só "o resto" para
+    // outro lugar) —, então uma função só cobre as duas posições.
+    let Some(matched) = parse_reveal_dest_phrase(matched_text) else { return Ok(None) };
+    let Some(rest_dest) = parse_reveal_dest_phrase(rest_text) else { return Ok(None) };
+    let filter = parse_filter_phrase(filter_phrase)?.filter;
+    Ok(Some(Effect::SortRevealed { matches: filter, matched, rest: rest_dest }))
+}
+
+/// Onde uma metade do lote revelado vai parar, nas quatro formas fechadas que
+/// o catálogo usa: mão, cemitério (dos dois lados — The Fourteenth Doctor
+/// manda o lote CASADO para o cemitério e o resto para o fundo, o inverso do
+/// resto da família), ou embaixo da biblioteca, distinguindo ordem aleatória
+/// (The Fourteenth Doctor, Sunbird's Invocation) de ordem à escolha (o resto
+/// da família). Ver o comentário de `RevealDest::BottomOfLibrary`.
+fn parse_reveal_dest_phrase(text: &str) -> Option<RevealDest> {
+    match text {
+        "into your hand" => Some(RevealDest::Hand),
+        "into your graveyard" => Some(RevealDest::Graveyard),
+        "on the bottom of your library in any order" => {
+            Some(RevealDest::BottomOfLibrary { random: false })
+        }
+        "on the bottom of your library in a random order" => {
+            Some(RevealDest::BottomOfLibrary { random: true })
+        }
+        _ => None,
+    }
 }
 
 /// "You choose a nonland card from it." (Duress e a família Thoughtseize),
@@ -1473,6 +1563,152 @@ mod tests {
                 &mut t
             )
             .unwrap(),
+            None
+        );
+    }
+
+    /// Recorte de Mulch: "Reveal the top four cards of your library. Put all
+    /// land cards revealed this way into your hand and the rest into your
+    /// graveyard." — duas frases SEPARADAS por ponto, do mesmo jeito que
+    /// `duress_revela_escolhe_e_descarta_em_tres_frases` testa a família de
+    /// Duress: cada uma compila sozinha, e o elo entre elas (`ctx.remembered`)
+    /// é assunto da resolução, não da compilação.
+    #[test]
+    fn mulch_revela_quatro_e_reparte_terrenos() {
+        let mut t = Targets::default();
+        let s1 = parse_player_sentence("reveal the top four cards of your library", &mut t)
+            .unwrap()
+            .unwrap_or_else(|| panic!("primeira frase não compilou"));
+        assert_eq!(s1, Effect::RevealTopOfLibrary { count: Value::Const(4), player: PlayerRef::You });
+
+        let s2 = parse_player_sentence(
+            "put all land cards revealed this way into your hand and the rest into your graveyard",
+            &mut t,
+        )
+        .unwrap()
+        .unwrap_or_else(|| panic!("segunda frase não compilou"));
+        assert_eq!(
+            s2,
+            Effect::SortRevealed {
+                matches: Filter::HasType(mtg_core::types::CardType::Land),
+                matched: RevealDest::Hand,
+                rest: RevealDest::Graveyard,
+            }
+        );
+    }
+
+    /// Recorte de Merfolk Wayfinder: o "resto" pode ir para o fundo da
+    /// biblioteca em vez do cemitério, com "in any order" — a outra forma
+    /// fechada que o catálogo usa. Prova que `parse_reveal_dest_phrase`
+    /// distingue as duas sem precisar de reconhecedor à parte.
+    #[test]
+    fn merfolk_wayfinder_reparte_ilhas_para_o_fundo() {
+        let mut t = Targets::default();
+        parse_player_sentence("reveal the top three cards of your library", &mut t).unwrap();
+        let effect = parse_player_sentence(
+            "put all island cards revealed this way into your hand and the rest on the bottom of your library in any order",
+            &mut t,
+        )
+        .unwrap()
+        .unwrap_or_else(|| panic!("frase não compilou"));
+        assert_eq!(
+            effect,
+            Effect::SortRevealed {
+                matches: Filter::HasSubtype("Island".to_string()),
+                matched: RevealDest::Hand,
+                rest: RevealDest::BottomOfLibrary { random: false },
+            }
+        );
+    }
+
+    /// Recorte de The Fourteenth Doctor: o lote CASADO vai para o cemitério
+    /// (não a mão) e o resto para o fundo EM ORDEM ALEATÓRIA — o inverso da
+    /// forma mais comum, e a prova de que `matched`/`rest` não são
+    /// hard-coded para "mão"/"cemitério" fixos.
+    ///
+    /// Só a segunda frase da carta entra aqui: a primeira ("reveal the top
+    /// fourteen cards of your library") continua fora de propósito —
+    /// "fourteen" não está no léxico de número por extenso de `parse.rs`
+    /// (`parse_word_number` para em "thirteen", pula para "twenty"), arquivo
+    /// fora desta rodada — e por isso a carta real permanece `Unsupported`
+    /// pelo motivo `quantidade 'fourteen'` (ver `ficou_de_fora` do relatório).
+    /// A frase de repartição, porém, é a MESMA independente do número que a
+    /// precede, e é só ela que este teste verifica.
+    #[test]
+    fn fourteenth_doctor_manda_o_casado_pro_cemiterio_e_o_resto_embaralhado() {
+        let mut t = Targets::default();
+        let effect = parse_player_sentence(
+            "put all doctor cards revealed this way into your graveyard and the rest on the bottom of your library in a random order",
+            &mut t,
+        )
+        .unwrap()
+        .unwrap_or_else(|| panic!("frase não compilou"));
+        assert_eq!(
+            effect,
+            Effect::SortRevealed {
+                matches: Filter::HasSubtype("Doctor".to_string()),
+                matched: RevealDest::Graveyard,
+                rest: RevealDest::BottomOfLibrary { random: true },
+            }
+        );
+    }
+
+    /// Recorte de Dark Confidant/Sorin, Grim Nemesis: singular, sem "cards" —
+    /// forma diferente da contada, testada à parte porque o corte de sufixo é
+    /// outro ramo da função.
+    #[test]
+    fn revelar_carta_unica_do_topo() {
+        let mut t = Targets::default();
+        assert_eq!(
+            parse_player_sentence("reveal the top card of your library", &mut t).unwrap(),
+            Some(Effect::RevealTopOfLibrary { count: Value::Const(1), player: PlayerRef::You })
+        );
+    }
+
+    /// Recorte de Green Sun's Twilight: "reveal the top X plus one cards of
+    /// your library" — a quantidade dinâmica de `amount::parse_amount`
+    /// (soma de duas parcelas) já cobre isto de graça, sem vocabulário novo
+    /// aqui; o teste prova que a composição realmente fecha.
+    #[test]
+    fn revelar_quantidade_x_mais_um() {
+        let mut t = Targets::default();
+        assert_eq!(
+            parse_player_sentence("reveal the top x plus one cards of your library", &mut t)
+                .unwrap(),
+            Some(Effect::RevealTopOfLibrary {
+                count: Value::Add(Box::new(Value::X), Box::new(Value::Const(1))),
+                player: PlayerRef::You,
+            })
+        );
+    }
+
+    /// Negativo: sujeito diferente de "você" não fecha `sort_revealed` — o
+    /// catálogo nunca manda o lote revelado para a zona de OUTRO jogador, e
+    /// aceitar aqui inventaria semântica que nenhuma carta pede.
+    #[test]
+    fn repartir_revelado_so_fecha_para_voce() {
+        let mut t = Targets::default();
+        assert_eq!(
+            sort_revealed(
+                PlayerRef::Opponents,
+                "put all land cards revealed this way into your hand and the rest into your graveyard",
+                &mut t
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    /// Negativo: frase de "put" que não é desta família (nenhum "revealed
+    /// this way") não deve ser roubada por `sort_revealed` — ela precisa
+    /// continuar disponível para o reconhecedor de objeto que a entende de
+    /// verdade (`effect_object`, fora deste arquivo).
+    #[test]
+    fn repartir_revelado_nao_rouba_put_generico() {
+        let mut t = Targets::default();
+        assert_eq!(
+            sort_revealed(PlayerRef::You, "put target creature card from your hand onto the battlefield", &mut t)
+                .unwrap(),
             None
         );
     }

@@ -19,7 +19,7 @@ use crate::action::{Action, Request, TargetChoice};
 use crate::event::{DamageKind, Defender, GameEvent, LossReason};
 use crate::ids::{CardDefId, ObjectId, PlayerId};
 use crate::ir::{
-    Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest, Selector,
+    Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, RevealDest, SearchDest, Selector,
     StaticModRuntime, TokenSpec, Value,
 };
 use crate::mana::{Color, ColorSet, ManaSymbol};
@@ -193,6 +193,15 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             }
         }
         Effect::Reveal { source } => reveal(game, source, ctx),
+        Effect::RevealTopOfLibrary { count, player } => {
+            let n = count_of(game, count, ctx);
+            for p in players_of(game, player, ctx) {
+                reveal_top_of_library(game, p, n, ctx);
+            }
+        }
+        Effect::SortRevealed { matches, matched, rest } => {
+            sort_revealed(game, matches, *matched, *rest, ctx);
+        }
         Effect::ChooseFromZone { source, chooser } => choose_from_zone(game, source, chooser, ctx),
         Effect::PutOnTopOfLibrary { target } => {
             for obj in objects_of(game, target, ctx) {
@@ -942,6 +951,90 @@ fn choose_from_zone(game: &mut Game, source: &Selector, chooser: &PlayerRef, ctx
     let Some(&player) = players_of(game, chooser, ctx).first() else { return };
     let picked = ask_select(game, player, "escolha uma carta", &candidates, 1, 1);
     ctx.remembered.extend(picked);
+}
+
+/// "Reveal the top N cards of your library." — primeira metade da família
+/// documentada em [`crate::ir::Effect::RevealTopOfLibrary`].
+///
+/// As cartas continuam fisicamente na biblioteca (topo, na mesma ordem):
+/// só saem de lá quando `sort_revealed` (a frase seguinte da mesma
+/// habilidade) decidir o destino de cada uma. O que este passo faz é
+/// publicar a identidade (mesmo canal de `reveal`, acima) e GUARDAR os ids em
+/// `ctx.remembered`, na ordem em que estavam empilhadas — é esse lote,
+/// e não um `Selector` por zona, que `sort_revealed` consome, porque na hora
+/// em que ele rodar as cartas já podem ter mudado de zona.
+///
+/// Biblioteca com menos de N cartas revela o que houver (CR 701.16a não exige
+/// o número cheio) — nunca inventa carta para completar a contagem.
+fn reveal_top_of_library(game: &mut Game, player: PlayerId, count: usize, ctx: &mut EvalCtx) {
+    if count == 0 {
+        return;
+    }
+    let cards: Vec<ObjectId> =
+        turn::zone_objects(game, ZoneId::library(player)).into_iter().take(count).collect();
+    if cards.is_empty() {
+        return;
+    }
+    let names: Vec<String> = cards.iter().map(|&o| game.card_name(o)).collect();
+    let text = format!("revelou do topo: {}", names.join(", "));
+    game.state.push_log(text.clone(), Some(player));
+    game.push_event(MatchEvent::Log { text });
+    ctx.remembered.extend(cards);
+}
+
+/// "Put all \<filtro\> cards revealed this way into \<matched\> and the rest
+/// into \<rest\>." — segunda metade da família, ver
+/// [`crate::ir::Effect::RevealTopOfLibrary`]. Consome o lote que a chamada
+/// anterior (mesmo `Sequence`) deixou em `ctx.remembered` — `take` de
+/// propósito, e não leitura: o lote é transitório, e uma segunda leitura sem
+/// `RevealTopOfLibrary` novo antes encontra lista vazia, não o lote de uma
+/// habilidade anterior que por acaso não foi limpo.
+///
+/// Cada carta vai para a zona do PRÓPRIO dono (ver o comentário do `Effect`)
+/// — por isso não há `player` aqui, só `owner_of` por carta.
+fn sort_revealed(
+    game: &mut Game,
+    matches: &Filter,
+    matched: RevealDest,
+    rest: RevealDest,
+    ctx: &mut EvalCtx,
+) {
+    let batch = std::mem::take(&mut ctx.remembered);
+    let (hit, miss): (Vec<ObjectId>, Vec<ObjectId>) =
+        batch.into_iter().partition(|&obj| query::matches_filter(game, obj, matches, ctx));
+    move_revealed(game, hit, matched);
+    move_revealed(game, miss, rest);
+}
+
+/// Move um lote já revelado para o destino pedido — cada carta para a zona do
+/// seu PRÓPRIO dono, nunca de quem controla o efeito (CR 400.2, zona de carta
+/// é sempre relativa ao dono).
+fn move_revealed(game: &mut Game, cards: Vec<ObjectId>, dest: RevealDest) {
+    // "in a random order" embaralha o lote ANTES de empilhar, com o RNG do
+    // jogo — nunca o do SO (mesma exigência de CR 701.9 que `discard`
+    // aleatório já segue). "in any order" preserva a ordem revelada: é uma
+    // das ordens que a cláusula permite, nunca uma aproximação dela.
+    let cards = match dest {
+        RevealDest::BottomOfLibrary { random: true } => {
+            let mut pool = cards;
+            let mut shuffled = Vec::with_capacity(pool.len());
+            while !pool.is_empty() {
+                let idx = game.rng.gen_range(0..pool.len());
+                shuffled.push(pool.remove(idx));
+            }
+            shuffled
+        }
+        _ => cards,
+    };
+    for obj in cards {
+        let Some(owner) = owner_of(game, obj) else { continue };
+        let target_zone = match dest {
+            RevealDest::Hand => ZoneId::hand(owner),
+            RevealDest::Graveyard => ZoneId::graveyard(owner),
+            RevealDest::BottomOfLibrary { .. } => ZoneId::library(owner),
+        };
+        turn::move_object(game, obj, target_zone);
+    }
 }
 
 /// Devolve quantas cartas foram de fato moídas: biblioteca curta moe menos.

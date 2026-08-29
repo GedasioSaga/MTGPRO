@@ -520,6 +520,17 @@ fn retarget_to_trigger_source(effect: Effect) -> Effect {
             source: retarget_selector(source),
             chooser: retarget_player(chooser),
         },
+        // Par da família "reveal the top N" (28/08/2026): nenhum dos dois
+        // carrega `ObjRef`, então nenhum é candidato a "that creature" —
+        // `RevealTopOfLibrary` só tem quantidade e jogador, `SortRevealed`
+        // só filtro e destino já resolvido. `RevealDest` passa direto porque
+        // não guarda referência nenhuma para trocar.
+        RevealTopOfLibrary { count, player } => {
+            RevealTopOfLibrary { count: retarget_value(count), player: retarget_player(player) }
+        }
+        SortRevealed { matches, matched, rest } => {
+            SortRevealed { matches: retarget_filter(matches), matched, rest }
+        }
         Scry { count, player } => Scry { count: retarget_value(count), player: retarget_player(player) },
         Surveil { count, player } => {
             Surveil { count: retarget_value(count), player: retarget_player(player) }
