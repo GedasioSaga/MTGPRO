@@ -851,6 +851,17 @@ fn nome(game: &Game, id: ObjectId) -> String {
 /// Em vez de só trocar de convenção (1-indexado em todo lugar, inclusive
 /// no assento), mostra o NOME — a solução que o achado 3 já apontava como
 /// melhor: nenhum número para o jogador contar errado.
+/// Nome legível do defensor de um ataque: jogador, planeswalker ou batalha.
+///
+/// Sem isto o rótulo de ataque não conseguia dizer contra quem, porque
+/// `Defender` não é um objeto nem um jogador — é a união dos três.
+fn nome_defensor(game: &Game, d: &Defender) -> String {
+    match d {
+        Defender::Player(p) => nome_jogador(game, *p),
+        Defender::Planeswalker(o) | Defender::Battle(o) => nome(game, *o),
+    }
+}
+
 fn nome_jogador(game: &Game, p: mtg_core::ids::PlayerId) -> String {
     game.state
         .players
@@ -898,9 +909,21 @@ fn rotular(game: &Game, acao: &Action) -> String {
             if assignments.is_empty() {
                 "Não atacar".to_string()
             } else {
-                let quem: Vec<String> =
-                    assignments.iter().map(|(o, _)| nome(game, *o)).collect();
-                format!("Atacar com {}", quem.join(", "))
+                // O DEFENSOR entra no rótulo. Numa mesa de quatro, contra quem
+                // se ataca é a decisão do turno, e o rótulo jogava o
+                // `Defender` fora — `.map(|(o, _)| ...)` descartava o segundo
+                // elemento do par. O motor sempre ofereceu a escolha:
+                // `combat::attack_options` enumera um `Action::Attack` por
+                // defensor legal, e o teste
+                // `cardapio_de_ataque_com_um_atacante_oferece_cada_defensor_de_quatro_jogadores`
+                // (engine/combat.rs) trava isso. Quem escondia era a etiqueta,
+                // e o jogador só descobria contra quem tinha atacado lendo o
+                // log depois. Achado em partida: docs/partidas/mesa-1.md, #1.
+                let quem: Vec<String> = assignments
+                    .iter()
+                    .map(|(o, d)| format!("{} → {}", nome(game, *o), nome_defensor(game, d)))
+                    .collect();
+                format!("Atacar: {}", quem.join(", "))
             }
         }
         Action::Block { assignments } => {
@@ -2063,6 +2086,33 @@ mod tests {
     /// crava as duas metades do contrato: o texto tem que trazer o nome
     /// certo (não o número), e o campo estruturado continua 0-indexado sem
     /// mudar — são as DUAS coisas que tinham convenções diferentes.
+    /// O rótulo de ataque tem que dizer CONTRA QUEM.
+    ///
+    /// Achado jogando (docs/partidas/mesa-1.md, #1): numa mesa de quatro, o
+    /// cardápio oferecia "Atacar com X" e o jogador só descobria o defensor
+    /// lendo o log depois. O motor nunca teve culpa — `combat::attack_options`
+    /// enumera um `Action::Attack` por defensor legal — quem escondia era esta
+    /// etiqueta, que descartava o `Defender` do par.
+    #[test]
+    fn rotulo_de_ataque_nomeia_o_defensor() {
+        let game = jogo_minimo(); // assento 0 = "Humano", assento 1 = "Bot"
+        let acao = Action::Attack {
+            assignments: vec![(ObjectId(50), Defender::Player(mtg_core::ids::PlayerId(1)))],
+        };
+
+        let rotulo = rotular(&game, &acao);
+        assert!(
+            rotulo.contains("Bot"),
+            "sem o nome do defensor, duas opções de ataque diferentes ficam com              rótulo idêntico e a escolha vira sorteio: {rotulo}"
+        );
+
+        // O par negativo: "não atacar" continua sem defensor nenhum, e não pode
+        // ganhar uma seta apontando para lugar nenhum.
+        let nao_atacar = Action::Attack { assignments: Vec::new() };
+        let rotulo = rotular(&game, &nao_atacar);
+        assert_eq!(rotulo, "Não atacar", "a opção de não atacar não tem defensor: {rotulo}");
+    }
+
     #[test]
     fn alvo_de_jogador_usa_nome_e_nao_numero_1indexado() {
         let game = jogo_minimo(); // assento 0 = "Humano", assento 1 = "Bot"

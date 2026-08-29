@@ -6,10 +6,10 @@ Gerado por `mtg-import sync --coverage`. Não editar à mão.
 - Linhas lidas: 38626
 - Descartadas na entrada: 5108
 - No catálogo: 33518
-- Jogáveis: 10249 (30.6%)
-- Não jogáveis: 23269 (69.4%)
-- Travadas com trecho de texto: 17462 · sem trecho, só com motivo: 5807
-- Tempo de importação: 12.8s
+- Jogáveis: 10250 (30.6%)
+- Não jogáveis: 23268 (69.4%)
+- Travadas com trecho de texto: 17464 · sem trecho, só com motivo: 5804
+- Tempo de importação: 13.2s
 - SQLite gerado: 93.0 MB
 
 ## Cobertura por pool
@@ -18,11 +18,11 @@ A porcentagem crua do catálogo mede mal: ninguém monta deck com o catálogo in
 
 | Pool | No catálogo | Jogáveis | % jogável |
 |---|---|---|---|
-| Catálogo inteiro | 33518 | 10249 | 30.6% |
+| Catálogo inteiro | 33518 | 10250 | 30.6% |
 | Pauper | 10791 | 5509 | 51.1% |
 | Standard | 4885 | 1339 | 27.4% |
-| Modern | 22447 | 7736 | 34.5% |
-| Comuns e incomuns | 20908 | 8465 | 40.5% |
+| Modern | 22447 | 7737 | 34.5% |
+| Comuns e incomuns | 20908 | 8466 | 40.5% |
 
 ## O que implementar agora
 
@@ -38,9 +38,9 @@ O vocabulário do IR **já tem** a construção; falta o compilador reconhecer o
 |---|---|---|---|---|---|---|---|
 | 1 | Substantivo, objeto ou sintagma de alvo não reconhecido | 2097 | 538 | 282 | 1312 | 'Selector' e 'Filter' já descrevem estes alvos; falta o parser mapear a palavra | "Brims" Barone, Midway Mobster |
 | 2 | Condição de gatilho não reconhecida | 1654 | 214 | 313 | 957 | 'TriggerCondition' já tem as variantes de gatilho; falta o parser casar a frase | A Girl and Her Dogs |
-| 3 | P/T que depende do estado do jogo | 670 | 121 | 79 | 377 | 'StaticAbility { condition, modification: StaticMod::ModifyPT(Value, Value) }' com 'Value::Count' | Aang, A Lot to Learn |
+| 3 | P/T que depende do estado do jogo | 671 | 121 | 80 | 378 | 'StaticAbility { condition, modification: StaticMod::ModifyPT(Value, Value) }' com 'Value::Count' | Aang, A Lot to Learn |
 | 4 | Pôr e tirar marcadores | 586 | 119 | 170 | 419 | 'Effect::AddCounters' e 'Effect::RemoveCounters' | Abomination, Terrifying Titan |
-| 5 | Quantidade não reconhecida | 467 | 99 | 58 | 280 | 'Value::Fixed' e 'Value::Count' já expressam a quantidade; falta o parser lê-la | Aberrant Manawurm |
+| 5 | Quantidade não reconhecida | 465 | 99 | 57 | 278 | 'Value::Fixed' e 'Value::Count' já expressam a quantidade; falta o parser lê-la | Aberrant Manawurm |
 | 6 | Redução e aumento de custo de lançamento | 454 | 113 | 111 | 330 | 'StaticAbility' com 'StaticMod::CostReduction' / 'StaticMod::CostIncrease' (aplicadas em 'engine/cast.rs') | Academy Journeymage |
 | 7 | Entra virado, entra com marcadores, substituição de entrada | 382 | 86 | 62 | 246 | 'ReplacementEvent::EntersTapped'/'EntersTappedUnless'/'EntersWithCounters' são executados por 'engine/replacement.rs'; o que sobra é variante de sintagma não parseada | Abandoned Campground |
 | 8 | Sacrificar e descartar | 326 | 61 | 47 | 199 | 'Effect::Sacrifice' e 'Effect::Discard' | Abomination of Gudul |
@@ -97,7 +97,7 @@ Enquanto esta for a maior linha do relatório, a hora de trabalho mais valiosa �
 
 ## Evidência: os padrões literais por trás dos números
 
-`~` é o nome da própria carta, `N` é qualquer número, `<tipo>` é subtipo de criatura, `<cor>` é cor e `<terreno>` é tipo de terreno básico. 10914 padrões distintos, 285 subtipos de criatura no vocabulário. Estas tabelas servem para **conferir** o agrupamento acima, não para priorizar.
+`~` é o nome da própria carta, `N` é qualquer número, `<tipo>` é subtipo de criatura, `<cor>` é cor e `<terreno>` é tipo de terreno básico. 10916 padrões distintos, 285 subtipos de criatura no vocabulário. Estas tabelas servem para **conferir** o agrupamento acima, não para priorizar.
 
 ### 400 padrões não suportados mais frequentes
 
@@ -504,7 +504,7 @@ Enquanto esta for a maior linha do relatório, a hora de trabalho mais valiosa �
 | 399 | 5 | `~ can't attack or block alone` | Bonded Horncrest |
 | 400 | 5 | `~ doesn't untap during your untap step if it has a depletion counter on it` | Land Cap |
 
-### Por começo de frase (6 primeiras palavras, 7553 distintos)
+### Por começo de frase (6 primeiras palavras, 7554 distintos)
 
 | # | Cartas | Padrão normalizado | Exemplo |
 |---|---|---|---|
