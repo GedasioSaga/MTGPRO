@@ -97,14 +97,12 @@ pub struct LigacaoHumana {
 /// devolve: objeto, índice da habilidade, e a cor escolhida quando a fonte
 /// produz mais de uma.
 ///
-/// Existe como alias porque o tipo cru aparece em três lugares (o campo do
-/// agente, o retorno da função e a comparação entre os dois) e escrito inline
-/// ele esconde o que é: uma LISTA DE FONTES, não uma tupla qualquer.
+/// Existe como alias porque o tipo cru aparece em dois lugares (o retorno da
+/// função e os testes que o comparam) e escrito inline ele esconde o que é:
+/// uma LISTA DE FONTES, não uma tupla qualquer. Não guarda mais estado no
+/// agente — ver o comentário de `HumanAgent::mana_only_passou_em` para o
+/// porquê.
 type FontesDeMana = Vec<(mtg_core::ids::ObjectId, u16, Option<mtg_core::Color>)>;
-
-/// Uma recusa de tapar mana, com o turno em que foi dada. Ver o campo
-/// `HumanAgent::mana_only_passou_em`.
-type RecusaDeMana = (u32, FontesDeMana);
 
 /// Assento do usuário.
 pub struct HumanAgent {
@@ -120,10 +118,29 @@ pub struct HumanAgent {
     seq: u64,
     /// A última situação em que o jogador escolheu PASSAR. Ver `mesma_cena`.
     passou_em: Option<Cena>,
-    /// A última vez que o jogador recusou uma cena de ativação de mana PURA
-    /// (nada além de passar e tapar fontes, pilha vazia): o TURNO em que ele
-    /// recusou, mais as fontes daquela cena na forma que `cardapio_so_mana`
-    /// devolve.
+    /// O TURNO em que o jogador recusou (passou) uma cena de ativação de mana
+    /// PURA (nada além de passar e tapar fontes, pilha vazia). `None` quando
+    /// ele nunca recusou neste turno.
+    ///
+    /// A chave é só o TURNO — não mais o conteúdo do cardápio de fontes.
+    /// `HumanAgent` já é de um assento só, então "(turno, assento)" e "turno"
+    /// dizem a mesma coisa aqui; o que mudou é abandonar o conteúdo como
+    /// parte da chave.
+    ///
+    /// **Por que o conteúdo saiu da chave (defeito medido em
+    /// docs/partidas/verificacao-dos-consertos.md, seção "Candidato medido,
+    /// NAO consertado").** Até 29/08/2026 a chave era `(turno, fontes)`,
+    /// exigindo que a lista de fontes fosse EXATAMENTE igual à da recusa para
+    /// a supressão valer. Isso parecia mais preciso, mas era o próprio
+    /// defeito: tapar UMA fonte no meio do turno (para pagar um custo de
+    /// verdade) tira aquela fonte do cardápio de fontes disponíveis, o que já
+    /// bastava para a comparação falhar e reabrir a pergunta — o jogador
+    /// ficava sendo parado com o MESMO cardápio "Ativar TERRENO (mana)" em
+    /// média 2,37 vezes por turno, pior caso 5, sempre a mesma pergunta que
+    /// ele já tinha respondido. O desenho pretendido é UMA pergunta de mana
+    /// pura por turno — não uma por combinação de fontes distinta dentro do
+    /// turno —, e por isso a chave agora ignora o conteúdo: uma recusa vale
+    /// para QUALQUER cena de mana pura pelo resto do turno.
     ///
     /// Existe separado de `passou_em` porque `Cena` trava por passo, e o
     /// afogamento que isto combate acontece justamente entre passos — o motor
@@ -138,7 +155,7 @@ pub struct HumanAgent {
     /// sintoma era indistinguível do defeito 8 nunca ter sido corrigido.
     /// Com o turno na chave, a recusa vale o turno em que foi dada e o jogador
     /// recupera o controle no seguinte, ao custo de UMA pergunta por turno.
-    mana_only_passou_em: Option<RecusaDeMana>,
+    mana_only_passou_em: Option<u32>,
     /// Passos em que o jogador armou uma parada de verdade (defeito 11): o
     /// motor pergunta ali mesmo quando a única ação legal é passar,
     /// VENCENDO tanto `passou_em` quanto `mana_only_passou_em` — a parada foi
@@ -514,18 +531,21 @@ impl Agent for HumanAgent {
         // de mana disponível é sempre "novo" aos olhos de `Cena` (que trava
         // por passo/turno, e o passo muda o tempo todo). Se a única coisa
         // além de passar aqui é tapar mana, a pilha está vazia, e o jogador
-        // já recusou EXATAMENTE este cardápio de fontes — a resposta
-        // continua sendo não, sem gastar uma pergunta nova para redizer o
-        // que ele já disse. O cardápio mudar (fonte nova, fonte que já foi
-        // usada e sumiu) ou a pilha deixar de estar vazia (agora há algo
-        // para reagir) cancelam a supressão na hora — e a parada armada
-        // (defeito 11) também: se o jogador pediu para parar NESTE passo, a
-        // recusa que ele deu antes de armar não fala mais por ele.
-        if let Some(fontes) = cardapio_so_mana(game, legal) {
-            let recusou_neste_turno = self
-                .mana_only_passou_em
-                .as_ref()
-                .is_some_and(|(turno, antes)| *turno == game.state.turn && antes == &fontes);
+        // já recusou uma cena de mana pura NESTE TURNO — a resposta continua
+        // sendo não, sem gastar uma pergunta nova para redizer o que ele já
+        // disse.
+        //
+        // A chave é só o TURNO, não o conteúdo do cardápio de fontes (ver o
+        // comentário de `mana_only_passou_em`) — comparar o conteúdo era o
+        // próprio defeito medido em docs/partidas/verificacao-dos-consertos.md:
+        // tapar uma fonte para pagar algo de verdade no meio do turno bastava
+        // para reabrir a pergunta, média de 2,37 vezes por turno. Só a pilha
+        // deixar de estar vazia (agora há algo real para reagir) ainda
+        // cancela a supressão — e a parada armada (defeito 11) também: se o
+        // jogador pediu para parar NESTE passo, a recusa que ele deu antes de
+        // armar não fala mais por ele.
+        if cardapio_so_mana(game, legal).is_some() {
+            let recusou_neste_turno = self.mana_only_passou_em == Some(game.state.turn);
             if recusou_neste_turno && !parada_armada {
                 return legal.iter().find(|a| a.is_pass()).cloned().unwrap_or(Action::PassPriority);
             }
@@ -647,10 +667,15 @@ impl Agent for HumanAgent {
                 self.passou_em = if escolha.is_pass() { Some(cena) } else { None };
                 // Mesma regra para a supressão de mana pura: só grava quando
                 // a cena ERA só-mana e a resposta foi passar. Escolher tapar
-                // uma fonte não é "recusa" — reseta, porque a fonte escolhida
-                // sai do cardápio (fica tapada) e o resto pode ter mudado.
+                // uma fonte não é "recusa" — reseta, porque o jogador está
+                // interagindo com o cardápio, não recusando ele. A chave
+                // gravada é só o turno (ver o comentário do campo
+                // `mana_only_passou_em`): não importa mais QUAIS fontes
+                // estavam no cardápio desta recusa, só que ele recusou uma
+                // vez neste turno — e essa recusa vale para qualquer cena de
+                // mana pura pelo resto dele.
                 self.mana_only_passou_em = if escolha.is_pass() {
-                    cardapio_so_mana(game, legal).map(|fontes| (game.state.turn, fontes))
+                    cardapio_so_mana(game, legal).map(|_| game.state.turn)
                 } else {
                     None
                 };
@@ -1848,6 +1873,55 @@ mod tests {
             rx.try_recv().is_ok(),
             "turno novo, mesmo cardápio: TEM que perguntar de novo — a recusa \
              vale o turno em que foi dada, não a partida inteira"
+        );
+    }
+
+    /// O CONSERTO desta tarefa (docs/partidas/verificacao-dos-consertos.md,
+    /// seção "Candidato medido, NAO consertado"): a recusa vale para
+    /// QUALQUER cena de mana pura dentro do turno, não só para o cardápio
+    /// EXATO que foi recusado.
+    ///
+    /// Reproduz a hipótese que a tarefa pedia para confirmar ou derrubar —
+    /// CONFIRMADA: o jogador recusa tapar a fonte 500; no passo seguinte,
+    /// AINDA NO MESMO TURNO, aquela fonte já não está mais no cardápio (foi
+    /// usada por outro caminho) e uma fonte diferente, 501, ocupa o lugar
+    /// dela — o mesmo padrão que "tapar uma fonte para pagar algo de
+    /// verdade no meio do turno" produzia ao vivo. Isto é o próprio
+    /// mecanismo do vazamento medido: 135 perguntas em 57 pares
+    /// (turno, assento), média 2,37 por turno, pior caso 5 no mesmo turno e
+    /// assento.
+    #[test]
+    fn recusa_de_mana_vale_mesmo_com_cardapio_de_fontes_diferente() {
+        let mut game = jogo_minimo();
+        game.state.turn = 1;
+        game.state.step = mtg_core::event::Step::PrecombatMain;
+        let legal_a = [Action::PassPriority, ativar_mana(500, None)];
+        let pedido = Request::Priority { player: mtg_core::ids::PlayerId::P0 };
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente =
+            HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+
+        respondo.send(Resposta::Escolha { seq: 1, index: 0 }).expect("canal de resposta vivo");
+        let escolha1 = agente.decide(&game, &pedido, &legal_a);
+        assert!(escolha1.is_pass(), "a resposta simulada foi 'passar'");
+        assert!(rx.try_recv().is_ok(), "primeira vez que a cena aparece TEM que perguntar");
+
+        // MESMO TURNO, passo seguinte, mas o cardápio de fontes MUDOU: a 500
+        // sumiu (foi usada) e a 501 apareceu no lugar dela. É exatamente a
+        // mudança que a chave por conteúdo enxergava como "cena nova" e que
+        // reabria a pergunta.
+        game.state.step = mtg_core::event::Step::BeginCombat;
+        let legal_b = [Action::PassPriority, ativar_mana(501, None)];
+        let escolha2 = agente.decide(&game, &pedido, &legal_b);
+        assert!(escolha2.is_pass(), "sem pergunta nova, a supressão devolve o passe sozinha");
+        assert!(
+            rx.try_recv().is_err(),
+            "a recusa dada para a fonte 500 tem que valer também para a cena \
+             com a fonte 501: o jogador já disse não a mana pura NESTE \
+             TURNO, e o desenho pretendido é uma pergunta por turno, não uma \
+             por combinação de fontes distinta"
         );
     }
 
