@@ -1629,6 +1629,20 @@ fn control_condition(rest: &str, who: PlayerRef) -> Option<Condition> {
             }
         }
     }
+    // "you control at least three other snow permanents" (Ice-Fang Coatl),
+    // "... at least three other enchantments" (Ephara, Ever-Sheltering): a
+    // mesma contagem de "N or more X", só com o número NA FRENTE do
+    // marcador em vez de atrás. Mesmo corte de `exactly` (primeira palavra é
+    // o número por extenso) pelo mesmo motivo: nenhuma carta do catálogo
+    // escreve "at least" seguido de número composto.
+    if let Some(tail) = rest.strip_prefix("at least ") {
+        if let Some((count, noun)) = tail.split_once(' ') {
+            if let Some(n) = parse_word_number(count) {
+                let selector = owned_selector(noun, who)?;
+                return Some(Condition::Compare(Value::Count(selector), Cmp::Ge, Value::Const(n)));
+            }
+        }
+    }
     Some(Condition::Exists(owned_selector(rest, who)?))
 }
 
@@ -2049,6 +2063,70 @@ mod as_long_as_tests {
             a.condition,
             Condition::Compare(Value::CardsInHandOf(PlayerRef::Opponents), Cmp::Eq, Value::Const(0))
         );
+    }
+
+    /// Ice-Fang Coatl: "at least N X" é a MESMA contagem de "N or more X", só
+    /// com o número na frente do marcador. Sem este ramo o parágrafo inteiro
+    /// caía no motivo genérico, porque `owned_selector` recebia a frase toda
+    /// ("at least three other snow permanents") como se fosse um sintagma
+    /// nominal, e "at"/"least" não são palavra de seletor nenhuma.
+    #[test]
+    fn condicao_com_pelo_menos_na_frente() {
+        let a = compile("~ has deathtouch as long as you control at least three other snow permanents");
+        assert_eq!(
+            a.condition,
+            Condition::Compare(
+                Value::Count(Selector {
+                    zone: ZoneScope::Battlefield,
+                    filter: Filter::And(vec![
+                        Filter::IsOther,
+                        Filter::HasSupertype(Supertype::Snow),
+                        Filter::Any,
+                    ]),
+                    owner_scope: Some(PlayerRef::You),
+                    max: None,
+                }),
+                Cmp::Ge,
+                Value::Const(3)
+            )
+        );
+        assert_eq!(a.modification, StaticMod::GrantKeywords(vec![Keyword::Deathtouch]));
+    }
+
+    /// Ephara, Ever-Sheltering: a mesma forma de "at least", mas com DUAS
+    /// palavras-chave concedidas juntas ("has lifelink and indestructible")
+    /// — prova que a condição nova não interfere na conjunção de
+    /// `parse_keyword_line` que já lê "X and Y".
+    #[test]
+    fn condicao_com_pelo_menos_e_duas_palavras_chave() {
+        let a = compile(
+            "~ has lifelink and indestructible as long as you control at least three other enchantments",
+        );
+        assert_eq!(
+            a.condition,
+            Condition::Compare(
+                Value::Count(Selector {
+                    zone: ZoneScope::Battlefield,
+                    filter: Filter::And(vec![Filter::IsOther, Filter::HasType(CardType::Enchantment)]),
+                    owner_scope: Some(PlayerRef::You),
+                    max: None,
+                }),
+                Cmp::Ge,
+                Value::Const(3)
+            )
+        );
+        assert_eq!(
+            a.modification,
+            StaticMod::GrantKeywords(vec![Keyword::Lifelink, Keyword::Indestructible])
+        );
+    }
+
+    /// "at least" sem número por extenso ("at least a few") não é sintagma
+    /// nominal nenhum — a recusa tem de continuar sendo silenciosa (motivo
+    /// genérico), nunca virar uma condição que sempre é verdadeira.
+    #[test]
+    fn pelo_menos_sem_numero_nao_forca_condicao() {
+        recusa("~ has deathtouch as long as you control at least a few snow permanents");
     }
 
     /// Solitary Camel: "~ has lifelink as long as you control a Desert or
