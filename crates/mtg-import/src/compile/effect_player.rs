@@ -721,6 +721,72 @@ pub(super) fn reveal_top_of_library(player: PlayerRef, rest: &str, _t: &mut Targ
     Ok(Some(Effect::RevealTopOfLibrary { count, player }))
 }
 
+/// "Look at the top card of your library." / "Look at the top three cards of
+/// target player's library." — a família "olhar o topo", separada de
+/// [`reveal_top_of_library`] (acima) porque CR 701.16 trata "look at" e
+/// "reveal" como coisas diferentes: olhar não torna a carta informação
+/// pública, revelar torna. A DIFERENÇA só importa quando algum efeito reage a
+/// "foi revelado" como evento — e nenhum do catálogo reage (não há gatilho
+/// "whenever a card is revealed" implementado; `Effect::Reveal` documenta que
+/// o motor já trata toda zona como informação completa, revelada ou não).
+/// Sem esse consumidor, o comportamento de jogo de "olhar N" e "revelar N" é
+/// IDÊNTICO neste motor — nenhum move carta, os dois só leem o topo e guardam
+/// os ids em `ctx.remembered` —, e por isso este reconhecedor emite o MESMO
+/// `Effect::RevealTopOfLibrary`.
+///
+/// Só fecha quando NADA mais vem na mesma frase: qualquer cláusula depois
+/// ("then put them back in any order", "you may reveal a \<filtro\> card from
+/// among them...") pede ESCOLHER dentro do lote olhado, e o IR não tem efeito
+/// para "escolher até um do lote e mandar o resto para outro lugar" — só
+/// `Effect::SortRevealed`, que reparte o lote INTEIRO por filtro (todo
+/// casado vai para `matched`), não deixa o jogador escolher QUANTOS mover.
+/// Usá-lo aqui trocaria "você pode escolher um" por "todos os que baterem
+/// vão automaticamente", que é outra carta. Fica documentado no relatório
+/// desta rodada como pedido de IR (`ChooseFromRevealed` com `max` de
+/// cartas escolhidas), fora do escopo dos três arquivos desta família.
+///
+/// A biblioteca olhada pode ser de outro jogador ("target player's library",
+/// "target opponent's library", "each opponent's library"): quem resolve o
+/// possessivo é [`parse_player_phrase`], a MESMA função que já resolve
+/// "target player"/"target opponent" na posição de sujeito — reaproveitada
+/// aqui na posição de dono de zona, registrando alvo quando precisa
+/// (`Targets::player`). "your"/"their" continuam batendo com o sujeito já
+/// resolvido pelo despachante, do mesmo jeito que `reveal_top_of_library`
+/// acima faz, sem average de concordância extra: o oráculo nunca escreve
+/// pronome que não bata com o sujeito.
+pub(super) fn look_at_top_of_library(player: PlayerRef, rest: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let Some(tail) =
+        ["look at the top ", "looks at the top "].iter().find_map(|v| rest.strip_prefix(v))
+    else {
+        return Ok(None);
+    };
+    let (count, owner_text) = match tail.strip_prefix("card of ") {
+        Some(o) => (Value::Const(1), o),
+        None => {
+            let Some((n, o)) = tail.split_once(" cards of ") else { return Ok(None) };
+            (parse_amount(n)?, o)
+        }
+    };
+    let Some(owner) = look_library_owner(owner_text, player, t)? else { return Ok(None) };
+    Ok(Some(Effect::RevealTopOfLibrary { count, player: owner }))
+}
+
+/// De quem é a biblioteca em "look at the top N cards of \<isto\>" — usado só
+/// por [`look_at_top_of_library`], acima. "your"/"their" ecoam o sujeito já
+/// resolvido pelo despachante (o mesmo convênio de `reveal_top_of_library`);
+/// qualquer outra forma é um possessivo de jogador ("target player's",
+/// "each opponent's", "that player's") que `parse_player_phrase` já sabe ler
+/// — só falta cortar o "'s library" antes de entregar a ela.
+fn look_library_owner(text: &str, player: PlayerRef, t: &mut Targets) -> Parsed<Option<PlayerRef>> {
+    match text {
+        "your library" | "their library" => Ok(Some(player)),
+        _ => match text.strip_suffix("'s library") {
+            Some(head) => parse_player_phrase(head, t),
+            None => Ok(None),
+        },
+    }
+}
+
 /// "Put all land cards revealed this way into your hand and the rest into
 /// your graveyard." / "... and the rest on the bottom of your library in
 /// any order." — fecha a família aberta por [`reveal_top_of_library`], acima.
@@ -1766,6 +1832,75 @@ mod tests {
                 count: Value::Add(Box::new(Value::X), Box::new(Value::Const(1))),
                 player: PlayerRef::You,
             })
+        );
+    }
+
+    /// Recorte de Brutal Deceiver ("{1}: Look at the top card of your
+    /// library."): "olhar" sem cláusula nenhuma depois vira o MESMO
+    /// `Effect::RevealTopOfLibrary` que "reveal the top card" já usa — ver o
+    /// comentário de `look_at_top_of_library` para o porquê de os dois verbos
+    /// caírem no mesmo IR neste motor.
+    #[test]
+    fn olhar_carta_unica_do_topo() {
+        assert_eq!(
+            efeito("look at the top card of your library"),
+            Effect::RevealTopOfLibrary { count: Value::Const(1), player: PlayerRef::You }
+        );
+    }
+
+    /// Recorte de Orcish Spy ("{T}: Look at the top three cards of target
+    /// player's library."): a biblioteca olhada é de um ALVO, não do
+    /// controlador — `look_at_top_of_library` precisa registrar o alvo
+    /// (`Targets::player`) e usar `PlayerRef::Target(0)` no efeito, não
+    /// `PlayerRef::You`.
+    #[test]
+    fn olhar_topo_de_biblioteca_alheia_registra_alvo() {
+        let mut t = Targets::default();
+        let effect = parse_player_sentence("look at the top three cards of target player's library", &mut t)
+            .unwrap()
+            .unwrap_or_else(|| panic!("frase não compilou"));
+        assert_eq!(
+            effect,
+            Effect::RevealTopOfLibrary { count: Value::Const(3), player: PlayerRef::Target(0) }
+        );
+        assert_eq!(t.specs.len(), 1, "a busca pelo dono da biblioteca tem de abrir um alvo");
+    }
+
+    /// Recorte de Rootwater Mystic, mesma família mas com "target opponent's
+    /// library" em vez de "target player's" — prova que o recorte do
+    /// possessivo ("'s library") entrega o texto certo para
+    /// `parse_player_phrase` também na forma restrita a oponente.
+    #[test]
+    fn olhar_topo_de_biblioteca_de_oponente_alvo() {
+        let mut t = Targets::default();
+        let effect =
+            parse_player_sentence("look at the top card of target opponent's library", &mut t)
+                .unwrap()
+                .unwrap_or_else(|| panic!("frase não compilou"));
+        assert_eq!(
+            effect,
+            Effect::RevealTopOfLibrary { count: Value::Const(1), player: PlayerRef::Target(0) }
+        );
+    }
+
+    /// Negativo — recorte de Ponder ("Look at the top three cards of your
+    /// library, then put them back in any order."): qualquer cláusula depois
+    /// do sintagma pede escolher DENTRO do lote olhado, e
+    /// `look_at_top_of_library` não tenta aproximar — ver o comentário da
+    /// função para o pedido de IR que falta. Sem este teste, um recorte
+    /// futuro do léxico de contagem poderia começar a "engolir" a vírgula e
+    /// fingir que a carta compila.
+    #[test]
+    fn olhar_com_clausula_depois_nao_fecha() {
+        let mut t = Targets::default();
+        assert_eq!(
+            look_at_top_of_library(
+                PlayerRef::You,
+                "look at the top three cards of your library, then put them back in any order",
+                &mut t
+            )
+            .unwrap(),
+            None
         );
     }
 

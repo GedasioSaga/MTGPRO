@@ -283,6 +283,12 @@ pub(super) const PLAYER_RULES: &[PlayerRule] = &[
     // nem entre si, então a ordem das duas aqui não muda carta nenhuma.
     effect_player::reveal_top_of_library,
     effect_player::sort_revealed,
+    // "look at the top N cards of X library", sem cláusula depois (29/08/2026):
+    // família irmã de "reveal the top" acima, mesmo `Effect`, ver o comentário
+    // de `look_at_top_of_library`. Não compartilha prefixo com nenhuma regra
+    // desta tabela ("look "/"looks " é exclusivo dela), então a posição aqui
+    // não muda carta nenhuma — fica perto da família que emite o mesmo efeito.
+    effect_player::look_at_top_of_library,
     // "reveal cards from the top of your library until you reveal a <filtro>
     // card" / "put that card into X and the rest Y" (29/08/2026): MESMA
     // família de "reveal the top" acima, só que a contagem revelada é uma
