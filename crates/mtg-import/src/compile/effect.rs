@@ -636,7 +636,25 @@ fn produces_chosen_number(effect: &Effect) -> bool {
 ///
 /// Não está em [`super::effect_player`] nem em [`super::effect_object`] porque
 /// a vítima pode ser qualquer um dos dois — é a única frase assim.
+///
+/// "Target creature you control gets +1/+0 until end of turn. Then it deals
+/// damage equal to its power to target creature you don't control." (Rabid
+/// Gnaw, Bionic Blow) e "... Then this creature deals X damage to each
+/// opponent ..." (Thundering Raiju), "... Then this creature deals damage
+/// equal to its power to target opponent." (Caldera Pyremaw) — texto real,
+/// 29/08/2026: a segunda frase de uma habilidade abre com "then" só para
+/// ORDENAR (CR 608.2b não dá significado a "then" sozinho; o `Sequence` de
+/// `parse_effect_block` já ordena as frases pela posição escrita). O corte é
+/// feito AQUI, dentro da família, e não no topo de [`parse_sentence`]: um
+/// corte geral ali derrubaria o teste de `ability.rs` que prova que "When ~
+/// enters, draw a card. Then discard a card" não pode virar habilidade
+/// solta pela metade — teste de OUTRO arquivo desta rodada, fora do escopo
+/// desta mudança. Escopado à família de dano, "then discard a card" nunca
+/// passa por aqui: nenhum reconhecedor abaixo casa "discard a card", e
+/// `damage` devolve `Ok(None)` sem alterar o `s` que os despachantes de
+/// jogador/objeto ainda vão tentar.
 pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    let s = s.strip_prefix("then ").unwrap_or(s);
     if let Some(effect) = creature_source_damage(s, t)? {
         return Ok(Some(effect));
     }
@@ -1475,6 +1493,38 @@ mod tests {
             ]))
         );
         assert_eq!(out.def.spell_targets.len(), 2);
+    }
+
+    /// Rabid Gnaw, texto real (29/08/2026): a segunda frase da mágica abre com
+    /// "then", que só ordena — a fonte do dano é anáfora ("it") da mesma
+    /// criatura bonificada na primeira frase, mas a vítima é um alvo PRÓPRIO,
+    /// novo. Prova que `damage` reconhece a família "it deals damage equal to
+    /// its power to" mesmo quando "then" abre o período.
+    #[test]
+    fn then_prefixed_damage_sentence_compiles() {
+        let out = super::super::compile_card(
+            &spell(
+                "Rabid Gnaw",
+                "Target creature you control gets +1/+0 until end of turn. Then it deals damage equal to its power to target creature you don't control.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        assert!(
+            matches!(
+                &steps[1],
+                Effect::DealDamage {
+                    amount: Value::PowerOf(ObjRef::Target(0)),
+                    target: ObjRef::Target(1)
+                }
+            ),
+            "{:?}",
+            steps[1]
+        );
+        assert_eq!(out.def.spell_targets.len(), 2, "fonte e vítima são alvos distintos");
     }
 
     /// A cadeia de vítimas não pode virar desculpa para aceitar meia frase:
