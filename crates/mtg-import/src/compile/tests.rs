@@ -2003,13 +2003,19 @@ fn buscar_carta_por_nome_de_si_mesma_fica_fora() {
 }
 
 /// "and/or" entre duas cláusulas de nome não é "X or Y" — Alpine Houndmaster
-/// tem DUAS buscas independentes, não uma alternativa. Achado ao medir o
-/// catálogo inteiro (28/08/2026): sem este teste a carta compilava com
-/// `Filter::HasName("alpine watchdog and/or a card named igneous cur")`, que
-/// não bate com carta nenhuma e faria a busca voltar vazia sempre, em
-/// silêncio — o erro que este compilador não pode cometer.
+/// tem DUAS buscas independentes, não uma alternativa. Até 28/08/2026 este
+/// teste só provava que a carta ficava de fora, porque o único jeito que
+/// existia de compilar a frase era `Filter::HasName("alpine watchdog and/or a
+/// card named igneous cur")` — um nome que não bate com carta nenhuma e faria
+/// a busca voltar vazia sempre, em silêncio.
+///
+/// `search::named_duo` (28/08/2026) deu ao compilador a construção que
+/// faltava: duas `Effect::SearchLibrary` de `count: 1`, uma por nome, cada uma
+/// opcional por conta própria. A premissa do teste antigo — "esta frase nunca
+/// compila direito" — caducou; o que ele precisa provar agora é que compila
+/// CERTO, não que fica de fora.
 #[test]
-fn buscar_duas_cartas_por_nome_com_and_or_fica_fora() {
+fn buscar_duas_cartas_por_nome_com_and_or_vira_duas_buscas() {
     let out = compile_card(
         &creature(
             "Alpine Houndmaster",
@@ -2019,7 +2025,36 @@ fn buscar_duas_cartas_por_nome_com_and_or_fica_fora() {
         ),
         0,
     );
-    assert!(!out.playable, "\"and/or\" não é alternativa dentro de uma busca só");
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Triggered(a)) = out.def.abilities.first() else {
+        panic!("esperava gatilho de entrada: {:?}", out.def.abilities);
+    };
+    // "you may" num gatilho vira o campo `optional` da própria
+    // `TriggeredAbility` (quem decide se resolve é o controlador na hora do
+    // gatilho, CR 603.3d) — o reconhecedor de gatilho já descasca o "you may"
+    // ANTES de compilar o resto, então `a.effect` é a sequência pura, sem
+    // `Effect::May` por cima dela.
+    assert!(a.optional, "\"you may\" deveria marcar o gatilho como opcional");
+    let Effect::Sequence(steps) = &a.effect else {
+        panic!("esperava sequência de duas buscas: {:?}", a.effect);
+    };
+    assert_eq!(
+        steps.as_slice(),
+        &[
+            Effect::SearchLibrary {
+                count: Value::Const(1),
+                filter: Filter::HasName("alpine watchdog".to_string()),
+                player: PlayerRef::You,
+                dest: SearchDest::Hand,
+            },
+            Effect::SearchLibrary {
+                count: Value::Const(1),
+                filter: Filter::HasName("igneous cur".to_string()),
+                player: PlayerRef::You,
+                dest: SearchDest::Hand,
+            },
+        ]
+    );
 }
 
 /// Dano por frase em vez de número: o valor é lido do estado na resolução.

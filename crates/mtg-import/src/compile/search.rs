@@ -191,6 +191,28 @@ pub(super) fn search_library(
             }
         }
     }
+    // "a card named X and/or a card named Y" (Alpine Houndmaster) é DUAS
+    // buscas por nome independentes, não uma alternativa dentro de uma busca
+    // só — ver a nota em `named_duo`. Intercepta ANTES de `search_subject`
+    // porque aquela função (via `search_noun_phrase`) só sabe ler UM
+    // sintagma e devolveria erro para o "and/or" inteiro.
+    if let Some((a, b)) = named_duo(&what) {
+        if duplo.is_some() {
+            return Ok(None);
+        }
+        let Some(dest) = dest else {
+            return Ok(None);
+        };
+        let mut sequencia = vec![
+            Effect::SearchLibrary { count: Value::Const(1), filter: a, player: player.clone(), dest },
+            Effect::SearchLibrary { count: Value::Const(1), filter: b, player, dest },
+        ];
+        sequencia.append(&mut depois_da_busca);
+        // Mesmo motivo do ramo `duplo` logo abaixo: cada `SearchLibrary` já
+        // embaralha sozinha (CR 701.19c), então duas buscas já embaralham
+        // duas vezes sem precisar de um terceiro efeito.
+        return Ok(Some(Effect::Sequence(sequencia)));
+    }
     let (count, filter) = search_subject(&what)?;
     // "put one onto the battlefield tapped and the other into your hand"
     // reparte as cartas achadas entre DOIS destinos, e um `SearchLibrary` só
@@ -377,6 +399,33 @@ fn despluraliza(part: &str, terceira: &str, imperativo: &str) -> String {
             None => part.to_string(),
         },
     }
+}
+
+/// "a card named X and/or a card named Y" (Alpine Houndmaster) — DUAS buscas
+/// por nome independentes, cada uma opcional por conta própria (CR 701.19b já
+/// dá seleção com mínimo zero a cada uma), não uma alternativa "X ou Y" de uma
+/// busca só. A diferença importa: com `Filter::Or` você acha NO MÁXIMO uma das
+/// duas; o texto promete que você pode achar as duas ao mesmo tempo. Por isso
+/// vira uma sequência de duas `Effect::SearchLibrary` de `count: 1`, como o
+/// destino duplo de "put one X and the other Y" logo abaixo — a mesma ideia,
+/// só que a dualidade aqui é do FILTRO, não do destino.
+///
+/// `b.contains("card named")` recusa uma terceira cláusula encadeada ("X
+/// and/or a card named Y and/or a card named Z"): sem a checagem, `b` viraria
+/// "y and/or a card named z" inteiro dentro de um único `Filter::HasName`, que
+/// não bate com carta nenhuma e faria a segunda busca voltar vazia sempre, em
+/// silêncio — o erro que este compilador não pode cometer. Nenhuma carta do
+/// catálogo encadeia três nomes assim; a checagem é só a rede de segurança.
+fn named_duo(what: &str) -> Option<(Filter, Filter)> {
+    let rest = what.trim().strip_prefix("a card named ")?;
+    let (a, b) = rest.split_once(" and/or a card named ")?;
+    // "~" é a autorreferência que `text::substitute_name` já trocou pelo nome
+    // verdadeiro da carta — ver a nota de módulo sobre por que ela não chega
+    // até aqui. Um nome com "~" faria a mesma busca vazia e silenciosa.
+    if a.contains('~') || b.contains('~') || b.contains("card named") {
+        return None;
+    }
+    Some((Filter::HasName(a.trim().to_string()), Filter::HasName(b.trim().to_string())))
 }
 
 /// "a basic land card" -> (1, terreno básico); "up to two creature cards" -> (2, criatura);
