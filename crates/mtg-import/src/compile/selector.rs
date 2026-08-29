@@ -292,7 +292,16 @@ fn matches_antecedent(phrase: &str, description: &str) -> bool {
     // criatura que morreu sendo exatamente o antecedente certo. Os demais
     // substantivos continuam exigindo a palavra na descricao: so "card" vale
     // para qualquer tipo. (29/08/2026)
-    noun == "card" || description.contains(noun)
+    //
+    // "permanent" e o mesmo genérico do OUTRO lado da mesa: CR 110.1 chama de
+    // "permanente" qualquer objeto no campo de batalha, e o oráculo troca por
+    // ele quando o alvo anterior é uma disjunção de tipos ("target artifact
+    // or creature... Untap that permanent.", Systems Override, Join the
+    // Winning Team, Tawnos's Tinkering — texto real). `last_object` só
+    // devolve alvo de `TargetKind::Object`/`ObjectOrPlayer`, e todo alvo desta
+    // família que este arquivo cria é `Selector::battlefield` — "permanent"
+    // nunca teria como retomar algo que já saiu do campo. (29/08/2026)
+    matches!(noun, "card" | "permanent") || description.contains(noun)
 }
 
 /// Pronome ou demonstrativo que retoma um objeto já mencionado: "it", "that

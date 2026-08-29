@@ -4904,3 +4904,36 @@ fn he_sem_antecedente_continua_reprovando() {
     let out = compile_card(&card("Fake He", "Instant", "{1}{W}", "He gains flying until end of turn."), 0);
     assert!(!out.playable, "sem antecedente, 'he' nao devia compilar");
 }
+
+/// "Gain control of target artifact or creature until end of turn. Untap
+/// that permanent." (Systems Override, prefixo real da carta, 29/08/2026):
+/// o alvo anterior é uma DISJUNÇÃO de tipos ("artifact or creature"), e
+/// "permanent" — o supertipo que CR 110.1 dá a qualquer coisa no campo de
+/// batalha — é como o oráculo retoma isso sem repetir a disjunção inteira.
+/// Antes desta regra a segunda frase reprovava com `objeto 'that permanent'`
+/// porque a descrição do alvo ("target artifact or creature") não contém a
+/// palavra "permanent" literalmente.
+#[test]
+fn that_permanent_retoma_alvo_de_tipo_disjuntivo() {
+    let out = compile_card(
+        &card(
+            "Systems Override",
+            "Sorcery",
+            "{3}{U}{U}",
+            "Gain control of target artifact or creature until end of turn. Untap that permanent.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+        panic!("esperava Sequence de duas frases: {:?}", out.def.spell_effect);
+    };
+    let Effect::GainControl { target: ObjRef::Target(0), .. } = &steps[0] else {
+        panic!("primeira frase deveria ganhar controle do alvo 0: {:?}", steps[0]);
+    };
+    // "that permanent" aponta para O MESMO alvo — não um novo alvo, não a
+    // fonte.
+    let Effect::Untap { target: ObjRef::Target(0) } = &steps[1] else {
+        panic!("'that permanent' deveria apontar para o alvo 0: {:?}", steps[1]);
+    };
+}
