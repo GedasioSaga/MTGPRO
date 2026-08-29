@@ -4982,3 +4982,157 @@ fn defending_player_e_o_jogador_do_ataque() {
         Effect::DealDamageToPlayer { amount: Value::Const(1), player: PlayerRef::TriggerPlayer }
     );
 }
+
+/// Waterknot, texto oracle real conferido em `data/catalog.db` (29/08/2026).
+///
+/// Buraco que o revisor da rodada 13 achou, fechou com um teste ad-hoc e
+/// **reverteu**: `crates/mtg-core/tests/interactions_does_not_untap.rs` prova
+/// que o MOTOR respeita `does_not_untap`, mas monta o `Ability::Static` à mão
+/// em Rust. Nada exercitava `static_ability::does_not_untap` pelo parser, e o
+/// mecanismo inteiro poderia perder o chamador sem nenhum teste vermelho — que
+/// é exatamente como `mark_trigger_body` ficou inerte por rodadas a fio.
+///
+/// A frase é a TERCEIRA da carta: as duas antes dela ("Enchant creature" e o
+/// gatilho de entrada) têm de compilar juntas, senão o teste passaria por uma
+/// carta que nem chega ao reconhecedor novo.
+#[test]
+fn aura_que_impede_desvirar_compila_pelo_parser_de_verdade() {
+    let c = card(
+        "Waterknot",
+        "Enchantment",
+        "{1}{U}{U}",
+        "Enchant creature\nWhen this Aura enters, tap enchanted creature.\n\
+         Enchanted creature doesn't untap during its controller's untap step.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert!(
+        out.def
+            .abilities
+            .iter()
+            .any(|a| matches!(a, Ability::Static(s) if s.modification == StaticMod::DoesNotUntap)),
+        "esperava StaticMod::DoesNotUntap entre as habilidades, veio {:?}",
+        out.def.abilities
+    );
+}
+
+/// Acha a `Conditional` dentro do efeito de uma habilidade ativada — os testes
+/// da família abaixo não fixam a POSIÇÃO dela na `Sequence`, só a existência,
+/// porque a primeira sentença ("look at the top card") pode ganhar mais efeitos
+/// sem que a leitura da segunda mude.
+fn condicional_da_ativada(out: &super::Compiled) -> (&Condition, &Effect) {
+    let ability = out
+        .def
+        .abilities
+        .iter()
+        .find_map(|a| match a {
+            Ability::Activated(a) => Some(a),
+            _ => None,
+        })
+        .expect("esperava habilidade ativada");
+    let sequencia = match &ability.effect {
+        Effect::Sequence(list) => list.as_slice(),
+        outro => std::slice::from_ref(outro),
+    };
+    sequencia
+        .iter()
+        .find_map(|e| match e {
+            Effect::Conditional { cond, then_do, .. } => Some((cond, then_do.as_ref())),
+            _ => None,
+        })
+        .expect("esperava efeito condicional na sequência")
+}
+
+/// Dryad Greenseeker, texto oracle real conferido em `data/catalog.db`
+/// (29/08/2026): `{T}: Look at the top card of your library. If it's a land
+/// card, you may reveal it and put it into your hand.`
+///
+/// O que este teste protege é a leitura de **"it"**, não a de "land card": o
+/// "it" da segunda sentença é a carta que a PRIMEIRA olhou —
+/// `ObjRef::Remembered(0)`, gravado por `Effect::RevealTopOfLibrary`
+/// (`engine/resolve.rs:1013`, `ctx.remembered.extend(cards)`) — e não a fonte
+/// da habilidade, que é para onde o caminho genérico de condição resolveria
+/// qualquer "it's" solto depois de normalizar a contração.
+///
+/// As duas leituras produzem `Condition::Matches` com o MESMO `Filter` e
+/// NENHUMA das duas falha em compilar. Por isso a diferença não aparece como
+/// erro, só como carta que pergunta a coisa errada em silêncio — e por isso
+/// `effect::if_then` tenta `reveal_top_card_if_type` ANTES do genérico, em vez
+/// de como recuperação de um `Err` dele.
+#[test]
+fn olhar_topo_e_puxar_pergunta_da_carta_olhada_nao_da_fonte() {
+    let c = card(
+        "Dryad Greenseeker",
+        "Creature",
+        "{1}{G}",
+        "{T}: Look at the top card of your library. If it's a land card, \
+         you may reveal it and put it into your hand.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+
+    let (cond, then_do) = condicional_da_ativada(&out);
+    let Condition::Matches(alvo, _) = cond else {
+        panic!("esperava Condition::Matches, veio {cond:?}");
+    };
+    assert_eq!(
+        *alvo,
+        ObjRef::Remembered(0),
+        "a condição tem de olhar a carta REVELADA, não a fonte da habilidade"
+    );
+    let Effect::May { do_, .. } = then_do else {
+        panic!("'you may' tem de virar Effect::May, veio {then_do:?}");
+    };
+    assert_eq!(**do_, Effect::ReturnToHand { target: ObjRef::Remembered(0) });
+}
+
+/// Frost Augur, texto oracle real: `{S}, {T}: Look at the top card of your
+/// library. If it's a snow card, you may reveal it and put it into your hand.`
+///
+/// Mesma família, sintagma de tipo diferente — é o que prova que o léxico veio
+/// de `search::search_noun_phrase` (o mesmo de "search your library for a
+/// \<tipo\> card") em vez de uma lista curta duplicada no reconhecedor.
+#[test]
+fn olhar_topo_aceita_tipo_que_a_busca_ja_sabia_ler() {
+    let c = card(
+        "Frost Augur",
+        "Snow Creature",
+        "{U}",
+        "{S}, {T}: Look at the top card of your library. If it's a snow card, \
+         you may reveal it and put it into your hand.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let (cond, _) = condicional_da_ativada(&out);
+    assert!(
+        matches!(cond, Condition::Matches(ObjRef::Remembered(0), _)),
+        "veio {cond:?}"
+    );
+}
+
+/// A variante com cemitério fica FORA de propósito, e este teste existe para
+/// que continue ficando.
+///
+/// "If you don't put the card into your hand, you may put it into your
+/// graveyard" (Archghoul of Thraben, Sarinth Steelseeker, Territory Culler)
+/// pede mover `Remembered(0)` para o cemitério, e o único efeito genérico de
+/// cemitério por `ObjRef` é `Effect::DiscardObject`, que exige a carta estar na
+/// MÃO (`engine/turn.rs::discard_card`). Aceitá-la hoje produziria carta
+/// jogável cuja segunda metade não faz NADA, em silêncio — pior que a carta
+/// não existir.
+#[test]
+fn olhar_topo_com_ramo_de_cemiterio_continua_fora() {
+    let c = card(
+        "Fake Territory Culler",
+        "Creature",
+        "{2}{G}",
+        "{T}: Look at the top card of your library. If it's a land card, \
+         you may reveal it and put it into your hand. If you don't put the \
+         card into your hand, you may put it into your graveyard.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "o ramo de cemitério ainda não tem IR; aceitar aqui vira metade inerte"
+    );
+}
