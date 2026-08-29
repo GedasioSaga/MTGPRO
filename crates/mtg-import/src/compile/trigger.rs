@@ -82,14 +82,25 @@ pub(super) fn parse_triggered(lower: &str, original: &str) -> Parsed<Vec<Ability
     let _trigger_amount =
         trigger_carries_magnitude(&trigger).then(super::amount::allow_trigger_amount);
     let effect = parse_effect_block(body, &mut targets)?;
-    // "That creature" num gatilho de bloqueio nomeia a OUTRA criatura do
-    // combate, nunca a fonte — mas `selector.rs` só sabe resolver antecedente
-    // como `ObjRef::TriggerObject`, o único caminho que atende toda a família
-    // de gatilhos (inclusive "it" apontando para a própria fonte em "whenever
+    // "That creature"/"it" em certas famílias de gatilho nomeia um objeto
+    // DIFERENTE da fonte, mesmo que `selector.rs` só saiba resolver antecedente
+    // como `ObjRef::TriggerObject` (o único caminho que atende toda a família
+    // de gatilhos, inclusive "it" apontando para a própria fonte em "whenever
     // ~ enters, ... it gains flying"). A troca certa depende da CONDIÇÃO de
     // disparo, não do texto, e por isso mora aqui, depois que o efeito já foi
-    // compilado pelo caminho normal — ver `combat_source_is_other_creature`.
-    let effect = if self_combat_condition(&trigger) && body.contains("that creature") {
+    // compilado pelo caminho normal — ver `self_combat_condition`,
+    // `combat_damage_condition` e `becomes_target_condition`.
+    //
+    // Bloqueio e dano de combate exigem a guarda textual "that creature":
+    // nessas duas famílias "it" às vezes legitimamente continua sendo a fonte
+    // (Jungle Wurm: "it gets -1/-1 ... for each creature blocking it"), e
+    // trocar sem olhar o texto quebraria esse caso. `becomes_target_condition`
+    // não tem essa guarda: ali `TriggerObject` é o ITEM DE PILHA que alvejou,
+    // nunca a fonte, e nenhuma leitura legítima do pronome fica nele.
+    let precisa_trocar_para_vitima = (self_combat_condition(&trigger)
+        || combat_damage_condition(&trigger))
+        && body.contains("that creature");
+    let effect = if precisa_trocar_para_vitima || becomes_target_condition(&trigger) {
         retarget_to_trigger_source(effect)
     } else {
         effect
@@ -500,6 +511,16 @@ fn trigger_antecedent(cond: &TriggerCondition, body: &str) -> Option<String> {
         // saiu daqui — ver `self_combat_condition`.
         return Some("creature ".to_string());
     }
+    if combat_damage_condition(cond) {
+        // "Deals combat damage TO A CREATURE" já introduz o substantivo da
+        // vítima na própria condição de disparo — ver `combat_damage_condition`.
+        return Some("creature ".to_string());
+    }
+    if becomes_target_condition(cond) {
+        // Heroico/Valiant só existem em criatura (CR 702.33a/702.111a) — ver
+        // `becomes_target_condition`.
+        return Some("creature ".to_string());
+    }
     let selector = event_object(cond)?;
     // "permanent" entra sempre porque todo objeto de evento de campo é um, e é
     // o substantivo que "that permanent" retoma.
@@ -525,6 +546,48 @@ fn self_combat_condition(cond: &TriggerCondition) -> bool {
         TriggerCondition::Any(list) => !list.is_empty() && list.iter().all(leg),
         other => leg(other),
     }
+}
+
+/// A condição é "causa dano de combate a uma criatura"
+/// (`TriggerCondition::DealsCombatDamage`) — **sem** a restrição a `~` que
+/// [`self_combat_condition`] exige. `TriggerContext::trigger_source` é sempre
+/// a VÍTIMA (`engine/triggers.rs::match_condition`), e `trigger_object` é
+/// sempre quem causou o dano — a mesma inversão de Bloqueio, mas aqui ela não
+/// depende do sujeito ser `~`: "to a creature" já introduz um substantivo
+/// PRÓPRIO (a vítima), distinto do sujeito, então "that creature" nunca pode
+/// ser lido como o sujeito, seja ele `~` (Voracious Cobra, Mephitic Ooze,
+/// Stinkweed Imp) ou livre ("a Sliver deals combat damage to a creature",
+/// Toxin Sliver — catálogo real, ~13 cartas). Restringir a `self_sel()` como
+/// em Bloqueio deixaria Toxin Sliver de fora sem motivo: a ambiguidade que
+/// aquela restrição evita ali não existe aqui. (29/08/2026)
+fn combat_damage_condition(cond: &TriggerCondition) -> bool {
+    fn leg(c: &TriggerCondition) -> bool {
+        matches!(c, TriggerCondition::DealsCombatDamage(_))
+    }
+    match cond {
+        TriggerCondition::Any(list) => !list.is_empty() && list.iter().all(leg),
+        other => leg(other),
+    }
+}
+
+/// A condição é "torna-se alvo" com o alvo sendo a PRÓPRIA fonte
+/// (`TriggerCondition::BecomesTarget { targeted: self_sel(), .. }`) — o padrão
+/// Heroico/Valiant ("Whenever you cast a spell that targets this creature,
+/// put a +1/+1 counter on it", CR 702.33a) e a mesma condição que Ward usa.
+///
+/// Aqui a inversão é mais extrema que em combate: `trigger_object`
+/// (`engine/triggers.rs::match_condition`) é o ITEM DE PILHA que alvejou —
+/// nunca a criatura —, porque é dele que Ward precisa falar para anular.
+/// `trigger_source` é o objeto alvejado, que aqui é sempre `~` (a própria
+/// fonte). "It"/"that creature" no corpo desta família NUNCA nomeia o item de
+/// pilha — ao contrário de Bloqueio/dano de combate, onde "it" às vezes
+/// legitimamente continua sendo a fonte (Jungle Wurm), aqui não existe leitura
+/// nenhuma em que o pronome deveria ficar em `TriggerObject`. Por isso a troca
+/// abaixo (`parse_triggered`) não precisa da guarda textual "that creature":
+/// toda vez que esta condição bate, qualquer antecedente resolvido é
+/// `TriggerSource`. (29/08/2026)
+fn becomes_target_condition(cond: &TriggerCondition) -> bool {
+    matches!(cond, TriggerCondition::BecomesTarget { targeted, .. } if *targeted == self_sel())
 }
 
 /// A condição de disparo grava, em `TriggerContext::amount`
@@ -2645,6 +2708,82 @@ mod lexico_tests {
                 power: Value::Const(1),
                 toughness: Value::Const(1),
                 duration: mtg_core::ir::Duration::EndOfTurn,
+            }
+        );
+    }
+
+    // -----------------------------------------------------------------
+    // "That creature" em dano de combate nomeia a VÍTIMA, não a fonte
+    // (29/08/2026)
+    // -----------------------------------------------------------------
+
+    /// Voracious Cobra, Mephitic Ooze, Stinkweed Imp (catálogo real): quem
+    /// morre é a criatura que RECEBEU o dano, não `~`. O motor amarra
+    /// `trigger_object` a quem CAUSOU o dano neste evento
+    /// (`engine/triggers.rs::match_condition`, braço `DealsCombatDamage`) —
+    /// é `trigger_source` que guarda a vítima. Antes desta regra a carta
+    /// reprovava com "objeto 'that creature'": a descrição do antecedente
+    /// saía como "permanent" (`IsSelf` não diz "creature" por si) e "that
+    /// creature" nunca batia contra ela.
+    #[test]
+    fn combat_damage_destroys_the_victim_not_the_source() {
+        let t = gatilho("whenever ~ deals combat damage to a creature, destroy that creature");
+        assert_eq!(t.trigger, TriggerCondition::DealsCombatDamage(self_sel()));
+        assert_eq!(
+            t.effect,
+            Effect::Destroy { target: ObjRef::TriggerSource, no_regeneration: false }
+        );
+    }
+
+    /// Toxin Sliver (catálogo real): sujeito LIVRE ("a Sliver"), não `~`. A
+    /// troca não pode depender do sujeito ser a própria fonte — diferente de
+    /// Bloqueio, "to a creature" já introduz um substantivo próprio (a
+    /// vítima) que não pode ser confundido com o sujeito de jeito nenhum,
+    /// então `combat_damage_condition` não exige `self_sel()`.
+    #[test]
+    fn combat_damage_free_subject_also_destroys_the_victim() {
+        let t = gatilho("whenever a sliver deals combat damage to a creature, destroy that creature");
+        let TriggerCondition::DealsCombatDamage(sel) = t.trigger else {
+            panic!("não virou evento de dano de combate: {:?}", t.trigger)
+        };
+        assert_eq!(sel.filter, Filter::HasSubtype("Sliver".to_string()));
+        assert_eq!(
+            t.effect,
+            Effect::Destroy { target: ObjRef::TriggerSource, no_regeneration: false }
+        );
+    }
+
+    // -----------------------------------------------------------------
+    // "It" em Heroico/Valiant nomeia a própria fonte, nunca a mágica que a
+    // alveja (29/08/2026)
+    // -----------------------------------------------------------------
+
+    /// O padrão Heroico (CR 702.33a): o item de pilha que virou o gatilho é a
+    /// MÁGICA que alvejou `~` (`engine/triggers.rs::match_condition`, braço
+    /// `BecomesTarget` — é ele que Ward precisa anular), nunca a criatura.
+    /// "It" aqui sempre nomeia quem foi alvejado (`trigger_source`, que
+    /// coincide com a própria fonte quando `targeted == self_sel()`), e
+    /// nunca a mágica — ao contrário de Bloqueio/dano de combate, não existe
+    /// leitura em que o pronome deveria ficar em `TriggerObject` nesta
+    /// família, por isso `becomes_target_condition` não precisa da guarda de
+    /// "that creature" no corpo.
+    #[test]
+    fn heroic_pattern_targets_the_creature_not_the_spell() {
+        let t = gatilho("whenever you cast a spell that targets ~, put a +1/+1 counter on it");
+        assert_eq!(
+            t.trigger,
+            TriggerCondition::BecomesTarget {
+                targeted: self_sel(),
+                by: PlayerRef::You,
+                spells_only: true,
+            }
+        );
+        assert_eq!(
+            t.effect,
+            Effect::AddCounters {
+                target: ObjRef::TriggerSource,
+                kind: CounterKind::PlusOnePlusOne,
+                count: Value::Const(1),
             }
         );
     }
