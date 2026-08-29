@@ -505,7 +505,16 @@ fn search_subject(phrase: &str) -> Parsed<(Value, Filter)> {
 /// dinâmica ("up to x ..., where x is ...") e a forma comum leiam o MESMO
 /// sintagma pelo mesmo caminho — duplicar aqui abriria as duas para divergir
 /// no dia em que uma delas ganhasse uma forma nova.
-fn search_noun_phrase(rest: &str) -> Parsed<Filter> {
+///
+/// `pub(super)` desde 29/08/2026: `effect_player::reveal_top_card_if_type` lê
+/// o MESMO sintagma de tipo ("a creature card", "a land card", "a snow card",
+/// "a noncreature, nonland card") na cláusula "if it's a \<tipo\> card, you
+/// may reveal it..." que fecha "look at the top card of your library" — é o
+/// mesmo léxico de tipo de carta que a busca já sabia ler, só que aplicado a
+/// uma carta olhada em vez de procurada. Duplicar o léxico ali divergiria do
+/// dia em que um dos dois ganhasse uma forma nova, o mesmo motivo pelo qual
+/// esta função já não vive dentro de `search_subject`.
+pub(super) fn search_noun_phrase(rest: &str) -> Parsed<Filter> {
     // Artigo não filtra nada: "a card" é uma carta qualquer.
     let rest = rest.trim_start_matches("an ").trim_start_matches("a ").trim();
     // "a card named Boulderborn Dragon" e "a card named X or Y" — busca por

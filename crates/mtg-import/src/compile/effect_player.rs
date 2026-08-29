@@ -9,7 +9,8 @@
 //! Efeito novo = uma função aqui + uma linha em `PLAYER_RULES`.
 
 use mtg_core::ir::{
-    ColorPool, Effect, Filter, ObjRef, PlayerRef, RevealDest, Selector, Value, ZoneScope,
+    ColorPool, Condition, Effect, Filter, ObjRef, PlayerRef, RevealDest, Selector, Value,
+    ZoneScope,
 };
 
 use crate::parse::{parse_mana_cost, Parsed};
@@ -17,6 +18,7 @@ use crate::parse::{parse_mana_cost, Parsed};
 use super::amount::{parse_amount, parse_card_count, parse_card_filter, split_count};
 use super::effect;
 use super::registry;
+use super::search::search_noun_phrase;
 use super::selector::{parse_filter_phrase, parse_player_phrase, parse_selector_phrase};
 use super::targets::Targets;
 
@@ -785,6 +787,78 @@ fn look_library_owner(text: &str, player: PlayerRef, t: &mut Targets) -> Parsed<
             None => Ok(None),
         },
     }
+}
+
+/// "If it's a \<tipo\> card, you may reveal it and put it into your hand." —
+/// a segunda frase de "Look at the top card of your library." em Domri Rade
+/// (+1), Dryad Greenseeker, Frost Augur e Narset Transcendent (+1) — texto
+/// real, 29/08/2026.
+///
+/// Chamada por [`super::effect::if_then`] ANTES do caminho genérico de
+/// condição (`static_ability::parse_condition`), e por um motivo que não dá
+/// para consertar depois: "it" aqui é o objeto que a frase ANTERIOR desta
+/// MESMA habilidade acabou de olhar — `ObjRef::Remembered(0)`, gravado por
+/// `Effect::RevealTopOfLibrary` em `engine/resolve.rs::reveal_top_of_library`
+/// — e não o sujeito da própria habilidade estática (`~`/"enchanted
+/// creature") que `parse_condition` resolveria para QUALQUER "it's" depois de
+/// normalizar a contração. As duas leituras produzem `Condition::Matches`
+/// com o MESMO tipo, e nenhuma delas falha em compilar — a diferença é
+/// silenciosa: pelo caminho genérico a carta compilaria perguntando se a
+/// PRÓPRIA FONTE é do tipo certo, não a carta olhada, e essa é exatamente a
+/// classe de erro que este projeto não pode cometer duas vezes. Por isso este
+/// reconhecedor tem de vir ANTES e nunca como recuperação de um `Err`.
+///
+/// Sem uma `RevealTopOfLibrary` antes na mesma `Sequence` (nenhuma carta real
+/// escreve esta frase fora dessa família), `ObjRef::Remembered(0)` não aponta
+/// para objeto nenhum — `engine/query.rs::resolve_objects` devolve lista
+/// vazia — e `Condition::Matches` nunca casa: inofensivo, nunca a mágica
+/// errada.
+///
+/// O sintagma de tipo reaproveita [`search_noun_phrase`], o MESMO léxico que
+/// `search::search_library` já usa para "search your library for a \<tipo\>
+/// card" — é o mesmo vocabulário de tipo de carta, só aplicado a uma carta
+/// olhada em vez de procurada (ver o comentário dela sobre esta reutilização).
+///
+/// Só fecha na forma exata "you may reveal it and put it into your hand".
+/// Variantes reais do catálogo ficam de fora de propósito, cada uma por uma
+/// peça de IR que falta:
+///   - "...put it onto the battlefield" (Bison Whistle) — destino diferente,
+///     mesma ideia, mas nenhuma carta desta amostra fecha sozinha nesta forma
+///     sem a cláusula "otherwise" que vem depois.
+///   - "If you don't put the card into your hand, you may put it into your
+///     graveyard" (Archghoul of Thraben, Sarinth Steelseeker, Territory
+///     Culler, Traveling Botanist...) — pede mover `Remembered(0)` para o
+///     cemitério, e o único efeito genérico de cemitério por `ObjRef`
+///     (`Effect::DiscardObject`) exige a carta estar na MÃO
+///     (`engine/turn.rs::discard_card`); moída para fora da biblioteca ele
+///     não faz nada, em silêncio.
+///   - "...you may put it on the bottom of your library" como ramo NEGADO
+///     ("if you don't...") — `Effect::PutOnBottomOfLibrary` até existe, mas
+///     o IR não tem `Condition` para "a ação opcional anterior NÃO
+///     aconteceu" (só a ação em si, via `Effect::May`), então a segunda
+///     frase não tem como saber se a primeira foi aceita.
+///
+/// Cada uma dessas fica reportada com o motivo de sempre (`Ok(None)` aqui,
+/// frase cai no genérico) em vez de aproximar — pedido de IR para quem tiver
+/// escopo em `ir.rs`/`engine/resolve.rs`, fora dos três arquivos desta rodada.
+pub(super) fn reveal_top_card_if_type(rest: &str) -> Parsed<Option<Effect>> {
+    const ACTION: &str = ", you may reveal it and put it into your hand";
+    let Some(rest) = rest.strip_prefix("it's ") else { return Ok(None) };
+    let Some(type_phrase) = rest.strip_suffix(ACTION) else { return Ok(None) };
+    let filter = match search_noun_phrase(type_phrase) {
+        Ok(f) => f,
+        // "não é comigo" continua sendo o motivo da frase inteira: um
+        // sintagma de tipo que `search_noun_phrase` não reconhece não vira
+        // `Err` aqui — quem chamou (`if_then`) ainda tenta o caminho
+        // genérico, que pode ter outra leitura para o mesmo texto.
+        Err(_) => return Ok(None),
+    };
+    let cond = Condition::Matches(ObjRef::Remembered(0), filter);
+    let then_do = Effect::May {
+        do_: Box::new(Effect::ReturnToHand { target: ObjRef::Remembered(0) }),
+        prompt: "reveal it and put it into your hand".to_string(),
+    };
+    Ok(Some(Effect::Conditional { cond, then_do: Box::new(then_do), else_do: None }))
 }
 
 /// "Put all land cards revealed this way into your hand and the rest into
