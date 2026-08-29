@@ -510,8 +510,8 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
     // flying you control"); por isso o sufixo de dono é tentado dos dois lados
     // do corte, e não só no começo.
     let mut extra: Vec<Filter> = Vec::new();
-    if let Some(who) = posse {
-        extra.push(Filter::OwnedBy(who));
+    if let Some(f) = posse {
+        extra.push(f);
     }
     if let Some(f) = other_than {
         extra.push(f);
@@ -679,14 +679,30 @@ fn strip_other_than(phrase: &str) -> (&str, Option<Filter>) {
 
 /// Separa o sufixo que diz de quem o permanente é DONO — outra relação que
 /// "control", e por isso outro sufixo e outro filtro.
-fn strip_ownership(phrase: &str) -> (&str, Option<PlayerRef>) {
+///
+/// "you own or control" (Telim'Tor's Edict, texto real, 29/08/2026) é as DUAS
+/// relações ao mesmo tempo, ditas juntas porque o efeito quer valer tanto se
+/// você perdeu o controle de algo seu quanto se você controla algo alheio —
+/// e por isso vira `Or`, não um sufixo novo de posse pura. `ControlledBy` é o
+/// mesmo `Filter` que testa dono, só que por `view.controller()`; nenhum
+/// vocabulário novo, só a combinação que faltava no léxico.
+fn strip_ownership(phrase: &str) -> (&str, Option<Filter>) {
+    if let Some(head) = phrase.strip_suffix(" you own or control") {
+        return (
+            head.trim(),
+            Some(Filter::Or(vec![
+                Filter::OwnedBy(PlayerRef::You),
+                Filter::ControlledBy(PlayerRef::You),
+            ])),
+        );
+    }
     for (suffix, who) in [
         (" you own", PlayerRef::You),
         (" an opponent owns", PlayerRef::Opponents),
         (" your opponents own", PlayerRef::Opponents),
     ] {
         if let Some(head) = phrase.strip_suffix(suffix) {
-            return (head.trim(), Some(who));
+            return (head.trim(), Some(Filter::OwnedBy(who)));
         }
     }
     (phrase, None)

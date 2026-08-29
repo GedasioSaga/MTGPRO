@@ -4824,3 +4824,37 @@ fn contador_sem_on_it_continua_reprovando() {
         compile_card(&card("Teste", "Instant", "{1}{B}", "Destroy target creature with a counter."), 0);
     assert!(!out.playable);
 }
+
+/// "Exile target permanent you own or control." (Telim'Tor's Edict, texto
+/// real) — antes desta regra, "you own or control" caía no caminho da
+/// disjunção genérica (" or " no meio do sufixo) e "own" virava a primeira
+/// parcela sem substantivo, reprovando com `substantivo 'you'`.
+#[test]
+fn dono_ou_controlador_e_disjuncao_das_duas_relacoes() {
+    let out = compile_card(
+        &card("Telim'Tor's Edict", "Sorcery", "{2}{B}", "Exile target permanent you own or control."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::Exile { target: ObjRef::Target(0), .. }) = &out.def.spell_effect else {
+        panic!("esperava Exile sobre o alvo 0: {:?}", out.def.spell_effect);
+    };
+    let TargetKind::Object(sel) = &out.def.spell_targets[0].kind else {
+        panic!("esperava alvo de objeto");
+    };
+    assert_eq!(
+        sel.filter,
+        Filter::And(vec![
+            Filter::Any,
+            Filter::Or(vec![Filter::OwnedBy(PlayerRef::You), Filter::ControlledBy(PlayerRef::You)]),
+        ])
+    );
+    // "you own" sozinho continua só posse — a disjunção é exclusiva de
+    // "own or control" junto, não um efeito colateral de "own" ter passado a
+    // aceitar qualquer coisa depois dele.
+    let so = super::selector::parse_filter_phrase("creature you own").expect("sintagma");
+    assert_eq!(
+        so.filter,
+        Filter::And(vec![Filter::HasType(CardType::Creature), Filter::OwnedBy(PlayerRef::You)])
+    );
+}
