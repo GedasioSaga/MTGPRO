@@ -2039,6 +2039,18 @@ fn target_combinations(
 
     for spec in specs {
         let mut options = query::legal_targets(game, spec, &ctx);
+        // CR 601.2a antes de 601.2c: a carta vai para a PILHA e só depois os
+        // alvos são escolhidos, então uma mágica lançada do cemitério nunca é
+        // candidata a alvo de si mesma — quando a escolha acontece, ela já não
+        // está lá. A enumeração roda com a carta ainda no cemitério e por isso
+        // enxergava o alvo; a execução, que move primeiro, recusava.
+        //
+        // O efeito disso numa mesa de verdade foi um SOFT-LOCK: Coffin Purge
+        // (flashback, "exile target card from a graveyard") era oferecida
+        // mirando a si mesma, o clique movia a carta para a pilha e a trazia de
+        // volta sem lançar, sem gastar mana e sem mensagem, e o mesmo cardápio
+        // reaparecia — 110 vezes seguidas numa partida de teste, no turno 48.
+        options.retain(|alvo| !matches!(alvo, TargetChoice::Object(o) if *o == source));
         options.sort_by_key(target_key);
         options.dedup();
         // CR 601.2c — sem candidatos para o mínimo, o lançamento inteiro é
@@ -2315,6 +2327,10 @@ fn cast_spell(
     let ctx = ctx_for(Some(object), player, x);
     if let Err(err) = validate_target_slots(game, &specs, &targets, &ctx) {
         revert_cast(game, object, from, was_on_adventure);
+        // O caminho de custo já falava; este calava, e a diferença aparece na
+        // mesa: o jogador clica, nada acontece, e nada explica por quê.
+        game.state
+            .push_log("lançamento revertido: alvo ilegal", Some(player));
         return Err(err);
     }
 
@@ -2690,6 +2706,52 @@ mod tests_mana_manual {
         assert!(
             activate_mana_ability(&mut game, P0, choice),
             "passado o enjoo, o mesmo elfo TEM de produzir mana"
+        );
+    }
+
+    /// Mágica lançada do cemitério não é alvo de si mesma (CR 601.2a/2c).
+    ///
+    /// Achado JOGANDO, e o defeito era um soft-lock: Coffin Purge (flashback,
+    /// "exile target card from a graveyard") aparecia no cardápio mirando a si
+    /// mesma. A enumeração roda com a carta ainda no cemitério e a enxergava
+    /// como alvo; a execução move para a pilha ANTES de conferir alvos, então
+    /// recusava — e revertia em silêncio. O jogador clicava, nada acontecia, o
+    /// mesmo cardápio voltava. Numa partida de teste isso se repetiu 110 vezes
+    /// seguidas, e o `Stack -> Exile` do flashback nunca chegava a rodar.
+    #[test]
+    fn magica_do_cemiterio_nao_se_oferece_como_proprio_alvo() {
+        use crate::ir::{Selector, TargetKind, TargetSpec, ZoneScope};
+
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(HumanoDeMentira), Box::new(FirstLegalAgent)];
+        let mut game = mesa(vec![montanha(0)], agents);
+        let no_cemiterio = spawn(&mut game, P0, 0, ZoneId::graveyard(P0));
+        let outra = spawn(&mut game, P0, 0, ZoneId::graveyard(P0));
+
+        let spec = TargetSpec {
+            kind: TargetKind::Object(Selector {
+                zone: ZoneScope::Graveyard,
+                filter: Filter::Any,
+                owner_scope: None,
+                max: None,
+            }),
+            description: "alvo de carta num cemitério".to_string(),
+            min: 1,
+            max: 1,
+        };
+        let (combos, _) = target_combinations(&game, no_cemiterio, P0, &[spec], 0);
+
+        assert!(
+            !combos
+                .iter()
+                .any(|c| c.contains(&TargetChoice::Object(no_cemiterio))),
+            "a própria mágica não pode ser candidata: quando os alvos são              escolhidos ela já está na pilha, e a execução recusaria — o              cardápio prometeria uma jogada impossível: {combos:?}"
+        );
+        assert!(
+            combos
+                .iter()
+                .any(|c| c.contains(&TargetChoice::Object(outra))),
+            "a OUTRA carta do cemitério continua alvo legal — sem isto a              asserção acima passaria num motor que não oferece alvo nenhum: {combos:?}"
         );
     }
 
