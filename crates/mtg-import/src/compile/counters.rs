@@ -57,7 +57,20 @@ use super::text::trim_for_reason;
 /// carta; nenhuma camada lê `hone`) e `manabond` (Wrath of Sod — o marcador por
 /// si só tira as habilidades da criatura e a transforma em terreno, de novo sem
 /// nenhuma linha do motor que leia esse nome). Os dois ficaram de fora.
-const BOOKKEEPING: [&str; 126] = [
+///
+/// Terceiro lote, mais 3 nomes, 28/08/2026: `ember` (Smoldering Egg — a
+/// própria carta lê a contagem para decidir quando transformar; nenhuma regra
+/// do marcador em si), `fire` (War Balloon — idem, o marcador só alimenta uma
+/// condição escrita na carta) e `petrification` (Xathrid Gorgon — o marcador
+/// marca a criatura afetada, mas quem concede defensor/artefato incolor é a
+/// FRASE que põe o marcador, não o marcador). Nenhum dos três muda uma carta
+/// de `Unsupported` para jogável sozinho — as três cartas têm outro bloqueio
+/// depois deste (contagem de mana gasta, mudança condicional de tipo,
+/// travar habilidade ativada) que este arquivo não cobre — mas cada um foi
+/// verificado contra o texto real antes de entrar, pela mesma regra do resto
+/// da lista: só entra o que é contado por habilidade escrita na PRÓPRIA
+/// carta, nunca marcador com regra intrínseca.
+const BOOKKEEPING: [&str; 129] = [
     "acorn",
     "age",
     "aim",
@@ -91,6 +104,7 @@ const BOOKKEEPING: [&str; 126] = [
     "echo",
     "egg",
     "elixir",
+    "ember",
     "eon",
     "everything",
     "eyeball",
@@ -100,6 +114,7 @@ const BOOKKEEPING: [&str; 126] = [
     "feeding",
     "filibuster",
     "film",
+    "fire",
     "flood",
     "foreshadow",
     "fungus",
@@ -150,6 +165,7 @@ const BOOKKEEPING: [&str; 126] = [
     "palliation",
     "pause",
     "petal",
+    "petrification",
     "pin",
     "plague",
     "plan",
@@ -1241,5 +1257,139 @@ mod segundo_lote_bookkeeping_tests {
             Effect::CreateToken { count: Value::Const(1), .. }
         );
         assert!(cria_o_kraken, "faltou criar a ficha: {:?}", ativada.effect);
+    }
+}
+
+#[cfg(test)]
+mod terceiro_lote_bookkeeping_tests {
+    // Os três nomes deste lote — diferente de `foreshadow` no lote anterior —
+    // não são o ÚNICO obstáculo das suas cartas reais: Smoldering Egg trava
+    // depois em "the amount of mana spent to cast that spell" (contagem que
+    // `amount.rs` não expressa), War Balloon trava em "as long as ~ has three
+    // or more counters, it's an artifact creature" (mudança condicional de
+    // tipo, fora de `counters.rs`/`amount.rs`) e Xathrid Gorgon trava em
+    // "gains defender and becomes a colorless artifact... activated abilities
+    // can't be activated" (vocabulário de estática que este arquivo não
+    // produz). Por isso os testes abaixo isolam só a FRASE que este arquivo
+    // toca — provando que o marcador em si chega a `Ability::Triggered`/
+    // `Ability::Activated`/`spell_effect` — em vez de compilar a carta real
+    // inteira, que continuaria `Unsupported` por um motivo que não é este.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use super::super::compile_card;
+    use crate::scryfall::ScryfallCard;
+    use mtg_core::card::Ability;
+    use mtg_core::ir::Effect;
+
+    fn artefato(name: &str, mana_cost: &str, type_line: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some(mana_cost.to_string()),
+            type_line: Some(type_line.to_string()),
+            oracle_text: Some(text.to_string()),
+            rarity: Some("uncommon".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// War Balloon, só a primeira frase ("{1}: Put a fire counter on this
+    /// Vehicle."): prova que "fire" atravessa custo de mana + `AddCounters`
+    /// pelo caminho normal de habilidade ativada — a cláusula condicional que
+    /// transforma o Vehicle em criatura fica de fora de propósito (nota do
+    /// módulo).
+    #[test]
+    fn fire_chega_ate_o_addcounters() {
+        let c = artefato("Fire Isolate", "{1}", "Artifact", "{1}: Put a fire counter on this artifact.");
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        let ativada = out
+            .def
+            .abilities
+            .iter()
+            .find_map(|a| match a { Ability::Activated(a) => Some(a), _ => None })
+            .expect("esperava habilidade ativada");
+        assert!(matches!(
+            &ativada.effect,
+            Effect::AddCounters {
+                target: ObjRef::SelfObject,
+                kind: CounterKind::Named(n),
+                count: Value::Const(1),
+            } if n == "fire"
+        ));
+    }
+
+    /// Smoldering Egg, só a cláusula de marcador ("Whenever you cast an
+    /// instant or sorcery spell, put an ember counter on this creature."),
+    /// sem o "equal to the amount of mana spent to cast that spell" que
+    /// continua fora do IR — a mesma separação de `fire_chega_ate_o_addcounters`.
+    #[test]
+    fn ember_chega_ate_o_addcounters() {
+        let c = ScryfallCard {
+            power: Some("0".to_string()),
+            toughness: Some("2".to_string()),
+            ..artefato(
+                "Ember Isolate",
+                "{1}{R}",
+                "Creature — Dragon Egg",
+                "Whenever you cast an instant or sorcery spell, put an ember counter on this creature.",
+            )
+        };
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        let gatilho = out
+            .def
+            .abilities
+            .iter()
+            .find_map(|a| match a { Ability::Triggered(t) => Some(t), _ => None })
+            .expect("esperava gatilho de conjuração");
+        assert!(matches!(
+            &gatilho.effect,
+            Effect::AddCounters {
+                target: ObjRef::SelfObject,
+                kind: CounterKind::Named(n),
+                count: Value::Const(1),
+            } if n == "ember"
+        ));
+    }
+
+    /// Xathrid Gorgon, só o efeito que põe o marcador ("Put a petrification
+    /// counter on target creature."): os ganhos de defensor/artefato incolor
+    /// e o travamento de habilidade ativada que vêm na sequência ficam de
+    /// fora — vocabulário de `effect_object`/`static_ability`, não deste
+    /// arquivo.
+    #[test]
+    fn petrification_chega_ate_o_addcounters() {
+        let c = artefato(
+            "Petrification Isolate",
+            "{2}{B}",
+            "Instant",
+            "Put a petrification counter on target creature.",
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "motivo: {:?}", out.reason);
+        assert!(matches!(
+            &out.def.spell_effect,
+            Some(Effect::AddCounters {
+                target: ObjRef::Target(0),
+                kind: CounterKind::Named(n),
+                count: Value::Const(1),
+            }) if n == "petrification"
+        ));
+    }
+
+    /// O terceiro lote não afrouxa a fronteira: nomes de marcador-de-palavra-
+    /// chave continuam de fora, incluindo os vizinhos alfabéticos dos três
+    /// nomes novos (`finality` fica logo perto de `fire` na ordem de leitura
+    /// do arquivo, embora não do array).
+    #[test]
+    fn vizinhos_de_palavra_chave_continuam_recusados() {
+        assert_eq!(counter_kind("shadow"), None);
+        assert_eq!(counter_kind("finality"), None);
+        assert_eq!(counter_kind("hone"), None);
     }
 }

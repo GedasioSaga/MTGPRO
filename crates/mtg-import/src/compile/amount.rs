@@ -124,8 +124,18 @@ fn parse_dynamic_amount(t: &str) -> Option<Parsed<Value>> {
 /// PONTA da frase inteira, e aqui a frase inteira é "that many cards plus
 /// one", não "that many cards". Descascar de novo aqui, no ponto que os dois
 /// caminhos atravessam, evita fazer o mesmo descascamento em cada chamadora.
+///
+/// "as many cards as they discarded this way" (Forget): a MESMA referência de
+/// "the ... dealt this way" — o sufixo "this way" já é, neste arquivo, o sinal
+/// de "o que o passo anterior produziu" — só com "as many ... as" no lugar de
+/// "the" na frente. Casa por FORMATO ("as many " no início, " this way" no
+/// fim), não por lista de verbos: o produzido é o mesmo valor não importa se a
+/// carta descartou, moeu ou sacrificou, e o meio da frase ("as they discarded",
+/// "as was milled") nunca muda o `Value` que sai daqui. (28/08/2026)
 fn that_quantity(t: &str) -> Option<Parsed<Value>> {
-    if matches!(t, "the life lost this way" | "the damage dealt this way") {
+    if matches!(t, "the life lost this way" | "the damage dealt this way")
+        || (t.starts_with("as many ") && t.ends_with(" this way"))
+    {
         return chosen_number_available().then_some(Ok(Value::ChosenNumber));
     }
     let bare = t.strip_suffix(" cards").or_else(|| t.strip_suffix(" card")).unwrap_or(t);
@@ -725,6 +735,29 @@ mod quantidade_tests {
             valor("that many cards plus one"),
             Value::Add(Box::new(Value::ChosenNumber), Box::new(Value::Const(1)))
         );
+    }
+
+    /// "as many cards as they discarded this way" (Forget: "Target player
+    /// discards two cards, then draws as many cards as they discarded this
+    /// way."): a mesma referência de "the ... dealt this way", generalizada
+    /// pelo FORMATO da frase ("as many " + " this way"), não por um verbo
+    /// específico — o texto real usa "discarded", mas a mesma forma serve para
+    /// "milled"/"exiled"/qualquer passo produtor anterior.
+    #[test]
+    fn as_many_x_as_y_this_way_vira_chosen_number_so_com_sinal_ligado() {
+        assert!(parse_amount("as many cards as they discarded this way").is_err());
+        let _guard = allow_chosen_number();
+        assert_eq!(valor("as many cards as they discarded this way"), Value::ChosenNumber);
+    }
+
+    /// "as many times as you choose" (Dance with Calamity, Lim-Dûl's Vault):
+    /// não termina em " this way" — é o contador de REPETIÇÃO de um loop, algo
+    /// que este arquivo não resolve e que não pode ser confundido com a
+    /// referência ao passo anterior só por começar com "as many ".
+    #[test]
+    fn as_many_sem_this_way_nao_e_comigo() {
+        let _guard = allow_chosen_number();
+        assert!(parse_amount("as many times as you choose").is_err());
     }
 
     /// O sinal é um RAII de pilha, não uma trava: sair do escopo restaura o

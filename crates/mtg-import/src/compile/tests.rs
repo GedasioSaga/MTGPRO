@@ -815,9 +815,11 @@ fn double_all_counters_reaches_activated_ability() {
     };
     // Cinco marcadores fixos mais os de contabilidade: nenhum a menos, senão
     // uma criatura com só um marcador de contabilidade nunca dobraria o seu.
-    // 126, não 87: o segundo lote de nomes de `counters::BOOKKEEPING`
-    // (28/08/2026) também entra nesta soma.
-    assert_eq!(steps.len(), 5 + 126);
+    // 129, não 87 nem 126: o terceiro lote de nomes de `counters::BOOKKEEPING`
+    // (28/08/2026, `ember`/`fire`/`petrification`) também entra nesta soma —
+    // o número aqui é mecânico, preso ao tamanho do léxico, não uma regra que
+    // mudou de sentido.
+    assert_eq!(steps.len(), 5 + 129);
     assert!(
         steps.iter().all(|e| matches!(
             e,
@@ -885,9 +887,11 @@ fn remove_all_counters_without_kind_reaches_activated_ability() {
     let Effect::Sequence(steps) = &ativada.effect else {
         panic!("esperava Sequence, veio {:?}", ativada.effect);
     };
-    // 126, não 87: o segundo lote de `counters::BOOKKEEPING` (28/08/2026)
-    // também entra nesta soma.
-    assert_eq!(steps.len(), 5 + 126);
+    // 129, não 87 nem 126: o terceiro lote de `counters::BOOKKEEPING`
+    // (28/08/2026, `ember`/`fire`/`petrification`) também entra nesta soma —
+    // o número aqui é mecânico, preso ao tamanho do léxico, não uma regra que
+    // mudou de sentido.
+    assert_eq!(steps.len(), 5 + 129);
     let tem_mais_um_mais_um = steps.iter().any(|e| {
         matches!(
             e,
