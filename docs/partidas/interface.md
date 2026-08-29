@@ -51,7 +51,7 @@ grave o bastante para entrar na lista final.
 | 32 | Dock — Targeting Arcs (off/mouseover/on) | **Funciona** | off → mouseover confirmado por texto do botão |
 | 33 | Dock — View Deck List | **Funciona, mas nome engana** | Abre "Catálogo de cartas" com as 33.518 cartas do banco INTEIRO, paginado (1.397 páginas), não o meu baralho de 99. Fecha por botão "Voltar" (não "Fechar") |
 | 34 | Dock — Auto-Pass (toggle) | **Funciona** | Liga/desliga confirmado pelo estado `pressed` |
-| 35 | Dock — Auto Yields & Triggers (toggle) | **Funciona** | Liga/desliga confirmado pelo estado `pressed` |
+| 35 | Dock — Auto Yields & Triggers (toggle) | **Liga/desliga funcionava; o COMPORTAMENTO estava errado, corrigido 29/08/2026** | Ligado, respondia "Não" a TODO `ConfirmOptional` do motor — recusava em silêncio qualquer gatilho "you may", inclusive a mecânica inteira de baralhos como Nath of the Gilt-Leaf (achado do debugador, commit `31a612c`). Corrigido em `ForgeMatch.tsx`: o toggle agora só passa prioridade quando `findPassOption` acha a opção, nunca decide um `ConfirmOptional` pelo jogador |
 | 36 | Dock — Alpha Strike | **Não pôde ser exercitado a fundo** | Continua desabilitado mesmo já dentro de Declare Attackers, porque eu não tinha nenhuma criatura apta a atacar — comportamento correto para o caso, mas não testei com atacante disponível |
 | 37 | Dock — Macro Record / Macro Play | **Funciona** | Grava 1 escolha (um "OK"), para de gravar, "Macro Play" passa de desabilitado para "Reproduz 1 escolha(s) gravada(s)" |
 | 38 | Mulligan — Ficar com a mão / Mulligan | **Funciona** | Testado nos dois braços: mantive uma mão boa, mulliganei uma mão de 0 terrenos |

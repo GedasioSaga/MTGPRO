@@ -428,14 +428,26 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const [yieldSettingsOpen, setYieldSettingsOpen] = useState(false)
 
   /**
-   * 3) Auto Yields & Triggers — Auto-Pass mais um segundo gatilho: quando
-   * NÃO há opção de passar mas a pergunta é um `ConfirmOptional` do motor
+   * 3) Auto Yields & Triggers.
+   *
+   * "Auto yield", no MTGO e no Forge, quer dizer passar prioridade sozinho
+   * QUANDO NÃO HÁ NADA A DECIDIR — nunca recusar uma decisão do jogador. Até
+   * 29/08/2026 este toggle respondia "Não" a TODO `ConfirmOptional` do motor
    * ("Sim"/"Não" — `human.rs::rotular` para `Action::Confirm`, sempre estas
-   * duas strings exatas), responde "Não" sozinho. `ConfirmOptional` só cobre
-   * decisão de "pode fazer algo, não É obrigado" (gatilho opcional, réplica
-   * de sacrifício, etc. — `resolve.rs`/`stack.rs`/`replacement.rs`), nunca
-   * uma escolha de alvo/modo/ordem, então "declinar sozinho" nunca decide
-   * pelo jogador algo que só ele pode decidir.
+   * duas strings exatas) sempre que não havia opção de passar — e
+   * `ConfirmOptional` é justamente a pergunta "você PODE fazer algo, não é
+   * obrigado" de um gatilho opcional (`resolve.rs`/`stack.rs`/
+   * `replacement.rs`), nunca uma janela comum de prioridade. Recusar isso
+   * sozinho, sempre, decidia pelo jogador algo que só ele pode decidir — um
+   * baralho cuja mecânica inteira é um "you may" (Nath of the Gilt-Leaf)
+   * virava um baralho que não faz nada, em silêncio (achado do debugador,
+   * commit `31a612c`, `docs/partidas/interface.md` item 35).
+   *
+   * Corrigido: `autoYields`, no efeito combinado abaixo, só passa prioridade
+   * quando `findPassOption` encontra a opção — o mesmo cardápio que
+   * `autoPass` já consulta. Um `ConfirmOptional` nunca tem opção de passar
+   * (não é uma janela de prioridade, é a pergunta em si), então continua
+   * parando o jogo e mostrando "Sim"/"Não" ao jogador, ligado ou não.
    */
   const [autoYields, setAutoYields] = useState(false)
 
@@ -506,8 +518,11 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
    * importa quando mais de um modo está ligado ao mesmo tempo: parada armada
    * e `skipMode` (tratados nos efeitos acima) vencem tudo; Macro Play vence
    * Auto-Pass/Auto Yields (é uma decisão gravada, mais específica que uma
-   * regra geral); Auto-Pass vence Auto Yields (que é o superconjunto —
-   * "passar" já é a primeira coisa que ele tentaria fazer de qualquer jeito).
+   * regra geral); Auto-Pass vence Auto Yields, embora hoje as duas façam a
+   * MESMA coisa — passar quando `findPassOption` acha a opção — porque
+   * `autoYields` não decide mais nada além disso (ver o comentário de
+   * `autoYields` acima); a ordem entre elas não muda o resultado, e fica
+   * assim porque Auto-Pass é a regra mais geral das duas.
    */
   useEffect(() => {
     if (choice === null) return
@@ -539,23 +554,14 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     }
 
     if (autoYields) {
+      // Só passa prioridade quando ela é uma opção — nunca responde por
+      // conta própria a um `ConfirmOptional` (ver o comentário de
+      // `autoYields` acima). Sem opção de passar, esta pergunta não é uma
+      // janela de prioridade comum; é a própria decisão que o motor está
+      // pedindo, e cabe ao jogador, não ao toggle.
       const pass = findPassOption(choice)
       if (pass !== null) {
         answerChoice(pass.index)
-        return
-      }
-      // Sem opção de passar: só o gatilho opcional Sim/Não conta como
-      // "yield" (ver o comentário de `autoYields` acima). `choice.options`
-      // de QUALQUER outra pergunta nunca tem exatamente estas duas strings
-      // ("Sim"/"Não" só saem de `Action::Confirm`, `human.rs::rotular`), e
-      // "Não" é a resposta que RECUSA a ação opcional — a leitura correta de
-      // "yield" em MTG (abrir mão da chance, não tomá-la).
-      if (choice.options.length === 2) {
-        const sim = choice.options.find((o) => o.label === 'Sim')
-        const nao = choice.options.find((o) => o.label === 'Não')
-        if (sim !== undefined && nao !== undefined) {
-          answerChoice(nao.index)
-        }
       }
     }
   }, [choice, view, armedSteps, skipMode, macroPlaying, macroCursor, macroSteps, autoPass, autoYields, answerChoice])
