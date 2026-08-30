@@ -4,7 +4,7 @@
 # NAO editar a mao. Numero que cai = carta que parou de compilar.
 cards=500
 catalog.total=500
-catalog.playable=163
+catalog.playable=164
 pauper.total=179
 pauper.playable=94
 standard.total=88
