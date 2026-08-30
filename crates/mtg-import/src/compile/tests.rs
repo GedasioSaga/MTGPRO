@@ -5701,16 +5701,28 @@ fn where_x_is_sem_x_na_frente_reprova() {
     assert_eq!(out.reason.as_deref(), Some("quantidade '2'"));
 }
 
-/// "cards named ~ in your graveyard" (Galvanic Bombardment: "X is 2 plus the
-/// number of cards named Galvanic Bombardment in your graveyard.") fica de
-/// fora de propósito: nenhum reconhecedor de `crates/mtg-import/src/compile/
-/// selector.rs` sabe ler "cards named X" como filtro — `parse_filter_phrase`
-/// não tem entrada para "named", só para tipo/subtipo/qualificador. A
-/// cláusula "where x is" e a soma "2 plus ..." já funcionam (a mesma
-/// composição provada acima); o que falta é um filtro de NOME que este
-/// bloco não constrói. Endereço: `crates/mtg-import/src/compile/selector.rs`
-/// (léxico de `parse_filter_phrase`) e um `Filter::HasName` novo em
-/// `crates/mtg-core/src/ir.rs`.
+/// "cards named ~ in your graveyard" (Galvanic Bombardment, depois de
+/// `text::substitute_name` trocar o nome próprio por "~": "X is 2 plus the
+/// number of cards named ~ in your graveyard."). `Filter::HasName` JÁ EXISTE
+/// em `crates/mtg-core/src/ir.rs` e já é avaliado
+/// (`engine/query.rs::eval_filter`) — `search.rs::search_noun_phrase` até usa
+/// para "search for a card named X". O que falta é DUAS coisas na posição de
+/// CONTAGEM (`amount.rs::parse_card_filter`, chamado por `count_of`):
+/// (1) nenhum ramo reconhece "named X" ali, só tipo/subtipo/qualificador; e
+/// (2) mesmo com o ramo, "named ~" é uma ARMADILHA que `search_noun_phrase`
+/// já documenta e recusa de propósito — `Filter::HasName("~")` comparado
+/// contra `view.name()` NUNCA bate (nenhum objeto se chama literalmente
+/// "~"), porque o motor não sabe que "~" aqui significa "o mesmo nome da
+/// fonte" (CR 201.4 compara nomes reais, e nada resolve "~" de volta ao nome
+/// impresso na hora do `eval_filter`). Aceitar sem esta segunda parte faria a
+/// contagem valer sempre zero, em silêncio.
+///
+/// A cláusula "where x is" e a soma "2 plus ..." já funcionam (a mesma
+/// composição provada acima) — o que falta é só o filtro de nome, com a
+/// mesma guarda de auto-referência que `search.rs` já tem.
+/// Endereço: `crates/mtg-import/src/compile/amount.rs::parse_card_filter`
+/// (ramo "named" novo) espelhando `search.rs::search_noun_phrase`'s guarda de
+/// "~".
 #[test]
 fn cartas_com_nome_proprio_no_filtro_ainda_fora_de_escopo() {
     let c = card(
@@ -5720,10 +5732,11 @@ fn cartas_com_nome_proprio_no_filtro_ainda_fora_de_escopo() {
         "Galvanic Bombardment deals X damage to target creature, where X is 2 plus the number of cards named Galvanic Bombardment in your graveyard.",
     );
     let out = compile_card(&c, 0);
-    assert!(
-        !out.playable,
-        "filtro de nome próprio ainda não existe; se isto começar a passar, \
-         documentar onde o filtro nasceu antes de apagar este teste"
+    assert_eq!(
+        out.reason.as_deref(),
+        Some("sintagma de carta 'cards named ~'"),
+        "se isto mudar de motivo, o filtro de nome pode ter nascido — \
+         documentar onde antes de apagar este teste"
     );
 }
 
