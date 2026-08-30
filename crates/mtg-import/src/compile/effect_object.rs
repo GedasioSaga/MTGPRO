@@ -12,7 +12,8 @@
 //! Efeito novo = uma função aqui + uma linha em `OBJECT_RULES`.
 
 use mtg_core::ir::{
-    Cost, Duration, Effect, Filter, ObjRef, PlayerRef, Selector, TokenSpec, Value, ZoneScope,
+    CopyModifiers, Cost, Duration, Effect, Filter, ObjRef, PlayerRef, Selector, TokenSpec, Value,
+    ZoneScope,
 };
 use mtg_core::types::{CardType, TypeLine};
 
@@ -762,6 +763,205 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
         count: Value::Const(count),
         controller: PlayerRef::You,
     }))
+}
+
+/// "create a token that's a copy of ~/target creature you control/it/that
+/// creature/...[, except <mods>]" (CR 707.2).
+///
+/// O sintagma de origem é OBJETO de efeito como qualquer outro — o mesmo
+/// `spread_counted`/`parse_object_phrase` que `destroy`/`exile`/`tap` usam.
+/// É esse compartilhamento, não vocabulário novo, que já cobre "target
+/// creature you control", "another target X", "up to one target X", a
+/// anáfora inteira ("it"/"that creature"/"that card"/"that permanent" —
+/// `resolve_anaphora`/`matches_antecedent` em `selector.rs`), "~"/"this
+/// creature" (fonte) e "enchanted creature" (`ObjRef::Attached`): são a MESMA
+/// posição sintática de sempre, só que como origem de cópia em vez de vítima
+/// de destruição.
+///
+/// `, except ...` é a única parte nova de vocabulário, e é deliberadamente
+/// uma gramática FECHADA — ver [`parse_copy_modifiers`] para o que cabe.
+/// Combinação fora dela (renomear a ficha, herdar lealdade inicial, colar
+/// habilidade nova por texto livre, "with menace" solto, lista de três
+/// cláusulas por vírgula) reprova com motivo específico em vez de cair no
+/// genérico "frase não reconhecida": a carta já foi identificada como desta
+/// família, só a exceção que não coube.
+pub(super) fn create_token_copy(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
+    // "you create a token that's a copy of ..." (Supplant Form, Elminster's
+    // Simulacrum) tem sujeito explícito onde a maioria das cartas desta
+    // família não tem — e "você" é o único sujeito que este reconhecedor
+    // aceita: `effect_player::parse_player_sentence` já resolve "you " para
+    // `PlayerRef::You` e tenta `PLAYER_RULES` primeiro, mas nenhuma entrada
+    // de lá casa "create" (comentário em `effect_player.rs`, junto do mesmo
+    // desvio para "create"/"creates"), então a frase chega aqui intacta, COM
+    // o "you " ainda colado — sem tirar esse prefixo também a frase reprova
+    // pelo motivo genérico mesmo sendo, em tudo mais, exatamente esta forma.
+    let rest = s
+        .strip_prefix("create a token that's a copy of ")
+        .or_else(|| s.strip_prefix("you create a token that's a copy of "));
+    let Some(rest) = rest else {
+        return Ok(None);
+    };
+    let (source_phrase, modifiers) = match rest.split_once(", except ") {
+        Some((head, tail)) => {
+            let mods = parse_copy_modifiers(tail).ok_or_else(|| {
+                Unsupported::new(format!("cópia 'exceto {}'", trim_for_reason(tail)))
+            })?;
+            (head, mods)
+        }
+        None => (rest, CopyModifiers::default()),
+    };
+    if let Some(effect) = spread_counted(source_phrase, t, |target| Effect::CreateTokenCopy {
+        source: target,
+        controller: PlayerRef::You,
+        modifiers: modifiers.clone(),
+    })? {
+        return Ok(Some(effect));
+    }
+    let source = parse_object_phrase(source_phrase, t)?;
+    Ok(Some(Effect::CreateTokenCopy { source, controller: PlayerRef::You, modifiers }))
+}
+
+/// A gramática de "except ..." que [`create_token_copy`] aceita.
+///
+/// Sozinha ou em combinação de EXATAMENTE DUAS cláusulas por um único
+/// `split_once(" and ")` — o catálogo real só combina "não é lendária" com
+/// "vira tipo/subtipo novo" (Ember Island Production, Shaun, Loki, Ratadrabik
+/// of Urborg, Nightmare Shepherd, The Cloning of Shredder — texto real,
+/// 30/08/2026), nunca três. Uma vírgula dentro da cláusula (lista de três:
+/// Haunting Imitation, Soul Separator) ou um "and" a mais escondido dentro de
+/// texto de habilidade nova entre aspas (Progenitor Mimic, Hofri Ghostforge,
+/// Kindle the Inner Flame) não casam UM ÚNICO padrão de
+/// [`parse_single_copy_clause`] e por isso reprovam inteiras — de propósito:
+/// aceitar a metade que coube imprimiria uma ficha mais fraca do que a carta
+/// promete, e regra 2 deste time proíbe exatamente isso.
+fn parse_copy_modifiers(clause: &str) -> Option<CopyModifiers> {
+    let clause = clause.trim();
+    if let Some(m) = parse_single_copy_clause(clause) {
+        return Some(m);
+    }
+    let (first, second) = clause.split_once(" and ")?;
+    let mut merged = parse_single_copy_clause(first.trim())?;
+    let second = parse_single_copy_clause(second.trim())?;
+    merge_copy_modifiers(&mut merged, second);
+    Some(merged)
+}
+
+/// Combina duas cláusulas já reconhecidas. Nenhuma carta real repete o mesmo
+/// campo nas duas metades — em colisão a segunda cláusula vence, que é a
+/// ordem de leitura do oráculo.
+fn merge_copy_modifiers(into: &mut CopyModifiers, from: CopyModifiers) {
+    into.not_legendary |= from.not_legendary;
+    into.add_types.types.extend(from.add_types.types);
+    into.add_types.subtypes.extend(from.add_types.subtypes);
+    if from.set_pt.is_some() {
+        into.set_pt = from.set_pt;
+    }
+    if from.set_colors.is_some() {
+        into.set_colors = from.set_colors;
+    }
+    into.add_keywords.extend(from.add_keywords);
+}
+
+/// Grafias de "não é lendária" que o catálogo real usa — CR 707.2a: sem esta
+/// exceção uma cópia herda o supertipo Lendário do original igual a qualquer
+/// outra característica copiável, e boa parte destas cartas conta com o
+/// contrário para não perder a nova para a regra de lendária (CR 704.5j).
+const NOT_LEGENDARY_CLAUSES: [&str; 5] = [
+    "it isn't legendary",
+    "it's not legendary",
+    "it is not legendary",
+    "the token isn't legendary",
+    "the copy isn't legendary",
+];
+
+/// Uma cláusula de "except" isolada (sem "and"). Ver [`parse_copy_modifiers`]
+/// para como duas se combinam.
+fn parse_single_copy_clause(clause: &str) -> Option<CopyModifiers> {
+    if NOT_LEGENDARY_CLAUSES.contains(&clause) {
+        return Some(CopyModifiers { not_legendary: true, ..Default::default() });
+    }
+    for prefix in ["it has ", "it gains "] {
+        if let Some(rest) = clause.strip_prefix(prefix) {
+            let keywords = parse_keyword_line(rest)?;
+            return Some(CopyModifiers { add_keywords: keywords, ..Default::default() });
+        }
+    }
+    if let Some(descriptor) = strip_copy_descriptor_clause(clause) {
+        return parse_copy_descriptor(descriptor);
+    }
+    // "it's 1/1" sozinho — só depois do ramo acima, que já capturou toda
+    // forma com "a"/"an" e sufixo "in addition to its other types". Sem essa
+    // ordem "it's a 1/1 green frog" (sem "in addition", reprovado de
+    // propósito — ver o comentário de `strip_copy_descriptor_clause`) cairia
+    // aqui e o "a 1" quebraria o `split_once('/')` em lixo, não em recusa.
+    let pt = clause.strip_prefix("it's ")?;
+    let (p, q) = pt.split_once('/').and_then(|(a, b)| Some((signed(a)?, signed(b)?)))?;
+    Some(CopyModifiers { set_pt: Some((p, q)), ..Default::default() })
+}
+
+/// Prefixo+sufixo de "it's a/an <descritor> in addition to its other
+/// [colors and ]types" — a única forma de "vira tipo/subtipo" que soma em vez
+/// de substituir (CR 613.1 camada 4), e por isso a única aceita: sem "in
+/// addition" o oráculo está te dizendo que o tipo INTEIRO troca (Croaking
+/// Counterpart, Preston, Sauron, The Scarab God — texto real, 30/08/2026), o
+/// que este IR não expressa, e reprovar é mais correto que uma ficha que
+/// promete "além dos outros tipos" e na verdade os substitui.
+const DESCRIPTOR_PREFIXES: [&str; 4] = ["it's a ", "it's an ", "is a ", "is an "];
+const DESCRIPTOR_SUFFIXES: [&str; 2] =
+    [" in addition to its other types", " in addition to its other colors and types"];
+
+fn strip_copy_descriptor_clause(clause: &str) -> Option<&str> {
+    let body = DESCRIPTOR_PREFIXES.iter().find_map(|p| clause.strip_prefix(p))?;
+    DESCRIPTOR_SUFFIXES.iter().find_map(|suf| body.strip_suffix(suf))
+}
+
+/// O que sobra depois de tirar prefixo e sufixo de
+/// [`strip_copy_descriptor_clause`]: "[<P>/<T>] [<cor>...]
+/// <subtipo|artifact|creature>..." — "4/4 hero", "synth artifact creature",
+/// "0/0 fractal creature", "2/2 black zombie", "artifact", "spirit".
+///
+/// Cor SUBSTITUI (nunca soma) mesmo dentro do "in addition to its other
+/// TYPES": o oráculo fala de cor como característica do resultado ("black
+/// Zombie"), não como bônus por cima — a mesma leitura que já vale para
+/// `set_pt`.
+fn parse_copy_descriptor(body: &str) -> Option<CopyModifiers> {
+    let mut words = body.split_whitespace().peekable();
+    let mut pt = None;
+    if let Some(&first) = words.peek() {
+        if let Some(parsed) =
+            first.split_once('/').and_then(|(a, b)| Some((signed(a)?, signed(b)?)))
+        {
+            pt = Some(parsed);
+            words.next();
+        }
+    }
+    let mut colors = Vec::new();
+    let mut types = Vec::new();
+    let mut subtypes = Vec::new();
+    for word in words {
+        if let Some(c) = color_by_name(word) {
+            colors.push(c);
+            continue;
+        }
+        match word {
+            "creature" => {}
+            "artifact" => types.push(CardType::Artifact),
+            "enchantment" => types.push(CardType::Enchantment),
+            "land" => types.push(CardType::Land),
+            "planeswalker" => types.push(CardType::Planeswalker),
+            "battle" => types.push(CardType::Battle),
+            _ => subtypes.push(capitalize(word)),
+        }
+    }
+    if pt.is_none() && colors.is_empty() && types.is_empty() && subtypes.is_empty() {
+        return None;
+    }
+    Some(CopyModifiers {
+        add_types: TypeLine { supertypes: Vec::new(), types, subtypes },
+        set_pt: pt,
+        set_colors: (!colors.is_empty()).then_some(colors),
+        ..Default::default()
+    })
 }
 
 /// "Investigate." (CR 701.42) — sempre um Clue, corpo fixado pelas regras.

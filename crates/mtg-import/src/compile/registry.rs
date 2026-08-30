@@ -329,6 +329,19 @@ pub(super) const OBJECT_RULES: &[SentenceRule] = &[
     effect_object::counter_spell,
     effect_object::copy_spell,
     effect_object::fight,
+    // "create a token that's a copy of X[, except Y]" (CR 707.2): tem de vir
+    // ANTES de `create_token`, não depois. `create_token` acha o corpo da
+    // ficha cortando no primeiro " token" (com espaço) que aparecer na
+    // frase — e "except the token isn't legendary"/"the token isn't
+    // legendary" (grafia real de Living Laser) tem um SEGUNDO "token" depois
+    // da vírgula. Com `create_token` primeiro, esse segundo "token" vira o
+    // corte, o pedaço "isn't legendary" sobra como se fosse lista de
+    // palavra-chave e a carta reprova com o motivo errado ("ficha 'isn't
+    // legendary'") antes de `create_token_copy` sequer ver a frase — medido
+    // batendo o gate deste arquivo, 30/08/2026. Testado primeiro, o prefixo
+    // mais específico ganha a frase antes que o mais genérico possa se
+    // confundir com ela.
+    effect_object::create_token_copy,
     effect_object::create_token,
     effect_object::investigate,
     // "put its counters on X" antes de `counter_placement`: aquela função

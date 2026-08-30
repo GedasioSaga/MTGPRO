@@ -762,6 +762,11 @@ fn retarget_to_trigger_source(effect: Effect) -> Effect {
         CreateToken { spec, count, controller } => {
             CreateToken { spec, count: retarget_value(count), controller: retarget_player(controller) }
         }
+        CreateTokenCopy { source, controller, modifiers } => CreateTokenCopy {
+            source: retarget_obj(source),
+            controller: retarget_player(controller),
+            modifiers,
+        },
         RegenerationShield { target } => RegenerationShield { target: retarget_obj(target) },
         ModifyPT { target, power, toughness, duration } => ModifyPT {
             target: retarget_obj(target),
