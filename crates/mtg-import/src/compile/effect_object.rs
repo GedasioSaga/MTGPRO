@@ -813,7 +813,34 @@ fn counter_effect(count_part: &str, where_part: &str, t: &mut Targets) -> Parsed
     // honesto; o motor nunca soube conceder indestrutível por marcador.
     let kind = counter_kind(kind_word)
         .ok_or_else(|| Unsupported::new(format!("marcador '{kind_word}'")))?;
-    let count = parse_amount(count_word)?;
+    let mut count = parse_amount(count_word)?;
+    // "put a +1/+1 counter on this creature for each permanent destroyed
+    // this way" (Bane of Progress, Whiptongue Hydra) e "... on ~ for each
+    // other Squirrel and/or Food you control" (Honored Dreyleader): a
+    // cláusula de contagem gruda no ALVO do marcador, não no número da
+    // frente — a mesma composição de `effect::damage` (ver
+    // `amount::strip_trailing_for_each`), só que aqui a vítima é quem RECEBE
+    // o marcador em vez de quem recebe o dano. Sem isto "this creature for
+    // each permanent destroyed this way" ia inteiro para `parse_object_phrase`
+    // como sintagma de alvo, e reprovava tentando ler "for each..." como
+    // parte do objeto. (29/08/2026)
+    let mut where_part = where_part;
+    if let Some((head, extra)) = super::amount::strip_trailing_for_each(where_part) {
+        let extra = extra?;
+        count = match count {
+            Value::Const(1) => extra,
+            other => Value::Mul(Box::new(other), Box::new(extra)),
+        };
+        where_part = head;
+    } else if let Some((head, phrase)) = super::amount::strip_trailing_where_x_is(where_part) {
+        // Mesmo par de `effect::damage`: só substitui quando o número da
+        // frente era EXATAMENTE "x" sozinho.
+        if count != Value::X {
+            return Err(Unsupported::new(format!("quantidade '{count_word}'")));
+        }
+        count = parse_amount(phrase)?;
+        where_part = head;
+    }
     // "each of up to two target creatures": a mesma leitura de `deal_to` para
     // dano — "each of" só distribui, o marcador vai inteiro em cada alvo
     // escolhido. Sem o strip aqui `split_counted` nunca casa, porque a frase

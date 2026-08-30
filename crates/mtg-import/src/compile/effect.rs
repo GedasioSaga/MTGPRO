@@ -708,10 +708,41 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
         };
         return deal_to(amount, victim, t).map(Some);
     }
-    let Some((amount_text, victim)) = rest.split_once(" damage to ") else {
+    let Some((amount_text, victim_raw)) = rest.split_once(" damage to ") else {
         return Ok(None);
     };
-    let amount = parse_amount(amount_text)?;
+    let mut amount = parse_amount(amount_text)?;
+    // "it deals 1 damage to target opponent for each creature card in your
+    // graveyard" (Lotleth Giant) e "... to target tapped creature for each
+    // card you've drawn this turn" (Niko Aris): a cláusula de contagem gruda
+    // na VÍTIMA, não no número — sem isto "target opponent for each creature
+    // card in your graveyard" ia inteiro para `deal_to` como sintagma de
+    // vítima, e o analisador de objeto/jogador reprova tentando ler "for
+    // each..." como parte do alvo. Ver `amount::strip_trailing_for_each`.
+    // (29/08/2026)
+    let victim = if let Some((head, count)) = super::amount::strip_trailing_for_each(victim_raw) {
+        let count = count?;
+        amount = match amount {
+            Value::Const(1) => count,
+            other => Value::Mul(Box::new(other), Box::new(count)),
+        };
+        head
+    } else if let Some((head, phrase)) = super::amount::strip_trailing_where_x_is(victim_raw) {
+        // "Chain Reaction deals X damage to each creature, where X is the
+        // number of creatures on the battlefield." (e Scourge of Valkas,
+        // Galvanic Bombardment): mesma cláusula presa à vítima, desta vez
+        // definindo X em vez de multiplicar. Só faz sentido substituir
+        // quando o número da frente era EXATAMENTE "x" sozinho — "2 damage
+        // ..., where x is ..." não teria X nenhum para substituir, e um "x"
+        // composto ("x plus 1") teria mais de um candidato. (29/08/2026)
+        if amount != Value::X {
+            return Err(Unsupported::new(format!("quantidade '{amount_text}'")));
+        }
+        amount = parse_amount(phrase)?;
+        head
+    } else {
+        victim_raw
+    };
     deal_to(amount, victim, t).map(Some)
 }
 
