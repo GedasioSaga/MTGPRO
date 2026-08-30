@@ -10,7 +10,7 @@
 //! for um verbo com sujeito jogador vá para [`super::effect_player`], e se for
 //! um verbo sobre permanente ou mágica, para [`super::effect_object`].
 
-use mtg_core::ir::{Duration, Effect, Filter, ModalOption, ObjRef, PlayerRef, Selector, Value};
+use mtg_core::ir::{Condition, Duration, Effect, Filter, ModalOption, ObjRef, PlayerRef, Selector, Value};
 
 use crate::parse::{parse_word_number, Parsed, Unsupported};
 
@@ -57,6 +57,32 @@ pub(super) fn parse_effect_block(lower: &str, targets: &mut Targets) -> Parsed<E
                 continue;
             }
         }
+        // "Otherwise, <efeito>." — rider do `Effect::Conditional` que a frase
+        // ANTERIOR acabou de montar (`if_then`: "if you do"/"if you don't"/
+        // "if <condição>"), do MESMO jeito que `NEW_TARGETS_RIDER` acima é
+        // rider de `CopySpell`. `else_do` já existe em `Effect::Conditional`
+        // desde sempre (`ir.rs`); só nunca tinha de onde vir quando o oráculo
+        // escreve o ramo negativo como um PERÍODO separado por ponto, em vez
+        // de dentro da mesma frase. Sem isto "if you do, X. Otherwise, Y."
+        // reprovaria: nenhuma regra de `SENTENCE_RULES` reconhece um sujeito
+        // começando em "otherwise".
+        if let Some(tail) = sentence.strip_prefix(OTHERWISE_PREFIX) {
+            if let Some(Effect::Conditional { else_do, .. }) = effects.last_mut() {
+                if else_do.is_none() {
+                    let mark = targets.specs.len();
+                    match parse_sentence(tail, targets) {
+                        Ok(effect) => {
+                            *else_do = Some(Box::new(effect));
+                            continue;
+                        }
+                        Err(_) => targets.specs.truncate(mark),
+                        // Não compilou: cai para o caminho comum embaixo, que
+                        // reprova a frase pelo motivo de sempre — nunca
+                        // ignora a promessa do oráculo em silêncio.
+                    }
+                }
+            }
+        }
         // "that many"/"that much" da frase que vem só é o número que uma
         // frase ANTERIOR desta mesma habilidade produziu (Corrupt: "~ deals
         // damage equal to... You gain that much life."). O sinal liga só
@@ -64,6 +90,13 @@ pub(super) fn parse_effect_block(lower: &str, targets: &mut Targets) -> Parsed<E
         // primeira, que não tem "antes" nenhum. Ver `produces_chosen_number`
         // e `amount::allow_chosen_number`.
         let _chosen = effects.iter().any(produces_chosen_number).then(allow_chosen_number);
+        // "if you do"/"if you don't" só encadeia com o PASSO IMEDIATAMENTE
+        // ANTERIOR (CR 608.2b nunca deixa pular por cima de uma frase no
+        // meio) — por isso `.last()`, ao contrário do `.any()` do sinal de
+        // cima. Ver `produces_last_action_signal` e o comentário de
+        // `if_then`.
+        let _last_action =
+            allow_last_action_signal(effects.last().is_some_and(produces_last_action_signal));
         effects.push(parse_sentence(&sentence, targets)?);
     }
     match effects.len() {
@@ -72,6 +105,10 @@ pub(super) fn parse_effect_block(lower: &str, targets: &mut Targets) -> Parsed<E
         _ => Ok(Effect::Sequence(effects)),
     }
 }
+
+/// Marca do ramo negativo de `if_then` quando ele chega como PERÍODO
+/// separado — ver o rider acima, em [`parse_effect_block`].
+const OTHERWISE_PREFIX: &str = "otherwise, ";
 
 /// Bloco modal inteiro: o cabeçalho ("choose one —") seguido das linhas de
 /// bala que `compile_text` juntou neste mesmo parágrafo.
@@ -632,6 +669,65 @@ fn produces_chosen_number(effect: &Effect) -> bool {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Sinal de "a frase anterior grava `ctx.last_action_happened`" — ver `if_then`.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// Verdadeiro só enquanto a frase compilada é a que vem IMEDIATAMENTE
+    /// depois de uma que `engine/resolve.rs` grava em
+    /// `EvalCtx::last_action_happened` — o sinal que `if_then` precisa para
+    /// saber se pode emitir `Condition::LastActionHappened` ("if you do"/"if
+    /// you don't") sem mentir.
+    ///
+    /// Ao contrário de `CHOSEN_NUMBER_SOURCE` (que aceita QUALQUER frase
+    /// anterior produtora, via `.any()`), este sinal só olha a ÚLTIMA: CR
+    /// 608.2b nunca deixa "if you do" pular por cima de uma frase no meio
+    /// para reler uma ação mais atrás. Por isso é ligado/desligado a cada
+    /// iteração (`allow_last_action_signal` recebe o booleano pronto, nunca
+    /// só `true`), e não com o padrão `.then(...)` que `allow_chosen_number`
+    /// usa.
+    static LAST_ACTION_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// RAII do sinal acima — mesmo padrão de `ChosenNumberSource`
+/// (`amount.rs`)/`TriggerAntecedent` (`selector.rs`): liga na criação com o
+/// valor pedido, e ao sair de escopo restaura o valor de ANTES.
+struct LastActionSignal(bool);
+
+impl Drop for LastActionSignal {
+    fn drop(&mut self) {
+        LAST_ACTION_SOURCE.with(|cell| cell.set(self.0));
+    }
+}
+
+fn allow_last_action_signal(on: bool) -> LastActionSignal {
+    let previous = LAST_ACTION_SOURCE.with(|cell| cell.replace(on));
+    LastActionSignal(previous)
+}
+
+fn last_action_signal_available() -> bool {
+    LAST_ACTION_SOURCE.with(|cell| cell.get())
+}
+
+/// Efeitos que `engine/resolve.rs` grava em `ctx.last_action_happened` ao
+/// executar — a contraparte de [`produces_chosen_number`] para "if you
+/// do"/"if you don't". Cresce junto com a lista de lá (`grep` por
+/// `last_action_happened` em `engine/resolve.rs`), nunca sozinha.
+fn produces_last_action_signal(effect: &Effect) -> bool {
+    match effect {
+        Effect::May { .. }
+        | Effect::Sacrifice { .. }
+        | Effect::SacrificeObject { .. }
+        | Effect::Discard { .. }
+        | Effect::DiscardObject { .. }
+        | Effect::Exile { .. }
+        | Effect::Tap { .. } => true,
+        Effect::Sequence(list) => list.last().is_some_and(produces_last_action_signal),
+        _ => false,
+    }
+}
+
 /// "~ deals 3 damage to any target", "~ deals damage equal to its power to
 /// target creature", "~ deals damage to any target equal to the number of cards
 /// in your hand".
@@ -720,8 +816,33 @@ pub(super) fn damage(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
 /// ativação (`activated.rs::aplica_clausula`, "activate only if ..."), aqui
 /// virando `Effect::Conditional`, que `engine/resolve.rs` já executa: avalia
 /// `cond` no momento da RESOLUÇÃO e só então roda `then_do`. `else_do` fica
-/// sempre `None` — nenhuma carta desta amostra escreve "if X, Y. Otherwise,
-/// Z" na mesma frase; essa forma pede outro reconhecedor.
+/// `None` aqui — quando o oráculo escreve o ramo negativo como PERÍODO
+/// separado ("If X, Y. Otherwise, Z."), quem o preenche é o rider de
+/// `Effect::Conditional` em [`parse_effect_block`], não este reconhecedor.
+///
+/// **"if you do, ..." / "if you don't, ..."** (CR 608.2b combinado com a ação
+/// opcional/mandatória da frase ANTERIOR desta mesma `Sequence`) é tentada
+/// ANTES do caminho genérico abaixo, e por um motivo que o caminho genérico
+/// não resolve: `static_ability::parse_condition("you do")` não é condição de
+/// ESTADO do jogo (nunca casaria "you control X" nem nenhum outro prefixo
+/// dela) — é referência ao que a resolução ACABOU de fazer, que só
+/// `Condition::LastActionHappened` sabe ler (`EvalCtx::last_action_happened`,
+/// gravado por `engine/resolve.rs`). Por isso o texto exato "you do, "/"you
+/// don't, " (vírgula colada, sem verbo entre "do"/"don't" e a vírgula) é
+/// casado por prefixo, nunca por `parse_condition`: "if you don't control a
+/// Human, ..." (Dire Tactics — texto real, 29/08/2026) tem verbo depois de
+/// "don't" e não casa nenhum dos dois prefixos, caindo no caminho genérico
+/// normalmente — é condição de jogo de verdade, não referência à ação
+/// anterior, e as duas leituras nunca colidem.
+///
+/// Só compila quando [`last_action_signal_available`] está ligado — aceso por
+/// [`parse_effect_block`] só quando a frase IMEDIATAMENTE anterior é uma das
+/// que [`produces_last_action_signal`] reconhece. Sem o sinal, `Ok(None)`: a
+/// carta continua reprovando pelo motivo de sempre, em vez de compilar uma
+/// condição que leria `EvalCtx::last_action_happened == None` como `false`
+/// por mentira do compilador — a diferença entre "nunca rodou nada aqui" e
+/// "rodou e não aconteceu" tem de vir do motor, nunca de um IR que finge
+/// saber. (29/08/2026)
 ///
 /// A forma mais comum do catálogo chega depois de um "then" que abriu um
 /// período novo: "When this creature enters, you gain 3 life. Then if you
@@ -753,6 +874,26 @@ pub(super) fn if_then(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     };
     if let Some(effect) = super::effect_player::reveal_top_card_if_type(rest)? {
         return Ok(Some(effect));
+    }
+    for (prefix, negate) in [("you do, ", false), ("you don't, ", true)] {
+        let Some(effect_text) = rest.strip_prefix(prefix) else { continue };
+        if !last_action_signal_available() {
+            return Ok(None);
+        }
+        let mark = t.specs.len();
+        let then_do = match parse_sentence(effect_text, t) {
+            Ok(effect) => effect,
+            Err(_) => {
+                t.specs.truncate(mark);
+                return Ok(None);
+            }
+        };
+        let cond = if negate {
+            Condition::Not(Box::new(Condition::LastActionHappened))
+        } else {
+            Condition::LastActionHappened
+        };
+        return Ok(Some(Effect::Conditional { cond, then_do: Box::new(then_do), else_do: None }));
     }
     let Some((cond_text, effect_text)) = rest.split_once(", ") else {
         return Ok(None);
@@ -3507,6 +3648,194 @@ mod tests_if_then {
             0,
         );
         assert!(!out.playable, "{:?}", out.def.abilities);
+    }
+
+    // -----------------------------------------------------------------------
+    // "if you do" / "if you don't" — CR 608.2b, rodada 15.
+    // -----------------------------------------------------------------------
+
+    /// A forma dominante do catálogo (Keldon Raider, Excavating Anurid,
+    /// Viashino Racketeer, Vaultbreaker... texto real, 29/08/2026): "you may
+    /// X. If you do, Y." Quando "you may" abre o CORPO INTEIRO do gatilho —
+    /// este caso —, `trigger::parse_triggered` já descasca o "you may " para
+    /// `ability.optional` (CR 603.5: a habilidade INTEIRA é opcional, não um
+    /// sub-efeito), e o que sobra para `parse_effect_block` é só "discard a
+    /// card. If you do, draw a card." — por isso `steps[0]` é `Effect::
+    /// Discard` puro, nunca `Effect::May`: quando a habilidade é recusada,
+    /// `resolve_effect` nem chega a rodar (`ctx.last_action_happened` fica
+    /// `None`, que `eval_condition` já lê como `false`); quando é aceita,
+    /// quem grava o sinal é o `Discard` de verdade. `Effect::May` explícito
+    /// (o "you may" no MEIO de uma sequência) é provado por
+    /// `if_you_do_otherwise_preenche_o_else_do`, abaixo.
+    #[test]
+    fn if_you_do_encadeia_com_gatilho_opcional() {
+        let out = compile_card(
+            &creature(
+                "Probe Keldon Raider",
+                "When this creature enters, you may discard a card. If you do, draw a card.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Ability::Triggered(t) = out.def.abilities.iter().find(|a| matches!(a, Ability::Triggered(_))).expect("carta sem habilidade disparada") else {
+            unreachable!()
+        };
+        assert!(t.optional, "\"you may\" no início do corpo é a habilidade inteira opcional (CR 603.5)");
+        let Effect::Sequence(steps) = &t.effect else {
+            panic!("esperava Sequence, veio {:?}", t.effect);
+        };
+        assert!(
+            matches!(steps[0], Effect::Discard { count: Value::Const(1), player: PlayerRef::You, .. }),
+            "{:?}",
+            steps[0]
+        );
+        assert!(
+            matches!(
+                &steps[1],
+                Effect::Conditional { cond: Condition::LastActionHappened, then_do, else_do: None }
+                    if matches!(**then_do, Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You })
+            ),
+            "{:?}",
+            steps[1]
+        );
+    }
+
+    /// Mandatória, sem `May` nenhum — Ib Halfheart, Goblin Tactician ("...
+    /// sacrifice it. If you do, it deals 4 damage..." — texto real,
+    /// 29/08/2026) mostra a família; aqui com sacrifício POR FILTRO
+    /// (`Effect::Sacrifice`, não `SacrificeObject`) para isolar só o
+    /// encadeamento sem depender de um alvo anterior para "it".
+    /// `produces_last_action_signal` cobre as duas variantes de sacrifício.
+    #[test]
+    fn if_you_do_encadeia_com_acao_mandatoria() {
+        let out = compile_card(
+            &creature(
+                "Probe Sacrificio Mandatorio",
+                "When this creature enters, sacrifice a Human. If you do, draw a card.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Effect::Sequence(steps) = triggered_effect(&out) else {
+            panic!("esperava Sequence, veio {:?}", triggered_effect(&out));
+        };
+        assert!(matches!(steps[0], Effect::Sacrifice { player: PlayerRef::You, .. }), "{:?}", steps[0]);
+        assert!(
+            matches!(
+                &steps[1],
+                Effect::Conditional { cond: Condition::LastActionHappened, then_do, else_do: None }
+                    if matches!(**then_do, Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You })
+            ),
+            "{:?}",
+            steps[1]
+        );
+    }
+
+    /// "if you don't, <efeito>" — a negação de `Condition::LastActionHappened`.
+    /// Forma real da família "As this land enters, you may pay 3 life. If you
+    /// don't, it enters tapped." (Fell Mire, Witch-Blessed Meadow — texto
+    /// real, 29/08/2026), aqui com "it enters tapped" (efeito de
+    /// substituição na entrada, fora do escopo desta peça) trocado por "draw
+    /// a card" para isolar só o encadeamento NEGADO — mesma técnica de
+    /// `then_if_inside_a_trigger_body_compiles`, acima.
+    #[test]
+    fn if_you_dont_encadeia_negando_a_condicao() {
+        let out = compile_card(
+            &creature(
+                "Probe If You Dont",
+                "When this creature enters, you may discard a card. If you don't, draw a card.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Effect::Sequence(steps) = triggered_effect(&out) else {
+            panic!("esperava Sequence, veio {:?}", triggered_effect(&out));
+        };
+        assert!(
+            matches!(
+                &steps[1],
+                Effect::Conditional { cond: Condition::Not(inner), then_do, else_do: None }
+                    if matches!(**inner, Condition::LastActionHappened)
+                        && matches!(**then_do, Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You })
+            ),
+            "{:?}",
+            steps[1]
+        );
+    }
+
+    /// TRAVA A RECUSA — "if you do" só encadeia quando a frase ANTERIOR é uma
+    /// das que `engine/resolve.rs` grava em `ctx.last_action_happened`
+    /// (`produces_last_action_signal`). "You gain 3 life" não é uma delas:
+    /// sem o sinal ligado, a carta continua reprovando pelo motivo de sempre
+    /// — nunca vira uma condição que leria `None` como `false` por mentira do
+    /// compilador.
+    #[test]
+    fn if_you_do_sem_acao_anterior_qualificada_ainda_reprova() {
+        let out = compile_card(
+            &creature(
+                "Probe If You Do Sem Antecedente",
+                "When this creature enters, you gain 3 life. If you do, draw a card.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "{:?}", out.def.abilities);
+    }
+
+    /// TRAVA A RECUSA — regressão. "If you don't control a Human, ..." (Dire
+    /// Tactics, texto real, 29/08/2026) tem VERBO depois de "don't" — não é a
+    /// forma elíptica "if you don't, <efeito>" desta peça, e continua caindo
+    /// no caminho genérico (`static_ability::parse_condition`, que hoje não
+    /// lê negação de "you control"). Prova que o prefixo novo casa por texto
+    /// EXATO ("you don't, ", vírgula colada) e não sequestra frase que não é
+    /// dele — a carta reprova pelo MESMO motivo de antes desta rodada.
+    #[test]
+    fn if_you_dont_control_a_human_nao_e_sequestrada() {
+        let out = compile_card(
+            &creature(
+                "Probe Dire Tactics",
+                "When this creature enters, exile target creature. If you don't control a Human, you lose 1 life.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "{:?}", out.def.abilities);
+    }
+
+    /// "if you do, X. Otherwise, Y." como DOIS PERÍODOS — Giant Opportunity,
+    /// texto real, 29/08/2026: "You may sacrifice two Foods. If you do,
+    /// create a 7/7 green Giant creature token. Otherwise, create three Food
+    /// tokens." Prova o rider de `Effect::Conditional` em
+    /// `parse_effect_block` por cima do encadeamento desta peça — os dois
+    /// mecanismos são independentes, e este é o único teste que os junta.
+    #[test]
+    fn if_you_do_otherwise_preenche_o_else_do() {
+        let out = compile_card(
+            &{
+                let mut c = creature(
+                    "Probe Giant Opportunity",
+                    "You may sacrifice two Foods. If you do, create a 7/7 green Giant creature token. \
+                     Otherwise, create three Food tokens.",
+                );
+                c.type_line = Some("Sorcery".to_string());
+                c.power = None;
+                c.toughness = None;
+                c
+            },
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Some(Effect::Sequence(steps)) = &out.def.spell_effect else {
+            panic!("esperava Sequence, veio {:?}", out.def.spell_effect);
+        };
+        assert!(matches!(&steps[0], Effect::May { .. }), "{:?}", steps[0]);
+        let Effect::Conditional { cond, then_do, else_do } = &steps[1] else {
+            panic!("esperava Conditional, veio {:?}", steps[1]);
+        };
+        assert!(matches!(cond, Condition::LastActionHappened), "{cond:?}");
+        assert!(matches!(**then_do, Effect::CreateToken { .. }), "{then_do:?}");
+        let Some(otherwise) = else_do else {
+            panic!("\"otherwise\" tinha de preencher else_do");
+        };
+        assert!(matches!(**otherwise, Effect::CreateToken { .. }), "{otherwise:?}");
     }
 }
 

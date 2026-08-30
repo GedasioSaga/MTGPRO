@@ -153,13 +153,23 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             // sua mao, entao compre aquela quantidade" com a mao vazia compra
             // zero, e e o descarte que sabe disso.
             note_produced(ctx, clamp_count(discarded));
+            ctx.last_action_happened = Some(discarded > 0);
         }
         Effect::DiscardObject { target } => {
+            let mut happened = false;
             for obj in objects_of(game, target, ctx) {
                 if let Some(owner) = owner_of(game, obj) {
-                    turn::discard_card(game, owner, obj);
+                    // A mesma checagem que `turn::discard_card` já faz por
+                    // dentro (carta tem de estar NA MÃO) — repetida aqui
+                    // porque é a única forma de saber se ele de fato moveu
+                    // algo sem mudar a assinatura dele para todo chamador.
+                    if turn::zone_objects(game, ZoneId::hand(owner)).contains(&obj) {
+                        turn::discard_card(game, owner, obj);
+                        happened = true;
+                    }
                 }
             }
+            ctx.last_action_happened = Some(happened);
         }
         Effect::Mill { count, player } => {
             let n = count_of(game, count, ctx);
@@ -264,7 +274,9 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             }
         }
         Effect::Exile { target, until_source_leaves } => {
-            for obj in objects_of(game, target, ctx) {
+            let objs = objects_of(game, target, ctx);
+            ctx.last_action_happened = Some(!objs.is_empty());
+            for obj in objs {
                 turn::move_object(game, obj, ZoneId::EXILE);
             }
             if *until_source_leaves {
@@ -283,6 +295,7 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 sacrificed = sacrifice(game, p, n, filter, ctx);
             }
             note_produced(ctx, clamp_count(sacrificed));
+            ctx.last_action_happened = Some(sacrificed > 0);
         }
         Effect::SacrificeObject { target } => {
             let mut sacrificed = 0usize;
@@ -292,9 +305,12 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 }
             }
             note_produced(ctx, clamp_count(sacrificed));
+            ctx.last_action_happened = Some(sacrificed > 0);
         }
         Effect::Tap { target } => {
-            for obj in objects_of(game, target, ctx) {
+            let objs = objects_of(game, target, ctx);
+            ctx.last_action_happened = Some(!objs.is_empty());
+            for obj in objs {
                 set_tapped(game, obj, true);
             }
         }
@@ -535,7 +551,14 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             }
         }
         Effect::May { do_, prompt } => {
-            if ask_confirm(game, ctx.controller, prompt) {
+            let accepted = ask_confirm(game, ctx.controller, prompt);
+            // Grava ANTES de rodar `do_`: se `do_` for ele mesmo um efeito que
+            // regrava este mesmo sinal (`Sacrifice`, `Discard`...), o valor
+            // mais preciso — "aconteceu de verdade", não só "foi aceito" —
+            // vence por cima deste. Recusa nunca chega a rodar `do_`, então
+            // fica só o `false` de recusar mesmo.
+            ctx.last_action_happened = Some(accepted);
+            if accepted {
                 game.state
                     .push_log(format!("aceitou: {prompt}"), Some(ctx.controller));
                 resolve_effect(game, do_, ctx);

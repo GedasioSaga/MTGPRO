@@ -295,6 +295,27 @@ pub enum Condition {
     IsMainPhase,
     /// Você controla ao menos N objetos do filtro.
     YouControlAtLeast(u8, Filter),
+    /// "If you do, ..." (CR 608.2b) — verdadeiro quando o PASSO IMEDIATAMENTE
+    /// ANTERIOR desta mesma resolução de fato aconteceu.
+    ///
+    /// Não é "a ação foi tentada". `Effect::May` recusado, `Effect::Sacrifice`/
+    /// `SacrificeObject` sem nada para sacrificar, `Effect::Discard`/
+    /// `DiscardObject` sem carta para descartar, e `Effect::Exile`/`Tap` cujo
+    /// alvo já não existe mais gravam `false` aqui — é exatamente a diferença
+    /// entre "o jogador não quis" e "não havia como" que "if you do" tem de
+    /// respeitar (CR 608.2b não distingue as duas leituras, mas o motor
+    /// PRECISA, porque um `Effect::May` recusado e um `Sacrifice` sem alvo
+    /// válido são estados de jogo diferentes que só coincidem em devolver
+    /// `false` aqui).
+    ///
+    /// Quem GRAVA é sempre o efeito que resolve — este `Condition` só LÊ
+    /// `EvalCtx::last_action_happened` via `engine/query.rs::eval_condition`.
+    /// O compilador (`mtg_import::compile::effect::if_then`) só emite esta
+    /// variante quando a frase anterior da mesma `Sequence` é uma das que
+    /// grava (`produces_last_action_signal`) — nunca por adivinhação. "If you
+    /// don't, ..." é a mesma leitura, negada: `Condition::Not(Box::new(
+    /// Condition::LastActionHappened))`.
+    LastActionHappened,
     And(Vec<Condition>),
     Or(Vec<Condition>),
     Not(Box<Condition>),

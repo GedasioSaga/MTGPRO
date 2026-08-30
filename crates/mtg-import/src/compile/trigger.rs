@@ -908,7 +908,11 @@ fn retarget_condition(cond: Condition) -> Condition {
         other @ (Condition::Always
         | Condition::Never
         | Condition::IsYourTurn
-        | Condition::IsMainPhase) => other,
+        | Condition::IsMainPhase
+        // Não carrega `ObjRef`/`Selector`/`Value` nenhum — é leitura de
+        // `EvalCtx::last_action_happened`, que não tem referência a
+        // retargetar (ver o comentário da variante em `ir.rs`).
+        | Condition::LastActionHappened) => other,
     }
 }
 
