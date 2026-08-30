@@ -91,6 +91,13 @@ pub struct Damage {
     pub kind: DamageKind,
     pub deathtouch: bool,
     pub lifelink: bool,
+    /// CR 702.90b/c — Infecção. Redireciona o dano inteiro: a jogador vira
+    /// veneno em vez de perda de vida, a criatura vira marcadores -1/-1 em vez
+    /// de dano marcado. Lido de uma vez aqui, e não relido no momento de
+    /// aplicar, pelo mesmo motivo de toque mortal/vínculo com a vida — a
+    /// característica da fonte no instante em que o dano é MONTADO é a que
+    /// vale (CR 608.2h).
+    pub infect: bool,
     /// Cores da fonte, para CR 702.16c (Proteção).
     pub colors: ColorSet,
 }
@@ -121,6 +128,7 @@ impl Damage {
             lifelink: ch
                 .as_ref()
                 .is_some_and(|c| c.has_keyword(&Keyword::Lifelink)),
+            infect: ch.as_ref().is_some_and(|c| c.has_keyword(&Keyword::Infect)),
             colors: ch.as_ref().map(|c| c.colors).unwrap_or(ColorSet::COLORLESS),
         }
     }
@@ -346,9 +354,26 @@ fn to_object(game: &mut Game, damage: &Damage, target: ObjectId) -> bool {
         return false;
     }
 
-    let mut lethal = damage.deathtouch;
+    // CR 702.90b — toque mortal não entra no cálculo de letal do dano de
+    // Infecção: a SBA de toque mortal (704.5h) olha DANO MARCADO, e dano de
+    // Infecção nunca marca dano nenhum (vira contador). É a mesma regra que
+    // faz Toque Mortal + Infecção na mesma fonte não matar com qualquer
+    // quantidade — só o efeito de Infecção conta, calculado abaixo.
+    let mut lethal = damage.deathtouch && !damage.infect;
     if ch.is_creature() {
-        if let Some(obj) = game.state.object_mut(target) {
+        if damage.infect {
+            // CR 702.90b — dano de fonte com Infecção a uma criatura não é
+            // marcado: vira aquela quantidade de marcadores -1/-1. A SBA de
+            // anulação (704.5r, em `sba.rs`) e a leitura de resistência
+            // (`layers::compute`) já sabem ler este marcador — não é preciso
+            // ensinar nada novo a elas, só entregar o contador certo.
+            let before_toughness = ch.toughness;
+            resolve::change_counters(game, target, &CounterKind::MinusOneMinusOne, damage.amount);
+            // Resistência 0 ou menos já morre por CR 704.5f, então só marcamos
+            // letal aqui quando a criatura ainda tinha resistência positiva
+            // antes deste dano — igual ao caminho de dano marcado abaixo.
+            lethal = before_toughness > 0 && before_toughness <= damage.amount;
+        } else if let Some(obj) = game.state.object_mut(target) {
             // CR 120.3 — o dano fica marcado até a limpeza; quem mata é a SBA
             // (CR 704.5g/h), nunca este código.
             obj.damage += damage.amount;
@@ -386,14 +411,20 @@ fn to_object(game: &mut Game, damage: &Damage, target: ObjectId) -> bool {
 
     let source_name = game.card_name(damage.source);
     let target_name = game.card_name(target);
-    game.state.push_log(
+    let log_line = if damage.infect {
+        format!(
+            "{source_name} põe {} marcador(es) -1/-1 em {target_name} (infecção){}",
+            damage.amount,
+            if lethal { " (letal)" } else { "" }
+        )
+    } else {
         format!(
             "{source_name} causa {} de dano a {target_name}{}",
             damage.amount,
             if lethal { " (letal)" } else { "" }
-        ),
-        damage.controller,
-    );
+        )
+    };
+    game.state.push_log(log_line, damage.controller);
     game.state.emit(GameEvent::DamageDealt {
         source: damage.source,
         target,
@@ -414,40 +445,67 @@ fn to_player(game: &mut Game, damage: &Damage, player: PlayerId) -> bool {
     let Some(p) = game.state.players.get_mut(player.index()) else {
         return false;
     };
-    // CR 119.3 — dano causado a um jogador é perda de vida.
-    p.life -= damage.amount;
-    p.life_lost_this_turn += damage.amount;
-    p.damage_taken_this_turn += damage.amount;
-    let total = p.life;
+    let (infected, total) = if damage.infect {
+        // CR 702.90c — dano de fonte com Infecção a um jogador não reduz vida
+        // nenhuma: em vez disso o jogador recebe aquela quantidade de
+        // marcadores de veneno. `damage_taken_this_turn` continua contando —
+        // dano foi causado de verdade, só não como perda de vida.
+        p.poison += damage.amount;
+        p.damage_taken_this_turn += damage.amount;
+        (true, p.poison)
+    } else {
+        // CR 119.3 — dano causado a um jogador é perda de vida.
+        p.life -= damage.amount;
+        p.life_lost_this_turn += damage.amount;
+        p.damage_taken_this_turn += damage.amount;
+        (false, p.life)
+    };
 
     let source_name = game.card_name(damage.source);
     let player_name = player_label(game, player);
-    game.state.push_log(
-        format!(
-            "{source_name} causa {} de dano a {player_name} (vida: {total})",
-            damage.amount
-        ),
-        damage.controller,
-    );
+    if infected {
+        game.state.push_log(
+            format!(
+                "{source_name} infecciona {player_name} com {} marcador(es) de veneno (total: {total})",
+                damage.amount
+            ),
+            damage.controller,
+        );
+        game.state.emit(GameEvent::PoisonCountersAdded { player, amount: damage.amount });
+        game.push_event(MatchEvent::PoisonChanged { player, delta: damage.amount, total });
+    } else {
+        game.state.push_log(
+            format!(
+                "{source_name} causa {} de dano a {player_name} (vida: {total})",
+                damage.amount
+            ),
+            damage.controller,
+        );
+        game.state.emit(GameEvent::LifeLost {
+            player,
+            amount: damage.amount,
+        });
+        game.push_event(MatchEvent::LifeChanged {
+            player,
+            delta: -damage.amount,
+            total,
+        });
+    }
+
+    // Emitido nos dois caminhos: CR 702.90c desliga a PERDA DE VIDA, não o
+    // evento de dano em si — é o que deixa Tóxico (que dispara em cima de
+    // "dano de combate a jogador"), vínculo com a vida e a matriz de
+    // comandante abaixo continuarem enxergando o golpe.
     game.state.emit(GameEvent::DamageDealtToPlayer {
         source: damage.source,
         player,
         amount: damage.amount,
         kind: damage.kind,
     });
-    game.state.emit(GameEvent::LifeLost {
-        player,
-        amount: damage.amount,
-    });
     game.push_event(MatchEvent::DamageToPlayer {
         source: damage.source,
         player,
         amount: damage.amount,
-    });
-    game.push_event(MatchEvent::LifeChanged {
-        player,
-        delta: -damage.amount,
-        total,
     });
 
     // CR 903.10a — a matriz dos 21 conta só dano de **combate** de um

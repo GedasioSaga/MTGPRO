@@ -673,6 +673,9 @@ fn retarget_to_trigger_source(effect: Effect) -> Effect {
         SetLife { amount, player } => {
             SetLife { amount: retarget_value(amount), player: retarget_player(player) }
         }
+        AddPoisonCounters { amount, player } => {
+            AddPoisonCounters { amount: retarget_value(amount), player: retarget_player(player) }
+        }
         DrawCards { count, player } => {
             DrawCards { count: retarget_value(count), player: retarget_player(player) }
         }

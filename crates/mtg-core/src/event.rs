@@ -57,6 +57,10 @@ pub enum GameEvent {
     },
     LifeGained { player: PlayerId, amount: i32 },
     LifeLost { player: PlayerId, amount: i32 },
+    /// CR 122.4 — marcador(es) de veneno recebido(s) por um jogador. Emitido
+    /// tanto por `Effect::AddPoisonCounters` (Tóxico) quanto pela redireção de
+    /// Infecção em `engine::damage::to_player` (CR 702.90c).
+    PoisonCountersAdded { player: PlayerId, amount: i32 },
 
     // --- cartas ---
     CardDrawn { player: PlayerId, object: ObjectId },

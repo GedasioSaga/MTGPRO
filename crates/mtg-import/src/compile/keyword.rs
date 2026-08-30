@@ -127,6 +127,9 @@ pub(super) fn simple(s: &str) -> Option<Keyword> {
         "shadow" => Keyword::Shadow,
         "horsemanship" => Keyword::Horsemanship,
         "flanking" => Keyword::Flanking,
+        // CR 702.90a. Sem parâmetro — ao contrário de Tóxico, que é
+        // parametrizada e mora em `toxic` abaixo.
+        "infect" => Keyword::Infect,
         // CR 702.73a. "Changeling (This card is every creature type.)" — o
         // texto-lembrete já saiu em `text::paragraphs` antes daqui, então o
         // paragrafo chega como só "changeling".
@@ -184,6 +187,12 @@ pub(super) fn annihilator(s: &str) -> Option<Keyword> {
 pub(super) fn afflict(s: &str) -> Option<Keyword> {
     let n = s.strip_prefix("afflict ")?;
     parse_word_number(n).and_then(|v| u8::try_from(v).ok()).map(Keyword::Afflict)
+}
+
+/// "toxic 1"
+pub(super) fn toxic(s: &str) -> Option<Keyword> {
+    let n = s.strip_prefix("toxic ")?;
+    parse_word_number(n).and_then(|v| u8::try_from(v).ok()).map(Keyword::Toxic)
 }
 
 /// "forestwalk" e as outras quatro.

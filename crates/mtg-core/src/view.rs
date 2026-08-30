@@ -150,6 +150,10 @@ pub enum MatchEvent {
     DamageDealt { source: ObjectId, target: ObjectId, amount: i32, lethal: bool },
     DamageToPlayer { source: ObjectId, player: PlayerId, amount: i32 },
     LifeChanged { player: PlayerId, delta: i32, total: i32 },
+    /// CR 122.4 — marcador(es) de veneno mudou(aram) num jogador. Espelha
+    /// `LifeChanged` de propósito: Infecção e Tóxico não perdem vida, então a
+    /// UI precisa de um sinal próprio para animar o contador certo.
+    PoisonChanged { player: PlayerId, delta: i32, total: i32 },
     CountersChanged { card: ObjectId, kind: String, delta: i32 },
     TokenCreated { card: ObjectId, controller: PlayerId },
     Died { card: ObjectId },
@@ -201,7 +205,7 @@ impl MatchEvent {
             MatchEvent::AttackersDeclared { .. } => 280,
             MatchEvent::BlockersDeclared { .. } => 260,
             MatchEvent::DamageDealt { .. } | MatchEvent::DamageToPlayer { .. } => 200,
-            MatchEvent::LifeChanged { .. } => 160,
+            MatchEvent::LifeChanged { .. } | MatchEvent::PoisonChanged { .. } => 160,
             MatchEvent::Died { .. } | MatchEvent::Destroyed { .. } => 220,
             // O fim da partida continua sendo um MOMENTO, não um evento —
             // é a única pausa que o jogador quer que exista.

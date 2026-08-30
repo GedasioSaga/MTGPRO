@@ -1528,6 +1528,7 @@ mod tests {
                 kind: DamageKind::Noncombat,
                 deathtouch: false,
                 lifelink: false,
+                infect: false,
                 colors: ColorSet::COLORLESS,
             }],
         );
