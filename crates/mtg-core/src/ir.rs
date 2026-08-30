@@ -300,8 +300,9 @@ pub enum Condition {
     ///
     /// Não é "a ação foi tentada". `Effect::May` recusado, `Effect::Sacrifice`/
     /// `SacrificeObject` sem nada para sacrificar, `Effect::Discard`/
-    /// `DiscardObject` sem carta para descartar, e `Effect::Exile`/`Tap` cujo
-    /// alvo já não existe mais gravam `false` aqui — é exatamente a diferença
+    /// `DiscardObject` sem carta para descartar, `Effect::DrawCards` com a
+    /// biblioteca vazia, e `Effect::Exile`/`Tap` cujo alvo já não existe mais
+    /// gravam `false` aqui — é exatamente a diferença
     /// entre "o jogador não quis" e "não havia como" que "if you do" tem de
     /// respeitar (CR 608.2b não distingue as duas leituras, mas o motor
     /// PRECISA, porque um `Effect::May` recusado e um `Sacrifice` sem alvo

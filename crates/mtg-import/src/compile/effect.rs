@@ -721,6 +721,8 @@ fn produces_last_action_signal(effect: &Effect) -> bool {
         | Effect::SacrificeObject { .. }
         | Effect::Discard { .. }
         | Effect::DiscardObject { .. }
+        | Effect::DrawCards { .. }
+        | Effect::RemoveCounters { .. }
         | Effect::Exile { .. }
         | Effect::Tap { .. } => true,
         Effect::Sequence(list) => list.last().is_some_and(produces_last_action_signal),
@@ -3694,6 +3696,78 @@ mod tests_if_then {
                 &steps[1],
                 Effect::Conditional { cond: Condition::LastActionHappened, then_do, else_do: None }
                     if matches!(**then_do, Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You })
+            ),
+            "{:?}",
+            steps[1]
+        );
+    }
+
+    /// "Loot" — Smuggler's Copter, Skeleton Key, Abomination of Gudul e a
+    /// família inteira (texto real, 29/08/2026): "you may draw a card. If you
+    /// do, discard a card." É a MESMA forma do teste acima, com `DrawCards`
+    /// no lugar de `Discard` como primeira frase — a família mais numerosa
+    /// que faltava até `Effect::DrawCards` entrar em
+    /// `produces_last_action_signal`: sem ele, "if you do, discard a card"
+    /// caía no motivo genérico mesmo com "you may draw a card" já
+    /// compilando, porque nada tinha gravado o sinal para a frase seguinte
+    /// ler.
+    #[test]
+    fn if_you_do_encadeia_com_draw_cards() {
+        let out = compile_card(
+            &creature(
+                "Probe Smugglers Copter",
+                "When this creature enters, you may draw a card. If you do, discard a card.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Ability::Triggered(t) = out.def.abilities.iter().find(|a| matches!(a, Ability::Triggered(_))).expect("carta sem habilidade disparada") else {
+            unreachable!()
+        };
+        assert!(t.optional, "\"you may\" no início do corpo é a habilidade inteira opcional");
+        let Effect::Sequence(steps) = &t.effect else {
+            panic!("esperava Sequence, veio {:?}", t.effect);
+        };
+        assert!(
+            matches!(steps[0], Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You }),
+            "{:?}",
+            steps[0]
+        );
+        assert!(
+            matches!(
+                &steps[1],
+                Effect::Conditional { cond: Condition::LastActionHappened, then_do, else_do: None }
+                    if matches!(**then_do, Effect::Discard { count: Value::Const(1), player: PlayerRef::You, .. })
+            ),
+            "{:?}",
+            steps[1]
+        );
+    }
+
+    /// Mandatória, sem `May` nem gatilho opcional — Woeleecher ("{W}, {T}:
+    /// Remove a -1/-1 counter from target creature. If you do, you gain 2
+    /// life." — texto real, 29/08/2026), aqui como gatilho de entrada em vez
+    /// de habilidade ativada só para reaproveitar `triggered_effect`; a
+    /// família de `RemoveCounters` compila do mesmo jeito nos dois lugares.
+    #[test]
+    fn if_you_do_encadeia_com_remove_counters() {
+        let out = compile_card(
+            &creature(
+                "Probe Woeleecher",
+                "When this creature enters, remove a +1/+1 counter from target creature. If you do, you gain 2 life.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Effect::Sequence(steps) = triggered_effect(&out) else {
+            panic!("esperava Sequence, veio {:?}", triggered_effect(&out));
+        };
+        assert!(matches!(steps[0], Effect::RemoveCounters { .. }), "{:?}", steps[0]);
+        assert!(
+            matches!(
+                &steps[1],
+                Effect::Conditional { cond: Condition::LastActionHappened, then_do, else_do: None }
+                    if matches!(**then_do, Effect::GainLife { amount: Value::Const(2), player: PlayerRef::You })
             ),
             "{:?}",
             steps[1]

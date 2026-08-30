@@ -142,6 +142,7 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 }
             }
             note_produced(ctx, clamp_count(drawn));
+            ctx.last_action_happened = Some(drawn > 0);
         }
         Effect::Discard { count, player, filter, random } => {
             let n = count_of(game, count, ctx);
@@ -427,6 +428,7 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 removed += -change_counters(game, obj, kind, -n);
             }
             note_produced(ctx, removed);
+            ctx.last_action_happened = Some(removed > 0);
         }
         Effect::CantBeBlocked { target, duration } => {
             let objs = objects_of(game, target, ctx);
