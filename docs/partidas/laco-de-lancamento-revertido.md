@@ -43,51 +43,89 @@ exatamente uma vez — lançamentos normais.
 `engine/cast.rs:2359-2362`, CR 601.2h. O log existe e está correto; o problema
 é que ninguém o estava lendo.
 
-## Por que o laço não termina
+## A carta, e o culpado
 
-O enumerador de ações e o executor fazem a MESMA pergunta por caminhos
-diferentes, e discordam:
+Depois de pôr o nome no log (ver a seção seguinte) e repetir a MESMA semente:
 
-| | Enumerador (`cast.rs:1678-1689`) | Executor (`cast.rs:2352-2362`) |
-|---|---|---|
-| custo | `spell_face_cost` + `spell_full_cost` | as mesmas duas |
-| pergunta | `can_pay_from(...)` | `pay_cost_from(..., &mana_plan)` |
-| mana | `solve_mana(...).is_some()` | resolve de novo, na hora de pagar |
+    159931 lançamento revertido: custo não pago (Mirkwood Spider)
 
-`can_pay_from` responde "existe um jeito de pagar". `pay_cost_from` tenta pagar
-e falha. Como a prova de existência continua verdadeira na volta, a ação é
-oferecida de novo, o agente a escolhe de novo, e o ciclo não tem fim natural —
-só o teto de turnos.
+`Mirkwood Spider`, custo **`{G}`** — um símbolo só, num deck RG. Isso elimina
+híbrido, phyrexiano, X e redução: a discordância é do mecanismo básico.
+
+O culpado é a única permanente com `StaticMod::CostIncrease` nos 12 decks
+gerados:
+
+> **God-Pharaoh's Statue** — "Spells your opponents cast cost {2} more to cast."
+
+## O laço, passo a passo
+
+Não são duas implementações discordando. `pay_cost_from` **chama
+`can_pay_from`** antes de pagar (`cast.rs:884`):
+
+```rust
+pub fn pay_cost_from(...) -> Result<(), ActionError> {
+    if !can_pay_from(game, player, source, cost, x) {
+        return Err(ActionError::CannotPay(describe_cost(cost)));
+    }
+```
+
+É a mesma função respondendo diferente para o mesmo custo. O que muda entre as
+duas chamadas é uma linha: `turn::move_object(game, object, ZoneId::STACK)`
+(`cast.rs:2328`).
+
+O caminho do preço:
+
+    spell_face_cost                       cast.rs:1332
+      cost_delta(game, object, _)         cast.rs:1377
+        StaticMod::CostIncrease(v, filter)
+          query::matches_filter(game, object, filter, &ctx)   cast.rs:1397
+
+`matches_filter` avalia o objeto **na zona em que ele está agora**:
+
+| | zona da aranha | filtro `Spells your opponents cast` | `cost_delta` | custo |
+|---|---|---|---|---|
+| Enumerador (`cast.rs:1678-1689`) | Mão | **não casa** — carta na mão não é mágica | 0 | `{G}` |
+| Executor (`cast.rs:2352-2362`) | Pilha | **casa** | +2 | `{2}{G}` |
+
+Com `{G}` disponível, o primeiro diz pagável e o segundo diz que não. Reverte,
+nada no jogo mudou, e a ação volta ao cardápio idêntica. Repete até o teto de
+turnos.
+
+**CR 601.2f — o custo total é determinado com a mágica na pilha.** Ou seja: o
+executor está certo e o enumerador está errado. O defeito não é "o pagamento
+falhou"; é **o cardápio anunciar um preço que não é o preço**.
 
 `mana_plan` está descartado como causa: é `Vec::new()` em TODOS os pontos de
-construção (`cast.rs:1712`, `cast.rs:1792`, `human.rs:1278,1712,2251`), então o
-executor não está seguindo um plano ruim do agente — ele resolve sozinho.
+construção (`cast.rs:1712`, `cast.rs:1792`, `human.rs:1278,1712,2251`).
 
-O que separa as duas resoluções é um `turn::move_object(game, object,
-ZoneId::STACK)` em `cast.rs:2328`: entre a pergunta do enumerador e a do
-executor, a carta MUDA DE ZONA. Qualquer parte do custo que dependa da zona,
-do estado do objeto ou do que ele deixou de ser enquanto estava na mão é
-candidata. **Isto ainda não está provado** e é o próximo passo.
+## O conserto
 
-## Por que 19.995 ocorrências não dizem qual carta é
+O enumerador tem de cotar o preço como CR 601.2f manda — com a mágica na pilha.
+Três caminhos, em ordem de preferência:
 
-`revert_cast` registra o motivo sem o nome:
+1. **Cotar como-se-na-pilha na enumeração.** `cost_delta` (ou o `matches_filter`
+   que ele usa) precisa saber avaliar "este objeto, se fosse mágica na pilha".
+   É o conserto certo, e o mais invasivo: mexe na semântica de filtro.
+2. **Carregar o preço cotado até o pagamento.** O executor usaria o custo que o
+   enumerador calculou. **Errado** — viola CR 601.2f e faria a Estátua não
+   cobrar.
+3. **Guarda de vivacidade no agente**: não reoferecer ação que acabou de falhar
+   com o estado inalterado. Não conserta o preço, mas impede que QUALQUER
+   discordância futura vire laço de 20 mil iterações. Vale junto com (1), nunca
+   sozinho.
+
+## Por que 19.995 ocorrências não diziam qual carta era
+
+`revert_cast` registrava o motivo sem o nome, nos dois caminhos:
 
 ```rust
 game.state.push_log("lançamento revertido: custo não pago", Some(player));
 ```
 
-O caminho vizinho, de alvo ilegal, tem o mesmo buraco. Comparar com o caminho
-de sucesso, três linhas abaixo, que já resolve o nome:
-
-```rust
-let name = game.card_name(object);
-game.state.push_log(format!("lança {name}"), Some(player));
-```
-
-**Primeiro passo do conserto é este**, e vale por si: uma falha que não se
-identifica custou uma investigação inteira para não chegar ao nome da carta.
-Com o nome no log, uma única repetição da semente 101 fecha o diagnóstico.
+Enquanto o caminho de sucesso, três linhas abaixo, já resolvia `card_name`.
+Corrigido em 29/08/2026: o nome é resolvido ANTES de reverter (depois dela o
+objeto já mudou de zona) e entra nas duas linhas. Uma única repetição da
+semente 101 passou a fechar o diagnóstico que antes não fechava.
 
 ## Impacto
 

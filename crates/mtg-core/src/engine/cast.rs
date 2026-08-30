@@ -2341,13 +2341,20 @@ fn cast_spell(
 
     // CR 601.2c — alvos precisam ser legais no momento da escolha, e em
     // quantidade dentro da faixa que cada spec pede.
+    // O nome é resolvido ANTES de reverter, e guardado: `revert_cast` toma
+    // `game` emprestado como mutável, e depois dela o objeto já mudou de zona.
+    // Sem o nome, a linha de log diz o QUE aconteceu e nunca A QUEM — foi
+    // assim que 19.995 reversões numa mesma partida não identificaram a carta
+    // (`docs/partidas/laco-de-lancamento-revertido.md`, 29/08/2026).
+    let name = game.card_name(object);
+
     let ctx = ctx_for(Some(object), player, x);
     if let Err(err) = validate_target_slots(game, &specs, &targets, &ctx) {
         revert_cast(game, object, from, was_on_adventure);
         // O caminho de custo já falava; este calava, e a diferença aparece na
         // mesa: o jogador clica, nada acontece, e nada explica por quê.
         game.state
-            .push_log("lançamento revertido: alvo ilegal", Some(player));
+            .push_log(format!("lançamento revertido: alvo ilegal ({name})"), Some(player));
         return Err(err);
     }
 
@@ -2359,7 +2366,7 @@ fn cast_spell(
         // CR 601.2h — pagamento impossível desfaz o lançamento.
         revert_cast(game, object, from, was_on_adventure);
         game.state
-            .push_log("lançamento revertido: custo não pago", Some(player));
+            .push_log(format!("lançamento revertido: custo não pago ({name})"), Some(player));
         return Err(err);
     }
 
@@ -2371,7 +2378,6 @@ fn cast_spell(
     if let Some(p) = game.state.players.get_mut(player.index()) {
         p.spells_cast_this_turn += 1;
     }
-    let name = game.card_name(object);
     game.state.push_log(format!("lança {name}"), Some(player));
     game.state.emit(GameEvent::SpellCast { object, controller: player });
     game.push_event(MatchEvent::SpellCast {
