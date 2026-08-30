@@ -419,6 +419,43 @@ pub enum Keyword {
     Annihilator(u8),
     Afflict(u8),
     Split(u8),
+    /// CR 702.45a — "Bushido N" significa "sempre que esta criatura bloqueia
+    /// ou se torna bloqueada, ela recebe +N/+N até o final do turno". As duas
+    /// metades (bloquear e ser bloqueada) são o MESMO gatilho com dois eventos
+    /// possíveis — ver `engine::derived::bushido`, que as junta num só
+    /// `TriggerCondition::Any` em vez de duas habilidades separadas: a carta
+    /// real nunca dispara duas vezes no mesmo combate (uma criatura não pode
+    /// atacar e bloquear ao mesmo tempo), então uma `TriggeredAbility` cobre a
+    /// regra inteira sem risco de dobrar o bônus.
+    Bushido(u8),
+    /// CR 702.23a — "Rampage N" significa "sempre que esta criatura se tornar
+    /// bloqueada, ela recebe +N/+N até o final do turno para cada criatura
+    /// bloqueando-a além da primeira". Bloqueada por só uma criatura ainda
+    /// dispara o gatilho (CR 702.23a não exige "mais de uma"), só que o
+    /// multiplicador (bloqueadoras − 1) resulta em +0/+0 — ver
+    /// `engine::derived::rampage`, que não precisa de condição de
+    /// intervenção nenhuma por causa disso.
+    Rampage(u8),
+    /// CR 702.100a — "Evolve" significa "sempre que uma criatura que você
+    /// controla entrar, se aquela criatura tiver poder ou resistência maior
+    /// que esta criatura, coloque um marcador +1/+1 nesta criatura". A
+    /// comparação é feita no INSTANTE da entrada, contra o poder/resistência
+    /// JÁ com camadas aplicadas de quem entrou — `engine::derived::evolve` usa
+    /// `Condition::Or` com as duas metades (poder OU resistência), exatamente
+    /// como o texto.
+    Evolve,
+    /// CR 702.43a — "Modular N" significa "esta criatura entra no campo de
+    /// batalha com N marcadores +1/+1 e, quando morre, você pode colocar os
+    /// marcadores +1/+1 dela em uma criatura-artefato alvo". As DUAS metades
+    /// nascem da MESMA palavra-chave por dois caminhos de tradução diferentes
+    /// — `engine::derived::modular_enters` (substituição de entrada,
+    /// CR 614.12, a mesma porta de `Riot`) e `engine::derived::modular_dies`
+    /// (habilidade disparada opcional, a mesma porta de `Ward`/`Afflict`) —
+    /// porque o IR não tem um único tipo de habilidade que expresse as duas
+    /// juntas. Só a primeira metade sem a segunda (ou vice-versa) faria a
+    /// carta mentir sobre o que a palavra-chave promete, e por isso as duas
+    /// entram sempre juntas, nunca uma sozinha.
+    Modular(u8),
     /// CR 702.28a — "Sombreamento": só bloqueia ou é bloqueada por criaturas
     /// que também tenham Sombreamento. Ao contrário de Voar, a restrição é
     /// simétrica: uma criatura COM sombreamento não passa por cima de uma sem,
@@ -521,6 +558,9 @@ impl Keyword {
             Keyword::DamageMultiplier(m) => format!("Damage x{}", m.factor),
             Keyword::Afflict(n) => format!("Afflict {n}"),
             Keyword::Split(n) => format!("Split {n}"),
+            Keyword::Bushido(n) => format!("Bushido {n}"),
+            Keyword::Rampage(n) => format!("Rampage {n}"),
+            Keyword::Modular(n) => format!("Modular {n}"),
             other => format!("{other:?}")
                 .split('(')
                 .next()

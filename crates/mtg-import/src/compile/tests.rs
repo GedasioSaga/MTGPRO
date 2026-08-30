@@ -121,6 +121,129 @@ fn barkform_harvester_compila_inteira_com_changeling_e_reach() {
     assert_eq!(kws, vec![&Keyword::Changeling, &Keyword::Reach]);
 }
 
+// -----------------------------------------------------------------------
+// Rodada 17 — Bushido, Rampage, Evolve, Modular
+// -----------------------------------------------------------------------
+
+/// CR 702.45a. Texto real (Nezumi Ronin, lido em data/catalog.db): "Bushido
+/// N" com o texto-lembrete completo entre parênteses.
+#[test]
+fn bushido_com_texto_lembrete_e_reconhecido() {
+    let mut c = card(
+        "Nezumi Ronin",
+        "Creature \u{2014} Rat Samurai",
+        "{2}{B}",
+        "Bushido 1 (Whenever this creature blocks or becomes blocked, it gets +1/+1 until end of turn.)",
+    );
+    c.power = Some("2".to_string());
+    c.toughness = Some("2".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(kws, vec![&Keyword::Bushido(1)]);
+}
+
+/// CR 702.23a. Texto real (Craw Giant): "Rampage N" ao lado de outra
+/// palavra-chave simples na mesma carta — prova que `split_items` separa as
+/// duas e cada uma reconhece por si.
+#[test]
+fn rampage_ao_lado_de_outra_palavra_chave_e_reconhecido() {
+    let mut c = card(
+        "Craw Giant",
+        "Creature \u{2014} Giant",
+        "{4}{G}{G}",
+        "Trample\nRampage 2 (Whenever this creature becomes blocked, it gets +2/+2 until end of turn for each creature blocking it beyond the first.)",
+    );
+    c.power = Some("6".to_string());
+    c.toughness = Some("4".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(kws, vec![&Keyword::Trample, &Keyword::Rampage(2)]);
+}
+
+/// CR 702.100a. Texto real (Adaptive Snapjaw): "Evolve" sem parâmetro.
+#[test]
+fn evolve_e_reconhecido() {
+    let mut c = card(
+        "Adaptive Snapjaw",
+        "Creature \u{2014} Turtle",
+        "{4}{G}",
+        "Evolve (Whenever a creature you control enters, if that creature has greater power or toughness than this creature, put a +1/+1 counter on this creature.)",
+    );
+    c.power = Some("3".to_string());
+    c.toughness = Some("3".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(kws, vec![&Keyword::Evolve]);
+}
+
+/// CR 702.43a. Texto real (Arcbound Whelp): "Modular N" convivendo com outra
+/// habilidade (custo de mana ativado) na mesma carta.
+#[test]
+fn modular_com_outra_habilidade_na_mesma_carta_e_reconhecido() {
+    let mut c = card(
+        "Arcbound Whelp",
+        "Artifact Creature \u{2014} Insect",
+        "{2}",
+        "Flying\n{R}: This creature gets +1/+0 until end of turn.\nModular 2 (This creature enters the battlefield with two +1/+1 counters on it. When it dies, you may put its +1/+1 counters on target artifact creature.)",
+    );
+    c.power = Some("0".to_string());
+    c.toughness = Some("0".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(kws, vec![&Keyword::Flying, &Keyword::Modular(2)]);
+}
+
+/// Teste NEGATIVO: "Modular — Sunburst" (Arcbound Wanderer, CR 702.43a com
+/// Sunburst) tem a contagem de marcadores DINÂMICA ("for each color of mana
+/// spent to cast it"), que `Keyword::Modular(u8)` não representa — só a
+/// forma de contagem FIXA compila. Aceitar aqui com qualquer número fixo
+/// mentiria sobre a carta.
+///
+/// O texto usado aqui é o oráculo PRETENDIDO da carta, escrito com o
+/// travessão correto — `data/catalog.db` guarda esta carta com o travessão
+/// corrompido em `\u{fffd}` (defeito de importação alheio a esta rodada), e
+/// reproduzir o defeito testaria a corrupção, não a regra.
+#[test]
+fn modular_sunburst_com_contagem_dinamica_nao_compila() {
+    let mut c = card(
+        "Arcbound Wanderer",
+        "Artifact Creature \u{2014} Insect",
+        "{4}",
+        "Modular \u{2014} Sunburst (This creature enters with a +1/+1 counter on it for each color of mana spent to cast it. When it dies, you may put its +1/+1 counters on target artifact creature.)",
+    );
+    c.power = Some("0".to_string());
+    c.toughness = Some("0".to_string());
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "contagem dinâmica de Modular não deveria compilar: {:?}", out.def.abilities);
+}
+
+/// Teste NEGATIVO: "Poison Modular N" (Arcbound Mamba) manda os marcadores
+/// para um JOGADOR quando o alvo não é criatura-artefato ("target player or
+/// artifact creature... they become poison counters") — uma variante que
+/// `modular_dies` (engine/derived.rs) não expressa. A carta continua fora, e
+/// não vira uma Modular comum por engano.
+#[test]
+fn poison_modular_nao_compila_como_modular_comum() {
+    let mut c = card(
+        "Arcbound Mamba",
+        "Artifact Creature \u{2014} Snake",
+        "{1}",
+        "Deathtouch\nPoison Modular 2 (This creature enters the battlefield with two +1/+1 counters on it. When it dies, you may put its +1/+1 counters on target player or artifact creature. If they're put on a player this way, they become poison counters.)",
+    );
+    c.power = Some("0".to_string());
+    c.toughness = Some("0".to_string());
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "'Poison Modular' não é 'Modular': aceitar mentiria sobre para onde os marcadores vão: {:?}",
+        out.def.abilities
+    );
+}
+
 #[test]
 fn bolt_compiles_to_damage_with_any_target() {
     let bolt = card(

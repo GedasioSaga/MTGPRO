@@ -265,12 +265,14 @@ pub const CAPABILITIES: &[Capability] = &[
             "evoke",
         ],
         &[
-            "bushido N",
+            // "bushido N", "modular N" e "rampage N" saíram desta lista na
+            // rodada 17: `ir::Keyword::Bushido`/`Modular`/`Rampage` entraram,
+            // e a razão "palavra-chave sem variante" nunca mais é gerada para
+            // elas — manter a agulha aqui deixaria a taxonomia procurando um
+            // motivo de recusa que o compilador parou de emitir.
             "toxic N",
             "crew N",
-            "modular N",
             "graft N",
-            "rampage N",
             "amplify N",
             "bloodthirst N",
             "dredge N",

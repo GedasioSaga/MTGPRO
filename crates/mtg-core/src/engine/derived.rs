@@ -33,10 +33,10 @@ use crate::card::{
     TriggeredAbility,
 };
 use crate::ir::{
-    Condition, Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, Selector, TargetKind,
-    TargetSpec, TimingRestriction, Value, ZoneScope,
+    Cmp, Condition, Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, Selector,
+    TargetKind, TargetSpec, TimingRestriction, Value, ZoneScope,
 };
-use crate::types::CardType;
+use crate::types::{CardType, CounterKind};
 use crate::zone::ZoneKind;
 
 /// Habilidade derivada de uma palavra-chave, com a zona de onde ela é ativada.
@@ -134,6 +134,13 @@ pub fn triggered_from_ability(ab: &Ability) -> Option<TriggeredAbility> {
         Keyword::Exalted => Some(exalted()),
         Keyword::Afflict(n) => Some(afflict(*n)),
         Keyword::Annihilator(n) => Some(annihilator(*n)),
+        Keyword::Bushido(n) => Some(bushido(*n)),
+        Keyword::Rampage(n) => Some(rampage(*n)),
+        Keyword::Evolve => Some(evolve()),
+        // A metade de MORRER de Modular (a de ENTRAR é `replacement_from_ability`,
+        // logo abaixo) — as duas nascem da mesma palavra-chave, ver a nota em
+        // `ir::Keyword::Modular`.
+        Keyword::Modular(_) => Some(modular_dies()),
         _ => None,
     }
 }
@@ -260,6 +267,131 @@ fn annihilator(n: u8) -> TriggeredAbility {
     )
 }
 
+/// CR 702.45a — "Bushido N" significa "sempre que esta criatura bloqueia ou se
+/// torna bloqueada, ela recebe +N/+N até o final do turno".
+///
+/// As duas metades da frase ("bloqueia" e "se torna bloqueada") são um único
+/// `TriggerCondition::Any`, e não duas `TriggeredAbility` separadas: uma
+/// criatura nunca ataca e bloqueia no mesmo combate, então os dois ramos nunca
+/// casam o MESMO evento `Blocked` ao mesmo tempo — uma só habilidade cobre a
+/// regra inteira sem risco de aplicar o bônus duas vezes.
+fn bushido(n: u8) -> TriggeredAbility {
+    let esta_criatura = Selector::battlefield(Filter::IsSelf);
+    disparada(
+        TriggerCondition::Any(vec![
+            TriggerCondition::Blocks(esta_criatura.clone()),
+            TriggerCondition::BecomesBlocked(esta_criatura),
+        ]),
+        Effect::ModifyPT {
+            target: ObjRef::SelfObject,
+            power: Value::Const(n as i32),
+            toughness: Value::Const(n as i32),
+            duration: Duration::EndOfTurn,
+        },
+        &format!("Bushido {n}"),
+    )
+}
+
+/// CR 702.23a — "Rampage N" significa "sempre que esta criatura se tornar
+/// bloqueada, ela recebe +N/+N até o final do turno para cada criatura
+/// bloqueando-a além da primeira".
+///
+/// A quantidade de bloqueadoras vem de `Value::TriggerAmount`, que
+/// `engine::triggers::match_condition` grava com `blockers.len()` no instante
+/// do evento `Blocked` — ver a nota lá. O bônus é `(bloqueadoras − 1) × N`;
+/// bloqueada por uma só criatura o gatilho ainda dispara (CR 702.23a não exige
+/// "mais de uma"), só que a conta dá zero, e por isso não há
+/// `intervening_if` nenhum aqui — a regra já se resolve sozinha.
+fn rampage(n: u8) -> TriggeredAbility {
+    let extra_blockers = Value::Sub(Box::new(Value::TriggerAmount), Box::new(Value::Const(1)));
+    let bonus = Value::Mul(Box::new(extra_blockers), Box::new(Value::Const(n as i32)));
+    disparada(
+        TriggerCondition::BecomesBlocked(Selector::battlefield(Filter::IsSelf)),
+        Effect::ModifyPT {
+            target: ObjRef::SelfObject,
+            power: bonus.clone(),
+            toughness: bonus,
+            duration: Duration::EndOfTurn,
+        },
+        &format!("Rampage {n}"),
+    )
+}
+
+/// CR 702.100a — "Evolve" significa "sempre que uma criatura que você controla
+/// entrar, se aquela criatura tiver poder ou resistência maior que esta
+/// criatura, coloque um marcador +1/+1 nesta criatura".
+///
+/// A comparação usa `ObjRef::TriggerObject` (quem entrou) contra
+/// `ObjRef::SelfObject` (a fonte de evolve) com poder OU resistência —
+/// `Condition::Or` das duas metades, exatamente como o texto. Não usa
+/// `disparada` porque aquele molde fixa `intervening_if` em `Always`, e esta é
+/// a primeira palavra-chave desta família que precisa de uma condição de
+/// verdade.
+fn evolve() -> TriggeredAbility {
+    let poder_maior = Condition::Compare(
+        Value::PowerOf(ObjRef::TriggerObject),
+        Cmp::Gt,
+        Value::PowerOf(ObjRef::SelfObject),
+    );
+    let resistencia_maior = Condition::Compare(
+        Value::ToughnessOf(ObjRef::TriggerObject),
+        Cmp::Gt,
+        Value::ToughnessOf(ObjRef::SelfObject),
+    );
+    TriggeredAbility {
+        trigger: TriggerCondition::EntersBattlefield(Selector::creatures().yours()),
+        intervening_if: Condition::Or(vec![poder_maior, resistencia_maior]),
+        targets: Vec::new(),
+        effect: Effect::AddCounters {
+            target: ObjRef::SelfObject,
+            kind: CounterKind::PlusOnePlusOne,
+            count: Value::Const(1),
+        },
+        optional: false,
+        once_per_turn: false,
+        triggers_from_graveyard: false,
+        text: "Evolve".to_string(),
+    }
+}
+
+/// CR 702.43a — metade de MORRER de "Modular N": "quando esta criatura morre,
+/// você pode colocar os marcadores +1/+1 dela em uma criatura-artefato alvo".
+/// A metade de ENTRAR mora em [`modular_enters`], abaixo — as duas nascem da
+/// mesma palavra-chave, ver a nota em `ir::Keyword::Modular`.
+///
+/// `Value::CountersOn(ObjRef::TriggerObject, PlusOnePlusOne)` lê o retrato de
+/// última existência (CR 603.6d, `engine::query::last_known_for`): o marcador
+/// já deixou de existir no objeto quando ele mudou de zona (CR 121.5), mas o
+/// gatilho ainda vê quantos havia no instante da morte — a mesma leitura que
+/// `compile::counters::put_its_counters_on` já usa para a forma escrita por
+/// extenso desta habilidade.
+///
+/// Sem alvo legal (nenhuma criatura-artefato em jogo), `stack::prepare_trigger`
+/// remove o gatilho da pilha sozinho (CR 603.3d) — nada extra precisa
+/// acontecer aqui para esse caso.
+fn modular_dies() -> TriggeredAbility {
+    let criatura_artefato =
+        Filter::And(vec![Filter::HasType(CardType::Artifact), Filter::HasType(CardType::Creature)]);
+    let target = TargetSpec::single(
+        TargetKind::Object(Selector::battlefield(criatura_artefato)),
+        "criatura-artefato alvo",
+    );
+    TriggeredAbility {
+        trigger: TriggerCondition::Dies(Selector::battlefield(Filter::IsSelf)),
+        intervening_if: Condition::Always,
+        targets: vec![target],
+        effect: Effect::AddCounters {
+            target: ObjRef::Target(0),
+            kind: CounterKind::PlusOnePlusOne,
+            count: Value::CountersOn(ObjRef::TriggerObject, CounterKind::PlusOnePlusOne),
+        },
+        optional: true,
+        once_per_turn: false,
+        triggers_from_graveyard: false,
+        text: "Modular".to_string(),
+    }
+}
+
 /// CR 702.21b — "Ward [custo]" significa "sempre que este permanente se tornar
 /// alvo de uma mágica ou habilidade que um oponente controla, anule-a a menos
 /// que aquele jogador pague [custo]".
@@ -300,6 +432,9 @@ pub fn replacement_from_ability(ab: &Ability) -> Option<ReplacementAbility> {
     let Ability::Keyword(keyword) = ab else { return None };
     match keyword {
         Keyword::Riot => Some(riot()),
+        // A metade de ENTRAR de Modular (a de MORRER é `triggered_from_ability`,
+        // acima) — ver a nota em `ir::Keyword::Modular`.
+        Keyword::Modular(n) => Some(modular_enters(*n)),
         _ => None,
     }
 }
@@ -313,6 +448,23 @@ fn riot() -> ReplacementAbility {
         event: ReplacementEvent::AsEntersChooseCounterOrHaste,
         replacement: Effect::Nothing,
         text: "Riot".to_string(),
+    }
+}
+
+/// CR 702.43a — metade de ENTRAR de "Modular N": "esta criatura entra no campo
+/// de batalha com N marcadores +1/+1 nela". A metade de MORRER mora em
+/// [`modular_dies`], acima.
+///
+/// Mesma forma de `riot`, logo acima: `replacement` fica em `Effect::Nothing`
+/// porque `ReplacementEvent::EntersWithCounters` já carrega a quantidade no
+/// próprio evento (`engine::replacement::apply_one` lê `amount` direto, nunca
+/// o campo `replacement`) — não há efeito acompanhante nenhum para Modular,
+/// ao contrário de Riot (que tem o ramo de ímpeto).
+fn modular_enters(n: u8) -> ReplacementAbility {
+    ReplacementAbility {
+        event: ReplacementEvent::EntersWithCounters(CounterKind::PlusOnePlusOne, Value::Const(n as i32)),
+        replacement: Effect::Nothing,
+        text: format!("Modular {n}"),
     }
 }
 
@@ -1168,6 +1320,271 @@ mod tests {
         assert!(
             cast::priority_actions(&game, P0).contains(&acao),
             "no turno seguinte o teto zera e a habilidade volta a ser ativável"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Bushido (CR 702.45)
+    // -----------------------------------------------------------------------
+
+    fn resistencia_de(game: &Game, obj: ObjectId) -> i32 {
+        layers::characteristics(game, obj)
+            .map(|ch| ch.toughness)
+            .unwrap_or_else(|| panic!("{obj} não tem características"))
+    }
+
+    fn com_bushido(id: u32, n: u8) -> CardDef {
+        let mut def = card(id, "Samurai de Teste", vec![CardType::Creature]);
+        def.abilities = vec![Ability::Keyword(Keyword::Bushido(n))];
+        def
+    }
+
+    /// Numai Outcast: bloquear é uma das duas metades da frase — quem ganha
+    /// o bônus é a BLOQUEADORA.
+    #[test]
+    fn bushido_da_bonus_a_quem_bloqueia() {
+        let mut game = cena(vec![com_bushido(0, 2), criatura(1)], 0);
+        let atacante = spawn_de(&mut game, P1, 1, ZoneId::BATTLEFIELD);
+        let bloqueadora = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let (poder_antes, resistencia_antes) =
+            (forca_de(&game, bloqueadora), resistencia_de(&game, bloqueadora));
+
+        game.state
+            .emit(GameEvent::Blocked { attacker: atacante, blockers: vec![bloqueadora] });
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "bushido dispara quando a criatura bloqueia"
+        );
+
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+        assert_eq!(forca_de(&game, bloqueadora), poder_antes + 2, "CR 702.45a — +N/+N");
+        assert_eq!(resistencia_de(&game, bloqueadora), resistencia_antes + 2);
+    }
+
+    /// Nezumi Ronin: a outra metade — quem ganha o bônus é a ATACANTE que se
+    /// tornou bloqueada, não quem a bloqueou.
+    #[test]
+    fn bushido_da_bonus_a_quem_e_bloqueada() {
+        let mut game = cena(vec![com_bushido(0, 1), criatura(1)], 0);
+        let atacante = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let bloqueadora = spawn_de(&mut game, P1, 1, ZoneId::BATTLEFIELD);
+        let poder_antes = forca_de(&game, atacante);
+        let poder_bloqueadora_antes = forca_de(&game, bloqueadora);
+
+        game.state
+            .emit(GameEvent::Blocked { attacker: atacante, blockers: vec![bloqueadora] });
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "bushido dispara quando a criatura se torna bloqueada"
+        );
+
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+        assert_eq!(forca_de(&game, atacante), poder_antes + 1, "CR 702.45a — +N/+N");
+        assert_eq!(
+            forca_de(&game, bloqueadora),
+            poder_bloqueadora_antes,
+            "a bloqueadora sem bushido não muda"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Rampage (CR 702.23)
+    // -----------------------------------------------------------------------
+
+    fn com_rampage(id: u32, n: u8) -> CardDef {
+        let mut def = card(id, "Gigante de Teste", vec![CardType::Creature]);
+        def.abilities = vec![Ability::Keyword(Keyword::Rampage(n))];
+        def
+    }
+
+    /// Craw Giant: três bloqueadoras contra rampage 1 dá +2/+2 — duas ALÉM da
+    /// primeira, cada uma valendo N.
+    #[test]
+    fn rampage_escala_por_bloqueadora_alem_da_primeira() {
+        let mut game = cena(vec![com_rampage(0, 1), criatura(1), criatura(2), criatura(3)], 0);
+        let atacante = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let b1 = spawn_de(&mut game, P1, 1, ZoneId::BATTLEFIELD);
+        let b2 = spawn_de(&mut game, P1, 2, ZoneId::BATTLEFIELD);
+        let b3 = spawn_de(&mut game, P1, 3, ZoneId::BATTLEFIELD);
+        let poder_antes = forca_de(&game, atacante);
+
+        game.state
+            .emit(GameEvent::Blocked { attacker: atacante, blockers: vec![b1, b2, b3] });
+        triggers::collect(&mut game);
+        assert_eq!(game.state.pending_triggers.len(), 1);
+
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+        assert_eq!(
+            forca_de(&game, atacante),
+            poder_antes + 2,
+            "CR 702.23a — (3 bloqueadoras − 1) × rampage 1 = +2/+2"
+        );
+    }
+
+    /// Bloqueada por uma só criatura: o gatilho dispara (CR 702.23a não exige
+    /// "mais de uma"), mas (1 − 1) × N é zero — nenhum bônus visível.
+    #[test]
+    fn rampage_bloqueada_por_uma_so_nao_muda_o_poder() {
+        let mut game = cena(vec![com_rampage(0, 2), criatura(1)], 0);
+        let atacante = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let bloqueadora = spawn_de(&mut game, P1, 1, ZoneId::BATTLEFIELD);
+        let poder_antes = forca_de(&game, atacante);
+
+        game.state
+            .emit(GameEvent::Blocked { attacker: atacante, blockers: vec![bloqueadora] });
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "o gatilho dispara mesmo com uma bloqueadora só"
+        );
+
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+        assert_eq!(forca_de(&game, atacante), poder_antes, "(1 − 1) × 2 = 0");
+    }
+
+    // -----------------------------------------------------------------------
+    // Evolve (CR 702.100)
+    // -----------------------------------------------------------------------
+
+    fn com_evolve(id: u32) -> CardDef {
+        let mut def = card(id, "Larva de Teste", vec![CardType::Creature]);
+        def.abilities = vec![Ability::Keyword(Keyword::Evolve)];
+        def
+    }
+
+    fn maior(id: u32, poder: i32, resistencia: i32) -> CardDef {
+        let mut def = card(id, "Fera de Teste", vec![CardType::Creature]);
+        def.power = Some(poder);
+        def.toughness = Some(resistencia);
+        def
+    }
+
+    /// Adaptive Snapjaw: uma criatura maior que ela entra sob seu controle —
+    /// ganha um marcador +1/+1. `spawn_de` já limpa a fila de eventos ao
+    /// terminar (documentado no cabeçalho da função), então o evento de
+    /// entrada da SEGUNDA criatura é reemitido à mão, do mesmo jeito que
+    /// `aniquilador_faz_o_defensor_sacrificar_ao_atacar` reemite `Attacked`.
+    #[test]
+    fn evolve_poe_marcador_quando_criatura_maior_entra() {
+        let mut game = cena(vec![com_evolve(0), maior(1, 3, 3)], 0);
+        let evoluidora = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let contador_antes = game.state.object(evoluidora).map(|o| o.counter(&CounterKind::PlusOnePlusOne));
+        assert_eq!(contador_antes, Some(0));
+
+        let maior_criatura = spawn(&mut game, 1, ZoneId::BATTLEFIELD);
+        game.state.emit(GameEvent::EnteredBattlefield { object: maior_criatura, controller: P0 });
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "evolve dispara quando uma criatura maior entra sob seu controle"
+        );
+
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+        assert_eq!(
+            game.state.object(evoluidora).map(|o| o.counter(&CounterKind::PlusOnePlusOne)),
+            Some(1),
+            "CR 702.100a — marcador +1/+1"
+        );
+    }
+
+    /// Uma criatura do MESMO tamanho não é "maior" — nem em poder, nem em
+    /// resistência — e o gatilho não dispara.
+    #[test]
+    fn evolve_nao_dispara_para_criatura_do_mesmo_tamanho() {
+        let mut game = cena(vec![com_evolve(0), criatura(1)], 0);
+        let evoluidora = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let outra = spawn(&mut game, 1, ZoneId::BATTLEFIELD);
+
+        game.state.emit(GameEvent::EnteredBattlefield { object: outra, controller: P0 });
+        triggers::collect(&mut game);
+        assert!(
+            game.state.pending_triggers.is_empty(),
+            "1/1 entrando não é maior que a 1/1 com evolve"
+        );
+        assert_eq!(game.state.object(evoluidora).map(|o| o.counter(&CounterKind::PlusOnePlusOne)), Some(0));
+    }
+
+    // -----------------------------------------------------------------------
+    // Modular (CR 702.43)
+    // -----------------------------------------------------------------------
+
+    fn com_modular(id: u32, n: u8) -> CardDef {
+        let mut def = card(id, "Arcbound de Teste", vec![CardType::Artifact, CardType::Creature]);
+        def.abilities = vec![Ability::Keyword(Keyword::Modular(n))];
+        def
+    }
+
+    fn criatura_artefato(id: u32) -> CardDef {
+        card(id, "Servo de Teste", vec![CardType::Artifact, CardType::Creature])
+    }
+
+    /// Arcbound Whelp: entra com N marcadores +1/+1 — a metade de ENTRAR,
+    /// pela mesma porta de substituição que Riot usa.
+    #[test]
+    fn modular_entra_com_marcadores() {
+        let mut game = cena(vec![com_modular(0, 3)], 0);
+        let engrenagem = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        assert_eq!(
+            game.state.object(engrenagem).map(|o| o.counter(&CounterKind::PlusOnePlusOne)),
+            Some(3),
+            "CR 702.43a — entra com N marcadores +1/+1"
+        );
+    }
+
+    /// A metade de MORRER: os marcadores vão para outra criatura-artefato
+    /// alvo. `Value::CountersOn(TriggerObject, ..)` lê o retrato de última
+    /// existência (CR 603.6d) — os marcadores já sumiram do objeto morto
+    /// (CR 121.5) quando o efeito resolve.
+    #[test]
+    fn modular_move_marcadores_ao_morrer() {
+        let mut game = cena(vec![com_modular(0, 2), criatura_artefato(1)], 0);
+        let engrenagem = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+        let alvo = spawn(&mut game, 1, ZoneId::BATTLEFIELD);
+
+        turn::move_object(&mut game, engrenagem, ZoneId::graveyard(P0));
+        triggers::collect(&mut game);
+        assert_eq!(
+            game.state.pending_triggers.len(),
+            1,
+            "morrer dispara o gatilho opcional de mover os marcadores"
+        );
+
+        stack::put_triggers_on_stack(&mut game);
+        resolver_pilha(&mut game);
+        assert_eq!(
+            game.state.object(alvo).map(|o| o.counter(&CounterKind::PlusOnePlusOne)),
+            Some(2),
+            "os dois marcadores +1/+1 migraram para o alvo"
+        );
+    }
+
+    /// Sem criatura-artefato em jogo para receber os marcadores, o gatilho
+    /// não tem alvo legal e `stack::prepare_trigger` o descarta (CR 603.3d) —
+    /// nada quebra, e a pilha continua vazia.
+    #[test]
+    fn modular_sem_alvo_legal_nao_poe_nada_na_pilha() {
+        let mut game = cena(vec![com_modular(0, 2)], 0);
+        let engrenagem = spawn(&mut game, 0, ZoneId::BATTLEFIELD);
+
+        turn::move_object(&mut game, engrenagem, ZoneId::graveyard(P0));
+        triggers::collect(&mut game);
+        assert_eq!(game.state.pending_triggers.len(), 1);
+
+        stack::put_triggers_on_stack(&mut game);
+        assert!(
+            game.state.stack.is_empty(),
+            "sem criatura-artefato para alvejar, o gatilho é removido, não crasha"
         );
     }
 }

@@ -210,6 +210,9 @@ pub(super) const KEYWORD_RULES: &[KeywordRule] = &[
     keyword::enchant,
     keyword::annihilator,
     keyword::afflict,
+    keyword::bushido,
+    keyword::rampage,
+    keyword::modular,
     keyword::landwalk,
 ];
 

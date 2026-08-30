@@ -2144,9 +2144,14 @@ mod as_long_as_tests {
     /// Tudo-ou-nada: palavra-chave que o IR não tem derruba o parágrafo inteiro.
     /// Emitir só o bônus imprimiria outra carta, e nenhum teste de cobertura
     /// pegaria isso.
+    ///
+    /// Usa "fading 3" como exemplo de palavra-chave parametrizada ainda
+    /// desconhecida — "bushido 2" cumpria esse papel até a rodada 17, quando
+    /// `Keyword::Bushido` entrou no IR e passou a compilar de verdade,
+    /// invalidando a premissa do teste (a frase parou de ser rejeitada).
     #[test]
     fn palavra_chave_desconhecida_derruba_o_paragrafo_inteiro() {
-        recusa("enchanted creature gets +1/+1 and has bushido 2");
+        recusa("enchanted creature gets +1/+1 and has fading 3");
         recusa("enchanted creature gets +1/+1 and has base power and toughness 4/4");
     }
 
@@ -2458,7 +2463,9 @@ mod as_long_as_tests {
         assert_eq!(kw.modification, StaticMod::GrantKeywords(vec![Keyword::Deathtouch]));
         assert_eq!(pt.condition, kw.condition, "a condição vale para as duas metades");
 
-        recusa("as long as you control an artifact, ~ gets +1/+0 and has bushido 2");
+        // "bushido 2" cumpria este papel até a rodada 17 — ver o comentário
+        // de `palavra_chave_desconhecida_derruba_o_paragrafo_inteiro`.
+        recusa("as long as you control an artifact, ~ gets +1/+0 and has fading 3");
     }
 
     /// Trawler Drake (catálogo real, medido em 24/08/2026): texto normalizado
