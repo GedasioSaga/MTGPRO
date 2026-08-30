@@ -130,6 +130,9 @@ pub(super) fn simple(s: &str) -> Option<Keyword> {
         // CR 702.90a. Sem parâmetro — ao contrário de Tóxico, que é
         // parametrizada e mora em `toxic` abaixo.
         "infect" => Keyword::Infect,
+        // CR 702.100a — sem parâmetro: a comparação de poder/resistência é
+        // sempre contra QUEM ENTRA, nunca um número escrito na carta.
+        "evolve" => Keyword::Evolve,
         // CR 702.73a. "Changeling (This card is every creature type.)" — o
         // texto-lembrete já saiu em `text::paragraphs` antes daqui, então o
         // paragrafo chega como só "changeling".
@@ -193,6 +196,28 @@ pub(super) fn afflict(s: &str) -> Option<Keyword> {
 pub(super) fn toxic(s: &str) -> Option<Keyword> {
     let n = s.strip_prefix("toxic ")?;
     parse_word_number(n).and_then(|v| u8::try_from(v).ok()).map(Keyword::Toxic)
+}
+
+/// "bushido 2"
+pub(super) fn bushido(s: &str) -> Option<Keyword> {
+    let n = s.strip_prefix("bushido ")?;
+    parse_word_number(n).and_then(|v| u8::try_from(v).ok()).map(Keyword::Bushido)
+}
+
+/// "rampage 1"
+pub(super) fn rampage(s: &str) -> Option<Keyword> {
+    let n = s.strip_prefix("rampage ")?;
+    parse_word_number(n).and_then(|v| u8::try_from(v).ok()).map(Keyword::Rampage)
+}
+
+/// "modular 4". Casa só a forma de contagem FIXA — "modular—sunburst"
+/// (Arcbound Wanderer, contagem = cores gastas para lançar) e "poison
+/// modular 2" (Arcbound Mamba, marcador vai para um JOGADOR quando o alvo não
+/// é criatura-artefato) não casam este prefixo e continuam `Unsupported`: o
+/// IR de hoje não tem lugar para nenhuma das duas variações.
+pub(super) fn modular(s: &str) -> Option<Keyword> {
+    let n = s.strip_prefix("modular ")?;
+    parse_word_number(n).and_then(|v| u8::try_from(v).ok()).map(Keyword::Modular)
 }
 
 /// "forestwalk" e as outras quatro.

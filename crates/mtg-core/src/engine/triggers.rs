@@ -398,11 +398,18 @@ fn match_condition(
                 last_known: None,
             }),
         (T::BecomesBlocked(sel), GameEvent::Blocked { attacker, blockers }) => {
+            // CR 702.23a — Rampage lê esta quantidade via `Value::TriggerAmount`
+            // para saber quantas bloqueadoras existem ALÉM da primeira
+            // (`engine::derived::rampage`). Afflict, a outra habilidade
+            // derivada que casa este mesmo `TriggerCondition`, nunca lê
+            // `amount` — ela usa um `Value::Const` fixo — então gravar a
+            // contagem aqui não muda nenhum comportamento já testado.
+            let quantidade = i32::try_from(blockers.len()).unwrap_or(i32::MAX);
             hits(game, *attacker, sel, source).then(|| TriggerContext {
                 trigger_object: Some(*attacker),
                 trigger_source: blockers.first().copied(),
                 trigger_player: None,
-                amount: 0,
+                amount: quantidade,
                 last_known: None,
             })
         }
