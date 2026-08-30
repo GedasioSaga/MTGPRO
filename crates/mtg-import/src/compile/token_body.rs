@@ -15,8 +15,8 @@ use mtg_core::card::{
     Ability, ActivatedAbility, ManaAbility, ManaProduction, ReplacementAbility, ReplacementEvent,
 };
 use mtg_core::ir::{
-    Condition, Cost, Effect, Filter, ObjRef, PlayerRef, SearchDest, TargetSpec, TimingRestriction,
-    TokenSpec, Value,
+    Condition, Cost, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest, TargetSpec,
+    TimingRestriction, TokenSpec, Value,
 };
 use mtg_core::mana::ManaSymbol;
 use mtg_core::types::{CardType, CounterKind, Supertype, TypeLine};
@@ -24,6 +24,7 @@ use mtg_core::types::{CardType, CounterKind, Supertype, TypeLine};
 use crate::parse::Parsed;
 
 use super::ability::parse_permanent_paragraph;
+use super::keyword::parse_keyword_line;
 use super::selector::parse_object_phrase;
 use super::targets::Targets;
 use super::text::capitalize;
@@ -49,10 +50,60 @@ use super::text::capitalize;
 /// de recusa de sempre.
 pub(super) fn parse_quoted_ability(list: &str) -> Option<Parsed<Vec<Ability>>> {
     let quoted = list.trim().strip_prefix('"')?.strip_suffix('"')?;
+    compile_quoted(quoted)
+}
+
+/// "with flying and "this token can't block."" / "with toxic 1 and "this
+/// token can't block."" — palavra-chave (ou lista delas) e habilidade citada
+/// somadas na MESMA cauda, ligadas pelo "and" que o oráculo também usa para
+/// fechar lista de palavra-chave.
+///
+/// Medido em 30/08/2026, depois da primeira versão de [`parse_quoted_ability`]
+/// entrar: 12 cartas do catálogo têm exatamente esta forma composta e nenhuma
+/// das duas funções sozinha a alcança — a citação sozinha reprova porque
+/// `list` não começa em `"`, e a lista de palavra-chave sozinha reprova
+/// porque `list` carrega uma aspa no meio.
+///
+/// O corte é pelo ÚLTIMO " and \"" da linha: é ali, e só ali, que a forma
+/// garante que o que sobra depois é uma citação inteira e fechada. Cortar no
+/// primeiro " and " colocaria pedaço de citação (que também usa "and" por
+/// dentro, como em gatilho com duas cláusulas) do lado da lista de
+/// palavra-chave, e a lista reprovaria por um item que não é palavra-chave.
+///
+/// `None` sempre que a forma não fechar limpo dos dois lados — cabeça que não
+/// é lista de palavra-chave válida, ou cauda que não é citação única. Como em
+/// [`parse_quoted_ability`], meio reconhecido não é a resposta: o chamador cai
+/// no caminho de recusa de sempre.
+pub(super) fn parse_keyword_and_quoted_ability(
+    list: &str,
+) -> Option<(Vec<Keyword>, Parsed<Vec<Ability>>)> {
+    // A citação pura já tem função própria; chegar aqui com `list` começando
+    // em aspas seria o mesmo corte de novo, com um "and" a menos de contexto.
+    if list.trim_start().starts_with('"') {
+        return None;
+    }
+    let cut = list.rfind(" and \"")?;
+    let head = list[..cut].trim_end_matches(',').trim();
+    let tail = &list[cut + " and ".len()..];
+    if head.is_empty() {
+        return None;
+    }
+    let keywords = parse_keyword_line(head)?;
+    let quoted = tail.strip_prefix('"')?.strip_suffix('"')?;
+    let abilities = compile_quoted(quoted)?;
+    Some((keywords, abilities))
+}
+
+/// Núcleo compartilhado por [`parse_quoted_ability`] e
+/// [`parse_keyword_and_quoted_ability`]: recebe o texto JÁ sem as aspas
+/// externas e devolve o `Vec<Ability>` que ele compila, ou `None` quando o
+/// recorte em si é suspeito (aspa sobrando, corpo vazio) — antes mesmo de
+/// tentar compilar.
+fn compile_quoted(quoted: &str) -> Option<Parsed<Vec<Ability>>> {
     // Duas citações no mesmo "with" ("with "A." and "B."") deixariam uma aspa
-    // solta no meio do recorte depois do strip acima — sinal de forma composta
-    // que este reconhecedor não decompõe. Melhor recusar do que compilar texto
-    // com aspa sobrando.
+    // solta no meio do recorte depois do strip do chamador — sinal de forma
+    // composta que este reconhecedor não decompõe. Melhor recusar do que
+    // compilar texto com aspa sobrando.
     if quoted.contains('"') {
         return None;
     }

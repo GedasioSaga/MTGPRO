@@ -1254,6 +1254,71 @@ fn ficha_com_duas_citacoes_continua_reprovando() {
     assert!(!out.playable, "duas citações coladas não podem compilar pela metade");
 }
 
+/// "with menace and "this token can't block."" — mesma forma composta de
+/// "with toxic 1 and "this token can't block."" (Mirrex, Basilica Shepherd e
+/// mais 3 cartas reais do catálogo, medido em 30/08/2026); "toxic" ainda não
+/// tem `Keyword` no IR (gap pré-existente, fora desta costura), então o teste
+/// usa "menace" — mesma forma sintática, palavra-chave que já compila.
+#[test]
+fn ficha_com_palavra_chave_e_citacao_somadas_compila_as_duas() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{2}{B}",
+            "Create a 1/1 black and green Insect creature token with menace and \"This token can't block.\"",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    assert_eq!(spec.keywords, vec![Keyword::Menace]);
+    match spec.abilities.as_slice() {
+        [Ability::Static(s)] => assert_eq!(s.modification, StaticMod::CantBlock),
+        other => panic!("esperava uma estática, veio {other:?}"),
+    }
+}
+
+/// "with flying, menace, and "<citação>"" — lista de DUAS palavras-chave (com
+/// vírgula serial) antes do "and" da citação. O corte tem de sobreviver à
+/// vírgula que "and" também fecha em lista comum.
+#[test]
+fn ficha_com_lista_de_palavras_chave_e_citacao_compila_as_duas() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{3}{R}",
+            "Create a 2/2 red Dragon creature token with flying, haste, and \"This token can't block.\"",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    assert_eq!(spec.keywords, vec![Keyword::Flying, Keyword::Haste]);
+    assert_eq!(spec.abilities.len(), 1, "{:?}", spec.abilities);
+}
+
+/// Negativo: cabeça que não é lista de palavra-chave válida continua
+/// reprovando mesmo com a citação depois dela sendo, sozinha, compilável.
+#[test]
+fn ficha_com_cabeca_invalida_e_citacao_continua_reprovando() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{2}{U}",
+            "Create a 1/1 blue Bird creature token with xilonagolias and \"This token can't block.\"",
+        ),
+        0,
+    );
+    assert!(!out.playable, "cabeça que não é palavra-chave não pode compilar pela metade");
+}
+
 /// Regressão: a forma antiga de lista de palavras-chave continua funcionando
 /// depois de o "with" também aceitar citação — as duas não podem se atrapalhar.
 #[test]

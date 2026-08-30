@@ -681,9 +681,10 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
     };
     let tail = tail.trim_start_matches('s').trim();
     // `keywords` cobre "with flying and vigilance" (lista de palavras-chave);
-    // `granted_abilities` cobre "with "<habilidade citada>"" — as duas nunca
-    // aparecem juntas na mesma ficha, mas `TokenSpec` tem os dois campos e o
-    // resto da função não precisa saber qual forma o texto usou.
+    // `granted_abilities` cobre "with "<habilidade citada>"" e "with flying
+    // and "<habilidade citada>"" (as duas somadas na mesma cauda) — `TokenSpec`
+    // tem os dois campos e o resto da função não precisa saber qual forma o
+    // texto usou.
     let (keywords, granted_abilities) = if tail.is_empty() {
         (Vec::new(), Vec::new())
     } else if let Some(list) = tail.strip_prefix("with ") {
@@ -691,13 +692,14 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
             let abilities = parsed
                 .map_err(|_| Unsupported::new(format!("ficha com '{}'", trim_for_reason(tail))))?;
             (Vec::new(), abilities)
+        } else if let Some(k) = parse_keyword_line(list) {
+            (k, Vec::new())
+        } else if let Some((k, parsed)) = token_body::parse_keyword_and_quoted_ability(list) {
+            let abilities = parsed
+                .map_err(|_| Unsupported::new(format!("ficha com '{}'", trim_for_reason(tail))))?;
+            (k, abilities)
         } else {
-            match parse_keyword_line(list) {
-                Some(k) => (k, Vec::new()),
-                None => {
-                    return Err(Unsupported::new(format!("ficha com '{}'", trim_for_reason(tail))))
-                }
-            }
+            return Err(Unsupported::new(format!("ficha com '{}'", trim_for_reason(tail))));
         }
     } else {
         return Err(Unsupported::new(format!("ficha '{}'", trim_for_reason(tail))));
