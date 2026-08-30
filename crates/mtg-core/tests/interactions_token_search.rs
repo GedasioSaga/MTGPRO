@@ -231,6 +231,58 @@ fn food_ganha_vida_mesmo_com_a_ficha_ja_sacrificada() {
     );
 }
 
+/// CUIDADO 1 da rodada 16 (30/08/2026): "this token", quando a carta cita uma
+/// habilidade entre aspas para a ficha que acabou de criar
+/// (`compile::token_body::parse_quoted_ability`), tem de virar autorreferência
+/// à PRÓPRIA FICHA — nunca à carta que a criou. Cena adversarial: um
+/// permanente distinto (o "urso", representando a fonte) fica no campo ao
+/// lado da ficha. Se o compilador tivesse resolvido "this token" contra a
+/// fonte do efeito em vez de contra a ficha, pagar o custo sacrificaria o
+/// permanente errado — e é exatamente isso que a última asserção pega.
+#[test]
+fn ficha_com_mana_ability_citada_sacrifica_a_propria_ficha_nao_a_fonte() {
+    let mut game = token_scene();
+    let fonte = put_ready(&mut game, "Urso de Teste", P0);
+    // Mesma forma que `token_body::parse_quoted_ability` produz para
+    // "Create a 0/1 colorless Eldrazi Spawn creature token with "Sacrifice
+    // this token: Add {C}."" — provado por
+    // `compile::tests::ficha_com_habilidade_de_mana_citada_vira_ability_mana`.
+    let spec = TokenSpec {
+        name: "Eldrazi Spawn".to_string(),
+        type_line: TypeLine {
+            supertypes: Vec::new(),
+            types: vec![CardType::Creature],
+            subtypes: vec!["Eldrazi".to_string(), "Spawn".to_string()],
+        },
+        power: 0,
+        toughness: 1,
+        abilities: vec![Ability::Mana(ManaAbility {
+            cost: Cost::Sacrifice(1, Filter::IsSelf),
+            production: ManaProduction::Fixed(vec![ManaSymbol::Colorless]),
+            restriction: Condition::always(),
+            rider: None,
+            uses_per_turn: None,
+            text: "Sacrifice this token: Add {C}.".to_string(),
+        })],
+        ..Default::default()
+    };
+    let token = create_token(&mut game, spec);
+    assert!(on_battlefield(&game, fonte), "a fonte está no campo antes de pagar");
+    assert!(on_battlefield(&game, token), "a ficha está no campo antes de pagar");
+
+    let cost = Cost::Mana(vec![ManaSymbol::Colorless]);
+    assert!(cast::can_pay(&game, P0, &cost), "só a ficha produz {{C}} nesta cena");
+    if let Err(err) = cast::pay_cost(&mut game, P0, &cost, &[]) {
+        panic!("pagar {{C}} com a ficha falhou: {err}");
+    }
+
+    assert!(!on_battlefield(&game, token), "a ficha foi sacrificada como custo");
+    assert!(
+        on_battlefield(&game, fonte),
+        "a fonte (o urso) não pode ter sido sacrificada no lugar da ficha"
+    );
+}
+
 /// O funil de habilidades vale para **todo** tipo de habilidade, não só para as
 /// duas que Treasure e Food usam. Sem isto um produtor poderia emitir ficha com
 /// gatilho e o motor a ignoraria em silêncio — o modo de falhar que este projeto

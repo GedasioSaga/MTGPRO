@@ -680,12 +680,24 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
         return Ok(None);
     };
     let tail = tail.trim_start_matches('s').trim();
-    let keywords = if tail.is_empty() {
-        Vec::new()
+    // `keywords` cobre "with flying and vigilance" (lista de palavras-chave);
+    // `granted_abilities` cobre "with "<habilidade citada>"" — as duas nunca
+    // aparecem juntas na mesma ficha, mas `TokenSpec` tem os dois campos e o
+    // resto da função não precisa saber qual forma o texto usou.
+    let (keywords, granted_abilities) = if tail.is_empty() {
+        (Vec::new(), Vec::new())
     } else if let Some(list) = tail.strip_prefix("with ") {
-        match parse_keyword_line(list) {
-            Some(k) => k,
-            None => return Err(Unsupported::new(format!("ficha com '{}'", trim_for_reason(tail)))),
+        if let Some(parsed) = token_body::parse_quoted_ability(list) {
+            let abilities = parsed
+                .map_err(|_| Unsupported::new(format!("ficha com '{}'", trim_for_reason(tail))))?;
+            (Vec::new(), abilities)
+        } else {
+            match parse_keyword_line(list) {
+                Some(k) => (k, Vec::new()),
+                None => {
+                    return Err(Unsupported::new(format!("ficha com '{}'", trim_for_reason(tail))))
+                }
+            }
         }
     } else {
         return Err(Unsupported::new(format!("ficha '{}'", trim_for_reason(tail))));
@@ -693,9 +705,13 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
 
     let Some(body) = head.strip_suffix(" creature") else {
         if let Some(mut spec) = token_body::predefined(head) {
-            // Palavra-chave escrita na carta soma ao corpo predefinido em vez
-            // de substituí-lo — o corpo das regras continua valendo.
+            // Palavra-chave/habilidade escrita na carta SOMA ao corpo
+            // predefinido em vez de substituí-lo — o corpo das regras
+            // continua valendo (Treasure sacrificável continua podendo
+            // ganhar, por exemplo, uma habilidade extra impressa na carta que
+            // o criou).
             spec.keywords = keywords;
+            spec.abilities.extend(granted_abilities);
             return Ok(Some(Effect::CreateToken {
                 spec,
                 count: Value::Const(count),
@@ -738,6 +754,7 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
             power: p,
             toughness: q,
             keywords,
+            abilities: granted_abilities,
             ..Default::default()
         },
         count: Value::Const(count),

@@ -1113,6 +1113,168 @@ fn unknown_predefined_token_stays_unsupported() {
     assert!(!out.playable, "ficha sem corpo conhecido não pode passar");
 }
 
+// ---------------------------------------------------------------------------
+// Ficha com habilidade citada por extenso (rodada 16, 30/08/2026)
+// ---------------------------------------------------------------------------
+//
+// A tese: o texto DENTRO das aspas é parágrafo de permanente comum, e
+// `ability::parse_permanent_paragraph` já sabe lê-lo — faltava só recursar
+// para dentro da citação em vez de tratar a frase inteira como opaca. Cada
+// teste abaixo prova uma família (mana, gatilho, estática) mais o cuidado de
+// "this token" virar autorreferência à FICHA, nunca à carta que a criou.
+
+#[test]
+fn ficha_com_habilidade_de_mana_citada_vira_ability_mana() {
+    // Eldrazi Spawn, templating "with" (Modern Horizons em diante).
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{1}{U}",
+            "Create a 0/1 colorless Eldrazi Spawn creature token with \"Sacrifice this token: Add {C}.\"",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    assert_eq!(spec.type_line.subtypes, vec!["Eldrazi".to_string(), "Spawn".to_string()]);
+    match spec.abilities.as_slice() {
+        [Ability::Mana(m)] => {
+            // CUIDADO 1: "this token" tem de virar Filter::IsSelf — a
+            // habilidade sacrifica a PRÓPRIA ficha, nunca a carta que a criou.
+            assert_eq!(m.cost, Cost::Sacrifice(1, Filter::IsSelf));
+            assert_eq!(m.production, ManaProduction::Fixed(vec![ManaSymbol::Colorless]));
+        }
+        other => panic!("esperava uma habilidade de mana, veio {other:?}"),
+    }
+}
+
+#[test]
+fn ficha_com_gatilho_citado_vira_ability_triggered() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{1}{B}",
+            "Create a 1/1 black Bat creature token with \"When this token dies, you gain 1 life.\"",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    match spec.abilities.as_slice() {
+        [Ability::Triggered(t)] => {
+            assert!(matches!(t.trigger, TriggerCondition::Dies(_)), "{:?}", t.trigger);
+            assert_eq!(t.effect, Effect::GainLife { amount: Value::c(1), player: PlayerRef::You });
+        }
+        other => panic!("esperava um gatilho, veio {other:?}"),
+    }
+}
+
+#[test]
+fn ficha_com_estatica_citada_vira_ability_static() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{2}{W}",
+            "Create a 1/1 white Spirit creature token with \"This token can't block.\"",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    match spec.abilities.as_slice() {
+        [Ability::Static(s)] => assert_eq!(s.modification, StaticMod::CantBlock),
+        other => panic!("esperava uma estática, veio {other:?}"),
+    }
+}
+
+#[test]
+fn ficha_predefinida_com_habilidade_extra_citada_soma_a_planta() {
+    // Uma ficha predefinida (corpo fixado pelas regras) que a carta ainda
+    // completa com uma habilidade impressa a mais: a planta não pode
+    // desaparecer, a nova habilidade só SOMA.
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{2}{R}",
+            "Create a Treasure token with \"Whenever you cast a noncreature spell, this token deals 1 damage to each opponent.\"",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    assert_eq!(spec.name, "Treasure");
+    let tem_mana = spec.abilities.iter().any(|a| matches!(a, Ability::Mana(_)));
+    assert!(tem_mana, "a habilidade de mana do Treasure não pode sumir: {:?}", spec.abilities);
+    let tem_gatilho = spec.abilities.iter().any(|a| matches!(a, Ability::Triggered(_)));
+    assert!(tem_gatilho, "a habilidade citada tem de somar à planta: {:?}", spec.abilities);
+}
+
+/// Negativo: texto dentro da citação que nenhuma regra de
+/// `ability::parse_permanent_paragraph` reconhece. Prova que uma citação
+/// incompilável reprova a carta inteira em vez de virar ficha muda.
+#[test]
+fn ficha_com_habilidade_citada_incompilavel_reprova_a_carta() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{2}{U}",
+            "Create a 2/2 blue Bird creature token with \"Xilonagolias yourself into oblivion.\"",
+        ),
+        0,
+    );
+    assert!(!out.playable, "citação sem IR não pode virar carta jogável");
+}
+
+/// Negativo: duas citações no mesmo "with". Este reconhecedor não decompõe a
+/// forma composta — precisa continuar recusando, não compilar metade dela.
+#[test]
+fn ficha_com_duas_citacoes_continua_reprovando() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{2}{G}",
+            "Create a 1/1 green Elf creature token with \"This token can't block.\" and \"This token can't attack.\"",
+        ),
+        0,
+    );
+    assert!(!out.playable, "duas citações coladas não podem compilar pela metade");
+}
+
+/// Regressão: a forma antiga de lista de palavras-chave continua funcionando
+/// depois de o "with" também aceitar citação — as duas não podem se atrapalhar.
+#[test]
+fn ficha_com_lista_de_palavras_chave_continua_funcionando() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{3}{W}",
+            "Create a 1/1 white Soldier creature token with flying and vigilance.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha");
+    };
+    assert_eq!(spec.keywords, vec![Keyword::Flying, Keyword::Vigilance]);
+    assert!(spec.abilities.is_empty(), "lista de palavra-chave não produz Ability: {:?}", spec.abilities);
+}
+
 #[test]
 fn ability_word_prefix_is_stripped() {
     let c = card(

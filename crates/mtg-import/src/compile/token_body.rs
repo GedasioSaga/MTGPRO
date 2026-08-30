@@ -21,8 +21,49 @@ use mtg_core::ir::{
 use mtg_core::mana::ManaSymbol;
 use mtg_core::types::{CardType, CounterKind, Supertype, TypeLine};
 
+use crate::parse::Parsed;
+
+use super::ability::parse_permanent_paragraph;
 use super::selector::parse_object_phrase;
 use super::targets::Targets;
+use super::text::capitalize;
+
+/// Habilidade citada entre aspas para a ficha que o efeito acabou de criar
+/// (CR 111.4): "create a ... token with "<habilidade>"".
+///
+/// O texto dentro das aspas é parágrafo de permanente comum — a MESMA
+/// gramática que [`parse_permanent_paragraph`] já lê para toda carta do
+/// catálogo (rodada 16, 30/08/2026: o que faltava não era capacidade nova, era
+/// recursar para dentro da citação em vez de tratar a frase inteira como
+/// opaca). A única tradução que cabe aqui é "this token": dentro da citação
+/// ela se refere à PRÓPRIA ficha, nunca à carta que a criou (a ficha é objeto
+/// distinto e vive numa `TokenSpec` separada), então vira `~` — o mesmo
+/// símbolo de autorreferência que qualquer outro parágrafo de permanente já
+/// usa, e que faz `Filter::IsSelf`/`ObjRef::This` resolverem contra a ficha
+/// quando a habilidade executa nela.
+///
+/// `None` quando `list` não é uma citação única e fechada — duas citações
+/// coladas, ou texto sobrando depois do fecha-aspas (cauda de restrição de
+/// ativação, por exemplo). Compilar um recorte mutilado arriscaria produzir a
+/// habilidade errada calada; devolver `None` deixa o chamador cair no caminho
+/// de recusa de sempre.
+pub(super) fn parse_quoted_ability(list: &str) -> Option<Parsed<Vec<Ability>>> {
+    let quoted = list.trim().strip_prefix('"')?.strip_suffix('"')?;
+    // Duas citações no mesmo "with" ("with "A." and "B."") deixariam uma aspa
+    // solta no meio do recorte depois do strip acima — sinal de forma composta
+    // que este reconhecedor não decompõe. Melhor recusar do que compilar texto
+    // com aspa sobrando.
+    if quoted.contains('"') {
+        return None;
+    }
+    let body = quoted.trim_end_matches('.').trim();
+    if body.is_empty() {
+        return None;
+    }
+    let lower = body.replace("this token", "~");
+    let original = capitalize(&lower);
+    Some(parse_permanent_paragraph(&lower, &original))
+}
 
 /// Planta da ficha cujo nome aparece na frase, em minúsculas.
 ///
