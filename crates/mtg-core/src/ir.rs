@@ -398,6 +398,25 @@ pub enum Keyword {
     /// CONJUNTO sobre o bloqueio desta atacante, irmã de Ameaçar (que exige
     /// PELO MENOS dois); esta exige NO MÁXIMO um.
     CantBeBlockedByMoreThanOne,
+    /// CR 701.5c — "This spell can't be countered": nenhum efeito que use a
+    /// palavra "anular" — de mágica (`Effect::CounterSpell`, Counterspell,
+    /// Clash of Wills) ou de habilidade (Ward, Stifle e qualquer futura
+    /// prima) — remove esta mágica da pilha.
+    ///
+    /// Casa duas formas de superfície com o MESMO significado: "this spell
+    /// can't be countered" e "~ can't be countered" (a carta nomeando a si
+    /// mesma em vez de dizer "this spell", como em Kevin, Questing Dragon).
+    /// As duas falam da MÁGICA, nunca do permanente — CR 701.5 só deixa
+    /// mágica e habilidade serem alvo de "anular"; um permanente resolvido
+    /// nunca é, então "~ can't be countered" impresso numa criatura não é
+    /// uma restrição nova sobre ela em jogo, é a mesma restrição de sempre
+    /// sobre a mágica que a pôs lá.
+    ///
+    /// Único ponto do motor que precisa perguntar por esta palavra-chave é
+    /// `engine::stack::counter_item` — o choke point por onde toda anulação
+    /// passa (mágica e habilidade convergem ali antes de remover o item da
+    /// pilha), então checar aqui cobre as duas fontes de uma vez.
+    CantBeCountered,
     /// CR 614 — multiplicador de dano; ver [`DamageMultiplier`].
     ///
     /// Mora em `Keyword`, e não em `StaticMod`, porque `StaticMod` descreve
