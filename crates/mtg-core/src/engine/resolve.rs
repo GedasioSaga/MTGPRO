@@ -1778,7 +1778,10 @@ fn create_token_copy(
         power,
         toughness,
         keywords,
-        abilities,
+        // A ficha PRECISA possuir as habilidades: ela sobrevive ao objeto
+        // copiado. Aqui a cópia é o comportamento certo, não o custo que
+        // `abilities_of` evita devolvendo `Cow`.
+        abilities: abilities.into_owned(),
         art_key: None,
     };
     create_token(game, &spec, controller)

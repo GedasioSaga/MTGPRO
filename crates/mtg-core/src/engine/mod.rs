@@ -596,10 +596,26 @@ impl Game {
     /// como compartilhar armazenamento contíguo com a lista impressa. O clone
     /// é o preço — já pago hoje por `cast`/`replacement`, que clonavam a
     /// habilidade escolhida antes de mutar o jogo.
-    pub fn abilities_of(&self, id: ObjectId) -> Vec<crate::card::Ability> {
+    /// Devolve `Cow` e não `Vec` de propósito, e a diferença é de ordem de
+    /// grandeza, não de estilo.
+    ///
+    /// Esta função é chamada de dentro do cálculo de camadas
+    /// (`layers.rs:341` e `:470`), que roda para CADA permanente do campo a
+    /// cada consulta de característica. Devolvendo `Vec`, cada uma dessas
+    /// chamadas clonava a lista impressa inteira — e `Ability` carrega
+    /// `String`s. Medido em 30/08/2026: o teste de 100 mesas de Commander
+    /// (`tests/multiplayer.rs`) foi de fração de segundo para **940s**.
+    ///
+    /// O caso comum é não haver concessão nenhuma; nele o empréstimo sai de
+    /// graça. Só quem tem Aura, Equipamento ou efeito "gains" paga a cópia.
+    pub fn abilities_of(&self, id: ObjectId) -> std::borrow::Cow<'_, [crate::card::Ability]> {
+        let granted = self.granted_abilities(id);
+        if granted.is_empty() {
+            return std::borrow::Cow::Borrowed(self.printed_abilities(id));
+        }
         let mut out = self.printed_abilities(id).to_vec();
-        out.extend(self.granted_abilities(id));
-        out
+        out.extend(granted);
+        std::borrow::Cow::Owned(out)
     }
 
     /// Só a METADE concedida do que `abilities_of` devolve — as duas fontes
@@ -613,6 +629,16 @@ impl Game {
     /// evita. A metade concedida é o único pedaço que `abilities_of` calcula
     /// e que `handle_event` não tinha como enxergar do catálogo compartilhado.
     pub(crate) fn granted_abilities(&self, id: ObjectId) -> Vec<crate::card::Ability> {
+        // Saída antecipada: sem anexo e sem efeito contínuo não há o que
+        // conceder, e é o caso da esmagadora maioria dos objetos. Sem ela,
+        // toda chamada percorria `state.continuous` inteiro e construía um
+        // `Selector` só para descobrir que não havia nada — multiplicado por
+        // cada permanente do campo, a cada consulta de característica.
+        let sem_anexo = self.state.object(id).is_none_or(|o| o.attachments.is_empty());
+        if sem_anexo && self.state.continuous.is_empty() {
+            return Vec::new();
+        }
+
         let mut out = Vec::new();
 
         for eff in &self.state.continuous {
@@ -624,9 +650,22 @@ impl Game {
             }
         }
 
+        // Os anexos de `id` estão gravados NELE (`ObjectState::attachments`), então
+        // esta metade custa O(anexos) — quase sempre zero ou um.
+        //
+        // Era uma varredura de `zone_objects(BATTLEFIELD)` filtrando por
+        // `attached_to == Some(id)`, e isso tornava `abilities_of` O(campo).
+        // Como `abilities_of` é chamada a cada consulta de característica, o
+        // custo da mesa inteira virava quadrático: o teste de 100 mesas de
+        // Commander passou de fração de segundo para 940s. Medido em
+        // 30/08/2026, na rodada 17, antes deste conserto.
+        let Some(host) = self.state.object(id) else { return out };
         let expected_affects = crate::ir::Selector::battlefield(crate::ir::Filter::AttachedHost);
-        for attacher in turn::zone_objects(self, crate::zone::ZoneId::BATTLEFIELD) {
+        for attacher in host.attachments.iter().copied() {
             let Some(astate) = self.state.object(attacher) else { continue };
+            // A anexação é gravada nos DOIS lados; confiar só na lista do
+            // hospedeiro deixaria passar um anexo já desligado que ainda não
+            // saiu dela.
             if astate.attached_to != Some(id) {
                 continue;
             }
