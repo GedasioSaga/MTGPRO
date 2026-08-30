@@ -22,7 +22,8 @@ use super::counters::counter_kind;
 use super::effect::parse_effect_block;
 use super::registry;
 use super::selector::{
-    parse_selector_phrase, parse_with_qualifier, push_trigger_antecedent, subtype_of,
+    parse_selector_phrase, parse_with_qualifier, push_player_count_antecedent,
+    push_trigger_antecedent, subtype_of,
 };
 use super::targets::Targets;
 use super::text::color_by_name;
@@ -73,6 +74,16 @@ pub(super) fn parse_triggered(lower: &str, original: &str) -> Parsed<Vec<Ability
     // "that player discards a card" compilar e não fazer NADA em partida.
     // Cada habilidade tem sua própria `Targets`, então o sinal não vaza.
     targets.mark_trigger_body();
+    // "They"/"their"/"that player" como DONO de um conjunto contado ou de um
+    // filtro de alvo ("destroy target artifact **that player** controls",
+    // "the number of cards in **their** hand") apontam, por padrão, para quem
+    // disparou — o mesmo `PlayerRef::TriggerPlayer` que a vítima de "that
+    // player" já lê duas linhas acima. `effect_player::parse_player_sentence`
+    // troca este antecedente por um mais específico quando a PRÓPRIA frase
+    // escolhe sujeito ("target player loses 1 life for each artifact they
+    // control"); aqui é só o padrão para quando nada mais escolheu. Sinal vale
+    // só enquanto ESTE corpo é compilado, como todos os outros desta função.
+    let _count_antecedent = push_player_count_antecedent(&PlayerRef::TriggerPlayer);
     // "That much"/"that many" sem passo anterior nesta resolução só pode
     // significar a magnitude do EVENTO que disparou o gatilho (Boros
     // Reckoner) quando a própria condição de disparo carrega essa magnitude —

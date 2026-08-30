@@ -19,7 +19,9 @@ use super::amount::{parse_amount, parse_card_count, parse_card_filter, split_cou
 use super::effect;
 use super::registry;
 use super::search::search_noun_phrase;
-use super::selector::{parse_filter_phrase, parse_player_phrase, parse_selector_phrase};
+use super::selector::{
+    parse_filter_phrase, parse_player_phrase, parse_selector_phrase, push_player_count_antecedent,
+};
 use super::targets::Targets;
 
 /// Sujeitos de jogador reconhecidos na ABERTURA de uma frase.
@@ -317,6 +319,10 @@ pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<E
                 // regras que a frase inteira usaria sozinha, só que vendo
                 // apenas o seu pedaço.
                 Clause::SameSubject(text) => {
+                    // Mesmo sinal de dono do laço de baixo (comentário lá) —
+                    // aqui a cláusula reaproveita o SUJEITO já resolvido da
+                    // frase inteira, então o antecedente é o mesmo.
+                    let _count_antecedent = push_player_count_antecedent(&player);
                     let mut matched = None;
                     for &rule in registry::PLAYER_RULES {
                         if let Some(effect) = rule(player.clone(), text, t)? {
@@ -369,6 +375,18 @@ pub(super) fn parse_player_sentence(s: &str, t: &mut Targets) -> Parsed<Option<E
     // O clone existe porque `PlayerRef::ControllerOf` carrega um `Box`: cada
     // reconhecedor recebe o sujeito por valor para poder embuti-lo no `Effect`,
     // e o próximo da fila precisa do sujeito intacto.
+    //
+    // "target player loses 1 life for each tapped artifact **they** control"
+    // (Burden of Greed) e "target opponent loses life equal to the number of
+    // creatures **they** control" (Villainous Wrath): o SUJEITO desta frase é
+    // exatamente o antecedente que "they"/"their" retomam dentro dela — liga
+    // SEMPRE, mesmo quando `player` é um conjunto (`Each`/`Opponents`), porque
+    // aí `push_player_count_antecedent` desliga o sinal de propósito (ver o
+    // comentário lá) e isso PRECISA sombrear um antecedente de gatilho mais
+    // externo: "each opponent loses 1 life for each creature they control"
+    // dentro de "when ~ enters, ..." não pode herdar `TriggerPlayer` de fora
+    // só porque este sujeito não resolve sozinho. (30/08/2026)
+    let _count_antecedent = push_player_count_antecedent(&player);
     for &rule in registry::PLAYER_RULES {
         if let Some(effect) = rule(player.clone(), rest, t)? {
             return Ok(Some(effect));

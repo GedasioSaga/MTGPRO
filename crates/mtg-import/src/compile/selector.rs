@@ -312,6 +312,83 @@ pub(super) fn push_trigger_antecedent(description: String) -> TriggerAntecedent 
     TriggerAntecedent(TRIGGER_ANTECEDENT.with(|cell| cell.borrow_mut().replace(description)))
 }
 
+thread_local! {
+    /// A quem "they"/"their"/"that player" apontam quando usados como DONO de
+    /// um conjunto — "the number of cards in **their** hand", "untapped lands
+    /// **they** control", "untapped land **that player** controls" — CR 601.2c
+    /// aplicado ao DONO em vez de ao objeto (essa outra metade já é
+    /// [`TRIGGER_ANTECEDENT`]/`resolve_anaphora`, acima).
+    ///
+    /// Só guarda um [`PlayerRef`] que resolve a EXATAMENTE UM jogador em
+    /// qualquer mesa — `You`, `Target`, `ControllerOf`, `OwnerOf`,
+    /// `ActivePlayer`, `TriggerPlayer` — nunca `Each`/`Opponents`. O motivo é
+    /// do motor, não da gramática: `engine/resolve.rs` (`LoseLife`, `GainLife`,
+    /// dano em massa) calcula o `Value` **uma vez** (`value_of`) e aplica o
+    /// MESMO número a todo `PlayerRef::Each`/`Opponents` do efeito
+    /// (`players_of(...).len()` só multiplica o total, nunca recalcula por
+    /// jogador). "Each player loses 1 life for each creature **they**
+    /// control" pede uma conta POR JOGADOR que o motor não faz — aceitar o
+    /// pronome ali daria o mesmo número de vida perdida para todo mundo,
+    /// errado e silencioso. Por isso [`push_player_count_antecedent`] filtra
+    /// as variantes de conjunto para `None`, e a frase continua reprovando
+    /// pelo motivo de sempre. (30/08/2026)
+    ///
+    /// Escopo dinâmico pelo mesmo motivo de `TRIGGER_ANTECEDENT`: a leitura
+    /// mora no fundo de `strip_owner`/`amount::count_of`, que não carregam
+    /// `Targets`, e o caminho até lá atravessa `trigger`, `effect` e
+    /// `effect_player` — três famílias diferentes.
+    static PLAYER_COUNT_ANTECEDENT: RefCell<Option<PlayerRef>> = const { RefCell::new(None) };
+}
+
+/// Enquanto viver, um antecedente de dono está ligado. O anterior volta no
+/// `Drop`, do mesmo jeito que [`TriggerAntecedent`] — inclusive quando o
+/// corpo reprova no meio.
+pub(super) struct PlayerCountAntecedent(Option<PlayerRef>);
+
+impl Drop for PlayerCountAntecedent {
+    fn drop(&mut self) {
+        PLAYER_COUNT_ANTECEDENT.with(|cell| *cell.borrow_mut() = self.0.take());
+    }
+}
+
+/// Liga (ou desliga, se `who` for um CONJUNTO) o antecedente de dono para o
+/// que vem a seguir.
+///
+/// Dois chamadores, dois níveis:
+/// - `trigger::parse_triggered` liga `PlayerRef::TriggerPlayer` para o corpo
+///   INTEIRO do gatilho, antes de compilá-lo — é o antecedente-padrão de
+///   "that player"/"they" quando nenhum alvo de jogador foi escolhido ainda
+///   (Viseling, Mana Cache: o pronome nomeia quem disparou).
+/// - `effect_player::parse_player_sentence` liga o SUJEITO já resolvido desta
+///   frase, sempre — inclusive quando ele é um conjunto (`Each`/`Opponents`),
+///   caso em que vira `None` e SOMBREIA o padrão do gatilho. Sem essa segunda
+///   chamada incondicional, "each opponent loses 1 life for each creature
+///   they control" dentro de um corpo de gatilho herdaria o antecedente de
+///   TRIGGER_PLAYER de fora e resolveria "they" para o jogador errado —
+///   sujeito local é sempre mais específico que o padrão externo (CR 601.2c:
+///   antecedente mais próximo vence), mesmo quando o local é "não dá para
+///   saber".
+pub(super) fn push_player_count_antecedent(who: &PlayerRef) -> PlayerCountAntecedent {
+    let resolved = matches!(
+        who,
+        PlayerRef::You
+            | PlayerRef::Target(_)
+            | PlayerRef::ControllerOf(_)
+            | PlayerRef::OwnerOf(_)
+            | PlayerRef::ActivePlayer
+            | PlayerRef::TriggerPlayer
+    )
+    .then(|| who.clone());
+    let previous = PLAYER_COUNT_ANTECEDENT.with(|cell| cell.replace(resolved));
+    PlayerCountAntecedent(previous)
+}
+
+/// Lê o antecedente ligado agora, se algum. Usado por `strip_owner`, aqui
+/// mesmo, e por `amount::count_of` (`ZONE_SUFFIXES` não alcança pronome).
+pub(super) fn player_count_antecedent() -> Option<PlayerRef> {
+    PLAYER_COUNT_ANTECEDENT.with(|cell| cell.borrow().clone())
+}
+
 /// "it" e as variantes de gênero que o oráculo usa para personagem con nome
 /// próprio — objeto ("him"/"her": "put a +1/+1 counter on him", Wan Shi Tong,
 /// Red Hulk) e sujeito ("he"/"she": "He gains indestructible", Hercules —
@@ -855,6 +932,23 @@ fn strip_owner(phrase: &str) -> (&str, Option<PlayerRef>) {
     ] {
         if let Some(head) = phrase.strip_suffix(suffix) {
             return (head.trim(), Some(who));
+        }
+    }
+    // "they control" / "that player controls": mesmo sufixo de posse, dono
+    // por PRONOME em vez de palavra fixa — "destroy target artifact that
+    // player controls" (Rustmouth Ogre, Sunder Shaman, Caustic Wasps...) e
+    // "it deals 1 damage to each creature that player controls" (Shockmaw
+    // Dragon, Balefire Dragon) são a MESMA posse de "an opponent controls",
+    // só que o dono foi dito na cláusula do gatilho, não aqui. Só resolve
+    // quando `push_player_count_antecedent` já ligou um antecedente de
+    // jogador ÚNICO (ver o comentário lá) — sem ele a frase segue para o
+    // caminho normal e reprova pelo motivo de sempre, nunca inventa dono.
+    // (30/08/2026)
+    for suffix in [" they control", " that player controls"] {
+        if let Some(head) = phrase.strip_suffix(suffix) {
+            if let Some(who) = player_count_antecedent() {
+                return (head.trim(), Some(who));
+            }
         }
     }
     (phrase, None)

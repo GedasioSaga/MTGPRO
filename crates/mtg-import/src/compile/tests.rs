@@ -6177,31 +6177,19 @@ fn conjunto_destroyed_this_way_ainda_fora_de_escopo() {
     );
 }
 
-/// "for each untapped land **that player** controls" (Mana Cache) e "the
-/// number of cards in **their** hand" / "untapped lands **they** control"
-/// (Viseling, Power Surge, Citadel of Pain, Rackling — todas do mesmo ciclo
-/// "upkeep de X, ~ causa dano a X igual à contagem que X mesmo controla"): a
-/// VÍTIMA "that player" já resolve para `PlayerRef::TriggerPlayer`
-/// (`selector.rs::parse_player_phrase`, gated por `Targets::in_trigger_body`),
-/// mas o DONO de um conjunto contado por `amount::count_of`
-/// (`ZONE_SUFFIXES`) e por `selector.rs::strip_owner` só conhece "you"/"an
-/// opponent" — não tem entrada para o PRONOME "that player"/"they"/"their".
-///
-/// Recusado de propósito, não por preguiça: `parse_amount`/`count_of` não
-/// recebem `&Targets`, então não têm como saber se estão dentro de um corpo
-/// de gatilho (o mesmo problema que motivou os thread-locals
-/// `CHOSEN_NUMBER_SOURCE`/`TRIGGER_AMOUNT_SOURCE` em `amount.rs`) — e mesmo
-/// COM esse sinal, "they" pode legitimamente apontar para um jogador
-/// diferente do disparo ("target player discards a card, then draws a card
-/// for each land they control" aponta para o ALVO, não para o gatilho).
-/// Resolver os dois casos com segurança pede uma âncora de antecedente que
-/// `resolve_trigger_anaphora` (selector.rs) só cobre para OBJETO, nunca para
-/// JOGADOR — capacidade nova, fora desta costura.
-///
-/// Endereço: `crates/mtg-import/src/compile/amount.rs` (`ZONE_SUFFIXES` e
-/// `count_of`) e `crates/mtg-import/src/compile/selector.rs::strip_owner`.
+/// "the number of cards in **their** hand" (Viseling) — a VÍTIMA "that
+/// player" já resolvia para `PlayerRef::TriggerPlayer`
+/// (`selector.rs::parse_player_phrase`, gated por `Targets::in_trigger_body`);
+/// o que faltava era o DONO do conjunto contado (`amount::count_of` via a
+/// nova família de sufixo "in their hand", e `selector.rs::strip_owner` via
+/// "they control"/"that player controls") reconhecer o PRONOME. Rodada 16:
+/// `selector::push_player_count_antecedent`, ligado por
+/// `trigger::parse_triggered` para o corpo inteiro (o pronome aponta por
+/// padrão para quem disparou) e sombreado por
+/// `effect_player::parse_player_sentence` quando a própria frase escolhe um
+/// sujeito mais específico (ver os dois testes abaixo).
 #[test]
-fn pronome_that_player_they_their_como_dono_de_contagem_ainda_fora_de_escopo() {
+fn their_como_dono_de_contagem_retoma_quem_disparou() {
     let c = card(
         "Viseling",
         "Creature \u{2014} Horror",
@@ -6209,10 +6197,185 @@ fn pronome_that_player_they_their_como_dono_de_contagem_ainda_fora_de_escopo() {
         "At the beginning of each opponent's upkeep, this creature deals X damage to that player, where X is the number of cards in their hand minus 4.",
     );
     let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let (_, ability) = out
+        .def
+        .triggered()
+        .find(|(_, a)| matches!(a.trigger, TriggerCondition::BeginningOfUpkeep(PlayerRef::Opponents)))
+        .expect("gatilho de upkeep de oponente");
+    assert_eq!(
+        ability.effect,
+        Effect::DealDamageToPlayer {
+            amount: Value::Sub(
+                Box::new(Value::CardsInHandOf(PlayerRef::TriggerPlayer)),
+                Box::new(Value::Const(4)),
+            ),
+            player: PlayerRef::TriggerPlayer,
+        }
+    );
+}
+
+/// "untapped lands **they** control" (Citadel of Pain) — mesmo ciclo de
+/// Viseling, agora com o dono do lado de `strip_owner` ("they control", não
+/// "in ... hand") e sem subtração: prova que o antecedente de gatilho
+/// alcança as DUAS famílias (`amount::count_of` e `selector::strip_owner`),
+/// não só a que Viseling exercita.
+#[test]
+fn they_control_como_dono_de_contagem_retoma_quem_disparou() {
+    let c = card(
+        "Citadel of Pain",
+        "Enchantment",
+        "{3}",
+        "At the beginning of each player's end step, this enchantment deals X damage to that player, where X is the number of untapped lands they control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let (_, ability) = out
+        .def
+        .triggered()
+        .find(|(_, a)| matches!(a.trigger, TriggerCondition::BeginningOfEndStep(PlayerRef::Each)))
+        .expect("gatilho de fim de passo de cada jogador");
+    assert_eq!(
+        ability.effect,
+        Effect::DealDamageToPlayer {
+            amount: Value::Count(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::And(vec![Filter::Untapped, Filter::HasType(CardType::Land)]),
+                owner_scope: Some(PlayerRef::TriggerPlayer),
+                max: None,
+            }),
+            player: PlayerRef::TriggerPlayer,
+        }
+    );
+}
+
+/// "for each untapped land **that player** controls" (Mana Cache) — o
+/// antecedente não está preso a "that player" como VÍTIMA de dano; aqui quem
+/// recebe o marcador é a própria fonte ("this enchantment"), e "that player"
+/// aparece só dentro da cláusula de contagem. Prova que o antecedente de
+/// gatilho é lido também por `effect_object::counter_effect`, não só por
+/// `effect::damage`.
+#[test]
+fn that_player_controls_dentro_de_clausula_de_marcador() {
+    let c = card(
+        "Mana Cache",
+        "Enchantment",
+        "{4}",
+        "At the beginning of each player's end step, put a charge counter on this enchantment for each untapped land that player controls.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let (_, ability) = out
+        .def
+        .triggered()
+        .find(|(_, a)| matches!(a.trigger, TriggerCondition::BeginningOfEndStep(PlayerRef::Each)))
+        .expect("gatilho de fim de passo de cada jogador");
+    assert_eq!(
+        ability.effect,
+        Effect::AddCounters {
+            target: ObjRef::SelfObject,
+            kind: CounterKind::Charge,
+            count: Value::Count(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::And(vec![Filter::Untapped, Filter::HasType(CardType::Land)]),
+                owner_scope: Some(PlayerRef::TriggerPlayer),
+                max: None,
+            }),
+        }
+    );
+}
+
+/// "target player loses 1 life for each tapped artifact **they** control"
+/// (Burden of Greed, texto real, 30/08/2026) — mágica SOLTA, sem gatilho
+/// nenhum: o antecedente aqui não pode vir de `trigger::parse_triggered`
+/// (nunca roda para mágica), e sim do SUJEITO já resolvido desta frase
+/// (`effect_player::parse_player_sentence` liga `PlayerRef::Target(0)`, o
+/// jogador-alvo escolhido). Prova que o antecedente de sujeito funciona
+/// mesmo fora de qualquer corpo de gatilho.
+#[test]
+fn they_control_retoma_o_sujeito_de_uma_magica_solta() {
+    let c = card(
+        "Fake Burden of Greed",
+        "Sorcery",
+        "{2}{B}",
+        "Target player loses 1 life for each tapped artifact they control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::LoseLife {
+            amount: Value::Count(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::And(vec![Filter::Tapped, Filter::HasType(CardType::Artifact)]),
+                owner_scope: Some(PlayerRef::Target(0)),
+                max: None,
+            }),
+            player: PlayerRef::Target(0),
+        })
+    );
+}
+
+// -----------------------------------------------------------------------
+// Anáfora de JOGADOR ("they"/"their"/"that player") — recusadas de
+// propósito, com endereço.
+// -----------------------------------------------------------------------
+
+/// "the number of untapped lands **they controlled at the beginning of this
+/// turn**" (Power Surge) — mesmo ciclo de Citadel of Pain, mas com um
+/// SEGUNDO bloqueador: passado + retrato histórico de um instante que já
+/// virou turno anterior. `strip_owner`/`count_of` só leem o CONTROLE ATUAL
+/// (`engine/query.rs` não guarda snapshot de posse por turno); aceitar o
+/// pronome aqui e ignorar "at the beginning of this turn" contaria terras
+/// DE AGORA, um número diferente do que a carta pede sempre que alguém jogou
+/// ou perdeu uma terra durante o turno — carta jogável MENTINDO, não uma
+/// aproximação aceitável. Endereço: nenhum `ZoneScope`/`Filter` do IR
+/// (`crates/mtg-core/src/ir.rs`) carrega "como estava no início do turno";
+/// precisaria de um registro histórico que o motor não tem hoje.
+#[test]
+fn controlled_at_the_beginning_of_this_turn_ainda_fora_de_escopo() {
+    let c = card(
+        "Power Surge",
+        "Enchantment",
+        "{2}{R}{R}",
+        "At the beginning of each player's upkeep, this enchantment deals X damage to that player, where X is the number of untapped lands they controlled at the beginning of this turn.",
+    );
+    let out = compile_card(&c, 0);
     assert!(
         !out.playable,
-        "pronome 'their'/'they' como dono de conjunto contado ainda não \
-         resolve; motivo: {:?}",
+        "retrato histórico de posse ('at the beginning of this turn') não \
+         existe no motor; motivo: {:?}",
+        out.reason
+    );
+}
+
+/// "each opponent loses 1 life for each creature **they** control"
+/// (Netherborn Phalanx, texto real, 30/08/2026) — o SUJEITO "each opponent"
+/// é um CONJUNTO (`PlayerRef::Opponents`), não um jogador só. O motor
+/// calcula o `Value` da quantidade UMA VEZ (`engine/resolve.rs::value_of`) e
+/// aplica o MESMO número a todo jogador de `players_of` — "cada oponente
+/// perde vida IGUAL AO QUE ELE MESMO controla" pede uma conta por jogador
+/// que o motor não faz. Aceitar o pronome aqui daria o número de UM oponente
+/// (o antecedente que `strip_owner` resolvesse) para TODOS — em mesa de mais
+/// de dois, errado e silencioso. `push_player_count_antecedent`
+/// (`selector.rs`) filtra `PlayerRef::Opponents`/`Each` para `None` de
+/// propósito; este teste prova que o filtro realmente barra, não só que
+/// existe. Endereço: `engine/resolve.rs` (`Effect::LoseLife`/`GainLife`/dano
+/// em massa precisariam avaliar o `Value` uma vez POR jogador de
+/// `players_of`, não uma vez só) — capacidade de motor, fora desta costura.
+#[test]
+fn each_opponent_como_sujeito_nao_vira_dono_de_contagem() {
+    let c = card(
+        "Netherborn Phalanx",
+        "Creature \u{2014} Zombie Berserker",
+        "{4}{B}",
+        "When this creature enters, each opponent loses 1 life for each creature they control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "'each opponent' como sujeito não pode virar dono de contagem \
+         (motor calcula o valor uma vez só); motivo: {:?}",
         out.reason
     );
 }
