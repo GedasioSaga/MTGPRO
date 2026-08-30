@@ -112,7 +112,17 @@ fn handle_event(game: &mut Game, event: &GameEvent) {
                 None => &[],
             },
         };
-        for (ability_index, printed_ability) in printed.iter().enumerate() {
+        // Habilidade CITADA concedida por outra coisa (CR 613.6, rodada 17) —
+        // Aura/Equipamento que anexa a este objeto, ou efeito de resolução com
+        // duração travada. `Game::granted_abilities` é a metade barata de
+        // `abilities_of` (ver o comentário lá): `Vec::new()` sem alocar no
+        // caso comum de não haver concessão nenhuma, então este laço continua
+        // pagando só o custo de antes para a esmagadora maioria dos objetos.
+        // Índice CONTINUA depois do impresso — mesmo contrato de `abilities_of`,
+        // e é o que faz `once_per_turn`/`ability_uses` não colidir entre as
+        // duas listas.
+        let granted = game.granted_abilities(source);
+        for (ability_index, printed_ability) in printed.iter().chain(granted.iter()).enumerate() {
             // A palavra-chave É a habilidade disparada (CR 702.21b): ela entra
             // aqui pela mesma porta da habilidade escrita, com o índice da
             // própria palavra-chave, e não por um segundo caminho de disparo.

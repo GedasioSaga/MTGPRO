@@ -1268,15 +1268,27 @@ fn ability_of_item(
         .filter(|abilities| !abilities.is_empty());
     // Mesma regra de `Game::abilities_of`: ficha com corpo próprio é a
     // autoridade sobre ela inteira, e não só sobre os índices que preencheu.
-    match token_body {
-        Some(abilities) => abilities.get(index as usize).cloned(),
-        None => game
-            .db
-            .face(item.card, item.face)?
-            .abilities
-            .get(index as usize)
-            .cloned(),
+    let printed: &[Ability] = match token_body {
+        Some(abilities) => abilities,
+        None => match game.db.face(item.card, item.face) {
+            Some(def) => &def.abilities,
+            None => &[],
+        },
+    };
+    if let Some(ability) = printed.get(index as usize) {
+        return Some(ability.clone());
     }
+    // Índice além do impresso: habilidade CONCEDIDA inteira (CR 613.6, rodada
+    // 17) — Aura/Equipamento que anexa a `source`, ou efeito de resolução com
+    // duração travada. `Game::abilities_of`/`granted_abilities` sempre a
+    // apendam DEPOIS das impressas (mesmo contrato de índice estável que
+    // `cast::collect_activation_actions` usou para oferecer esta ativação em
+    // primeiro lugar); sem este braço, o item ia para a pilha com um índice
+    // válido na oferta e "habilidade X não existe mais" na resolução — a
+    // ativação desaparecia em silêncio, sem pagar de volta o custo nem
+    // avisar por que não fez nada.
+    let granted_index = (index as usize).checked_sub(printed.len())?;
+    game.granted_abilities(source).into_iter().nth(granted_index)
 }
 
 fn activated_ability(
@@ -1323,7 +1335,7 @@ fn spell_destination(game: &Game, object: ObjectId, owner: PlayerId) -> ZoneId {
         .last_known
         .get(&object)
         .is_some_and(|last| last.zone.kind == crate::zone::ZoneKind::Graveyard);
-    if veio_do_cemiterio && derived::has_flashback(game.abilities_of(object)) {
+    if veio_do_cemiterio && derived::has_flashback(&game.abilities_of(object)) {
         return ZoneId::EXILE;
     }
     ZoneId::graveyard(owner)

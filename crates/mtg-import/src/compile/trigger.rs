@@ -783,6 +783,9 @@ fn retarget_to_trigger_source(effect: Effect) -> Effect {
         GrantKeywords { target, keywords, duration } => {
             GrantKeywords { target: retarget_obj(target), keywords, duration }
         }
+        GrantAbility { target, ability, duration } => {
+            GrantAbility { target: retarget_obj(target), ability, duration }
+        }
         LoseKeywords { target, keywords, duration } => {
             LoseKeywords { target: retarget_obj(target), keywords, duration }
         }

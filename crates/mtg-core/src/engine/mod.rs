@@ -531,19 +531,16 @@ impl Game {
         self.db.face(state.card, state.face)
     }
 
-    /// Habilidades impressas neste objeto — as da carta, ou as da ficha.
-    ///
-    /// Segundo funil, irmão de `def_of`: quem pergunta "o que este objeto sabe
-    /// fazer?" pergunta aqui. A ficha não tem entrada no catálogo, então
-    /// `def_of` devolve `None` para ela e todo corpo que a ficha carregasse
-    /// ficaria invisível ao motor — é exatamente o que impedia Treasure e Food
-    /// de existirem.
+    /// Habilidades IMPRESSAS neste objeto — as da carta, ou as da ficha. Não
+    /// enxerga concessão nenhuma (rodada 17): quem quer o quadro completo
+    /// pergunta a `abilities_of`, logo abaixo. Privada de propósito — o resto
+    /// do motor tem de passar pelo funil único, nunca por este atalho.
     ///
     /// Quando o `TokenSpec` traz habilidades, é ele a autoridade: a ficha é
     /// literal (CR 111.1) e o que está impresso nela não vem de carta nenhuma.
     /// Spec sem habilidade continua caindo na carta de mesmo nome, que é o que
     /// faz a ficha com nome de carta real herdar o corpo dela.
-    pub fn abilities_of(&self, id: ObjectId) -> &[crate::card::Ability] {
+    fn printed_abilities(&self, id: ObjectId) -> &[crate::card::Ability] {
         const NONE: &[crate::card::Ability] = &[];
         let Some(state) = self.state.object(id) else { return NONE };
         if let Some(spec) = state.token_spec.as_deref() {
@@ -555,6 +552,97 @@ impl Game {
             Some(def) => &def.abilities,
             None => NONE,
         }
+    }
+
+    /// Habilidades que valem para este objeto AGORA: as impressas
+    /// (`printed_abilities`) mais toda habilidade CITADA que outra coisa lhe
+    /// concedeu inteira (CR 613.6, rodada 17) — não só palavra-chave, que já
+    /// vivia em `characteristics().keywords` desde antes. Sem isto, "enchanted
+    /// creature has "<ability>"" e "target creature gains "<ability>" until
+    /// end of turn" compilavam (rodada 16 já sabia ler a citação) e o motor
+    /// não tinha onde guardar o resultado — a carta virava jogável MENTINDO.
+    ///
+    /// Segundo funil, irmão de `def_of`: quem enumera ou resolve habilidade
+    /// (cast, replacement) já passa por aqui, então ganha a concessão de
+    /// graça. Exceção conhecida: `triggers::handle_event` continua lendo o
+    /// catálogo direto por desempenho (evita clonar a lista IMPRESSA a cada
+    /// objeto a cada evento) e chama só `granted_abilities` (abaixo) por cima
+    /// — mesma concessão, sem pagar o clone que não precisa pagar.
+    ///
+    /// Índice ESTÁVEL: concedidas entram sempre DEPOIS das impressas, então
+    /// nenhum índice já gravado (`ability_uses`, `once_per_turn`,
+    /// `ManaSourceChoice::ability_index`) muda de posição quando uma
+    /// concessão aparece ou desaparece de um turno para o outro.
+    ///
+    /// Duas fontes, na ordem em que o motor as descobre:
+    ///   1. `state.continuous` — "gains ... until end of turn" (CR 611.2c):
+    ///      lista de afetados já explícita, não avalia seletor nenhum.
+    ///   2. Aura/Equipamento anexado a `id` — "has" (CR 613.6): checagem
+    ///      ESTRUTURAL por `attached_to`, não pelo avaliador geral de seletor.
+    ///      `query::matches_selector` chama `characteristics()` para QUALQUER
+    ///      filtro, até o estrutural `AttachedHost` (`query.rs::matches_filter_at`
+    ///      monta a característica antes de olhar qual filtro é); e
+    ///      `abilities_of` é chamado de dentro de `layers::collect_static_mods`,
+    ///      que roda para cada permanente do campo a cada consulta de
+    ///      característica. Reentrar em `characteristics()` dali multiplicaria
+    ///      esse custo por permanente, e o guard de profundidade de
+    ///      `layers.rs` foi pensado para OUTRO ciclo (estática que consulta a
+    ///      si mesma), não para este. Por isso só a forma EXATA que o
+    ///      compilador emite é aceita — `Selector::battlefield(Filter::AttachedHost)`
+    ///      com `Condition::Always` — comparada por igualdade estrutural, que
+    ///      não pergunta nada ao resto do jogo.
+    ///
+    /// Retorna posse (`Vec`), não fatia: as duas fontes de concessão não têm
+    /// como compartilhar armazenamento contíguo com a lista impressa. O clone
+    /// é o preço — já pago hoje por `cast`/`replacement`, que clonavam a
+    /// habilidade escolhida antes de mutar o jogo.
+    pub fn abilities_of(&self, id: ObjectId) -> Vec<crate::card::Ability> {
+        let mut out = self.printed_abilities(id).to_vec();
+        out.extend(self.granted_abilities(id));
+        out
+    }
+
+    /// Só a METADE concedida do que `abilities_of` devolve — as duas fontes
+    /// descritas lá, sem a lista impressa na frente. `Vec::new()` sem alocar
+    /// no caso (esmagadoramente comum) de `id` não ter concessão nenhuma.
+    ///
+    /// Existe separada de `abilities_of` só para `triggers::handle_event`:
+    /// aquele laço roda para **todo** objeto a cada evento, e clonar a lista
+    /// IMPRESSA inteira ali (às vezes vários parágrafos) a cada chamada seria
+    /// pagar de novo o custo que o comentário histórico daquele arquivo já
+    /// evita. A metade concedida é o único pedaço que `abilities_of` calcula
+    /// e que `handle_event` não tinha como enxergar do catálogo compartilhado.
+    pub(crate) fn granted_abilities(&self, id: ObjectId) -> Vec<crate::card::Ability> {
+        let mut out = Vec::new();
+
+        for eff in &self.state.continuous {
+            if !eff.affected.contains(&id) || !layers::effect_source_present(self, eff) {
+                continue;
+            }
+            if let crate::ir::StaticModRuntime::GrantAbility(ability) = &eff.modification {
+                out.push((**ability).clone());
+            }
+        }
+
+        let expected_affects = crate::ir::Selector::battlefield(crate::ir::Filter::AttachedHost);
+        for attacher in turn::zone_objects(self, crate::zone::ZoneId::BATTLEFIELD) {
+            let Some(astate) = self.state.object(attacher) else { continue };
+            if astate.attached_to != Some(id) {
+                continue;
+            }
+            for ability in self.printed_abilities(attacher) {
+                let crate::card::Ability::Static(sa) = ability else { continue };
+                let crate::card::StaticMod::GrantAbility(inner) = &sa.modification else {
+                    continue;
+                };
+                if sa.condition != crate::ir::Condition::Always || sa.affects != expected_affects {
+                    continue;
+                }
+                out.push((**inner).clone());
+            }
+        }
+
+        out
     }
 
     pub fn card_name(&self, id: ObjectId) -> String {

@@ -27,6 +27,7 @@ use super::selector::{
     qualifier_power_or_toughness, subtype_of,
 };
 use super::text::{capitalize, color_by_name, trim_for_reason};
+use super::token_body;
 
 /// Corta o prefixo "descend {n} — " de um parágrafo, se houver.
 ///
@@ -298,6 +299,48 @@ pub(super) fn grant_keywords(lower: &str, original: &str) -> Parsed<Vec<Ability>
                 return Ok(vec![build(affects, StaticMod::GrantKeywords(kws), original)]);
             }
         }
+    }
+    Ok(Vec::new())
+}
+
+/// "Enchanted creature has "<ability>"." / "Enchanted permanent has
+/// "<ability>"." / "Enchanted land has "<ability>"." / "Equipped creature has
+/// "<ability>"." (CR 613.6, rodada 17) — concede a habilidade CITADA inteira,
+/// não só palavra-chave: [`grant_keywords`] (acima) cobre a citação que é
+/// LISTA de palavra-chave; esta cobre a citação que é parágrafo de permanente
+/// de verdade (estática, ativada, disparada, substituição). As duas nunca
+/// disputam a mesma carta: `parse_keyword_line` reprova qualquer citação que
+/// tenha dois-pontos ou vírgula de gatilho, e é sempre a primeira a tentar
+/// (ordem em `STATIC_RULES`).
+///
+/// Restrita à forma EXATA "enchanted creature/permanent/land"/"equipped
+/// creature" — a mesma lista fechada de sujeito que [`grant_keywords`] aceita
+/// sem passar por `parse_selector_phrase` — porque é a única forma que
+/// `Game::abilities_of` (engine/mod.rs) reconhece ESTRUTURALMENTE, olhando
+/// `attached_to` direto, sem reentrar no avaliador geral de seletor. "Creatures
+/// you control have "<ability>"" (Anthem) fica de fora de propósito: exigiria
+/// avaliar seletor de verdade, e isso arrisca reentrar em `characteristics()`
+/// a partir de dentro do próprio `collect_static_mods` — ver o mapa no
+/// relatório da rodada 17. Citação que compila para mais de UMA habilidade
+/// também fica de fora: `StaticMod::GrantAbility` carrega uma só.
+pub(super) fn grant_ability_citation(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    for connector in [" has ", " have "] {
+        let Some((subject, tail)) = lower.split_once(connector) else { continue };
+        if !matches!(
+            subject,
+            "enchanted creature" | "enchanted permanent" | "enchanted land" | "equipped creature"
+        ) {
+            continue;
+        }
+        let Some(Ok(mut abilities)) = token_body::parse_granted_ability(tail) else {
+            continue;
+        };
+        if abilities.len() != 1 {
+            continue;
+        }
+        let ability = abilities.remove(0);
+        let affects = Selector::battlefield(Filter::AttachedHost);
+        return Ok(vec![build(affects, StaticMod::GrantAbility(Box::new(ability)), original)]);
     }
     Ok(Vec::new())
 }
@@ -1429,6 +1472,12 @@ fn filtro_mora_em_affects(modification: &StaticMod) -> bool {
         | StaticMod::CantBeBlockedExceptBy(_)
         | StaticMod::CostReduction(_, _)
         | StaticMod::CostIncrease(_, _) => false,
+        // `affects` de `GrantAbility` é sempre a forma FIXA
+        // `Selector::battlefield(Filter::AttachedHost)` (ver
+        // `grant_ability_citation`) — "enchanted creature of the chosen type"
+        // não é frase que o oráculo escreve, e o sentinela não tem onde entrar
+        // ali sem quebrar a checagem estrutural que `Game::abilities_of` faz.
+        StaticMod::GrantAbility(_) => false,
     }
 }
 

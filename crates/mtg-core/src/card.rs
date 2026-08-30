@@ -215,6 +215,24 @@ pub enum StaticMod {
     /// Camada 6 — concede habilidade.
     GrantKeywords(Vec<Keyword>),
     LoseKeywords(Vec<Keyword>),
+    /// CR 613.6 — concede a `affects` a habilidade CITADA inteira, não só uma
+    /// palavra-chave (rodada 17): "Enchanted creature has "<ability>"." /
+    /// "Equipped creature has "<ability>"." A habilidade pode ser qualquer
+    /// variante de [`Ability`] — estática, ativada, disparada, substituição —
+    /// exatamente como se estivesse impressa no permanente que a recebe.
+    ///
+    /// `affects` é sempre `Selector::battlefield(Filter::AttachedHost)`, sem
+    /// escopo de dono: é a forma ESTRUTURAL que `Game::abilities_of`
+    /// reconhece direto por `attached_to`, sem passar pelo avaliador geral de
+    /// seletor (que reentraria em `characteristics()` — ver o comentário de
+    /// `abilities_of` em `engine/mod.rs`). Por isso esta variante NÃO participa
+    /// do sistema de camadas (`engine/layers.rs` a ignora com `continue`): quem
+    /// a lê é `abilities_of`, não `ModKind`/`apply`.
+    ///
+    /// `Box` porque `Ability` é maior que o resto de `StaticMod` somado —
+    /// sem ele todo `StaticMod` cresceria para caber o maior variante de
+    /// `Ability`, mesmo nos 99% dos casos que não são esta variante.
+    GrantAbility(Box<Ability>),
     /// Camada 5 — muda cor.
     SetColors(Vec<crate::mana::Color>),
     /// Camada 4 — muda tipo.

@@ -484,7 +484,7 @@ pub fn color_pool(game: &Game, pool: &ColorPool, ctx: &EvalCtx) -> ColorSet {
 /// produzir" é potencial, não disponibilidade neste instante.
 fn producible_colors(game: &Game, obj: ObjectId) -> ColorSet {
     let mut out = ColorSet::COLORLESS;
-    for (_, ability) in crate::card::mana_abilities(game.abilities_of(obj)) {
+    for (_, ability) in crate::card::mana_abilities(&game.abilities_of(obj)) {
         // `match` sem braço curinga de propósito: variante nova de
         // `ManaProduction` tem de parar o compilador aqui, porque um curinga
         // silencioso escolheria por omissão e o erro só apareceria em partida.

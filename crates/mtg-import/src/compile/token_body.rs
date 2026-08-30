@@ -94,6 +94,31 @@ pub(super) fn parse_keyword_and_quoted_ability(
     Some((keywords, abilities))
 }
 
+/// Habilidade citada entre aspas concedida a um permanente que JÁ EXISTE em
+/// campo (rodada 17, CR 613.6) — "Enchanted creature has "<ability>".",
+/// "Equipped creature has "<ability>".", "Target creature gains "<ability>"
+/// until end of turn." Irmã de [`parse_quoted_ability`] (que compila o corpo
+/// de uma FICHA nova), mas sem a troca "this token" -> "~": aqui o texto já
+/// chega com "~" pronto, porque `text::SELF_PHRASES` normaliza "this
+/// creature"/"this permanent"/"this land"/"this artifact" no oráculo INTEIRO
+/// antes de qualquer reconhecedor rodar (ver o cabeçalho de `compile/text.rs`)
+/// — refazer a troca aqui seria inócuo na pior hipótese, nunca necessário.
+///
+/// `None` pela mesma razão de [`parse_quoted_ability`]: `list` que não é uma
+/// citação única e fechada, ou corpo vazio.
+pub(super) fn parse_granted_ability(list: &str) -> Option<Parsed<Vec<Ability>>> {
+    let quoted = list.trim().strip_prefix('"')?.strip_suffix('"')?;
+    if quoted.contains('"') {
+        return None;
+    }
+    let body = quoted.trim_end_matches('.').trim();
+    if body.is_empty() {
+        return None;
+    }
+    let original = capitalize(body);
+    Some(parse_permanent_paragraph(body, &original))
+}
+
 /// Núcleo compartilhado por [`parse_quoted_ability`] e
 /// [`parse_keyword_and_quoted_ability`]: recebe o texto JÁ sem as aspas
 /// externas e devolve o `Vec<Ability>` que ele compila, ou `None` quando o

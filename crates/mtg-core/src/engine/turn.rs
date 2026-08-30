@@ -925,7 +925,7 @@ fn move_object_inner(
     // retrato de saída do campo, que é o que CR 603.6d usa.
     if from.kind == ZoneKind::Graveyard
         && to.kind == ZoneKind::Stack
-        && super::derived::has_flashback(game.abilities_of(obj))
+        && super::derived::has_flashback(&game.abilities_of(obj))
     {
         capture_last_known(game, obj, from);
     }

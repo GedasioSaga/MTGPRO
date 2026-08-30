@@ -338,7 +338,7 @@ pub fn block_restrictions(game: &Game, attacker: ObjectId) -> Vec<Filter> {
         let Some(sstate) = game.state.object(src) else { continue };
         let ctx = EvalCtx::for_source(src, sstate.controller);
         let chosen = sstate.chosen_creature_type();
-        for (_, ability) in crate::card::static_abilities(game.abilities_of(src)) {
+        for (_, ability) in crate::card::static_abilities(&game.abilities_of(src)) {
             let StaticMod::CantBeBlockedExceptBy(filter) = &ability.modification else {
                 continue;
             };
@@ -396,6 +396,11 @@ fn collect_runtime_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
             StaticModRuntime::DoesNotUntap => ModKind::DoesNotUntap,
             StaticModRuntime::SetPT(p, t) => ModKind::SetPT(*p, *t),
             StaticModRuntime::ModifyPT(p, t) => ModKind::ModifyPT(*p, *t),
+            // Concessão de HABILIDADE inteira (rodada 17) não é camada de
+            // característica — não há campo em `Characteristics` para "este
+            // objeto agora sabe fazer X". Quem a lê é `Game::abilities_of`,
+            // direto de `state.continuous`, sem passar por aqui.
+            StaticModRuntime::GrantAbility(_) => continue,
             // `Characteristics` não tem campo para a exceção do bloqueio: ela é
             // um predicado sobre o bloqueador, não um booleano sobre o atacante.
             // Quem a lê é `block_restrictions`, logo abaixo.
@@ -462,7 +467,7 @@ fn collect_static_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
         // por isso é lido aqui e não no objeto testado.
         let chosen = sstate.chosen_creature_type();
 
-        for (index, ability) in crate::card::static_abilities(game.abilities_of(src)) {
+        for (index, ability) in crate::card::static_abilities(&game.abilities_of(src)) {
             if !query::eval_condition(game, &ability.condition, &ctx) {
                 continue;
             }
@@ -506,6 +511,12 @@ fn collect_static_mods(game: &Game, id: ObjectId, out: &mut Vec<LayerMod>) {
                 // CR 601.2f — modificador de custo não é camada; é resolvido em
                 // `cast::spell_total_cost` na hora de montar o custo total.
                 StaticMod::CostReduction(_, _) | StaticMod::CostIncrease(_, _) => continue,
+                // Concessão de HABILIDADE inteira (rodada 17, CR 613.6) não é
+                // camada de característica — ver comentário gêmeo em
+                // `collect_runtime_mods`. `Game::abilities_of` a lê direto,
+                // olhando `attached_to` estruturalmente (Aura/Equipamento), sem
+                // reentrar em `characteristics()` através deste laço.
+                StaticMod::GrantAbility(_) => continue,
             };
             out.push(LayerMod {
                 layer: kind.layer(),

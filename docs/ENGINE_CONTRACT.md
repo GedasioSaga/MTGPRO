@@ -55,14 +55,26 @@ em `ids.rs` retornando `PlayerId(0)` se ainda não existir.
 ```rust
 /// A face que o objeto mostra agora. Nunca ler `db.get(state.card)` direto.
 pub fn def_of(&self, id: ObjectId) -> Option<&CardDef>;
-/// As habilidades impressas no objeto. Ficha não tem `CardDef`: quando o
-/// `TokenSpec` traz habilidades, é ele a autoridade (CR 111.1). Spec sem
-/// habilidade cai na carta de mesmo nome.
-pub fn abilities_of(&self, id: ObjectId) -> &[Ability];
+/// Impressas + toda habilidade CITADA concedida inteira (CR 613.6, rodada
+/// 17) — Aura/Equipamento anexado ("has") e efeito de resolução com duração
+/// travada ("gains ... until end of turn"). Concedidas SEMPRE depois das
+/// impressas (índice estável). Devolve posse (`Vec`), não fatia: as duas
+/// fontes de concessão não compartilham armazenamento com a lista impressa.
+pub fn abilities_of(&self, id: ObjectId) -> Vec<Ability>;
+/// Só a metade concedida de `abilities_of`, sem clonar a impressa por cima —
+/// usada por `triggers::handle_event`, que já lê a impressa direto do
+/// catálogo por desempenho.
+pub(crate) fn granted_abilities(&self, id: ObjectId) -> Vec<Ability>;
 ```
 
 Quem enumera ou resolve habilidade passa por `abilities_of`; `crate::card` expõe
-`mana_abilities`/`activated_abilities`/`triggered_abilities` sobre a fatia devolvida.
+`mana_abilities`/`activated_abilities`/`triggered_abilities` sobre a fatia devolvida
+(`&game.abilities_of(id)`, já que agora é posse, não fatia emprestada).
+
+Duas exceções que NÃO passam por `abilities_of` — cada uma precisou do fallback
+`granted_abilities` por cima para não regredir na rodada 17: `triggers::handle_event`
+(varre todo objeto a cada evento) e `stack::ability_of_item` (resolve pelo retrato de
+`item.card`/`item.face`, não pelo estado atual — sobrevive a fonte mudar de face/zona).
 
 ## `engine/layers.rs` — CR 613
 

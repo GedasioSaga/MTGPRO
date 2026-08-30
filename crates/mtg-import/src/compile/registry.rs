@@ -157,6 +157,7 @@ pub(super) const STATIC_RULES: &[StaticRule] = &[
     static_ability::pt_bonus_per_selector,
     static_ability::set_pt,
     static_ability::grant_keywords,
+    static_ability::grant_ability_citation,
     static_ability::cant_block,
     static_ability::cant_attack,
     static_ability::cant_be_blocked,

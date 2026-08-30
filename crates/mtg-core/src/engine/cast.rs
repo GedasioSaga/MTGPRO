@@ -375,7 +375,7 @@ fn collect_sources(game: &Game, player: PlayerId, exclude: Option<ObjectId>) -> 
             .map(|c| c.type_line.has_supertype(Supertype::Snow))
             .unwrap_or(false);
 
-        for (index, ability) in crate::card::mana_abilities(game.abilities_of(obj)) {
+        for (index, ability) in crate::card::mana_abilities(&game.abilities_of(obj)) {
             let (mana_part, _) = split_cost(&ability.cost);
             if !mana_part.is_empty() {
                 continue;
@@ -1368,7 +1368,7 @@ fn flashback_symbols(
     if face != 0 || !matches!(from, Some(z) if z.kind == ZoneKind::Graveyard) {
         return None;
     }
-    let cost = derived::flashback_cost(game.abilities_of(object))?;
+    let cost = derived::flashback_cost(&game.abilities_of(object))?;
     let (symbols, _) = split_cost(&cost);
     Some(symbols)
 }
@@ -1488,7 +1488,7 @@ fn origin_faces(game: &Game, player: PlayerId, object: ObjectId) -> Vec<u8> {
     // CR 702.34a — flashback é permissão de lançar do cemitério, e sempre pela
     // face da frente: a palavra-chave só aparece em instantâneo e feitiço de
     // uma face só.
-    if state.zone == ZoneId::graveyard(player) && derived::has_flashback(game.abilities_of(object))
+    if state.zone == ZoneId::graveyard(player) && derived::has_flashback(&game.abilities_of(object))
     {
         return vec![0];
     }
@@ -1725,7 +1725,7 @@ fn collect_activation_actions(
 ) {
     let loyalty_used = loyalty_ability_used(game, source);
 
-    for (index, ability) in crate::card::activated_abilities(game.abilities_of(source)) {
+    for (index, ability) in crate::card::activated_abilities(&game.abilities_of(source)) {
         let index = index as u16;
         if !activation_legal(
             game,
@@ -1812,7 +1812,7 @@ fn collect_mana_activation_actions(
     actions: &mut Vec<Action>,
 ) {
     let Some(state) = game.state.object(source) else { return };
-    for (index, ability) in crate::card::mana_abilities(game.abilities_of(source)) {
+    for (index, ability) in crate::card::mana_abilities(&game.abilities_of(source)) {
         let index = index as u16;
         let ctx = ctx_for(Some(source), player, 0);
         if !query::eval_condition(game, &ability.restriction, &ctx) {
@@ -1894,7 +1894,7 @@ fn mana_choice_colors(
 /// CR 606.3 — só uma por turno, por permanente.
 fn loyalty_ability_used(game: &Game, source: ObjectId) -> bool {
     let Some(state) = game.state.object(source) else { return true };
-    crate::card::activated_abilities(game.abilities_of(source)).any(|(i, a)| {
+    crate::card::activated_abilities(&game.abilities_of(source)).any(|(i, a)| {
         a.loyalty_change.is_some() && state.ability_uses.get(&(i as u16)).copied().unwrap_or(0) > 0
     })
 }

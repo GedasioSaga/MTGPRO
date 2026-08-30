@@ -818,7 +818,7 @@ fn damage_candidates(game: &Game, damage: &Damage) -> Vec<Applicable> {
         // resolve o índice (21/08/2026), e é a única que enxerga o corpo
         // impresso na ficha (CR 111.1).
         let ctx = EvalCtx::for_source(src, state.controller);
-        for (index, ability) in crate::card::replacement_abilities(game.abilities_of(src)) {
+        for (index, ability) in crate::card::replacement_abilities(&game.abilities_of(src)) {
             let ReplacementEvent::DamageWouldBeDealt(affected) = &ability.event else {
                 continue;
             };
@@ -1015,7 +1015,7 @@ fn death_candidates(game: &Game, dying: ObjectId) -> Vec<Applicable> {
         // resolve o índice (21/08/2026), e é a única que enxerga o corpo
         // impresso na ficha (CR 111.1).
         let ctx = EvalCtx::for_source(src, state.controller);
-        for (index, ability) in crate::card::replacement_abilities(game.abilities_of(src)) {
+        for (index, ability) in crate::card::replacement_abilities(&game.abilities_of(src)) {
             let ReplacementEvent::WouldDieReplace(affected) = &ability.event else {
                 continue;
             };
@@ -1157,7 +1157,7 @@ fn draw_candidates(game: &Game, player: PlayerId) -> Vec<Applicable> {
         // resolve o índice (21/08/2026), e é a única que enxerga o corpo
         // impresso na ficha (CR 111.1).
         let ctx = EvalCtx::for_source(src, state.controller);
-        for (index, ability) in crate::card::replacement_abilities(game.abilities_of(src)) {
+        for (index, ability) in crate::card::replacement_abilities(&game.abilities_of(src)) {
             let ReplacementEvent::IfWouldDraw(who) = &ability.event else {
                 continue;
             };

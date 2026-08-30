@@ -412,6 +412,15 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
             let modification = StaticModRuntime::GrantKeywords(keywords.clone());
             push_continuous(game, &objs, modification, *duration, ctx);
         }
+        // CR 613.6, rodada 17 — irmã de `GrantKeywords`, mas concede a
+        // habilidade CITADA inteira (estática, ativada, disparada ou
+        // substituição), não só palavra-chave. `Game::abilities_of` é quem lê
+        // `state.continuous` de volta para expor isso ao resto do motor.
+        Effect::GrantAbility { target, ability, duration } => {
+            let objs = objects_of(game, target, ctx);
+            let modification = StaticModRuntime::GrantAbility(ability.clone());
+            push_continuous(game, &objs, modification, *duration, ctx);
+        }
         Effect::LoseKeywords { target, keywords, duration } => {
             let objs = objects_of(game, target, ctx);
             let modification = StaticModRuntime::LoseKeywords(keywords.clone());
@@ -1711,7 +1720,7 @@ fn create_token_copy(
     controller: PlayerId,
 ) -> Option<ObjectId> {
     let base = layers::base_characteristics(game, source)?;
-    let abilities = game.abilities_of(source).to_vec();
+    let abilities = game.abilities_of(source);
 
     let mut type_line = base.type_line;
     if modifiers.not_legendary {

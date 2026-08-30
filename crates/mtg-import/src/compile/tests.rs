@@ -6704,3 +6704,160 @@ fn copy_except_three_clause_comma_list_is_rejected() {
     );
     assert!(!out.playable, "lista de três cláusulas por vírgula não é a gramática fechada aceita");
 }
+
+// ---------------------------------------------------------------------------
+// Conceder Ability inteira, não só Keyword (rodada 17, CR 613.6)
+// ---------------------------------------------------------------------------
+
+/// Squirrel Nest: "Enchant land\nEnchanted land has "{T}: Create a 1/1 green
+/// Squirrel creature token."" — Aura concede uma habilidade ATIVADA inteira
+/// ao permanente encantado, não uma palavra-chave. `StaticMod::GrantAbility`
+/// é quem carrega a citação, sempre com `affects = AttachedHost` (a forma
+/// ESTRUTURAL que `Game::abilities_of` reconhece).
+#[test]
+fn aura_grants_full_activated_ability_to_enchanted_land() {
+    let out = compile_card(
+        &card(
+            "Squirrel Nest",
+            "Enchantment — Aura",
+            "{1}{G}{G}",
+            "Enchant land\nEnchanted land has \"{T}: Create a 1/1 green Squirrel creature token.\"",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let granted = out.def.abilities.iter().find_map(|ab| match ab {
+        Ability::Static(sa) => match &sa.modification {
+            StaticMod::GrantAbility(inner) => Some((sa, inner.as_ref())),
+            _ => None,
+        },
+        _ => None,
+    });
+    let Some((sa, inner)) = granted else {
+        panic!("Squirrel Nest devia emitir StaticMod::GrantAbility: {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        sa.affects,
+        Selector::battlefield(Filter::AttachedHost),
+        "concessão de Aura tem de mirar o hospedeiro anexado, não outra coisa"
+    );
+    assert_eq!(sa.condition, Condition::Always);
+    let Ability::Activated(a) = inner else {
+        panic!("a habilidade citada é ativada, não {:?}", inner);
+    };
+    assert_eq!(a.cost, Cost::Tap, "\"{{T}}:\" é o custo inteiro, sem mais nada");
+}
+
+/// Viridian Longbow: "Equipped creature has "{T}: This creature deals 1
+/// damage to any target."\nEquip {3}" — mesma concessão, agora por
+/// Equipamento, e com autorreferência dentro da citação: "this creature" já
+/// chega virado "~" pelo normalizador global (`text::SELF_PHRASES`), então o
+/// alvo do dano continua livre ("any target") mas a FONTE do dano é quem
+/// recebe a habilidade — provado em partida em
+/// `interactions_grant_ability.rs`, não só aqui.
+#[test]
+fn equipment_grants_full_activated_ability_to_equipped_creature() {
+    let out = compile_card(
+        &card(
+            "Viridian Longbow",
+            "Artifact — Equipment",
+            "{3}",
+            "Equipped creature has \"{T}: This creature deals 1 damage to any target.\"\nEquip {3}",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let granted = out.def.abilities.iter().find_map(|ab| match ab {
+        Ability::Static(sa) if sa.affects == Selector::battlefield(Filter::AttachedHost) => {
+            match &sa.modification {
+                StaticMod::GrantAbility(inner) => Some(inner.as_ref()),
+                _ => None,
+            }
+        }
+        _ => None,
+    });
+    let Some(Ability::Activated(a)) = granted else {
+        panic!("Viridian Longbow devia conceder uma ativada: {:?}", out.def.abilities);
+    };
+    assert_eq!(a.cost, Cost::Tap);
+}
+
+/// Retraction Helix: "Until end of turn, target creature gains "{T}: Return
+/// target nonland permanent to its owner's hand."" — texto de oráculo de
+/// verdade, com a duração no PREFIXO da frase
+/// (`text::move_leading_until_end_of_turn` a move para o sufixo antes de
+/// qualquer reconhecedor rodar). Mecanismo DIFERENTE do "has": aqui é
+/// `Effect::GrantAbility`/`StaticModRuntime` (CUIDADO 1 do relatório da
+/// rodada) — duração travada em `EndOfTurn`, não "enquanto durar a fonte".
+#[test]
+fn temporary_effect_grants_full_activated_ability_until_end_of_turn() {
+    let out = compile_card(
+        &card(
+            "Retraction Helix",
+            "Instant",
+            "{U}",
+            "Until end of turn, target creature gains \"{T}: Return target nonland permanent \
+             to its owner's hand.\"",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Effect::GrantAbility { ability, duration, .. }) = &out.def.spell_effect else {
+        panic!("Retraction Helix devia compilar para Effect::GrantAbility: {:?}", out.def.spell_effect);
+    };
+    assert_eq!(*duration, Duration::EndOfTurn, "\"has\" e \"gains ... until end of turn\" NÃO são sinônimos");
+    let Ability::Activated(a) = ability.as_ref() else {
+        panic!("a habilidade citada é ativada, não {:?}", ability);
+    };
+    assert_eq!(a.cost, Cost::Tap);
+}
+
+/// Negativo: Cryptolith Rite, "Creatures you control have "{T}: Add one mana
+/// of any color."" — a mesma forma do Anthem, fora do escopo desta rodada de
+/// propósito (mapa no relatório): concederia a TODA criatura que casar um
+/// seletor geral, e `Game::abilities_of` só reconhece a forma ESTRUTURAL
+/// "enchanted X"/"equipped creature" (checagem direta por `attached_to`, sem
+/// reentrar em `characteristics()`). Sem este teste, um reconhecedor futuro
+/// que generalizasse `grant_ability_citation` por engano criaria exatamente o
+/// ciclo que o comentário de `Game::abilities_of` documenta.
+#[test]
+fn anthem_style_ability_grant_is_rejected() {
+    let out = compile_card(
+        &card(
+            "Cryptolith Rite",
+            "Enchantment",
+            "{2}{G}",
+            "Creatures you control have \"{T}: Add one mana of any color.\"",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "concessão de Ability por seletor geral (Anthem) não é suportada nesta rodada: {:?}",
+        out.reason
+    );
+}
+
+/// Negativo: Hankyu, "Equipped creature has "{T}: Put an aim counter on
+/// Hankyu" and "{T}, Remove all aim counters from Hankyu: This creature deals
+/// damage to any target equal to the number of aim counters removed this
+/// way."" — DUAS citações coladas por "and". `StaticMod::GrantAbility`
+/// carrega uma habilidade só; `token_body::parse_granted_ability` recusa
+/// aspa sobrando dentro do recorte, e `grant_ability_citation` cai no
+/// `continue` (nunca finge escolher a primeira citação e descartar a
+/// segunda).
+#[test]
+fn compound_ability_citation_is_rejected() {
+    let out = compile_card(
+        &card(
+            "Hankyu",
+            "Artifact — Equipment",
+            "{2}",
+            "Equipped creature has \"{T}: Put an aim counter on Hankyu\" and \"{T}, Remove all aim \
+             counters from Hankyu: This creature deals damage to any target equal to the number of \
+             aim counters removed this way.\"\nEquip {4}",
+        ),
+        0,
+    );
+    assert!(!out.playable, "citação composta (duas habilidades) não é suportada: {:?}", out.reason);
+}

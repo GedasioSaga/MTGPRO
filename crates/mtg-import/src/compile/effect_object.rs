@@ -1268,18 +1268,39 @@ pub(super) fn pump(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
             let Some((granted, duration)) = split_duration(rest) else {
                 continue;
             };
-            let Some(keywords) = parse_keyword_line(granted.trim()) else {
-                continue;
-            };
-            if let Some(effect) = spread_counted(subject, t, |target| Effect::GrantKeywords {
-                target,
-                keywords: keywords.clone(),
-                duration,
-            })? {
-                return Ok(Some(effect));
+            let granted = granted.trim();
+            if let Some(keywords) = parse_keyword_line(granted) {
+                if let Some(effect) = spread_counted(subject, t, |target| Effect::GrantKeywords {
+                    target,
+                    keywords: keywords.clone(),
+                    duration,
+                })? {
+                    return Ok(Some(effect));
+                }
+                let target = parse_object_phrase(subject, t)?;
+                return Ok(Some(Effect::GrantKeywords { target, keywords, duration }));
             }
-            let target = parse_object_phrase(subject, t)?;
-            return Ok(Some(Effect::GrantKeywords { target, keywords, duration }));
+            // "target creature gains "<ability>" until end of turn" (CR
+            // 613.6, rodada 17) — a citação é parágrafo de permanente de
+            // verdade, não lista de palavra-chave. Mesma disciplina de
+            // tudo-ou-nada: citação que compila para mais de UMA habilidade
+            // cai no `continue` de baixo e a frase segue para
+            // `plural_pt_bonus`/motivo genérico, porque `Effect::GrantAbility`
+            // carrega uma só.
+            if let Some(Ok(mut abilities)) = token_body::parse_granted_ability(granted) {
+                if abilities.len() == 1 {
+                    let ability = abilities.remove(0);
+                    if let Some(effect) = spread_counted(subject, t, |target| Effect::GrantAbility {
+                        target,
+                        ability: Box::new(ability.clone()),
+                        duration,
+                    })? {
+                        return Ok(Some(effect));
+                    }
+                    let target = parse_object_phrase(subject, t)?;
+                    return Ok(Some(Effect::GrantAbility { target, ability: Box::new(ability), duration }));
+                }
+            }
         }
     }
     plural_pt_bonus(s, t)

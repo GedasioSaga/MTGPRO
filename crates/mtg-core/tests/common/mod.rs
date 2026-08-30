@@ -886,14 +886,14 @@ pub fn has_keyword(game: &Game, obj: ObjectId, k: &Keyword) -> bool {
 /// Ambos leem por `Game::abilities_of`, e não pelo catálogo: ficha carrega as
 /// habilidades no `TokenSpec` e não tem `CardDef` para consultar.
 pub fn first_activated_index(game: &Game, obj: ObjectId) -> u16 {
-    let Some((index, _)) = mtg_core::card::activated_abilities(game.abilities_of(obj)).next() else {
+    let Some((index, _)) = mtg_core::card::activated_abilities(&game.abilities_of(obj)).next() else {
         panic!("'{}' não tem habilidade ativada", game.card_name(obj));
     };
     index as u16
 }
 
 pub fn has_mana_ability(game: &Game, obj: ObjectId) -> bool {
-    mtg_core::card::mana_abilities(game.abilities_of(obj)).next().is_some()
+    mtg_core::card::mana_abilities(&game.abilities_of(obj)).next().is_some()
 }
 
 /// Contexto de avaliação com fonte, controlador e alvos já escolhidos.

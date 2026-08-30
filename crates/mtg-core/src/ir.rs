@@ -920,6 +920,11 @@ pub enum Effect {
     SetPT { target: ObjRef, power: Value, toughness: Value, duration: Duration },
     GrantKeywords { target: ObjRef, keywords: Vec<Keyword>, duration: Duration },
     LoseKeywords { target: ObjRef, keywords: Vec<Keyword>, duration: Duration },
+    /// "Target creature gains "<ability>" until end of turn." (CR 613.6,
+    /// rodada 17) — concede a `target` a habilidade CITADA inteira (estática,
+    /// ativada, disparada ou substituição), não só uma palavra-chave. Irmã de
+    /// `GrantKeywords`, mesma duração travada em `push_continuous`.
+    GrantAbility { target: ObjRef, ability: Box<crate::card::Ability>, duration: Duration },
     AddCounters { target: ObjRef, kind: CounterKind, count: Value },
     RemoveCounters { target: ObjRef, kind: CounterKind, count: Value },
     CantBeBlocked { target: ObjRef, duration: Duration },
@@ -1073,6 +1078,7 @@ impl Effect {
             | ModifyPT { target, .. }
             | SetPT { target, .. }
             | GrantKeywords { target, .. }
+            | GrantAbility { target, .. }
             | LoseKeywords { target, .. }
             | AddCounters { target, .. }
             | RemoveCounters { target, .. }
@@ -1276,6 +1282,13 @@ pub enum StaticModRuntime {
     SetPT(i32, i32),
     GrantKeywords(Vec<Keyword>),
     LoseKeywords(Vec<Keyword>),
+    /// "Target creature gains "<ability>" until end of turn." (rodada 17) — a
+    /// versão TRAVADA de `crate::card::StaticMod::GrantAbility`: os números já
+    /// foram resolvidos e a lista de afetados já é explícita (CR 611.2c), a
+    /// mesma leitura que separa `StaticModRuntime` de `StaticMod` no cabeçalho
+    /// deste tipo. Não participa do sistema de camadas — `engine/layers.rs` a
+    /// ignora com `continue`, e quem a lê é `Game::abilities_of`.
+    GrantAbility(Box<crate::card::Ability>),
     SetColors(Vec<Color>),
     AddTypes(TypeLine),
     GainControl(PlayerId),
@@ -1300,6 +1313,7 @@ impl StaticModRuntime {
             StaticModRuntime::AddTypes(_) => 4,
             StaticModRuntime::SetColors(_) => 5,
             StaticModRuntime::GrantKeywords(_)
+            | StaticModRuntime::GrantAbility(_)
             | StaticModRuntime::LoseKeywords(_)
             | StaticModRuntime::CantAttack
             | StaticModRuntime::CantBlock
