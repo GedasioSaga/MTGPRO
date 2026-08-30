@@ -604,6 +604,33 @@ pub struct TokenSpec {
     pub art_key: Option<String>,
 }
 
+/// Ajustes de "..., except ..." sobre [`Effect::CreateTokenCopy`] (CR 707.2).
+///
+/// Não é geral — cobre só as combinações que o catálogo real usa de forma
+/// simples. `Default` é cópia pura, sem exceção nenhuma: todo campo
+/// "desligado" (`false`/`None`/vazio) deixa a característica copiada intacta.
+/// O que o oráculo pede e não cabe aqui (renomear a ficha, herdar lealdade
+/// inicial, colar habilidade nova por texto livre, substituir tipo/cor por
+/// inteiro sem "in addition to its other types") reprova na compilação — ver
+/// `compile::effect_object::create_token_copy` para a lista exata.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyModifiers {
+    /// "except it isn't legendary" / "except the token/copy isn't legendary".
+    pub not_legendary: bool,
+    /// "except it's an artifact/[Subtipo] in addition to its other types" —
+    /// SOMA aos tipos e subtipos herdados da cópia, nunca substitui.
+    pub add_types: TypeLine,
+    /// "except it's a 1/1 ..." — SUBSTITUI o P/T copiado (a exceção descreve
+    /// a ficha como ela É, não um bônus por cima).
+    pub set_pt: Option<(i32, i32)>,
+    /// Cor explícita na mesma cláusula de tipo ("... black Zombie ..."): o
+    /// oráculo fala da cor como característica do RESULTADO, não um bônus, e
+    /// por isso substitui em vez de somar — igual a `set_pt`.
+    pub set_colors: Option<Vec<Color>>,
+    /// "except it has haste".
+    pub add_keywords: Vec<Keyword>,
+}
+
 /// Onde a carta achada por [`Effect::SearchLibrary`] vai parar.
 ///
 /// Substituiu o `to_hand: bool`, que só sabia dizer mão ou campo desvirado e
@@ -863,6 +890,26 @@ pub enum Effect {
     Unattach { equipment: ObjRef },
     Transform { target: ObjRef },
     CreateToken { spec: TokenSpec, count: Value, controller: PlayerRef },
+    /// "create a token that's a copy of ~/target creature you control/it/
+    /// that creature/..." (CR 707.2) — ao contrário de `CreateToken` acima,
+    /// o corpo da ficha não vem escrito na carta: vem de COPIAR `source` no
+    /// instante da resolução. `source` aponta para um objeto já existente
+    /// (permanente ou outra ficha), nunca para um `TokenSpec` literal.
+    ///
+    /// Só as características COPIÁVEIS entram — nome, tipos, cor, P/T base e
+    /// texto de regras (CR 707.2). Marcador, dano marcado e efeito contínuo
+    /// que já agia sobre o original (anthem, +N/+N de aura, troca de
+    /// controle) ficam de fora: quem lê é
+    /// `engine/resolve.rs::create_token_copy`, e ele lê
+    /// `layers::base_characteristics` exatamente porque essa é a única
+    /// consulta do motor que já pula por cima de TODAS as camadas contínuas
+    /// (ver o cabeçalho de `layers.rs`) — ler `characteristics` (com camada)
+    /// aqui copiaria o bônus de um anthem para dentro da ficha nova, que é
+    /// precisamente o erro que CR 707.2 proíbe.
+    ///
+    /// `modifiers` é o "except ..." que multiplica quase toda carta real
+    /// desta família — ver [`CopyModifiers`].
+    CreateTokenCopy { source: ObjRef, controller: PlayerRef, modifiers: CopyModifiers },
     /// CR 701.15 — põe um escudo de regeneração no alvo. O escudo fica no
     /// objeto e a **próxima** destruição o consome no lugar de acontecer;
     /// quem o consome é `resolve::destroy` e a SBA, não este efeito.
@@ -1036,6 +1083,12 @@ impl Effect {
             | RegenerationShield { target }
             | SacrificeObject { target }
             | GainControl { target, .. } => vec![target.clone()],
+            // `source` é um `ObjRef` de posição igual a `target` nas variantes
+            // acima — sem esta linha, "create a token that's a copy of target
+            // creature you control" teria `max_target_index` menor que o real
+            // e a validação da carta aceitaria uma definição para a qual o
+            // motor não consegue montar `ctx.targets` grande o bastante.
+            CreateTokenCopy { source, .. } => vec![source.clone()],
             Fight { a, b } => vec![a.clone(), b.clone()],
             AttachTo { equipment, target } => vec![equipment.clone(), target.clone()],
             _ => Vec::new(),

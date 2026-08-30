@@ -662,6 +662,7 @@ fn produces_chosen_number(effect: &Effect) -> bool {
         | Effect::Sacrifice { .. }
         | Effect::SacrificeObject { .. }
         | Effect::CreateToken { .. }
+        | Effect::CreateTokenCopy { .. }
         | Effect::AddCounters { .. }
         | Effect::RemoveCounters { .. } => true,
         Effect::Sequence(list) => list.iter().any(produces_chosen_number),

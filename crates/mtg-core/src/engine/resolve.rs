@@ -19,12 +19,12 @@ use crate::action::{Action, Request, TargetChoice};
 use crate::event::{DamageKind, Defender, GameEvent, LossReason};
 use crate::ids::{CardDefId, ObjectId, PlayerId};
 use crate::ir::{
-    Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, RevealDest, SearchDest, Selector,
-    StaticModRuntime, TokenSpec, Value,
+    CopyModifiers, Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, RevealDest,
+    SearchDest, Selector, StaticModRuntime, TokenSpec, Value,
 };
 use crate::mana::{Color, ColorSet, ManaSymbol};
 use crate::state::{ContinuousEffect, ObjectState, StackItem, StackItemKind};
-use crate::types::CounterKind;
+use crate::types::{CounterKind, Supertype};
 use crate::view::MatchEvent;
 use crate::zone::{ZoneId, ZoneKind};
 
@@ -380,6 +380,18 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 }
             }
             note_produced(ctx, n);
+        }
+        Effect::CreateTokenCopy { source, controller, modifiers } => {
+            let mut produced = 0i32;
+            for src in objects_of(game, source, ctx) {
+                for p in players_of(game, controller, ctx) {
+                    if let Some(id) = create_token_copy(game, src, modifiers, p) {
+                        ctx.remembered.push(id);
+                        produced += 1;
+                    }
+                }
+            }
+            note_produced(ctx, produced);
         }
 
         // --- modificações contínuas --------------------------------------
@@ -1670,6 +1682,72 @@ fn create_token(game: &mut Game, spec: &TokenSpec, controller: PlayerId) -> Opti
     game.state
         .push_log(format!("criou a ficha {}", spec.name), Some(controller));
     Some(id)
+}
+
+/// Cria uma ficha que é cópia de `source` (CR 707.2, `Effect::CreateTokenCopy`).
+///
+/// Duas fontes de leitura, de propósito:
+/// - nome/tipo/cor/P·T vêm de `layers::base_characteristics` — a ÚNICA
+///   consulta do motor que já ignora toda camada contínua (anthem, +N/+N de
+///   aura, marcador, troca de controle). Ler `layers::characteristics` (com
+///   camada) aqui colaria o bônus de um anthem na ficha nova — exatamente o
+///   que CR 707.2 proíbe ("as those values exist ... as printed", nunca como
+///   modificado por efeito que agia sobre o ORIGINAL).
+/// - habilidades vêm de `game.abilities_of`, a mesma fonte que gatilho e
+///   ativada já leem para QUALQUER objeto (ficha ou carta — ver
+///   `engine/mod.rs::abilities_of`). `Characteristics::keywords` sozinho não
+///   basta: carrega só a lista de palavra-chave da camada 6, nunca ativada,
+///   disparada ou estática — usar só ele perderia o "{T}: ..." de um
+///   Treasure copiado ou o "when ~ dies, ..." de um Zombie qualquer.
+///
+/// Marcador, dano marcado e efeito contínuo que já agia sobre `source` NÃO
+/// entram — nem em `base_characteristics` nem aqui —, exatamente como CR
+/// 707.2 exige e a lista de o quê fica de fora nos comentários de
+/// `Effect::CreateTokenCopy` já promete.
+fn create_token_copy(
+    game: &mut Game,
+    source: ObjectId,
+    modifiers: &CopyModifiers,
+    controller: PlayerId,
+) -> Option<ObjectId> {
+    let base = layers::base_characteristics(game, source)?;
+    let abilities = game.abilities_of(source).to_vec();
+
+    let mut type_line = base.type_line;
+    if modifiers.not_legendary {
+        type_line.supertypes.retain(|s| *s != Supertype::Legendary);
+    }
+    for t in &modifiers.add_types.types {
+        if !type_line.types.contains(t) {
+            type_line.types.push(*t);
+        }
+    }
+    type_line.subtypes.extend(modifiers.add_types.subtypes.iter().cloned());
+
+    let mut keywords = base.keywords;
+    for k in &modifiers.add_keywords {
+        if !keywords.contains(k) {
+            keywords.push(k.clone());
+        }
+    }
+
+    let (power, toughness) = modifiers.set_pt.unwrap_or((base.power, base.toughness));
+    let colors = match &modifiers.set_colors {
+        Some(cs) => cs.clone(),
+        None => base.colors.iter().collect(),
+    };
+
+    let spec = TokenSpec {
+        name: base.name,
+        type_line,
+        colors,
+        power,
+        toughness,
+        keywords,
+        abilities,
+        art_key: None,
+    };
+    create_token(game, &spec, controller)
 }
 
 fn put_token_attacking(game: &mut Game, spec: &TokenSpec, controller: PlayerId) {

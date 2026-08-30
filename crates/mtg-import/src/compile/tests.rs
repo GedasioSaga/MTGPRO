@@ -7,8 +7,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use mtg_core::card::{Ability, FaceLayout, ManaProduction, ReplacementEvent, StaticMod, TriggerCondition};
 use mtg_core::ir::{
-    Cmp, Condition, Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef, SearchDest,
-    Selector, TargetKind, Value, ZoneScope,
+    Cmp, Condition, CopyModifiers, Cost, Duration, Effect, Filter, Keyword, ObjRef, PlayerRef,
+    SearchDest, Selector, TargetKind, Value, ZoneScope,
 };
 use mtg_core::mana::{Color, ManaSymbol};
 use mtg_core::types::{CardType, CounterKind, Supertype};
@@ -5988,4 +5988,329 @@ fn pronome_that_player_they_their_como_dono_de_contagem_ainda_fora_de_escopo() {
          resolve; motivo: {:?}",
         out.reason
     );
+}
+
+// ---------------------------------------------------------------------------
+// "create a token that's a copy of ..." (CR 707.2)
+// ---------------------------------------------------------------------------
+
+/// Forma mais comum do catálogo real — Self-Reflection, Quasiduplicate,
+/// Cackling Counterpart, Rally the Galadhrim, Replicate — alvo simples, sem
+/// exceção nenhuma. `parse_object_phrase` já sabia ler "target creature you
+/// control"; a única peça nova é o próprio `Effect::CreateTokenCopy`.
+#[test]
+fn copy_of_target_creature_you_control_compiles() {
+    let c = card(
+        "Test",
+        "Instant",
+        "{2}{U}",
+        "Create a token that's a copy of target creature you control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::CreateTokenCopy {
+            source: ObjRef::Target(0),
+            controller: PlayerRef::You,
+            modifiers: CopyModifiers::default(),
+        })
+    );
+    assert_eq!(out.def.spell_targets.len(), 1, "tem de pedir exatamente um alvo");
+}
+
+/// "~"/"this creature" na posição de origem (Myr Propagator, Stormsplitter,
+/// Joo Dee) — a própria fonte da habilidade, sem alvo nenhum empurrado.
+#[test]
+fn copy_of_self_via_this_creature_uses_self_object() {
+    let out = compile_card(
+        &creature(
+            "Myr Propagator",
+            "1",
+            "1",
+            "{3}, {T}: Create a token that's a copy of this creature.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let ativada = out
+        .def
+        .abilities
+        .iter()
+        .find_map(|a| match a {
+            Ability::Activated(a) => Some(a),
+            _ => None,
+        })
+        .expect("esperava habilidade ativada");
+    assert_eq!(
+        ativada.effect,
+        Effect::CreateTokenCopy {
+            source: ObjRef::SelfObject,
+            controller: PlayerRef::You,
+            modifiers: CopyModifiers::default(),
+        }
+    );
+}
+
+/// Anáfora "it" retomando o alvo de uma frase anterior — a MESMA leitura que
+/// `destroy`/`exile` já compartilham, sem vocabulário novo nenhum.
+#[test]
+fn copy_of_it_resolves_to_earlier_target() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{2}{U}",
+            "Exile target permanent. Create a token that's a copy of it.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Sequence(vec![
+            Effect::Exile { target: ObjRef::Target(0), until_source_leaves: false },
+            Effect::CreateTokenCopy {
+                source: ObjRef::Target(0),
+                controller: PlayerRef::You,
+                modifiers: CopyModifiers::default(),
+            },
+        ]))
+    );
+}
+
+/// "You create a token that's a copy of that creature." (Supplant Form) —
+/// dois vocabulários novos ao mesmo tempo: anáfora "that creature" por
+/// SUBSTANTIVO (não só "it"), e o sujeito explícito "you", que
+/// `effect_player::parse_player_sentence` entrega intacto de volta a esta
+/// família porque nenhuma entrada de `PLAYER_RULES` reconhece "create".
+#[test]
+fn you_create_a_copy_of_that_creature_after_return() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Instant",
+            "{2}{U}",
+            "Return target creature to its owner's hand. \
+             You create a token that's a copy of that creature.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Sequence(vec![
+            Effect::ReturnToHand { target: ObjRef::Target(0) },
+            Effect::CreateTokenCopy {
+                source: ObjRef::Target(0),
+                controller: PlayerRef::You,
+                modifiers: CopyModifiers::default(),
+            },
+        ]))
+    );
+}
+
+/// "..., except it isn't legendary" — Tempestra, Quantum Misalignment,
+/// Osgood, Hosting Season, Impostor Syndrome, Multiversal Recruitment,
+/// Multiversal Incursion, Shredder Shadow Master, Living Laser (grafia "the
+/// token isn't legendary") — texto real, 30/08/2026.
+#[test]
+fn copy_except_not_legendary() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{3}{U}",
+            "Create a token that's a copy of target creature you control, \
+             except it isn't legendary.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::CreateTokenCopy {
+            source: ObjRef::Target(0),
+            controller: PlayerRef::You,
+            modifiers: CopyModifiers { not_legendary: true, ..Default::default() },
+        })
+    );
+}
+
+/// "the token isn't legendary" / "the copy isn't legendary" — outras duas
+/// grafias reais da mesma exceção (Living Laser, The Water Maro).
+#[test]
+fn copy_except_not_legendary_alternate_spellings() {
+    for spelling in ["the token isn't legendary", "the copy isn't legendary"] {
+        let c = card(
+            "Test",
+            "Sorcery",
+            "{3}{U}",
+            &format!(
+                "Create a token that's a copy of target creature you control, except {spelling}."
+            ),
+        );
+        let out = compile_card(&c, 0);
+        assert!(out.playable, "{spelling}: {:?}", out.reason);
+        let Some(Effect::CreateTokenCopy { modifiers, .. }) = out.def.spell_effect else {
+            panic!("{spelling}: esperava CreateTokenCopy");
+        };
+        assert!(modifiers.not_legendary, "{spelling}: devia marcar not_legendary");
+    }
+}
+
+/// "..., except it has haste" — Splinter Twin, Kiki-Jiki, Fable of the
+/// Mirror-Breaker.
+#[test]
+fn copy_except_haste() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Instant",
+            "{1}{R}",
+            "Create a token that's a copy of target creature you control, except it has haste.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateTokenCopy { modifiers, .. }) = out.def.spell_effect else {
+        panic!("esperava CreateTokenCopy: {:?}", out.def.spell_effect);
+    };
+    assert_eq!(modifiers.add_keywords, vec![Keyword::Haste]);
+}
+
+/// "..., except it's an artifact in addition to its other types" — Saheeli's
+/// Artistry, Faerie Artisans, Molten Duplication, Feldon of the Third Path,
+/// Vaultborn Tyrant.
+#[test]
+fn copy_except_artifact_in_addition_to_its_other_types() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{3}{U}",
+            "Create a token that's a copy of target creature you control, \
+             except it's an artifact in addition to its other types.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateTokenCopy { modifiers, .. }) = out.def.spell_effect else {
+        panic!("esperava CreateTokenCopy: {:?}", out.def.spell_effect);
+    };
+    assert_eq!(modifiers.add_types.types, vec![CardType::Artifact]);
+    assert!(modifiers.add_types.subtypes.is_empty());
+}
+
+/// Combinação de DUAS cláusulas por " and " — "it's not legendary and it's a
+/// 4/4 Hero in addition to its other types" (Ember Island Production): P/T,
+/// subtipo novo E não-lendária na mesma exceção.
+#[test]
+fn copy_except_not_legendary_and_pt_and_subtype_combo() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{4}{R}",
+            "Create a token that's a copy of target creature you control, except it's not \
+             legendary and it's a 4/4 Hero in addition to its other types.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateTokenCopy { modifiers, .. }) = out.def.spell_effect else {
+        panic!("esperava CreateTokenCopy: {:?}", out.def.spell_effect);
+    };
+    assert!(modifiers.not_legendary);
+    assert_eq!(modifiers.set_pt, Some((4, 4)));
+    assert_eq!(modifiers.add_types.subtypes, vec!["Hero".to_string()]);
+}
+
+/// Cor explícita dentro do "in addition to its other COLORS and types"
+/// (Ratadrabik of Urborg, Anikthea) — a cor SUBSTITUI (nunca soma) mesmo
+/// dentro de uma cláusula que fala de somar tipo.
+#[test]
+fn copy_except_color_and_subtype_in_addition_to_its_other_colors_and_types() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{2}{B}",
+            "Create a token that's a copy of target creature you control, except it's a 2/2 \
+             black Zombie in addition to its other colors and types.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateTokenCopy { modifiers, .. }) = out.def.spell_effect else {
+        panic!("esperava CreateTokenCopy: {:?}", out.def.spell_effect);
+    };
+    assert_eq!(modifiers.set_pt, Some((2, 2)));
+    assert_eq!(modifiers.set_colors, Some(vec![Color::Black]));
+    assert_eq!(modifiers.add_types.subtypes, vec!["Zombie".to_string()]);
+}
+
+/// Negativo: "except it's a 1/1 green Frog." (Croaking Counterpart) — sem "in
+/// addition to its other types" o oráculo está trocando o tipo INTEIRO, forma
+/// que `CopyModifiers` não expressa de propósito (ver o comentário de
+/// `strip_copy_descriptor_clause`, effect_object.rs). Reprovar é mais
+/// correto que uma ficha que promete "além dos outros tipos" e na verdade
+/// substitui.
+#[test]
+fn copy_except_full_type_replacement_without_in_addition_is_rejected() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{2}{U}",
+            "Create a token that's a copy of target creature you control, except it's a 1/1 \
+             green Frog.",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "substituição de tipo inteiro sem 'in addition' não é expressável neste IR"
+    );
+    assert!(
+        out.reason.as_deref().is_some_and(|r| r.contains("cópia")),
+        "motivo devia apontar para a cláusula de cópia, não para o genérico: {:?}",
+        out.reason
+    );
+}
+
+/// Negativo: "except he has hexproof." (Oko, the Ringleader) — pronome "he"
+/// fora do vocabulário fechado desta gramática (só "it"/"the token"/"the
+/// copy").
+#[test]
+fn copy_except_unrecognized_pronoun_is_rejected() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{3}{U}",
+            "Create a token that's a copy of target creature you control, except he has \
+             hexproof.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "pronome 'he' está fora do vocabulário fechado de except");
+}
+
+/// Negativo: lista de TRÊS cláusulas por vírgula (Haunting Imitation, Soul
+/// Separator) — a gramática só combina exatamente DUAS cláusulas, por um
+/// único " and ", de propósito (ver o comentário de `parse_copy_modifiers`).
+#[test]
+fn copy_except_three_clause_comma_list_is_rejected() {
+    let out = compile_card(
+        &card(
+            "Test",
+            "Sorcery",
+            "{3}{U}",
+            "Create a token that's a copy of target creature you control, except it's 1/1, \
+             it's a Spirit in addition to its other types, and it has flying.",
+        ),
+        0,
+    );
+    assert!(!out.playable, "lista de três cláusulas por vírgula não é a gramática fechada aceita");
 }
