@@ -1454,6 +1454,7 @@ fn collect_attacker_damage(
     let deathtouch = has_kw(&ch, &Keyword::Deathtouch);
     let trample = has_kw(&ch, &Keyword::Trample);
     let lifelink = has_kw(&ch, &Keyword::Lifelink);
+    let infect = has_kw(&ch, &Keyword::Infect);
 
     let was_blocked = game
         .state
@@ -1499,6 +1500,7 @@ fn collect_attacker_damage(
                 kind: DamageKind::Combat,
                 deathtouch,
                 lifelink,
+                infect,
                 colors: ch.colors,
             });
             remaining -= give;
@@ -1515,6 +1517,7 @@ fn collect_attacker_damage(
                     kind: DamageKind::Combat,
                     deathtouch,
                     lifelink,
+                    infect,
                     colors: ch.colors,
                 });
             }
@@ -1535,6 +1538,7 @@ fn collect_attacker_damage(
             remaining,
             deathtouch,
             lifelink,
+            infect,
             ch.colors,
             out,
         );
@@ -1550,6 +1554,7 @@ fn push_defender_damage(
     amount: i32,
     deathtouch: bool,
     lifelink: bool,
+    infect: bool,
     colors: ColorSet,
     out: &mut Vec<Damage>,
 ) {
@@ -1570,6 +1575,7 @@ fn push_defender_damage(
         kind: DamageKind::Combat,
         deathtouch,
         lifelink,
+        infect,
         colors,
     });
 }
@@ -1612,6 +1618,7 @@ fn collect_blocker_damage(
         kind: DamageKind::Combat,
         deathtouch: has_kw(&ch, &Keyword::Deathtouch),
         lifelink: has_kw(&ch, &Keyword::Lifelink),
+        infect: has_kw(&ch, &Keyword::Infect),
         colors: ch.colors,
     });
 }

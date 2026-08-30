@@ -6704,3 +6704,212 @@ fn copy_except_three_clause_comma_list_is_rejected() {
     );
     assert!(!out.playable, "lista de três cláusulas por vírgula não é a gramática fechada aceita");
 }
+
+// ---------------------------------------------------------------------------
+// Infecção e Tóxico (CR 702.90, CR 702.164) — rodada 17
+// ---------------------------------------------------------------------------
+//
+// Metade da máquina já existia antes desta rodada (marcador de veneno em
+// `PlayerState::poison`, derrota por dez em `sba.rs`, evento de veneno em
+// `event.rs`). O que faltava era só `Keyword::Infect`/`Keyword::Toxic` e a
+// redireção de dano — e por isso a maioria dos testes abaixo não testa
+// gramática NOVA nenhuma: testa que a máquina GENÉRICA que já existia para
+// toda outra palavra-chave (linha solta, lista com vírgula, Aura, Equipamento,
+// ficha, pump temporário) aceita esta sem precisar de reconhecedor dedicado.
+
+/// Glistener Elf: Infecção como palavra-chave solta, sem parâmetro — a forma
+/// mais comum da família (43 das 58 cartas de Infecção no catálogo).
+#[test]
+fn infect_palavra_chave_simples_compila() {
+    let out = compile_card(
+        &creature(
+            "Glistener Elf",
+            "1",
+            "1",
+            "Infect (This creature deals damage to creatures in the form of -1/-1 counters \
+             and to players in the form of poison counters.)",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(out.def.keywords().collect::<Vec<_>>(), vec![&Keyword::Infect]);
+}
+
+/// Branchblight Stalker: Tóxico N solto, sem outra habilidade.
+#[test]
+fn toxic_n_palavra_chave_simples_compila() {
+    let out = compile_card(
+        &creature(
+            "Branchblight Stalker",
+            "3",
+            "1",
+            "Toxic 2 (Players dealt combat damage by this creature also get two poison counters.)",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(out.def.keywords().collect::<Vec<_>>(), vec![&Keyword::Toxic(2)]);
+}
+
+/// Phyrexian Ornithopter: Tóxico na MESMA linha que outra palavra-chave,
+/// separadas por vírgula — prova que `split_items` continua funcionando com a
+/// palavra-chave nova ao lado de uma já conhecida.
+#[test]
+fn toxic_na_mesma_linha_que_outra_palavra_chave_compila() {
+    let out = compile_card(&creature("Phyrexian Ornithopter", "0", "2", "Flying, toxic 1"), 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.keywords().collect::<Vec<_>>(),
+        vec![&Keyword::Flying, &Keyword::Toxic(1)]
+    );
+}
+
+/// Phyresis: Aura concede Infecção via "Enchanted creature has infect." — a
+/// MESMA máquina genérica de concessão (`static_ability::parse_keyword_line`)
+/// que já concede qualquer outra palavra-chave por Aura, sem nada escrito à
+/// parte para Infecção.
+#[test]
+fn aura_concede_infect_compila() {
+    let out = compile_card(
+        &card(
+            "Phyresis",
+            "Enchantment \u{2014} Aura",
+            "{1}{B}",
+            "Enchant creature\n\
+             Enchanted creature has infect. (It deals damage to creatures in the form of -1/-1 \
+             counters and to players in the form of poison counters.)",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let grant = out.def.abilities.iter().find_map(|a| match a {
+        Ability::Static(s) => Some(&s.modification),
+        _ => None,
+    });
+    assert_eq!(grant, Some(&StaticMod::GrantKeywords(vec![Keyword::Infect])));
+}
+
+/// Prosthetic Injector: Equipamento concede Tóxico via "Equipped creature ...
+/// has toxic 1." — mesma máquina genérica de concessão, do lado de Equipar em
+/// vez de Encantar.
+#[test]
+fn equipamento_concede_toxic_compila() {
+    let out = compile_card(
+        &card(
+            "Prosthetic Injector",
+            "Artifact \u{2014} Equipment",
+            "{1}",
+            "Equipped creature gets +0/+2 and has toxic 1. (Players dealt combat damage by \
+             equipped creature also get a poison counter.)\n\
+             Equip {1}",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    // "+0/+2" e "has toxic 1" viram DUAS estáticas — uma por `StaticMod` —,
+    // então a concessão é procurada, não assumida na primeira posição.
+    let grant = out.def.abilities.iter().find_map(|a| match a {
+        Ability::Static(s) if matches!(s.modification, StaticMod::GrantKeywords(_)) => Some(s),
+        _ => None,
+    });
+    let Some(st) = grant else {
+        panic!("esperava concessão de palavra-chave, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(st.affects.filter, Filter::AttachedHost);
+    assert_eq!(st.modification, StaticMod::GrantKeywords(vec![Keyword::Toxic(1)]));
+}
+
+/// Carrion Call: ficha criada JÁ com Infecção — prova que a leitura de
+/// `TokenSpec::keywords` (`token_body::parse_keyword_and_quoted_ability`)
+/// aceita a palavra-chave nova pelo mesmo caminho de qualquer outra.
+#[test]
+fn ficha_criada_com_infect_compila() {
+    let out = compile_card(
+        &card(
+            "Carrion Call",
+            "Instant",
+            "{3}{G}",
+            "Create two 1/1 green Phyrexian Insect creature tokens with infect. (They deal \
+             damage to creatures in the form of -1/-1 counters and to players in the form of \
+             poison counters.)",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+}
+
+/// Tainted Strike: pump temporário concedendo Infecção — "gains infect until
+/// end of turn" é a MESMA gramática de "gains flying until end of turn" que
+/// já existia para qualquer outra palavra-chave.
+#[test]
+fn pump_concede_infect_ate_o_fim_do_turno_compila() {
+    let out = compile_card(
+        &card(
+            "Tainted Strike",
+            "Instant",
+            "{B}",
+            "Target creature gets +1/+0 and gains infect until end of turn. (It deals damage to \
+             creatures in the form of -1/-1 counters and to players in the form of poison \
+             counters.)",
+        ),
+        0,
+    );
+    assert!(out.playable, "motivo: {:?}", out.reason);
+}
+
+/// Negativo — Viridian Betrayers: "has infect AS LONG AS an opponent is
+/// poisoned" é concessão CONDICIONADA a um estado que este IR não tem
+/// `Condition` para expressar ("um oponente está envenenado"). A rodada 13
+/// recusou a forma incondicional sem redireção pelo mesmo motivo de fundo —
+/// aceitar aqui SEM a condição daria Infecção o tempo todo, mudando quando a
+/// carta liga. Continua fora, e é a recusa certa.
+#[test]
+fn infect_condicionado_a_oponente_envenenado_continua_fora() {
+    let out = compile_card(
+        &creature(
+            "Viridian Betrayers",
+            "3",
+            "1",
+            "This creature has infect as long as an opponent is poisoned. (It deals damage to \
+             creatures in the form of -1/-1 counters and to players in the form of poison \
+             counters.)",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "condição 'as long as an opponent is poisoned' não é modelada; aceitar sem ela mentiria"
+    );
+}
+
+/// Negativo — FALSO POSITIVO do motivo de bloqueio medido para esta costura,
+/// não desta família: Diseased Vermin usa "infection counter", um marcador
+/// NOMEADO diferente de `Keyword::Infect` (CR 702.90 nunca fala de "infection
+/// counter" — é habilidade nomeada própria de Genestealer's Kiss/Children of
+/// the Cult, de Tyranid). O substring "infect" no motivo de bloqueio antigo
+/// pegava esta carta por engano; ela não faz parte do alvo de 58 e continua
+/// fora pelo MESMO motivo de sempre — sem relação com Infecção ou Tóxico.
+#[test]
+fn infection_counter_nao_e_a_mesma_coisa_que_infect_e_continua_fora() {
+    let out = compile_card(
+        &creature(
+            "Diseased Vermin",
+            "1",
+            "1",
+            "Whenever this creature deals combat damage to a player, put an infection counter \
+             on it.\n\
+             At the beginning of your upkeep, this creature deals X damage to target opponent \
+             previously dealt damage by it, where X is the number of infection counters on it.",
+        ),
+        0,
+    );
+    assert!(
+        !out.playable,
+        "'infection counter' é marcador nomeado à parte, não Keyword::Infect"
+    );
+    assert!(
+        !out.def.keywords().any(|k| *k == Keyword::Infect),
+        "não pode ter aprendido Infecção sozinho: {:?}",
+        out.def.abilities
+    );
+}

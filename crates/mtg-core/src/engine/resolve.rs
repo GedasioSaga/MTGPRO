@@ -122,6 +122,15 @@ pub fn resolve_effect(game: &mut Game, effect: &Effect, ctx: &mut EvalCtx) {
                 set_life(game, p, n);
             }
         }
+        Effect::AddPoisonCounters { amount, player } => {
+            let n = value_of(game, amount, ctx);
+            let alvos = players_of(game, player, ctx);
+            let total = n * alvos.len() as i32;
+            for p in alvos {
+                add_poison(game, p, n);
+            }
+            note_produced(ctx, total);
+        }
 
         // --- cartas ------------------------------------------------------
         Effect::DrawCards { count, player } => {
@@ -870,6 +879,22 @@ fn lose_life(game: &mut Game, player: PlayerId, amount: i32) {
     let total = state.life;
     game.state.emit(GameEvent::LifeLost { player, amount });
     game.push_event(MatchEvent::LifeChanged { player, delta: -amount, total });
+}
+
+/// CR 122.4 — marcador de veneno num jogador. Hoje só [`Effect::AddPoisonCounters`]
+/// entra por aqui — a redireção de Infecção (CR 702.90c) soma direto em
+/// `engine::damage::to_player`, sem passar por este efeito, porque ali é
+/// TROCA (o dano vira veneno) e não um efeito à parte que se somaria por
+/// cima de vida já perdida.
+fn add_poison(game: &mut Game, player: PlayerId, amount: i32) {
+    if amount <= 0 {
+        return;
+    }
+    let Some(state) = game.state.players.get_mut(player.index()) else { return };
+    state.poison += amount;
+    let total = state.poison;
+    game.state.emit(GameEvent::PoisonCountersAdded { player, amount });
+    game.push_event(MatchEvent::PoisonChanged { player, delta: amount, total });
 }
 
 fn set_life(game: &mut Game, player: PlayerId, amount: i32) {
@@ -2353,6 +2378,7 @@ mod tests {
             kind: DamageKind::Noncombat,
             deathtouch: false,
             lifelink: false,
+            infect: false,
             colors: ColorSet::COLORLESS,
         }
     }

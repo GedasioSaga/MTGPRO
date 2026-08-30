@@ -134,6 +134,7 @@ pub fn triggered_from_ability(ab: &Ability) -> Option<TriggeredAbility> {
         Keyword::Exalted => Some(exalted()),
         Keyword::Afflict(n) => Some(afflict(*n)),
         Keyword::Annihilator(n) => Some(annihilator(*n)),
+        Keyword::Toxic(n) => Some(toxic(*n)),
         _ => None,
     }
 }
@@ -257,6 +258,28 @@ fn annihilator(n: u8) -> TriggeredAbility {
             filter: Filter::Any,
         },
         &format!("Annihilator {n}"),
+    )
+}
+
+/// CR 702.164a — "Tóxico N" significa "sempre que esta fonte causar dano de
+/// combate a um jogador, aquele jogador recebe N marcadores de veneno".
+///
+/// Ao contrário de Infecção (que TROCA o caminho do dano inteiro dentro de
+/// `engine::damage`), Tóxico é gatilho comum, e por isso soma: o jogador
+/// perde vida pelo dano normalmente E, à parte, ganha os marcadores. É por
+/// isso que `PlayerRef::TriggerPlayer` funciona igual ao de aniquilador
+/// acima — `engine::triggers` já preenche `trigger_player` com o jogador
+/// atingido para todo `DealsCombatDamageToPlayer` (é o mesmo evento que
+/// `engine::damage::to_player` emite mesmo quando a fonte tem Infecção, para
+/// que os dois nunca percam sincronia sobre "o golpe aconteceu").
+fn toxic(n: u8) -> TriggeredAbility {
+    disparada(
+        TriggerCondition::DealsCombatDamageToPlayer(Selector::battlefield(Filter::IsSelf)),
+        Effect::AddPoisonCounters {
+            amount: Value::Const(i32::from(n)),
+            player: PlayerRef::TriggerPlayer,
+        },
+        &format!("Toxic {n}"),
     )
 }
 

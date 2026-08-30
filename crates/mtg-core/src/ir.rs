@@ -419,6 +419,25 @@ pub enum Keyword {
     Annihilator(u8),
     Afflict(u8),
     Split(u8),
+    /// CR 702.90a — "Infecção". TROCA o caminho do dano por completo (CR
+    /// 702.90b/c): dano desta fonte a uma criatura vira marcadores -1/-1 em
+    /// vez de dano marcado, e dano desta fonte a um jogador vira marcadores
+    /// de veneno em vez de perda de vida. As duas redireções são LIDAS por
+    /// `engine::damage` — `Damage::infect` — porque CR 119.1a não distingue
+    /// combate de mágica/habilidade aqui: qualquer dano desta fonte redireciona,
+    /// não só o de combate.
+    ///
+    /// Não confundir com [`Keyword::Toxic`]: Infecção troca o dano inteiro;
+    /// Tóxico soma um gatilho por cima do dano normal, sem tocar nele.
+    Infect,
+    /// CR 702.164a — "Tóxico N". Ao contrário de Infecção, NÃO redireciona
+    /// dano nenhum: o dano de combate desta fonte a um jogador continua
+    /// normal (perda de vida) e, ALÉM disso, aquele jogador recebe N
+    /// marcadores de veneno. É uma habilidade DISPARADA (`engine::derived`),
+    /// não um desvio no funil de `engine::damage` — por isso o parâmetro é
+    /// SOMA, e uma criatura pode ter Tóxico de mais de uma fonte ao mesmo
+    /// tempo (cada gatilho soma o seu N).
+    Toxic(u8),
     /// CR 702.28a — "Sombreamento": só bloqueia ou é bloqueada por criaturas
     /// que também tenham Sombreamento. Ao contrário de Voar, a restrição é
     /// simétrica: uma criatura COM sombreamento não passa por cima de uma sem,
@@ -521,6 +540,7 @@ impl Keyword {
             Keyword::DamageMultiplier(m) => format!("Damage x{}", m.factor),
             Keyword::Afflict(n) => format!("Afflict {n}"),
             Keyword::Split(n) => format!("Split {n}"),
+            Keyword::Toxic(n) => format!("Toxic {n}"),
             other => format!("{other:?}")
                 .split('(')
                 .next()
@@ -771,6 +791,13 @@ pub enum Effect {
     GainLife { amount: Value, player: PlayerRef },
     LoseLife { amount: Value, player: PlayerRef },
     SetLife { amount: Value, player: PlayerRef },
+    /// CR 122.4 — marcadores de veneno num JOGADOR, não num objeto (por isso
+    /// não é `Effect` genérico de contador: aquele caminho — `AddCountersToSelf`
+    /// e afins — sempre mira `ObjRef`). Hoje só [`Keyword::Toxic`] produz este
+    /// efeito (via `engine::derived::toxic`); Infecção não passa por aqui —
+    /// ela troca o dano inteiro dentro de `engine::damage`, e SOMAR os dois
+    /// caminhos contaria veneno em dobro para uma fonte com as duas.
+    AddPoisonCounters { amount: Value, player: PlayerRef },
 
     // --- cartas ---
     DrawCards { count: Value, player: PlayerRef },
