@@ -3510,3 +3510,196 @@ mod tests_if_then {
     }
 }
 
+/// Prova de ponta a ponta de `effect_player::reveal_top_card_if_type`, a
+/// família "Look at the top card of your library. If it's a \<tipo\> card,
+/// you may reveal it and put it into your hand." (Domri Rade, Dryad
+/// Greenseeker, Frost Augur, Narset Transcendent — texto real, 29/08/2026).
+///
+/// Fica separado de `tests_if_then` porque testa uma FUNÇÃO diferente
+/// (`reveal_top_card_if_type`, chamada por `if_then` ANTES do caminho
+/// genérico), não `parse_condition`/`if_then` em si.
+#[cfg(test)]
+mod tests_reveal_top_card_if_type {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use mtg_core::card::Ability;
+    use mtg_core::ir::{Condition, Effect, Filter, ObjRef, PlayerRef, Value};
+    use mtg_core::types::{CardType, Supertype};
+
+    use crate::compile::{compile_card, Compiled};
+    use crate::scryfall::ScryfallCard;
+
+    fn creature(name: &str, text: &str) -> ScryfallCard {
+        ScryfallCard {
+            oracle_id: Some("id".to_string()),
+            name: Some(name.to_string()),
+            mana_cost: Some("{2}{G}".to_string()),
+            type_line: Some("Creature — Dryad".to_string()),
+            oracle_text: Some(text.to_string()),
+            power: Some("1".to_string()),
+            toughness: Some("2".to_string()),
+            rarity: Some("common".to_string()),
+            set: Some("tst".to_string()),
+            collector_number: Some("1".to_string()),
+            layout: Some("normal".to_string()),
+            games: Some(vec!["paper".to_string()]),
+            ..Default::default()
+        }
+    }
+
+    /// O efeito da única habilidade ativada da carta.
+    fn activated_effect(out: &Compiled) -> &Effect {
+        match out.def.abilities.iter().find(|a| matches!(a, Ability::Activated(_))) {
+            Some(Ability::Activated(a)) => &a.effect,
+            _ => panic!("carta sem habilidade ativada: {:?}", out.def.abilities),
+        }
+    }
+
+    /// Recorte de Dryad Greenseeker (texto real, 29/08/2026): prova que "it"
+    /// vira `ObjRef::Remembered(0)` — a carta que a PRIMEIRA frase olhou —, e
+    /// não o sujeito da habilidade (que `static_ability::parse_condition`
+    /// leria em qualquer outro "it's"). Sem esta separação a carta compilaria
+    /// perguntando se a PRÓPRIA Dryad Greenseeker é um terreno, nunca true, e
+    /// a habilidade nunca dispararia — errado em silêncio, não por recusa.
+    #[test]
+    fn land_card_gate_reads_the_remembered_card_not_the_source() {
+        let out = compile_card(
+            &creature(
+                "Probe Dryad Greenseeker",
+                "{T}: Look at the top card of your library. If it's a land card, you may reveal it and put it into your hand.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Effect::Sequence(steps) = activated_effect(&out) else {
+            panic!("esperava Sequence, veio {:?}", activated_effect(&out));
+        };
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert_eq!(
+            steps[0],
+            Effect::RevealTopOfLibrary { count: Value::Const(1), player: PlayerRef::You }
+        );
+        let Effect::Conditional { cond, then_do, else_do: None } = &steps[1] else {
+            panic!("esperava Conditional, veio {:?}", steps[1]);
+        };
+        assert_eq!(*cond, Condition::Matches(ObjRef::Remembered(0), Filter::HasType(CardType::Land)));
+        assert_eq!(
+            **then_do,
+            Effect::May {
+                do_: Box::new(Effect::ReturnToHand { target: ObjRef::Remembered(0) }),
+                prompt: "reveal it and put it into your hand".to_string(),
+            }
+        );
+    }
+
+    /// Recorte de Frost Augur: "snow" é supertipo (CR 205.4g), não tipo —
+    /// prova que o mesmo sintagma de `search::search_noun_phrase` (já usado
+    /// por "search your library for a snow card") fecha os dois léxicos sem
+    /// duplicar a leitura de tipo.
+    #[test]
+    fn snow_card_gate_uses_supertype() {
+        let out = compile_card(
+            &creature(
+                "Probe Frost Augur",
+                "{S}, {T}: Look at the top card of your library. If it's a snow card, you may reveal it and put it into your hand.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Effect::Sequence(steps) = activated_effect(&out) else {
+            panic!("esperava Sequence, veio {:?}", activated_effect(&out));
+        };
+        let Effect::Conditional { cond, .. } = &steps[1] else {
+            panic!("esperava Conditional, veio {:?}", steps[1]);
+        };
+        // `search_noun_phrase("snow")` reprova sozinho ("snow" é adjetivo, não
+        // substantivo) e cai no mesmo truque de recompor "snow card" que a
+        // busca já usa para "nonland" — daí o `Any` extra do substantivo
+        // reposto, semanticamente um "E" neutro.
+        assert_eq!(
+            *cond,
+            Condition::Matches(
+                ObjRef::Remembered(0),
+                Filter::And(vec![Filter::HasSupertype(Supertype::Snow), Filter::Any])
+            )
+        );
+    }
+
+    /// Recorte de Narset Transcendent: "noncreature, nonland" são dois
+    /// adjetivos coordenados por vírgula, SEM substantivo — prova que o
+    /// truque de recompor "\<sintagma\> card" dentro de
+    /// `search::search_noun_phrase` (a mesma leitura de "a nonland card" na
+    /// busca) também fecha para a cláusula de olhar o topo.
+    #[test]
+    fn noncreature_nonland_gate_compiles() {
+        let out = compile_card(
+            &creature(
+                "Probe Narset",
+                "{T}: Look at the top card of your library. If it's a noncreature, nonland card, you may reveal it and put it into your hand.",
+            ),
+            0,
+        );
+        assert!(out.playable, "{:?}", out.reason);
+        let Effect::Sequence(steps) = activated_effect(&out) else {
+            panic!("esperava Sequence, veio {:?}", activated_effect(&out));
+        };
+        let Effect::Conditional { cond, .. } = &steps[1] else {
+            panic!("esperava Conditional, veio {:?}", steps[1]);
+        };
+        // Mesmo truque de recomposição de `search_noun_phrase` que o teste do
+        // Frost Augur documenta: "noncreature, nonland" sozinho não tem
+        // substantivo (os dois são só adjetivo), a tentativa nua reprova, e a
+        // recomposta ("... card") entra com o "card" da ÚLTIMA parcela virando
+        // `Any` aninhado em vez de solto — mesma semântica, forma mais
+        // verbosa.
+        assert_eq!(
+            *cond,
+            Condition::Matches(
+                ObjRef::Remembered(0),
+                Filter::And(vec![
+                    Filter::Not(Box::new(Filter::HasType(CardType::Creature))),
+                    Filter::And(vec![Filter::Not(Box::new(Filter::HasType(CardType::Land))), Filter::Any]),
+                ])
+            )
+        );
+    }
+
+    /// TRAVA A RECUSA — recorte de Sarinth Steelseeker: a cláusula extra "If
+    /// you don't put the card into your hand, you may put it into your
+    /// graveyard." pede mover a carta LEMBRADA (não a mão) para o cemitério —
+    /// `Effect::DiscardObject` exige a carta estar na mão
+    /// (`engine/turn.rs::discard_card`) e não há outro efeito genérico de
+    /// cemitério por `ObjRef` — ver o comentário de
+    /// `effect_player::reveal_top_card_if_type`. A carta continua reprovando
+    /// pelo motivo de sempre, não vira metade da habilidade.
+    #[test]
+    fn trailing_graveyard_fallback_still_rejects() {
+        let out = compile_card(
+            &creature(
+                "Probe Sarinth",
+                "Whenever an artifact you control enters, look at the top card of your library. If it's a land card, you may reveal it and put it into your hand. If you don't put the card into your hand, you may put it into your graveyard.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "{:?}", out.def.abilities);
+    }
+
+    /// TRAVA A RECUSA — a família "put them back in any order" (Ponder e
+    /// afins) não pode acidentalmente casar com este novo reconhecedor: o
+    /// sufixo exigido (`", you may reveal it and put it into your hand"`) não
+    /// bate, `reveal_top_card_if_type` devolve `Ok(None)` e `if_then` segue
+    /// para o caminho genérico, que também não fecha. Mesma carta que
+    /// `effect_player::tests::olhar_com_clausula_depois_nao_fecha` já prova
+    /// no nível da frase isolada; aqui de ponta a ponta.
+    #[test]
+    fn put_them_back_in_any_order_still_rejects() {
+        let out = compile_card(
+            &creature(
+                "Probe Ponder",
+                "Look at the top three cards of your library, then put them back in any order. You may shuffle. Draw a card.",
+            ),
+            0,
+        );
+        assert!(!out.playable, "{:?}", out.def.abilities);
+    }
+}
+
