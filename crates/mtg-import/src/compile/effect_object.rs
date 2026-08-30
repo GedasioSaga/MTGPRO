@@ -1554,16 +1554,37 @@ const FREEZE_PLURAL: [&str; 4] = [
     "those creatures don't untap during their controllers' next untap steps",
 ];
 
+/// Sufixo fixo da forma singular — o sujeito ("it"/"that creature") é
+/// resolvido à parte, pela MESMA anáfora de qualquer outro efeito de objeto.
+const FREEZE_SINGULAR_SUFFIX: &str = " doesn't untap during its controller's next untap step";
+
 pub(super) fn freeze(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
-    const SINGULAR: [&str; 2] = [
-        "it doesn't untap during its controller's next untap step",
-        "that creature doesn't untap during its controller's next untap step",
-    ];
-    if SINGULAR.contains(&s) {
-        if t.specs.len() != 1 {
-            return Err(Unsupported::new("\"doesn't untap\" sem alvo anterior único"));
+    if let Some(subject) = s.strip_suffix(FREEZE_SINGULAR_SUFFIX) {
+        // Vocabulário fechado, igual ao de antes da correção: só os dois
+        // pronomes que o oráculo desta família usa. Abrir para qualquer
+        // sujeito que `parse_object_phrase` aceite alargaria o escopo desta
+        // função além do que foi auditado.
+        if matches!(subject, "it" | "that creature") {
+            // 29/08/2026 — a versão anterior desta função ignorava o SUJEITO
+            // e assumia sempre `ObjRef::Target(0)`, com uma guarda
+            // `t.specs.len() != 1` para não adivinhar em ambiguidade. Isso
+            // reprovava toda frase em que "that creature"/"it" retomam o
+            // ANTECEDENTE DE GATILHO em vez de um alvo explícito — "Whenever
+            // ~ deals combat damage to a creature, tap that creature and it
+            // doesn't untap during its controller's next untap step."
+            // (Kashi-Tribe Warriors e o resto do ciclo Kamigawa/Historiadora,
+            // catálogo real) nunca cria `TargetSpec` nenhum, então
+            // `t.specs.len()` é 0 e a carta caía com "sem alvo anterior
+            // único" mesmo o pronome tendo antecedente perfeitamente
+            // claro. `parse_object_phrase` já resolve os dois casos com o
+            // MESMO código que `tap`/`untap` usam para "it" — alvo explícito
+            // (`t.last_it_antecedent`) OU antecedente de gatilho
+            // (`resolve_trigger_anaphora`) — por isso delegar a ela em vez de
+            // reimplementar a escolha aqui.
+            let target = parse_object_phrase(subject, t)?;
+            return Ok(Some(Effect::Freeze { target }));
         }
-        return Ok(Some(Effect::Freeze { target: ObjRef::Target(0) }));
+        return Ok(None);
     }
     if FREEZE_PLURAL.contains(&s) {
         // "those creatures" retoma TODAS as posições que a frase de TAP

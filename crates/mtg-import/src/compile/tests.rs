@@ -5016,6 +5016,102 @@ fn aura_que_impede_desvirar_compila_pelo_parser_de_verdade() {
     );
 }
 
+/// Grim Monolith, texto oracle real conferido em `data/catalog.db`
+/// (29/08/2026) — rodada 14. Forma IRMÃ de Waterknot: em vez de "enchanted
+/// creature ... its controller's untap step" (Aura falando do hospedeiro), a
+/// fonte fala de SI MESMA com "your untap step" — 37 cartas do catálogo
+/// (Basalt Monolith, Mana Vault, Nettle Sentinel e o resto da família) usavam
+/// exatamente esta frase e continuavam bloqueadas até esta rodada porque
+/// `does_not_untap` só casava o sufixo "its controller's". As duas outras
+/// linhas (habilidade de mana e a ativada que desvira) já eram suportadas —
+/// isolam que o ganho é mesmo a estática nova, não o resto da carta.
+#[test]
+fn fonte_que_fala_de_si_mesma_nao_desvira_com_your_untap_step() {
+    let c = card(
+        "Grim Monolith",
+        "Artifact",
+        "{2}",
+        "This artifact doesn't untap during your untap step.\n\
+         {T}: Add {C}{C}{C}.\n\
+         {4}: Untap this artifact.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert!(
+        out.def
+            .abilities
+            .iter()
+            .any(|a| matches!(a, Ability::Static(s) if s.modification == StaticMod::DoesNotUntap)),
+        "esperava StaticMod::DoesNotUntap entre as habilidades, veio {:?}",
+        out.def.abilities
+    );
+}
+
+/// Take into Custody, texto oracle real (`data/catalog.db`, 29/08/2026) — a
+/// forma "next untap step" (CR 611/603) é efeito DE UMA VEZ, não estática
+/// permanente, e a costura desta rodada NÃO mexeu nela: o motor JÁ a executa
+/// por inteiro desde antes (`Effect::Freeze`, `Characteristics::frozen` em
+/// `crates/mtg-core/src/state.rs:106`, consumido em
+/// `engine/turn.rs::untap_permanent:498`) e o parser já a reconhecia
+/// (`effect_object::freeze`, forma singular). Este teste só prova pela porta
+/// da frente algo que os testes internos de `effect_object.rs`
+/// (`freeze_singular_form_is_unaffected_by_the_plural_addition`, com outro
+/// nome de carta) já cobriam — para não reintroduzir por engano a suposição
+/// de que esta família estava faltando.
+#[test]
+fn next_untap_step_ja_e_efeito_de_uma_vez_executado_pelo_motor() {
+    let c = card(
+        "Take into Custody",
+        "Instant",
+        "{1}{W}",
+        "Tap target creature. It doesn't untap during its controller's next untap step.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Sequence(vec![
+            Effect::Tap { target: ObjRef::Target(0) },
+            Effect::Freeze { target: ObjRef::Target(0) },
+        ]))
+    );
+}
+
+/// Kashi-Tribe Warriors, texto oracle real (`data/catalog.db`, 29/08/2026) —
+/// rodada 14. `effect_object::freeze` (SINGULAR) assumia sempre
+/// `ObjRef::Target(0)` e reprovava com "sem alvo anterior único" toda vez que
+/// "it"/"that creature" retomava o ANTECEDENTE DE GATILHO em vez de um alvo
+/// explícito — caso deste ciclo inteiro (Kashi-Tribe Warriors/Elite/Reaver,
+/// Matsu-Tribe Birdstalker/Decoy/Sniper, Orochi Ranger, Frostwalk Bastion,
+/// Quiet Contemplation, Code of Constraint, Triton Tactics — 12 cartas no
+/// catálogo com "... and it doesn't untap during its controller's next untap
+/// step"). Corrigido delegando o sujeito a `parse_object_phrase`, a MESMA
+/// anáfora que `tap`/`untap` já usam — resolve tanto alvo explícito quanto
+/// antecedente de gatilho sem reimplementar a escolha.
+#[test]
+fn tap_e_freeze_na_mesma_oracao_resolvem_o_antecedente_de_gatilho() {
+    let c = creature(
+        "Kashi-Tribe Warriors",
+        "2",
+        "2",
+        "Whenever this creature deals combat damage to a creature, tap that creature and it doesn't untap during its controller's next untap step.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let (_, ability) = out
+        .def
+        .triggered()
+        .find(|(_, a)| matches!(a.trigger, TriggerCondition::DealsCombatDamage(_)))
+        .expect("gatilho de dano de combate");
+    assert_eq!(
+        ability.effect,
+        Effect::Sequence(vec![
+            Effect::Tap { target: ObjRef::TriggerSource },
+            Effect::Freeze { target: ObjRef::TriggerSource },
+        ])
+    );
+}
+
 /// Acha a `Conditional` dentro do efeito de uma habilidade ativada — os testes
 /// da família abaixo não fixam a POSIÇÃO dela na `Sequence`, só a existência,
 /// porque a primeira sentença ("look at the top card") pode ganhar mais efeitos

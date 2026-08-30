@@ -418,33 +418,149 @@ pub(super) fn cant_attack(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
 
 /// "Enchanted creature doesn't untap during its controller's untap step." /
 /// "Enchanted permanent doesn't untap during its controller's untap step." /
-/// "Equipped creature doesn't untap during its controller's untap step."
+/// "Equipped creature doesn't untap during its controller's untap step." /
+/// "~ doesn't untap during your untap step." (Grim Monolith, Mana Vault,
+/// Nettle Sentinel e outros 34 — a fonte fala de SI MESMA, não de um
+/// hospedeiro.)
 ///
-/// CR 502-family, forma INCONDICIONAL e PERMANENTE — sempre "during its
-/// controller's untap step", casada por SUFIXO exato:
+/// CR 502-family, forma INCONDICIONAL e PERMANENTE, casada por SUFIXO exato —
+/// duas variantes de possessivo, cada uma restrita ao sujeito onde ela é
+/// FIEL ao oráculo:
 ///
-/// - "doesn't untap during YOUR untap step" (Jasconian Isle e afins) fala da
-///   própria fonte, não do que ela afeta, e é outro sujeito — não casa aqui
-///   porque o sufixo é "its controller's", não "your".
-/// - "doesn't untap ... during its controller's NEXT untap step" (efeito de
-///   UMA vez, disparado por habilidade ativada/gatilho — CR 611/603, não CR
-///   604.3) e "doesn't untap ... if X" (condicional, ex.: marcador de
-///   depleção) não sobram depois do `strip_suffix`: o "next"/"if ..." fica no
-///   meio ou no fim e derruba o parágrafo inteiro, em vez de imprimir uma
-///   restrição mais ampla ou mais curta do que o oráculo promete.
+/// - "its controller's untap step": qualquer sujeito que
+///   [`parse_selector_phrase`] resolva (`~`, "enchanted creature", "equipped
+///   creature", ...). "its" aqui é sempre o controlador de QUEM A HABILIDADE
+///   AFETA, não importa onde a habilidade mora.
+/// - "your untap step": só quando o sujeito é `~` (a própria fonte, `SELF_PHRASE`).
+///   Nesse caso "your" (CR 108.6 — pronome de segunda pessoa = controlador da
+///   habilidade) e "its controller's" (controlador do afetado) são o MESMO
+///   jogador por construção: a habilidade mora no objeto e afeta o próprio
+///   objeto, então não há dois controladores possíveis para divergir — mesmo
+///   que o permanente troque de controlador no meio do jogo, a checagem em
+///   `engine/turn.rs::untap_permanent` já lê `does_not_untap` do lado de quem
+///   está desvirando, que É o afetado. Para "enchanted creature"/"equipped
+///   creature" os dois controladores PODEM divergir (Aura/Equipment presos a
+///   permanente de outro dono) — por isso a restrição ao sujeito `~` aqui é
+///   dura, não estilística: aceitar "enchanted creature ... your untap step"
+///   imprimiria a checagem no jogador errado sempre que a Aura mudasse de
+///   controle sem o hospedeiro (nenhuma carta real escreve essa frase, mas se
+///   escrevesse, seria bug de fidelidade silencioso). Não há teste de recusa
+///   com este texto exato porque nenhuma carta real o escreve — a guarda é
+///   travada por `does_not_untap_tests::recusa_sujeito_que_nao_e_a_propria_fonte_com_your`
+///   (`parse_static` direto), não por `compile_card`.
+/// - "doesn't untap ... during its controller's/your NEXT untap step" (efeito
+///   de UMA vez, CR 611/603, não CR 604.3 — estática permanente) não sobra
+///   depois do `strip_suffix`: o "next" fica no meio e derruba o parágrafo
+///   inteiro AQUI. Isso não bloqueia a carta — é uma família **diferente**,
+///   já com motor e parser completos desde antes desta rodada
+///   (`effect_object::freeze`/`Effect::Freeze`/`Characteristics::frozen`, ver
+///   `compile/tests.rs::next_untap_step_ja_e_efeito_de_uma_vez_executado_pelo_motor`).
+/// - "doesn't untap ... if X"/"... unless X" (condicional, ex.: marcador de
+///   depleção, Cocoon, Bombur) também não sobra depois do `strip_suffix` — o
+///   "if ..."/"unless ..." fica no fim e derruba o parágrafo. Esta forma
+///   condicional (diferente de `as_long_as`/`during_turn`, que são PREÂMBULO,
+///   não sufixo) fica de fora de propósito nesta rodada: o IR não tem
+///   condição à DIREITA de uma estática, só à esquerda.
 ///
 /// `StaticMod::DoesNotUntap` só existia do lado da execução —
 /// `engine/turn.rs::untap_permanent` já lê `Characteristics::does_not_untap`
 /// e `engine/layers.rs::ModKind::DoesNotUntap` já converte — sem variante de
 /// autoria nenhuma para o compilador emitir. Ver
 /// `docs/taxonomia/metade-do-motor-ja-existe.md`.
+///
+/// Medido no catálogo (29/08/2026): 37 cartas com o sufixo "your untap step"
+/// exato e sujeito `~`, todas sem condição — `data/catalog.db`,
+/// `oracle_text LIKE '%doesn''t untap during your untap step%'` filtrado ao
+/// parágrafo terminando exatamente em "~ doesn't untap during your untap
+/// step.".
 pub(super) fn does_not_untap(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
-    let Some(subject) = lower.strip_suffix(" doesn't untap during its controller's untap step")
-    else {
-        return Ok(Vec::new());
-    };
-    let affects = parse_selector_phrase(subject)?;
-    Ok(vec![build(affects, StaticMod::DoesNotUntap, original)])
+    if let Some(subject) = lower.strip_suffix(" doesn't untap during its controller's untap step")
+    {
+        let affects = parse_selector_phrase(subject)?;
+        return Ok(vec![build(affects, StaticMod::DoesNotUntap, original)]);
+    }
+    if let Some(subject) = lower.strip_suffix(" doesn't untap during your untap step") {
+        // Só a própria fonte: ver o comentário acima sobre por que
+        // "enchanted creature"/"equipped creature" não podem entrar aqui.
+        if subject != SELF_PHRASE {
+            return Ok(Vec::new());
+        }
+        let affects = parse_selector_phrase(subject)?;
+        return Ok(vec![build(affects, StaticMod::DoesNotUntap, original)]);
+    }
+    Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod does_not_untap_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn compile(par: &str) -> StaticAbility {
+        match parse_static(par, par).as_deref() {
+            Ok([Ability::Static(a)]) => a.clone(),
+            other => panic!("não compilou como estática única: {other:?}"),
+        }
+    }
+
+    fn recusa(par: &str) {
+        assert!(
+            parse_static(par, par).map_or(true, |found| found.is_empty()),
+            "compilou o que o motor não executa, ou compilou no jogador errado: {par}"
+        );
+    }
+
+    /// A forma que o catálogo já cobria continua valendo depois da mudança:
+    /// prova que a nova ramificação de "your untap step" não engoliu a de
+    /// "its controller's untap step" nem mudou seu resultado.
+    #[test]
+    fn its_controllers_untap_step_continua_igual() {
+        let a = compile("enchanted creature doesn't untap during its controller's untap step");
+        assert_eq!(a.modification, StaticMod::DoesNotUntap);
+        assert_eq!(a.affects, Selector::battlefield(Filter::AttachedHost));
+    }
+
+    /// A forma nova: fonte que fala de SI MESMA. "your" e "its controller's"
+    /// são o mesmo jogador aqui porque não há dois objetos na frase — só a
+    /// fonte, que afeta a si mesma.
+    #[test]
+    fn fonte_fala_de_si_mesma_com_your() {
+        let a = compile("~ doesn't untap during your untap step");
+        assert_eq!(a.modification, StaticMod::DoesNotUntap);
+        assert_eq!(a.affects, Selector::battlefield(Filter::IsSelf));
+    }
+
+    /// A GUARDA: "enchanted creature ... your untap step" não é sintaxe real
+    /// de nenhuma carta impressa (Cocoon e o resto da família escrevem "its
+    /// controller's", nunca "your" com sujeito diferente de si mesma) — mas
+    /// SE existisse, aceitar aqui checaria o controlador ERRADO sempre que a
+    /// Aura/Equipment estivesse sob controle diferente do hospedeiro. Este
+    /// teste existe para travar essa recusa contra um regressor futuro que
+    /// generalize demais o sufixo "your untap step" para qualquer sujeito.
+    #[test]
+    fn recusa_sujeito_que_nao_e_a_propria_fonte_com_your() {
+        recusa("enchanted creature doesn't untap during your untap step");
+        recusa("equipped creature doesn't untap during your untap step");
+    }
+
+    /// "next untap step" (efeito de UMA vez, CR 611/603) não pode virar
+    /// estática permanente — ver o endereço completo no comentário de
+    /// `does_not_untap` e o teste pela porta da frente em
+    /// `compile/tests.rs::next_untap_step_e_efeito_de_uma_vez_nao_estatica_permanente`.
+    #[test]
+    fn recusa_next_untap_step() {
+        recusa("~ doesn't untap during its controller's next untap step");
+        recusa("~ doesn't untap during your next untap step");
+    }
+
+    /// Condicional ("if X"/"unless X" depois do passo de desvirar) também não
+    /// é esta forma — o motor não tem "if" à direita para estática, só
+    /// `as_long_as`/`during_turn` como preâmbulo. Fora de escopo desta
+    /// costura; documentado aqui para não regredir por acidente.
+    #[test]
+    fn recusa_condicional_depois_do_passo() {
+        recusa("~ doesn't untap during your untap step if it has a depletion counter on it");
+    }
 }
 
 /// "~ can't be blocked." / "~ can't be blocked by X." / "~ can't be blocked
