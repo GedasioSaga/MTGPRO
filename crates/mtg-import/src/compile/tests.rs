@@ -56,6 +56,71 @@ fn keyword_line_becomes_keyword_abilities() {
     assert_eq!(kws, vec![&Keyword::Flying, &Keyword::Vigilance]);
 }
 
+/// CR 702.73a. Texto real, carta real (Woodland Changeling): a linha vem com
+/// texto-lembrete entre parênteses, que `text::paragraphs` corta antes do
+/// reconhecedor ver "changeling" puro.
+#[test]
+fn changeling_com_texto_lembrete_e_reconhecido() {
+    let mut c = card(
+        "Woodland Changeling",
+        "Creature \u{2014} Shapeshifter",
+        "{1}{G}",
+        "Changeling (This card is every creature type.)",
+    );
+    c.power = Some("2".to_string());
+    c.toughness = Some("2".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(kws, vec![&Keyword::Changeling]);
+}
+
+/// CR 702.73a. Sem texto-lembrete (templating mais novo, ex.: Orvar, the
+/// All-Form): "Changeling" sozinho na linha, sem parênteses.
+#[test]
+fn changeling_sem_texto_lembrete_e_reconhecido() {
+    let mut c = card("Cambiante Sem Lembrete", "Creature \u{2014} Shapeshifter", "{1}{U}", "Changeling");
+    c.power = Some("1".to_string());
+    c.toughness = Some("1".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(kws, vec![&Keyword::Changeling]);
+}
+
+/// Teste NEGATIVO: o subtipo impresso "Shapeshifter" não é a palavra-chave.
+/// Sem oracle text nenhum, a carta não pode ganhar `Keyword::Changeling` de
+/// graça só por ser do tipo de criatura que costuma vir junto dele.
+#[test]
+fn subtipo_shapeshifter_sozinho_nao_vira_changeling() {
+    let mut c = card("Metamorfo Baunilha de Teste", "Creature \u{2014} Shapeshifter", "{2}{U}", "");
+    c.power = Some("2".to_string());
+    c.toughness = Some("2".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert!(out.def.abilities.is_empty(), "não pode ter ganho changeling de graça: {:?}", out.def.abilities);
+}
+
+/// Conversão de ponta a ponta com uma carta real de duas habilidades
+/// (Barkform Harvester): prova que reconhecer "changeling" não basta sozinho
+/// se outra linha da MESMA carta ainda não é reconhecida — as duas precisam
+/// passar para a carta inteira virar jogável.
+#[test]
+fn barkform_harvester_compila_inteira_com_changeling_e_reach() {
+    let mut c = card(
+        "Barkform Harvester",
+        "Artifact Creature \u{2014} Shapeshifter",
+        "{3}",
+        "Changeling (This card is every creature type.)\nReach\n{2}: Put target card from your graveyard on the bottom of your library.",
+    );
+    c.power = Some("2".to_string());
+    c.toughness = Some("3".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(kws, vec![&Keyword::Changeling, &Keyword::Reach]);
+}
+
 #[test]
 fn bolt_compiles_to_damage_with_any_target() {
     let bolt = card(

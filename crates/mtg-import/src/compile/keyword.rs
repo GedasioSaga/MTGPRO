@@ -127,6 +127,10 @@ pub(super) fn simple(s: &str) -> Option<Keyword> {
         "shadow" => Keyword::Shadow,
         "horsemanship" => Keyword::Horsemanship,
         "flanking" => Keyword::Flanking,
+        // CR 702.73a. "Changeling (This card is every creature type.)" — o
+        // texto-lembrete já saiu em `text::paragraphs` antes daqui, então o
+        // paragrafo chega como só "changeling".
+        "changeling" => Keyword::Changeling,
         // CR 701.5c. "This spell can't be countered." é a forma de longe mais
         // comum (Carnage Tyrant, Emrakul, the Aeons Torn...); "~ can't be
         // countered" é a carta nomeando a si mesma em vez de dizer "this

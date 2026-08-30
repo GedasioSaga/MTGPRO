@@ -456,6 +456,25 @@ pub enum Keyword {
     /// esta é a única variante grande: sem o `Box` o enum inteiro cresceria
     /// para o tamanho dela.
     DamageMultiplier(Box<DamageMultiplier>),
+    /// CR 702.73a — "Mudável" é habilidade definidora de característica: "este
+    /// objeto é todos os tipos de criatura". Ao contrário de qualquer outra
+    /// variante desta lista, ela muda o TIPO (camada 4, CR 613.1c), não a
+    /// habilidade (camada 6) — e funciona em QUALQUER zona (CR 604.3), não só
+    /// no campo de batalha: um Mudável no cemitério já é todo tipo de criatura
+    /// para "devolva um cartão de criatura", e um Mudável na mão já é todo tipo
+    /// para uma busca por tipo específico.
+    ///
+    /// A lista de tipos que ela concede é `crate::types::CREATURE_TYPES` — não
+    /// mora nesta variante porque não é dado por carta, é uma constante do
+    /// motor inteiro, e repeti-la em cada `Keyword::Changeling` variant duplicaria
+    /// 334 `String`s por objeto à toa.
+    ///
+    /// Quem lê esta palavra-chave para de fato acrescentar os tipos é
+    /// `engine::layers::compute` — junto de `printed_keywords`, sem passar pela
+    /// guarda de reentrância de habilidade estática (não avalia `Condition`
+    /// nem `Selector`, então não corre o risco que essa guarda existe para
+    /// evitar).
+    Changeling,
 }
 
 impl Keyword {
