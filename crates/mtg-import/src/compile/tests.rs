@@ -5726,3 +5726,188 @@ fn cartas_com_nome_proprio_no_filtro_ainda_fora_de_escopo() {
          documentar onde o filtro nasceu antes de apagar este teste"
     );
 }
+
+/// Honored Dreyleader, texto real: "put a +1/+1 counter on it for each other
+/// Squirrel and/or Food you control." A MESMA cláusula presa ao alvo do
+/// marcador (não ao número) que `effect::damage` já corrige acima — aqui em
+/// `effect_object::counter_effect`, que "put a/N counter(s) on X" usa. Antes
+/// desta rodada "it for each other Squirrel and/or Food you control" ia
+/// inteiro para `parse_object_phrase` como sintagma de alvo.
+#[test]
+fn contador_multiplicado_por_for_each_preso_no_alvo() {
+    let c = card(
+        "Honored Dreyleader",
+        "Creature \u{2014} Squirrel",
+        "{3}{G}",
+        "Trample\nWhen this creature enters, put a +1/+1 counter on it for each other Squirrel and/or Food you control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    // Índice 1: "Trample" ocupa a posição 0 como `Ability::Keyword`.
+    let Some(Ability::Triggered(tr)) = out.def.abilities.get(1) else {
+        panic!("esperava gatilho na posição 1, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        tr.effect,
+        Effect::AddCounters {
+            // "it" retoma o objeto do próprio gatilho de entrada, não
+            // `SelfObject` direto — o mesmo antecedente que `~'s power` etc.
+            // resolveriam diferente (ver `amount::characteristic_of`).
+            target: ObjRef::TriggerObject,
+            kind: CounterKind::PlusOnePlusOne,
+            // "other" só se prendeu à primeira alternativa ("other Squirrel"),
+            // não à disjunção inteira — comportamento PRÉ-EXISTENTE de
+            // `selector.rs::parse_disjunction`, fora desta costura; o teste
+            // documenta o que a carta compila hoje, não o ideal.
+            count: Value::Count(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::Or(vec![
+                    Filter::And(vec![Filter::IsOther, Filter::HasSubtype("Squirrel".to_string())]),
+                    Filter::HasSubtype("Food".to_string()),
+                ]),
+                owner_scope: Some(PlayerRef::You),
+                max: None,
+            }),
+        }
+    );
+}
+
+/// A mesma composição de dano multiplicado por "for each" (ver
+/// `dano_multiplicado_por_for_each_preso_na_vitima`, com Lotleth Giant), só
+/// com o número da frente sendo uma constante MAIOR que 1 — "2 damage ... for
+/// each Mountain you control" (o mesmo formato de Black Market Tycoon: "deals
+/// 2 damage to you for each Treasure you control", texto real; usa Mountain
+/// aqui porque "Treasure" não está no léxico de subtipo de
+/// `selector.rs::SUBTYPES` — gap de VOCABULÁRIO, não desta costura). Prova que
+/// a multiplicação (`Value::Mul`), não só a substituição direta, funciona
+/// quando a cláusula gruda na vítima.
+#[test]
+fn dano_com_constante_multiplicada_por_for_each_preso_na_vitima() {
+    let c = card(
+        "Teste Multiplicador",
+        "Creature \u{2014} Human Rogue",
+        "{2}{B}",
+        "At the beginning of your upkeep, this creature deals 2 damage to you for each Mountain you control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Triggered(tr)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        tr.effect,
+        Effect::DealDamageToPlayer {
+            amount: Value::Mul(
+                Box::new(Value::Const(2)),
+                Box::new(Value::Count(Selector {
+                    zone: ZoneScope::Battlefield,
+                    filter: Filter::HasSubtype("Mountain".to_string()),
+                    owner_scope: Some(PlayerRef::You),
+                    max: None,
+                })),
+            ),
+            player: PlayerRef::You,
+        }
+    );
+}
+
+/// Lightning Storm, texto real (só a primeira frase — a segunda tem
+/// habilidade ativada com custo "Discard a land card:" que
+/// `crate::compile::cost` ainda não lê, bloqueio de OUTRA família, não
+/// desta): "deals X damage to any target, where X is 3 plus the number of
+/// charge counters on Lightning Storm." Prova que `sum_of` ("3 plus ...") e
+/// `Value::CountersOn` já existentes compõem com a cláusula presa à vítima
+/// ("any target, where x is...") sem conflito.
+#[test]
+fn dano_soma_com_where_x_is_preso_na_vitima() {
+    let c = card(
+        "Lightning Storm",
+        "Instant",
+        "{1}{R}",
+        "Lightning Storm deals X damage to any target, where X is 3 plus the number of charge counters on Lightning Storm.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::DealDamage {
+            amount: Value::Add(
+                Box::new(Value::Const(3)),
+                Box::new(Value::CountersOn(ObjRef::SelfObject, CounterKind::Charge)),
+            ),
+            target: ObjRef::Target(0),
+        })
+    );
+}
+
+// -----------------------------------------------------------------------
+// Recusadas de propósito, com endereço — a cauda que esta costura NÃO ataca.
+// -----------------------------------------------------------------------
+
+/// "put a +1/+1 counter on this creature for each permanent destroyed this
+/// way" (Bane of Progress) / "... for each creature destroyed this way"
+/// (Whiptongue Hydra): a cláusula de contagem já sai presa corretamente do
+/// alvo (`strip_trailing_for_each` funciona), mas "destroyed this way" nomeia
+/// um CONJUNTO de tamanho variável que uma frase anterior da MESMA resolução
+/// produziu — não um número (`Value::ChosenNumber` já cobre número), e não um
+/// conjunto que qualquer `Selector` describe (zona/dono/tipo). Endereço do
+/// que falta: `crates/mtg-core/src/ir.rs` (`ObjRef::Remembered` só endereça
+/// UM objeto por índice, não uma lista para contar) e
+/// `crates/mtg-import/src/compile/amount.rs::count_of` (nenhum ramo reconhece
+/// "X destroyed/discarded/exiled this way" como seletor).
+#[test]
+fn conjunto_destroyed_this_way_ainda_fora_de_escopo() {
+    let c = card(
+        "Bane of Progress",
+        "Creature \u{2014} Horror",
+        "{5}{G}{G}",
+        "When this creature enters, destroy all artifacts and enchantments. Put a +1/+1 counter on this creature for each permanent destroyed this way.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "'destroyed this way' como CONJUNTO contável não existe no IR; \
+         motivo: {:?}",
+        out.reason
+    );
+}
+
+/// "for each untapped land **that player** controls" (Mana Cache) e "the
+/// number of cards in **their** hand" / "untapped lands **they** control"
+/// (Viseling, Power Surge, Citadel of Pain, Rackling — todas do mesmo ciclo
+/// "upkeep de X, ~ causa dano a X igual à contagem que X mesmo controla"): a
+/// VÍTIMA "that player" já resolve para `PlayerRef::TriggerPlayer`
+/// (`selector.rs::parse_player_phrase`, gated por `Targets::in_trigger_body`),
+/// mas o DONO de um conjunto contado por `amount::count_of`
+/// (`ZONE_SUFFIXES`) e por `selector.rs::strip_owner` só conhece "you"/"an
+/// opponent" — não tem entrada para o PRONOME "that player"/"they"/"their".
+///
+/// Recusado de propósito, não por preguiça: `parse_amount`/`count_of` não
+/// recebem `&Targets`, então não têm como saber se estão dentro de um corpo
+/// de gatilho (o mesmo problema que motivou os thread-locals
+/// `CHOSEN_NUMBER_SOURCE`/`TRIGGER_AMOUNT_SOURCE` em `amount.rs`) — e mesmo
+/// COM esse sinal, "they" pode legitimamente apontar para um jogador
+/// diferente do disparo ("target player discards a card, then draws a card
+/// for each land they control" aponta para o ALVO, não para o gatilho).
+/// Resolver os dois casos com segurança pede uma âncora de antecedente que
+/// `resolve_trigger_anaphora` (selector.rs) só cobre para OBJETO, nunca para
+/// JOGADOR — capacidade nova, fora desta costura.
+///
+/// Endereço: `crates/mtg-import/src/compile/amount.rs` (`ZONE_SUFFIXES` e
+/// `count_of`) e `crates/mtg-import/src/compile/selector.rs::strip_owner`.
+#[test]
+fn pronome_that_player_they_their_como_dono_de_contagem_ainda_fora_de_escopo() {
+    let c = card(
+        "Viseling",
+        "Creature \u{2014} Horror",
+        "{3}{B}",
+        "At the beginning of each opponent's upkeep, this creature deals X damage to that player, where X is the number of cards in their hand minus 4.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "pronome 'their'/'they' como dono de conjunto contado ainda não \
+         resolve; motivo: {:?}",
+        out.reason
+    );
+}
