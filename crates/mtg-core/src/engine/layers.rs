@@ -232,6 +232,36 @@ fn compute(game: &Game, id: ObjectId, with_statics: bool) -> Option<Characterist
     let printed_keywords = std::mem::take(&mut ch.keywords);
 
     let mut mods: Vec<LayerMod> = Vec::new();
+
+    // CR 702.73a — Mudável é habilidade DEFINIDORA DE CARACTERÍSTICA: o
+    // objeto é todos os tipos de criatura. Fica fora de `with_statics` de
+    // propósito, pelo mesmo motivo de `collect_characteristic_pt` (CR 604.3,
+    // funciona em qualquer zona) — só que este caso nem precisa da guarda de
+    // reentrância dela: não avalia `Condition` nem `Selector`, só olha a
+    // palavra-chave já impressa em `printed_keywords`, então não corre o
+    // risco de recursão sem fundo que a guarda existe para evitar. Gateá-la
+    // atrás de `with_statics` faria uma consulta reentrante (ex.: uma
+    // estática perguntando "isto é Elfo?" durante o próprio cálculo de
+    // características de outro objeto) enxergar um mudável como se não
+    // fosse todos os tipos — CDA errado justo na hora em que mais é
+    // consultado.
+    if printed_keywords.contains(&Keyword::Changeling) {
+        mods.push(LayerMod {
+            layer: LAYER_TYPE,
+            timestamp: state.timestamp,
+            tie: (id.0, 0),
+            kind: ModKind::AddTypes(TypeLine {
+                supertypes: Vec::new(),
+                types: Vec::new(),
+                subtypes: crate::types::CREATURE_TYPES.iter().map(|s| (*s).to_string()).collect(),
+            }),
+        });
+    }
+
+    // Palavra-chave impressa entra na camada 6 junto das concedidas, com o
+    // timestamp do próprio objeto — que é sempre o menor entre os efeitos que
+    // o atingem. Assim "perde todas as habilidades" com timestamp maior apaga
+    // o que veio impresso, e uma concessão posterior devolve (CR 613.7).
     if !printed_keywords.is_empty() {
         mods.push(LayerMod {
             layer: LAYER_ABILITY,
