@@ -5568,3 +5568,161 @@ fn prowling_serpopard_grant_family_ainda_fora_de_escopo() {
         out.reason
     );
 }
+
+// -----------------------------------------------------------------------
+// Costura "Um Value que sabe contar" (rodada 15): "for each"/"where x is"
+// presos na VÍTIMA de dano, não no número. CR 608.2 continua mandando
+// calcular no momento da RESOLUÇÃO — os dois `Value::Count` abaixo são
+// avaliados por `engine/query.rs::eval_value` quando o efeito roda, nunca no
+// lançamento; o teste de PARTIDA que prova esse momento (não só o IR) vive em
+// `crates/mtg-core/tests/`. Ver `amount::strip_trailing_for_each` e
+// `amount::strip_trailing_where_x_is` para a gramática.
+// -----------------------------------------------------------------------
+
+/// Lotleth Giant, texto real do catálogo: "it deals 1 damage to target
+/// opponent for each creature card in your graveyard." Antes desta rodada a
+/// vítima capturada por `effect::damage` era "target opponent for each
+/// creature card in your graveyard" inteira, e o analisador de jogador
+/// reprovava com o motivo `substantivo 'opponent'` — a cláusula de contagem
+/// nunca chegava a virar `Value`, e a carta ficava de fora achando que o
+/// problema era o SUBSTANTIVO, não a composição.
+#[test]
+fn dano_multiplicado_por_for_each_preso_na_vitima() {
+    let c = card(
+        "Lotleth Giant",
+        "Creature \u{2014} Zombie Giant",
+        "{5}{B}{B}",
+        "Undergrowth \u{2014} When this creature enters, it deals 1 damage to target opponent for each creature card in your graveyard.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Triggered(tr)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities)
+    };
+    assert_eq!(
+        tr.effect,
+        Effect::DealDamageToPlayer {
+            amount: Value::Count(Selector {
+                zone: ZoneScope::Graveyard,
+                filter: Filter::HasType(CardType::Creature),
+                owner_scope: Some(PlayerRef::You),
+                max: None,
+            }),
+            // "target opponent" empurra um alvo de jogador — o mesmo formato
+            // de qualquer outro "target <jogador>" do catálogo — em vez de
+            // `PlayerRef::Opponents` fixo, que seria a leitura de "each
+            // opponent" sem escolha.
+            player: PlayerRef::Target(0),
+        }
+    );
+}
+
+/// Chain Reaction, texto real: "Chain Reaction deals X damage to each
+/// creature, where X is the number of creatures on the battlefield." A
+/// cláusula "where X is ..." gruda em "each creature," (com a vírgula), e
+/// antes desta rodada o analisador de conjunto reprovava com `substantivo
+/// 'creature,'` — a vírgula sobrando não é o problema real, é só o sintoma de
+/// a cláusula de contagem ainda estar colada na vítima.
+#[test]
+fn dano_definido_por_where_x_is_preso_na_vitima() {
+    let c = card(
+        "Chain Reaction",
+        "Sorcery",
+        "{3}{R}{R}",
+        "Chain Reaction deals X damage to each creature, where X is the number of creatures on the battlefield.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::DealDamage { amount, target: ObjRef::All(sel) }) = &out.def.spell_effect
+    else {
+        panic!("esperava dano em conjunto, veio {:?}", out.def.spell_effect)
+    };
+    assert_eq!(sel.filter, Filter::HasType(CardType::Creature));
+    assert_eq!(
+        *amount,
+        Value::Count(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::HasType(CardType::Creature),
+            owner_scope: None,
+            max: None,
+        })
+    );
+}
+
+/// Scourge of Valkas, texto real: "it deals X damage to any target, where X
+/// is the number of Dragons you control." A vítima aqui é "any target" — a
+/// forma mais comum de alvo solto do catálogo — e precisa sair da cláusula
+/// LIMPA (sem o ", where x is ..." colado) antes de `deal_to` comparar com o
+/// literal "any target"; sem a limpeza a comparação nunca bate e a carta
+/// reprova tentando ler a frase inteira como sintagma de objeto.
+#[test]
+fn dano_any_target_com_where_x_is_preso_na_vitima() {
+    let c = card(
+        "Scourge of Valkas",
+        "Creature \u{2014} Dragon",
+        "{4}{R}{R}",
+        "Flying\nWhenever this creature or another Dragon you control enters, it deals X damage to any target, where X is the number of Dragons you control.\n{R}: This creature gets +1/+0 until end of turn.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "{:?}", out.reason);
+    // Índice 1: "Flying" ocupa a posição 0 como `Ability::Keyword`.
+    let Some(Ability::Triggered(tr)) = out.def.abilities.get(1) else {
+        panic!("esperava gatilho na posição 1, veio {:?}", out.def.abilities)
+    };
+    let Effect::DealDamage { amount, target: ObjRef::Target(_) } = &tr.effect else {
+        panic!("esperava dano em alvo solto, veio {:?}", tr.effect)
+    };
+    assert_eq!(
+        *amount,
+        Value::Count(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::HasSubtype("Dragon".to_string()),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        })
+    );
+}
+
+/// Negativo: "2 damage ..., where x is ..." não tem X nenhum para a cláusula
+/// substituir — o número da frente já é uma constante. Aceitar aqui
+/// silenciosamente descartaria a cláusula (a carta causaria sempre 2, nunca a
+/// contagem) ou a multiplicaria por engano; a resposta certa é reprovar a
+/// frase inteira, com o motivo apontando para a quantidade original.
+#[test]
+fn where_x_is_sem_x_na_frente_reprova() {
+    let c = card(
+        "Teste Sem X",
+        "Sorcery",
+        "{1}{R}",
+        "Teste Sem X deals 2 damage to target creature, where x is the number of Elves you control.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "sem 'x' na frente não há o que a cláusula substitua");
+    assert_eq!(out.reason.as_deref(), Some("quantidade '2'"));
+}
+
+/// "cards named ~ in your graveyard" (Galvanic Bombardment: "X is 2 plus the
+/// number of cards named Galvanic Bombardment in your graveyard.") fica de
+/// fora de propósito: nenhum reconhecedor de `crates/mtg-import/src/compile/
+/// selector.rs` sabe ler "cards named X" como filtro — `parse_filter_phrase`
+/// não tem entrada para "named", só para tipo/subtipo/qualificador. A
+/// cláusula "where x is" e a soma "2 plus ..." já funcionam (a mesma
+/// composição provada acima); o que falta é um filtro de NOME que este
+/// bloco não constrói. Endereço: `crates/mtg-import/src/compile/selector.rs`
+/// (léxico de `parse_filter_phrase`) e um `Filter::HasName` novo em
+/// `crates/mtg-core/src/ir.rs`.
+#[test]
+fn cartas_com_nome_proprio_no_filtro_ainda_fora_de_escopo() {
+    let c = card(
+        "Galvanic Bombardment",
+        "Sorcery",
+        "{R}",
+        "Galvanic Bombardment deals X damage to target creature, where X is 2 plus the number of cards named Galvanic Bombardment in your graveyard.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "filtro de nome próprio ainda não existe; se isto começar a passar, \
+         documentar onde o filtro nasceu antes de apagar este teste"
+    );
+}

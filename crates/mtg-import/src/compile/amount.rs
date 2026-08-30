@@ -296,6 +296,46 @@ fn counters_on(t: &str) -> Option<Value> {
     Some(Value::CountersOn(obj, kind))
 }
 
+/// "target opponent **for each creature card in your graveyard**" (Lotleth
+/// Giant), "target tapped creature **for each card you've drawn this turn**"
+/// (Niko Aris): o texto real escreve a cláusula de contagem DEPOIS da vítima,
+/// não depois do número — CR 608.2 continua mandando calcular na resolução,
+/// só que a gramática inglesa prende a cláusula ao objeto, não ao valor.
+///
+/// Quem chama (`effect::damage`, e qualquer família futura que capture uma
+/// vítima/objeto como sufixo de frase) recebe o texto SEM a cláusula e o
+/// [`Value`] do conjunto contado; multiplicar pelo número já lido na frente é
+/// responsabilidade de quem chama, porque a base varia por família (1 fixo em
+/// "deals damage to X for each Y", N explícito em "put N counters on X for
+/// each Y").
+///
+/// `None` quando não há " for each " no texto, ou quando o sintagma depois
+/// dela não é um conjunto que [`count_of`] sabe contar — neste último caso a
+/// chamadora NÃO deve prosseguir como se a cláusula não existisse (perderia a
+/// multiplicação em silêncio); ela recusa a frase inteira.
+pub(super) fn strip_trailing_for_each(text: &str) -> Option<(&str, Parsed<Value>)> {
+    let (head, set) = text.split_once(" for each ")?;
+    Some((head.trim_end(), count_of(set)))
+}
+
+/// "target creature, **where x is the number of Mountains you control**"
+/// (Chain Reaction, Scourge of Valkas, Galvanic Bombardment): a mesma
+/// gramática de [`parse_dynamic_amount`]'s "x, where x is ..." — a carta
+/// define X na MESMA frase — só que aqui a cláusula gruda no fim da VÍTIMA
+/// que a família de dano capturou como sufixo, não no valor. `victim` sai sem
+/// a cláusula; o valor de X sai por conta de quem chama (`parse_amount` no
+/// texto da cláusula), porque só ela sabe se o "x" da frente era mesmo
+/// [`Value::X`] sozinho (a única forma que uma cláusula "where x is" tem como
+/// substituir sem ambiguidade — "2 plus x, where x is..." teria dois "x"
+/// candidatos e nenhuma gramática aqui decide qual).
+///
+/// `None` quando não há ", where x is " no texto — a chamadora segue com a
+/// vítima como está.
+pub(super) fn strip_trailing_where_x_is(text: &str) -> Option<(&str, &str)> {
+    let (head, phrase) = text.split_once(", where x is ")?;
+    Some((head.trim_end(), phrase))
+}
+
 fn sum_of(head: &str, tail: &str) -> Parsed<Value> {
     let a = parse_amount(head)?;
     let b = parse_amount(tail)?;
