@@ -11,7 +11,8 @@ use mtg_core::ir::{Condition, Duration, Filter, ObjRef, PlayerRef, Selector, Val
 use crate::parse::{parse_word_number, Parsed, Unsupported};
 
 use super::selector::{
-    parse_filter_phrase, parse_selector_phrase, resolve_trigger_anaphora, split_genitive,
+    parse_filter_phrase, parse_selector_phrase, player_count_antecedent, resolve_trigger_anaphora,
+    split_genitive,
 };
 
 /// "3" / "two" / "x" / "the number of creatures you control" na posição de
@@ -394,6 +395,27 @@ fn count_of(phrase: &str) -> Parsed<Value> {
             owner_scope: owner.clone(),
             max: None,
         }));
+    }
+    // "in their hand"/"in their graveyard"/"in their library": a MESMA família
+    // acima, dono por PRONOME em vez de "your"/"an opponent's" fixo — "the
+    // number of cards in their hand minus 4" (Viseling). `ZONE_SUFFIXES` é
+    // tabela estática porque o dono de cada entrada é uma constante; aqui o
+    // dono só existe em tempo de compilação via `player_count_antecedent`
+    // (`selector.rs`, ligado por `trigger::parse_triggered` para o corpo
+    // inteiro, ou por `effect_player::parse_player_sentence` para o sujeito
+    // desta frase), e por isso fica fora da tabela, não dentro dela. Sem
+    // antecedente ligado a frase não casa — cai para o resto de `count_of`,
+    // que reprova pelo motivo de sempre, nunca inventa dono. (30/08/2026)
+    for (suffix, zone) in
+        [(" in their hand", ZoneScope::Hand), (" in their graveyard", ZoneScope::Graveyard), (" in their library", ZoneScope::Library)]
+    {
+        let Some(head) = phrase.strip_suffix(suffix) else { continue };
+        let Some(who) = player_count_antecedent() else { continue };
+        let filter = parse_card_filter(head)?;
+        if zone == ZoneScope::Hand && filter == Filter::Any {
+            return Ok(Value::CardsInHandOf(who));
+        }
+        return Ok(Value::Count(Selector { zone, filter, owner_scope: Some(who), max: None }));
     }
     // "on the battlefield" é a zona padrão do seletor e não restringe dono:
     // dizê-lo ou calar equivale, e o sintagma que sobra é o mesmo.
