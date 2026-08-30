@@ -127,6 +127,16 @@ pub(super) fn simple(s: &str) -> Option<Keyword> {
         "shadow" => Keyword::Shadow,
         "horsemanship" => Keyword::Horsemanship,
         "flanking" => Keyword::Flanking,
+        // CR 701.5c. "This spell can't be countered." é a forma de longe mais
+        // comum (Carnage Tyrant, Emrakul, the Aeons Torn...); "~ can't be
+        // countered" é a carta nomeando a si mesma em vez de dizer "this
+        // spell" (Kevin, Questing Dragon: "Kevin can't be countered, devour
+        // 2" normaliza para "~ can't be countered, devour 2", e
+        // `split_items` separa as duas cláusulas antes de `parse_keyword`
+        // ver cada uma — esta casa a primeira, "devour 2" continua sem
+        // reconhecedor e reprova a carta pela segunda, como deve).
+        "this spell can't be countered" => Keyword::CantBeCountered,
+        "~ can't be countered" => Keyword::CantBeCountered,
         _ => return None,
     };
     Some(found)

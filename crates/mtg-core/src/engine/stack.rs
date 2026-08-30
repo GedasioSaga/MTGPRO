@@ -1118,6 +1118,24 @@ fn fizzle(game: &mut Game, item: &StackItem) {
 // Contra-magia
 // ---------------------------------------------------------------------------
 
+/// CR 701.5c — `true` quando o item é uma MÁGICA (ou cópia dela) cuja face diz
+/// "não pode ser anulada" (`Keyword::CantBeCountered`). Habilidade não entra:
+/// a restrição é da mágica, não de qualquer coisa que a mesma fonte ponha na
+/// pilha depois.
+///
+/// `item.card`/`item.face` apontam para a definição certa nos dois casos —
+/// `CopiedSpell` guarda `source_card`/a face original em vez de um id de
+/// cópia (ver `resolve::copy_spell`), então uma cópia herda a restrição da
+/// mágica copiada, como a característica copiável que ela é (CR 707.2).
+fn spell_cant_be_countered(game: &Game, item: &StackItem) -> bool {
+    if !matches!(item.kind, StackItemKind::Spell { .. } | StackItemKind::CopiedSpell { .. }) {
+        return false;
+    }
+    game.db
+        .face(item.card, item.face)
+        .is_some_and(|def| def.has_keyword(&Keyword::CantBeCountered))
+}
+
 /// CR 701.5 — remove um item da pilha. Mágica anulada vai ao cemitério do dono;
 /// habilidade anulada simplesmente deixa de existir.
 pub fn counter_item(game: &mut Game, stack_id: ObjectId) {
@@ -1126,6 +1144,24 @@ pub fn counter_item(game: &mut Game, stack_id: ObjectId) {
             .push_log(format!("{stack_id} não está na pilha: nada a anular"), None);
         return;
     };
+    // CR 701.5c — checado ANTES de tirar o item da pilha, e aqui, no único
+    // ponto do motor que remove item por anulação: `Effect::CounterSpell`
+    // (mágica, incluindo o "unless_pays" de Ward) e qualquer habilidade que
+    // um dia chame `counter_item` direto convergem para cá, então uma
+    // checagem só cobre as duas fontes — "não pode ser anulada" nunca
+    // distingue quem tentou.
+    if spell_cant_be_countered(game, &game.state.stack[pos]) {
+        let blocked = &game.state.stack[pos];
+        let name = game
+            .db
+            .face(blocked.card, blocked.face)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| "?".to_string());
+        let controller = blocked.controller;
+        game.state
+            .push_log(format!("{name} não pode ser anulada"), Some(controller));
+        return;
+    }
     let item = game.state.stack.remove(pos);
     let name = game
         .db

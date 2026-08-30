@@ -5456,3 +5456,115 @@ fn exilar_e_poder_jogar_depois_continua_fora_por_inteiro() {
         "a referência ao objeto já compila sozinha; o que falta agora é OUTRA coisa"
     );
 }
+
+// ---------------------------------------------------------------------------
+// "This spell can't be countered" (CR 701.5c) — rodada 14
+// ---------------------------------------------------------------------------
+
+/// Texto real do catálogo (`data/catalog.db`, coluna `oracle_text`), lido em
+/// 29/08/2026 — Regra 4 do orquestrador: texto de oráculo vem do banco, nunca
+/// da memória. "This spell can't be countered." é a forma de longe mais
+/// comum das 52 cartas que travavam por este motivo exato.
+#[test]
+fn carnage_tyrant_this_spell_cant_be_countered_becomes_keyword() {
+    let mut c = card(
+        "Carnage Tyrant",
+        "Creature \u{2014} Dinosaur",
+        "{4}{G}{G}",
+        "This spell can't be countered.\nTrample, hexproof",
+    );
+    c.power = Some("7".to_string());
+    c.toughness = Some("6".to_string());
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(
+        kws,
+        vec![&Keyword::CantBeCountered, &Keyword::Trample, &Keyword::Hexproof],
+        "as três palavras-chave têm de sobreviver na ordem impressa"
+    );
+}
+
+/// A forma que nomeia a própria carta em vez de dizer "this spell":
+/// `substitute_name` troca "Test Beast" por "~" antes de qualquer
+/// reconhecedor ver a frase, e "~ can't be countered" tem de casar a mesma
+/// `Keyword::CantBeCountered` — mesma regra (CR 701.5c), outra superfície.
+///
+/// Sintética de propósito: no catálogo real, a única carta que usa esta forma
+/// isolada (sem "this spell") é Kevin, Questing Dragon, e ela combina a
+/// cláusula com "devour 2" na mesma linha — coberta, ainda travada, pelo
+/// teste `kevin_devour_combo_ainda_nao_joga` logo abaixo. Este teste isola a
+/// forma "~ can't be countered" sozinha, sem o Devour que não existe no
+/// motor, para provar que o reconhecedor da FORMA está certo independente do
+/// vizinho que falta.
+#[test]
+fn self_named_cant_be_countered_becomes_the_same_keyword() {
+    let c = creature("Test Beast", "3", "3", "Test Beast can't be countered.");
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let kws: Vec<&Keyword> = out.def.keywords().collect();
+    assert_eq!(kws, vec![&Keyword::CantBeCountered]);
+}
+
+/// Kevin, Questing Dragon — texto real do catálogo, lido em 29/08/2026.
+/// "Kevin can't be countered, devour 2" normaliza para "~ can't be
+/// countered, devour 2"; `keyword::split_items` separa as duas cláusulas
+/// pela vírgula e cada uma precisa reconhecer sozinha (`parse_keyword_line`
+/// só aceita a linha inteira quando TODO item reconhece). A primeira agora
+/// casa `Keyword::CantBeCountered`; a segunda, "devour 2", continua sem
+/// reconhecedor — `Keyword::Devour` não existe em
+/// `crates/mtg-core/src/ir.rs` (grep confirma: zero ocorrências de "Devour"
+/// em `mtg-core` ou `mtg-import`) — então a carta continua RECUSADA. Recusa
+/// com endereço, não aceitação que mente.
+#[test]
+fn kevin_devour_combo_ainda_nao_joga() {
+    let c = creature(
+        "Kevin, Questing Dragon",
+        "5",
+        "5",
+        "Kevin can't be countered, devour 2\n\
+         Flying, mountainwalk, rampage 2, bushido 2, trample over planeswalkers\n\
+         Damage can't be prevented.\n\
+         Players can't gain life.\n\
+         Whenever Kevin deals combat damage to a player, gain control of target land \
+         that player controls. Untap it.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "'devour 2' não tem IR (Keyword::Devour não existe); \
+         aceitar a carta inteira por causa da meia linha reconhecida mentiria"
+    );
+}
+
+/// Prowling Serpopard — texto real do catálogo, lido em 29/08/2026. É outra
+/// carta ("this spell can't be countered" na PRÓPRIA mágica), mas o segundo
+/// parágrafo é uma família DIFERENTE: "Creature spells you control can't be
+/// countered" CONCEDE a outras mágicas uma imunidade que esta costura não
+/// cobre — o alvo é qualquer mágica de criatura que o controlador lance
+/// depois, não a própria Prowling Serpopard, e isso pede um efeito contínuo
+/// de concessão que não existe.
+///
+/// RECUSADA de propósito, com endereço do que falta: nenhuma variante de
+/// `mtg_core::ir::Effect`/`StaticMod` concede "não pode ser anular" a um
+/// FILTRO de mágicas (`crates/mtg-core/src/ir.rs`), e
+/// `crates/mtg-import/src/compile/static_ability.rs` não tem reconhecedor
+/// para "\<filtro\> spells you control can't be countered". Aceitar a carta
+/// aqui faria "Creature spells you control can't be countered" virar
+/// decoração — a segunda mágica de criatura seria anulada normalmente.
+#[test]
+fn prowling_serpopard_grant_family_ainda_fora_de_escopo() {
+    let c = card(
+        "Prowling Serpopard",
+        "Creature \u{2014} Cat Snake",
+        "{1}{G}{G}",
+        "This spell can't be countered.\nCreature spells you control can't be countered.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "conceder imunidade a OUTRAS mágicas é família diferente da desta \
+         costura (só a própria mágica); motivo: {:?}",
+        out.reason
+    );
+}
