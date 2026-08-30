@@ -1,6 +1,6 @@
 # HANDOFF — MTGPRO (simulador de Magic)
 
-**Atualizado:** 2026-08-28, noite (loop de cartas na rodada 6, e o gauntlet de jogabilidade jogando partidas de verdade)
+**Atualizado:** 2026-08-29, noite (rodada 13 de cartas fechada; laço de lançamento revertido achado jogando e diagnosticado)
 **Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
 
@@ -27,9 +27,53 @@ Pronto quando **as cinco** valerem, cada uma verificável por terceiro:
 | 3 | **Jogar contra a IA** | Existe `HumanAgent` e o usuário toma decisões pelo WebSocket. **FEITO e verificado no navegador em 27/08 (noite)** — mulligan respondido, `Turno 1 — Main 1`, prompt "Sua vez de agir", cartas jogáveis destacadas. Ver *Verificado NO NAVEGADOR* abaixo. |
 | 4 | **IA forte** | Winrate medido contra baseline, e nenhuma jogada obviamente burra em revisão manual de partida. **Falta definir a barra numericamente.** |
 | 5 | **Campo de batalha** | Vence comparação cega contra `docs/ref/forge/interface-overview.png` (Forge desktop, 3 jogadores). **A bar mudou em 27/08** — ver abaixo. |
-| 6 | **Catálogo jogável** | **Bar nova, dada pelo usuário em 28/08: pelo menos 20.000 cartas com `playable=1`.** Hoje: **10.059 de 33.518 (30,0%)**. Continua sendo *meio*, não fim — a linha 1 é que encerra o projeto —, mas agora tem número. |
+| 6 | **Catálogo jogável** | **Bar nova, dada pelo usuário em 28/08: pelo menos 20.000 cartas com `playable=1`.** Hoje: **10.738 de 33.518 (32,0%)**, medido em `c7cff65`. Continua sendo *meio*, não fim — a linha 1 é que encerra o projeto —, mas agora tem número. |
 
-## Estado atual — cartas jogáveis (28/08, noite)
+## Estado atual — 29/08, noite (LEIA ESTA SEÇÃO PRIMEIRO)
+
+**10.738 jogáveis de 33.518 (32,0%)**, em `c7cff65`, ramo `jogabilidade-forge`.
+`data/catalog.db` já está promovido — o servidor serve este número.
+
+Rodadas 9 a 13 desta sessão, todas com portão fechado (clippy 0 warning +
+`cargo test --workspace`) e regressão medida contra baseline reconstruído:
+
+| Rodada | Antes | Depois | Delta | Perdidas |
+|---|---|---|---|---|
+| 11 | 10.499 | 10.584 | +85 | 0 |
+| 12 | 10.669 | 10.676 | +7 (cota matou 3 de 4 agentes) | 0 |
+| 13 | 10.676 | **10.738** | +62 (alvo era 505) | **0** |
+
+**A lição da rodada 13, em número:** abrir família é caro, alargar família é
+barato. 1,05M de tokens abriram três famílias e converteram 62 cartas; dentro
+dessas mesmas famílias sobraram **716** cartas bloqueadas só por variante de
+frase, com IR e motor prontos e testados.
+
+### Próxima rodada (14) — alvo já medido, não suposto
+
+| Peça | Cartas | Por que é barato |
+|---|---|---|
+| Família de desvirar alargada | ~53 | `StaticMod::DoesNotUntap` existe e tem teste; muda sujeito e possessivo |
+| `the top card of your library` como objeto | 67 | Família aberta na rodada 13; falta o `ObjRef` genérico |
+| `this spell can't be countered` | 52 | Um ponto de aplicação: `stack.rs::counter_item`, ~linha 1113 |
+
+Reserva, com endereço verificado em `docs/taxonomia/seis-recusas-com-endereco.md`
+(~300 cartas): `infect`, `changeling`, `enchant player`, `look at top any time`,
+`attacks each combat if able`.
+
+### Defeito de jogabilidade aberto — o preço mentido no cardápio
+
+`docs/partidas/laco-de-lancamento-revertido.md`. Achado JOGANDO, não por teste:
+uma partida gastou 19.995 lançamentos revertidos numa carta só.
+
+`cost_delta` → `matches_filter` avalia o objeto **na zona atual**. O enumerador
+cota o preço com a carta na mão (não é mágica, filtro não casa); o executor
+reconfere com ela na pilha (é mágica, filtro casa, custo sobe). CR 601.2f diz
+que vale o preço na pilha — **o enumerador cota errado**.
+
+Conserto NÃO aplicado, de propósito: mexe na semântica de filtro de custo. Os
+três caminhos estão no documento, com o certo e o errado marcados.
+
+## Estado anterior — cartas jogáveis (28/08, noite)
 
 **10.059 jogáveis de 33.518 (30,0%)**, medido no commit `4c0fb2c` por
 `mtg-import sync --offline` sobre o bulk `oracle_cards` de 2026-08-24. Eram
