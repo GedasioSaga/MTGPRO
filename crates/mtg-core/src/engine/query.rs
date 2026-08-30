@@ -34,6 +34,12 @@ pub struct EvalCtx {
     pub trigger: TriggerContext,
     pub remembered: Vec<ObjectId>,
     pub chosen_number: i32,
+    /// Se o passo IMEDIATAMENTE anterior desta resolução de fato aconteceu —
+    /// ver [`crate::ir::Condition::LastActionHappened`] para a semântica
+    /// completa e a lista de quem grava. `None` é "nenhum passo rastreado
+    /// rodou ainda"; `eval_condition` lê isso como `false`, nunca como
+    /// `true` — um IR bem formado só pergunta depois de um passo que grava.
+    pub last_action_happened: Option<bool>,
     /// CR 601.2b — modos escolhidos ao lançar/ativar, na ordem impressa.
     /// `Effect::ModalTargeted` os lê daqui em vez de perguntar de novo: os
     /// alvos já foram escolhidos para **estes** modos, e perguntar na
@@ -643,6 +649,7 @@ pub fn eval_condition(game: &Game, c: &Condition, ctx: &EvalCtx) -> bool {
                 .count();
             count >= *n as usize
         }
+        Condition::LastActionHappened => ctx.last_action_happened.unwrap_or(false),
         Condition::And(cs) => cs.iter().all(|c| eval_condition(game, c, ctx)),
         Condition::Or(cs) => cs.iter().any(|c| eval_condition(game, c, ctx)),
         Condition::Not(c) => !eval_condition(game, c, ctx),
