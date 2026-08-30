@@ -9,7 +9,7 @@
 //! 2. Toda lista devolvida é determinística: ordenada por `ObjectId` e sem
 //!    repetição. Semente igual precisa dar partida igual, e a ordem em que os
 //!    alvos são enumerados entra na decisão do bot.
-use super::{layers, Characteristics, Game};
+use super::{layers, turn, Characteristics, Game};
 use crate::action::TargetChoice;
 use crate::card::ManaProduction;
 use crate::ids::{ObjectId, PlayerId};
@@ -420,6 +420,18 @@ pub fn resolve_objects(game: &Game, r: &ObjRef, ctx: &EvalCtx) -> Vec<ObjectId> 
         ObjRef::TriggerSource => ctx.trigger.trigger_source.into_iter().collect(),
         ObjRef::All(sel) => select(game, sel, ctx),
         ObjRef::Remembered(i) => ctx.remembered.get(*i as usize).copied().into_iter().collect(),
+        // "the top card of your library" — uma consulta, não um retrato: olha
+        // a biblioteca de cada jogador que `who` resolver NA HORA em que este
+        // efeito roda. Biblioteca vazia não contribui objeto nenhum (CR 120.3
+        // não inventa carta), e "each opponent's library" devolve um objeto
+        // POR oponente, na mesma ordem que `resolve_players` já usa para
+        // tudo o mais (turno a partir do ativo). Ver o comentário da
+        // variante em `ir.rs` para por que ela NUNCA deve ser reavaliada
+        // depois que o alvo mudou de zona.
+        ObjRef::TopOfLibrary(who) => resolve_players(game, who, ctx)
+            .into_iter()
+            .filter_map(|p| turn::zone_objects(game, ZoneId::library(p)).into_iter().next())
+            .collect(),
     }
 }
 
@@ -834,7 +846,7 @@ mod tests {
     use super::*;
     use crate::card::{Ability, CardDatabase, CardDef, StaticAbility, StaticMod, TriggerCondition, TriggeredAbility};
     use crate::engine::damage::{Damage, DamageTarget};
-    use crate::engine::{damage, stack, triggers, GameConfig, PlayerConfig};
+    use crate::engine::{damage, stack, triggers, turn, GameConfig, PlayerConfig};
     use crate::event::DamageKind;
     use crate::ids::CardDefId;
     use crate::ir::Effect;
@@ -1378,6 +1390,70 @@ mod tests {
         // Índice fora da faixa devolve vazio em vez de entrar em pânico.
         assert!(resolve_objects(&game, &ObjRef::Target(9), &ctx).is_empty());
         assert!(resolve_objects(&game, &ObjRef::Remembered(9), &ctx).is_empty());
+    }
+
+    /// `ObjRef::TopOfLibrary` é uma CONSULTA, não um retrato — prova as três
+    /// propriedades que o comentário da variante (`ir.rs`) promete: aponta
+    /// para o topo de CADA jogador que `who` resolver, reflete a biblioteca
+    /// no instante da chamada (reavaliar depois de mover o topo acha a
+    /// PRÓXIMA carta, não a antiga), e biblioteca vazia não inventa objeto
+    /// (CR 120.3).
+    #[test]
+    fn resolve_objects_topo_da_biblioteca_e_consulta_ao_vivo_por_jogador() {
+        let bear = card(0, "Bear", vec![CardType::Creature], Some((2, 2)));
+        let wolf = card(1, "Wolf", vec![CardType::Creature], Some((3, 3)));
+        let mut game = game_with(vec![bear, wolf], 8);
+        // A fonte da habilidade fica no campo, longe do topo de qualquer
+        // biblioteca — só para o teste não confundir "fonte" com "topo".
+        let fonte = take(&mut game, PlayerId::P0, CardDefId(0));
+        battlefield(&mut game, fonte, 1);
+        let ctx = ctx_of(fonte, PlayerId::P0);
+
+        let topo_p0 = *zone_objects(&game, ZoneId::library(PlayerId::P0))
+            .first()
+            .expect("deck de teste não pode estar vazio");
+        let topo_p1 = *zone_objects(&game, ZoneId::library(PlayerId::P1))
+            .first()
+            .expect("deck de teste não pode estar vazio");
+        assert_eq!(
+            resolve_objects(&game, &ObjRef::TopOfLibrary(PlayerRef::You), &ctx),
+            vec![topo_p0]
+        );
+        assert_eq!(
+            resolve_objects(&game, &ObjRef::TopOfLibrary(PlayerRef::Opponents), &ctx),
+            vec![topo_p1]
+        );
+        // "each opponent's library" numa mesa de dois é um objeto só, mas o
+        // mecanismo (um POR jogador de `who`) é o mesmo que "each player's
+        // library" exercitaria numa mesa maior.
+        assert_eq!(
+            resolve_objects(&game, &ObjRef::TopOfLibrary(PlayerRef::Each), &ctx).len(),
+            2,
+            "PlayerRef::Each devolve um topo por jogador"
+        );
+
+        // Consulta ao vivo, não retrato: depois que o topo sai da biblioteca,
+        // a MESMA referência aponta para a carta que ficou por baixo dele —
+        // reusar `TopOfLibrary` para "essa carta" depois de movê-la pegaria a
+        // ERRADA. É por isso que `selector::parse_top_of_library_phrase`
+        // nunca deixa uma segunda frase da mesma habilidade retomar por ela.
+        turn::move_object(&mut game, topo_p0, ZoneId::EXILE);
+        let novo_topo_p0 = *zone_objects(&game, ZoneId::library(PlayerId::P0))
+            .first()
+            .expect("ainda sobra carta na biblioteca de teste");
+        assert_ne!(novo_topo_p0, topo_p0, "biblioteca de teste precisa ter 2+ cartas");
+        assert_eq!(
+            resolve_objects(&game, &ObjRef::TopOfLibrary(PlayerRef::You), &ctx),
+            vec![novo_topo_p0]
+        );
+
+        // Biblioteca vazia devolve lista vazia, nunca inventa objeto.
+        while let Some(&top) = zone_objects(&game, ZoneId::library(PlayerId::P1)).first() {
+            turn::move_object(&mut game, top, ZoneId::EXILE);
+        }
+        assert!(
+            resolve_objects(&game, &ObjRef::TopOfLibrary(PlayerRef::Opponents), &ctx).is_empty()
+        );
     }
 
     #[test]

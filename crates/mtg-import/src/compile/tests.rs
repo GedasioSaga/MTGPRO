@@ -5136,3 +5136,227 @@ fn olhar_topo_com_ramo_de_cemiterio_continua_fora() {
         "o ramo de cemitério ainda não tem IR; aceitar aqui vira metade inerte"
     );
 }
+
+// -----------------------------------------------------------------------
+// O topo da biblioteca como objeto (rodada 14)
+//
+// Até aqui só existia `ObjRef::Remembered(0)`, e ele só vale DEPOIS de uma
+// revelação na mesma `Sequence` (a família acima). "Exile the top card of
+// your library." não revela nada antes — o objeto tinha de nascer como
+// referência por si só. `ObjRef::TopOfLibrary` (`mtg-core/src/ir.rs`) mais a
+// resolução em `engine/query.rs::resolve_objects` são essa costura; quem
+// reconhece a frase é `compile::selector::parse_top_of_library_phrase`.
+// -----------------------------------------------------------------------
+
+/// "Exile the top card of your library." (Theater of Horrors, texto real,
+/// 29/08/2026, primeira frase isolada) — a forma mais comum do bloqueio
+/// "objeto 'the top card of your library'" (67 cartas medidas em
+/// 29/08/2026).
+#[test]
+fn exila_o_topo_da_propria_biblioteca_como_objeto() {
+    let c = card(
+        "Fake Theater of Horrors",
+        "Enchantment",
+        "{2}{R}",
+        "At the beginning of your upkeep, exile the top card of your library.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities);
+    };
+    assert!(
+        matches!(t.trigger, TriggerCondition::BeginningOfUpkeep(PlayerRef::You)),
+        "veio {:?}",
+        t.trigger
+    );
+    assert_eq!(
+        t.effect,
+        Effect::Exile { target: ObjRef::TopOfLibrary(PlayerRef::You), until_source_leaves: false }
+    );
+}
+
+/// "Whenever you cast a blue spell, exile the top card of target player's
+/// library." (Circu, Dimir Lobotomist, texto real, 29/08/2026, primeira
+/// frase isolada) — a posse por extenso escolhe um ALVO de verdade, pelo
+/// MESMO [`super::selector::parse_player_phrase`] que já resolve "target
+/// player" em posição de sujeito.
+#[test]
+fn exila_o_topo_da_biblioteca_de_um_alvo() {
+    let c = card(
+        "Fake Circu",
+        "Creature \u{2014} Human Wizard",
+        "{2}{U}{U}",
+        "Whenever you cast a blue spell, exile the top card of target player's library.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(t.targets.len(), 1, "'target player' tem de virar alvo de verdade");
+    assert!(
+        matches!(t.targets[0].kind, TargetKind::Player(PlayerRef::Each)),
+        "veio {:?}",
+        t.targets[0].kind
+    );
+    assert_eq!(
+        t.effect,
+        Effect::Exile {
+            target: ObjRef::TopOfLibrary(PlayerRef::Target(0)),
+            until_source_leaves: false
+        }
+    );
+}
+
+/// "At the beginning of your upkeep, exile the top card of each opponent's
+/// library." (Stolen Strategy, texto real, 29/08/2026, primeira frase
+/// isolada) — posse coletiva: um objeto POR oponente, resolvido em
+/// `engine/query.rs::resolve_objects`.
+#[test]
+fn exila_o_topo_da_biblioteca_de_cada_oponente() {
+    let c = card(
+        "Fake Stolen Strategy",
+        "Enchantment",
+        "{2}{U}{R}",
+        "At the beginning of your upkeep, exile the top card of each opponent's library.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        t.effect,
+        Effect::Exile {
+            target: ObjRef::TopOfLibrary(PlayerRef::Opponents),
+            until_source_leaves: false
+        }
+    );
+}
+
+/// "Exile the top card of each player's library." (Lidless Gaze, texto
+/// real, 29/08/2026, primeira frase isolada) — mesma família, agora como
+/// efeito de MÁGICA, não de habilidade: prova que o objeto novo entra por
+/// `parse_object_phrase` de verdade, não por um atalho só de gatilho.
+#[test]
+fn exila_o_topo_da_biblioteca_de_cada_jogador_como_magica() {
+    let c = card(
+        "Fake Lidless Gaze",
+        "Instant",
+        "{1}{U}{B}",
+        "Exile the top card of each player's library.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    assert_eq!(
+        out.def.spell_effect,
+        Some(Effect::Exile {
+            target: ObjRef::TopOfLibrary(PlayerRef::Each),
+            until_source_leaves: false
+        })
+    );
+}
+
+/// "When ~ deals combat damage to an opponent, exile the top card of that
+/// player's library." (The Magic Bandit, texto real, 29/08/2026, primeira
+/// frase isolada) — "that player" retoma o jogador do EVENTO de dano
+/// (`PlayerRef::TriggerPlayer`), não um alvo escolhido: prova que a posse
+/// anafórica reaproveita `parse_player_phrase` do mesmo jeito que a família
+/// de jogador já faz em posição de sujeito.
+#[test]
+fn exila_o_topo_da_biblioteca_de_quem_foi_atingido() {
+    let c = card(
+        "The Magic Bandit",
+        "Creature \u{2014} Human Rogue",
+        "{2}{U}{R}",
+        "When The Magic Bandit deals combat damage to an opponent, exile \
+         the top card of that player's library.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(out.playable, "motivo: {:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else {
+        panic!("esperava gatilho, veio {:?}", out.def.abilities);
+    };
+    assert_eq!(
+        t.effect,
+        Effect::Exile {
+            target: ObjRef::TopOfLibrary(PlayerRef::TriggerPlayer),
+            until_source_leaves: false
+        }
+    );
+}
+
+/// "Exile the top card of your library face down." (Bomat Courier, texto
+/// real, 29/08/2026, frase do meio isolada) continua reprovando DE
+/// PROPÓSITO: virar carta face para baixo muda a característica dela para
+/// 2/2 incolor sem nome (CR 707), e o motor não tem efeito para isso —
+/// `ObjectState::face_down` (`mtg-core/src/state.rs:99`) existe, mas nada o
+/// liga em `true` em lugar nenhum do motor. Aceitar a frase e ignorar o
+/// "face down" mostraria a carta virada para cima, que é outro jogo.
+#[test]
+fn exilar_face_para_baixo_continua_fora() {
+    let c = card(
+        "Fake Bomat Courier",
+        "Creature \u{2014} Rebel",
+        "{R}",
+        "Whenever this creature attacks, exile the top card of your library face down.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "face para baixo pede um estado (2/2 incolor sem nome) que o motor não tem"
+    );
+    assert_eq!(
+        out.reason.as_deref(),
+        Some("objeto 'the top card of your library face down'"),
+        "trava a recusa: a frase continua caindo no motivo genérico de objeto"
+    );
+}
+
+/// "Manifest the top card of your library." (Sultai Emissary, texto real,
+/// 29/08/2026) continua fora: `manifest` (CR 701.40) não tem `Effect` em
+/// `ir.rs`, e nenhum lugar do motor liga `ObjectState::face_down` em `true`
+/// (mesmo endereço do teste acima).
+#[test]
+fn manifestar_o_topo_da_biblioteca_continua_fora() {
+    let c = card(
+        "Fake Sultai Emissary",
+        "Creature \u{2014} Naga Warrior",
+        "{1}{B}{G}",
+        "When this creature dies, manifest the top card of your library.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(!out.playable, "manifest não tem IR no motor");
+}
+
+/// "Exile the top card of your library. Until end of turn, you may play
+/// that card." (Abbot of Keral Keep, texto real, 29/08/2026, segunda frase
+/// isolada) continua INTEIRA fora, mesmo depois de `ObjRef::TopOfLibrary`
+/// existir: a primeira sentença agora compila sozinha, mas "you may play
+/// that card" pede lançar uma carta de FORA da mão — não existe
+/// `Effect::Cast`/`Effect::Play` em `ir.rs` (só habilidade de mana e o fluxo
+/// normal de `engine/cast.rs`, que já pressupõe a carta na mão). Este teste
+/// é o que prova que esta costura NÃO deixa a família de "impulse draw"
+/// (a maioria das 67 cartas medidas) compilar mentindo — só destrava a
+/// referência ao objeto, não o "pode jogar depois".
+#[test]
+fn exilar_e_poder_jogar_depois_continua_fora_por_inteiro() {
+    let c = card(
+        "Fake Abbot of Keral Keep",
+        "Creature \u{2014} Human Monk",
+        "{1}{R}",
+        "When this creature enters, exile the top card of your library. \
+         Until end of turn, you may play that card.",
+    );
+    let out = compile_card(&c, 0);
+    assert!(
+        !out.playable,
+        "'you may play that card' ainda não tem efeito no motor (lançar de fora da mão)"
+    );
+    assert_ne!(
+        out.reason.as_deref(),
+        Some("objeto 'the top card of your library'"),
+        "a referência ao objeto já compila sozinha; o que falta agora é OUTRA coisa"
+    );
+}

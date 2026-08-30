@@ -63,6 +63,29 @@ pub enum ObjRef {
     All(Selector),
     /// Objeto lembrado por efeito anterior no mesmo Sequence.
     Remembered(u8),
+    /// Topo da biblioteca de `who`, como objeto — "the top card of your
+    /// library" (Abbot of Keral Keep, Theater of Horrors, Circu, Dimir
+    /// Lobotomist... texto real, 29/08/2026). `who` que resolve para mais de
+    /// um jogador ("each opponent's library") devolve um objeto POR jogador
+    /// (`engine/query.rs::resolve_objects`), não um só.
+    ///
+    /// Ao contrário de `Remembered(u8)` — que fixa a identidade da carta no
+    /// INSTANTE de uma revelação anterior (`RevealTopOfLibrary`/
+    /// `RevealUntil`), justamente para uma frase seguinte reler com segurança
+    /// depois que a carta já pode ter mudado de zona —, esta variante é uma
+    /// CONSULTA: resolve olhando a biblioteca de `who` de novo, toda vez que
+    /// é avaliada. Estável para o uso que esta família precisa (um efeito que
+    /// olha o topo UMA vez por habilidade: "Exile the top card of your
+    /// library.", sem "that card"/"it" numa frase seguinte da MESMA
+    /// habilidade) e ERRADA para reler depois que a carta mudou de zona —
+    /// reavaliar depois de mover acharia a PRÓXIMA carta da biblioteca, não a
+    /// que saiu. O compilador nunca liga anáfora a ela por isso
+    /// (`mtg-import::compile::selector::parse_top_of_library_phrase`); carta
+    /// cujo oráculo precisa da segunda leitura ("if it's a land card...")
+    /// continua reprovando — dar a ela o mesmo mecanismo de `ctx.remembered`
+    /// que a família de revelação usa é pedido de IR fora do escopo desta
+    /// variante, e reportado como tal.
+    TopOfLibrary(PlayerRef),
 }
 
 // ---------------------------------------------------------------------------

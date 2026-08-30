@@ -54,6 +54,9 @@ pub(super) fn parse_object_phrase(phrase: &str, t: &mut Targets) -> Parsed<ObjRe
     if let Some(zone) = parse_zone_object_phrase(phrase, t) {
         return zone;
     }
+    if let Some(top) = parse_top_of_library_phrase(phrase, t) {
+        return top;
+    }
     if let Some(antecedent) = resolve_anaphora(phrase, t) {
         return Ok(antecedent);
     }
@@ -225,6 +228,57 @@ fn parse_zone_object_phrase(phrase: &str, t: &mut Targets) -> Option<Parsed<ObjR
 /// jogador tem o seu, e a carta fala dos de todo mundo juntos).
 fn graveyard_selector(owner_scope: Option<PlayerRef>) -> Selector {
     Selector { zone: ZoneScope::Graveyard, filter: Filter::Any, owner_scope, max: None }
+}
+
+/// "the top card of your library", "the top card of target player's
+/// library", "the top card of each opponent's library" — aponta para
+/// `ObjRef::TopOfLibrary`, e não para a zona inteira como
+/// [`parse_zone_object_phrase`] acima: esta família sempre fala de UMA
+/// carta (a do topo), nunca da biblioteca toda.
+///
+/// "your"/"you" só pode significar o controlador desta habilidade — convenção
+/// fixa do oráculo, que não depende de sujeito nenhum resolvido antes (ao
+/// contrário de "your"/"their" na família de jogador em `effect_player.rs`,
+/// que ecoam o sujeito da FRASE). Por isso a forma nua não precisa de
+/// contexto extra e não aparece "the top card of their library" aqui: nenhuma
+/// carta do catálogo escreve esta frase como objeto de um verbo imperativo
+/// (`effect_object::exile`, o único chamador desta função) sem que o sujeito
+/// já seja "você" (29/08/2026, `unsupported_reason` do banco).
+///
+/// As formas por extenso ("target player's", "each opponent's", "that
+/// player's"...) delegam para [`parse_player_phrase`] — o MESMO reconhecedor
+/// que já resolve "target player"/"each opponent"/"that player" em posição
+/// de sujeito, aqui só na posição de dono de zona; é ele quem empurra o alvo
+/// em `t` quando a posse é "target player's"/"target opponent's", e quem
+/// resolve "that player's" contra o antecedente de um "a player" anterior
+/// (CR 601.2c, via `t.last_player()`) ou contra `PlayerRef::TriggerPlayer`
+/// dentro do corpo de um gatilho.
+///
+/// Vem ANTES da anáfora, no mesmo lugar que `parse_zone_object_phrase`: nem
+/// "library" nem o sintagma de posse são vocabulário de `parse_filter_phrase`
+/// (que só descreve permanente), e misturar os dois faria "top card" cair no
+/// motivo genérico errado.
+///
+/// De propósito NÃO aceita o sufixo " face down" ("exile the top card of
+/// your library face down", Moonring Mirror, Bomat Courier — texto real,
+/// 29/08/2026): virar carta face para baixo muda a característica dela para
+/// 2/2 incolor sem nome (CR 707), e o motor não tem efeito que produza esse
+/// estado (`ObjectState::face_down` existe em `mtg-core/src/state.rs:99` mas
+/// nada nunca o liga em `true` — nenhum `Effect::Manifest`/`Effect::Cloak`
+/// existe em `ir.rs`). Aceitar a frase e ignorar o "face down" mostraria a
+/// carta virada para cima, que é OUTRO jogo — melhor a carta continuar
+/// reprovando com o motivo de sempre.
+fn parse_top_of_library_phrase(phrase: &str, t: &mut Targets) -> Option<Parsed<ObjRef>> {
+    let head = phrase.strip_prefix("the top card of ")?;
+    if head == "your library" {
+        return Some(Ok(ObjRef::TopOfLibrary(PlayerRef::You)));
+    }
+    let possessor = head.strip_suffix("'s library")?;
+    match parse_player_phrase(possessor, t) {
+        Ok(Some(who)) => Some(Ok(ObjRef::TopOfLibrary(who))),
+        Ok(None) => None,
+        Err(e) => Some(Err(e)),
+    }
 }
 
 thread_local! {
