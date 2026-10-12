@@ -133,8 +133,18 @@ export interface LifeByTurn {
  * amostras chegam uma por mudança de vida, várias num mesmo turno; o gráfico
  * "por turno" lê só o valor com que cada turno terminou. Turno sem mudança
  * repete o anterior — a linha fica reta, que é o que aconteceu.
+ *
+ * `currentLives`, quando vem, é a vida que a MESA mostra agora (a visão), e
+ * vira o ponto do turno corrente. As amostras saem dos eventos, que andam à
+ * frente da visão dentro de um lote: sem isto o ponto final do gráfico e o
+ * número da legenda divergiam por um instante.
  */
-export function lifeByTurn(samples: LifeSample[], seatCount: number, currentTurn: number): LifeByTurn {
+export function lifeByTurn(
+  samples: LifeSample[],
+  seatCount: number,
+  currentTurn: number,
+  currentLives?: number[],
+): LifeByTurn {
   const lives: number[][] = Array.from({ length: seatCount }, () => [])
   if (samples.length === 0) return { turns: [], lives }
   const first = samples[0].turn
@@ -145,6 +155,12 @@ export function lifeByTurn(samples: LifeSample[], seatCount: number, currentTurn
     while (cursor + 1 < samples.length && samples[cursor + 1].turn <= turn) cursor += 1
     turns.push(turn)
     for (let seat = 0; seat < seatCount; seat += 1) lives[seat].push(samples[cursor].life[seat] ?? 0)
+  }
+  if (currentLives !== undefined && turns[turns.length - 1] === currentTurn) {
+    for (let seat = 0; seat < seatCount; seat += 1) {
+      const now = currentLives[seat]
+      if (now !== undefined) lives[seat][turns.length - 1] = now
+    }
   }
   return { turns, lives }
 }

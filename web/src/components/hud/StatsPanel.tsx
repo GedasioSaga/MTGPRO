@@ -56,7 +56,14 @@ export function StatsPanel(): ReactElement {
   const names = useMemo(() => distinctNames(playerNames(view, seatCount)), [view, seatCount])
   const lives = currentLives(view, stats.samples, seatCount)
   const turn = view?.turn ?? 0
-  const series = useMemo(() => lifeByTurn(stats.samples, seatCount, turn), [stats.samples, seatCount, turn])
+  // A vida da visão fecha o turno corrente: o ponto final da linha é o mesmo
+  // número que a legenda e o avatar mostram. Chave em texto para o `useMemo`
+  // não refazer a série só porque o array de vidas é novo a cada render.
+  const livesKey = lives.join(',')
+  const series = useMemo(
+    () => lifeByTurn(stats.samples, seatCount, turn, livesKey.split(',').map(Number)),
+    [stats.samples, seatCount, turn, livesKey],
+  )
   const perTurn = useMemo(
     () => series.turns.map((t) => damageInTurn(stats.damage, t, seatCount)),
     [series.turns, stats.damage, seatCount],

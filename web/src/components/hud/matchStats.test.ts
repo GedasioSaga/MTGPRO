@@ -235,6 +235,23 @@ test('lifeByTurn sem amostra não inventa ponto; mesa de 4 tem quatro séries', 
   assert.equal(serie.lives.length, 4)
 })
 
+test('lifeByTurn: a vida da mesa manda no ponto do turno corrente', () => {
+  const samples = [
+    { turn: 1, life: [20, 20] },
+    { turn: 2, life: [20, 15] },
+  ]
+  // O evento já disse 15; a visão (o que a mesa mostra) ainda diz 18.
+  assert.deepEqual(lifeByTurn(samples, 2, 2, [20, 18]).lives, [
+    [20, 20],
+    [20, 18],
+  ])
+  // Turno passado não é reescrito.
+  assert.deepEqual(lifeByTurn(samples, 2, 3, [20, 18]).lives, [
+    [20, 20, 20],
+    [20, 15, 18],
+  ])
+})
+
 test('damageInTurn devolve zeros no turno sem dano', () => {
   const damage = [{ turn: 4, dealt: [3, 0, 2] }]
   assert.deepEqual(damageInTurn(damage, 4, 3), [3, 0, 2])
