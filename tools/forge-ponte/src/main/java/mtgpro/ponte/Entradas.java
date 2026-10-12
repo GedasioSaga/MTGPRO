@@ -91,7 +91,7 @@ final class Entradas {
         } else {
             return generico(inp);
         }
-        cobertura.traduziu(inp.getClass().getSimpleName());
+        cobertura.traduziu(nomeDoInput(inp));
         return c;
     }
 
@@ -491,7 +491,7 @@ final class Entradas {
      * selecionaveis e botoes habilitados) e registra a lacuna na {@link Cobertura}.
      */
     private Cardapio generico(Input inp) {
-        final String nomeDoInput = inp.getClass().getSimpleName();
+        final String nomeDoInput = nomeDoInput(inp);
         avisarSemTraducao("Input " + nomeDoInput, "o Forge pediu " + nomeDoInput
                 + ", que a ponte traduz so pelo generico (cartas selecionaveis e botoes)");
         final List<CardView> sel = gui.selecionaveis();
@@ -533,6 +533,15 @@ final class Entradas {
             });
         }
         c.padrao = Math.max(padrao, 0);
+    }
+
+    /** O PlayerControllerHuman cria Input anonimo (descarte, por exemplo): vale o nome da classe-mae. */
+    private static String nomeDoInput(Input inp) {
+        Class<?> c = inp.getClass();
+        while (c.getSimpleName().isEmpty() && c.getSuperclass() != null) {
+            c = c.getSuperclass();
+        }
+        return c.getSimpleName();
     }
 
     private void avisarSemTraducao(String primitiva, String mensagem) {

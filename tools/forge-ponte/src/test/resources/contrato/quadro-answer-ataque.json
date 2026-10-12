@@ -1,0 +1,8 @@
+{
+  "type": "attack",
+  "seq": 18,
+  "assignments": [
+    [58, {"Player": 1}],
+    [57, {"Player": 1}]
+  ]
+}

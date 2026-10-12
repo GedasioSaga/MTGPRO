@@ -1,0 +1,41 @@
+{
+  "type": "ask",
+  "seq": 6,
+  "player": 0,
+  "prompt": "Sua vez de agir",
+  "kind": "priority",
+  "options": [
+    {
+      "index": 0,
+      "label": "Passar",
+      "objects": [],
+      "players": []
+    },
+    {
+      "index": 1,
+      "label": "Conjurar Shock",
+      "objects": [
+        24
+      ],
+      "players": []
+    },
+    {
+      "index": 2,
+      "label": "Jogar Mountain",
+      "objects": [
+        48
+      ],
+      "players": []
+    },
+    {
+      "index": 3,
+      "label": "Ativar Prodigal Pyromancer: {T}: Causa 1 ponto de dano a qualquer alvo.",
+      "objects": [
+        70
+      ],
+      "players": []
+    }
+  ],
+  "timeoutMs": 600000,
+  "defaultIndex": 0
+}

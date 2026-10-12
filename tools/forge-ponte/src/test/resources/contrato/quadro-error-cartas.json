@@ -1,0 +1,8 @@
+{
+  "type": "error",
+  "message": "o Forge não conhece 2 carta(s): Cartao Que Nao Existe, Raio Falso",
+  "unknownCards": [
+    "Cartao Que Nao Existe",
+    "Raio Falso"
+  ]
+}

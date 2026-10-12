@@ -1,0 +1,35 @@
+{
+  "type": "ask",
+  "seq": 27,
+  "player": 0,
+  "prompt": "Escolha a ordem das cartas para inserir no grimório — qual vai em 1º?",
+  "kind": "order",
+  "options": [
+    {
+      "index": 0,
+      "label": "Ponder",
+      "objects": [
+        5
+      ],
+      "players": []
+    },
+    {
+      "index": 1,
+      "label": "Mountain",
+      "objects": [
+        37
+      ],
+      "players": []
+    },
+    {
+      "index": 2,
+      "label": "Island",
+      "objects": [
+        59
+      ],
+      "players": []
+    }
+  ],
+  "timeoutMs": 600000,
+  "defaultIndex": 0
+}
