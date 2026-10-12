@@ -1,8 +1,84 @@
 # HANDOFF — MTGPRO (simulador de Magic)
 
-**Atualizado:** 2026-08-29, noite (rodada 13 de cartas fechada; laço de lançamento revertido achado jogando e diagnosticado)
+**Atualizado:** 2026-10-12, madrugada (redesign moderno de todas as telas mesclado; dois motores planejados: tradutor de scripts do Forge + ponte para o motor do Forge)
 **Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
+
+---
+
+## Sessão 11-12/10/2026 — LEIA ESTA PRIMEIRO
+
+### Objetivo
+
+Três frentes, todas pedidas pelo usuário nesta sessão:
+1. **Redesign moderno de TODAS as telas** (menu, configurações, lobby, editor,
+   perfil, mesa, fim de partida). Feito e mesclado.
+2. **Tradutor de scripts do Forge** como terceira fonte de carta (atrás do Lua e
+   do compilador de oráculo), motor PADRÃO. Planejado, não começado.
+3. **Ponte para o motor do Forge** (Java), partida inteira com regras e IA do
+   Forge na NOSSA mesa, selecionável por partida. Planejado, não começado.
+   Seletor de motor nas Configurações (padrão = tradutor) e no lobby, com aviso
+   quando o baralho tem carta que o tradutor não joga.
+
+Decisões do usuário gravadas no gbrain (fatos #68–#73, entidade `mtgpro`):
+uso pessoal, nada do Forge (GPL-3.0) entra no git, scripts em `data/forge/`
+(ignorado); mesa com animação só simples e fluida; Maven pode ser instalado.
+
+### Estado atual
+
+- Ramo `jogabilidade-forge` @ `70639b1`. Tudo commitado.
+- Redesign: base em `web/src/design/moderno/` (aurora, brasas, vidro, botão,
+  seletor, topo de tela, pílula, pontos de mana, carta de vitrine, parallax,
+  cascata); especificação em `docs/design/redesign-moderno.md`; mocks no Figma
+  `https://www.figma.com/design/HyflEBJEtVTT918GjvdTDa` (cota de leitura do MCP
+  do Figma esgotada neste mês — capturas listadas na especificação).
+- Consertos de jogabilidade da sessão (commit `448fa35`): "Não atacar" travava a
+  tela; trilha de fases deslocada; lentidão (servidor dormia o ritmo + tabela da
+  tela 2,5× mais lenta: 6,1 s → 1,4 s); menu de desempate atrás da carta;
+  contorno da carta virada; Shift+clique ataca com a pilha; setas e marcas de
+  ataque/bloqueio. Tela de fim de partida: `856c12f`.
+- Medição da ponte Forge e os dois planos: `data/ponte-forge/` (ignorado pelo
+  git — os CSVs derivam de scripts GPL do Forge): `medicao.md`,
+  `plano-tradutor.md`, `plano-motor-forge.md`, CSVs e scripts `.py`.
+  Diagrama da ordem das fontes: `docs/diagrams/fontes-de-carta-com-forge.html`.
+- `data/forge/` = clone esparso do Forge @ `3a025af` (cardsfolder + fontes de
+  forge-core/game/ai/gui), ~47 MB+, fora do git.
+
+### Próximos passos
+
+1. Usuário decide as pendências dos dois planos (U1–U7 do tradutor, D1–D7 da
+   ponte; ver os planos). Recomendações já estão neles.
+2. Tradutor: Fase 0 (medições) → espinho com um dono (parser + 6 APIs + costura
+   no sync + portão N0/N1) → portão completo → 5 frentes em paralelo (worktree).
+3. Ponte Forge: Fase 0 (instalar Maven, compilar forge-core/game/ai/gui, medir
+   subida da JVM e uma partida IA×IA) → assistir IA×IA na nossa mesa → duelo
+   jogável → combate completo → Commander → robustez.
+4. Seletor de motor (Configurações + lobby) depois que as duas frentes tiverem
+   algo jogável.
+
+### Critério de pronto
+
+- Redesign: as 7 telas batem com os mocks; `tsc` exit 0, testes web verdes,
+  `oxlint` sem aviso novo. **Cumprido** (ver Evidência).
+- Tradutor: ≥2.000 cartas novas com fonte `forge`, portão ≥97% global e 0
+  panic no gabarito de 10.964, auditoria cega de 40 com ≤1 erro, nada do Forge
+  no git (critério completo em `plano-tradutor.md`).
+- Ponte: cada fase com comando e resultado esperado (seção 11 de
+  `plano-motor-forge.md`).
+
+### Evidência
+
+- `./node_modules/.bin/tsc -p tsconfig.app.json --noEmit --incremental false` →
+  exit 0; `node --test --experimental-strip-types …` → **287/287** (em `70639b1`).
+- Navegador (Playwright, 1600×900, servidor release na 8787): menu, config,
+  lobby, editor, perfil e mesa conferidos contra os mocks; mesa abre 1,15 s após
+  `start` (20 ms depois do mulligan chegar); fim de partida "Derrota" em Jost por
+  cima da mesa.
+- "Não atacar" confirmado jogando pelo usuário: log do servidor 01:17:04,
+  `declareAttack pares=0` aceito, sem "pergunta já encerrada".
+- Medição Forge: 32.471/33.518 com script; das 21.180 não suportadas com script,
+  3.671 traduzíveis (≈3.100–3.300 após falso positivo auditado); top 15 peças
+  +2.444; gabarito 10.964.
 
 ---
 

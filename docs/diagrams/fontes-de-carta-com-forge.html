@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>De onde vem cada carta (com o Forge como reserva)</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #eb6c36;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      margin-bottom: 1.5rem;
+    }
+    svg { width: 100%; min-width: 900px; display: block; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Flowchart · Proposta de 11/10/2026</p>
+    <h1>De onde vem o comportamento de cada carta</h1>
+
+    <svg viewBox="0 0 1000 580" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="fontes-de-carta-title fontes-de-carta-desc">
+      <title id="fontes-de-carta-title">De onde vem o comportamento de cada carta</title>
+      <desc id="fontes-de-carta-desc">Cada carta tenta três fontes em ordem — script Lua próprio, compilador de oráculo e, por último, o tradutor dos scripts do Forge — e a primeira que consegue gera o IR que o motor Rust executa; sem nenhuma, a carta fica não jogável.</desc>
+      <defs>
+        <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+        <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+      <!-- Setas primeiro -->
+      <!-- início -> Lua -->
+      <path d="M180,80 V96" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+      <!-- Lua NÃO -> compilador -->
+      <path d="M180,180 V216" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+      <!-- compilador NÃO -> Forge -->
+      <path d="M180,300 V336" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+      <!-- Forge NÃO -> não jogável -->
+      <path d="M180,420 V456" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+      <!-- Lua SIM -> IR (entra no topo da borda esquerda) -->
+      <path d="M240,140 H488 Q496,140 496,148 V228 Q496,236 504,236 H556" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+      <!-- compilador SIM -> IR (meio da borda) -->
+      <path d="M240,260 H556" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+      <!-- Forge SIM -> IR (base da borda), caminho novo em destaque -->
+      <path d="M240,380 H512 Q520,380 520,372 V292 Q520,284 528,284 H556" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+      <!-- IR -> motor -->
+      <path d="M760,260 H796" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+      <!-- Rótulos das setas -->
+      <rect x="296" y="120" width="32" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="312" y="129" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SIM</text>
+      <rect x="296" y="240" width="32" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="312" y="249" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SIM</text>
+      <rect x="296" y="360" width="32" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="312" y="369" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SIM</text>
+      <rect x="188" y="192" width="32" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="204" y="201" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">NÃO</text>
+      <rect x="188" y="312" width="32" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="204" y="321" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">NÃO</text>
+      <rect x="188" y="432" width="32" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="204" y="441" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">NÃO</text>
+      <text x="260" y="400" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">lê o checkout local do Forge · nada entra no git</text>
+
+      <!-- Nós -->
+      <!-- início -->
+      <rect x="80" y="40" width="200" height="40" rx="20" fill="#f5f5f5"/>
+      <rect x="80" y="40" width="200" height="40" rx="20" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="180" y="64" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Carta do catálogo</text>
+
+      <!-- decisão 1: Lua -->
+      <polygon points="180,100 240,140 180,180 120,140" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="180" y="140" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Tem Lua?</text>
+      <text x="180" y="156" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">prioridade 1</text>
+
+      <!-- decisão 2: compilador -->
+      <polygon points="180,220 240,260 180,300 120,260" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="180" y="260" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Oráculo lê?</text>
+      <text x="180" y="276" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">prioridade 2</text>
+
+      <!-- decisão 3: Forge (novo) -->
+      <polygon points="180,340 240,380 180,420 120,380" fill="#fdf0ea" stroke="#eb6c36" stroke-width="1.2"/>
+      <text x="180" y="380" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Forge traduz?</text>
+      <text x="180" y="396" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">prioridade 3 · novo</text>
+
+      <!-- fim: não jogável -->
+      <rect x="80" y="460" width="200" height="40" rx="20" fill="#f5f5f5"/>
+      <rect x="80" y="460" width="200" height="40" rx="20" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+      <text x="180" y="484" fill="#4f5d75" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Fica não jogável</text>
+
+      <!-- IR -->
+      <rect x="560" y="220" width="200" height="80" rx="6" fill="#f5f5f5"/>
+      <rect x="560" y="220" width="200" height="80" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+      <text x="660" y="256" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">IR do MTGPRO</text>
+      <text x="660" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">CardDef · uma fonte por carta</text>
+
+      <!-- Motor -->
+      <rect x="800" y="220" width="160" height="80" rx="6" fill="#f5f5f5"/>
+      <rect x="800" y="220" width="160" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="880" y="256" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Motor Rust</text>
+      <text x="880" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">um só jogo, uma só regra</text>
+
+      <!-- Nota editorial -->
+      <text x="560" y="352" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', serif">Quando a carta ganha Lua ou o compilador aprende,</text>
+      <text x="560" y="372" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', serif">ela sobe de prioridade e o Forge sai sozinho.</text>
+
+      <!-- Legenda -->
+      <line x1="40" y1="524" x2="960" y2="524" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+      <text x="40" y="548" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">LEGENDA</text>
+      <rect x="120" y="540" width="24" height="12" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="152" y="549" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">INÍCIO / FIM</text>
+      <polygon points="268,538 280,546 268,554 256,546" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="288" y="549" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">DECISÃO</text>
+      <line x1="372" y1="546" x2="400" y2="546" stroke="#eb6c36" stroke-width="1.2"/>
+      <text x="408" y="549" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">CAMINHO NOVO (FORGE)</text>
+    </svg>
+  </div>
+</body>
+</html>
