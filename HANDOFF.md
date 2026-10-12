@@ -12,7 +12,17 @@
 Entregar a lista de 12 melhorias que o usuário deixou antes de sair ("vou deixar você trabalhando"). Em paralelo, avançar os dois motores do Forge: a ponte com o motor real e o tradutor de scripts.
 
 ### Estado atual
-- **Branch:** `jogabilidade-forge` @ `7650d51` (sem push; ~215 commits locais). Servidor 8787 = tarefa `b7dh5hry7`, Vite 5173 = `blg7cuo53`.
+- **Branch:** `jogabilidade-forge` @ `1b64ebe` (sem push; ~217 commits locais). Servidor 8787 = tarefa `b7dh5hry7`, Vite 5173 = `blg7cuo53`.
+- **Em andamento (10h30):**
+  - Dois agentes em worktree fecham o Commander no Forge.
+    - A, porta 8799/5198: dano de comandante, mulligan, conceder em mesa de 3-4, dividir dano de combate.
+    - B, porta 8797/5199: dividir quantia, reordenar cartas, pagar mana manual.
+  - Depois deles: merge dos dois, `mvn package`, rebuild e restart do servidor, `npm run build`, smoke por WebSocket.
+- **1b64ebe:** o comandante passou a ser conjurável pela janela da zona de comando, e o ícone da coroa acende quando há jogada lá.
+  - Relato: Urabrask + Ruby Medallion "não consigo jogar".
+  - O Forge oferecia a jogada; `scratchpad/urabrask.mjs` prova "Pagar {1}{R}{R} para Urabrask".
+  - Faltava o gesto na janela da zona.
+  - Prova no navegador: delegada a um agente.
 - **Merges da sessão:** ficha moderna, símbolos oficiais (Mana font + Keyrune), modo grade, prévia maior, editor, mesa multijogador, painéis, avatares, foil, as 4 rodadas de correção e as ponte Forge Fase 1 e Fase 2. Do tradutor entraram as Fases 1-4 e as famílias F1-F5.
 - **Ambiente no ar:**
   - servidor release na 8787, rodando como tarefa `bjgebb65l`;
