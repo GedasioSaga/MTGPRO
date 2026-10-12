@@ -19,46 +19,6 @@
 }
 
 /* --------------------------------------------------------------------------
- * Luz de arena
- *
- * Feltro chapado não tem profundidade. Esta camada mora ATRÁS das cartas
- * (`z-index: 0`, dentro do `isolation: isolate` de `.table-felt`): holofote
- * elíptico sobre a linha de combate, luz direcional caindo de cima, dois anéis
- * de arena e vinheta fechando as quatro bordas.
- * ----------------------------------------------------------------------- */
-
-.app-shell__table::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  /* Rodada 7: o holofote central era verde-menta (206,255,230) e a luz de
-     cima era creme (255,246,220) — as duas empurravam o tampo para fora da
-     ardosia neutra. Holofote e luz de cima viram a MESMA familia fria da
-     ardosia (H~215-220), so variando em intensidade. */
-  background-image:
-    radial-gradient(48% 32% at 50% 46%, rgba(214, 224, 240, 0.16), transparent 78%),
-    linear-gradient(180deg, rgba(222, 230, 244, 0.12), transparent 34%),
-    /* A vinheta fecha a composicao; ela nao pode APAGAR a composicao. A versao
-       anterior tirava dois tercos da luz da borda e a mesa inteira lia como
-       penumbra: a bar de referencia e saturada e de alto contraste, com a
-       criatura como ponto mais claro do quadro. Aqui a queda comeca mais tarde
-       e para na metade da profundidade de antes. */
-    /* Rodada 7b: 0.14/0.38 espalhava a luminancia do tampo por tres faixas
-       (L10-20/20-30/30-40) quase iguais — o alvo MTGO pede UM tom
-       dominante (85% num unico decil no cliente de referencia). Vinheta
-       mais rasa concentra o tampo em L20-30 sem apagar a queda de luz nas
-       bordas. */
-    radial-gradient(
-      92% 78% at 50% 48%,
-      transparent 52%,
-      rgba(0, 0, 0, 0.08) 80%,
-      rgba(0, 0, 0, 0.24) 100%
-    );
-}
-
-/* --------------------------------------------------------------------------
  * Doca de reprodução
  *
  * Fechada, é uma pastilha do tamanho do que ela informa: pausado ou rodando,
