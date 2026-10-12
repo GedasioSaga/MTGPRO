@@ -376,6 +376,12 @@ fn strip_mode_label(body: &str) -> &str {
 }
 
 pub(super) fn parse_sentence(s: &str, t: &mut Targets) -> Parsed<Effect> {
+    // Um "where X is" que define o X de várias orações precisa valer para todas
+    // ANTES de qualquer corte em orações (ver `amount::bind_shared_x`); a frase
+    // reescrita não tem mais o "where", então a recursão não repete.
+    if let Some(rewritten) = super::amount::bind_shared_x(s)? {
+        return parse_sentence(&rewritten, t);
+    }
     // "Until end of turn, target creature gets +3/+3" abre pela duração; todo
     // reconhecedor de bônus abaixo só acha a duração no FIM da frase (ver
     // `split_duration`). Reescreve e recompila UMA vez — a string devolvida
@@ -1440,7 +1446,7 @@ fn compound_victim(amount: &Value, victim: &str, t: &mut Targets) -> Option<Effe
         }
         // "2 damage to target player": sem o verbo de volta a oração não é
         // frase nenhuma, e o reconhecedor de dano nunca a veria.
-        let clause = if part.contains(" damage to ") {
+        let clause = if part.contains(" damage to ") || part.starts_with("damage equal to ") {
             format!("~ deals {part}")
         } else {
             (*part).to_string()

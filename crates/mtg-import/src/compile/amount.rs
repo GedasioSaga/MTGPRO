@@ -337,6 +337,56 @@ pub(super) fn strip_trailing_where_x_is(text: &str) -> Option<(&str, &str)> {
     Some((head.trim_end(), phrase))
 }
 
+/// "X" solto no texto: palavra "x" inteira (não o "x" de "max" nem de "+x/+x"
+/// colado em sinal, que é uma palavra só para o recorte por não-alfanumérico).
+fn has_loose_x(piece: &str) -> bool {
+    piece.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "x")
+}
+
+/// "deals X damage to any target and you gain X life, where X is the number of
+/// creatures you control" (Harsh Sustenance, Camaraderie, Champion of Dusk...):
+/// UMA cláusula "where X is" define o X de VÁRIAS orações do período.
+///
+/// Quem corta o período em orações (`and_sequence`, o despachante de jogador, a
+/// cadeia de vítimas do dano) compila cada uma sozinha, e só a última carrega o
+/// "where X is": as anteriores liam `Value::X`, o X PAGO, que numa carta sem
+/// `{X}` no custo vale zero. A carta compilava e o dano/compra/perda ficava em 0
+/// sem aviso. Reescreve cada "x damage/life/cards" da cabeça para a forma "…
+/// equal to <quantidade>" que os reconhecedores de quantidade já leem, e tira a
+/// cláusula; daí cada oração se basta.
+///
+/// `Ok(None)` quando só UMA oração cita o X (o caminho de sempre cobre) ou não há
+/// "where X is". `Err` quando mais de uma oração cita o X e a reescrita não
+/// alcança todas ("+X/+0 … e -0/-X …" de Gloom Ripper) ou a definição tem " and "
+/// / " to " por dentro (o corte posterior a partiria): reprovar é a resposta
+/// honesta, o IR errado compilaria com o X pago.
+pub(super) fn bind_shared_x(s: &str) -> Parsed<Option<String>> {
+    let Some((head, phrase)) = s.split_once(", where x is ") else {
+        return Ok(None);
+    };
+    let pieces = head.split(" and ").flat_map(|p| p.split(", ")).filter(|p| has_loose_x(p)).count();
+    if pieces < 2 {
+        return Ok(None);
+    }
+    let reason = || Unsupported::new(format!("X compartilhado entre orações '{}'", super::text::trim_for_reason(phrase)));
+    if phrase.contains(" and ") || phrase.contains(" to ") {
+        return Err(reason());
+    }
+    let equal = format!("equal to {phrase}");
+    // O espaço na frente faz o recorte casar só palavra inteira ("max life" não).
+    let padded = format!(" {head} ");
+    let rewritten = padded
+        .replace(" x damage ", &format!(" damage {equal} "))
+        .replace(" x life ", &format!(" life {equal} "))
+        .replace(" x cards ", &format!(" cards {equal} "))
+        .replace(" x card ", &format!(" card {equal} "));
+    let rewritten = rewritten.trim().to_string();
+    if has_loose_x(&rewritten) {
+        return Err(reason());
+    }
+    Ok(Some(rewritten))
+}
+
 fn sum_of(head: &str, tail: &str) -> Parsed<Value> {
     let a = parse_amount(head)?;
     let b = parse_amount(tail)?;
