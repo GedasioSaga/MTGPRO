@@ -239,7 +239,7 @@ fn forge_indice(args: &[String]) -> Result<(), ImportError> {
     }
     let dir = forge_dir_escolhido(forge_dir);
     if !dir.is_dir() {
-        return Err(ImportError::Api(format!("fonte Forge ausente: {}", dir.display())));
+        return Err(ImportError::Forge(format!("fonte Forge ausente: {}", dir.display())));
     }
     let idx = carregar_forge(&dir, indice)?;
     if let Some(db) = db {
@@ -309,7 +309,7 @@ fn parse_portao_args(args: &[String]) -> Result<PortaoArgs, ImportError> {
     if out.escrever_liberadas && out.sem_java {
         // Liberar sem medir a quarentena gravaria liberadas novas com a
         // quarentena velha: as duas saem da MESMA rodada ou nenhuma sai.
-        return Err(ImportError::Api("--escrever-liberadas exige a varredura do Java (tire --sem-java)".into()));
+        return Err(ImportError::Forge("--escrever-liberadas exige a varredura do Java (tire --sem-java)".into()));
     }
     Ok(out)
 }
@@ -328,13 +328,13 @@ fn forge_portao(args: &[String]) -> Result<(), ImportError> {
     let a = parse_portao_args(args)?;
     let dir = forge_dir_escolhido(a.forge_dir.clone());
     if !dir.is_dir() {
-        return Err(ImportError::Api(format!("fonte Forge ausente: {}", dir.display())));
+        return Err(ImportError::Forge(format!("fonte Forge ausente: {}", dir.display())));
     }
     let inicio_total = Instant::now();
     let idx = carregar_forge(&dir, a.indice.clone())?;
     let store = mtg_db::CardStore::open(&a.db)?;
     let gabarito = store.gabarito_forge()?;
-    let triagens = portao::Triagens::embutida().map_err(ImportError::Api)?;
+    let triagens = portao::Triagens::embutida().map_err(ImportError::Forge)?;
     let inicio = Instant::now();
     let res = portao::rodar(&idx, &gabarito, &triagens, 60);
     let segundos = inicio.elapsed().as_secs_f64();
@@ -599,7 +599,7 @@ fn forge_amostra(args: &[String]) -> Result<(), ImportError> {
     if novas.len() < n {
         let dir = forge_dir_escolhido(forge_dir);
         if !dir.is_dir() {
-            return Err(ImportError::Api(format!(
+            return Err(ImportError::Forge(format!(
                 "só {} cartas novas e fonte Forge ausente ({}) para completar a amostra",
                 novas.len(),
                 dir.display()
@@ -627,7 +627,7 @@ fn forge_amostra(args: &[String]) -> Result<(), ImportError> {
     }
     let sel = amostra::compor(&novas, &gabarito_liberado, n, semente);
     if sel.linhas.is_empty() {
-        return Err(ImportError::Api(format!("nada para auditar em {}: rode o sync com o Forge antes", db.display())));
+        return Err(ImportError::Forge(format!("nada para auditar em {}: rode o sync com o Forge antes", db.display())));
     }
     gravar(&saida, &amostra::markdown(&sel, semente))?;
     gravar(&chave, &amostra::markdown_chave(&sel, semente))?;
@@ -841,7 +841,7 @@ fn sync(args: SyncArgs) -> Result<(), ImportError> {
         Some(f) => {
             // Arquivo de barreira malformado derruba o sync: barreira vazia em
             // silêncio deixaria jogar a carta que ela existe para barrar.
-            let barreiras = Barreiras::embutidas().map_err(ImportError::Api)?;
+            let barreiras = Barreiras::embutidas().map_err(ImportError::Forge)?;
             println!(
                 "    barreiras ......... {} bloqueadas à mão, {} na quarentena do Java",
                 barreiras.total_bloqueadas(),

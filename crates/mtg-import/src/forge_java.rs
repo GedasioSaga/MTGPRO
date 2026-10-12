@@ -63,7 +63,7 @@ pub fn varrer(dir: &Path, nomes: &HashSet<String>) -> Result<Varredura, ImportEr
     for modulo in MODULOS {
         let raiz = dir.join(modulo);
         if !raiz.is_dir() {
-            return Err(ImportError::Api(format!(
+            return Err(ImportError::Forge(format!(
                 "o clone do Forge em {} não tem {modulo}/: a quarentena do Java não pode ser medida \
                  (sparse-checkout sem o Java?). Use --sem-java para pular de propósito",
                 dir.display()

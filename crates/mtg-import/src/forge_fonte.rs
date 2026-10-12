@@ -249,7 +249,7 @@ impl Chave {
     fn de(dir: &Path, commit: Option<&str>) -> Result<Chave, ImportError> {
         let pasta = dir.join(CARDSFOLDER);
         if !pasta.is_dir() {
-            return Err(ImportError::Api(format!("{} não é um clone do Forge (falta {CARDSFOLDER})", dir.display())));
+            return Err(ImportError::Forge(format!("{} não é um clone do Forge (falta {CARDSFOLDER})", dir.display())));
         }
         let tokenscripts = fs::read_dir(dir.join(TOKENSCRIPTS)).map(|it| it.count()).unwrap_or(0);
         let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()).display().to_string();
