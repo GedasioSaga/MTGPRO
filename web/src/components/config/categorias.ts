@@ -88,6 +88,21 @@ export function direcaoDaTroca(de: number, para: number): -1 | 0 | 1 {
   return para > de ? 1 : -1
 }
 
+/**
+ * Qual animação de demonstração as cartas da prévia tocam (`null` = nenhuma).
+ *
+ * Trocar o ritmo abre e fecha o leque uma vez, para o ritmo escolhido virar
+ * algo que se vê. Uma animação CSS só recomeça quando o NOME muda, então a
+ * demonstração alterna entre duas cópias idênticas, `a` e `b`. Com movimento
+ * reduzido ela não toca.
+ */
+export type Leque = 'a' | 'b' | null
+
+export function proximoLeque(atual: Leque, reduzido: boolean): Leque {
+  if (reduzido) return null
+  return atual === 'a' ? 'b' : 'a'
+}
+
 /** O rótulo de velocidade que a tela de abertura também usa: `2×`, `0.5×`. */
 export function rotuloVelocidade(valor: number): string {
   return `${valor}×`

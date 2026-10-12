@@ -1,12 +1,18 @@
 /*
  * Tela de configurações: o que não cabe em utility.
  *
- * Duas coisas moram aqui. A primeira é o override manual de movimento — a
+ * Três coisas moram aqui. A primeira é o override manual de movimento — a
  * mídia `prefers-reduced-motion` é do sistema e não se desliga por variável,
  * então a opção "Reduzido" repete as mesmas regras sob um seletor de atributo.
- * A segunda é a amostra, que precisa reproduzir a vinheta do `body` com a mesma
- * fórmula para a mudança ser visível SEM sair da tela: a tela cobre o `body`, e
- * a vinheta de verdade fica embaixo dela.
+ * Ela vale para o APLICATIVO INTEIRO (a tela é importada estaticamente pelo
+ * `App`), não só para esta tela. A segunda é o desenho da tela no estilo
+ * moderno. A terceira é a prévia ao vivo, que reproduz vinheta e relevo com as
+ * mesmas variáveis da raiz para a mudança ser visível SEM sair da tela.
+ *
+ * Tudo sem camada de propósito: a base (`design/moderno/moderno.css`) mora em
+ * `@layer components`, então o que está aqui ajusta a base sem `!important`.
+ * Valores vêm dos tokens `--mod-*`; durações derivam de `--duration-*`, que a
+ * preferência "Ritmo da interface" reescreve na raiz.
  */
 
 /*
@@ -35,35 +41,503 @@ html[data-movimento='reduzido'] .animate-rise {
   transform: none !important;
 }
 
-/* Amostra ------------------------------------------------------------------ */
+/* Tela --------------------------------------------------------------------- */
 
-.config-amostra {
+/* Acima da vinheta do `body` (z-index 1), como a tela antiga. */
+.config-tela {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+/* A aurora fica parada atrás; quem rola é só o conteúdo. */
+.config-rolagem {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Cabeçalho e grade dividem a mesma caixa: um só valor os alinha. */
+.config-caixa {
+  box-sizing: border-box;
+  max-width: 1400px;
+  margin-inline: auto;
+  padding: 48px 56px 56px;
+}
+
+.config-grade {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr) minmax(320px, 400px);
+  align-items: start;
+  column-gap: 32px;
+  row-gap: 24px;
+  margin-top: 40px;
+}
+
+/* Aviso de "Padrões restaurados" ------------------------------------------- */
+
+.config-aviso {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.config-aviso__texto {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mod-sucesso-texto);
+  white-space: nowrap;
+  /* `backwards`, não `both`: depois da entrada a opacidade volta a ser do
+     estilo, e o `data-saindo` consegue apagá-la com transição. */
+  animation: config-aviso-entrar var(--mod-dur-entrada) var(--mod-ease-out) backwards;
+  transition: opacity var(--mod-dur-hover) ease;
+}
+
+.config-aviso__texto[data-saindo] {
+  opacity: 0;
+}
+
+.config-aviso__icone {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+/* Categorias --------------------------------------------------------------- */
+
+.config-lateral {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+}
+
+.config-lateral__som {
+  margin: 0;
+  padding: 0 4px 0 16px;
+  font-size: 12px;
+}
+
+.config-categorias {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Um elemento só, que desliza até a aba marcada (posição medida no TSX). */
+.config-categorias__realce {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background-color: var(--mod-vidro-forte);
+  box-shadow: var(--mod-luz-topo);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.config-categorias__realce[data-medido] {
+  visibility: visible;
+}
+
+/* Movimento DENTRO da tela: ease-in-out. Só com o ponteiro (ver o TSX). */
+.config-categorias__realce[data-animar] {
+  transition: transform 220ms var(--mod-ease-in-out);
+}
+
+/* A barra ciano: o "você está aqui" que não depende só do vidro. */
+.config-categorias__realce::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  width: 3px;
+  height: 22px;
+  margin-top: -11px;
+  border-radius: 2px;
+  background-image: var(--mod-ciano);
+}
+
+/* Acima do realce (posicionado e depois dele no DOM), sem z-index. */
+.config-aba {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  min-height: 60px;
+  padding: 11px 16px 11px 26px;
+  border: 0;
+  border-radius: var(--mod-raio-item);
+  background-color: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  /* A pressão vem de `.mod-pressionavel`; esta lista a repete e soma o fundo. */
+  transition:
+    transform var(--mod-dur-press) var(--mod-ease-out),
+    background-color var(--mod-dur-hover) ease;
+}
+
+.config-aba__titulo {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--mod-texto-suave);
+  transition: color var(--mod-dur-hover) ease;
+}
+
+.config-aba[aria-selected='true'] .config-aba__titulo {
+  color: var(--mod-texto-forte);
+}
+
+.config-aba__contagem {
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--mod-texto-apoio);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .config-aba[aria-selected='false']:hover {
+    background-color: var(--mod-vidro);
+  }
+
+  .config-aba[aria-selected='false']:hover .config-aba__titulo {
+    color: var(--mod-texto-forte);
+  }
+}
+
+/* Painel de opções --------------------------------------------------------- */
+
+.config-painel {
+  min-width: 0;
+  padding: 26px 26px 8px;
+}
+
+/*
+ * Trocar de categoria pelo ponteiro: o conteúdo novo entra deslizando 8 px do
+ * lado para onde a lista andou, com fade. 200 ms no ritmo padrão. Pelo teclado
+ * não há `data-animar` e a troca é imediata.
+ */
+.config-conteudo[data-animar] {
+  animation: config-trocar calc(var(--duration-base) * 0.7692) var(--mod-ease-out) both;
+}
+
+.config-conteudo__nota {
+  margin: 6px 0 0;
+}
+
+.config-linhas {
+  margin-top: 10px;
+}
+
+.config-linha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 28px;
+  row-gap: 12px;
+  padding: 18px 0;
+}
+
+.config-linha + .config-linha {
+  border-top: 1px solid var(--mod-borda);
+}
+
+.config-linha__textos {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.config-linha__titulo {
+  margin: 0;
+}
+
+/* Linha de leitura curta: a nota quebra antes de encostar no seletor. */
+.config-linha__nota {
+  max-width: 46ch;
+  margin: 4px 0 0;
+}
+
+.config-linha__controle {
+  flex: none;
+  max-width: 100%;
+}
+
+/* Prévia ao vivo ----------------------------------------------------------- */
+
+.config-previa {
+  min-width: 0;
+  padding: 18px 18px 20px;
+}
+
+.config-previa__titulo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 14px;
+  font-family: var(--mod-fonte);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--mod-texto-forte);
+}
+
+.config-previa__ponto {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background-color: var(--mod-sucesso);
+  box-shadow: 0 0 0 3px var(--mod-sucesso-fundo);
+}
+
+/*
+ * A mini-mesa. Fundo procedural em quatro camadas (de cima para baixo):
+ * holofote, relevo (`--mat-felt` e `--tex-grain`, que viram `none` com a
+ * textura desligada), um véu azul de mana e a rampa de vidro sobre o fundo
+ * base. O relevo entra em `overlay`: sobre tom escuro ele aparece como fibra,
+ * e sem ele a superfície fica lisa — a diferença que a opção promete.
+ */
+.config-previa__mesa {
   position: relative;
   isolation: isolate;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  aspect-ratio: 7 / 5;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background-color: var(--mod-fundo);
+  background-image:
+    radial-gradient(70% 55% at 50% 18%, var(--mod-vidro-hover), transparent 70%),
+    var(--mat-felt),
+    var(--tex-grain),
+    radial-gradient(
+      120% 90% at 50% 0%,
+      color-mix(in srgb, var(--mod-mana-u) 20%, transparent),
+      transparent 72%
+    ),
+    linear-gradient(180deg, var(--mod-borda), var(--mod-vidro));
+  background-size:
+    auto,
+    var(--mat-felt-tile) var(--mat-felt-tile),
+    120px 120px,
+    auto,
+    auto;
+  background-blend-mode: screen, overlay, overlay, normal, normal;
 }
 
-/* Mesma fórmula de `body::after`, mesma variável. */
-.config-amostra__vinheta {
+.config-previa__leque {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+/*
+ * Cada vaga guarda a própria pose fechada e aberta em variáveis NO PRÓPRIO
+ * elemento (não no pai): o `transform` lê daqui, e a demonstração reaproveita
+ * as duas poses nos quadros-chave.
+ */
+.config-previa__vaga {
+  display: block;
+  transform-origin: 50% 100%;
+  transform: var(--vaga-fechada);
+  transition: transform var(--mod-dur-entrada) var(--mod-ease-out);
+}
+
+.config-previa__vaga--esquerda {
+  --vaga-fechada: translate3d(10px, 6px, 0) rotate(-6deg);
+  --vaga-aberta: translate3d(-4px, 10px, 0) rotate(-13deg);
+}
+
+.config-previa__vaga--centro {
+  position: relative;
+  z-index: 1;
+  --vaga-fechada: translate3d(0, -4px, 0);
+  --vaga-aberta: translate3d(0, -12px, 0);
+}
+
+.config-previa__vaga--direita {
+  --vaga-fechada: translate3d(-10px, 6px, 0) rotate(6deg);
+  --vaga-aberta: translate3d(4px, 10px, 0) rotate(13deg);
+}
+
+/* O leque abre sob o ponteiro, na duração da interface (o ritmo se vê aqui). */
+@media (hover: hover) and (pointer: fine) {
+  .config-previa__mesa:not([data-parado]):hover .config-previa__vaga {
+    transform: var(--vaga-aberta);
+  }
+}
+
+/*
+ * Demonstração ao trocar o ritmo: abre, segura e fecha uma vez. Duas cópias
+ * com nomes diferentes porque só a troca de NOME reinicia uma animação CSS.
+ * Sem `fill`: ao terminar, a vaga volta à pose do estilo (aberta, se o
+ * ponteiro estiver em cima).
+ */
+.config-previa__mesa[data-leque='a'] .config-previa__vaga {
+  animation: config-leque-a calc(var(--duration-base) * 2.6) var(--mod-ease-in-out);
+}
+
+.config-previa__mesa[data-leque='b'] .config-previa__vaga {
+  animation: config-leque-b calc(var(--duration-base) * 2.6) var(--mod-ease-in-out);
+}
+
+/* Mesma fórmula de `body::after`, mesma variável. Por cima das cartas. */
+.config-previa__vinheta {
   position: absolute;
   inset: 0;
+  z-index: 1;
+  border-radius: inherit;
   pointer-events: none;
   background: radial-gradient(
     130% 105% at 50% 42%,
     transparent 46%,
-    rgba(0, 0, 0, var(--vinheta-alfa, 0.55)) 100%
+    rgb(0 0 0 / var(--vinheta-alfa, 0.55)) 100%
   );
 }
 
-/*
- * A ficha desliza no ponteiro e no foco. É o único jeito de o ritmo escolhido
- * virar algo que se vê na hora, em vez de uma promessa sobre outra tela.
- */
-.config-amostra__ficha {
-  transition: transform var(--duration-slow) var(--ease-standard);
+.config-previa__legenda {
+  margin: 14px 2px 0;
 }
 
-.config-amostra:hover .config-amostra__ficha,
-.config-amostra:focus-within .config-amostra__ficha {
-  transform: translateX(56px);
+/* Janelas menores ---------------------------------------------------------- */
+
+/* A prévia desce para baixo das opções, na mesma coluna. */
+@media (max-width: 1180px) {
+  .config-grade {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+
+  .config-previa {
+    grid-column: 2;
+  }
+}
+
+/* Uma coluna: as categorias viram fileira e o cabeçalho quebra a ação. */
+@media (max-width: 760px) {
+  .config-caixa {
+    padding: 24px 16px 32px;
+  }
+
+  .config-topo {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 14px;
+  }
+
+  .config-topo .mod-topo__direita {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .config-grade {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 24px;
+  }
+
+  .config-previa {
+    grid-column: auto;
+  }
+
+  .config-categorias {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .config-aba {
+    width: auto;
+    flex: none;
+  }
+
+  .config-lateral__som {
+    display: none;
+  }
+}
+
+/* Movimento reduzido: fade curto, sem deslocamento ------------------------- */
+
+/*
+ * `!important` + seletor mais específico que o `*` do "zera tudo" (sistema e
+ * preferência): a troca de categoria vira fade de 160 ms em vez de corte seco.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .config-tela .config-conteudo[data-animar] {
+    animation: config-aparecer 160ms ease-out both !important;
+  }
+
+  .config-tela .config-aviso__texto {
+    animation: config-aparecer 160ms ease-out backwards !important;
+  }
+}
+
+html[data-movimento='reduzido'] .config-tela .config-conteudo[data-animar] {
+  animation: config-aparecer 160ms ease-out both !important;
+}
+
+html[data-movimento='reduzido'] .config-tela .config-aviso__texto {
+  animation: config-aparecer 160ms ease-out backwards !important;
+}
+
+@keyframes config-trocar {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--config-deslize, 8px), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes config-aparecer {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes config-aviso-entrar {
+  from {
+    opacity: 0;
+    transform: translate3d(4px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes config-leque-a {
+  0%,
+  100% {
+    transform: var(--vaga-fechada);
+  }
+  38%,
+  62% {
+    transform: var(--vaga-aberta);
+  }
+}
+
+@keyframes config-leque-b {
+  0%,
+  100% {
+    transform: var(--vaga-fechada);
+  }
+  38%,
+  62% {
+    transform: var(--vaga-aberta);
+  }
 }

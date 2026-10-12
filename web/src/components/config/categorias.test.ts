@@ -7,6 +7,7 @@ import {
   indiceAoTeclar,
   legendaDaPrevia,
   opcoesDaCategoria,
+  proximoLeque,
   rotuloQuantidade,
   rotuloVelocidade,
 } from './categorias.ts'
@@ -89,6 +90,18 @@ test('velocidade usa o mesmo rotulo da tela de abertura', () => {
   assert.equal(rotuloVelocidade(0.5), '0.5×')
   assert.equal(rotuloVelocidade(1), '1×')
   assert.equal(rotuloVelocidade(4), '4×')
+})
+
+test('demonstracao do leque alterna o nome para reiniciar a animacao', () => {
+  assert.equal(proximoLeque(null, false), 'a')
+  assert.equal(proximoLeque('a', false), 'b')
+  assert.equal(proximoLeque('b', false), 'a')
+})
+
+test('com movimento reduzido o leque nao toca', () => {
+  assert.equal(proximoLeque(null, true), null)
+  assert.equal(proximoLeque('a', true), null)
+  assert.equal(proximoLeque('b', true), null)
 })
 
 test('legenda da previa diz o que olhar em cada categoria', () => {
