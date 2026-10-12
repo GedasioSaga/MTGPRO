@@ -190,6 +190,9 @@ export type ManaSymbol =
   | { Hybrid: [Color, Color] }
   | { MonoHybrid: Color }
   | { Phyrexian: Color }
+  /** {G/W/P} — híbrido phyrexiano (CR 107.4f): qualquer das duas cores ou 2
+   *  vidas. Ordem impressa (`mtg-core/src/mana.rs`, `HybridPhyrexian`). */
+  | { HybridPhyrexian: [Color, Color] }
 
 /** `ManaCost` é transparente sobre `Vec<ManaSymbol>`. */
 export type ManaCost = ManaSymbol[]
@@ -737,9 +740,11 @@ export type ClientFrame =
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'step' }
-  /** Resposta a um `ChoiceFrame`. `index` é posição na lista `options` que o
-   *  servidor mandou — nunca uma ação remontada aqui. O cliente não decide o
-   *  que é legal; se decidisse, as regras teriam duas fontes de verdade. */
+  /** Resposta a um `ChoiceFrame`. `index` é o `ChoiceOption.index` da opção
+   *  escolhida — a posição da ação na lista legal do motor, NÃO a posição em
+   *  `options` (o servidor dobra rótulos iguais e a lista tem buracos; ver
+   *  `opcaoPeloIndice`). Nunca uma ação remontada aqui: o cliente não decide
+   *  o que é legal; se decidisse, as regras teriam duas fontes de verdade. */
   | { type: 'choice'; seq: number; index: number }
   | DeclareAttackFrame
   | DeclareBlockFrame
@@ -775,7 +780,63 @@ export function isServerFrame(value: unknown): value is ServerFrame {
     const f = value as { player?: unknown; message?: unknown }
     return typeof f.player === 'number' && typeof f.message === 'string'
   }
-  return tag === 'init' || tag === 'events' || tag === 'done'
+  // Os três frames do contrato passavam só pela etiqueta (achado R1): um
+  // `init` sem `view` ou um `events` sem `events` derrubava a mesa no primeiro
+  // `for...of`. Mesmo critério do `choice`: confere o que a tela vai indexar.
+  if (!ehObjeto(value)) return false
+  if (tag === 'init') {
+    return (
+      ehGameView(value.view) &&
+      Array.isArray(value.players) &&
+      value.players.every((nome) => typeof nome === 'string') &&
+      typeof value.seed === 'number'
+    )
+  }
+  if (tag === 'events') {
+    return (
+      Array.isArray(value.events) &&
+      value.events.every((evento) => ehObjeto(evento) && typeof evento.type === 'string') &&
+      ehGameView(value.view)
+    )
+  }
+  if (tag === 'done') {
+    return ehOutcome(value.outcome) && typeof value.turns === 'number' && typeof value.durationMs === 'number'
+  }
+  return false
+}
+
+/** Objeto não nulo cujos campos dá para ler — como `unknown`, sem confiar. */
+function ehObjeto(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function ehOutcome(value: unknown): boolean {
+  if (value === 'Ongoing' || value === 'Draw') return true
+  return ehObjeto(value) && typeof value.Winner === 'number'
+}
+
+/** As listas de `GameView` que a mesa percorre ou indexa sem conferir. */
+const LISTAS_DA_VIEW = [
+  'players',
+  'cards',
+  'battlefield',
+  'hands',
+  'graveyards',
+  'exiles',
+  'command',
+  'stack',
+  'logTail',
+] as const satisfies readonly (keyof GameView)[]
+
+/**
+ * A view tem o esqueleto que a mesa usa. Raso de propósito: o servidor
+ * serializa `GameView` inteira sempre (`mtg-core/src/view.rs`, sem campo
+ * opcional), então o que se pega aqui é frame truncado ou de outra versão —
+ * não carta por carta, que custaria a cada `events` em partida longa.
+ */
+function ehGameView(value: unknown): boolean {
+  if (!ehObjeto(value)) return false
+  return typeof value.turn === 'number' && ehOutcome(value.outcome) && LISTAS_DA_VIEW.every((chave) => Array.isArray(value[chave]))
 }
 
 // ---------------------------------------------------------------------------
