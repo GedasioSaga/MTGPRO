@@ -36,7 +36,7 @@ import type { ChoiceFrame, ChoiceOption, ObjectId } from '../../../types/protoco
 import { opcoesDoPainel, opcoesSemCartaClicavel } from '../../../state/matchStore'
 import type { PanelProps, MatchState } from '../types'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
-import { fracaoDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
+import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
 import { SELETOR_CAMADA, SELETOR_CONTROLE, acaoDaTecla, atalhosDaLista, criarOrigemDoFoco } from './tecladoDoPrompt'
 import './panels.css'
 
@@ -104,13 +104,17 @@ export interface PromptPanelProps extends PanelProps {
   /** A pergunta em aberto, ou `null` sem decisão pendente — os botões ficam
    *  desabilitados: sem `ChoiceFrame` não há `index` nenhum para responder. */
   choice: ChoiceFrame | null
+  /** Quando `choice` chegou do servidor (`MatchStore.choiceRecebidaEm`). O
+   *  relógio conta daqui; `null` (sem a hora) conta da montagem. */
+  recebidaEm?: number | null
   /** A opção que passa a prioridade, dentro de `choice.options` — `null`
    *  quando esta pergunta não tem uma (mulligan, cor, ordem de bloqueio).
    *  Calculada em `ForgeMatch` (`findPassOption`, `state/matchStore.ts`)
    *  porque é a MESMA opção que o botão "End Turn" do dock usa — duas
    *  contas divergentes aqui seria o clássico bug de duas fontes de verdade. */
   passOption: ChoiceOption | null
-  /** Responde a pergunta. `index` é posição em `choice.options`. */
+  /** Responde a pergunta. `index` é o `ChoiceOption.index` da opção — não a
+   *  posição em `choice.options` (ver `opcaoPeloIndice`). */
   onAnswer: (index: number) => void
 }
 
@@ -130,6 +134,7 @@ export function PromptPanel({
   title,
   cancelLabel = 'Cancel',
   choice,
+  recebidaEm = null,
   passOption,
   onAnswer,
   endTurnArmed = false,
@@ -314,11 +319,18 @@ export function PromptPanel({
     onRequestEndTurn?.()
   }
 
-  // Relógio próprio, ancorado no instante em que a pergunta chegou — contar
-  // em cima de `timeoutMs` direto daria um relógio que reinicia a cada
-  // render. Passado o prazo um bot decide (`crates/mtg-server/src/human.rs`);
-  // o jogador precisa ver isso chegando.
+  // Relógio próprio, ancorado no instante em que a pergunta CHEGOU do
+  // servidor (`recebidaEm`), não no em que apareceu aqui — ela espera a fila
+  // de eventos drenar, e o prazo do servidor já corria (`restanteDoPrazo`).
+  // Contar em cima de `timeoutMs` direto daria um relógio que reinicia a cada
+  // render. Passado o prazo o servidor aplica a jogada neutra
+  // (`crates/mtg-server/src/human.rs`); o jogador precisa ver isso chegando.
   const [remainingMs, setRemainingMs] = useState(0)
+  // Pergunta nova: a barra salta para o valor dela sem deslizar do valor da
+  // pergunta anterior. Só depois do primeiro tique ela anda. Antes isto era
+  // "a barra está cheia", que deixou de valer quando o relógio passou a contar
+  // da chegada — revelada tarde, a pergunta já nasce com a barra abaixo do topo.
+  const [saltoInicial, setSaltoInicial] = useState(true)
   /**
    * O prazo desta pergunta acabou.
    *
@@ -337,19 +349,23 @@ export function PromptPanel({
   const [expirou, setExpirou] = useState(false)
   useEffect(() => {
     if (choice === null) return
-    const fim = Date.now() + choice.timeoutMs
-    setRemainingMs(choice.timeoutMs)
-    setExpirou(false)
+    const chegada = recebidaEm ?? Date.now()
+    const restaAgora = restanteDoPrazo(chegada, choice.timeoutMs, Date.now())
+    setRemainingMs(restaAgora)
+    setSaltoInicial(true)
+    setExpirou(restaAgora === 0)
+    if (restaAgora === 0) return
     const id = window.setInterval(() => {
-      const resta = Math.max(0, fim - Date.now())
+      const resta = restanteDoPrazo(chegada, choice.timeoutMs, Date.now())
       setRemainingMs(resta)
+      setSaltoInicial(false)
       if (resta === 0) {
         setExpirou(true)
         window.clearInterval(id)
       }
     }, 250)
     return () => window.clearInterval(id)
-  }, [choice])
+  }, [choice, recebidaEm])
 
   // Teclado: 1..9 escolhe a opção da LISTA com aquele número, Enter é o OK
   // ("seguir em frente": avança a fase quando não há mais nada a fazer) e Esc
@@ -428,10 +444,10 @@ export function PromptPanel({
   const stackLabel = rotuloDaPilha(view.stack.length)
   const apertado = remainingMs > 0 && remainingMs < 15_000
   const fracao = choice === null ? 0 : fracaoDoPrazo(remainingMs, choice.timeoutMs)
-  // Pergunta nova: a barra ENCHE de uma vez, sem deslizar do valor da
+  // Pergunta nova: a barra SALTA para o valor dela, sem deslizar do valor da
   // pergunta anterior. Só depois do primeiro tique ela anda (linear, 250 ms
   // por tique, que é o intervalo do relógio — a barra nunca para).
-  const barraCheia = choice !== null && remainingMs >= choice.timeoutMs
+  const barraSalta = choice !== null && saltoInicial
   // Alvo ou combate ocupam a linha principal; a pergunta do motor desce um
   // degrau na hierarquia. Sem eles, a pergunta É a instrução.
   const temAcao = alvoDe !== null || emCombate !== null
@@ -520,7 +536,7 @@ export function PromptPanel({
             >
               <div className="forgePrompt__barra" aria-hidden="true">
                 <span
-                  className={clsx('forgePrompt__barraFill', barraCheia && 'forgePrompt__barraFill--instantaneo')}
+                  className={clsx('forgePrompt__barraFill', barraSalta && 'forgePrompt__barraFill--instantaneo')}
                   style={{ transform: `scaleX(${fracao})` }}
                 />
               </div>

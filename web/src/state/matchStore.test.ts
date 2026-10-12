@@ -7,6 +7,7 @@ import {
   encerraPerguntaNaTela,
   findConcedeOption,
   findOfferDrawOption,
+  opcaoPeloIndice,
   opcoesDoPainel,
   opcoesSemCartaClicavel,
   temJogadaReal,
@@ -461,4 +462,17 @@ test('sem pergunta na tela nao ha o que encerrar', () => {
 test('a mesma seq de novo nao encerra a pergunta', () => {
   const naTela = perguntaDeSeq(42, 'Declarar atacantes')
   assert.equal(encerraPerguntaNaTela(naTela, perguntaDeSeq(42, 'Declarar atacantes')), false)
+})
+
+test('o indice da resposta e o da acao, nao a posicao na lista dobrada', () => {
+  // Três Mountains na mão dobram num botão só (`human.rs::dobrar_opcoes`):
+  // as ações 1 e 2 somem da lista, e o Bolt, ação 3, fica na POSIÇÃO 2.
+  const c = pergunta([
+    opcao(0, 'Passar'),
+    opcao(1, 'Jogar Mountain', [10, 11, 12]),
+    opcao(3, 'Conjurar Lightning Bolt', [20]),
+  ])
+  assert.equal(opcaoPeloIndice(c, 3)?.label, 'Conjurar Lightning Bolt')
+  assert.equal(opcaoPeloIndice(c, 2), null, 'a ação 2 foi dobrada: não existe botão para ela')
+  assert.equal(opcaoPeloIndice(null, 0), null)
 })

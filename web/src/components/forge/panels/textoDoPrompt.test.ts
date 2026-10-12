@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { fracaoDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt.ts'
+import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt.ts'
+
+test('o prazo conta da chegada: revelada 4 s depois, ja perdeu 4 s', () => {
+  assert.equal(restanteDoPrazo(1_000, 600_000, 5_000), 596_000)
+  assert.equal(restanteDoPrazo(1_000, 600_000, 1_000), 600_000)
+})
+
+test('prazo vencido antes de revelar fica em zero, nunca negativo', () => {
+  assert.equal(restanteDoPrazo(1_000, 600_000, 700_000), 0)
+})
 
 test('prazo em m:ss com segundos de dois dígitos', () => {
   assert.equal(rotuloDoPrazo(591_000), '9:51')

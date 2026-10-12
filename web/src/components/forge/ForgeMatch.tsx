@@ -27,13 +27,16 @@ import {
   autoPassDeveSegurar,
   findOfferDrawOption,
   findPassOption,
+  opcaoPeloIndice,
   useMatchStore,
 } from '../../state/matchStore'
 import type { CombatDraft } from '../board/TargetArrows'
 import { TargetArrows } from '../board/TargetArrows'
 import { CardBrowser } from '../hud/CardBrowser'
 import { StatsPanel } from '../hud/StatsPanel'
+import { MENSAGEM_CONEXAO_PERDIDA } from '../../state/partida'
 import { AutoSize } from './AutoSize'
+import { ConexaoPerdida } from './ConexaoPerdida'
 import { MatchBooting } from './MatchBooting'
 import { Dock } from './dock/Dock'
 import type { DockHandle, MarcaDeAba } from './dock/Dock'
@@ -275,13 +278,14 @@ function NoticeBanner({ message, onDismiss }: { message: string; onDismiss: () =
 export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | null {
   const view = useMatchStore((s) => s.view)
   const cards = useMatchStore((s) => s.cards)
-  // Só a tela de embarque (`MatchBooting`) lê estes três, e ela só existe
-  // enquanto não há mesa — depois disso os valores param de mudar e não
-  // custam re-render nenhum.
+  // A tela de embarque (`MatchBooting`) lê estes três enquanto não há mesa;
+  // com a mesa, só a queda da conexão (`ConexaoPerdida`) os muda — uma vez
+  // por partida, então não custam re-render no meio do jogo.
   const connection = useMatchStore((s) => s.connection)
   const offline = useMatchStore((s) => s.offline)
   const error = useMatchStore((s) => s.error)
   const choice = useMatchStore((s) => s.choice)
+  const choiceRecebidaEm = useMatchStore((s) => s.choiceRecebidaEm)
   const answerChoice = useMatchStore((s) => s.answerChoice)
   const rejected = useMatchStore((s) => s.rejected)
   const declareAttack = useMatchStore((s) => s.declareAttack)
@@ -436,9 +440,10 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
    * 6/7) Macro Record / Macro Play — escopo HONESTO (pedido explícito da
    * tarefa): grava só a sequência de ÍNDICES de `answerChoice` que o
    * JOGADOR deu manualmente (não o que a automação acima respondeu sozinha —
-   * ver a condição em `handleAnswer`), e reproduz enquanto o RÓTULO na mesma
-   * posição bater com o gravado, parando na primeira divergência. Nunca
-   * adivinha uma correspondência aproximada.
+   * ver a condição em `handleAnswer`), e reproduz enquanto o RÓTULO da opção
+   * com o mesmo `index` bater com o gravado, parando na primeira divergência.
+   * Nunca adivinha uma correspondência aproximada. `index` é o da opção
+   * (`ChoiceOption.index`), não a posição na lista — ver `opcaoPeloIndice`.
    */
   const [macroRecording, setMacroRecording] = useState(false)
   const [macroSteps, setMacroSteps] = useState<readonly { label: string; index: number }[]>([])
@@ -516,8 +521,10 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         setMacroPlaying(false) // gravação acabou — devolve o controle
         return
       }
-      const opcao = choice.options[passo.index]
-      if (opcao === undefined || opcao.label !== passo.label) {
+      // Pelo `index` da opção, não pela posição: a lista vem dobrada
+      // (`opcaoPeloIndice`).
+      const opcao = opcaoPeloIndice(choice, passo.index)
+      if (opcao === null || opcao.label !== passo.label) {
         setMacroPlaying(false) // primeira divergência: para, nunca adivinha
         return
       }
@@ -572,9 +579,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       // `handleAnswer` — de propósito: o que a máquina responde sozinha não é
       // decisão do jogador, e gravar isso enfiaria "ruído automático" numa
       // macro que deveria ser só as escolhas que ELE fez.
-      if (macroRecording && choice !== null) {
-        const opcao = choice.options[index]
-        if (opcao !== undefined) {
+      if (macroRecording) {
+        const opcao = opcaoPeloIndice(choice, index)
+        if (opcao !== null) {
           setMacroSteps((atual) => [...atual, { label: opcao.label, index }])
         }
       }
@@ -1420,6 +1427,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             // quando a ação pendente é passar o turno.
             cancelLabel={match.view.priorityPlayer === match.localSeat ? 'End Turn' : 'Cancel'}
             choice={choice}
+            recebidaEm={choiceRecebidaEm}
             passOption={passOption}
             onAnswer={handleAnswer}
             endTurnArmed={endTurnArmed}
@@ -1512,6 +1520,10 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       ) : null}
 
       {notice !== null ? <NoticeBanner message={notice.message} onDismiss={dismissNotice} /> : null}
+
+      {connection === 'lost' ? (
+        <ConexaoPerdida mensagem={error ?? MENSAGEM_CONEXAO_PERDIDA} onVoltarAoMenu={onVoltarAoMenu} />
+      ) : null}
     </div>
   )
 }

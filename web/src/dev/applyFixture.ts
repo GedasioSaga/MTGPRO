@@ -43,6 +43,5 @@ if (FIXTURE !== null) {
     offline: true,
     outcome: FIXTURE.outcome,
     turnsPlayed: FIXTURE.turn,
-    log: [...FIXTURE.logTail],
   })
 }

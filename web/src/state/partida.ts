@@ -33,7 +33,8 @@ import type {
 /** O que a store usa do transporte. `MatchSocket` cumpre; o teste finge. */
 export interface ConexaoDaPartida {
   start: (frame: StartFrame) => void
-  send: (frame: ClientFrame) => void
+  /** `false` quando o frame não saiu (socket fechado, ou modo offline). */
+  send: (frame: ClientFrame) => boolean
   close: () => void
 }
 
@@ -49,6 +50,30 @@ export interface DependenciasDaPartida {
   registrarFim: (fim: FimDePartida) => void
   /** Esquece o cache de identidade da mesa (`forge/matchState.ts`). */
   esquecerMesa: () => void
+  /** Relógio de parede, em ms (`Date.now` no app). Marca a chegada da pergunta. */
+  agora: () => number
+}
+
+/** Uma pergunta guardada atrás da fila, com a hora em que chegou. */
+interface PerguntaGuardada {
+  frame: ChoiceFrame
+  recebidaEm: number
+}
+
+/**
+ * O que a mesa diz quando a conexão cai no meio da partida. O servidor não
+ * guarda a mesa sem o socket (`sim.rs`, partida órfã encerrada), então não há
+ * "reconectando": há voltar ao menu.
+ */
+export const MENSAGEM_CONEXAO_PERDIDA =
+  'A conexão com o motor caiu, e a partida acabou junto com ela. Volte ao menu para começar outra.'
+
+/**
+ * Pausar só vale com mesa sem humano — o mesmo critério do servidor
+ * (`routes.rs::reproducao_pode_pausar`), que ignora `pause` com humano.
+ */
+export function reproducaoPodePausar(assentos: readonly { human?: boolean }[]): boolean {
+  return !assentos.some((assento) => assento.human === true)
 }
 
 /**
@@ -62,7 +87,6 @@ interface QueuedEvent {
   viewAfter: GameView | null
 }
 
-const LOG_CAP = 400
 const MIN_FRAME_MS = 40
 const MIN_SPEED = 0.25
 /** Teto de velocidade — também o valor "instantâneo" que
@@ -97,14 +121,15 @@ export const ESTADO_INICIAL = {
   offline: false,
   error: null,
   playing: false,
+  podePausar: true,
   speed: 1,
   currentEvent: null,
   eventQueue: [],
-  log: [],
   outcome: 'Ongoing',
   turnsPlayed: 0,
   durationMs: 0,
   choice: null,
+  choiceRecebidaEm: null,
   rejected: null,
   notice: null,
 } satisfies Omit<
@@ -140,7 +165,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
     let pendingDone: DoneFrame | null = null
     // Fora da store pelo mesmo motivo que `pendingDone`: enquanto a fila de
     // eventos nao esvazia, isto nao e estado renderizavel — e um recado guardado.
-    let pendingChoice: ChoiceFrame | null = null
+    let pendingChoice: PerguntaGuardada | null = null
     /** Fonte do `id` de `MatchStore.notice` — só cresce, nunca é lido de volta do
      *  servidor. Existe para dois `Notice` seguidos com o MESMO texto ainda
      *  contarem como recados diferentes para quem exibe (reiniciar o temporizador
@@ -154,10 +179,22 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
     function handleFrame(frame: ServerFrame): void {
       switch (frame.type) {
         case 'init':
+          // `init` é o começo de UMA partida. Tudo que o transporte guardava
+          // era de antes dela e morre aqui: com a reconexão que reenviava o
+          // `start` (achado R1), a fila e a pergunta da partida A sobreviviam
+          // ao `init` da B, e a view velha sobrescrevia a nova ao drenar.
+          zerarTransporte()
           set({
             playerNames: frame.players,
             seed: frame.seed,
-            ...viewPatch(frame.view, get().log),
+            playing: true,
+            currentEvent: null,
+            eventQueue: [],
+            choice: null,
+            choiceRecebidaEm: null,
+            rejected: null,
+            notice: null,
+            ...viewPatch(frame.view),
           })
           break
 
@@ -178,10 +215,10 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
           // chegou, ela tem que sobreviver e ser revelada quando a fila drenar.
           // Quem está morto é só o `choice` que está NA TELA.
           if (get().choice !== null) {
-            set({ choice: null, rejected: null, playing: true })
+            set({ choice: null, choiceRecebidaEm: null, rejected: null, playing: true })
           }
           if (frame.events.length === 0) {
-            set(viewPatch(frame.view, get().log))
+            set(viewPatch(frame.view))
             break
           }
           const added: QueuedEvent[] = frame.events.map((event, index) => ({
@@ -203,12 +240,13 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
           // e sem isto `playing` seguia falso e a nova ficava presa em
           // `pendingChoice` com a velha na tela (medido jogando em 11/10/2026).
           if (encerraPerguntaNaTela(get().choice, frame)) {
-            set({ choice: null, rejected: null, playing: true })
+            set({ choice: null, choiceRecebidaEm: null, rejected: null, playing: true })
           }
           // Guardado, nao mostrado. O motor manda o `choice` logo atras dos
           // eventos que o antecedem, e a fila ainda esta drenando: revelar agora
-          // faria voce decidir sem ter visto o que aconteceu.
-          pendingChoice = frame
+          // faria voce decidir sem ter visto o que aconteceu. A hora da
+          // CHEGADA vai junto: é dela que o prazo do servidor corre.
+          pendingChoice = { frame, recebidaEm: deps.agora() }
           break
 
         case 'rejected':
@@ -251,14 +289,46 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
           set({ connection: 'live', offline: false, error: null })
           break
         case 'offline':
-          set({ connection: 'live', offline: true, error: null })
+          // A demo é replay local, sem servidor nem prazo: pausar sempre vale.
+          set({ connection: 'live', offline: true, error: null, podePausar: true })
           break
         case 'error':
           set({ connection: 'error', error: status.message, playing: false })
           break
+        case 'lost':
+          marcarConexaoPerdida()
+          break
         case 'closed':
           break
       }
+    }
+
+    /**
+     * A partida morreu com o socket: a mesa para onde está e a tela diz por
+     * quê. A pergunta aberta (se houver) fica — sumir com ela sem resposta
+     * seria a tela fingindo que algo foi decidido.
+     */
+    function marcarConexaoPerdida(): void {
+      clearTimer()
+      set({ connection: 'lost', playing: false, error: MENSAGEM_CONEXAO_PERDIDA })
+    }
+
+    /**
+     * Manda um frame ao servidor. `false` quando não saiu; aí, com partida
+     * real (não a demo, que não tem para quem mandar), a conexão já era.
+     */
+    function enviar(frame: ClientFrame): boolean {
+      if (conexao === null) return false
+      const saiu = conexao.send(frame)
+      if (!saiu && !get().offline) marcarConexaoPerdida()
+      return saiu
+    }
+
+    function zerarTransporte(): void {
+      clearTimer()
+      queue = []
+      pendingDone = null
+      pendingChoice = null
     }
 
     // -------------------------------------------------------------------------
@@ -296,7 +366,11 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
     function consumeOne(): MatchEvent | null {
       const head = queue.shift()
       if (head === undefined) {
+        // As duas, como em `kick`/`tick`: o passo (`step`) chama isto com a
+        // reprodução parada, e sem `revelarEscolha` aqui uma pergunta que
+        // chegou com a fila já vazia ficava guardada para sempre.
         finalizeIfDone()
+        revelarEscolha()
         return null
       }
 
@@ -304,15 +378,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
         currentEvent: head.event,
         eventQueue: queue.map((q) => q.event),
       }
-
-      let log = get().log
-      if (head.event.type === 'log') log = appendLog(log, [head.event.text])
-
-      if (head.viewAfter !== null) {
-        Object.assign(patch, viewPatch(head.viewAfter, log))
-      } else if (log !== get().log) {
-        patch.log = log
-      }
+      if (head.viewAfter !== null) Object.assign(patch, viewPatch(head.viewAfter))
 
       set(patch)
       if (queue.length === 0) {
@@ -336,7 +402,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
       const pergunta = pendingChoice
       pendingChoice = null
       clearTimer()
-      set({ choice: pergunta, playing: false })
+      set({ choice: pergunta.frame, choiceRecebidaEm: pergunta.recebidaEm, playing: false })
     }
 
     function finalizeIfDone(): void {
@@ -382,10 +448,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
 
       start: (setup) => {
         const { format, seats, seed, speed, engine } = setup
-        clearTimer()
-        queue = []
-        pendingDone = null
-        pendingChoice = null
+        zerarTransporte()
         noticeSeq = 0
         conexao?.close()
 
@@ -399,14 +462,15 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
           offline: false,
           error: null,
           playing: true,
+          podePausar: reproducaoPodePausar(seats),
           speed: clampSpeed(speed),
           currentEvent: null,
           eventQueue: [],
-          log: [],
           outcome: 'Ongoing',
           turnsPlayed: 0,
           durationMs: 0,
           choice: null,
+          choiceRecebidaEm: null,
           rejected: null,
           notice: null,
         })
@@ -429,14 +493,18 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
         // consumida pela pergunta seguinte — voce clicaria numa e veria o efeito
         // na outra. Quem descarta e o servidor (`human.rs`); aqui so se devolve
         // o numero que ele mandou.
-        conexao?.send({ type: 'choice', seq: aberta.seq, index })
+        //
+        // Não saiu = não foi respondida. A pergunta fica na tela e `enviar`
+        // já marcou a conexão perdida; antes ela sumia em silêncio, como se o
+        // motor tivesse recebido a resposta.
+        if (!enviar({ type: 'choice', seq: aberta.seq, index })) return
         // `playing: true` NAO e redundante. `revelarEscolha` poe `false` para
         // parar a animacao enquanto voce decide, e `kick` retorna cedo quando
         // `playing` e falso — sem devolver o `true` aqui, responder destravava o
         // MOTOR e deixava a TELA parada para sempre. Medido no navegador: turno
         // travado em 1 depois de responder o mulligan, com backend e frontend
         // ambos de testes verdes.
-        set({ choice: null, playing: true })
+        set({ choice: null, choiceRecebidaEm: null, playing: true })
         // A fila estava parada esperando voce. Sem isto o proximo lote de eventos
         // ficaria enfileirado sem ninguem consumindo.
         kick()
@@ -452,7 +520,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
         // mutável — só copiar a lista de fora manteria as TUPLAS internas
         // readonly, que TypeScript não aceita onde o protocolo pede mutável.
         const copia: [ObjectId, Defender][] = assignments.map(([o, d]): [ObjectId, Defender] => [o, d])
-        conexao?.send({ type: 'declareAttack', seq: aberta.seq, assignments: copia })
+        enviar({ type: 'declareAttack', seq: aberta.seq, assignments: copia })
       },
 
       declareBlock: (assignments) => {
@@ -460,30 +528,36 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
         if (aberta === null) return
         set({ rejected: null })
         const copia: [ObjectId, ObjectId][] = assignments.map(([b, a]): [ObjectId, ObjectId] => [b, a])
-        conexao?.send({ type: 'declareBlock', seq: aberta.seq, assignments: copia })
+        enviar({ type: 'declareBlock', seq: aberta.seq, assignments: copia })
       },
 
       armStop: (seat, step, armed) => {
-        conexao?.send({ type: 'armStop', seat, step, armed })
+        enviar({ type: 'armStop', seat, step, armed })
       },
 
       concede: (seat) => {
-        conexao?.send({ type: 'concede', seat })
+        enviar({ type: 'concede', seat })
       },
 
       dismissNotice: () => set({ notice: null }),
 
+      // Com você na mesa, `pause` e `step` não fazem nada (`podePausar`): o
+      // servidor ignora a pausa (`routes.rs::reproducao_pode_pausar`), e parar
+      // só a TELA esconderia a sua pergunta atrás da fila enquanto o prazo
+      // corre lá. Antes a pausa ia ao servidor e voltava sem efeito, e
+      // `answerChoice` religava a tela sem `resume` (achado R1).
       pause: () => {
-        if (!get().playing) return
+        if (!get().podePausar || !get().playing) return
         clearTimer()
         set({ playing: false })
-        conexao?.send({ type: 'pause' })
+        enviar({ type: 'pause' })
       },
 
       resume: () => {
-        if (get().playing || get().connection === 'done') return
+        const { playing, connection } = get()
+        if (playing || connection === 'done' || connection === 'lost') return
         set({ playing: true })
-        conexao?.send({ type: 'resume' })
+        if (get().podePausar) enviar({ type: 'resume' })
         kick()
       },
 
@@ -496,19 +570,17 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
       },
 
       step: () => {
+        if (!get().podePausar) return
         clearTimer()
         if (get().playing) set({ playing: false })
-        conexao?.send({ type: 'step' })
+        enviar({ type: 'step' })
         consumeOne()
       },
 
       teardown: () => {
-        clearTimer()
         conexao?.close()
         conexao = null
-        queue = []
-        pendingDone = null
-        pendingChoice = null
+        zerarTransporte()
         // O estado RENDERIZÁVEL volta ao zero junto com o transporte. Antes só o
         // transporte era desmontado, e a store guardava a mesa anterior inteira —
         // `view`, `connection`, `outcome`. Ver `ESTADO_INICIAL`.
@@ -526,7 +598,15 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
 // Aplicação de estado
 // ---------------------------------------------------------------------------
 
-function viewPatch(view: GameView, log: string[]): Partial<MatchStore> {
+/**
+ * O que muda na store quando uma view passa a valer.
+ *
+ * Não acumula log: a store tinha um `log` que juntava `view.logTail` com o
+ * texto dos eventos `log` e duplicava linhas (o casamento de sufixo quebrava
+ * quando o texto do evento entrava no meio), e nenhuma tela o lia — o painel
+ * monta o histórico sozinho em `forge/panels/historicoDoLog.ts` (achado R1).
+ */
+function viewPatch(view: GameView): Partial<MatchStore> {
   const cards: Record<ObjectId, CardView> = {}
   for (const card of view.cards) cards[card.id] = card
   return {
@@ -534,36 +614,7 @@ function viewPatch(view: GameView, log: string[]): Partial<MatchStore> {
     cards,
     outcome: view.outcome,
     turnsPlayed: view.turn,
-    log: appendLog(log, view.logTail),
   }
-}
-
-/**
- * `logTail` é o rabo do log completo, então frames consecutivos se sobrepõem.
- * Casamos o maior sufixo do que já temos com o prefixo da cauda para não
- * duplicar linha nem perder linha quando o servidor pula um frame.
- */
-function appendLog(existing: string[], tail: string[]): string[] {
-  if (tail.length === 0) return existing
-  const maxOverlap = Math.min(existing.length, tail.length)
-  for (let overlap = maxOverlap; overlap > 0; overlap -= 1) {
-    let matches = true
-    for (let i = 0; i < overlap; i += 1) {
-      if (existing[existing.length - overlap + i] !== tail[i]) {
-        matches = false
-        break
-      }
-    }
-    if (matches) {
-      if (overlap === tail.length) return existing
-      return cap(existing.concat(tail.slice(overlap)))
-    }
-  }
-  return cap(existing.concat(tail))
-}
-
-function cap(entries: string[]): string[] {
-  return entries.length > LOG_CAP ? entries.slice(entries.length - LOG_CAP) : entries
 }
 
 function clampSpeed(speed: number): number {

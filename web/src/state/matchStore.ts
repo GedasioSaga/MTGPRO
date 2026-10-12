@@ -19,7 +19,12 @@ import type {
   Step,
 } from '../types/protocol'
 
-export type ConnectionState = 'idle' | 'connecting' | 'live' | 'done' | 'error'
+/**
+ * `lost` = a conexão caiu depois do primeiro `init`. A partida morreu junto
+ * (o servidor amarra a mesa ao socket) e não há reconexão: a mesa mostra
+ * "conexão perdida" e oferece voltar ao menu (`MatchSocket`, achado R1).
+ */
+export type ConnectionState = 'idle' | 'connecting' | 'live' | 'done' | 'error' | 'lost'
 
 /**
  * A mesa pedida pela tela de abertura: de dois a quatro assentos e o formato
@@ -55,10 +60,16 @@ export interface MatchStore {
   offline: boolean
   error: string | null
   playing: boolean
+  /**
+   * A reprodução pode pausar e andar evento a evento. Falso com você na mesa:
+   * o servidor ignora `pause` quando há humano (`routes.rs`,
+   * `reproducao_pode_pausar`), porque o prazo da sua pergunta corre lá
+   * enquanto a tela estaria parada. O dock apaga os dois botões.
+   */
+  podePausar: boolean
   speed: number
   currentEvent: MatchEvent | null
   eventQueue: MatchEvent[]
-  log: string[]
   outcome: Outcome
   turnsPlayed: number
   durationMs: number
@@ -70,6 +81,13 @@ export interface MatchStore {
    * sem ter visto o que aconteceu. Ver `revelarEscolha`.
    */
   choice: ChoiceFrame | null
+  /**
+   * Quando `choice` CHEGOU do servidor (ms, `Date.now()`), não quando foi
+   * revelada. O prazo de `timeoutMs` corre no servidor desde o envio; contar
+   * da revelação dava ao jogador um relógio mais folgado que o de verdade —
+   * a reserva decidia com a tela ainda mostrando tempo. `null` sem pergunta.
+   */
+  choiceRecebidaEm: number | null
   /**
    * Um `DeclareAttack`/`DeclareBlock` foi recusado pela validação do motor —
    * a pergunta (`seq`) continua a mesma, só a tentativa falhou. `null` fora
@@ -88,7 +106,16 @@ export interface MatchStore {
   notice: { message: string; id: number } | null
 
   start: (setup: TableSetup) => void
-  /** Responde a pergunta em aberto. `index` e posicao em `choice.options`. */
+  /**
+   * Responde a pergunta em aberto. `index` é o `ChoiceOption.index` da opção
+   * escolhida — a posição da AÇÃO na lista do motor, que NÃO é a posição em
+   * `choice.options`: o servidor dobra opções de rótulo igual
+   * (`human.rs::dobrar_opcoes`) e a lista que chega tem buracos. Para achar a
+   * opção por este número, `opcaoPeloIndice`.
+   *
+   * Se a resposta não sair (socket caído), a pergunta FICA e a conexão vira
+   * `lost` — antes ela sumia da tela como se tivesse sido respondida.
+   */
   answerChoice: (index: number) => void
   /**
    * Ataque montado par a par pelo cliente (defeito 9), fora do cardápio
@@ -144,6 +171,7 @@ export const useMatchStore = create<MatchStore>(
       registrarFimDePartida(fim)
     },
     esquecerMesa,
+    agora: () => Date.now(),
   }),
 )
 
@@ -195,6 +223,7 @@ export function linkChoiceToHand(
 export {
   findPassOption,
   findOfferDrawOption,
+  opcaoPeloIndice,
   findConcedeOption,
   opcoesDoPainel,
   temJogadaReal,
