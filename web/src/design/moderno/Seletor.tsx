@@ -17,8 +17,15 @@ export interface OpcaoSeletor<T> {
 }
 
 export interface SeletorProps<T extends string | number | boolean> {
-  /** Nome do grupo para leitor de tela (`aria-label`). */
+  /**
+   * Nome do grupo para leitor de tela (`aria-label`). Com `aria-labelledby`
+   * fica de reserva: o rótulo visível ligado por id vence.
+   */
   rotulo: string
+  /** Id(s) do rótulo visível do grupo; vira o nome no lugar de `rotulo`. */
+  'aria-labelledby'?: string
+  /** Id(s) do texto que explica o grupo — lido depois do nome. */
+  'aria-describedby'?: string
   opcoes: readonly OpcaoSeletor<T>[]
   valor: T
   onEscolher: (valor: T) => void
@@ -46,6 +53,8 @@ export interface SeletorProps<T extends string | number | boolean> {
  */
 export function Seletor<T extends string | number | boolean>({
   rotulo,
+  'aria-labelledby': rotuladoPor,
+  'aria-describedby': descritoPor,
   opcoes,
   valor,
   onEscolher,
@@ -166,7 +175,9 @@ export function Seletor<T extends string | number | boolean>({
       ref={raizRef}
       id={id}
       role="radiogroup"
-      aria-label={rotulo}
+      aria-label={rotuladoPor === undefined ? rotulo : undefined}
+      aria-labelledby={rotuladoPor}
+      aria-describedby={descritoPor}
       aria-disabled={desabilitado || undefined}
       onKeyDown={aoTeclar}
       className={clsx(

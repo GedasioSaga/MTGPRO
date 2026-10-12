@@ -119,7 +119,8 @@ const BOTS: readonly { kind: BotKind; label: string; blurb: string }[] = [
   { kind: 'greedy', label: 'Ganancioso', blurb: 'Busca o maior ganho imediato.' },
 ]
 
-/** O nível do bot no seletor segmentado; a descrição vira a dica (`title`). */
+/** O nível do bot no seletor segmentado. A descrição vira a dica (`title`) de
+ *  cada opção e, a da escolhida, linha visível embaixo do seletor. */
 const OPCOES_BOT: readonly OpcaoSeletor<BotKind>[] = BOTS.map((bot) => ({
   valor: bot.kind,
   rotulo: bot.label,
@@ -157,6 +158,9 @@ const ALTURA_MINIATURA = Math.round((LARGURA_MINIATURA * ALTURA_NATIVA_CARTA) / 
  */
 const SELETOR_INTERATIVO =
   'button, a[href], input, select, textarea, summary, [role="button"], [role="radio"], [role="tab"], [contenteditable=""], [contenteditable="true"]'
+
+/** A opção já escolhida de um grupo (baralho, formato, seletor): ali o `Enter` inicia. */
+const SELETOR_ESCOLHA_MARCADA = '[role="radio"][aria-checked="true"]'
 
 /** Escolha de um assento. `commander` vazio = usa o da própria lista. */
 interface SeatChoice {
@@ -454,20 +458,22 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
     [activeSeats, baralhosEditorPorId, blocked, formatSlug, seedText, speed, start],
   )
 
-  // `Enter` com o foco fora de qualquer controle inicia — o atalho que a dica
-  // embaixo do botão promete. Some com o catálogo aberto (o `Enter` é dele) e
-  // com a mesa já em andamento.
+  // `Enter` com o foco fora de qualquer controle, ou na opção já escolhida de
+  // um grupo, inicia — o atalho que a dica embaixo do botão promete. Some com
+  // o catálogo aberto (o `Enter` é dele) e com a mesa já em andamento.
   useEffect(() => {
     if (connection !== 'idle' || browsing) return
     function aoTeclar(evento: KeyboardEvent): void {
       const alvo = evento.target
+      const elemento = alvo instanceof Element ? alvo : null
       const iniciar = deveIniciarComEnter({
         tecla: evento.key,
         repetida: evento.repeat,
         compondo: evento.isComposing,
         modificador: evento.ctrlKey || evento.altKey || evento.metaKey || evento.shiftKey,
         tratado: evento.defaultPrevented,
-        alvoInterativo: alvo instanceof Element && alvo.closest(SELETOR_INTERATIVO) !== null,
+        alvoInterativo: elemento !== null && elemento.closest(SELETOR_INTERATIVO) !== null,
+        alvoEscolhaMarcada: elemento !== null && elemento.closest(SELETOR_ESCOLHA_MARCADA) !== null,
       })
       if (!iniciar) return
       const form = formRef.current
@@ -937,6 +943,8 @@ function SeatCard({
   const [passoDaCascata] = useState(() => (abrindo ? 2 + index : 0))
   const nomeId = useId()
   const nivelId = useId()
+  const descricaoNivelId = useId()
+  const nivel = BOTS.find((bot) => bot.kind === seat.bot)
   const resumo = resumoDoAssento(deck, format)
   const destaque = deck === undefined ? null : destaqueDoBaralho(deck, editorDeck)
   const nomeDoBaralho = deck?.name ?? seat.deck
@@ -1022,14 +1030,23 @@ function SeatCard({
         <span id={nivelId} className="matchSetup__rotuloCampo">
           {seat.human ? 'Se você sair do lugar, o bot assume' : 'Nível do bot'}
         </span>
+        {/* Nome = "Jogador N" + o rótulo visível: o rótulo sozinho não diz de
+            qual assento é o seletor. */}
         <Seletor
           rotulo={seat.human ? `Reserva do jogador ${index + 1}` : `Bot do jogador ${index + 1}`}
+          aria-labelledby={`${nomeId} ${nivelId}`}
+          aria-describedby={nivel === undefined ? undefined : descricaoNivelId}
           opcoes={OPCOES_BOT}
           valor={seat.bot}
           onEscolher={(bot) => onPatch(index, { bot })}
           compacto
           className="matchSetup__nivel"
         />
+        {nivel !== undefined ? (
+          <p id={descricaoNivelId} className="matchSetup__nota">
+            {nivel.blurb}
+          </p>
+        ) : null}
       </div>
     </PainelVidro>
   )
@@ -1200,6 +1217,7 @@ function SettingsPanel({
         </span>
         <Seletor
           rotulo="Número de jogadores"
+          aria-labelledby={jogadoresId}
           opcoes={playerOptions}
           valor={seatCount}
           onEscolher={onSeatCount}
@@ -1243,6 +1261,7 @@ function SettingsPanel({
         </span>
         <Seletor
           rotulo="Velocidade inicial"
+          aria-labelledby={velocidadeId}
           opcoes={OPCOES_VELOCIDADE}
           valor={speed}
           onEscolher={onSpeed}

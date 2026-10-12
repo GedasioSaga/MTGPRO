@@ -214,6 +214,7 @@ function tecla(overrides: Partial<TeclaDoLobby> = {}): TeclaDoLobby {
     modificador: false,
     tratado: false,
     alvoInterativo: false,
+    alvoEscolhaMarcada: false,
     ...overrides,
   }
 }
@@ -226,6 +227,18 @@ test('deveIniciarComEnter só aceita Enter limpo com o foco fora de controle', (
   assert.equal(deveIniciarComEnter(tecla({ modificador: true })), false)
   assert.equal(deveIniciarComEnter(tecla({ tratado: true })), false)
   assert.equal(deveIniciarComEnter(tecla({ alvoInterativo: true })), false)
+})
+
+test('deveIniciarComEnter inicia com o foco no baralho já escolhido (depois do clique)', () => {
+  const noEscolhido = { alvoInterativo: true, alvoEscolhaMarcada: true }
+  assert.equal(deveIniciarComEnter(tecla(noEscolhido)), true)
+  // As mesmas travas continuam valendo em cima da opção marcada.
+  assert.equal(deveIniciarComEnter(tecla({ ...noEscolhido, repetida: true })), false)
+  assert.equal(deveIniciarComEnter(tecla({ ...noEscolhido, compondo: true })), false)
+  assert.equal(deveIniciarComEnter(tecla({ ...noEscolhido, modificador: true })), false)
+  assert.equal(deveIniciarComEnter(tecla({ ...noEscolhido, tratado: true })), false)
+  // Opção ainda não marcada: o Enter é dela (escolhe), não do atalho.
+  assert.equal(deveIniciarComEnter(tecla({ alvoInterativo: true, alvoEscolhaMarcada: false })), false)
 })
 
 test('deslocamentoDoRealce anda um item mais o vão por índice', () => {

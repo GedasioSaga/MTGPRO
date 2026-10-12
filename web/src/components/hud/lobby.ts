@@ -201,14 +201,22 @@ export interface TeclaDoLobby {
   tratado: boolean
   /** O foco está num controle que já faz algo com `Enter` (botão, campo...). */
   alvoInterativo: boolean
+  /**
+   * O foco está na opção JÁ marcada de um grupo de escolha (baralho, formato,
+   * nível do bot, velocidade). Ali o `Enter` não tem o que fazer — escolheria
+   * de novo o escolhido —, então inicia, como num rádio nativo de formulário.
+   */
+  alvoEscolhaMarcada: boolean
 }
 
 /**
- * `Enter` com o foco "em lugar nenhum" inicia a partida — o atalho que a dica
- * embaixo de "Iniciar duelo" promete. Nunca rouba o `Enter` de um controle: num
- * botão ele aperta o botão, no campo de semente o próprio formulário já
- * submete. Tecla segurada não dispara (o `Enter` que abriu o lobby a partir do
- * menu chega aqui como repetição).
+ * `Enter` inicia a partida — o atalho que a dica embaixo de "Iniciar duelo"
+ * promete — com o foco "em lugar nenhum" ou na opção marcada de um grupo de
+ * escolha (é onde o foco fica depois de clicar num baralho). Nunca rouba o
+ * `Enter` de um controle: num botão ele aperta o botão, numa opção ainda não
+ * marcada ele a escolhe, no campo de semente o próprio formulário já submete.
+ * Tecla segurada não dispara (o `Enter` que abriu o lobby a partir do menu
+ * chega aqui como repetição).
  */
 export function deveIniciarComEnter(evento: TeclaDoLobby): boolean {
   return (
@@ -217,7 +225,7 @@ export function deveIniciarComEnter(evento: TeclaDoLobby): boolean {
     !evento.compondo &&
     !evento.modificador &&
     !evento.tratado &&
-    !evento.alvoInterativo
+    (!evento.alvoInterativo || evento.alvoEscolhaMarcada)
   )
 }
 
