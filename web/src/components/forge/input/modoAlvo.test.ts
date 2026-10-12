@@ -298,6 +298,13 @@ test('sem o kind de alvo, ou sem alvo para acender, nada abre sozinho', () => {
   // Borda: pergunta de alvo so com botoes (nenhuma opcao toca carta).
   const soBotoes: ChoiceFrame = { ...perguntaDeAlvo(), options: [opcao(0, 'Cancelar', [])] }
   assert.equal(modoAlvoDaPergunta(soBotoes), null)
+  // Formato antigo da ponte (alvo sem a fonte): medido jogando com o jar antigo,
+  // o primeiro alvo virava "fonte" e o modo abria errado. Agora nao abre.
+  const antigo: ChoiceFrame = {
+    ...perguntaDeAlvo(),
+    options: [opcao(0, 'Alvo: Raging Goblin', [41]), opcao(1, 'Alvo: Gray Ogre', [48]), opcao(2, 'Alvo: Voce', [], [0]), opcao(3, 'Cancelar', [])],
+  }
+  assert.equal(modoAlvoDaPergunta(antigo), null)
 })
 
 test('botoes da pergunta de alvo: o Cancelar sai, o Concluir confirma', () => {

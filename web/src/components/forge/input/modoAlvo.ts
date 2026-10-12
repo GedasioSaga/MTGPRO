@@ -223,6 +223,11 @@ export function modoAlvoDaPergunta(choice: ChoiceFrame | null): ModoAlvo | null 
   if (choice === null || choice.kind !== PERGUNTA_DE_ALVO) return null
   const fonte = choice.options.find((o) => o.objects.length > 0)?.objects[0]
   if (fonte === undefined) return null
+  // Toda opção que mira (carta ou jogador) tem de começar pela MESMA fonte. Uma
+  // ponte antiga mandava o alvo sem a fonte ([alvo] ou só `players`): ler o
+  // primeiro alvo como fonte abriria um modo errado, e é melhor não abrir nada.
+  const miram = choice.options.filter((o) => o.objects.length > 0 || (o.players ?? []).length > 0)
+  if (!miram.every((o) => o.objects[0] === fonte)) return null
   const modo: ModoAlvo = { fonte, opcoes: opcoesComoFonte(fonte, choice.options), escolhidos: [] }
   if (alvosCandidatos(modo).length === 0 && opcaoSemAlvo(modo) === undefined) return null
   return modo
