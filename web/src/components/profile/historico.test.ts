@@ -89,3 +89,34 @@ test('humano com valor que não é true derruba a linha inteira', () => {
     assert.equal(lidas[0].id, registro.id)
   })
 })
+
+test('deck do Editor entra com o próprio nome e uma linha por baralho no Perfil', () => {
+  const entrada = (nome: string, quantidade: number) => ({
+    carta: {
+      chave: nome.toLowerCase(), oracleId: null, nome, manaCost: '', manaValue: 1, colors: [], colorIdentity: [],
+      typeLine: '', rarity: 'common', setCode: '', playable: true, unsupportedReason: null,
+      imageArtCrop: null, imageNormal: null, oracleText: '', legalities: {},
+    },
+    quantidade,
+    printingId: null,
+    imagemEscolhida: null,
+  })
+  const burn = {
+    id: 'b1', nome: 'Burn de Izzet', formato: 'modern', reserva: [], comandante: null,
+    atualizadoEm: '2026-10-12T00:00:00Z', principal: [entrada('Lightning Bolt', 4), entrada('Mountain', 20)],
+  }
+  const base = fim(true)
+  const comLista: FimDePartida = {
+    ...base,
+    setup: base.setup === null ? null : {
+      ...base.setup,
+      seats: [{ deckList: [{ name: 'mountain', count: 20 }, { name: 'Lightning Bolt', count: 4 }], bot: 'heuristic', human: true }, base.setup.seats[1]],
+    },
+    playerNames: ['Jogador 1', 'Gruul Stampede'],
+  }
+  const registro = registrarFimDePartida(comLista, [burn])
+  assert.equal(registro?.assentos[0].deck, 'editor:b1')
+  assert.equal(registro?.assentos[0].nome, 'Burn de Izzet')
+  const semCasar = registrarFimDePartida(comLista, [])
+  assert.equal(semCasar?.assentos[0].deck, 'Baralho do Editor')
+})

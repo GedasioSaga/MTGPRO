@@ -76,6 +76,16 @@ export interface Baralho {
   /** CR 903.3 — zona própria, fora do deck principal. */
   comandante: EntradaDeck | null
   atualizadoEm: string
+  /**
+   * Estrela da grade de baralhos. Opcional porque baralho salvo antes deste
+   * campo não o tem — ausente é "não favorito".
+   */
+  favorito?: boolean
+  /**
+   * Chave da carta escolhida para a capa da caixa. Ausente (ou carta que saiu
+   * do baralho) cai na regra padrão de `capaDoBaralho.ts`.
+   */
+  capa?: string | null
 }
 
 /** Teto de cópias que a interface aceita digitar; acima disso é engano. */
@@ -261,6 +271,11 @@ export function renomear(baralho: Baralho, nome: string): Baralho {
 
 export function trocarFormato(baralho: Baralho, formato: string): Baralho {
   return comCarimbo(baralho, { formato })
+}
+
+/** Escolhe a carta da capa; `null` volta para a regra padrão. */
+export function usarComoCapa(baralho: Baralho, chave: string | null): Baralho {
+  return comCarimbo(baralho, { capa: chave })
 }
 
 // ---------------------------------------------------------------------------

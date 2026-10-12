@@ -1,16 +1,26 @@
-import { clsx } from 'clsx'
 import { useEffect, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
-import { Pilula, PontosDeMana, estiloCascata } from '../../design/moderno'
+import type { ReactElement } from 'react'
+import { Botao, estiloCascata } from '../../design/moderno'
+import { CaixaDeBaralho } from './CaixaDeBaralho'
 import { CabecalhoDoModal, ModalVidro } from './ModalVidro'
-import type { Baralho, CartaCatalogo } from './deckModel'
-import { baralhoVazio, identidadeDoBaralho, tamanhoDoDeck } from './deckModel'
-import { apagarBaralho, listarBaralhos } from './deckStorage'
+import type { Baralho } from './deckModel'
+import { baralhoVazio } from './deckModel'
+import { apagarBaralho, listarBaralhos, marcarFavorito } from './deckStorage'
 
 export interface BaralhosSalvosProps {
   /** Para marcar qual está aberto — abrir o mesmo de novo perderia edições. */
   idAtual: string
+  /** Nome do baralho aberto, para a pergunta de alterações não salvas. */
+  nomeAtual: string
+  /** O baralho aberto tem alterações que ainda não foram salvas. */
+  naoSalvo: boolean
   onAbrir: (baralho: Baralho) => void
+  /** Sai do editor para o duelo, com este baralho no Jogador 1. */
+  onJogar: (baralho: Baralho) => void
+  /** Salva o baralho aberto; devolve se a gravação deu certo. */
+  onSalvarAtual: () => boolean
+  /** Um baralho saiu do armazenamento (o editor marca o aberto como não salvo). */
+  onApagado: (id: string) => void
   onFechar: () => void
 }
 
@@ -22,72 +32,51 @@ export interface BaralhosSalvosProps {
  */
 const FORMATO_DO_BARALHO_NOVO = 'modern'
 
-/** Pontos por raridade — maior pontua mais alto. Fora da lista (bônus, etc.) fica com o peso de comum. */
-const PESO_RARIDADE: Record<string, number> = { mythic: 4, rare: 3, uncommon: 2, common: 1 }
+type Acao = 'abrir' | 'jogar' | 'novo'
 
-function pesoDaRaridade(raridade: string): number {
-  return PESO_RARIDADE[raridade.toLowerCase()] ?? 1
+/** O que o jogador pediu e que trocaria o baralho aberto sem salvá-lo. */
+interface Pedido {
+  acao: Acao
+  baralho: Baralho | null
 }
+
+const VERBO: Readonly<Record<Acao, string>> = { abrir: 'abrir', jogar: 'jogar', novo: 'criar outro' }
 
 /**
- * A carta que representa o baralho na grade.
- *
- * Comandante primeiro, sempre — é a carta que define o baralho em Commander e
- * é a única zona onde só existe UMA carta possível, então não há heurística a
- * escolher. Sem comandante, a carta de maior raridade é o desempate mais
- * estável: "primeira carta da lista" muda toda vez que a lista é reordenada, e
- * maior custo de mana às vezes elege um terreno caro em vez da bomba do deck.
- * Empate de raridade cai para maior custo de mana, e por fim para o nome —
- * determinístico do início ao fim.
- */
-function cartaDeCapa(baralho: Baralho): CartaCatalogo | null {
-  if (baralho.comandante !== null) return baralho.comandante.carta
-
-  let melhor: CartaCatalogo | null = null
-  for (const entrada of baralho.principal) {
-    const carta = entrada.carta
-    if (melhor === null) {
-      melhor = carta
-      continue
-    }
-    const diferenca = pesoDaRaridade(carta.rarity) - pesoDaRaridade(melhor.rarity)
-    if (diferenca > 0) melhor = carta
-    else if (diferenca === 0 && carta.manaValue > melhor.manaValue) melhor = carta
-    else if (
-      diferenca === 0 &&
-      carta.manaValue === melhor.manaValue &&
-      carta.nome.localeCompare(melhor.nome, 'en') < 0
-    ) {
-      melhor = carta
-    }
-  }
-  return melhor
-}
-
-/** Arte recortada é o certo para um tile — a carta inteira sobra moldura à toa. */
-function arteDeCapa(baralho: Baralho): string | null {
-  const carta = cartaDeCapa(baralho)
-  return carta?.imageArtCrop ?? carta?.imageNormal ?? null
-}
-
-/**
- * Os baralhos guardados neste navegador, em grade — a mesma ideia da tela
- * "My Decks" do Arena: arte do baralho em cima, nome na faixa embaixo, pontos
- * de cor. Um tile de "+" cria um baralho novo sem sair da grade.
+ * Os baralhos guardados neste navegador, em grade de caixas de deck
+ * (`CaixaDeBaralho`). Clicar na caixa abre no editor; "Jogar" leva ao duelo com
+ * o baralho no Jogador 1; a estrela favorita (e favorito vem primeiro na
+ * próxima vez que a grade abrir — reordenar agora tiraria a caixa de baixo do
+ * cursor).
  *
  * Apagar pede confirmação no próprio botão (dois cliques), como `VoltarAoMenu`
- * faz para sair da partida: um diálogo de confirmação por tile seria mais
- * interrupção do que proteção, e um clique só apagaria trabalho de horas.
+ * faz para sair da partida. Trocar o baralho aberto com alterações não salvas
+ * pergunta numa faixa no topo, com "salvar e seguir" como saída padrão.
  */
-export function BaralhosSalvos({ idAtual, onAbrir, onFechar }: BaralhosSalvosProps): ReactElement {
+export function BaralhosSalvos({
+  idAtual,
+  nomeAtual,
+  naoSalvo,
+  onAbrir,
+  onJogar,
+  onSalvarAtual,
+  onApagado,
+  onFechar,
+}: BaralhosSalvosProps): ReactElement {
   const [baralhos, setBaralhos] = useState<readonly Baralho[]>(() => listarBaralhos())
   const [armado, setArmado] = useState<string | null>(null)
+  const [pedido, setPedido] = useState<Pedido | null>(null)
+  const [falha, setFalha] = useState<string | null>(null)
 
   useEffect(() => {
     function aoTeclar(evento: KeyboardEvent): void {
       if (evento.key !== 'Escape') return
       evento.preventDefault()
       evento.stopPropagation()
+      if (pedido !== null) {
+        setPedido(null)
+        return
+      }
       if (armado !== null) {
         setArmado(null)
         return
@@ -96,7 +85,37 @@ export function BaralhosSalvos({ idAtual, onAbrir, onFechar }: BaralhosSalvosPro
     }
     window.addEventListener('keydown', aoTeclar, true)
     return () => window.removeEventListener('keydown', aoTeclar, true)
-  }, [onFechar, armado])
+  }, [onFechar, armado, pedido])
+
+  function executar(acao: Acao, baralho: Baralho | null): void {
+    if (acao === 'novo') onAbrir(baralhoVazio(FORMATO_DO_BARALHO_NOVO))
+    else if (baralho !== null && acao === 'abrir') onAbrir(baralho)
+    else if (baralho !== null) onJogar(baralho)
+  }
+
+  function pedir(acao: Acao, baralho: Baralho | null): void {
+    // O aberto já está aberto: "abrir de novo" só fecharia a grade — e
+    // relê-lo do armazenamento jogaria fora o que não foi salvo.
+    if (acao === 'abrir' && baralho?.id === idAtual) {
+      onFechar()
+      return
+    }
+    if (!naoSalvo) {
+      executar(acao, baralho)
+      return
+    }
+    setPedido({ acao, baralho })
+  }
+
+  function confirmar(salvarAntes: boolean): void {
+    if (pedido === null) return
+    if (salvarAntes && !onSalvarAtual()) {
+      setFalha('Não deu para salvar neste navegador; nada foi trocado.')
+      return
+    }
+    setPedido(null)
+    executar(pedido.acao, pedido.baralho)
+  }
 
   function apagar(id: string): void {
     if (armado !== id) {
@@ -106,17 +125,18 @@ export function BaralhosSalvos({ idAtual, onAbrir, onFechar }: BaralhosSalvosPro
     apagarBaralho(id)
     setArmado(null)
     setBaralhos(listarBaralhos())
+    onApagado(id)
   }
 
-  function criarENavegar(): void {
-    onAbrir(baralhoVazio(FORMATO_DO_BARALHO_NOVO))
-    onFechar()
-  }
-
-  function aoTeclarNoTile(evento: ReactKeyboardEvent<HTMLDivElement>, baralho: Baralho): void {
-    if (evento.key !== 'Enter' && evento.key !== ' ') return
-    evento.preventDefault()
-    onAbrir(baralho)
+  function favoritar(baralho: Baralho): void {
+    const proximo = baralho.favorito !== true
+    const resultado = marcarFavorito(baralho.id, proximo)
+    if (!resultado.ok) {
+      setFalha(resultado.erro)
+      return
+    }
+    // Troca no lugar, sem reordenar: ver o comentário do componente.
+    setBaralhos((atual) => atual.map((b) => (b.id === baralho.id ? { ...b, favorito: proximo } : b)))
   }
 
   return (
@@ -128,30 +148,48 @@ export function BaralhosSalvos({ idAtual, onAbrir, onFechar }: BaralhosSalvosPro
             <p className="editor-modal__apoio">
               {baralhos.length === 0
                 ? 'Nenhum baralho salvo ainda. Comece por um novo baralho abaixo.'
-                : `${baralhos.length} salvo(s) neste navegador`}
+                : `${baralhos.length} salvo(s) neste navegador, em ${window.location.host}`}
             </p>
           </div>
         }
         onFechar={onFechar}
       />
 
+      {pedido !== null ? (
+        <div className="editor-pergunta" role="alertdialog" aria-labelledby="editor-pergunta-texto">
+          <p id="editor-pergunta-texto" className="editor-pergunta__texto">
+            <strong>{nomeAtual}</strong> tem alterações não salvas. Salvar antes de {VERBO[pedido.acao]}?
+          </p>
+          <div className="editor-pergunta__acoes">
+            <Botao variante="primario" tamanho="compacto" onClick={() => confirmar(true)} autoFocus>
+              Salvar e {VERBO[pedido.acao]}
+            </Botao>
+            <Botao tamanho="compacto" onClick={() => confirmar(false)}>
+              Descartar e {VERBO[pedido.acao]}
+            </Botao>
+            <Botao tamanho="compacto" variante="fantasma" onClick={() => setPedido(null)}>
+              Cancelar
+            </Botao>
+          </div>
+        </div>
+      ) : null}
+
+      {falha !== null ? (
+        <p className="editor-texto-falha editor-pergunta__falha" role="alert">
+          {falha}
+        </p>
+      ) : null}
+
       <div className="editor-modal__rolagem">
-        {/* A cascata mora numa casca por tile: o `fill-mode` da entrada
-            seguraria `transform: none` e mataria o `scale(0.97)` da pressão
-            se os dois estivessem no mesmo elemento. */}
+        {/* A cascata mora numa casca por item: o `fill-mode` da entrada
+            seguraria `transform: none` e mataria o `scale` da pressão se os
+            dois estivessem no mesmo elemento. */}
         <div className="editor-grade-baralhos">
           <div className="mod-entrada" style={estiloCascata(0)}>
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={criarENavegar}
-              onKeyDown={(evento) => {
-                if (evento.key !== 'Enter' && evento.key !== ' ') return
-                evento.preventDefault()
-                criarENavegar()
-              }}
-              className="editor-baralho editor-baralho--novo mod-pressionavel"
-              aria-label="Criar baralho novo"
+            <button
+              type="button"
+              onClick={() => pedir('novo', null)}
+              className="editor-baralho--novo mod-pressionavel"
             >
               <span className="editor-baralho__sinal" aria-hidden="true">
                 <svg viewBox="0 0 20 20" focusable="false">
@@ -165,76 +203,23 @@ export function BaralhosSalvos({ idAtual, onAbrir, onFechar }: BaralhosSalvosPro
                 </svg>
               </span>
               <span className="editor-baralho__novo-rotulo">Baralho novo</span>
-            </div>
+            </button>
           </div>
 
-          {baralhos.map((baralho, i) => {
-            const arte = arteDeCapa(baralho)
-            const identidade = identidadeDoBaralho(baralho)
-            const aberto = baralho.id === idAtual
-            const armadoAqui = armado === baralho.id
-            const rotulo =
-              `Abrir baralho ${baralho.nome}, ${baralho.formato}, ${tamanhoDoDeck(baralho)} cartas` +
-              (aberto ? ', já aberto' : '')
-
-            return (
-              <div key={baralho.id} className="mod-entrada" style={estiloCascata(i + 1)}>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onAbrir(baralho)}
-                  onKeyDown={(evento) => aoTeclarNoTile(evento, baralho)}
-                  className={clsx(
-                    'mod-vidro mod-vidro--item mod-vidro--interativo editor-baralho',
-                    aberto && 'mod-vidro--realce',
-                  )}
-                  aria-label={rotulo}
-                >
-                  <div
-                    className="editor-baralho__arte"
-                    style={arte !== null ? { backgroundImage: `url(${arte})` } : undefined}
-                  >
-                    {arte === null ? (
-                      <span className="editor-baralho__inicial" aria-hidden="true">
-                        {baralho.nome.slice(0, 1).toUpperCase()}
-                      </span>
-                    ) : null}
-                    {aberto ? (
-                      <Pilula tom="ciano" className="editor-baralho__selo">
-                        aberto
-                      </Pilula>
-                    ) : null}
-                  </div>
-
-                  <div className="editor-baralho__faixa">
-                    <div className="min-w-0">
-                      <p className="editor-baralho__nome">{baralho.nome}</p>
-                      <p className="editor-baralho__meta">
-                        {baralho.formato} · {tamanhoDoDeck(baralho)} cartas
-                      </p>
-                    </div>
-                    <PontosDeMana cores={identidade} tamanho={9} className="editor-baralho__cores" />
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(evento) => {
-                      evento.stopPropagation()
-                      apagar(baralho.id)
-                    }}
-                    onBlur={() => setArmado(null)}
-                    aria-label={
-                      armadoAqui ? `Confirmar exclusão de ${baralho.nome}` : `Apagar ${baralho.nome}`
-                    }
-                    data-armado={armadoAqui ? '' : undefined}
-                    className="editor-baralho__apagar mod-pressionavel"
-                  >
-                    {armadoAqui ? 'Confirmar' : 'Apagar'}
-                  </button>
-                </div>
-              </div>
-            )
-          })}
+          {baralhos.map((baralho, i) => (
+            <div key={baralho.id} className="mod-entrada" style={estiloCascata(i + 1)}>
+              <CaixaDeBaralho
+                baralho={baralho}
+                aberto={baralho.id === idAtual}
+                armadoParaApagar={armado === baralho.id}
+                onAbrir={() => pedir('abrir', baralho)}
+                onJogar={() => pedir('jogar', baralho)}
+                onFavoritar={() => favoritar(baralho)}
+                onApagar={() => apagar(baralho.id)}
+                onDesarmar={() => setArmado(null)}
+              />
+            </div>
+          ))}
         </div>
       </div>
     </ModalVidro>

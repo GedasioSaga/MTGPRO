@@ -4,7 +4,9 @@ import { test } from 'node:test'
 import type { FormatInfo } from '../../net/api.ts'
 import type { Baralho, CartaCatalogo, EntradaDeck } from '../editor/deckModel.ts'
 import {
+  avisoForaDoMotor,
   baralhoComoDeckInfo,
+  cartasForaDoMotor,
   ehBaralhoDeEditor,
   idDeLobby,
   paraCartasEmbutidas,
@@ -183,4 +185,27 @@ test('baralhoComoDeckInfo propaga problema estrutural para todo formato', () => 
   const info = baralhoComoDeckInfo(b, [FORMATO_MODERN, FORMATO_COMMANDER])
   assert.equal(info.legality?.modern.legal, false)
   assert.equal(info.legality?.commander.legal, false)
+})
+
+test('cartas fora do motor: nomes sem repetir, comandante incluído, frase com o Forge', () => {
+  const b = baralho({
+    comandante: entrada('Birgi, God of Storytelling // Harnfel, Horn of Bounty', 1, { playable: false }),
+    principal: [
+      entrada('Lightning Bolt', 4),
+      entrada('Urabrask // The Great Work', 1, { playable: false }),
+    ],
+  })
+  assert.deepEqual(cartasForaDoMotor(b), [
+    'Birgi, God of Storytelling // Harnfel, Horn of Bounty',
+    'Urabrask // The Great Work',
+  ])
+  const aviso = avisoForaDoMotor(b) ?? ''
+  assert.match(aviso, /^2 cartas não rodam no motor MTGPRO/)
+  assert.match(aviso, /motor do Forge/)
+  assert.equal(avisoForaDoMotor(baralho({ principal: [entrada('Lightning Bolt', 4)] })), null)
+})
+
+test('aviso cita quatro nomes e resume o resto', () => {
+  const principal = ['A', 'B', 'C', 'D', 'E', 'F'].map((n) => entrada(n, 1, { playable: false }))
+  assert.match(avisoForaDoMotor(baralho({ principal })) ?? '', /A, B, C, D e mais 2\./)
 })

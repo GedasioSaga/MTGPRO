@@ -3,67 +3,143 @@
  *
  * `localStorage`, e não o servidor, porque a lista de decks do `mtg-server` é
  * carregada dos `.lua` na subida e não tem rota de escrita: gravar no servidor
- * exigiria uma tabela, uma rota de escrita e uma decisão sobre de quem é o
- * deck — coisas que a v1 não precisa para o jogador montar e usar um baralho.
+ * exigiria uma rota de escrita e uma decisão sobre de quem é o deck.
  *
- * A consequência, que é honesta dizer em voz alta: um baralho salvo aqui vive
- * neste navegador e não aparece na lista de `MatchSetup`, que lê
- * `GET /api/decks`. Exportar em texto é a ponte que existe hoje.
+ * A consequência, que é honesta dizer em voz alta: `localStorage` é POR
+ * ORIGEM. Um baralho salvo em `localhost:5173` não existe em
+ * `127.0.0.1:5173`, na 8787 do servidor nem no app desktop (que cai numa
+ * porta livre qualquer quando a 8787 está ocupada). O lobby (`MatchSetup`) lê
+ * daqui, então ele só enxerga o que foi salvo no MESMO endereço.
  *
  * Falha de escrita não derruba a tela: `localStorage` estoura cota, é bloqueado
  * em janela anônima de alguns navegadores e some quando o usuário limpa dados.
  * Todo caminho aqui devolve resultado, nunca lança.
+ *
+ * Escrita é cirúrgica: cada operação lê o objeto CRU, troca só a chave do
+ * baralho em questão e grava de volta. Baralho que a leitura não entende (versão
+ * futura, campo estragado) fica intocado no armazenamento em vez de sumir na
+ * próxima gravação; JSON ilegível é copiado para `CHAVE_DE_RESGATE` antes de
+ * ser substituído.
  */
 import type { Baralho, EntradaDeck } from './deckModel'
 
 const CHAVE = 'mtgpro.baralhos.v1'
+/** Cópia do conteúdo ilegível, feita uma vez, antes de qualquer sobrescrita. */
+export const CHAVE_DE_RESGATE = `${CHAVE}.ilegivel`
+
+/** O pedaço de `Storage` que o módulo usa — o teste passa um falso. */
+export interface Armazenamento {
+  getItem(chave: string): string | null
+  setItem(chave: string, valor: string): void
+}
+
+/** `localStorage`, ou `null` onde ele não existe ou o acesso lança. */
+function navegador(): Armazenamento | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage
+  } catch {
+    return null
+  }
+}
 
 export interface ResultadoDeGravacao {
   ok: boolean
   erro: string | null
 }
 
-/** Todos os baralhos guardados, do mais recente para o mais antigo. */
-export function listarBaralhos(): Baralho[] {
-  const cru = ler()
-  return Object.values(cru).sort((a, b) => b.atualizadoEm.localeCompare(a.atualizadoEm))
+/** Favoritos primeiro; dentro de cada grupo, do mais recente para o mais antigo. */
+export function listarBaralhos(armazenamento: Armazenamento | null = navegador()): Baralho[] {
+  const { dados } = lerCru(armazenamento)
+  const saida: Baralho[] = []
+  for (const [id, valor] of Object.entries(dados)) {
+    const baralho = normalizarBaralho(id, valor)
+    if (baralho !== null) saida.push(baralho)
+  }
+  return saida.sort((a, b) => {
+    const favorito = Number(b.favorito === true) - Number(a.favorito === true)
+    return favorito !== 0 ? favorito : b.atualizadoEm.localeCompare(a.atualizadoEm)
+  })
 }
 
-export function salvarBaralho(baralho: Baralho): ResultadoDeGravacao {
-  const todos = ler()
-  todos[baralho.id] = baralho
-  return escrever(todos)
-}
-
-export function apagarBaralho(id: string): ResultadoDeGravacao {
-  const todos = ler()
-  if (!(id in todos)) return { ok: true, erro: null }
-  delete todos[id]
-  return escrever(todos)
-}
-
-function ler(): Record<string, Baralho> {
-  try {
-    const bruto = window.localStorage.getItem(CHAVE)
-    if (bruto === null) return {}
-    const dados: unknown = JSON.parse(bruto)
-    if (typeof dados !== 'object' || dados === null || Array.isArray(dados)) return {}
-    const saida: Record<string, Baralho> = {}
-    for (const [id, valor] of Object.entries(dados as Record<string, unknown>)) {
-      const baralho = normalizarBaralho(id, valor)
-      if (baralho !== null) saida[id] = baralho
+/**
+ * Grava o baralho. A estrela é da grade, não do editor: o favorito já gravado
+ * vence o que veio no objeto, senão salvar um deck aberto antes de estrelá-lo
+ * apagaria a estrela.
+ */
+export function salvarBaralho(
+  baralho: Baralho,
+  armazenamento: Armazenamento | null = navegador(),
+): ResultadoDeGravacao {
+  return alterarCru(armazenamento, (dados) => {
+    const anterior = dados[baralho.id]
+    const favoritoGravado =
+      typeof anterior === 'object' && anterior !== null
+        ? (anterior as Record<string, unknown>).favorito
+        : undefined
+    dados[baralho.id] = {
+      ...baralho,
+      favorito: typeof favoritoGravado === 'boolean' ? favoritoGravado : baralho.favorito === true,
     }
-    return saida
+  })
+}
+
+export function apagarBaralho(id: string, armazenamento: Armazenamento | null = navegador()): ResultadoDeGravacao {
+  return alterarCru(armazenamento, (dados) => {
+    delete dados[id]
+  })
+}
+
+/** Liga ou desliga a estrela sem mexer em `atualizadoEm`: favoritar não é editar. */
+export function marcarFavorito(
+  id: string,
+  favorito: boolean,
+  armazenamento: Armazenamento | null = navegador(),
+): ResultadoDeGravacao {
+  return alterarCru(armazenamento, (dados) => {
+    const atual = dados[id]
+    if (typeof atual !== 'object' || atual === null) return
+    dados[id] = { ...(atual as Record<string, unknown>), favorito }
+  })
+}
+
+interface LeituraCrua {
+  dados: Record<string, unknown>
+  /** O texto guardado quando ele não é um objeto JSON; `null` quando está bom. */
+  ilegivel: string | null
+}
+
+function lerCru(armazenamento: Armazenamento | null): LeituraCrua {
+  if (armazenamento === null) return { dados: {}, ilegivel: null }
+  let bruto: string | null
+  try {
+    bruto = armazenamento.getItem(CHAVE)
   } catch {
-    // JSON corrompido por versão antiga ou edição manual: começar do zero é
-    // melhor que derrubar o editor na montagem.
-    return {}
+    return { dados: {}, ilegivel: null }
+  }
+  if (bruto === null) return { dados: {}, ilegivel: null }
+  try {
+    const dados: unknown = JSON.parse(bruto)
+    if (typeof dados !== 'object' || dados === null || Array.isArray(dados)) return { dados: {}, ilegivel: bruto }
+    return { dados: { ...(dados as Record<string, unknown>) }, ilegivel: null }
+  } catch {
+    // JSON corrompido por versão antiga ou edição manual: a tela começa do
+    // zero, e o texto vai para o resgate antes da primeira gravação.
+    return { dados: {}, ilegivel: bruto }
   }
 }
 
-function escrever(todos: Record<string, Baralho>): ResultadoDeGravacao {
+function alterarCru(
+  armazenamento: Armazenamento | null,
+  mudar: (dados: Record<string, unknown>) => void,
+): ResultadoDeGravacao {
+  if (armazenamento === null) return { ok: false, erro: 'o navegador não deixa gravar aqui' }
   try {
-    window.localStorage.setItem(CHAVE, JSON.stringify(todos))
+    const { dados, ilegivel } = lerCru(armazenamento)
+    if (ilegivel !== null && armazenamento.getItem(CHAVE_DE_RESGATE) === null) {
+      armazenamento.setItem(CHAVE_DE_RESGATE, ilegivel)
+    }
+    mudar(dados)
+    armazenamento.setItem(CHAVE, JSON.stringify(dados))
     return { ok: true, erro: null }
   } catch (causa: unknown) {
     const detalhe = causa instanceof Error ? causa.message : 'motivo desconhecido'
@@ -91,6 +167,8 @@ function normalizarBaralho(id: string, valor: unknown): Baralho | null {
     reserva,
     comandante: comandante[0] ?? null,
     atualizadoEm: typeof r.atualizadoEm === 'string' ? r.atualizadoEm : new Date(0).toISOString(),
+    favorito: r.favorito === true,
+    capa: typeof r.capa === 'string' ? r.capa : null,
   }
 }
 

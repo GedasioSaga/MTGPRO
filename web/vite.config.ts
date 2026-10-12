@@ -47,6 +47,11 @@ export default defineConfig({
     },
   },
   server: {
+    // Porta fixa e sem fuga: os baralhos do Editor e o histórico moram no
+    // `localStorage`, que é POR ORIGEM. Com a 5173 ocupada o Vite subia na
+    // 5174 calado, e todo baralho salvo "sumia" do editor e do lobby.
+    port: 5173,
+    strictPort: true,
     proxy: {
       '/api': { target: engineOrigin, changeOrigin: true },
       '/ws': { target: engineOrigin, changeOrigin: true, ws: true },

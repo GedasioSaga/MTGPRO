@@ -11,7 +11,7 @@ import type { Baralho, CartaCatalogo, EntradaDeck, Zona } from './deckModel'
 import { agruparPorTipo, totalDaZona } from './deckModel'
 import { TIPO_CATALOGO, aceitaTipo, cargaAtual, encerrarArraste, iniciarArraste } from './arrastarCarta'
 import { criarAnuncioDeAdicao, direcaoDaMudanca, rotuloDoGrupo, textoDoTotal } from './editorVisual'
-import { IconeMais, IconeMenos } from './icones'
+import { IconeCapa, IconeMais, IconeMenos } from './icones'
 
 /** A última carta que entrou no baralho, para a linha dela se anunciar. */
 export interface UltimaAdicao {
@@ -40,6 +40,10 @@ export interface ListaDoDeckProps {
   /** Ações do estado vazio: as mesmas "Texto" e "Meus baralhos" da barra. */
   onAbrirTexto?: () => void
   onAbrirSalvos?: () => void
+  /** Chave da carta que está na capa da caixa do baralho agora. */
+  capa?: string | null
+  /** "Usar como capa" numa linha; ausente esconde o botão. */
+  onUsarComoCapa?: (chave: string) => void
   className?: string
   style?: CSSProperties
 }
@@ -108,6 +112,8 @@ export const ListaDoDeck = memo(function ListaDoDeck({
   ultimaAdicao = null,
   onAbrirTexto,
   onAbrirSalvos,
+  capa = null,
+  onUsarComoCapa,
   className,
   style,
 }: ListaDoDeckProps): ReactElement {
@@ -120,7 +126,7 @@ export const ListaDoDeck = memo(function ListaDoDeck({
   const totalPrincipal = totalDaZona(baralho.principal) + (baralho.comandante === null ? 0 : 1)
   const grupos = agruparPorTipo(baralho.principal)
 
-  const acoes = { onAdicionar, onRemover, onMover, onEscolherArte, onPreview, anunciarAdicao }
+  const acoes = { onAdicionar, onRemover, onMover, onEscolherArte, onPreview, anunciarAdicao, capa, onUsarComoCapa }
 
   return (
     <section
@@ -184,7 +190,9 @@ export const ListaDoDeck = memo(function ListaDoDeck({
       ) : (
         <motion.div layoutScroll className="editor-rolagem editor-vista" key="lista">
           <AnimatePresence initial={false}>
-            {exigeComandante ? (
+            {/* Também fora do Commander quando há comandante: a carta conta no
+                total, e esconder o grupo deixava um número sem explicação. */}
+            {exigeComandante || baralho.comandante !== null ? (
               <Grupo
                 key="comandante"
                 titulo="Comandante"
@@ -248,6 +256,8 @@ interface AcoesDaLinha {
   onPreview?: (carta: CartaCatalogo | null) => void
   /** `true` só na primeira vez que a adição de `marca` aparece numa linha. */
   anunciarAdicao: (marca: number) => boolean
+  capa: string | null
+  onUsarComoCapa?: (chave: string) => void
 }
 
 interface GrupoProps {
@@ -337,8 +347,11 @@ function Linha({
   onEscolherArte,
   onPreview,
   anunciarAdicao,
+  capa,
+  onUsarComoCapa,
 }: LinhaProps): ReactElement {
   const { carta } = entrada
+  const ehCapa = capa === carta.chave
   const destino: Zona = zona === 'reserva' ? 'principal' : 'reserva'
   // A impressao escolhida vence a padrao: quem trocou a arte quer VER a arte
   // que escolheu, tanto na miniatura quanto na previa.
@@ -423,6 +436,20 @@ function Linha({
         <ManaCost cost={carta.manaCost} size="13px" className="editor-linha-deck__custo" />
 
         <div className="editor-linha-deck__acoes">
+          {/* Some até o hover/foco da linha, menos na carta que JÁ é a capa:
+              ali ele vira o indicador de qual carta está na caixa. */}
+          {onUsarComoCapa === undefined ? null : (
+            <button
+              type="button"
+              aria-pressed={ehCapa}
+              aria-label={ehCapa ? `${carta.nome} é a capa do baralho` : `Usar ${carta.nome} como capa`}
+              title={ehCapa ? 'É a capa do baralho' : 'Usar como capa'}
+              onClick={() => onUsarComoCapa(carta.chave)}
+              className="editor-icone editor-capa mod-pressionavel"
+            >
+              <IconeCapa />
+            </button>
+          )}
           <button
             type="button"
             aria-label={`Remover uma cópia de ${carta.nome}`}

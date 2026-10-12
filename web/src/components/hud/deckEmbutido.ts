@@ -18,7 +18,35 @@ import type { Baralho } from '../editor/deckModel.ts'
 // --experimental-strip-types` achar o módulo sem passar pelo bundler, no
 // mesmo padrão de `hud/matchStats.ts` importando `design/tokens.ts`.
 import { identidadeDoBaralho, tamanhoDoDeck } from '../editor/deckModel.ts'
-import { regrasDoFormato, validarBaralho } from '../editor/deckValidation.ts'
+import { cartasSemRegras, regrasDoFormato, validarBaralho } from '../editor/deckValidation.ts'
+
+/** Quantos nomes a frase cita antes de virar "e mais N". */
+const NOMES_CITADOS = 4
+
+/**
+ * As cartas do baralho que o motor MTGPRO não sabe jogar, sem repetir nome.
+ *
+ * O servidor recusa a mesa inteira por qualquer uma delas ("existe no
+ * catálogo, mas o motor não sabe jogar esta carta", `routes.rs`), então o
+ * lobby precisa dizer QUAIS antes do clique, e não depois.
+ */
+export function cartasForaDoMotor(baralho: Baralho): string[] {
+  return [...new Set(cartasSemRegras(baralho).map((e) => e.carta.nome))]
+}
+
+/** A frase do lobby para essas cartas; `null` quando o baralho roda inteiro. */
+export function avisoForaDoMotor(baralho: Baralho): string | null {
+  const nomes = cartasForaDoMotor(baralho)
+  if (nomes.length === 0) return null
+  const citados = nomes.slice(0, NOMES_CITADOS).join(', ')
+  const resto = nomes.length > NOMES_CITADOS ? ` e mais ${nomes.length - NOMES_CITADOS}` : ''
+  const quantas = nomes.length === 1 ? '1 carta não roda' : `${nomes.length} cartas não rodam`
+  return (
+    `${quantas} no motor MTGPRO: ${citados}${resto}. ` +
+    'Elas vão jogar pelo motor do Forge quando ele aceitar você na mesa (próxima fase); ' +
+    'até lá o MTGPRO recusa a partida com este baralho.'
+  )
+}
 
 /** Prefixo que marca um id de lobby como vindo do Editor, não do catálogo. */
 const PREFIXO_ID_EDITOR = 'editor:'

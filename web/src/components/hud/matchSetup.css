@@ -855,3 +855,17 @@ html[data-movimento='reduzido'] .matchSetup__escolhido:hover .matchSetup__mini {
     transform: none;
   }
 }
+
+/* Cartas que o motor MTGPRO não joga (baralho do Editor): aviso âmbar colado
+   no baralho do assento, com os nomes. */
+.matchSetup__foraDoMotor {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--mod-brasa-ambar) 40%, transparent);
+  border-radius: var(--mod-raio-botao);
+  background-color: color-mix(in srgb, var(--mod-brasa-ambar) 9%, transparent);
+  color: var(--mod-texto);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
