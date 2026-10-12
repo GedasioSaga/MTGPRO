@@ -1,8 +1,78 @@
 # HANDOFF — MTGPRO (simulador de Magic)
 
-**Atualizado:** 2026-10-12, madrugada (redesign moderno de todas as telas mesclado; dois motores planejados: tradutor de scripts do Forge + ponte para o motor do Forge)
+**Atualizado:** 2026-10-12, manhã (lista de 12 melhorias entregue; símbolos oficiais; motor do Forge jogável com você na mesa; tradutor do Forge fundido e medido)
 **Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
+
+---
+
+## Sessão 12/10/2026, madrugada e manhã — LEIA ESTA PRIMEIRO
+
+### Objetivo
+Entregar a lista de 12 melhorias que o usuário deixou antes de sair ("vou deixar você trabalhando"). Em paralelo, avançar os dois motores do Forge: a ponte com o motor real e o tradutor de scripts.
+
+### Estado atual
+- **Branch:** `jogabilidade-forge` @ `8a6a882`, com 50 commits desde `4799a09`. Nada foi enviado ao remoto.
+- **Merges da sessão:** ficha moderna, símbolos oficiais (Mana font + Keyrune), modo grade, prévia maior, editor, mesa multijogador, painéis, avatares, foil, as 4 rodadas de correção e as ponte Forge Fase 1 e Fase 2. Do tradutor entraram as Fases 1-4 e as famílias F1-F5.
+- **Ambiente no ar:**
+  - servidor release na 8787, rodando como tarefa `bjgebb65l`;
+  - Vite na 5173, como `b6tgz2o2g`;
+  - `web/dist` reconstruído, então a 8787 serve a versão nova;
+  - jar da ponte em `tools/forge-ponte/target/forge-ponte.jar`.
+- **Catálogo** (`data/catalog.db`):
+  - sincronizado com o Forge;
+  - jogáveis: 11.043 do compilador + 87 da 2ª passada + 22 via Forge + 174 em Lua;
+  - impressões recarregadas com `finishes` e `promo_types`;
+  - backups em `%LOCALAPPDATA%\mtgpro\backup\` (`catalog-20261012-antes-sync.db` e `-antes-fase4.db`).
+- **A lista do usuário, item por item:**
+  1. Chip "Terreno básico".
+  2. Prompt e Mão independentes.
+  3. Um campo por oponente; o 4º jogador vai em aba.
+  4. Avatares (foto do computador ou arte de carta, salvos em IndexedDB e localStorage).
+  5. Leitura no estilo moderno.
+  6. Log com miniaturas.
+  7. Foil em 13 tipos, escolhido na troca de arte.
+  8. Caça a bugs com 4 revisores, ~45 achados corrigidos.
+  9. Decks salvos como deckbox.
+  10. Botão Jogar; deck salvo aparece no lobby; deck com cartas sem regras joga pelo Forge.
+  11. Importação nos 5 formatos do Moxfield, incluindo .dek/.dck e cartas de duas faces.
+  12. Correções.
+- **Motor do Forge:** em Duelo construído você joga contra a IA do Forge com o seu baralho. Commander e mesas de 3-4 jogadores continuam recusados nesta fase. A mesa já trata: mulligan, alvo por clique, bloqueio, parada armada, prompts em português e nome do deck.
+- **Tradutor:** fundido e medido no banco real (commit `0397b13`):
+  - 93 regras liberadas, concordância global de 98,60%;
+  - **22 cartas** jogam via Forge;
+  - auditoria cega das 40 cartas da Fase 4 sem nenhum erro;
+  - 25 regras compartilhadas caíram abaixo de 98% por causa de 112 divergências, muitas delas bugs do NOSSO compilador. A maior é a ficha "Thopter Artifact", com o tipo virando subtipo.
+
+### Próximos passos
+1. **Triagem das 112 divergências:** um agente carteiro trabalha no worktree `worktree-agent-ad5e879f258a72df4`. Depois do merge, rodar o portão no banco real (`forge-portao --escrever-liberadas`), fazer o sync e reiniciar o servidor. É o caminho para a meta de ≥2.000 cartas via Forge.
+2. **Achados pendentes** (lista em `scratchpad/achados-bugs.md` da sessão 32bda5bb, também resumida no `data/ponte-forge/`):
+   - bugs do compilador: Caltrops, "enchant creature you control", Rathi Assassin, Yukora, Harsh Sustenance, Toil to Renown e o Duress em Lua;
+   - Viscid Lemures ({0}) em loop na IA real;
+   - `Effect::Conditional` ("if you do", 199 cartas);
+   - memória/Remember (~218).
+3. **Ponte Fase 3:** dividir dano de combate, pagamento manual, `manipulateCardList`, Commander e mesas de 3-4.
+4. **Decisão do usuário:** passar a prioridade sozinho quando só há ação instantânea (estilo MTGO). Hoje o Mogg Fanatic gera de 6 a 13 OKs por turno nos dois motores.
+5. Persistir os decks no servidor. Hoje o `localStorage` é separado por origem: 5173, 8787 e o app desktop não compartilham decks.
+
+### Critério de pronto (desta sessão)
+- `web/`:
+  - `./node_modules/.bin/tsc -p tsconfig.app.json --noEmit --incremental false` → exit 0;
+  - `node --test --experimental-strip-types $(git ls-files ... 'src/**/*.test.ts')` → 554/554;
+  - `npm run build` passa.
+- `cargo test --release -p mtg-forge-ir -p mtg-import` verde, e `cargo test --release -p mtg-server` verde.
+- `curl http://127.0.0.1:8787/api/engines` → `forge.ok: true`.
+- `git branch --no-merged jogabilidade-forge` não lista nenhum `worktree-agent-*` desta sessão, exceto o carteiro da triagem enquanto ele roda.
+
+### Evidência
+- `tsc` exit 0; `node --test`: `# pass 554` e `# fail 0` (12/10, depois do merge `8a6a882`); `vite build` "built in 516ms".
+- Testes do servidor e do tradutor relatados pelos agentes:
+  - tradutor + import 1.053 ok (merge F3 `979f8ce`);
+  - mtg-server lib 168 ok;
+  - `forge_it` 3/3 com a JVM real;
+  - Java da ponte 118/118.
+- `/api/engines` → `{"mtgpro":{"ok":true},"forge":{"ok":true,"forgeCommit":"3a025afa…"}}`.
+- Auditorias cegas: Fase 2 com 39/40 (o erro "any target" sem batalha foi corrigido em `c9e19ae`); Fase 4 com 40/40. Resultados anotados no fim de `data/ponte-forge/auditoria-40*.md`.
 
 ---
 
