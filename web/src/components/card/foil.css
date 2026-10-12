@@ -1,0 +1,605 @@
+/*
+ * Camada de brilho das cartas foil (`CamadaFoil.tsx`), um desenho por tipo.
+ *
+ * Estrutura: `.foil` cobre a carta e recorta; dentro dela, `.foil__brilho` é a
+ * luz que anda (gradiente maior que a carta, deslocado por `transform`) e
+ * `.foil__textura` é o que fica parado no papel (estrelas, grão, trama). As
+ * duas se misturam com a arte por `mix-blend-mode`.
+ *
+ * Três regras de desempenho, e são a razão deste arquivo ser como é:
+ *
+ * 1. Nunca `opacity` nem `filter` em `.foil`. Os dois criam um grupo isolado,
+ *    e o `mix-blend-mode` dos filhos passaria a misturar com o vazio em vez de
+ *    com a arte — a camada viraria um adesivo colorido por cima da carta.
+ * 2. Só `transform` e `opacity` mudam com o tempo. A luz anda por `transform`
+ *    num elemento maior que a carta; a intensidade sobe por `opacity`.
+ * 3. Em repouso não roda nada. A animação existe desde o início mas fica
+ *    PAUSADA (`animation-play-state`), e o hover só a solta: sem salto quando
+ *    começa (o quadro 0 é o repouso) nem quando para (ela congela onde está).
+ *    Uma mesa com dezessete cartas foil paradas custa o que custa uma pintura.
+ *
+ * Valores de tempo e curva vêm dos tokens de `design/moderno/moderno.css`
+ * (`--mod-dur-hover`, `--mod-ease-out`); a deriva da luz é movimento ambiente
+ * de vários segundos, não resposta de interface, e por isso não segue o teto
+ * de 300 ms.
+ */
+
+/*
+ * Sem `isolation: isolate` em quem carrega a carta, de propósito. Medido em
+ * 12/10/2026 (GPU real, aba visível, mesa congelada `forge3p`): 33 cartas foil
+ * dão 60 fps parado e no hover COM e SEM o isolamento, e isolar a raiz da
+ * carta da mesa criaria um contexto de empilhamento que prenderia as marcas de
+ * combate atrás da carta vizinha.
+ */
+
+.foil {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* Na mesa a raiz não tem raio: a imagem é que tem (`--r`, em `play.css`). */
+.foil[data-contexto='mesa'] {
+  border-radius: var(--r);
+}
+
+.foil__brilho,
+.foil__textura {
+  position: absolute;
+  pointer-events: none;
+}
+
+.foil__brilho {
+  /* Folga para a luz andar sem mostrar a borda do gradiente. */
+  inset: -40%;
+  background: var(--foil-brilho);
+  mix-blend-mode: var(--foil-mistura, color-dodge);
+  opacity: var(--foil-brilho-repouso, 0.32);
+  transform-origin: var(--foil-pivo, 50% 50%);
+  animation: var(--foil-movimento, foil-deriva) var(--foil-ritmo, 3.6s) var(--mod-ease-in-out) infinite;
+  animation-play-state: paused;
+  transition: opacity var(--mod-dur-hover) ease;
+}
+
+.foil__textura {
+  inset: 0;
+  background: var(--foil-textura, none);
+  mix-blend-mode: var(--foil-mistura-textura, overlay);
+  opacity: var(--foil-textura-repouso, 0.45);
+  transition: opacity var(--mod-dur-hover) ease;
+}
+
+/* Segundo campo da textura, fora de fase com o primeiro: é o que faz estrela e
+   confete cintilarem em vez de pulsarem todos juntos. */
+.foil__textura::after {
+  position: absolute;
+  inset: 0;
+  background: var(--foil-textura-b, none);
+  content: '';
+}
+
+/* --------------------------------------------------------------------------
+ * Ativa: hover ou foco de quem carrega a carta (`.foil-gatilho`)
+ * ------------------------------------------------------------------------ */
+
+@media (hover: hover) and (pointer: fine) {
+  .foil-gatilho:hover .foil__brilho {
+    opacity: var(--foil-brilho-ativo, 0.62);
+    animation-play-state: running;
+  }
+
+  .foil-gatilho:hover .foil__textura {
+    opacity: var(--foil-textura-ativa, 0.7);
+  }
+
+  .foil-gatilho:hover .foil__textura,
+  .foil-gatilho:hover .foil__textura::after {
+    animation-play-state: running;
+  }
+}
+
+.foil-gatilho:focus-visible .foil__brilho,
+.foil-gatilho:focus-within .foil__brilho {
+  opacity: var(--foil-brilho-ativo, 0.62);
+  animation-play-state: running;
+}
+
+.foil-gatilho:focus-visible .foil__textura,
+.foil-gatilho:focus-within .foil__textura {
+  opacity: var(--foil-textura-ativa, 0.7);
+}
+
+/* Na vitrine quem move a luz é o ponteiro (`CartaVitrine`), com mola: a
+   animação sai de cena e o `transform` vem do estilo inline. */
+.foil[data-contexto='ponteiro'] .foil__brilho {
+  animation: none;
+}
+
+/* --------------------------------------------------------------------------
+ * Movimentos. Todo quadro 0 é o repouso: soltar a pausa nunca dá salto.
+ * ------------------------------------------------------------------------ */
+
+@keyframes foil-deriva {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-17%, -12%, 0);
+  }
+}
+
+@keyframes foil-onda {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(14%, -11%, 0);
+  }
+}
+
+@keyframes foil-giro {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes foil-pulso {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+@keyframes foil-cintila-a {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes foil-cintila-b {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Os tipos. Cada um só declara variáveis; a mecânica acima é uma só.
+ * `--foil-amostra` é o mesmo efeito em miniatura, para chip e lista.
+ * ------------------------------------------------------------------------ */
+
+/* Foil tradicional: arco-íris em diagonal, a faixa que corre quando a carta
+   inclina contra a luz. */
+.foil[data-foil='tradicional'],
+[data-foil-amostra='tradicional'] {
+  --foil-brilho: linear-gradient(
+    115deg,
+    transparent 22%,
+    hsl(345 90% 68% / 0.8) 31%,
+    hsl(42 95% 64% / 0.8) 38%,
+    hsl(140 80% 60% / 0.8) 45%,
+    hsl(195 95% 64% / 0.8) 52%,
+    hsl(265 85% 72% / 0.8) 59%,
+    transparent 69%
+  );
+  --foil-brilho-repouso: 0.38;
+  --foil-brilho-ativo: 0.68;
+  --foil-textura: linear-gradient(120deg, transparent 32%, rgb(255 255 255 / 0.35) 50%, transparent 68%);
+  --foil-amostra: linear-gradient(
+    120deg,
+    hsl(345 80% 62%),
+    hsl(42 90% 60%),
+    hsl(140 70% 52%),
+    hsl(195 85% 58%),
+    hsl(265 75% 66%)
+  );
+}
+
+/* Etched: metal escovado e granulado, prata fria. O grão é ruído SVG estático
+   (rasterizado uma vez e repetido); a luz é uma faixa metálica estreita. */
+.foil[data-foil='etched'],
+[data-foil-amostra='etched'] {
+  --foil-brilho: linear-gradient(
+    125deg,
+    transparent 30%,
+    rgb(200 210 222 / 0.55) 42%,
+    rgb(255 255 255 / 0.85) 48%,
+    rgb(170 180 192 / 0.4) 53%,
+    rgb(235 240 246 / 0.7) 58%,
+    transparent 70%
+  );
+  --foil-brilho-repouso: 0.26;
+  --foil-brilho-ativo: 0.5;
+  --foil-ritmo: 4.4s;
+  --foil-textura: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E")
+      0 0 / 140px 140px,
+    linear-gradient(160deg, rgb(205 214 224 / 0.5), rgb(120 130 142 / 0.5));
+  --foil-textura-repouso: 0.5;
+  --foil-textura-ativa: 0.6;
+  --foil-amostra: linear-gradient(135deg, #8d96a1, #e9eef3 45%, #9aa4ae 55%, #dfe5ea 75%, #7c858f);
+}
+
+/* Galaxy: campo de estrelas que cintila sobre um véu de nebulosa. Malhas de
+   tamanhos primos entre si, para o padrão não se repetir a olho. */
+.foil[data-foil='galaxy'],
+[data-foil-amostra='galaxy'] {
+  --foil-brilho: linear-gradient(
+    125deg,
+    transparent 16%,
+    hsl(265 85% 58% / 0.85) 30%,
+    hsl(215 95% 58% / 0.8) 43%,
+    hsl(185 95% 55% / 0.7) 52%,
+    hsl(315 85% 62% / 0.75) 62%,
+    transparent 78%
+  );
+  --foil-brilho-repouso: 0.36;
+  --foil-brilho-ativo: 0.62;
+  --foil-ritmo: 4.8s;
+  --foil-mistura-textura: screen;
+  --foil-textura:
+    radial-gradient(circle at 20% 30%, #fff 0 0.9px, transparent 1.8px) 0 0 / 23px 29px,
+    radial-gradient(circle at 70% 60%, hsl(190 100% 86%) 0 0.8px, transparent 1.6px) 0 0 / 37px 31px,
+    radial-gradient(circle at 45% 85%, #fff 0 1.3px, transparent 2.6px) 0 0 / 61px 67px,
+    radial-gradient(circle at 10% 55%, hsl(280 100% 88%) 0 0.7px, transparent 1.5px) 0 0 / 19px 41px;
+  --foil-textura-b:
+    radial-gradient(circle at 80% 20%, hsl(300 100% 90%) 0 0.9px, transparent 1.8px) 0 0 / 29px 23px,
+    radial-gradient(circle at 30% 70%, #fff 0 0.8px, transparent 1.6px) 0 0 / 41px 37px,
+    radial-gradient(circle at 60% 40%, hsl(50 100% 88%) 0 1.2px, transparent 2.4px) 0 0 / 53px 59px,
+    radial-gradient(circle at 90% 90%, #fff 0 0.7px, transparent 1.4px) 0 0 / 17px 31px;
+  --foil-textura-repouso: 0.75;
+  --foil-textura-ativa: 1;
+  --foil-amostra:
+    radial-gradient(circle at 30% 35%, #fff 0 0.6px, transparent 1.3px) 0 0 / 6px 7px,
+    radial-gradient(circle at 70% 70%, hsl(300 100% 90%) 0 0.5px, transparent 1.2px) 0 0 / 5px 6px,
+    linear-gradient(135deg, #2a1650, #1b2f6b 50%, #4a1a5a);
+}
+
+.foil[data-foil='galaxy'] .foil__textura {
+  animation: foil-cintila-a 1.9s var(--mod-ease-in-out) infinite;
+  animation-play-state: paused;
+}
+
+.foil[data-foil='galaxy'] .foil__textura::after {
+  animation: foil-cintila-b 2.6s var(--mod-ease-in-out) infinite;
+  animation-play-state: paused;
+}
+
+/* Surge: faixas de arco-íris curvas, em ondas que atravessam a carta. */
+.foil[data-foil='surge'],
+[data-foil-amostra='surge'] {
+  --foil-brilho: repeating-radial-gradient(
+    ellipse 150% 95% at 0% 110%,
+    transparent 0 3%,
+    hsl(330 90% 68% / 0.7) 4%,
+    hsl(48 95% 62% / 0.7) 5%,
+    hsl(150 85% 58% / 0.7) 6%,
+    hsl(205 95% 64% / 0.7) 7%,
+    transparent 8.2% 9.5%
+  );
+  --foil-brilho-repouso: 0.34;
+  --foil-brilho-ativo: 0.66;
+  --foil-movimento: foil-onda;
+  --foil-ritmo: 3.2s;
+  --foil-textura: linear-gradient(120deg, transparent 32%, rgb(255 255 255 / 0.3) 50%, transparent 68%);
+  --foil-amostra: repeating-radial-gradient(
+    ellipse 160% 100% at 0% 110%,
+    hsl(330 80% 62%) 0 12%,
+    hsl(48 90% 58%) 12% 24%,
+    hsl(150 70% 50%) 24% 36%,
+    hsl(205 85% 58%) 36% 48%
+  );
+}
+
+/* Textured: trama em relevo (o papel tem textura de verdade) com o arco-íris
+   por baixo. Também serve a raised, embossed e step-and-compleat. */
+.foil[data-foil='textured'],
+[data-foil-amostra='textured'] {
+  --foil-brilho: linear-gradient(
+    110deg,
+    transparent 18%,
+    hsl(20 90% 66% / 0.75) 30%,
+    hsl(60 90% 62% / 0.75) 40%,
+    hsl(170 80% 58% / 0.75) 50%,
+    hsl(250 85% 70% / 0.75) 60%,
+    transparent 72%
+  );
+  --foil-textura:
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.5) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(-45deg, rgb(0 0 0 / 0.45) 0 1px, transparent 1px 5px);
+  --foil-textura-repouso: 0.32;
+  --foil-textura-ativa: 0.5;
+  --foil-amostra:
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.55) 0 1px, transparent 1px 3px),
+    linear-gradient(120deg, hsl(20 80% 60%), hsl(60 85% 58%), hsl(170 70% 50%), hsl(250 75% 64%));
+}
+
+/* Halo: um anel de arco-íris em volta da ilustração, girando devagar. O pivô
+   fica no meio da arte (40% da altura), não no meio da carta. */
+.foil[data-foil='halo'],
+[data-foil-amostra='halo'] {
+  --foil-pivo: 50% 42%;
+  --foil-movimento: foil-giro;
+  --foil-ritmo: 9s;
+  --foil-brilho: conic-gradient(
+    from 0deg at 50% 42%,
+    hsl(0 95% 66% / 0.95),
+    hsl(60 95% 62% / 0.95),
+    hsl(130 85% 58% / 0.95),
+    hsl(190 95% 62% / 0.95),
+    hsl(260 90% 68% / 0.95),
+    hsl(320 90% 66% / 0.95),
+    hsl(360 95% 66% / 0.95)
+  );
+  --foil-brilho-repouso: 0.42;
+  --foil-brilho-ativo: 0.78;
+  --foil-textura: linear-gradient(120deg, transparent 32%, rgb(255 255 255 / 0.28) 50%, transparent 68%);
+  --foil-amostra:
+    radial-gradient(circle at 50% 50%, #1d1830 0 32%, transparent 34%),
+    conic-gradient(hsl(0 85% 62%), hsl(60 85% 58%), hsl(130 70% 52%), hsl(190 85% 58%), hsl(260 75% 64%), hsl(0 85% 62%));
+}
+
+.foil[data-foil='halo'] .foil__brilho {
+  /* Círculo e não elipse: girar uma elipse em volta do centro dela a deforma;
+     um círculo gira sem mudar de forma. */
+  mask-image: radial-gradient(circle at 50% 42%, transparent 11%, #000 18%, #000 30%, transparent 40%);
+}
+
+/* Confetti: pedacinhos de cor espalhados, que cintilam em duas levas. */
+.foil[data-foil='confetti'],
+[data-foil-amostra='confetti'] {
+  --foil-brilho: linear-gradient(
+    120deg,
+    transparent 25%,
+    hsl(320 85% 70% / 0.55) 40%,
+    hsl(190 90% 66% / 0.55) 55%,
+    transparent 70%
+  );
+  --foil-brilho-repouso: 0.24;
+  --foil-brilho-ativo: 0.48;
+  --foil-mistura-textura: color-dodge;
+  --foil-textura:
+    radial-gradient(ellipse 2.6px 1.3px at 30% 40%, hsl(330 95% 72%) 55%, transparent 100%) 0 0 / 43px 37px,
+    radial-gradient(ellipse 1.3px 2.6px at 70% 20%, hsl(50 95% 66%) 55%, transparent 100%) 0 0 / 59px 53px,
+    radial-gradient(ellipse 2px 2px at 50% 70%, hsl(180 90% 66%) 55%, transparent 100%) 0 0 / 31px 47px;
+  --foil-textura-b:
+    radial-gradient(ellipse 2.8px 1.4px at 15% 85%, hsl(120 80% 64%) 55%, transparent 100%) 0 0 / 67px 61px,
+    radial-gradient(ellipse 1.4px 2.4px at 85% 55%, hsl(270 90% 74%) 55%, transparent 100%) 0 0 / 41px 71px,
+    radial-gradient(ellipse 2.2px 1.6px at 40% 10%, hsl(20 95% 66%) 55%, transparent 100%) 0 0 / 53px 43px;
+  --foil-textura-repouso: 0.55;
+  --foil-textura-ativa: 0.95;
+  --foil-amostra:
+    radial-gradient(ellipse 1.4px 0.8px at 30% 30%, hsl(330 95% 72%) 60%, transparent 100%) 0 0 / 5px 6px,
+    radial-gradient(ellipse 0.8px 1.4px at 70% 70%, hsl(50 95% 66%) 60%, transparent 100%) 0 0 / 6px 5px,
+    radial-gradient(ellipse 1px 1px at 50% 50%, hsl(180 90% 66%) 60%, transparent 100%) 0 0 / 4px 7px,
+    #2b2438;
+}
+
+.foil[data-foil='confetti'] .foil__textura {
+  animation: foil-cintila-a 1.6s var(--mod-ease-in-out) infinite;
+  animation-play-state: paused;
+}
+
+.foil[data-foil='confetti'] .foil__textura::after {
+  animation: foil-cintila-b 2.1s var(--mod-ease-in-out) infinite;
+  animation-play-state: paused;
+}
+
+/* Double rainbow: duas faixas de arco-íris que se cruzam. */
+.foil[data-foil='doublerainbow'],
+[data-foil-amostra='doublerainbow'] {
+  --foil-brilho:
+    linear-gradient(
+      62deg,
+      transparent 26%,
+      hsl(345 90% 68% / 0.7) 32%,
+      hsl(45 95% 62% / 0.7) 37%,
+      hsl(150 80% 58% / 0.7) 42%,
+      hsl(210 95% 66% / 0.7) 47%,
+      transparent 53%
+    ),
+    linear-gradient(
+      -62deg,
+      transparent 47%,
+      hsl(270 85% 72% / 0.7) 53%,
+      hsl(195 95% 64% / 0.7) 58%,
+      hsl(95 80% 58% / 0.7) 63%,
+      hsl(30 95% 64% / 0.7) 68%,
+      transparent 74%
+    );
+  --foil-brilho-repouso: 0.36;
+  --foil-brilho-ativo: 0.68;
+  --foil-textura: linear-gradient(120deg, transparent 32%, rgb(255 255 255 / 0.3) 50%, transparent 68%);
+  --foil-amostra:
+    linear-gradient(62deg, transparent 30%, hsl(345 85% 62%) 38%, hsl(45 90% 58%) 46%, hsl(150 70% 50%) 54%, transparent 62%),
+    linear-gradient(-62deg, transparent 30%, hsl(270 75% 66%) 38%, hsl(195 85% 58%) 46%, hsl(95 70% 52%) 54%, transparent 62%),
+    #262033;
+}
+
+/* Oil slick: base escurecida (a carta é quase preta no papel) com a
+   iridescência de óleo na água girando por cima. */
+.foil[data-foil='oilslick'],
+[data-foil-amostra='oilslick'] {
+  --foil-pivo: 40% 60%;
+  --foil-movimento: foil-giro;
+  --foil-ritmo: 14s;
+  --foil-brilho: conic-gradient(
+    from 210deg at 40% 60%,
+    hsl(170 90% 52% / 0.8),
+    hsl(270 85% 60% / 0.8),
+    hsl(40 95% 55% / 0.8),
+    hsl(320 85% 60% / 0.8),
+    hsl(170 90% 52% / 0.8)
+  );
+  --foil-brilho-repouso: 0.28;
+  --foil-brilho-ativo: 0.55;
+  --foil-mistura-textura: multiply;
+  --foil-textura: linear-gradient(rgb(14 10 28 / 0.6), rgb(14 10 28 / 0.6));
+  --foil-textura-repouso: 0.5;
+  --foil-textura-ativa: 0.5;
+  --foil-amostra: conic-gradient(from 210deg at 40% 60%, #136b62, #3c1f70, #6b4a10, #5c1a4a, #136b62);
+}
+
+/* Gilded: ouro em relevo, quente; a luz é uma faixa clara de ouro velho. */
+.foil[data-foil='gilded'],
+[data-foil-amostra='gilded'] {
+  --foil-mistura: overlay;
+  --foil-brilho: linear-gradient(
+    115deg,
+    transparent 34%,
+    hsl(48 100% 88% / 0.95) 47%,
+    hsl(40 90% 60% / 0.5) 53%,
+    transparent 63%
+  );
+  --foil-brilho-repouso: 0.45;
+  --foil-brilho-ativo: 0.85;
+  --foil-ritmo: 4s;
+  --foil-textura: linear-gradient(135deg, hsl(40 80% 42%), hsl(48 95% 68%) 45%, hsl(36 75% 38%));
+  --foil-textura-repouso: 0.32;
+  --foil-textura-ativa: 0.4;
+  --foil-amostra: linear-gradient(135deg, #7a5410, #f3d57a 42%, #b9862a 58%, #fff0b8 72%, #8a6114);
+}
+
+/* Ripple: anéis concêntricos que se abrem como água. */
+.foil[data-foil='ripple'],
+[data-foil-amostra='ripple'] {
+  --foil-pivo: 50% 45%;
+  --foil-movimento: foil-pulso;
+  --foil-ritmo: 3s;
+  --foil-brilho: repeating-radial-gradient(
+    circle at 50% 45%,
+    transparent 0 2.2%,
+    hsl(190 95% 70% / 0.7) 2.8%,
+    hsl(280 90% 74% / 0.7) 3.4%,
+    transparent 4% 5.6%
+  );
+  --foil-textura: linear-gradient(120deg, transparent 32%, rgb(255 255 255 / 0.28) 50%, transparent 68%);
+  --foil-amostra: repeating-radial-gradient(
+    circle at 50% 50%,
+    #24324a 0 14%,
+    hsl(190 85% 62%) 18%,
+    hsl(280 75% 66%) 22%,
+    #24324a 26% 30%
+  );
+}
+
+/* Fracture: estilhaços de vidro — facetas de bordas duras em ângulos
+   diferentes. Também serve ao facet foil. */
+.foil[data-foil='fracture'],
+[data-foil-amostra='fracture'] {
+  --foil-brilho:
+    linear-gradient(28deg, transparent 0 38%, hsl(190 90% 58% / 0.55) 38% 45%, transparent 45%),
+    linear-gradient(-34deg, transparent 0 52%, hsl(300 80% 60% / 0.5) 52% 59%, transparent 59%),
+    linear-gradient(74deg, transparent 0 61%, hsl(45 95% 55% / 0.5) 61% 67%, transparent 67%),
+    linear-gradient(-80deg, transparent 0 25%, hsl(140 80% 50% / 0.45) 25% 31%, transparent 31%),
+    linear-gradient(10deg, transparent 0 70%, hsl(220 90% 62% / 0.45) 70% 75%, transparent 75%);
+  --foil-brilho-repouso: 0.36;
+  --foil-brilho-ativo: 0.62;
+  --foil-ritmo: 3.4s;
+  --foil-textura: linear-gradient(120deg, transparent 32%, rgb(255 255 255 / 0.28) 50%, transparent 68%);
+  --foil-amostra:
+    linear-gradient(28deg, transparent 0 35%, hsl(190 85% 62%) 35% 50%, transparent 50%),
+    linear-gradient(-34deg, transparent 0 45%, hsl(300 75% 66%) 45% 62%, transparent 62%),
+    linear-gradient(74deg, transparent 0 55%, hsl(50 90% 60%) 55% 70%, transparent 70%),
+    #262433;
+}
+
+/* Neon ink: tinta fluorescente que acende no escuro e pulsa de leve. */
+.foil[data-foil='neon'],
+[data-foil-amostra='neon'] {
+  --foil-brilho:
+    radial-gradient(circle at 34% 38%, hsl(320 100% 60% / 0.95), transparent 24%),
+    radial-gradient(circle at 64% 60%, hsl(62 100% 55% / 0.9), transparent 26%),
+    radial-gradient(circle at 56% 30%, hsl(170 100% 50% / 0.8), transparent 22%),
+    radial-gradient(circle at 40% 70%, hsl(285 100% 62% / 0.75), transparent 20%);
+  --foil-brilho-repouso: 0.32;
+  --foil-brilho-ativo: 0.66;
+  --foil-movimento: foil-onda;
+  --foil-ritmo: 2.8s;
+  --foil-textura: linear-gradient(120deg, transparent 32%, rgb(255 255 255 / 0.25) 50%, transparent 68%);
+  --foil-amostra:
+    radial-gradient(circle at 30% 35%, hsl(320 100% 64%), transparent 45%),
+    radial-gradient(circle at 70% 65%, hsl(62 100% 58%), transparent 45%),
+    #1a1424;
+}
+
+/* --------------------------------------------------------------------------
+ * Amostra: o efeito em miniatura, no chip de acabamento e na lista do deck.
+ * ------------------------------------------------------------------------ */
+
+.foil-amostra {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--foil-amostra);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
+}
+
+/* O reflexo da amostra: uma faixa branca que passa quando quem a carrega
+   recebe hover ou foco. Transição, não animação: é resposta a um gesto, e
+   transição se interrompe no meio sem saltar. */
+.foil-amostra::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgb(255 255 255 / 0.75) 50%, transparent 70%);
+  transform: translateX(-110%);
+  transition: transform var(--mod-dur-hover) var(--mod-ease-out);
+  content: '';
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .foil-gatilho:hover .foil-amostra::after {
+    transform: translateX(110%);
+    transition-duration: 520ms;
+  }
+}
+
+.foil-gatilho:focus-visible .foil-amostra::after {
+  transform: translateX(110%);
+  transition-duration: 520ms;
+}
+
+/* --------------------------------------------------------------------------
+ * Movimento reduzido: o brilho fica, o movimento sai.
+ * O `!important` vence o "zera tudo" de `config/config.css` e `theme.css`,
+ * que reduziria a animação a 1 ms e a deixaria terminar num quadro qualquer.
+ * ------------------------------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  .foil__brilho,
+  .foil__textura,
+  .foil__textura::after {
+    animation: none !important;
+  }
+
+  .foil-amostra::after {
+    transition: none !important;
+  }
+}
+
+html[data-movimento='reduzido'] .foil__brilho,
+html[data-movimento='reduzido'] .foil__textura,
+html[data-movimento='reduzido'] .foil__textura::after {
+  animation: none !important;
+}
+
+html[data-movimento='reduzido'] .foil-amostra::after {
+  transition: none !important;
+}

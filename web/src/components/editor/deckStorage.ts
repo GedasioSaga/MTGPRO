@@ -22,6 +22,9 @@
  * ser substituído.
  */
 import type { Baralho, EntradaDeck } from './deckModel'
+// Extensão explícita: import de VALOR, e `node --test --experimental-strip-types`
+// resolve arquivo sem bundler (mesmo padrão de `hud/deckEmbutido.ts`).
+import { normalizarAcabamento } from '../card/acabamento.ts'
 
 const CHAVE = 'mtgpro.baralhos.v1'
 /** Cópia do conteúdo ilegível, feita uma vez, antes de qualquer sobrescrita. */
@@ -208,6 +211,8 @@ function normalizarEntradas(valor: unknown): EntradaDeck[] {
       quantidade,
       printingId: typeof r.printingId === 'string' ? r.printingId : null,
       imagemEscolhida: typeof r.imagemEscolhida === 'string' ? r.imagemEscolhida : null,
+      // Ausente em baralho de antes do acabamento: vira o normal, sem migrar.
+      acabamento: normalizarAcabamento(r.acabamento),
     })
   }
   return saida

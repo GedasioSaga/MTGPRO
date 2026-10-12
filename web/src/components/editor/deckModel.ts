@@ -5,6 +5,7 @@
  * a `localStorage`, nenhum React. É o que permite conferir curva, cópias e
  * identidade de cor sem montar a tela.
  */
+import type { Acabamento } from '../card/acabamento'
 
 /**
  * Uma carta do catálogo, no recorte que o editor precisa.
@@ -64,6 +65,13 @@ export interface EntradaDeck {
   printingId: string | null
   /** Imagem da impressão escolhida; `null` usa a padrão da carta. */
   imagemEscolhida: string | null
+  /**
+   * Acabamento escolhido entre os que a impressão tem (`foil`, `galaxyfoil`…).
+   * `null` ou ausente é o normal — baralho salvo antes deste campo continua
+   * abrindo, sem brilho. Fora da identidade como a impressão: o motor nunca o
+   * vê. Vocabulário e regras em `card/acabamento.ts`.
+   */
+  acabamento?: Acabamento | null
 }
 
 export interface Baralho {
@@ -227,17 +235,47 @@ export function definirComandante(baralho: Baralho, carta: CartaCatalogo | null)
   })
 }
 
-/** Registra a arte escolhida sem tocar em quantidade nem em identidade. */
+/**
+ * Registra a arte escolhida sem tocar em quantidade nem em identidade.
+ *
+ * O acabamento vai junto porque pertence à impressão: o foil de uma impressão
+ * não existe na outra. Quem chama decide qual (`acabamentoAoTrocarDeImpressao`);
+ * sem dizer, a carta volta ao normal em vez de herdar um foil que a nova arte
+ * talvez nunca teve.
+ */
 export function escolherImpressao(
   baralho: Baralho,
   zona: Zona,
   chave: string,
   printingId: string | null,
   imagem: string | null,
+  acabamento: Acabamento | null = null,
 ): Baralho {
-  const trocar = (e: EntradaDeck): EntradaDeck =>
-    e.carta.chave === chave ? { ...e, printingId, imagemEscolhida: imagem } : e
+  return trocarNaZona(baralho, zona, chave, (e) => ({
+    ...e,
+    printingId,
+    imagemEscolhida: imagem,
+    acabamento,
+  }))
+}
 
+/** Troca só o acabamento, mantendo a impressão. */
+export function escolherAcabamento(
+  baralho: Baralho,
+  zona: Zona,
+  chave: string,
+  acabamento: Acabamento | null,
+): Baralho {
+  return trocarNaZona(baralho, zona, chave, (e) => ({ ...e, acabamento }))
+}
+
+function trocarNaZona(
+  baralho: Baralho,
+  zona: Zona,
+  chave: string,
+  mudar: (e: EntradaDeck) => EntradaDeck,
+): Baralho {
+  const trocar = (e: EntradaDeck): EntradaDeck => (e.carta.chave === chave ? mudar(e) : e)
   if (zona === 'comandante') {
     if (baralho.comandante === null) return baralho
     return comCarimbo(baralho, { comandante: trocar(baralho.comandante) })

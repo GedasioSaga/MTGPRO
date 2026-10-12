@@ -29,10 +29,12 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView } from '../../../types/protocol'
+import { CamadaFoil } from '../../card/CamadaFoil'
 import { Card } from '../../card/Card'
 import { CardDetail } from '../../card/CardDetail'
 import { MarcaDoMarcador } from '../../card/MarcaDoMarcador'
 import { useCardImageUrl } from '../../card/cardImage'
+import { useVisualDaCarta } from '../../card/useVisualDaCarta'
 import { counterBadges, ptDisplay } from '../../card/cardVisuals'
 import type { CardSize, PtDisplay } from '../../card/cardVisuals'
 import './play.css'
@@ -95,7 +97,14 @@ export const CardFace = memo(function CardFace({
   interactive = false,
   onSelect,
 }: CardFaceProps): ReactElement {
-  const imageUrl = useCardImageUrl(card)
+  // Arte e acabamento que o jogador escolheu no Editor, só nas cartas DELE
+  // (`card/visualNaMesa.ts`). A arte escolhida vence a do catálogo: o foil
+  // pertence à impressão, e um galaxy foil com a arte de outra coleção seria
+  // uma carta que não existe.
+  const visual = useVisualDaCarta(card)
+  const imagemDoCatalogo = useCardImageUrl(card)
+  const imageUrl = visual?.imagem ?? imagemDoCatalogo
+  const acabamento = visual?.acabamento ?? null
   const [state, setState] = useState<ImgState>(() => initialState(imageUrl))
   const imgRef = useRef<HTMLImageElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -174,6 +183,9 @@ export const CardFace = memo(function CardFace({
         fill && 'forgeCardFace--fill',
         card.tapped && 'forgeCardFace--tapped',
         clickable && 'forgeCardFace--interactive',
+        // O hover/foco desta raiz solta o brilho, que fica parado no resto
+        // do tempo (`card/foil.css`): velocidade na mesa vem antes do enfeite.
+        acabamento !== null && 'foil-gatilho',
         className,
       )}
       style={style}
@@ -211,6 +223,8 @@ export const CardFace = memo(function CardFace({
               setState('failed')
             }}
           />
+          {/* Dentro da camada que gira: carta virada leva o brilho junto. */}
+          <CamadaFoil acabamento={acabamento} contexto="mesa" />
         </div>
       ) : null}
 
