@@ -1,13 +1,16 @@
+import { AnimatePresence } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { fetchFormats } from '../../net/api'
 import type { CardSummary, FormatInfo } from '../../net/api'
+import { Botao, Brasas, FundoAurora, Pilula, estiloCascata } from '../../design/moderno'
 import { VoltarAoMenu } from '../nav/VoltarAoMenu'
 import { BaralhosSalvos } from './BaralhosSalvos'
 import { BuscaDeCartas } from './BuscaDeCartas'
 import { ListaDoDeck } from './ListaDoDeck'
+import type { UltimaAdicao } from './ListaDoDeck'
 import { PainelDeAnalise } from './PainelDeAnalise'
-import { PreviaDaCarta, deCatalogo, deResumo } from './PreviaDaCarta'
+import { PreviaDaCarta } from './PreviaDaCarta'
 import { TextoDoDeck } from './TextoDoDeck'
 import type { RelatorioDeImportacao } from './TextoDoDeck'
 import { TrocaDeArte } from './TrocaDeArte'
@@ -28,6 +31,9 @@ import {
 import { salvarBaralho } from './deckStorage'
 import type { LinhaDeDeck } from './deckText'
 import { regrasDoFormato, validarBaralho } from './deckValidation'
+import { deCatalogo, deResumo, proximaCartaEmFoco } from './editorVisual'
+import type { CartaDaPrevia } from './editorVisual'
+import { Chevron } from './icones'
 import './editor.css'
 
 /**
@@ -46,11 +52,27 @@ const FORMATOS_EMBUTIDOS: readonly FormatInfo[] = [
 
 const FORMATO_PADRAO = 'modern'
 
+/**
+ * Tela de trabalho: a aurora fica em 60% para não disputar com o conteúdo, e
+ * as brasas são poucas — moram nas frestas entre os painéis, não atrás do texto.
+ */
+const INTENSIDADE_AURORA = 0.6
+const BRASAS_DO_EDITOR = 14
+const SEMENTE_DAS_BRASAS = 31
+
 type Sobreposicao =
   | { tipo: 'nenhuma' }
   | { tipo: 'texto' }
   | { tipo: 'salvos' }
   | { tipo: 'arte'; zona: Zona; entrada: EntradaDeck }
+
+/** Recado da barra depois de salvar: o texto e se deu certo. */
+interface Aviso {
+  texto: string
+  tom: 'sucesso' | 'derrota'
+  /** Cada salvamento é um recado novo, mesmo com o mesmo texto: a pílula reentra. */
+  marca: number
+}
 
 export interface EditorScreenProps {
   onBack: () => void
@@ -67,12 +89,13 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
   const [formatos, setFormatos] = useState<readonly FormatInfo[]>(FORMATOS_EMBUTIDOS)
   const [baralho, setBaralho] = useState<Baralho>(() => baralhoVazio(FORMATO_PADRAO))
   const [sobreposicao, setSobreposicao] = useState<Sobreposicao>({ tipo: 'nenhuma' })
-  const [aviso, setAviso] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<Aviso | null>(null)
   const [salvo, setSalvo] = useState(true)
-  /** Carta sob o cursor na busca, desenhada grande na coluna da direita. */
-  const [previa, setPrevia] = useState<CardSummary | null>(null)
-  /** Carta sob o cursor na LISTA DO BARALHO — a outra fonte da mesma prévia. */
-  const [previaDoDeck, setPreviaDoDeck] = useState<CartaCatalogo | null>(null)
+  /** A carta em foco na coluna da direita — a última olhada, da busca ou do baralho. */
+  const [foco, setFoco] = useState<CartaDaPrevia | null>(null)
+  /** A última carta que entrou, para a linha dela deslizar e brilhar. */
+  const [ultimaAdicao, setUltimaAdicao] = useState<UltimaAdicao | null>(null)
+  const marcaRef = useRef(0)
 
   /**
    * Cartas já resolvidas com `legalities` e `color_identity`. Sem o cache, cada
@@ -105,10 +128,16 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
     () => new Set(violacoes.map((v) => v.chave).filter((c): c is string => c !== null)),
     [violacoes],
   )
+  const alvo = Math.max(1, regras.exato ?? regras.minimo)
 
   const alterar = useCallback((mudar: (atual: Baralho) => Baralho) => {
     setBaralho(mudar)
     setSalvo(false)
+  }, [])
+
+  const marcarAdicao = useCallback((chave: string, zona: Zona) => {
+    marcaRef.current += 1
+    setUltimaAdicao({ chave, zona, marca: marcaRef.current })
   }, [])
 
   /**
@@ -136,9 +165,10 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
       const conhecida = cacheDeCartas.current.get(chave)
       const carta = conhecida ?? cartaDoResumo(resumo)
       alterar((atual) => adicionar(atual, zona, carta))
+      marcarAdicao(chave, zona)
       if (conhecida === undefined) void completarCarta(resumo.name, chave)
     },
-    [alterar, completarCarta],
+    [alterar, completarCarta, marcarAdicao],
   )
 
   const adicionarCopia = useCallback(
@@ -147,7 +177,18 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
         const entrada = [...atual.principal, ...atual.reserva].find((e) => e.carta.chave === chave)
         return entrada === undefined ? atual : adicionar(atual, zona, entrada.carta)
       })
+      marcarAdicao(chave, zona)
     },
+    [alterar, marcarAdicao],
+  )
+
+  const removerCopia = useCallback(
+    (zona: Zona, chave: string) => alterar((atual) => remover(atual, zona, chave)),
+    [alterar],
+  )
+
+  const moverCopia = useCallback(
+    (de: Zona, para: Zona, chave: string) => alterar((atual) => mover(atual, de, para, chave)),
     [alterar],
   )
 
@@ -182,10 +223,39 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
     [alterar],
   )
 
+  // As duas listas alimentam a MESMA carta em foco; a mais recente vence.
+  const focarDaBusca = useCallback((carta: CardSummary | null) => {
+    setFoco((atual) => proximaCartaEmFoco(atual, carta === null ? null : deResumo(carta)))
+  }, [])
+  const focarDoBaralho = useCallback((carta: CartaCatalogo | null) => {
+    setFoco((atual) => proximaCartaEmFoco(atual, carta === null ? null : deCatalogo(carta)))
+  }, [])
+
+  const fecharSobreposicao = useCallback(() => setSobreposicao({ tipo: 'nenhuma' }), [])
+  const abrirTexto = useCallback(() => setSobreposicao({ tipo: 'texto' }), [])
+  const abrirSalvos = useCallback(() => setSobreposicao({ tipo: 'salvos' }), [])
+  const escolherArte = useCallback(
+    (zona: Zona, entrada: EntradaDeck) => setSobreposicao({ tipo: 'arte', zona, entrada }),
+    [],
+  )
+
   function salvar(): void {
     const resultado = salvarBaralho(baralho)
+    marcaRef.current += 1
+    const marca = marcaRef.current
     setSalvo(resultado.ok)
-    setAviso(resultado.ok ? `"${baralho.nome}" salvo neste navegador.` : resultado.erro)
+    setAviso(
+      resultado.ok
+        ? { texto: `"${baralho.nome}" salvo neste navegador.`, tom: 'sucesso', marca }
+        : { texto: resultado.erro ?? 'não deu para gravar no navegador', tom: 'derrota', marca },
+    )
+  }
+
+  function novo(): void {
+    setBaralho(baralhoVazio(baralho.formato))
+    setSalvo(true)
+    setAviso(null)
+    setUltimaAdicao(null)
   }
 
   function abrir(escolhido: Baralho): void {
@@ -196,18 +266,23 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
     setSalvo(true)
     setSobreposicao({ tipo: 'nenhuma' })
     setAviso(null)
+    setUltimaAdicao(null)
   }
 
   const semSobreposicao = sobreposicao.tipo === 'nenhuma'
+  const arte = sobreposicao.tipo === 'arte' ? sobreposicao : null
 
   return (
     <section
-      className="editor-tela fixed inset-0 z-[100] bg-surface-void"
+      className="mod-tela editor-tela fixed inset-0 z-[100]"
       aria-label="Editor de Deck"
     >
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-edge-hair px-6 py-3">
+      <FundoAurora intensidade={INTENSIDADE_AURORA} />
+      <Brasas quantidade={BRASAS_DO_EDITOR} semente={SEMENTE_DAS_BRASAS} />
+
+      <header className="editor-barra mod-entrada" style={estiloCascata(0)}>
         <VoltarAoMenu onBack={onBack} foco atalhoEsc={semSobreposicao} />
-        <h1 className="caps text-[16px] tracking-wide-caps text-ink-strong">Editor de Deck</h1>
+        <h1 className="editor-barra__titulo">Editor de Deck</h1>
 
         <label className="sr-only" htmlFor="editor-nome-do-deck">
           Nome do baralho
@@ -217,63 +292,61 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
           type="text"
           value={baralho.nome}
           onChange={(evento) => alterar((atual) => renomear(atual, evento.target.value))}
-          className="metal-well min-w-[220px] rounded-md px-3 py-2 text-[13px] text-ink-strong outline-none focus:ring-1 focus:ring-accent/60"
+          autoComplete="off"
+          className="mod-campo editor-barra__nome"
         />
 
         <label className="sr-only" htmlFor="editor-formato">
           Formato
         </label>
-        <select
-          id="editor-formato"
-          value={baralho.formato}
-          onChange={(evento) => alterar((atual) => trocarFormato(atual, evento.target.value))}
-          className="metal-well cursor-pointer rounded-md px-3 py-2 text-[13px] text-ink-strong outline-none focus:ring-1 focus:ring-accent/60"
-        >
-          {formatos.map((formato) => (
-            <option key={formato.slug} value={formato.slug}>
-              {formato.name}
-            </option>
-          ))}
-        </select>
+        <span className="editor-select">
+          <select
+            id="editor-formato"
+            value={baralho.formato}
+            onChange={(evento) => alterar((atual) => trocarFormato(atual, evento.target.value))}
+            className="mod-campo editor-barra__formato editor-select__campo"
+          >
+            {formatos.map((formato) => (
+              <option key={formato.slug} value={formato.slug}>
+                {formato.name}
+              </option>
+            ))}
+          </select>
+          <Chevron className="editor-select__chevron" />
+        </span>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {aviso !== null ? (
-            <span className="text-[11.5px] text-ink-muted" role="status">
-              {aviso}
-            </span>
-          ) : salvo ? null : (
-            <span className="text-[11.5px] text-warning">alterações não salvas</span>
-          )}
-          <button
-            type="button"
-            onClick={() => setSobreposicao({ tipo: 'salvos' })}
-            className="editor-acao editor-acao-secundaria"
-          >
+        <div className="editor-barra__acoes">
+          <div className="editor-barra__estado" role="status">
+            {aviso !== null ? (
+              <Pilula
+                key={aviso.marca}
+                tom={aviso.tom}
+                ponto
+                title={aviso.texto}
+                className="mod-entrada"
+              >
+                <span className="editor-barra__estado-texto">{aviso.texto}</span>
+              </Pilula>
+            ) : salvo ? null : (
+              <Pilula ponto="var(--mod-brasa-ambar)" className="mod-entrada">
+                alterações não salvas
+              </Pilula>
+            )}
+          </div>
+          <Botao tamanho="compacto" onClick={abrirSalvos}>
             Meus baralhos
-          </button>
-          <button
-            type="button"
-            onClick={() => setSobreposicao({ tipo: 'texto' })}
-            className="editor-acao editor-acao-secundaria"
-          >
+          </Botao>
+          <Botao tamanho="compacto" onClick={abrirTexto}>
             Texto
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setBaralho(baralhoVazio(baralho.formato))
-              setSalvo(true)
-              setAviso(null)
-            }}
-            className="editor-acao editor-acao-secundaria"
-          >
+          </Botao>
+          <Botao tamanho="compacto" onClick={novo}>
             Novo
-          </button>
+          </Botao>
           {/* Última na fila e única colorida: a ação primária fica onde o olho
               termina de varrer a barra, e não disputa com as três de apoio. */}
-          <button type="button" onClick={salvar} className="editor-acao editor-acao-primaria">
+          <Botao variante="primario" tamanho="compacto" onClick={salvar}>
             Salvar
-          </button>
+          </Botao>
         </div>
       </header>
 
@@ -281,67 +354,74 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
         <BuscaDeCartas
           copiasDe={(chave) => copiasNoBaralho(baralho, chave)}
           onAdicionar={adicionarDaBusca}
-          onRemoverDoDeck={(zona, chave) => alterar((atual) => remover(atual, zona, chave))}
+          onRemoverDoDeck={removerCopia}
           permiteComandante={regras.exigeComandante}
-          onPreview={setPrevia}
+          onPreview={focarDaBusca}
+          className="mod-entrada"
+          style={estiloCascata(1)}
         />
         <ListaDoDeck
-          onPreview={setPreviaDoDeck}
-          onSoltarCarta={adicionarDaBusca}
           baralho={baralho}
+          alvo={alvo}
           chavesComProblema={chavesComProblema}
           exigeComandante={regras.exigeComandante}
           onAdicionar={adicionarCopia}
-          onRemover={(zona, chave) => alterar((atual) => remover(atual, zona, chave))}
-          onMover={(de, para, chave) => alterar((atual) => mover(atual, de, para, chave))}
-          onEscolherArte={(zona, entrada) => setSobreposicao({ tipo: 'arte', zona, entrada })}
+          onRemover={removerCopia}
+          onMover={moverCopia}
+          onEscolherArte={escolherArte}
+          onPreview={focarDoBaralho}
+          onSoltarCarta={adicionarDaBusca}
+          ultimaAdicao={ultimaAdicao}
+          onAbrirTexto={abrirTexto}
+          onAbrirSalvos={abrirSalvos}
+          className="mod-entrada"
+          style={estiloCascata(2)}
         />
         <div className="editor-coluna-direita">
-          {/* A busca e o baralho alimentam o MESMO slot. O do baralho vence
-              quando os dois estão preenchidos: se o cursor está sobre o
-              baralho, é dele que o jogador quer saber agora. */}
-          <PreviaDaCarta
-            carta={
-              previaDoDeck !== null
-                ? deCatalogo(previaDoDeck)
-                : previa !== null
-                  ? deResumo(previa)
-                  : null
-            }
+          <PreviaDaCarta carta={foco} className="mod-entrada" style={estiloCascata(3)} />
+          <PainelDeAnalise
+            baralho={baralho}
+            regras={regras}
+            violacoes={violacoes}
+            className="mod-entrada"
+            style={estiloCascata(4)}
           />
-          <PainelDeAnalise baralho={baralho} regras={regras} violacoes={violacoes} />
         </div>
       </div>
 
-      {sobreposicao.tipo === 'texto' ? (
-        <TextoDoDeck
-          baralho={baralho}
-          onImportar={importar}
-          onFechar={() => setSobreposicao({ tipo: 'nenhuma' })}
-        />
-      ) : null}
+      <AnimatePresence>
+        {sobreposicao.tipo === 'texto' ? (
+          <TextoDoDeck
+            key="texto"
+            baralho={baralho}
+            onImportar={importar}
+            onFechar={fecharSobreposicao}
+          />
+        ) : null}
 
-      {sobreposicao.tipo === 'salvos' ? (
-        <BaralhosSalvos
-          idAtual={baralho.id}
-          onAbrir={abrir}
-          onFechar={() => setSobreposicao({ tipo: 'nenhuma' })}
-        />
-      ) : null}
+        {sobreposicao.tipo === 'salvos' ? (
+          <BaralhosSalvos
+            key="salvos"
+            idAtual={baralho.id}
+            onAbrir={abrir}
+            onFechar={fecharSobreposicao}
+          />
+        ) : null}
 
-      {sobreposicao.tipo === 'arte' ? (
-        <TrocaDeArte
-          entrada={sobreposicao.entrada}
-          onEscolher={(printingId, imagem) => {
-            const { zona, entrada } = sobreposicao
-            alterar((atual) =>
-              escolherImpressao(atual, zona, entrada.carta.chave, printingId, imagem),
-            )
-            setSobreposicao({ tipo: 'nenhuma' })
-          }}
-          onFechar={() => setSobreposicao({ tipo: 'nenhuma' })}
-        />
-      ) : null}
+        {arte !== null ? (
+          <TrocaDeArte
+            key="arte"
+            entrada={arte.entrada}
+            onEscolher={(printingId, imagem) => {
+              alterar((atual) =>
+                escolherImpressao(atual, arte.zona, arte.entrada.carta.chave, printingId, imagem),
+              )
+              fecharSobreposicao()
+            }}
+            onFechar={fecharSobreposicao}
+          />
+        ) : null}
+      </AnimatePresence>
     </section>
   )
 }

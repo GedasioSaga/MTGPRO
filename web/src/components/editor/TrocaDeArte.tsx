@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { ReactElement } from 'react'
 import { GaleriaDeImpressoes } from '../card/GaleriaDeImpressoes'
+import { CabecalhoDoModal, ModalVidro } from './ModalVidro'
 import type { EntradaDeck } from './deckModel'
 
 export interface TrocaDeArteProps {
@@ -37,47 +38,35 @@ export function TrocaDeArte({ entrada, onEscolher, onFechar }: TrocaDeArteProps)
   }, [onFechar])
 
   return (
-    <div
-      className="editor-sobreposicao"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Artes de ${entrada.carta.nome}`}
-    >
-      <div className="editor-painel">
-        <header className="flex items-center gap-3 border-b border-edge-hair px-5 py-3">
-          <h2 className="caps text-[13px] tracking-wide-caps text-ink-strong">
-            {entrada.carta.nome}
-          </h2>
-          <button
-            type="button"
-            onClick={onFechar}
-            className="metal-plate caps ml-auto cursor-pointer rounded-md px-4 py-2 text-[11px] text-ink hover:brightness-125"
-          >
-            Fechar
-          </button>
-        </header>
+    <ModalVidro rotulo={`Artes de ${entrada.carta.nome}`}>
+      <CabecalhoDoModal
+        titulo={
+          <div className="editor-modal__titulos">
+            <h2 className="editor-modal__titulo">{entrada.carta.nome}</h2>
+            <p className="editor-modal__apoio">
+              Trocar a arte não troca a carta: as cópias continuam contando como uma só.
+            </p>
+          </div>
+        }
+        onFechar={onFechar}
+      />
 
-        {/* Coluna que cede altura em vez de rolar: quem rola é a grade da
-            galeria, senão o índice de coleções sai da tela justo quando é ele
-            que está sendo usado para navegar. */}
-        <div className="flex min-h-0 flex-1 flex-col gap-3 px-5 py-4">
-          <p className="text-[11.5px] text-ink-faint">
-            Trocar a arte não troca a carta: as cópias continuam contando como uma só.
-          </p>
-
-          <GaleriaDeImpressoes
-            oracleId={entrada.carta.oracleId}
-            nome={entrada.carta.nome}
-            selecionadaId={entrada.printingId}
-            variante="painel"
-            opcaoPadrao={{
-              rotulo: 'arte padrão',
-              onEscolher: () => onEscolher(null, null),
-            }}
-            onEscolher={(impressao) => onEscolher(impressao.printingId, impressao.imageNormal)}
-          />
-        </div>
+      {/* Coluna que cede altura em vez de rolar: quem rola é a grade da
+          galeria, senão o índice de coleções sai da tela justo quando é ele
+          que está sendo usado para navegar. */}
+      <div className="editor-modal__corpo">
+        <GaleriaDeImpressoes
+          oracleId={entrada.carta.oracleId}
+          nome={entrada.carta.nome}
+          selecionadaId={entrada.printingId}
+          variante="painel"
+          opcaoPadrao={{
+            rotulo: 'arte padrão',
+            onEscolher: () => onEscolher(null, null),
+          }}
+          onEscolher={(impressao) => onEscolher(impressao.printingId, impressao.imageNormal)}
+        />
       </div>
-    </div>
+    </ModalVidro>
   )
 }

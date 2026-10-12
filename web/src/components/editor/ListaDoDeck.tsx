@@ -1,25 +1,47 @@
 import { clsx } from 'clsx'
-import { useState } from 'react'
-import type { ReactElement } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { memo, useEffect, useRef, useState } from 'react'
+import type { CSSProperties, ReactElement } from 'react'
+import type { Transition, Variants } from 'motion/react'
+import { Botao, Seletor, useMovimentoReduzido } from '../../design/moderno'
+import type { OpcaoSeletor } from '../../design/moderno'
 import { ManaCost } from '../card/ManaCost'
+import type { CardSummary } from '../../net/api'
 import type { Baralho, CartaCatalogo, EntradaDeck, Zona } from './deckModel'
 import { agruparPorTipo, totalDaZona } from './deckModel'
-import type { CardSummary } from '../../net/api'
 import { TIPO_CATALOGO, aceitaTipo, cargaAtual, encerrarArraste, iniciarArraste } from './arrastarCarta'
+import { direcaoDaMudanca, rotuloDoGrupo, textoDoTotal } from './editorVisual'
+import { IconeMais, IconeMenos } from './icones'
+
+/** A última carta que entrou no baralho, para a linha dela se anunciar. */
+export interface UltimaAdicao {
+  chave: string
+  zona: Zona
+  /** Cresce a cada adição: a mesma carta adicionada de novo brilha de novo. */
+  marca: number
+}
 
 export interface ListaDoDeckProps {
   baralho: Baralho
-  /** Chaves com alguma violação — o ponto vermelho na linha. */
+  /** Mínimo (ou exato) do formato, para o "36 de 60 cartas". */
+  alvo: number
+  /** Chaves com alguma violação — o contorno vermelho na linha. */
   chavesComProblema: ReadonlySet<string>
   exigeComandante: boolean
   onAdicionar: (zona: Zona, chave: string) => void
   onRemover: (zona: Zona, chave: string) => void
   onMover: (de: Zona, para: Zona, chave: string) => void
   onEscolherArte: (zona: Zona, entrada: EntradaDeck) => void
-  /** Carta sob o cursor, para a coluna da direita desenhar a previa. */
+  /** Carta sob o cursor, para a coluna da direita pôr em foco. */
   onPreview?: (carta: CartaCatalogo | null) => void
-  /** Carta do catalogo SOLTA aqui: soltar no baralho adiciona. */
+  /** Carta do catálogo SOLTA aqui: soltar no baralho adiciona. */
   onSoltarCarta?: (carta: CardSummary, zona: Zona) => void
+  ultimaAdicao?: UltimaAdicao | null
+  /** Ações do estado vazio: as mesmas "Texto" e "Meus baralhos" da barra. */
+  onAbrirTexto?: () => void
+  onAbrirSalvos?: () => void
+  className?: string
+  style?: CSSProperties
 }
 
 /**
@@ -32,10 +54,28 @@ export interface ListaDoDeckProps {
  */
 export type ModoDeVista = 'lista' | 'grade'
 
-const VISTAS: readonly { valor: ModoDeVista; rotulo: string; dica: string }[] = [
+const VISTAS: readonly OpcaoSeletor<ModoDeVista>[] = [
   { valor: 'lista', rotulo: 'Lista', dica: 'Denso: nome, custo e quantidade' },
   { valor: 'grade', rotulo: 'Grade', dica: 'Artes empilhadas por tipo, como o Arena' },
 ]
+
+/** `--mod-ease-out` e `--mod-ease-in-out` da base. */
+const EASE_OUT = [0.23, 1, 0.32, 1] as const
+const EASE_IN_OUT = [0.77, 0, 0.175, 1] as const
+
+/**
+ * A linha nova entra deslizando do lado do catálogo (a esquerda, de onde a
+ * carta veio) e as vizinhas abrem espaço com `layout`: o olho vê ONDE ela
+ * caiu no grupo. Entrar é `ease-out`; abrir espaço é movimento dentro da tela,
+ * `ease-in-out`. Sair é mais rápido que entrar.
+ */
+const TRANSICAO_LINHA: Transition = {
+  duration: 0.24,
+  ease: EASE_OUT,
+  layout: { duration: 0.22, ease: EASE_IN_OUT },
+}
+const SAIDA_LINHA: Transition = { duration: 0.14, ease: EASE_OUT }
+const FADE: Transition = { duration: 0.16, ease: 'easeOut' }
 
 /**
  * O baralho em construção, agrupado por tipo.
@@ -44,9 +84,14 @@ const VISTAS: readonly { valor: ModoDeVista; rotulo: string; dica: string }[] = 
  * e pelo mesmo motivo: a pergunta que se faz olhando a lista é "tenho criatura
  * de menos?", não "tenho verde de menos?" — essa outra o painel de análise
  * responde melhor com a curva e a identidade.
+ *
+ * `memo` porque passar o mouse pela busca troca a carta em foco no editor, e
+ * re-renderizar esta lista a cada linha atravessada faria o `layout` medir
+ * todas as linhas à toa.
  */
-export function ListaDoDeck({
+export const ListaDoDeck = memo(function ListaDoDeck({
   baralho,
+  alvo,
   chavesComProblema,
   exigeComandante,
   onAdicionar,
@@ -55,15 +100,28 @@ export function ListaDoDeck({
   onEscolherArte,
   onPreview,
   onSoltarCarta,
+  ultimaAdicao = null,
+  onAbrirTexto,
+  onAbrirSalvos,
+  className,
+  style,
 }: ListaDoDeckProps): ReactElement {
   const [modo, setModo] = useState<ModoDeVista>('lista')
   /** Cursor sobre a coluna, arrastando algo do catalogo. */
   const [alvoDeSolta, setAlvoDeSolta] = useState(false)
   const totalPrincipal = totalDaZona(baralho.principal) + (baralho.comandante === null ? 0 : 1)
+  const grupos = agruparPorTipo(baralho.principal)
+
+  const acoes = { onAdicionar, onRemover, onMover, onEscolherArte, onPreview }
 
   return (
     <section
-      className={clsx('editor-coluna', alvoDeSolta && 'editor-solta-ativa')}
+      className={clsx(
+        'mod-vidro editor-painel editor-baralho-painel',
+        alvoDeSolta && 'editor-solta-ativa',
+        className,
+      )}
+      style={style}
       aria-label="Cartas do baralho"
       onDragOver={(e) => {
         if (onSoltarCarta === undefined || !aceitaTipo(e, TIPO_CATALOGO)) return
@@ -87,130 +145,94 @@ export function ListaDoDeck({
         encerrarArraste()
       }}
     >
-      <header className="editor-coluna-topo">
-        <h2 className="caps text-hud text-ink-muted">Baralho</h2>
-        <span className="text-[11.5px] text-ink-faint" data-testid="editor-total">
-          {totalPrincipal} carta(s)
-          {baralho.reserva.length > 0 ? ` · reserva ${totalDaZona(baralho.reserva)}` : ''}
+      <header className="editor-painel__topo">
+        <h2 className="editor-painel__titulo">Baralho</h2>
+        <span className="editor-painel__conta" data-testid="editor-total">
+          {textoDoTotal(totalPrincipal, alvo, totalDaZona(baralho.reserva))}
         </span>
-        <div className="metal-well ml-auto flex gap-0.5 rounded-md p-0.5" role="radiogroup" aria-label="Como ver o baralho">
-          {VISTAS.map((v) => (
-            <button
-              key={v.valor}
-              type="button"
-              role="radio"
-              aria-checked={modo === v.valor}
-              title={v.dica}
-              onClick={() => setModo(v.valor)}
-              className={clsx(
-                'cursor-pointer rounded-sm px-2 py-0.5 text-[10.5px] font-semibold',
-                'transition-[background-color,color] duration-[var(--duration-micro)]',
-                modo === v.valor
-                  ? 'bg-accent text-ink-inverse'
-                  : 'text-ink-muted hover:bg-white/8 hover:text-ink-strong',
-              )}
-            >
-              {v.rotulo}
-            </button>
-          ))}
-        </div>
+        <Seletor
+          rotulo="Como ver o baralho"
+          opcoes={VISTAS}
+          valor={modo}
+          onEscolher={setModo}
+          compacto
+          className="editor-painel__direita"
+        />
       </header>
 
-      <div className="editor-rolagem">
-        {modo === 'grade' ? (
-          <GradeDoDeck
-            baralho={baralho}
-            chavesComProblema={chavesComProblema}
-            onEscolherArte={onEscolherArte}
-            onPreview={onPreview}
-          />
-        ) : (
-        <>
-        {exigeComandante ? (
-          <div className="editor-grupo">
-            <h3 className="editor-grupo-titulo">
-              Comandante
-              <span className="editor-grupo-total">{baralho.comandante === null ? 0 : 1}</span>
-            </h3>
-            {baralho.comandante === null ? (
-              <p className="px-4 pb-2 text-[11.5px] text-ink-faint">
-                Nenhum declarado. Use ★ numa criatura lendária da busca.
-              </p>
-            ) : (
-              <Linha
-                entrada={baralho.comandante}
+      {modo === 'grade' ? (
+        <div className="editor-rolagem editor-vista" key="grade">
+          {grupos.length === 0 && baralho.comandante === null ? (
+            <EstadoVazio onAbrirTexto={onAbrirTexto} onAbrirSalvos={onAbrirSalvos} />
+          ) : (
+            <GradeDoDeck
+              baralho={baralho}
+              chavesComProblema={chavesComProblema}
+              onEscolherArte={onEscolherArte}
+              onPreview={onPreview}
+            />
+          )}
+        </div>
+      ) : (
+        <motion.div layoutScroll className="editor-rolagem editor-vista" key="lista">
+          <AnimatePresence initial={false}>
+            {exigeComandante ? (
+              <Grupo
+                key="comandante"
+                titulo="Comandante"
+                total={baralho.comandante === null ? 0 : 1}
+                entradas={baralho.comandante === null ? [] : [baralho.comandante]}
                 zona="comandante"
-                comProblema={chavesComProblema.has(baralho.comandante.carta.chave)}
-                onAdicionar={onAdicionar}
-                onRemover={onRemover}
-                onMover={onMover}
-                onEscolherArte={onEscolherArte}
-                onPreview={onPreview}
+                chavesComProblema={chavesComProblema}
+                ultimaAdicao={ultimaAdicao}
+                acoes={acoes}
+                vazio="Nenhum declarado. Use ★ numa criatura lendária da busca."
               />
-            )}
-          </div>
-        ) : null}
+            ) : null}
 
-        {baralho.principal.length === 0 ? (
-          <p className="px-4 py-4 text-[12.5px] text-ink-muted">
-            Baralho vazio. Busque uma carta à esquerda e clique em <strong>+</strong>.
-          </p>
-        ) : (
-          agruparPorTipo(baralho.principal).map((grupo) => (
-            <div key={grupo.tipo} className="editor-grupo">
-              <h3 className="editor-grupo-titulo">
-                {grupo.tipo}
-                <span className="editor-grupo-total">{totalDaZona(grupo.entradas)}</span>
-              </h3>
-              {grupo.entradas.map((entrada) => (
-                <Linha
-                  key={entrada.carta.chave}
-                  entrada={entrada}
-                  zona="principal"
-                  comProblema={chavesComProblema.has(entrada.carta.chave)}
-                  onAdicionar={onAdicionar}
-                  onRemover={onRemover}
-                  onMover={onMover}
-                  onEscolherArte={onEscolherArte}
-                onPreview={onPreview}
-                />
-              ))}
-            </div>
-          ))
-        )}
-
-        {baralho.reserva.length > 0 ? (
-          <div className="editor-grupo">
-            <h3 className="editor-grupo-titulo">
-              Reserva
-              <span className="editor-grupo-total">{totalDaZona(baralho.reserva)}</span>
-            </h3>
-            {baralho.reserva.map((entrada) => (
-              <Linha
-                key={entrada.carta.chave}
-                entrada={entrada}
-                zona="reserva"
-                comProblema={chavesComProblema.has(entrada.carta.chave)}
-                onAdicionar={onAdicionar}
-                onRemover={onRemover}
-                onMover={onMover}
-                onEscolherArte={onEscolherArte}
-                onPreview={onPreview}
+            {grupos.map((grupo) => (
+              <Grupo
+                key={grupo.tipo}
+                titulo={rotuloDoGrupo(grupo.tipo)}
+                total={totalDaZona(grupo.entradas)}
+                entradas={grupo.entradas}
+                zona="principal"
+                chavesComProblema={chavesComProblema}
+                ultimaAdicao={ultimaAdicao}
+                acoes={acoes}
               />
             ))}
-          </div>
-        ) : null}
-        </>
-        )}
+
+            {baralho.reserva.length > 0 ? (
+              <Grupo
+                key="reserva"
+                titulo="Reserva"
+                total={totalDaZona(baralho.reserva)}
+                entradas={baralho.reserva}
+                zona="reserva"
+                chavesComProblema={chavesComProblema}
+                ultimaAdicao={ultimaAdicao}
+                acoes={acoes}
+              />
+            ) : null}
+          </AnimatePresence>
+
+          {baralho.principal.length === 0 ? (
+            <EstadoVazio onAbrirTexto={onAbrirTexto} onAbrirSalvos={onAbrirSalvos} />
+          ) : null}
+        </motion.div>
+      )}
+
+      {/* Feedback do destino durante a pausa antes de soltar: diz o que soltar
+          FAZ, não só que dá para soltar. */}
+      <div className="editor-dica-solta" aria-hidden="true">
+        <span className="editor-dica-solta__rotulo">Solte para adicionar ao baralho</span>
       </div>
     </section>
   )
-}
+})
 
-interface LinhaProps {
-  entrada: EntradaDeck
-  zona: Zona
-  comProblema: boolean
+interface AcoesDaLinha {
   onAdicionar: (zona: Zona, chave: string) => void
   onRemover: (zona: Zona, chave: string) => void
   onMover: (de: Zona, para: Zona, chave: string) => void
@@ -218,10 +240,87 @@ interface LinhaProps {
   onPreview?: (carta: CartaCatalogo | null) => void
 }
 
+interface GrupoProps {
+  titulo: string
+  total: number
+  entradas: readonly EntradaDeck[]
+  zona: Zona
+  chavesComProblema: ReadonlySet<string>
+  ultimaAdicao: UltimaAdicao | null
+  acoes: AcoesDaLinha
+  /** Texto quando o grupo existe mas está vazio (só o comandante). */
+  vazio?: string
+}
+
+/** Um grupo do baralho: cabeçalho que gruda no topo e as linhas. */
+function Grupo({
+  titulo,
+  total,
+  entradas,
+  zona,
+  chavesComProblema,
+  ultimaAdicao,
+  acoes,
+  vazio,
+}: GrupoProps): ReactElement {
+  const reduzido = useMovimentoReduzido()
+  return (
+    <motion.div
+      layout="position"
+      className="editor-grupo"
+      initial={reduzido ? { opacity: 0 } : { opacity: 0, x: -14 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, transition: reduzido ? FADE : SAIDA_LINHA }}
+      transition={reduzido ? FADE : TRANSICAO_LINHA}
+    >
+      <h3 className="editor-grupo-titulo">
+        {titulo}
+        <span className="editor-grupo-total">{total}</span>
+      </h3>
+      {entradas.length === 0 && vazio !== undefined ? (
+        <p className="editor-grupo-vazio">{vazio}</p>
+      ) : (
+        <ul className="editor-grupo__linhas">
+          <AnimatePresence initial={false}>
+            {entradas.map((entrada) => (
+              <Linha
+                key={entrada.carta.chave}
+                entrada={entrada}
+                zona={zona}
+                comProblema={chavesComProblema.has(entrada.carta.chave)}
+                marca={
+                  ultimaAdicao !== null &&
+                  ultimaAdicao.chave === entrada.carta.chave &&
+                  ultimaAdicao.zona === zona
+                    ? ultimaAdicao.marca
+                    : null
+                }
+                reduzido={reduzido}
+                {...acoes}
+              />
+            ))}
+          </AnimatePresence>
+        </ul>
+      )}
+    </motion.div>
+  )
+}
+
+interface LinhaProps extends AcoesDaLinha {
+  entrada: EntradaDeck
+  zona: Zona
+  comProblema: boolean
+  /** Marca da última adição, quando foi ESTA carta; senão `null`. */
+  marca: number | null
+  reduzido: boolean
+}
+
 function Linha({
   entrada,
   zona,
   comProblema,
+  marca,
+  reduzido,
   onAdicionar,
   onRemover,
   onMover,
@@ -233,98 +332,205 @@ function Linha({
   // A impressao escolhida vence a padrao: quem trocou a arte quer VER a arte
   // que escolheu, tanto na miniatura quanto na previa.
   const miniatura = entrada.imagemEscolhida ?? carta.imageArtCrop
+  const linhaRef = useRef<HTMLDivElement | null>(null)
+
+  // Carta que acabou de entrar e caiu fora da vista: a lista rola até ela.
+  // `nearest` não mexe em nada quando a linha já está à mostra.
+  useEffect(() => {
+    if (marca === null) return
+    linhaRef.current?.scrollIntoView({ block: 'nearest', behavior: reduzido ? 'auto' : 'smooth' })
+  }, [marca, reduzido])
 
   return (
-    <div
-      className={clsx('editor-linha-deck', comProblema && 'editor-linha-ilegal')}
-      draggable
-      onDragStart={(e) =>
-        iniciarArraste(e, { origem: 'deck', zona, chave: carta.chave, nome: carta.nome })
-      }
-      onDragEnd={encerrarArraste}
-      onMouseEnter={() => onPreview?.(carta)}
-      onFocus={() => onPreview?.(carta)}
-      onMouseLeave={() => onPreview?.(null)}
-      onBlur={() => onPreview?.(null)}
+    <motion.li
+      layout="position"
+      className="editor-linha-casca"
+      initial={reduzido ? { opacity: 0 } : { opacity: 0, x: -14 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={reduzido ? { opacity: 0, transition: FADE } : { opacity: 0, x: -8, transition: SAIDA_LINHA }}
+      transition={reduzido ? FADE : TRANSICAO_LINHA}
     >
-      <span className="editor-quantidade" aria-label={`${entrada.quantidade} cópias`}>
-        {entrada.quantidade}
-      </span>
-
-      {miniatura === null ? (
-        <span className="editor-mini-vazia" aria-hidden />
-      ) : (
-        <img src={miniatura} alt="" loading="lazy" className="editor-mini" />
-      )}
-
-      <button
-        type="button"
-        title="Escolher a arte"
-        aria-label={`Escolher a arte de ${carta.nome}`}
-        onClick={() => onEscolherArte(zona, entrada)}
-        className="editor-nome"
+      {/* O arrasto nativo mora num `div` comum: o `motion.li` trata
+          `onDragStart` como gesto dele e o evento HTML nunca chegaria. */}
+      <div
+        ref={linhaRef}
+        className={clsx('editor-linha-deck', comProblema && 'editor-linha-ilegal')}
+        draggable
+        onDragStart={(e) =>
+          iniciarArraste(e, { origem: 'deck', zona, chave: carta.chave, nome: carta.nome })
+        }
+        onDragEnd={encerrarArraste}
+        onMouseEnter={() => onPreview?.(carta)}
+        onFocus={() => onPreview?.(carta)}
+        onMouseLeave={() => onPreview?.(null)}
+        onBlur={() => onPreview?.(null)}
       >
-        <span className="truncate">{carta.nome}</span>
-        {carta.playable ? null : (
-          <span className="shrink-0 text-[#c9a227]" title={carta.unsupportedReason ?? 'sem regras'}>
-            ⚠
-          </span>
+        {marca !== null ? <span key={marca} className="editor-linha__brilho" aria-hidden="true" /> : null}
+
+        <Quantidade valor={entrada.quantidade} reduzido={reduzido} />
+
+        {miniatura === null ? (
+          <span className="editor-mini editor-mini--vazia" aria-hidden />
+        ) : (
+          <img src={miniatura} alt="" loading="lazy" className="editor-mini" />
         )}
-        {/*
-          O nome SEMPRE foi o botão que abre a galeria de impressões, e nada
-          na tela dizia isso — um critic de contexto fresco comparou o editor
-          com a coleção do Magic Online e apontou "não dá para ver as outras
-          versões" como o maior vão, sem saber que o recurso já existia.
-          Recurso invisível é recurso que não existe.
 
-          Fica `aria-hidden` porque o botão que o contém já se anuncia por
-          `aria-label` ("Escolher a arte de X"): quem usa leitor de tela nunca
-          teve esse problema, e ler o glifo de novo só repetiria a informação.
-        */}
-        <span className="editor-tem-artes" aria-hidden>
-          ⧉
-        </span>
-      </button>
-
-      <ManaCost cost={carta.manaCost} size="12px" className="shrink-0" />
-
-      <div className="editor-acoes">
         <button
           type="button"
-          aria-label={`Remover uma cópia de ${carta.nome}`}
-          title="Remover uma cópia"
-          onClick={() => onRemover(zona, carta.chave)}
-          className="editor-botao-mini"
+          title="Escolher a arte"
+          aria-label={`Escolher a arte de ${carta.nome}`}
+          onClick={() => onEscolherArte(zona, entrada)}
+          className="editor-nome"
         >
-          −
+          <span className="truncate">{carta.nome}</span>
+          {carta.playable ? null : (
+            <span className="editor-nome__aviso" title={carta.unsupportedReason ?? 'sem regras'}>
+              ⚠
+            </span>
+          )}
+          {/*
+            O nome SEMPRE foi o botão que abre a galeria de impressões, e nada
+            na tela dizia isso — um critic de contexto fresco comparou o editor
+            com a coleção do Magic Online e apontou "não dá para ver as outras
+            versões" como o maior vão, sem saber que o recurso já existia.
+            Recurso invisível é recurso que não existe.
+
+            Fica `aria-hidden` porque o botão que o contém já se anuncia por
+            `aria-label` ("Escolher a arte de X"): quem usa leitor de tela nunca
+            teve esse problema, e ler o glifo de novo só repetiria a informação.
+          */}
+          <span className="editor-tem-artes" aria-hidden>
+            ⧉
+          </span>
         </button>
-        {zona === 'comandante' ? null : (
-          <>
-            <button
-              type="button"
-              aria-label={`Adicionar uma cópia de ${carta.nome}`}
-              title="Adicionar uma cópia"
-              onClick={() => onAdicionar(zona, carta.chave)}
-              className="editor-botao-mini"
-            >
-              +
-            </button>
-            <button
-              type="button"
-              aria-label={
-                zona === 'reserva'
-                  ? `Mover ${carta.nome} para o deck principal`
-                  : `Mover ${carta.nome} para a reserva`
-              }
-              title={zona === 'reserva' ? 'Mover para o principal' : 'Mover para a reserva'}
-              onClick={() => onMover(zona, destino, carta.chave)}
-              className="editor-botao-mini"
-            >
-              {zona === 'reserva' ? '↑' : '↓'}
-            </button>
-          </>
-        )}
+
+        <ManaCost cost={carta.manaCost} size="13px" className="editor-linha-deck__custo" />
+
+        <div className="editor-linha-deck__acoes">
+          <button
+            type="button"
+            aria-label={`Remover uma cópia de ${carta.nome}`}
+            title="Remover uma cópia"
+            onClick={() => onRemover(zona, carta.chave)}
+            className="editor-icone mod-pressionavel"
+          >
+            <IconeMenos />
+          </button>
+          {zona === 'comandante' ? null : (
+            <>
+              <button
+                type="button"
+                aria-label={`Adicionar uma cópia de ${carta.nome}`}
+                title="Adicionar uma cópia"
+                onClick={() => onAdicionar(zona, carta.chave)}
+                className="editor-icone mod-pressionavel"
+              >
+                <IconeMais />
+              </button>
+              <button
+                type="button"
+                aria-label={
+                  zona === 'reserva'
+                    ? `Mover ${carta.nome} para o deck principal`
+                    : `Mover ${carta.nome} para a reserva`
+                }
+                title={zona === 'reserva' ? 'Mover para o principal' : 'Mover para a reserva'}
+                onClick={() => onMover(zona, destino, carta.chave)}
+                className="editor-icone editor-icone--texto mod-pressionavel"
+              >
+                {zona === 'reserva' ? '↑' : 'SB'}
+              </button>
+            </>
+          )}
+        </div>
       </div>
+    </motion.li>
+  )
+}
+
+/**
+ * Variações do número que rola: entra pelo lado para onde a contagem andou e
+ * sai pelo outro, como um odômetro. Curto (160 ms) porque somar cópia é gesto
+ * de dezenas de vezes por baralho.
+ */
+const ROLAGEM: Variants = {
+  entra: (direcao: number) => ({ opacity: 0, transform: `translateY(${direcao * 70}%)` }),
+  parado: { opacity: 1, transform: 'translateY(0%)' },
+  sai: (direcao: number) => ({ opacity: 0, transform: `translateY(${direcao * -70}%)` }),
+}
+const TRANSICAO_ROLAGEM: Transition = { duration: 0.16, ease: EASE_OUT }
+
+/** A pílula "4×" com o número que rola na direção da mudança. */
+function Quantidade({ valor, reduzido }: { valor: number; reduzido: boolean }): ReactElement {
+  // Ajuste de estado durante a renderização (padrão do React para "valor
+  // anterior"): a direção nasce no mesmo render em que o número muda.
+  const [historico, setHistorico] = useState({ valor, direcao: 0 })
+  if (historico.valor !== valor) {
+    setHistorico({ valor, direcao: direcaoDaMudanca(historico.valor, valor) })
+  }
+
+  return (
+    <span className="editor-qtd">
+      <span className="sr-only">{valor} cópias</span>
+      <span className="editor-qtd__pilha" aria-hidden="true">
+        {reduzido ? (
+          <span>{valor}×</span>
+        ) : (
+          <AnimatePresence initial={false} custom={historico.direcao}>
+            <motion.span
+              key={valor}
+              custom={historico.direcao}
+              variants={ROLAGEM}
+              initial="entra"
+              animate="parado"
+              exit="sai"
+              transition={TRANSICAO_ROLAGEM}
+            >
+              {valor}×
+            </motion.span>
+          </AnimatePresence>
+        )}
+      </span>
+    </span>
+  )
+}
+
+interface EstadoVazioProps {
+  onAbrirTexto?: () => void
+  onAbrirSalvos?: () => void
+}
+
+/**
+ * Baralho vazio é convite, não ausência: diz como começar e oferece os dois
+ * atalhos que já existem na barra (colar uma lista, abrir um salvo). As três
+ * cartas em silhueta se abrem em leque quando uma carta é arrastada para cá.
+ */
+function EstadoVazio({ onAbrirTexto, onAbrirSalvos }: EstadoVazioProps): ReactElement {
+  return (
+    <div className="editor-vazio">
+      <div className="editor-vazio__cartas" aria-hidden="true">
+        <span className="editor-vazio__carta" />
+        <span className="editor-vazio__carta" />
+        <span className="editor-vazio__carta" />
+      </div>
+      <p className="editor-vazio__titulo">Baralho vazio</p>
+      <p className="editor-vazio__texto">
+        Busque uma carta à esquerda e clique em <strong>+</strong>, ou arraste a linha para cá.
+      </p>
+      {onAbrirTexto !== undefined || onAbrirSalvos !== undefined ? (
+        <div className="editor-vazio__acoes">
+          {onAbrirTexto !== undefined ? (
+            <Botao tamanho="compacto" onClick={onAbrirTexto}>
+              Colar uma lista
+            </Botao>
+          ) : null}
+          {onAbrirSalvos !== undefined ? (
+            <Botao variante="fantasma" tamanho="compacto" onClick={onAbrirSalvos}>
+              Abrir um salvo
+            </Botao>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -357,14 +563,6 @@ function GradeDoDeck({
   const grupos = agruparPorTipo(baralho.principal)
   const comandante = baralho.comandante
 
-  if (grupos.length === 0 && comandante === null) {
-    return (
-      <p className="px-4 py-4 text-[12.5px] text-ink-muted">
-        Baralho vazio. Busque uma carta à esquerda e clique em <strong>+</strong>.
-      </p>
-    )
-  }
-
   return (
     <div className="editor-grade">
       {comandante === null ? null : (
@@ -380,7 +578,7 @@ function GradeDoDeck({
       {grupos.map((grupo) => (
         <PilhaDeArte
           key={grupo.tipo}
-          titulo={grupo.tipo}
+          titulo={rotuloDoGrupo(grupo.tipo)}
           entradas={grupo.entradas}
           zona="principal"
           chavesComProblema={chavesComProblema}
@@ -421,7 +619,7 @@ function PilhaDeArte({
 }: PilhaDeArteProps): ReactElement {
   return (
     <section className="editor-pilha" aria-label={`${titulo}, ${totalDaZona(entradas)} carta(s)`}>
-      <h3 className="editor-grupo-titulo">
+      <h3 className="editor-grupo-titulo editor-grupo-titulo--solto">
         {titulo}
         <span className="editor-grupo-total">{totalDaZona(entradas)}</span>
       </h3>
@@ -454,7 +652,7 @@ function PilhaDeArte({
                 // o nome é a única coisa que a identifica na pilha.
                 <span className="editor-pilha-sem-arte">{carta.nome}</span>
               ) : (
-                <img src={arte} alt="" loading="lazy" />
+                <img src={arte} alt="" loading="lazy" draggable={false} />
               )}
               {entrada.quantidade > 1 ? (
                 <span className="editor-pilha-qtd">×{entrada.quantidade}</span>

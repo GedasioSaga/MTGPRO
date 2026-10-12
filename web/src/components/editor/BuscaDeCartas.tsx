@@ -1,14 +1,20 @@
 import { clsx } from 'clsx'
+import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ReactElement } from 'react'
+import type { CSSProperties, ReactElement } from 'react'
+import type { Transition } from 'motion/react'
 import { fetchCardPage } from '../../net/api'
 import type { CardSummary, ColorMode } from '../../net/api'
+import { Seletor, estiloCascata, useMovimentoReduzido } from '../../design/moderno'
+import type { OpcaoSeletor } from '../../design/moderno'
 import { COLOR_CHIPS, toCardView } from '../hud/CardBrowser'
 import { CardModal } from '../card/CardModal'
 import { ManaCost } from '../card/ManaCost'
 import { chaveDaCarta } from './deckModel'
 import { TIPO_DECK, aceitaTipo, cargaAtual, encerrarArraste, iniciarArraste } from './arrastarCarta'
 import type { Zona } from './deckModel'
+import { tintaDaLetraDeMana } from './editorVisual'
+import { Chevron, IconeBusca, IconeFiltros, IconeMais, SetaDireita, SetaEsquerda } from './icones'
 
 /**
  * Resultados por página. Trinta linhas de texto cabem numa coluna de 1080px de
@@ -21,7 +27,7 @@ const ESPERA_MS = 260
 
 type FiltroJogavel = 'todas' | 'sim' | 'nao'
 
-const ABAS_JOGAVEL: readonly { valor: FiltroJogavel; rotulo: string }[] = [
+const ABAS_JOGAVEL: readonly OpcaoSeletor<FiltroJogavel>[] = [
   { valor: 'todas', rotulo: 'Todas' },
   { valor: 'sim', rotulo: 'Jogáveis' },
   { valor: 'nao', rotulo: 'Sem regras' },
@@ -55,6 +61,12 @@ const RARIDADES: readonly { valor: string; rotulo: string }[] = [
   { valor: 'mythic', rotulo: 'Mítica' },
 ]
 
+/** `--mod-ease-out` da base. */
+const EASE_OUT = [0.23, 1, 0.32, 1] as const
+/** Abrir os filtros empurra a lista: curto, e a altura é a única saída aqui. */
+const ABRIR_FILTROS: Transition = { duration: 0.22, ease: EASE_OUT }
+const FADE: Transition = { duration: 0.16, ease: 'easeOut' }
+
 export interface BuscaDeCartasProps {
   /** Cópias que o baralho inteiro já tem da carta, para a linha mostrar. */
   copiasDe: (chave: string) => number
@@ -63,11 +75,11 @@ export interface BuscaDeCartasProps {
   permiteComandante: boolean
   /**
    * Carta sob o cursor (ou sob o foco do teclado), para a coluna da direita
-   * desenhar a prévia. `null` quando o ponteiro sai da lista.
+   * pôr em foco. `null` quando o ponteiro sai da lista.
    *
-   * A prévia vive LÁ, e não num tooltip que segue o cursor, porque numa lista
-   * de 30 linhas o flutuante pisca a cada linha e tapa justamente as vizinhas
-   * que o jogador está comparando. É a divisão que o MTGO usa.
+   * A carta em foco vive LÁ, e não num tooltip que segue o cursor, porque numa
+   * lista de 30 linhas o flutuante pisca a cada linha e tapa justamente as
+   * vizinhas que o jogador está comparando. É a divisão que o MTGO usa.
    */
   onPreview?: (carta: CardSummary | null) => void
   /**
@@ -75,6 +87,8 @@ export interface BuscaDeCartasProps {
    * do deck. E o gesto inverso do arrastar-para-dentro.
    */
   onRemoverDoDeck?: (zona: Zona, chave: string) => void
+  className?: string
+  style?: CSSProperties
 }
 
 /**
@@ -91,7 +105,10 @@ export function BuscaDeCartas({
   permiteComandante,
   onPreview,
   onRemoverDoDeck,
+  className,
+  style,
 }: BuscaDeCartasProps): ReactElement {
+  const reduzido = useMovimentoReduzido()
   /** Cursor sobre a area, arrastando algo do baralho. */
   const [alvoDeDescarte, setAlvoDeDescarte] = useState(false)
   const [texto, setTexto] = useState('')
@@ -127,6 +144,11 @@ export function BuscaDeCartas({
   const [total, setTotal] = useState(0)
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
+  /**
+   * Páginas que já chegaram. Só a PRIMEIRA entra em cascata: a busca troca a
+   * lista dezenas de vezes por minuto, e animar cada troca seria atraso.
+   */
+  const [cargas, setCargas] = useState(0)
 
   /** Índice da carta aberta no painel; `null` = painel fechado. */
   const [aberta, setAberta] = useState<number | null>(null)
@@ -215,6 +237,7 @@ export function BuscaDeCartas({
         setItens(pagina.items)
         setTotal(pagina.total)
         setErro(null)
+        setCargas((n) => n + 1)
       })
       .catch((causa: unknown) => {
         if (controle.signal.aborted) return
@@ -253,10 +276,16 @@ export function BuscaDeCartas({
 
   const pagina = Math.floor(offset / POR_PAGINA) + 1
   const paginas = Math.max(1, Math.ceil(total / POR_PAGINA))
+  const cascata = cargas === 1
 
   return (
     <section
-      className={clsx('editor-coluna', alvoDeDescarte && 'editor-descarte-ativo')}
+      className={clsx(
+        'mod-vidro editor-painel editor-catalogo',
+        alvoDeDescarte && 'editor-descarte-ativo',
+        className,
+      )}
+      style={style}
       aria-label="Buscar cartas"
       onDragOver={(e) => {
         if (onRemoverDoDeck === undefined || !aceitaTipo(e, TIPO_DECK)) return
@@ -280,26 +309,46 @@ export function BuscaDeCartas({
         encerrarArraste()
       }}
     >
-      <header className="editor-coluna-topo">
-        <h2 className="caps text-hud text-ink-muted">Catálogo</h2>
-        <span className="text-[11.5px] text-ink-faint">
+      <header className="editor-painel__topo">
+        <h2 className="editor-painel__titulo">Catálogo</h2>
+        <span className="editor-painel__conta">
           {carregando ? 'buscando…' : `${total.toLocaleString('pt-BR')} resultado(s)`}
         </span>
       </header>
 
-      <div className="flex flex-col gap-3 border-b border-edge-hair px-4 py-3">
-        <input
-          type="search"
-          value={texto}
-          onChange={(evento) => setTexto(evento.target.value)}
-          placeholder="nome ou texto: dragon, counter target spell…"
-          autoComplete="off"
-          aria-label="Buscar por nome ou texto"
-          className="metal-well w-full rounded-md px-3 py-2 text-[13px] text-ink-strong outline-none placeholder:text-ink-faint focus:ring-1 focus:ring-accent/60"
-        />
+      <div className="editor-catalogo__controles">
+        <div className="editor-catalogo__busca">
+          <div className="editor-campo-busca">
+            <IconeBusca className="editor-campo-busca__icone" />
+            <input
+              type="search"
+              value={texto}
+              onChange={(evento) => setTexto(evento.target.value)}
+              placeholder="nome ou texto: dragon, counter target spell…"
+              autoComplete="off"
+              aria-label="Buscar por nome ou texto"
+              className="mod-campo editor-campo-busca__campo"
+            />
+          </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="flex gap-1" role="group" aria-label="Cor">
+          <button
+            type="button"
+            aria-expanded={filtrosAbertos}
+            aria-controls="editor-filtros"
+            onClick={() => setFiltrosAbertos((v) => !v)}
+            className={clsx(
+              'editor-botao-filtros mod-pressionavel',
+              (ativos > 0 || filtrosAbertos) && 'editor-botao-filtros--ativo',
+            )}
+          >
+            <IconeFiltros className="editor-botao-filtros__icone" />
+            Filtros
+            {ativos > 0 ? <span className="editor-botao-filtros__selo">{ativos}</span> : null}
+          </button>
+        </div>
+
+        <div className="editor-catalogo__linha">
+          <div className="editor-cores" role="group" aria-label="Cor">
             {COLOR_CHIPS.map((chip) => {
               const ligado = cores.includes(chip.letter)
               return (
@@ -310,11 +359,10 @@ export function BuscaDeCartas({
                   title={chip.label}
                   onClick={() => alternarCor(chip.letter)}
                   className={clsx(
-                    'grid size-7 cursor-pointer place-items-center rounded-full text-[11px] font-semibold',
-                    'ring-1 ring-inset transition-[background-color,color] duration-[var(--duration-micro)]',
-                    ligado ? 'ring-accent/70' : 'ring-edge-hair hover:bg-white/8',
+                    'editor-cor mod-pressionavel',
+                    `editor-cor--${chip.letter.toLowerCase()}`,
+                    `editor-cor--tinta-${tintaDaLetraDeMana(chip.letter)}`,
                   )}
-                  style={ligado ? { background: chip.ink, color: '#16161b' } : { color: chip.ink }}
                 >
                   {chip.letter}
                 </button>
@@ -322,194 +370,189 @@ export function BuscaDeCartas({
             })}
           </div>
 
-          <div className="metal-well flex gap-1 rounded-md p-0.5" role="radiogroup" aria-label="Jogabilidade">
-            {ABAS_JOGAVEL.map((aba) => (
-              <button
-                key={aba.valor}
-                type="button"
-                role="radio"
-                aria-checked={jogavel === aba.valor}
-                onClick={() => setJogavel(aba.valor)}
-                className={clsx(
-                  'cursor-pointer rounded-sm px-2.5 py-1 text-[11px] font-semibold',
-                  'transition-[background-color,color] duration-[var(--duration-micro)]',
-                  jogavel === aba.valor
-                    ? 'bg-accent text-ink-inverse'
-                    : 'text-ink-muted hover:bg-white/8 hover:text-ink-strong',
-                )}
-              >
-                {aba.rotulo}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            aria-expanded={filtrosAbertos}
-            aria-controls="editor-filtros"
-            onClick={() => setFiltrosAbertos((v) => !v)}
-            className={clsx(
-              'ml-auto cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold',
-              'border transition-[background-color,color] duration-[var(--duration-micro)]',
-              ativos > 0 || filtrosAbertos
-                ? 'border-accent/60 text-accent-bright'
-                : 'border-edge-hair text-ink-muted hover:text-ink-strong',
-            )}
-          >
-            Filtros
-            {ativos > 0 ? (
-              <span className="ml-1.5 rounded-full bg-accent px-1.5 text-[10px] text-ink-inverse">
-                {ativos}
-              </span>
-            ) : null}
-          </button>
+          <Seletor
+            rotulo="Jogabilidade"
+            opcoes={ABAS_JOGAVEL}
+            valor={jogavel}
+            onEscolher={setJogavel}
+            compacto
+          />
         </div>
 
-        {filtrosAbertos ? (
-          <div id="editor-filtros" className="editor-filtros">
-            <label>
-              {/* Separado da busca de cima de propósito: procurar "flying" lá
-                  traz Flying Men pelo NOME, que não é o que quem procura
-                  habilidade quer. É a distinção entre a caixa larga e o `o:`
-                  do Scryfall. */}
-              <span className="editor-filtro-rotulo">No texto de regras</span>
-              <input
-                type="text"
-                value={oraculo}
-                onChange={(e) => setOraculo(e.target.value)}
-                placeholder="flying, draw a card, sacrifice…"
-                autoComplete="off"
-                className="metal-well w-full rounded-md px-2.5 py-1.5 text-[12px] text-ink-strong outline-none placeholder:text-ink-faint focus:ring-1 focus:ring-accent/60"
-              />
-            </label>
+        <AnimatePresence initial={false}>
+          {filtrosAbertos ? (
+            <motion.div
+              key="filtros"
+              id="editor-filtros"
+              className="editor-filtros-casca"
+              initial={reduzido ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={reduzido ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
+              exit={reduzido ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              transition={reduzido ? FADE : ABRIR_FILTROS}
+            >
+              <div className="editor-filtros">
+                <label className="editor-filtro">
+                  {/* Separado da busca de cima de propósito: procurar "flying" lá
+                      traz Flying Men pelo NOME, que não é o que quem procura
+                      habilidade quer. É a distinção entre a caixa larga e o `o:`
+                      do Scryfall. */}
+                  <span className="editor-filtro__rotulo">No texto de regras</span>
+                  <input
+                    type="text"
+                    value={oraculo}
+                    onChange={(e) => setOraculo(e.target.value)}
+                    placeholder="flying, draw a card, sacrifice…"
+                    autoComplete="off"
+                    className="mod-campo editor-campo-pequeno"
+                  />
+                </label>
 
-            <label>
-              <span className="editor-filtro-rotulo">Combinação de cores</span>
-              <select
-                value={modoCor}
-                onChange={(e) => setModoCor(e.target.value as ColorMode)}
-                className="metal-well w-full cursor-pointer rounded-md px-2.5 py-1.5 text-[12px] text-ink-strong outline-none focus:ring-1 focus:ring-accent/60"
-              >
-                <option value="intersects">Contém alguma das marcadas</option>
-                <option value="exactly">Exatamente estas cores</option>
-                <option value="including">Inclui estas, pode ter outras</option>
-                <option value="atmost">No máximo estas (incolor entra)</option>
-              </select>
-            </label>
-
-            <div>
-              <p className="editor-filtro-rotulo">Tipo</p>
-              <div className="flex flex-wrap gap-1">
-                {TIPOS.map((t) => {
-                  const ligado = tipos.includes(t.valor)
-                  return (
-                    <button
-                      key={t.valor}
-                      type="button"
-                      aria-pressed={ligado}
-                      onClick={() => alternarTipo(t.valor)}
-                      className={clsx('editor-chip', ligado && 'editor-chip-ligado')}
+                <label className="editor-filtro">
+                  <span className="editor-filtro__rotulo">Combinação de cores</span>
+                  <span className="editor-select">
+                    <select
+                      value={modoCor}
+                      onChange={(e) => setModoCor(e.target.value as ColorMode)}
+                      className="mod-campo editor-campo-pequeno editor-select__campo"
                     >
-                      {t.rotulo}
-                    </button>
-                  )
-                })}
+                      <option value="intersects">Contém alguma das marcadas</option>
+                      <option value="exactly">Exatamente estas cores</option>
+                      <option value="including">Inclui estas, pode ter outras</option>
+                      <option value="atmost">No máximo estas (incolor entra)</option>
+                    </select>
+                    <Chevron className="editor-select__chevron" />
+                  </span>
+                </label>
+
+                <div className="editor-filtro" role="group" aria-labelledby="editor-filtro-tipo">
+                  <p className="editor-filtro__rotulo" id="editor-filtro-tipo">
+                    Tipo
+                  </p>
+                  <div className="editor-chips">
+                    {TIPOS.map((t) => {
+                      const ligado = tipos.includes(t.valor)
+                      return (
+                        <button
+                          key={t.valor}
+                          type="button"
+                          aria-pressed={ligado}
+                          onClick={() => alternarTipo(t.valor)}
+                          className="editor-chip mod-pressionavel"
+                        >
+                          {t.rotulo}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="editor-filtro" role="group" aria-labelledby="editor-filtro-custo">
+                  {/* Custo EXATO, e o rótulo diz isso. A rota tem `mana_value_max`
+                      no `CardQuery` mas o fixa em `None`, então "até N" não existe
+                      do lado do cliente — oferecer o botão seria filtro que mente. */}
+                  <p className="editor-filtro__rotulo" id="editor-filtro-custo">
+                    Custo de mana (exato)
+                  </p>
+                  <div className="editor-chips">
+                    {CUSTOS.map((n) => {
+                      const ligado = custo === n
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          aria-pressed={ligado}
+                          onClick={() => setCusto(ligado ? null : n)}
+                          className="editor-chip editor-chip--numero mod-pressionavel"
+                        >
+                          {n}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="editor-filtro" role="group" aria-labelledby="editor-filtro-raridade">
+                  <p className="editor-filtro__rotulo" id="editor-filtro-raridade">
+                    Raridade
+                  </p>
+                  <div className="editor-chips">
+                    {RARIDADES.map((r) => {
+                      const ligado = raridade === r.valor
+                      return (
+                        <button
+                          key={r.valor}
+                          type="button"
+                          aria-pressed={ligado}
+                          onClick={() => setRaridade(ligado ? null : r.valor)}
+                          className="editor-chip mod-pressionavel"
+                        >
+                          {r.rotulo}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <label className="editor-filtro">
+                  {/* Subtipo não cabe em `type=`: `CardType` só tem os tipos
+                      maiores. A linha de tipo por substring é o que alcança
+                      "Dragon", "Equipment", "Saga". */}
+                  <span className="editor-filtro__rotulo">Subtipo ou linha de tipo</span>
+                  <input
+                    type="text"
+                    value={subtipo}
+                    onChange={(e) => setSubtipo(e.target.value)}
+                    placeholder="Dragon, Equipment, Saga…"
+                    autoComplete="off"
+                    className="mod-campo editor-campo-pequeno"
+                  />
+                </label>
+
+                <div className="editor-filtro editor-filtro--linha">
+                  <label className="editor-filtro editor-filtro--cresce">
+                    <span className="editor-filtro__rotulo">Coleção</span>
+                    <input
+                      type="text"
+                      value={colecao}
+                      onChange={(e) => setColecao(e.target.value)}
+                      placeholder="cmm, war, ltr…"
+                      autoComplete="off"
+                      maxLength={8}
+                      className="mod-campo editor-campo-pequeno"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={limparFiltros}
+                    disabled={ativos === 0}
+                    title={ativos === 0 ? 'Nenhum filtro ativo para limpar' : undefined}
+                    className="mod-botao mod-botao--fantasma editor-filtros__limpar"
+                  >
+                    Limpar filtros
+                  </button>
+                </div>
               </div>
-            </div>
-
-            <div>
-              {/* Custo EXATO, e o rótulo diz isso. A rota tem `mana_value_max`
-                  no `CardQuery` mas o fixa em `None`, então "até N" não existe
-                  do lado do cliente — oferecer o botão seria filtro que mente. */}
-              <p className="editor-filtro-rotulo">Custo de mana (exato)</p>
-              <div className="flex flex-wrap gap-1">
-                {CUSTOS.map((n) => {
-                  const ligado = custo === n
-                  return (
-                    <button
-                      key={n}
-                      type="button"
-                      aria-pressed={ligado}
-                      onClick={() => setCusto(ligado ? null : n)}
-                      className={clsx('editor-chip w-8 justify-center', ligado && 'editor-chip-ligado')}
-                    >
-                      {n === 7 ? '7' : n}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div>
-              <p className="editor-filtro-rotulo">Raridade</p>
-              <div className="flex flex-wrap gap-1">
-                {RARIDADES.map((r) => {
-                  const ligado = raridade === r.valor
-                  return (
-                    <button
-                      key={r.valor}
-                      type="button"
-                      aria-pressed={ligado}
-                      onClick={() => setRaridade(ligado ? null : r.valor)}
-                      className={clsx('editor-chip', ligado && 'editor-chip-ligado')}
-                    >
-                      {r.rotulo}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            <label>
-              {/* Subtipo não cabe em `type=`: `CardType` só tem os tipos
-                  maiores. A linha de tipo por substring é o que alcança
-                  "Dragon", "Equipment", "Saga". */}
-              <span className="editor-filtro-rotulo">Subtipo ou linha de tipo</span>
-              <input
-                type="text"
-                value={subtipo}
-                onChange={(e) => setSubtipo(e.target.value)}
-                placeholder="Dragon, Equipment, Saga…"
-                autoComplete="off"
-                className="metal-well w-full rounded-md px-2.5 py-1.5 text-[12px] text-ink-strong outline-none placeholder:text-ink-faint focus:ring-1 focus:ring-accent/60"
-              />
-            </label>
-
-            <div className="flex items-end gap-2">
-              <label className="flex-1">
-                <span className="editor-filtro-rotulo">Coleção</span>
-                <input
-                  type="text"
-                  value={colecao}
-                  onChange={(e) => setColecao(e.target.value)}
-                  placeholder="cmm, war, ltr…"
-                  autoComplete="off"
-                  maxLength={8}
-                  className="metal-well w-full rounded-md px-2.5 py-1.5 text-[12px] text-ink-strong outline-none placeholder:text-ink-faint focus:ring-1 focus:ring-accent/60"
-                />
-              </label>
-              <button
-                type="button"
-                onClick={limparFiltros}
-                disabled={ativos === 0}
-                className="editor-chip disabled:cursor-default disabled:opacity-35"
-              >
-                Limpar
-              </button>
-            </div>
-          </div>
-        ) : null}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
 
-      <div className="editor-rolagem" data-testid="editor-resultados">
+      <div className="editor-rolagem editor-catalogo__resultados" data-testid="editor-resultados">
         {erro !== null ? (
-          <p className="px-4 py-3 text-[12.5px] text-ink-muted">
+          <p className="editor-aviso-lista editor-aviso-lista--erro" role="alert">
             Não deu para consultar o catálogo: {erro}. O <code>mtg-server</code> está no ar?
           </p>
         ) : itens.length === 0 && !carregando ? (
-          <p className="px-4 py-3 text-[12.5px] text-ink-muted">Nenhuma carta para esses filtros.</p>
+          <div className="editor-aviso-lista">
+            <p>Nenhuma carta para esses filtros.</p>
+            {ativos > 0 ? (
+              <button type="button" onClick={limparFiltros} className="mod-botao mod-botao--fantasma">
+                Limpar filtros
+              </button>
+            ) : null}
+          </div>
         ) : (
-          <ul className="m-0 list-none p-0">
+          <ul className="editor-resultados" aria-busy={carregando}>
             {itens.map((carta, indice) => {
               const chave = chaveDaCarta(carta.oracleId, carta.name)
               const copias = copiasDe(chave)
@@ -519,7 +562,8 @@ export function BuscaDeCartas({
               return (
                 <li
                   key={chave}
-                  className="editor-linha-busca"
+                  className={clsx('editor-linha-busca', cascata && 'mod-entrada')}
+                  style={cascata ? estiloCascata(indice) : undefined}
                   // A linha inteira é o gatilho, e não um botão "detalhes": num
                   // catálogo de 33 mil cartas o jogador abre dezenas por minuto,
                   // e um alvo de 16px por linha custa mais que a linha toda.
@@ -543,45 +587,44 @@ export function BuscaDeCartas({
                   onBlur={() => previa(null)}
                 >
                   {carta.imageArtCrop === null ? (
-                    <span className="editor-arte-vazia" aria-hidden />
+                    <span className="editor-arte-mini editor-arte-mini--vazia" aria-hidden />
                   ) : (
                     <img
                       src={carta.imageArtCrop}
                       alt=""
                       loading="lazy"
+                      draggable={false}
                       className="editor-arte-mini"
                     />
                   )}
 
-                  <div className="min-w-0">
-                    <div className="flex items-baseline gap-2">
-                      <span className="truncate text-[12.5px] font-semibold text-ink-strong" title={carta.name}>
+                  <div className="editor-linha-busca__info">
+                    <div className="editor-linha-busca__nome">
+                      <span className="truncate" title={carta.name}>
                         {carta.name}
                       </span>
-                      <ManaCost cost={carta.manaCost} size="13px" className="shrink-0" />
-                      {copias > 0 ? (
-                        <span className="ml-auto shrink-0 text-[11px] text-accent-bright">
-                          {copias}x no deck
-                        </span>
-                      ) : null}
+                      <ManaCost cost={carta.manaCost} size="14px" className="shrink-0" />
                     </div>
-                    <div className="flex items-center gap-2 text-[10.5px] text-ink-faint">
+                    <div className="editor-linha-busca__meta">
                       <span className="truncate" title={carta.typeLine}>
                         {carta.typeLine}
                       </span>
                       <span className="shrink-0">· {carta.setCode.toUpperCase()}</span>
                       {carta.playable ? null : (
                         <span
-                          className="shrink-0 text-[#c9a227]"
+                          className="editor-linha-busca__sem-regras"
                           title={carta.unsupportedReason ?? 'texto não compilado'}
                         >
                           · sem regras
                         </span>
                       )}
+                      {copias > 0 ? (
+                        <span className="editor-linha-busca__copias">{copias}x no deck</span>
+                      ) : null}
                     </div>
                   </div>
 
-                  <div className="editor-acoes">
+                  <div className="editor-linha-busca__acoes">
                     <button
                       type="button"
                       title="Adicionar ao deck principal"
@@ -592,9 +635,9 @@ export function BuscaDeCartas({
                         e.stopPropagation()
                         onAdicionar(carta, 'principal')
                       }}
-                      className="editor-botao-mini"
+                      className="editor-acao-linha editor-acao-linha--mais mod-pressionavel"
                     >
-                      +
+                      <IconeMais />
                     </button>
                     <button
                       type="button"
@@ -606,7 +649,7 @@ export function BuscaDeCartas({
                         e.stopPropagation()
                         onAdicionar(carta, 'reserva')
                       }}
-                      className="editor-botao-mini"
+                      className="editor-acao-linha editor-acao-linha--texto mod-pressionavel"
                     >
                       SB
                     </button>
@@ -616,12 +659,12 @@ export function BuscaDeCartas({
                         title="Tornar comandante"
                         aria-label={`Tornar ${carta.name} o comandante`}
                         onClick={(e) => {
-                        // Sem isto, somar ao deck abriria o painel junto:
-                        // o clique do botao sobe para a linha, que e o gatilho.
-                        e.stopPropagation()
-                        onAdicionar(carta, 'comandante')
-                      }}
-                        className="editor-botao-mini"
+                          // Sem isto, somar ao deck abriria o painel junto:
+                          // o clique do botao sobe para a linha, que e o gatilho.
+                          e.stopPropagation()
+                          onAdicionar(carta, 'comandante')
+                        }}
+                        className="editor-acao-linha editor-acao-linha--texto mod-pressionavel"
                       >
                         ★
                       </button>
@@ -634,27 +677,35 @@ export function BuscaDeCartas({
         )}
       </div>
 
-      <footer className="flex shrink-0 items-center justify-center gap-3 border-t border-edge-hair px-4 py-2.5">
+      <footer className="editor-paginacao">
         <button
           type="button"
           onClick={() => setOffset((valor) => Math.max(0, valor - POR_PAGINA))}
           disabled={offset === 0}
-          className="metal-plate caps cursor-pointer rounded-md px-3 py-1.5 text-[11px] text-ink disabled:cursor-default disabled:opacity-35"
+          aria-label="Página anterior"
+          title="Página anterior"
+          className="mod-botao mod-botao--secundario mod-botao--compacto editor-paginacao__botao"
         >
-          Anterior
+          <SetaEsquerda />
         </button>
-        <span className="text-[11.5px] text-ink-muted">
+        <span className="editor-paginacao__texto mod-numero">
           {pagina} / {paginas.toLocaleString('pt-BR')}
         </span>
         <button
           type="button"
           onClick={() => setOffset((valor) => (valor + POR_PAGINA < total ? valor + POR_PAGINA : valor))}
           disabled={offset + POR_PAGINA >= total}
-          className="metal-plate caps cursor-pointer rounded-md px-3 py-1.5 text-[11px] text-ink disabled:cursor-default disabled:opacity-35"
+          aria-label="Próxima página"
+          title="Próxima página"
+          className="mod-botao mod-botao--secundario mod-botao--compacto editor-paginacao__botao"
         >
-          Próxima
+          <SetaDireita />
         </button>
       </footer>
+
+      <div className="editor-dica-solta editor-dica-solta--remover" aria-hidden="true">
+        <span className="editor-dica-solta__rotulo">Solte para tirar do baralho</span>
+      </div>
 
       {aberta !== null && views[aberta] !== undefined ? (
         <CardModal

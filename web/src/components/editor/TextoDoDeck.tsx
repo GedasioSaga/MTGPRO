@@ -1,6 +1,7 @@
-import { clsx } from 'clsx'
 import { useEffect, useRef, useState } from 'react'
-import type { ReactElement } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
+import { Botao } from '../../design/moderno'
+import { CabecalhoDoModal, ModalVidro } from './ModalVidro'
 import type { Baralho } from './deckModel'
 import { analisarTexto, exportarTexto } from './deckText'
 import type { ErroDeLinha, LinhaDeDeck } from './deckText'
@@ -22,6 +23,11 @@ export interface TextoDoDeckProps {
 }
 
 type Aba = 'importar' | 'exportar'
+
+const ABAS: readonly { valor: Aba; rotulo: string }[] = [
+  { valor: 'importar', rotulo: 'Importar' },
+  { valor: 'exportar', rotulo: 'Exportar' },
+]
 
 /**
  * A porta de entrada e de saída do baralho em texto.
@@ -73,117 +79,143 @@ export function TextoDoDeck({ baralho, onImportar, onFechar }: TextoDoDeckProps)
     }
   }
 
+  /**
+   * Setas trocam de aba, como em qualquer lista de abas, e a troca é
+   * instantânea. O foco segue para a caixa de texto, como no clique: é lá que
+   * o jogador vai colar ou copiar.
+   */
+  function aoTeclarNasAbas(evento: ReactKeyboardEvent<HTMLDivElement>): void {
+    const indice = ABAS.findIndex((a) => a.valor === aba)
+    let destino: number
+    if (evento.key === 'ArrowRight') destino = (indice + 1) % ABAS.length
+    else if (evento.key === 'ArrowLeft') destino = (indice - 1 + ABAS.length) % ABAS.length
+    else if (evento.key === 'Home') destino = 0
+    else if (evento.key === 'End') destino = ABAS.length - 1
+    else return
+    evento.preventDefault()
+    setAba(ABAS[destino].valor)
+  }
+
+  const temProblema =
+    relatorio !== null && (relatorio.ausentes.length > 0 || relatorio.erros.length > 0)
+
   return (
-    <div
-      className="editor-sobreposicao"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Importar e exportar em texto"
-    >
-      <div className="editor-painel">
-        <header className="flex items-center gap-3 border-b border-edge-hair px-5 py-3">
-          <div className="metal-well flex gap-1 rounded-md p-0.5" role="tablist">
-            {(['importar', 'exportar'] as const).map((valor) => (
+    <ModalVidro rotulo="Importar e exportar em texto">
+      <CabecalhoDoModal
+        titulo="Texto do deck"
+        meio={
+          <div
+            className="editor-abas"
+            role="tablist"
+            aria-label="Importar ou exportar"
+            onKeyDown={aoTeclarNasAbas}
+          >
+            {ABAS.map((item) => (
               <button
-                key={valor}
+                key={item.valor}
                 type="button"
                 role="tab"
-                aria-selected={aba === valor}
-                onClick={() => setAba(valor)}
-                className={clsx(
-                  'caps cursor-pointer rounded-sm px-3 py-1.5 text-[11px] tracking-wide-caps',
-                  aba === valor ? 'bg-accent text-ink-inverse' : 'text-ink-muted hover:text-ink-strong',
-                )}
+                id={`editor-aba-${item.valor}`}
+                aria-selected={aba === item.valor}
+                aria-controls="editor-texto-painel"
+                tabIndex={aba === item.valor ? 0 : -1}
+                onClick={() => setAba(item.valor)}
+                className="editor-aba"
               >
-                {valor}
+                {item.rotulo}
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={onFechar}
-            className="metal-plate caps ml-auto cursor-pointer rounded-md px-4 py-2 text-[11px] text-ink hover:brightness-125"
-          >
-            Fechar
-          </button>
-        </header>
+        }
+        onFechar={onFechar}
+      />
 
-        {aba === 'importar' ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 px-5 py-4">
-            <p className="text-[12px] text-ink-muted">
-              Uma carta por linha: <code>4 Lightning Bolt</code>. Seções <code>Deck</code>,{' '}
-              <code>Sideboard</code> e <code>Commander</code> são reconhecidas; o sufixo de coleção
-              (<code>(M10) 133</code>) é ignorado, porque arte não muda a carta. As cartas
-              <strong> entram no baralho aberto</strong> — para começar do zero, use{' '}
-              <strong>Novo</strong> antes.
-            </p>
-            <textarea
-              ref={areaRef}
-              value={texto}
-              onChange={(evento) => setTexto(evento.target.value)}
-              spellCheck={false}
-              aria-label="Lista para importar"
-              className="metal-well min-h-0 flex-1 resize-none rounded-md px-3 py-2 font-mono text-[12.5px] text-ink-strong outline-none focus:ring-1 focus:ring-accent/60"
-              placeholder={'Deck\n4 Lightning Bolt\n20 Mountain\n\nSideboard\n2 Duress'}
-            />
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => void importar()}
-                disabled={importando || texto.trim().length === 0}
-                className="editor-acao editor-acao-primaria"
-              >
-                {importando ? 'importando…' : 'Importar'}
-              </button>
-              {falha !== null ? (
-                <span className="text-[12px] text-danger" data-testid="editor-falha-importacao">
-                  Nada foi importado: {falha}. O <code>mtg-server</code> está no ar?
-                </span>
-              ) : relatorio !== null ? (
-                <span className="text-[12px] text-ink-muted" data-testid="editor-relatorio">
-                  {relatorio.adicionadas} carta(s) adicionada(s)
-                  {relatorio.ausentes.length > 0 || relatorio.erros.length > 0
-                    ? ` · ${relatorio.ausentes.length + relatorio.erros.length} problema(s)`
-                    : ''}
-                </span>
-              ) : null}
-            </div>
-
-            {relatorio !== null && (relatorio.ausentes.length > 0 || relatorio.erros.length > 0) ? (
-              <div className="max-h-40 overflow-y-auto">
-                <ul className="editor-lista-erro">
-                  {relatorio.erros.map((erro) => (
-                    <li key={`linha-${erro.numero}`}>
-                      linha {erro.numero}: {erro.motivo} — <code>{erro.texto}</code>
-                    </li>
-                  ))}
-                  {relatorio.ausentes.map((nome) => (
-                    <li key={`ausente-${nome}`}>
-                      <code>{nome}</code> não existe no catálogo
-                    </li>
-                  ))}
-                </ul>
-              </div>
+      {aba === 'importar' ? (
+        <div
+          id="editor-texto-painel"
+          role="tabpanel"
+          aria-labelledby="editor-aba-importar"
+          className="editor-modal__corpo"
+        >
+          <p className="editor-modal__texto">
+            Uma carta por linha: <code>4 Lightning Bolt</code>. Seções <code>Deck</code>,{' '}
+            <code>Sideboard</code> e <code>Commander</code> são reconhecidas; o sufixo de coleção
+            (<code>(M10) 133</code>) é ignorado, porque arte não muda a carta. As cartas
+            <strong> entram no baralho aberto</strong> — para começar do zero, use{' '}
+            <strong>Novo</strong> antes.
+          </p>
+          <textarea
+            ref={areaRef}
+            value={texto}
+            onChange={(evento) => setTexto(evento.target.value)}
+            spellCheck={false}
+            aria-label="Lista para importar"
+            className="mod-campo editor-texto-area"
+            placeholder={'Deck\n4 Lightning Bolt\n20 Mountain\n\nSideboard\n2 Duress'}
+          />
+          <div className="editor-texto-acoes">
+            <Botao
+              variante="primario"
+              onClick={() => void importar()}
+              disabled={importando || texto.trim().length === 0}
+            >
+              {importando ? 'importando…' : 'Importar'}
+            </Botao>
+            {falha !== null ? (
+              <span className="editor-texto-falha" data-testid="editor-falha-importacao" role="alert">
+                Nada foi importado: {falha}. O <code>mtg-server</code> está no ar?
+              </span>
+            ) : relatorio !== null ? (
+              <span className="editor-texto-relatorio" data-testid="editor-relatorio" role="status">
+                {relatorio.adicionadas} carta(s) adicionada(s)
+                {temProblema
+                  ? ` · ${relatorio.ausentes.length + relatorio.erros.length} problema(s)`
+                  : ''}
+              </span>
+            ) : texto.trim().length === 0 ? (
+              <span className="editor-texto-relatorio">Cole a lista para habilitar.</span>
             ) : null}
           </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 px-5 py-4">
-            <p className="text-[12px] text-ink-muted">
-              Cole isto em qualquer editor de deck. Exportar duas vezes o mesmo baralho dá dois
-              textos idênticos.
-            </p>
-            <textarea
-              ref={areaRef}
-              value={saida}
-              readOnly
-              spellCheck={false}
-              aria-label="Lista para copiar"
-              onFocus={(evento) => evento.currentTarget.select()}
-              className="metal-well min-h-0 flex-1 resize-none rounded-md px-3 py-2 font-mono text-[12.5px] text-ink-strong outline-none"
-            />
-          </div>
-        )}
-      </div>
-    </div>
+
+          {relatorio !== null && temProblema ? (
+            <div className="editor-caixa-erro editor-texto-erros">
+              <ul className="editor-lista-erro">
+                {relatorio.erros.map((erro) => (
+                  <li key={`linha-${erro.numero}`}>
+                    linha {erro.numero}: {erro.motivo} — <code>{erro.texto}</code>
+                  </li>
+                ))}
+                {relatorio.ausentes.map((nome) => (
+                  <li key={`ausente-${nome}`}>
+                    <code>{nome}</code> não existe no catálogo
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <div
+          id="editor-texto-painel"
+          role="tabpanel"
+          aria-labelledby="editor-aba-exportar"
+          className="editor-modal__corpo"
+        >
+          <p className="editor-modal__texto">
+            Cole isto em qualquer editor de deck. Exportar duas vezes o mesmo baralho dá dois
+            textos idênticos.
+          </p>
+          <textarea
+            ref={areaRef}
+            value={saida}
+            readOnly
+            spellCheck={false}
+            aria-label="Lista para copiar"
+            onFocus={(evento) => evento.currentTarget.select()}
+            className="mod-campo editor-texto-area"
+          />
+        </div>
+      )}
+    </ModalVidro>
   )
 }
