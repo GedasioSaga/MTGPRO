@@ -1126,111 +1126,61 @@
   gap: calc(var(--sym) * 0.24);
 }
 
-.mtgc-sym {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: var(--sym);
-  height: var(--sym);
-  border-radius: 999px;
-  overflow: hidden;
+/*
+ * O disco vem da Mana font (`ms-cost`: 1.3em de diâmetro). Fixar a fonte do
+ * símbolo em --sym / 1.3 faz o disco medir exatamente --sym, o mesmo número
+ * que o resto do app já passava. Dois seletores para ganhar de `.ms-cost`,
+ * que redefine `font-size` com um só.
+ */
+.ms.mtgc-ms {
+  font-size: calc(var(--sym, 1.3em) / 1.3);
   flex: 0 0 auto;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-weight: 700;
-  font-size: calc(var(--sym) * 0.66);
-  line-height: 1;
-  color: #150e07;
-  /* Disco pleno, sem contorno: so uma sombra de contato para o simbolo nao
-     boiar sobre a placa. */
-  box-shadow:
-    inset 0 calc(var(--sym) * -0.1) calc(var(--sym) * 0.14) rgba(0, 0, 0, 0.22),
-    0 calc(var(--sym) * 0.03) calc(var(--sym) * 0.07) rgba(0, 0, 0, 0.45);
-  vertical-align: -0.12em;
+  /* `ms-0`..`ms-20` também são a margem inicial do Tailwind (`ms-3` = 12px),
+     gerada sempre que o nome aparece em algum fonte; e o pacote ainda força
+     `.ms-2 { margin-left: inherit !important }`. O símbolo não tem margem:
+     o espaço entre discos é o `gap` de `.mtgc-cost`. */
+  margin: 0 !important;
 }
 
-/* Glifo vazado em branco sobre o disco colorido. */
-.mtgc-sym--color,
-.mtgc-sym--split {
-  color: #ffffff;
+/* Energia e caos saem soltos no papel: o glifo ocupa o lugar do disco. A
+   largura fixa evita que a linha ande quando a fonte termina de carregar. */
+.ms.mtgc-ms--solto {
+  font-size: var(--sym, 1.3em);
+  width: 1em;
+  text-align: center;
 }
 
-.mtgc-sym__glyph {
-  position: relative;
-  width: 76%;
-  height: 76%;
-  display: block;
-  fill: currentColor;
-}
-
-.mtgc-sym__text {
-  position: relative;
-  transform: translateY(-2%);
-}
-
-/* Híbrido: um disco cortado na diagonal com um glifo em cada metade. */
-.mtgc-sym--split .mtgc-sym__half {
-  position: absolute;
-  inset: 0;
-}
-
-.mtgc-sym--split .mtgc-sym__half--a {
-  clip-path: polygon(0 0, 100% 0, 0 100%);
-}
-
-.mtgc-sym--split .mtgc-sym__half--b {
-  clip-path: polygon(100% 0, 100% 100%, 0 100%);
-}
-
-.mtgc-sym__mini {
-  position: absolute;
-  width: 42%;
-  height: 42%;
-  fill: currentColor;
-}
-
-/* Metade generica do hibrido monocolor: cinza com o numero em tinta escura. */
-.mtgc-sym__half--grey {
-  background: linear-gradient(180deg, #d7cfcc, #b3a8a4);
-}
-
-.mtgc-sym__mini--a {
-  top: 9%;
-  left: 9%;
-}
-
-.mtgc-sym__mini--b {
-  bottom: 9%;
-  right: 9%;
-}
-
-.mtgc-sym__miniText {
-  position: absolute;
-  color: #150e07;
-  top: 6%;
-  left: 12%;
-  font-size: calc(var(--sym) * 0.44);
-  line-height: 1;
-}
-
-.mtgc-sym--tap,
-.mtgc-sym--untap {
-  background: linear-gradient(180deg, #dcd6cf, #a49a90);
-}
-
-.mtgc-sym--generic,
-.mtgc-sym--variable,
-.mtgc-sym--colorless,
-.mtgc-sym--snow {
-  background: linear-gradient(180deg, #cdc6c3, #a9a09c);
-}
-
-.mtgc-sym--text {
+/* Símbolo que a fonte não tem (genérico acima de 20, `{3/W}`, texto solto):
+   o mesmo disco cinza de `ms-cost`, alargado para caber o texto. */
+.ms.mtgc-ms--texto {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: auto;
-  min-width: var(--sym);
-  padding-inline: calc(var(--sym) * 0.18);
-  border-radius: 999px;
-  font-size: calc(var(--sym) * 0.5);
-  background: linear-gradient(180deg, #d7cfcc, #b3a8a4);
+  min-width: 1.3em;
+  padding-inline: 0.22em;
+  font-family: var(--display, Georgia, 'Times New Roman', serif);
+  /* Peso e algarismo de forro iguais aos números da própria fonte (`ms-20`),
+     para "100" não parecer de outra família ao lado de "20". */
+  font-weight: 400;
+  font-variant-numeric: lining-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/*
+ * A Mana font publica só eot/woff/ttf/svg no @font-face, e sem font-display.
+ * Esta declaração vem depois da do pacote e, por ter os mesmos descritores,
+ * substitui a dele: woff2 (183 KB contra 398 KB do woff) e `block` explícito,
+ * para o glifo nunca aparecer na fonte reserva como um quadrado. O disco tem
+ * tamanho fixo, então a troca não mexe no layout.
+ */
+@font-face {
+  font-family: 'Mana';
+  src: url('../../../node_modules/mana-font/fonts/mana.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+  font-display: block;
 }
 
 /* --------------------------------------------------------------------- */

@@ -5,7 +5,9 @@
  */
 import type { CSSProperties } from 'react'
 import type { CardView, Defender } from '../../types/protocol'
-import { hashString } from '../../design/color'
+// Com extensão para o `node --test` conseguir carregar o parser de mana
+// (`simbolos.test.ts`): o Node não completa `.ts` sozinho como o Vite.
+import { hashString } from '../../design/color.ts'
 
 // ---------------------------------------------------------------------------
 // Cores
@@ -269,16 +271,23 @@ export const CARD_SIZES: Record<CardSize, SizeSpec> = {
 // ---------------------------------------------------------------------------
 
 export type ManaToken =
+  /** Número de mana genérico; inclui `½` e `∞`, que também são quantidade. */
   | { kind: 'generic'; text: string }
   | { kind: 'color'; color: ManaColor }
   | { kind: 'hybrid'; a: ManaColor; b: ManaColor }
   | { kind: 'monoHybrid'; generic: string; color: ManaColor }
   | { kind: 'phyrexian'; color: ManaColor }
+  /** `{W/U/P}`: híbrido que também aceita 2 de vida. */
+  | { kind: 'phyrexianHybrid'; a: ManaColor; b: ManaColor }
+  /** `{P}` solto, como o texto de regras fala do símbolo phyrexiano genérico. */
+  | { kind: 'phyrexianGeneric' }
   | { kind: 'colorless' }
   | { kind: 'snow' }
   | { kind: 'variable'; letter: string }
   | { kind: 'tap' }
   | { kind: 'untap' }
+  | { kind: 'energy' }
+  | { kind: 'chaos' }
   | { kind: 'text'; text: string }
 
 const MANA_COLOR_LETTERS: ReadonlySet<string> = new Set(['W', 'U', 'B', 'R', 'G'])
@@ -290,17 +299,25 @@ function asManaColor(letter: string): ManaColor | null {
 /** Interpreta o miolo de um símbolo, ou seja, o que está entre as chaves. */
 export function parseManaSymbol(body: string): ManaToken {
   const raw = body.trim().toUpperCase()
-  if (/^\d+$/.test(raw)) return { kind: 'generic', text: raw }
+  if (/^\d+$/.test(raw) || raw === '½' || raw === '∞') return { kind: 'generic', text: raw }
   if (raw === 'C') return { kind: 'colorless' }
   if (raw === 'S') return { kind: 'snow' }
   if (raw === 'T') return { kind: 'tap' }
   if (raw === 'Q') return { kind: 'untap' }
+  if (raw === 'E') return { kind: 'energy' }
+  if (raw === 'P') return { kind: 'phyrexianGeneric' }
+  if (raw === 'CHAOS') return { kind: 'chaos' }
   if (raw === 'X' || raw === 'Y' || raw === 'Z') return { kind: 'variable', letter: raw }
 
   const single = asManaColor(raw)
   if (single) return { kind: 'color', color: single }
 
   const parts = raw.split('/')
+  if (parts.length === 3 && parts[2] === 'P') {
+    const a = asManaColor(parts[0])
+    const b = asManaColor(parts[1])
+    if (a && b) return { kind: 'phyrexianHybrid', a, b }
+  }
   if (parts.length === 2) {
     const [left, right] = parts
     const leftColor = asManaColor(left)
