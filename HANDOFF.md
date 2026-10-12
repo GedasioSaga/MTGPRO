@@ -21,7 +21,7 @@ Entregar a lista de 12 melhorias que o usuário deixou antes de sair ("vou deixa
   - jar da ponte em `tools/forge-ponte/target/forge-ponte.jar`.
 - **Catálogo** (`data/catalog.db`):
   - sincronizado com o Forge;
-  - jogáveis: 11.043 do compilador + 87 da 2ª passada + 22 via Forge + 174 em Lua;
+  - jogáveis depois da triagem: **11.613** = 11.022 do compilador + 85 da 2ª passada + **332 via Forge** + 174 em Lua (sync depois do merge `2d6f232`; backup `catalog-20261012-antes-triagem.db`);
   - impressões recarregadas com `finishes` e `promo_types`;
   - backups em `%LOCALAPPDATA%\mtgpro\backup\` (`catalog-20261012-antes-sync.db` e `-antes-fase4.db`).
 - **A lista do usuário, item por item:**
@@ -38,14 +38,29 @@ Entregar a lista de 12 melhorias que o usuário deixou antes de sair ("vou deixa
   11. Importação nos 5 formatos do Moxfield, incluindo .dek/.dck e cartas de duas faces.
   12. Correções.
 - **Motor do Forge:** em Duelo construído você joga contra a IA do Forge com o seu baralho. Commander e mesas de 3-4 jogadores continuam recusados nesta fase. A mesa já trata: mulligan, alvo por clique, bloqueio, parada armada, prompts em português e nome do deck.
-- **Tradutor:** fundido e medido no banco real (commit `0397b13`):
-  - 93 regras liberadas, concordância global de 98,60%;
-  - **22 cartas** jogam via Forge;
-  - auditoria cega das 40 cartas da Fase 4 sem nenhum erro;
-  - 25 regras compartilhadas caíram abaixo de 98% por causa de 112 divergências, muitas delas bugs do NOSSO compilador. A maior é a ficha "Thopter Artifact", com o tipo virando subtipo.
+- **Tradutor:** fundido (commit `0397b13`) e depois triado (merge `2d6f232`).
+  - A triagem corrigiu 12 classes de bug do NOSSO compilador. Entre elas:
+    - a ficha com o tipo virando subtipo;
+    - "where X is";
+    - "sacrifice all";
+    - "enchanted/equipped", que jogava fora o resto da frase;
+    - Caltrops e Duress.
+  - Divergências: de 112 para 12, todas por script do Forge errado, e essas cartas ficam bloqueadas.
+  - Concordância global de 99,85%, com **137 regras liberadas** e **332 cartas jogando via Forge**.
+  - A auditoria cega da Fase 4 deu 40/40 sem erro.
+  - O gargalo agora é a falta de regra no tradutor: 6.640 cartas recusadas como "sem regra ainda" e 1.405 como "peça desconhecida".
+  - 23 cartas saíram do compilador porque compilavam com IR errado em silêncio.
 
 ### Próximos passos
-1. **Triagem das 112 divergências:** um agente carteiro trabalha no worktree `worktree-agent-ad5e879f258a72df4`. Depois do merge, rodar o portão no banco real (`forge-portao --escrever-liberadas`), fazer o sync e reiniciar o servidor. É o caminho para a meta de ≥2.000 cartas via Forge.
+1. **Nova rodada de famílias no tradutor**, desta vez medindo SEMPRE no código já juntado e no banco real (ver a memória `portao-por-familia-isolada-infla`). As maiores fontes de recusa:
+   - memória/Remember: ~218 cartas;
+   - Effect::Conditional: 199;
+   - CheckSVar: 287;
+   - T:AttackersDeclared: 122;
+   - custo alternativo: 133;
+   - Animate/Types: 93.
+
+   **Decisão do usuário:** contar cada divergência só contra a peça nomeada na triagem, o que libera cerca de 80 cartas a mais.
 2. **Achados pendentes** (lista em `scratchpad/achados-bugs.md` da sessão 32bda5bb, também resumida no `data/ponte-forge/`):
    - bugs do compilador: Caltrops, "enchant creature you control", Rathi Assassin, Yukora, Harsh Sustenance, Toil to Renown e o Duress em Lua;
    - Viscid Lemures ({0}) em loop na IA real;
