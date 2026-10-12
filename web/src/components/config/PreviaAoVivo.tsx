@@ -105,9 +105,7 @@ export function PreviaAoVivo({ categoria, className, style }: PreviaAoVivoProps)
             </span>
           ))}
         </div>
-        <Pilula ponto="var(--mod-brasa-ambar)" className="config-previa__ficha">
-          Ficha 1/1
-        </Pilula>
+        <Pilula ponto="var(--mod-brasa-ambar)">Ficha 1/1</Pilula>
         <span className="config-previa__vinheta" />
       </div>
 
