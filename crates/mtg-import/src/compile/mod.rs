@@ -143,6 +143,10 @@ pub struct Compiled {
     /// carta de uma face — e também para carta reprovada, porque meia carta de
     /// duas faces é o mesmo erro silencioso que meia habilidade.
     pub faces: Option<FaceSet>,
+    /// Custo impresso como veio do Scryfall, quando o léxico não conseguiu
+    /// lê-lo. `def.mana_cost` fica vazio nesse caso, e o catálogo grava este
+    /// texto no lugar dele. `None` quando o custo foi lido.
+    pub custo_cru: Option<String>,
 }
 
 /// Escolhe a face que o compilador lê e diz se o layout tem representação fiel
@@ -234,9 +238,14 @@ fn compile_face(
         }
     };
 
+    // Custo que o léxico não lê fica FREE na IR (a carta sai não jogável pelo
+    // problema registrado), mas o texto cru segue para o catálogo: gravar ""
+    // e valor 0 mentia na busca e na tela sem deixar rastro.
+    let mut custo_cru: Option<String> = None;
     let mana_cost = match card.face_mana_cost(face).map(parse_mana_cost) {
         Some(Ok(c)) => c,
         Some(Err(what)) => {
+            custo_cru = card.face_mana_cost(face).map(str::to_string);
             problems.push(what);
             ManaCost::FREE
         }
@@ -386,6 +395,7 @@ fn compile_face(
         compiler_reason,
         compiler_pattern,
         faces: None,
+        custo_cru,
     }
 }
 

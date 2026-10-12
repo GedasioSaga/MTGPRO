@@ -241,6 +241,17 @@ fn parse_symbol(token: &str) -> Result<ManaSymbol, String> {
     if let Ok(n) = token.parse::<u8>() {
         return Ok(ManaSymbol::Generic(n));
     }
+    // {G/W/P} híbrido phyrexiano. Antes do `split_once`: ele leria ("G", "W/P"),
+    // e `single_color` só olha o primeiro caractere — virava {G/W} calado.
+    if let Some(pair) = token.strip_suffix("/P").or_else(|| token.strip_suffix("/p")) {
+        if let Some((a, b)) = pair.split_once('/') {
+            let (ca, cb) = (single_color(a)?, single_color(b)?);
+            if a.len() != 1 || b.len() != 1 || ca == cb {
+                return Err(format!("símbolo híbrido phyrexiano inválido {{{token}}}"));
+            }
+            return Ok(ManaSymbol::HybridPhyrexian(ca, cb));
+        }
+    }
     if let Some((a, b)) = token.split_once('/') {
         // {2/W} monocolor híbrido, {W/P} phyrexiano, {W/U} híbrido.
         if a == "2" {
@@ -336,6 +347,13 @@ mod tests {
         assert_eq!(parse_symbol("W/U").unwrap(), ManaSymbol::Hybrid(Color::White, Color::Blue));
         assert_eq!(parse_symbol("W/P").unwrap(), ManaSymbol::Phyrexian(Color::White));
         assert_eq!(parse_symbol("2/W").unwrap(), ManaSymbol::MonoHybrid(Color::White));
+        // Antes virava {G/W} calado: `single_color("W/P")` lia só o "W".
+        assert_eq!(
+            parse_symbol("G/W/P").unwrap(),
+            ManaSymbol::HybridPhyrexian(Color::Green, Color::White)
+        );
+        assert!(parse_symbol("G/G/P").is_err(), "uma cor só não é híbrido");
+        assert!(parse_symbol("GX/W/P").is_err(), "cor de duas letras não é cor");
     }
 
     #[test]

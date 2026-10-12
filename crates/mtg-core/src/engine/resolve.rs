@@ -1948,7 +1948,7 @@ fn add_mana_symbol(game: &mut Game, player: PlayerId, symbol: ManaSymbol) {
         ManaSymbol::Colorless | ManaSymbol::Snow => state.mana_pool.add(None, 1),
         ManaSymbol::Generic(n) => state.mana_pool.add(None, n as u16),
         // Híbrido produzido por efeito: a primeira cor é a escolha determinística.
-        ManaSymbol::Hybrid(a, _) => state.mana_pool.add(Some(a), 1),
+        ManaSymbol::Hybrid(a, _) | ManaSymbol::HybridPhyrexian(a, _) => state.mana_pool.add(Some(a), 1),
         ManaSymbol::MonoHybrid(c) | ManaSymbol::Phyrexian(c) => state.mana_pool.add(Some(c), 1),
         ManaSymbol::X => {}
     }

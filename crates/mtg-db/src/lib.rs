@@ -131,6 +131,11 @@ pub struct ImportedCard {
     /// Motivo da recusa do tradutor do Forge, quando a carta continua não
     /// jogável e o Forge foi consultado.
     pub forge_recusa: Option<String>,
+    /// Custo impresso cru do Scryfall, quando o importador não conseguiu ler
+    /// o custo. Vai para `mana_cost_text` no lugar do custo vazio de `def`.
+    pub mana_cost_cru: Option<String>,
+    /// `cmc` do Scryfall no mesmo caso, para `mana_value`.
+    pub mana_value_cru: Option<i64>,
 }
 
 /// Uma linha do gabarito do portão do Forge: carta jogável por Lua ou pelo
@@ -632,8 +637,8 @@ impl CardStore {
                 let values = params![
                     card.oracle_id,
                     def.name,
-                    mana_cost_text(def),
-                    def.mana_value() as i64,
+                    card.mana_cost_cru.clone().unwrap_or_else(|| mana_cost_text(def)),
+                    card.mana_value_cru.unwrap_or_else(|| i64::from(def.mana_value())),
                     def.colors().0 as i64,
                     type_line_mask(def) as i64,
                     def.type_line.render(),
@@ -1471,6 +1476,9 @@ fn mana_cost_text(card: &CardDef) -> String {
             }
             ManaSymbol::MonoHybrid(c) => out.push_str(&format!("{{2/{}}}", c.letter())),
             ManaSymbol::Phyrexian(c) => out.push_str(&format!("{{{}/P}}", c.letter())),
+            ManaSymbol::HybridPhyrexian(a, b) => {
+                out.push_str(&format!("{{{}/{}/P}}", a.letter(), b.letter()))
+            }
             ManaSymbol::Snow => out.push_str("{S}"),
             ManaSymbol::X => out.push_str("{X}"),
         }
@@ -1755,6 +1763,8 @@ mod tests {
             faces: None,
             behavior_source: playable.then(|| "compilador".to_string()),
             forge_recusa: None,
+            mana_cost_cru: None,
+            mana_value_cru: None,
         }
     }
 
@@ -2448,6 +2458,8 @@ mod tests {
             faces: None,
             behavior_source: Some("compilador".to_string()),
             forge_recusa: None,
+            mana_cost_cru: None,
+            mana_value_cru: None,
         }
     }
 

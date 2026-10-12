@@ -72,6 +72,11 @@ pub fn parse_mana_symbol(sym: &str) -> Parsed<ManaSymbol> {
         let n = u8::try_from(n).map_err(|_| Unsupported::new(format!("símbolo {{{sym}}}")))?;
         return Ok(ManaSymbol::Generic(n));
     }
+    // {G/W/P} tem de ser lido antes do `split_once`, que cortaria o símbolo
+    // em ("G", "W/P") e derrubaria o custo inteiro.
+    if s.matches('/').count() == 2 {
+        return parse_hybrid_phyrexian(&s, sym);
+    }
     if let Some((left, right)) = s.split_once('/') {
         return parse_hybrid(left, right, sym);
     }
@@ -100,6 +105,27 @@ fn parse_hybrid(left: &str, right: &str, original: &str) -> Parsed<ManaSymbol> {
         ("2", _, _, Some(c)) => Ok(ManaSymbol::MonoHybrid(c)),
         (_, "P", Some(c), _) => Ok(ManaSymbol::Phyrexian(c)),
         _ => Err(Unsupported::new(format!("símbolo híbrido {{{original}}}"))),
+    }
+}
+
+/// `{G/W/P}`, já em maiúsculas e sem as chaves: duas cores DIFERENTES e o `P`.
+fn parse_hybrid_phyrexian(s: &str, original: &str) -> Parsed<ManaSymbol> {
+    let err = || Unsupported::new(format!("símbolo híbrido {{{original}}}"));
+    let color = |part: &str| {
+        let mut chars = part.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => Color::from_letter(c),
+            _ => None,
+        }
+    };
+    let mut parts = s.split('/');
+    let (Some(a), Some(b), Some("P"), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(err());
+    };
+    match (color(a), color(b)) {
+        (Some(x), Some(y)) if x != y => Ok(ManaSymbol::HybridPhyrexian(x, y)),
+        _ => Err(err()),
     }
 }
 
@@ -275,6 +301,24 @@ mod tests {
         );
         assert_eq!(parse_mana_cost("{C}").expect("incolor").symbols, vec![ManaSymbol::Colorless]);
         assert_eq!(parse_mana_cost("{S}").expect("neve").symbols, vec![ManaSymbol::Snow]);
+    }
+
+    #[test]
+    fn mana_cost_aceita_hibrido_phyrexiano_de_tres_partes() {
+        // Ajani, Sleeper Agent: {1}{G}{G/W/P}{W}. Antes o `split_once('/')`
+        // cortava "G/W/P" em ("G", "W/P") e o custo inteiro virava vazio.
+        let cost = parse_mana_cost("{1}{G}{G/W/P}{W}").expect("custo do Ajani");
+        assert_eq!(cost.mana_value(), 4, "CR 202.3 — o símbolo conta 1");
+        assert_eq!(cost.symbols.len(), 4);
+        let sym = parse_mana_symbol("w/u/p").expect("minúscula também");
+        assert_eq!(sym.mana_value(), 1);
+        assert_eq!(sym.colors().count(), 2, "o símbolo tem as duas cores");
+        // Borda: três partes que não formam o símbolo continuam erro, e não
+        // viram híbrido comum em silêncio.
+        assert!(parse_mana_symbol("G/W/X").is_err());
+        assert!(parse_mana_symbol("G/G/P").is_err(), "híbrido de uma cor só não existe");
+        assert!(parse_mana_symbol("2/W/P").is_err());
+        assert!(parse_mana_symbol("G/W/P/P").is_err());
     }
 
     #[test]

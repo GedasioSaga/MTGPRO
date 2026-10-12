@@ -92,6 +92,10 @@ pub enum ManaSymbol {
     MonoHybrid(Color),
     /// {W/P} — paga a cor ou 2 vidas.
     Phyrexian(Color),
+    /// {G/W/P} — híbrido phyrexiano (CR 107.4f): paga com qualquer uma das
+    /// duas cores ou com 2 vidas. Vale 1 no valor de mana e tem as duas cores.
+    /// A ordem é a impressa, para o texto sair igual ao do Scryfall.
+    HybridPhyrexian(Color, Color),
     Snow,
     X,
 }
@@ -112,7 +116,7 @@ impl ManaSymbol {
             ManaSymbol::Colored(c)
             | ManaSymbol::MonoHybrid(c)
             | ManaSymbol::Phyrexian(c) => s.insert(c),
-            ManaSymbol::Hybrid(a, b) => {
+            ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => {
                 s.insert(a);
                 s.insert(b);
             }

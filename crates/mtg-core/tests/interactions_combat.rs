@@ -511,6 +511,14 @@ fn cost_cards() -> Vec<CardDef> {
             },
         ),
         instant_def_costed(
+            "Hybrid Phyrexian Blessing",
+            "{G/W/P}",
+            Effect::GainLife {
+                amount: Value::Const(3),
+                player: PlayerRef::You,
+            },
+        ),
+        instant_def_costed(
             "Variable Bolt",
             "{X}{R}",
             Effect::DealDamageToPlayer {
@@ -658,6 +666,52 @@ fn custo_phyrexiano_pode_ser_pago_com_dois_de_vida() {
     assert!(
         !castable(&broke, spell),
         "CR 118.4 — com 1 de vida não dá para pagar 2 pelo símbolo phyrexiano"
+    );
+}
+
+#[test]
+fn custo_hibrido_phyrexiano_paga_com_qualquer_cor_ou_dois_de_vida() {
+    // CR 107.4f — {G/W/P} pode ser pago com um mana verde, um mana branco ou
+    // 2 de vida. Com a cor disponível, o motor paga com mana e não com vida.
+    for land in ["Forest", "Plains"] {
+        let mut game = cost_game();
+        let source = put_on_battlefield(&mut game, land, P0);
+        let spell = put_in_hand(&mut game, "Hybrid Phyrexian Blessing", P0);
+        clear_pending_events(&mut game);
+
+        assert!(castable(&game, spell), "{{G/W/P}} tem de ser pagável com {land}");
+        let action = cast_action(&game, spell, 0);
+        if let Err(err) = cast::execute(&mut game, P0, action) {
+            panic!("lançar com {land} falhou: {err}");
+        }
+        assert!(is_tapped(&game, source), "com {land} disponível, o pagamento é a cor");
+        assert_eq!(life(&game, P0), 20, "pagou com {land}: nenhuma vida pode sair");
+        resolve_stack(&mut game);
+        assert_eq!(life(&game, P0), 23, "a mágica resolve depois de paga com {land}");
+    }
+
+    // Cor que não é nenhuma das duas não paga: com Ilha, só a vida paga.
+    let mut game = cost_game();
+    let island = put_on_battlefield(&mut game, "Island", P0);
+    let spell = put_in_hand(&mut game, "Hybrid Phyrexian Blessing", P0);
+    clear_pending_events(&mut game);
+    assert!(castable(&game, spell), "sem G nem W, ainda dá para pagar com vida");
+    let action = cast_action(&game, spell, 0);
+    if let Err(err) = cast::execute(&mut game, P0, action) {
+        panic!("pagamento por vida falhou: {err}");
+    }
+    assert!(!is_tapped(&game, island), "mana azul não paga {{G/W/P}}");
+    assert_eq!(life(&game, P0), 18, "CR 107.4f — exatamente 2 de vida");
+
+    // Borda: Ilha e 1 de vida — nem cor nem vida suficiente (CR 118.4).
+    let mut broke = cost_game();
+    put_on_battlefield(&mut broke, "Island", P0);
+    let spell = put_in_hand(&mut broke, "Hybrid Phyrexian Blessing", P0);
+    set_life(&mut broke, P0, 1);
+    clear_pending_events(&mut broke);
+    assert!(
+        !castable(&broke, spell),
+        "CR 118.4 — sem G, sem W e com 1 de vida, {{G/W/P}} é impagável"
     );
 }
 
