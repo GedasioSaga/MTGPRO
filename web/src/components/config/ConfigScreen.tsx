@@ -361,7 +361,7 @@ function LinhaDaOpcao({
         <Linha
           notaId={notaId}
           titulo="Partículas e brasas"
-          nota="Brasas do menu e faíscas de dano, cura e morte na mesa. É o efeito mais caro da tela."
+          nota="Brasas que sobem no fundo do menu e das outras telas. A mesa não tem partículas. É o efeito mais caro fora da partida."
         >
           <Seletor
             aria-describedby={notaId}
