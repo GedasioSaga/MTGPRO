@@ -3,6 +3,8 @@
 import { outcomeWinner } from '../../types/protocol.ts'
 import type { Outcome } from '../../types/protocol.ts'
 import type { TableSetup } from '../../state/matchStore'
+import type { Baralho } from '../editor/deckModel'
+import { listarBaralhos } from '../editor/deckStorage.ts'
 
 /**
  * O histórico de partidas: a fonte do dado que o Profile mostra.
@@ -145,7 +147,39 @@ export interface FimDePartida {
  * Grava a partida que acabou de terminar. Devolve o registro, ou `null` quando
  * a partida não merece entrar no histórico.
  */
-export function registrarFimDePartida(fim: FimDePartida): PartidaRegistrada | null {
+/** A lista como o fio a manda, reduzida a um texto comparável (ordem e caixa não importam). */
+function assinaturaDaLista(lista: readonly { name: string; count: number }[]): string {
+  const somas = new Map<string, number>()
+  for (const { name, count } of lista) {
+    const chave = name.trim().toLowerCase()
+    somas.set(chave, (somas.get(chave) ?? 0) + count)
+  }
+  return [...somas].map(([nome, n]) => `${n} ${nome}`).sort().join('\n')
+}
+
+/**
+ * O baralho do Editor que jogou com este `deckList`, achado pela lista de
+ * cartas. O fio não carrega o id do baralho (o servidor não precisa dele), e
+ * sem isto todo deck do Editor virava uma linha só, "Baralho do Editor", no
+ * Perfil. Baralho editado depois da partida não casa mais — aí o rótulo
+ * genérico é a verdade.
+ */
+export function baralhoQueJogou(
+  lista: readonly { name: string; count: number }[],
+  salvos: readonly Baralho[],
+): Baralho | null {
+  const alvo = assinaturaDaLista(lista)
+  return (
+    salvos.find(
+      (b) => assinaturaDaLista(b.principal.map((e) => ({ name: e.carta.nome, count: e.quantidade }))) === alvo,
+    ) ?? null
+  )
+}
+
+export function registrarFimDePartida(
+  fim: FimDePartida,
+  salvos: readonly Baralho[] = listarBaralhos(),
+): PartidaRegistrada | null {
   // Sem a mesa pedida não há formato, deck nem semente, e registro sem semente
   // não reproduz nada — que é a única razão de guardar partida.
   if (fim.setup === null) return null
@@ -161,10 +195,16 @@ export function registrarFimDePartida(fim: FimDePartida): PartidaRegistrada | nu
     terminadaEm: Date.now(),
     formato: fim.setup.format,
     assentos: fim.setup.seats.map((assento, indice) => {
-      const deck = assento.deck ?? DECK_EMBUTIDO_ROTULO
+      const doEditor =
+        assento.deck === undefined && assento.deckList !== undefined
+          ? baralhoQueJogou(assento.deckList, salvos)
+          : null
+      // O mesmo id que o lobby usa (`deckEmbutido.idDeLobby`), para o Perfil
+      // separar um deck do Editor do outro.
+      const deck = assento.deck ?? (doEditor === null ? DECK_EMBUTIDO_ROTULO : `editor:${doEditor.id}`)
       return {
         deck,
-        nome: fim.playerNames[indice] ?? deck,
+        nome: doEditor?.nome ?? fim.playerNames[indice] ?? deck,
         bot: assento.bot,
         ...(assento.commander ? { commander: assento.commander } : {}),
         ...(assento.human === true ? { humano: true as const } : {}),
