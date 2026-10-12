@@ -271,7 +271,7 @@ pub(crate) fn tipo_de_carta(nome: &str) -> Option<CardType> {
 }
 
 /// Palavras-chave sem parâmetro que aparecem em `with<X>`/`without<X>`.
-pub(crate) fn palavra_chave(nome: &str) -> Option<Keyword> {
+fn palavra_chave(nome: &str) -> Option<Keyword> {
     let k = match nome {
         "Flying" => Keyword::Flying,
         "Reach" => Keyword::Reach,
