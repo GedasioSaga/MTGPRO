@@ -25,6 +25,7 @@ import { portraitFor } from './avatarIdentity'
 import { useAnimatedLife, useLifeFlash } from './lifeMotion'
 import { PlayerDetailsPanel } from './PlayerDetailsPanel'
 import type { FieldZoneKey } from './PlayerDetailsPanel'
+import { DanoDeComandante } from './DanoDeComandante'
 import { PhaseTrack } from './PhaseTrack'
 import './field.css'
 
@@ -61,6 +62,8 @@ export interface FieldProps {
   alvoAceso?: boolean
   /** Clique no avatar. Só faz sentido enquanto se escolhe alvo. */
   onEscolherJogador?: () => void
+  /** Nome de um assento pelo id — para os selos de dano de comandante dizerem de quem é o comandante. */
+  nomeDoAssento?: (id: number) => string
   /** O campo de batalha em si — quem chama desenha; este componente só reserva os 85% (`FIELD.TABLE_W`). */
   children?: ReactNode
   className?: string
@@ -90,6 +93,7 @@ export const Field = memo(function Field({
   onOpenZone,
   alvoAceso = false,
   onEscolherJogador,
+  nomeDoAssento = nomeDoAssentoPadrao,
   children,
   className,
 }: FieldProps) {
@@ -252,7 +256,12 @@ export const Field = memo(function Field({
 
       <div className="forge-field__table" style={{ width: `${FIELD.TABLE_W * 100}%` }}>
         {children}
+        <DanoDeComandante danos={seat.commanderDamage} nomeDoAssento={nomeDoAssento} espelhado={mirror} />
       </div>
     </div>
   )
 })
+
+function nomeDoAssentoPadrao(id: number): string {
+  return `Jogador ${id + 1}`
+}

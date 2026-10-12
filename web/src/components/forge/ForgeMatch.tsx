@@ -1334,6 +1334,16 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     [match, assentosComAlvo],
   )
 
+  /** De quem é cada comandante, nos selos de dano de comandante do campo. */
+  const nomeDoAssento = useCallback(
+    (id: PlayerId): string => {
+      const assento = match?.seats.find((s) => s.id === id)
+      if (assento === undefined) return `Jogador ${id + 1}`
+      return assento.isLocal ? 'você' : assento.name
+    },
+    [match],
+  )
+
   // Sem partida ainda. NÃO devolve `null`: devolver `null` aqui era a "tela
   // preta sem loading" — `MatchSetup` só se desenha em `connection ===
   // 'idle'`, então entre mandar começar e o primeiro `init` chegar do motor
@@ -1432,6 +1442,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
           onOpenZone={(zone) => abrirZona(seat, zone)}
           alvoAceso={assentosAcesos.has(seat)}
           onEscolherJogador={() => handlePlayerChoice(seat)}
+          nomeDoAssento={nomeDoAssento}
         >
           <AutoSize>
             {({ width, height }) => (
