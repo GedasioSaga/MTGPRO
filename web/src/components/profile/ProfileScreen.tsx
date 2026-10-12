@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { fetchDecks } from '../../net/api'
+import { useRetrato } from '../../state/retratosStore'
+import { IconePessoa, ImagemDoRetrato, JanelaDeRetrato } from '../avatar/Retrato'
 import {
   Botao,
   Brasas,
@@ -36,8 +38,10 @@ import './profile.css'
  * estiver em cena. Assinar o depósito seria maquinário para um evento que não
  * pode acontecer.
  *
- * Nenhuma sobreposição é aberta aqui, então o `Escape` continua sendo da
- * pílula de voltar (`TopoDeTela` usa o próprio `VoltarAoMenu`).
+ * O `Escape` é da pílula de voltar (`TopoDeTela` usa o próprio
+ * `VoltarAoMenu`). A única sobreposição daqui, a troca de retrato, segura as
+ * próprias teclas (`avatar/TrocaDeRetrato.tsx`): com ela aberta, Esc fecha
+ * só ela.
  */
 
 /** Índices da entrada em cascata: cabeçalho 0, fichas 1–4, depois os painéis. */
@@ -88,6 +92,7 @@ export function ProfileScreen({ onBack }: ProfileScreenProps): ReactElement {
             }
             onVoltar={onBack}
             focoVoltar
+            direita={<SeuRetrato />}
             className="mod-entrada"
           />
 
@@ -170,6 +175,35 @@ function Painel({ titulo, cascata, children }: PainelProps) {
       <h2 className="perfil-painel__titulo mod-titulo-secao">{titulo}</h2>
       {children}
     </PainelVidro>
+  )
+}
+
+/**
+ * O seu retrato, no canto do cabeçalho: um botão só (disco + texto) que abre
+ * a troca. O mesmo retrato aparece no lobby, na mesa e no fim de partida.
+ */
+function SeuRetrato(): ReactElement {
+  const retrato = useRetrato('voce')
+  const [aberto, setAberto] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        className="mod-vidro mod-vidro--item mod-vidro--interativo perfil-retrato"
+        aria-haspopup="dialog"
+        onClick={() => setAberto(true)}
+      >
+        <span className="perfil-retrato__disco">
+          <IconePessoa />
+          <ImagemDoRetrato retrato={retrato} />
+        </span>
+        <span className="perfil-retrato__textos">
+          <span className="perfil-retrato__rotulo">Seu retrato</span>
+          <span className="perfil-retrato__acao">{retrato === null ? 'Escolher foto ou arte' : 'Trocar'}</span>
+        </span>
+      </button>
+      {aberto ? <JanelaDeRetrato chave="voce" contexto="perfil" onFechar={() => setAberto(false)} /> : null}
+    </>
   )
 }
 

@@ -9,9 +9,13 @@
  */
 
 import clsx from 'clsx'
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useMovimentoReduzido } from '../../../design/moderno'
+import { IconeLapis, ImagemDoRetrato, JanelaDeRetrato } from '../../avatar/Retrato'
+import { rotuloDaChave } from '../../avatar/retratos'
+import { useChaveDoJogador } from '../../avatar/useChaveDoJogador'
+import { useRetrato } from '../../../state/retratosStore'
 import { CRITICAL, FIELD } from '../skin'
 import type { Seat } from '../types'
 import type { Step } from '../../../types/protocol'
@@ -32,6 +36,9 @@ import './field.css'
  */
 const LIFE_VARS = cssVars({
   '--forge-poison': status.poison,
+  // Em variável, não em `height` direto: na faixa baixa da mesa de 4 o cartão
+  // vira linha e a vida passa a ocupar a altura toda (`field.css`, modo compacto).
+  '--forge-vida-h': `${FIELD.LIFE_BAR_H}px`,
 })
 
 export interface FieldProps {
@@ -90,6 +97,9 @@ export const Field = memo(function Field({
   const life = useAnimatedLife(seat.life, reduced)
   const flash = useLifeFlash(seat.life, reduced)
   const portrait = portraitFor(seat.name)
+  const chaveDoRetrato = useChaveDoJogador(seat.id)
+  const retrato = useRetrato(chaveDoRetrato)
+  const [trocandoRetrato, setTrocandoRetrato] = useState(false)
 
   const lifeCritical = seat.life <= CRITICAL.LIFE
   const poisonCritical = seat.poison >= CRITICAL.POISON
@@ -142,7 +152,30 @@ export const Field = memo(function Field({
             style={{ background: portrait.gradient, color: portrait.onColor }}
           >
             <span className="forge-field__initials">{portrait.initials}</span>
+            <ImagemDoRetrato retrato={retrato} />
+            {/* Atalho para trocar o retrato. Some no modo de alvo: ali o
+                clique no avatar é a escolha do alvo, e um botão por cima
+                roubaria o clique de quem mira. */}
+            {alvoAceso ? null : (
+              <button
+                type="button"
+                className="forge-field__trocarRetrato"
+                aria-label={
+                  chaveDoRetrato === 'voce'
+                    ? `Trocar o seu retrato (${seat.name})`
+                    : `Trocar o retrato do ${rotuloDaChave(chaveDoRetrato)} (${seat.name})`
+                }
+                title="Trocar retrato"
+                aria-haspopup="dialog"
+                onClick={() => setTrocandoRetrato(true)}
+              >
+                <IconeLapis />
+              </button>
+            )}
           </div>
+          {trocandoRetrato ? (
+            <JanelaDeRetrato chave={chaveDoRetrato} contexto="mesa" onFechar={() => setTrocandoRetrato(false)} />
+          ) : null}
           {/* "De quem é a vez" e "quem tem prioridade" são perguntas
               diferentes (turno passa de vez em quando; prioridade troca a
               cada ação). Este selo NÃO se funde com `--active-turn` acima —
@@ -181,7 +214,7 @@ export const Field = memo(function Field({
               lifeCritical && 'forge-field__life-bar--critical',
               flash !== null && `forge-field__life-bar--${flash}`,
             )}
-            style={{ ...LIFE_VARS, height: FIELD.LIFE_BAR_H }}
+            style={LIFE_VARS}
           >
             {hasPoison ? (
               <>

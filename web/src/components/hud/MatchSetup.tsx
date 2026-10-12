@@ -24,6 +24,8 @@ import { useMatchStore } from '../../state/matchStore'
 import { usePreferenciasStore } from '../../state/preferenciasStore'
 import { ENGINES } from '../../types/protocol'
 import type { Engine, SeatFrame } from '../../types/protocol'
+import { BotaoDeRetrato } from '../avatar/Retrato'
+import { chaveDoAssento } from '../avatar/retratos'
 import { useCardImageUrl } from '../card/cardImage'
 import type { Baralho } from '../editor/deckModel'
 import { listarBaralhos } from '../editor/deckStorage'
@@ -1113,9 +1115,15 @@ function SeatCard({
       onPointerDown={() => onActivate(index)}
     >
       <div className="matchSetup__assentoTopo">
-        <span className={`matchSetup__avatar matchSetup__avatar--${index}`} aria-hidden="true">
-          {index + 1}
-        </span>
+        {/* O retrato da cadeira (ou o seu, quando você senta aqui) e o botão
+            de trocá-lo. Sem retrato, o número do assento de sempre. */}
+        <BotaoDeRetrato
+          chave={chaveDoAssento(index, seat.human)}
+          rotulo={seat.human ? 'Trocar o seu retrato' : `Trocar o retrato do Jogador ${index + 1}`}
+          tamanho={40}
+          vazio={index + 1}
+          classeDoDisco={`matchSetup__avatar matchSetup__avatar--${index}`}
+        />
         <div className="matchSetup__assentoQuem">
           <h3 id={nomeId} className="matchSetup__assentoNome">
             Jogador {index + 1}

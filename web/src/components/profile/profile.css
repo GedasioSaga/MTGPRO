@@ -41,6 +41,52 @@
   margin-bottom: 6px;
 }
 
+/* Seu retrato, à direita do título --------------------------------------- */
+
+/* Um botão só, disco e texto: o alvo inteiro abre a troca de retrato. */
+.perfil-retrato {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px 8px 8px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.perfil-retrato__disco {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  background-color: var(--mod-vidro-forte);
+  box-shadow:
+    var(--mod-luz-topo),
+    0 0 0 1px var(--mod-borda);
+  color: var(--mod-texto-apoio);
+}
+
+.perfil-retrato__textos {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.perfil-retrato__rotulo {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--mod-texto-forte);
+}
+
+.perfil-retrato__acao {
+  font-size: 13px;
+  color: var(--mod-ciano-texto);
+}
+
 /* Quatro números ------------------------------------------------------- */
 
 .perfil-fichas {

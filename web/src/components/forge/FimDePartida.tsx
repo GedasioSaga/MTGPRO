@@ -13,10 +13,17 @@
  * cascata. Não é a hora da batalha — é o fim dela, uma vez por partida — então
  * pode ter a cascata de 50 ms entre as linhas que a mesa não tem.
  */
+import { clsx } from 'clsx'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Botao, estiloCascata } from '../../design/moderno'
 import { useMatchStore } from '../../state/matchStore'
+import { useRetrato } from '../../state/retratosStore'
+import { outcomeWinner } from '../../types/protocol'
+import type { PlayerId } from '../../types/protocol'
+import { ImagemDoRetrato } from '../avatar/Retrato'
+import { chaveDoAssento } from '../avatar/retratos'
+import { portraitFor } from './field/avatarIdentity'
 import { resumoDoFim } from './resumoDoFim'
 import './fimDePartida.css'
 
@@ -101,7 +108,7 @@ export function FimDePartida({ onVoltarAoMenu }: FimDePartidaProps): ReactElemen
   // A ordem da cascata segue a leitura: rótulo, resultado, frase, números,
   // ações, rodapé. `estiloCascata` põe o `--i`; a classe `mod-entrada` (base)
   // faz o resto e, com movimento reduzido, vira só um fade curto.
-  const numerosAntes = 3
+  const numerosAntes = 4
 
   return (
     <div className="fimPartida mod-tela">
@@ -115,6 +122,23 @@ export function FimDePartida({ onVoltarAoMenu }: FimDePartidaProps): ReactElemen
         <p className="fimPartida__frase mod-entrada" style={estiloCascata(2)}>
           {r.frase}
         </p>
+
+        {/* Quem jogou, com o retrato de cada um: o vencedor em dourado. Lê
+            `view.players`, não `playerNames` — na partida ao vivo do motor
+            MTGPRO a lista de nomes chega vazia. */}
+        {(jogadores ?? []).length > 0 ? (
+          <ul className="fimPartida__jogadores mod-entrada" style={estiloCascata(3)} aria-label="Jogadores">
+            {(jogadores ?? []).map((jogador) => (
+              <JogadorDoFim
+                key={jogador.id}
+                id={jogador.id}
+                nome={jogador.name || playerNames[jogador.id] || `Jogador ${jogador.id + 1}`}
+                humano={setup?.seats[jogador.id]?.human === true}
+                venceu={outcomeWinner(outcome) === jogador.id}
+              />
+            ))}
+          </ul>
+        ) : null}
 
         <dl className="fimPartida__numeros">
           {r.numeros.map((n, i) => (
@@ -154,4 +178,40 @@ export function FimDePartida({ onVoltarAoMenu }: FimDePartidaProps): ReactElemen
 
 function indiceOuNulo(indice: number): number | null {
   return indice < 0 ? null : indice
+}
+
+interface JogadorDoFimProps {
+  id: PlayerId
+  nome: string
+  humano: boolean
+  venceu: boolean
+}
+
+/**
+ * Retrato (ou as iniciais da mesa), quem é — "Você" ou "Jogador N", o mesmo
+ * nome do lobby e da frase acima — e o baralho embaixo. Numa mesa de 4 com o
+ * mesmo baralho os nomes de baralho cortados ficariam iguais ("Conclave of
+ * E…"); o nome da cadeira nunca fica.
+ */
+function JogadorDoFim({ id, nome, humano, venceu }: JogadorDoFimProps): ReactElement {
+  const chave = chaveDoAssento(id, humano)
+  const retrato = useRetrato(chave)
+  const iniciais = portraitFor(nome)
+  return (
+    <li className={clsx('fimPartida__jogador', venceu && 'fimPartida__jogador--venceu')}>
+      <span
+        className="fimPartida__retrato"
+        style={{ background: iniciais.gradient, color: iniciais.onColor }}
+        aria-hidden="true"
+      >
+        <span className="fimPartida__iniciais">{iniciais.initials}</span>
+        <ImagemDoRetrato retrato={retrato} />
+      </span>
+      <span className="fimPartida__quem">{humano ? 'Você' : `Jogador ${id + 1}`}</span>
+      <span className="fimPartida__nome" title={nome}>
+        {nome}
+      </span>
+      {venceu ? <span className="fimPartida__marca">venceu</span> : null}
+    </li>
+  )
 }
