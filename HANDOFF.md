@@ -12,7 +12,7 @@
 Entregar a lista de 12 melhorias que o usuário deixou antes de sair ("vou deixar você trabalhando"). Em paralelo, avançar os dois motores do Forge: a ponte com o motor real e o tradutor de scripts.
 
 ### Estado atual
-- **Branch:** `jogabilidade-forge` @ `8a6a882`, com 50 commits desde `4799a09`. Nada foi enviado ao remoto.
+- **Branch:** `jogabilidade-forge` @ `7650d51` (sem push; ~215 commits locais). Servidor 8787 = tarefa `b7dh5hry7`, Vite 5173 = `blg7cuo53`.
 - **Merges da sessão:** ficha moderna, símbolos oficiais (Mana font + Keyrune), modo grade, prévia maior, editor, mesa multijogador, painéis, avatares, foil, as 4 rodadas de correção e as ponte Forge Fase 1 e Fase 2. Do tradutor entraram as Fases 1-4 e as famílias F1-F5.
 - **Ambiente no ar:**
   - servidor release na 8787, rodando como tarefa `bjgebb65l`;
@@ -37,7 +37,21 @@ Entregar a lista de 12 melhorias que o usuário deixou antes de sair ("vou deixa
   10. Botão Jogar; deck salvo aparece no lobby; deck com cartas sem regras joga pelo Forge.
   11. Importação nos 5 formatos do Moxfield, incluindo .dek/.dck e cartas de duas faces.
   12. Correções.
-- **Motor do Forge:** em Duelo construído você joga contra a IA do Forge com o seu baralho. Commander e mesas de 3-4 jogadores continuam recusados nesta fase. A mesa já trata: mulligan, alvo por clique, bloqueio, parada armada, prompts em português e nome do deck.
+- **Motor do Forge:** em Duelo construído e em **Commander com 2 a 4 jogadores** (ponte Fase 4, merge `7650d51`) você joga contra a IA do Forge com o seu baralho. A mesa já trata:
+  - mulligan, alvo por clique, bloqueio, parada armada;
+  - prompts em português, nome do deck;
+  - zona de comando, imposto do comandante, ataque escolhendo o oponente, jogador eliminado.
+
+  Cartas de duas faces vão pelo nome da frente (`7251cec`). O lobby mostra os decks como deckbox com a arte do comandante e esconde os que estão fora do formato (`96d12f8`).
+
+  **Pendências da ponte:**
+  - **Fácil:**
+    - a mesa mostrar o dano de comandante (o `view` já leva o dado);
+    - o mulligan não perguntar "ficar?" de novo depois de devolver cartas.
+  - **Médio:**
+    - "conceder" numa mesa de 3-4 com humano hoje mata a JVM; deveria só tirar você e deixar os bots terminarem;
+    - dividir o dano de combate entre vários bloqueadores, que hoje vai no padrão automático.
+  - **Maior:** dividir quantia, reordenar cartas, pagamento manual de mana.
 - **Tradutor:** fundido (commit `0397b13`) e depois triado (merge `2d6f232`).
   - A triagem corrigiu 12 classes de bug do NOSSO compilador. Entre elas:
     - a ficha com o tipo virando subtipo;
