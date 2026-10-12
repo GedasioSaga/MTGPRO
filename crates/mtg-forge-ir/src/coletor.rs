@@ -100,6 +100,38 @@ impl<'s> Coletor<'s> {
     pub fn texto(&self, descricao: Option<&str>) -> String {
         descricao.unwrap_or_default().replace("CARDNAME", self.nome).replace("NICKNAME", self.nome)
     }
+
+    /// Alvo contado (`TargetMin$`/`TargetMax$`): um spec de `min..=max`
+    /// posições, e a posição de cada uma em `ctx.targets`, em ordem.
+    ///
+    /// Imita `compile/targets.rs::objects_count`: o spec ocupa `max`
+    /// posições, as vazias ficam no fim, e `Defined$ Targeted` depois dele
+    /// retoma a PRIMEIRA posição — como "it" retoma o primeiro alvo de uma
+    /// frase "up to two" no compilador (`Targets::last_object`).
+    pub fn novos_alvos(&mut self, kind: TargetKind, descricao: String, min: u8, max: u8) -> Result<Vec<u8>, Recusa> {
+        if max == 0 || min > max {
+            return Err(Recusa::new("Alvos:quantidade", format!("faixa de alvos {min}..={max} inválida")));
+        }
+        if (min, max) == (1, 1) {
+            return self.novo_alvo(kind, descricao).map(|i| vec![i]);
+        }
+        let alcance = match &kind {
+            TargetKind::Player(_) => Alcance::Jogador,
+            TargetKind::Object(_) => Alcance::Objeto,
+            TargetKind::ObjectOrPlayer(_, _) => Alcance::ObjetoOuJogador,
+            TargetKind::SpellOnStack(_) => {
+                return Err(Recusa::new("Base:Spell", "alvo na pilha: sem regra no tradutor ainda"));
+            }
+        };
+        let base = target_slot_count(&self.alvos);
+        let posicoes = (0..usize::from(max))
+            .map(|k| u8::try_from(base + k).map_err(|_| Recusa::new("Alvos:quantidade", "mais de 255 posições de alvo")))
+            .collect::<Result<Vec<u8>, Recusa>>()?;
+        let primeira = *posicoes.first().ok_or_else(|| Recusa::new("Alvos:quantidade", "faixa de alvos vazia"))?;
+        self.alvos.push(TargetSpec::count(min, max, kind, descricao));
+        self.ultimo_alvo = Some((primeira, alcance));
+        Ok(posicoes)
+    }
 }
 
 #[cfg(test)]

@@ -6,8 +6,10 @@
 //! `SubAbility$` e exige que TODO parâmetro do elo tenha sido consumido.
 //!
 //! Regra de revisão: nenhuma regra aqui tem braço curinga que devolva `Ok`.
+pub mod cartas;
 pub mod dano_vida;
 pub mod fluxo;
+pub mod mana;
 pub mod registro;
 pub mod zona;
 

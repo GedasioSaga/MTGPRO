@@ -761,10 +761,14 @@ mod tests {
     #[test]
     fn triagem_embutida_e_legivel_e_esta_vazia_depois_do_lote_da_fase_1() {
         // As 14 divergências do lote 1 eram bugs do compilador e foram
-        // consertadas (12/10/2026): a triagem versionada só guarda o comentário.
+        // consertadas (12/10/2026): a triagem versionada só guardava o comentário.
         // Linha nova aqui é divergência nova que ninguém consertou ainda.
+        // Lote F1 (12/10/2026, Fase 3): 7 linhas — 4 forge-certo (Harsh
+        // Sustenance, Minions' Murmurs, Toil to Renown no compilador; Duress na
+        // Lua) e 3 tradutor-errado (Letter of Acceptance, Orzhov Locket e
+        // Psychic Symbiont: script do Forge diferente do oráculo).
         let t = Triagens::embutida().unwrap();
-        assert_eq!(t.len(), 0, "triagem com linha: confira se a carta ainda diverge");
+        assert_eq!(t.len(), 7, "triagem com linha nova: confira se a carta ainda diverge");
         let com = Triagens::de_texto("Lava Axe\tValid:Planeswalker\tforge-certo\t2026-10-12\tnota\n").unwrap();
         assert!(matches!(com.de("LAVA AXE"), Some((VereditoTriagem::ForgeCerto, _))), "busca normalizada");
     }

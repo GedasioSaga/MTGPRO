@@ -295,11 +295,78 @@ fn palavra_chave(nome: &str) -> Option<Keyword> {
     Some(k)
 }
 
+/// Filtro de CARTA fora do campo (mão): `DiscardValid$ Card.nonCreature+nonLand`.
+///
+/// Mesma gramática de [`filtro_de_objeto`], com duas diferenças que a zona
+/// impõe: a base `Card` é "qualquer carta" (sem filtro de tipo, sem peça
+/// `Valid:` própria — não há regra a medir num filtro vazio) e mágica
+/// (`Instant`/`Sorcery`) é tipo válido. Controlador não existe fora do campo,
+/// então `YouCtrl`/`OppCtrl` recusam, e `Permanent` também (o compilador não
+/// tem forma para "permanent card"). Alternativas por `,` viram `Or`.
+/// Acréscimo da família F1 (descarte com escolha na mão revelada).
+pub fn filtro_de_carta(expr: &str, col: &mut Coletor) -> Result<Filter, Recusa> {
+    let mut alternativas = Vec::new();
+    for alt in expr.split(',').map(str::trim) {
+        let (base, props) = match alt.split_once('.') {
+            Some((b, p)) => (b.trim(), Some(p)),
+            None => (alt, None),
+        };
+        let mut filtros: Vec<Filter> = Vec::new();
+        if base != "Card" {
+            match tipo_de_carta(base) {
+                Some(t) => filtros.push(Filter::HasType(t)),
+                None => return Err(Recusa::sem_regra(format!("Valid:{base}"))),
+            }
+            col.peca(format!("Valid:{base}"));
+        }
+        for prop in props.into_iter().flat_map(|p| p.split('+')).map(str::trim) {
+            match propriedade(prop)? {
+                Prop::Filtro(f) => filtros.push(f),
+                Prop::Dono(_) => {
+                    return Err(Recusa::new(format!("Prop:{prop}"), "controlador de carta fora do campo"));
+                }
+            }
+            col.peca(nome_da_peca(prop));
+        }
+        alternativas.push(match filtros.len() {
+            0 => Filter::Any,
+            1 => filtros.into_iter().next().unwrap_or(Filter::Any),
+            _ => Filter::And(filtros),
+        });
+    }
+    Ok(match alternativas.len() {
+        1 => alternativas.into_iter().next().unwrap_or(Filter::Any),
+        _ => Filter::Or(alternativas),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn filtro_de_carta_na_mao() {
+        let svars = BTreeMap::new();
+        let mut c = Coletor::new("X", &svars);
+        assert_eq!(filtro_de_carta("Card", &mut c).unwrap(), Filter::Any);
+        assert_eq!(
+            filtro_de_carta("Card.nonCreature+nonLand", &mut c).unwrap(),
+            Filter::And(vec![
+                Filter::Not(Box::new(Filter::HasType(CardType::Creature))),
+                Filter::Not(Box::new(Filter::HasType(CardType::Land))),
+            ])
+        );
+        assert_eq!(
+            filtro_de_carta("Instant,Sorcery", &mut c).unwrap(),
+            Filter::Or(vec![Filter::HasType(CardType::Instant), Filter::HasType(CardType::Sorcery)])
+        );
+        assert!(filtro_de_carta("Card.YouCtrl", &mut c).is_err(), "controlador não existe na mão");
+        assert_eq!(filtro_de_carta("Permanent.nonLand", &mut c).unwrap_err().peca, "Valid:Permanent");
+        assert_eq!(filtro_de_carta("Card.ChosenColor", &mut c).unwrap_err().peca, "Prop:ChosenColor");
+        assert!(!c.pecas().contains("Valid:Card"), "base Card não é regra a medir");
+    }
 
     fn traduz(valid: &str) -> Result<TargetKind, Recusa> {
         let svars = BTreeMap::new();

@@ -7,3 +7,11 @@
 # Lote 1 (12/10/2026): as 14 divergências da Fase 1 eram bugs do compilador de oráculo (Blood Pact, Harrowing Journey, Painful Lesson,
 # Kiss of the Amesha, Vault Plunderer, Broken Wings, Return to the Earth, Make Your Move, Lava Axe, Acolyte of Aclazotz, Ahriman,
 # Thraxodemon, Slagdrill Scrapper, Ice Cream Kitty). Foram consertados no compilador e as linhas saíram daqui: as cartas passaram a ser IGUAIS no N1.
+# Lote F1 (12/10/2026, família dano/vida/descarte/mana na Fase 3):
+Harsh Sustenance	Cnt:Valid	forge-certo	2026-10-12	compilador lê o X do dano como X pago; o oráculo define X como o número de criaturas que você controla (o ganho de vida ele acerta)
+Minions' Murmurs	Cnt:Valid	forge-certo	2026-10-12	compilador lê o X da compra como X pago; o oráculo define X como o número de criaturas que você controla (a perda de vida ele acerta)
+Toil to Renown	Cnt:Valid	forge-certo	2026-10-12	compilador aplica "tapped" só ao artefato; o oráculo diz "tapped artifact, creature, and land" (as três vezes)
+Letter of Acceptance	API:Mana	tradutor-errado	2026-10-12	script do Forge omite o {T} no custo de "{2}, {T}, Sacrifice: Draw a card"; tradução fiel ao script, script errado
+Orzhov Locket	API:Mana	tradutor-errado	2026-10-12	script do Forge omite o {T} no custo de "{W/B}x4, {T}, Sacrifice: Draw two cards"; tradução fiel ao script, script errado
+Psychic Symbiont	API:Discard	tradutor-errado	2026-10-12	script do Forge compra antes do descarte do oponente; o oráculo descarta primeiro (sem efeito em jogo, mas a ordem impressa é outra)
+Duress	API:Discard	forge-certo	2026-10-12	a Lua curada faz o OPONENTE escolher a carta (Discard com filtro); o oráculo manda revelar a mão e VOCÊ escolher

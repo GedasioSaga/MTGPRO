@@ -112,6 +112,25 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
                 .na_linha(svar.numero));
         }
     }
+    // Família F1: o descarte da carta escolhida aponta para `Remembered(0)`, e
+    // isso só vale com um único efeito de lembrança por habilidade.
+    let efeitos_das_habilidades = out.abilities.iter().filter_map(|a| match a {
+        Ability::Activated(x) => Some(&x.effect),
+        Ability::Triggered(x) => Some(&x.effect),
+        Ability::Mana(x) => x.rider.as_ref(),
+        _ => None,
+    });
+    for e in out.spell_effect.iter().chain(efeitos_das_habilidades) {
+        efeito::cartas::conferir_lembranca(e)?;
+    }
+    // Família F1: script com "target player" onde a carta (errata) diz
+    // "target opponent" — a tradução fiel ao script miraria você mesmo.
+    let alvos_das_habilidades = out.abilities.iter().flat_map(|a| match a {
+        Ability::Activated(x) => x.targets.as_slice(),
+        Ability::Triggered(x) => x.targets.as_slice(),
+        _ => &[],
+    });
+    efeito::cartas::conferir_jogador_alvo(face.oraculo.as_deref(), out.spell_targets.iter().chain(alvos_das_habilidades))?;
     out.pecas = col.into_pecas();
     Ok(out)
 }
@@ -153,6 +172,12 @@ fn habilidade<'s>(
             let efeito = efeito::traduzir_efeito(api, p, col, 0)?;
             out.spell_effect = Some(efeito);
             out.spell_targets = col.fechar_habilidade();
+        }
+        // Habilidade de mana não é ativada comum (CR 605.1a): outra variante
+        // de `Ability`, sem pilha. Família F1, `efeito/mana.rs`.
+        "AB" if api == "Mana" && !e_magica => {
+            let custo_bruto = p.exigir("Cost")?;
+            out.abilities.push(efeito::mana::habilidade(custo_bruto, p, col)?);
         }
         "AB" => {
             if e_magica {

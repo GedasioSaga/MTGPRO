@@ -5,7 +5,7 @@
 //! regra sem linha aparece como "suporte 0" e reprova a peça.
 use mtg_core::ir::Effect;
 
-use super::{dano_vida, fluxo, zona};
+use super::{cartas, dano_vida, fluxo, mana, zona};
 use crate::coletor::Coletor;
 use crate::params::Params;
 use crate::recusa::Recusa;
@@ -19,6 +19,16 @@ pub const API_REGRAS: &[(&str, Regra)] = &[
     ("DealDamage", dano_vida::deal_damage),
     ("Destroy", zona::destroy),
     ("Cleanup", fluxo::cleanup),
+    // F1: dano, vida, descarte, moinho, scry, surveil, mana.
+    ("DamageAll", dano_vida::damage_all),
+    ("SetLife", dano_vida::set_life),
+    ("Poison", dano_vida::poison),
+    ("Discard", cartas::discard),
+    ("Mill", cartas::mill),
+    ("Scry", cartas::scry),
+    ("Surveil", cartas::surveil),
+    ("Mana", mana::efeito),
+    ("DamageResolve", dano_vida::damage_resolve),
 ];
 
 pub fn regra(api: &str) -> Option<Regra> {
