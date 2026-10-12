@@ -134,6 +134,76 @@ export function direcaoDaMudanca(anterior: number | undefined, atual: number): -
   return atual > anterior ? 1 : -1
 }
 
+/**
+ * Quem decide se uma adição ainda tem de se anunciar (a lista rola até a linha
+ * e ela brilha). Responde `true` UMA vez por marca: as marcas só crescem, então
+ * a mesma adição vista de novo — a linha remontando ao voltar da Grade para a
+ * Lista, ou a carta que vai à reserva e volta — fica quieta. Uma instância por
+ * lista, que vive mais que as linhas.
+ */
+export function criarAnuncioDeAdicao(): (marca: number) => boolean {
+  let ultimaAnunciada = Number.NEGATIVE_INFINITY
+  return (marca) => {
+    if (!(marca > ultimaAnunciada)) return false
+    ultimaAnunciada = marca
+    return true
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Gravação
+// ---------------------------------------------------------------------------
+
+/** Recado da barra depois de salvar: o texto e se deu certo. */
+export interface AvisoDeGravacao {
+  texto: string
+  tom: 'sucesso' | 'derrota'
+  /** Cada salvamento é um recado novo, mesmo com o mesmo texto: a pílula reentra. */
+  marca: number
+}
+
+/** O baralho na tela contra o que está gravado no navegador. */
+export interface EstadoDeGravacao {
+  /** Nada mudou desde o último salvamento (ou desde abrir/criar). */
+  salvo: boolean
+  aviso: AvisoDeGravacao | null
+}
+
+export const GRAVACAO_EM_DIA: EstadoDeGravacao = { salvo: true, aviso: null }
+
+/**
+ * Qualquer edição do baralho. O recado do último salvamento caduca junto:
+ * "salvo neste navegador" depois de mexer seria mentira, e o erro de antes já
+ * não fala deste baralho.
+ */
+export function gravacaoAposEditar(): EstadoDeGravacao {
+  return { salvo: false, aviso: null }
+}
+
+export function gravacaoAposSalvar(
+  resultado: { ok: boolean; erro: string | null },
+  nome: string,
+  marca: number,
+): EstadoDeGravacao {
+  return resultado.ok
+    ? { salvo: true, aviso: { texto: `"${nome}" salvo neste navegador.`, tom: 'sucesso', marca } }
+    : {
+        salvo: false,
+        aviso: { texto: resultado.erro ?? 'não deu para gravar no navegador', tom: 'derrota', marca },
+      }
+}
+
+/** O que a pílula de estado da barra mostra. */
+export type PilulaDaBarra =
+  | { tipo: 'aviso'; aviso: AvisoDeGravacao }
+  | { tipo: 'nao-salvo' }
+  | { tipo: 'nada' }
+
+export function pilulaDaBarra(estado: EstadoDeGravacao): PilulaDaBarra {
+  if (estado.aviso !== null) return { tipo: 'aviso', aviso: estado.aviso }
+  return estado.salvo ? { tipo: 'nada' } : { tipo: 'nao-salvo' }
+}
+
 // ---------------------------------------------------------------------------
 // Análise
 // ---------------------------------------------------------------------------

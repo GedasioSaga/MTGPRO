@@ -2,13 +2,18 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  GRAVACAO_EM_DIA,
   RESERVA_TEXTO_FOCO,
+  criarAnuncioDeAdicao,
   deCatalogo,
   deResumo,
   direcaoDaMudanca,
   fracaoDaBarra,
   fracaoDoMedidor,
+  gravacaoAposEditar,
+  gravacaoAposSalvar,
   larguraDaCartaEmFoco,
+  pilulaDaBarra,
   proximaCartaEmFoco,
   proximoFocoPreso,
   rotuloDoGrupo,
@@ -150,4 +155,39 @@ test('deResumo e deCatalogo levam os mesmos campos para a carta em foco', () => 
   } as Parameters<typeof deCatalogo>[0])
   assert.equal(doCatalogo.nome, 'Raio')
   assert.equal(doCatalogo.imageNormal, 'x.jpg')
+})
+
+test('a adição se anuncia uma vez só, mesmo com a linha remontando', () => {
+  const anunciar = criarAnuncioDeAdicao()
+  assert.equal(anunciar(1), true, 'adição nova')
+  assert.equal(anunciar(1), false, 'mesma marca: Lista -> Grade -> Lista')
+  assert.equal(anunciar(3), true, 'adição seguinte')
+  assert.equal(anunciar(2), false, 'marca antiga voltando (carta movida e devolvida)')
+  assert.equal(criarAnuncioDeAdicao()(1), true, 'cada lista tem a própria memória')
+})
+
+test('editar depois de salvar troca o recado de salvo por "alterações não salvas"', () => {
+  const salvo = gravacaoAposSalvar({ ok: true, erro: null }, 'Goblins', 1)
+  assert.equal(salvo.salvo, true)
+  const antes = pilulaDaBarra(salvo)
+  assert.equal(antes.tipo, 'aviso')
+  assert.equal(antes.tipo === 'aviso' && antes.aviso.tom, 'sucesso')
+
+  assert.deepEqual(pilulaDaBarra(gravacaoAposEditar()), { tipo: 'nao-salvo' })
+})
+
+test('salvar com erro mostra o erro inteiro e o baralho continua não salvo', () => {
+  const erro = 'não deu para gravar no navegador: QuotaExceededError: o armazenamento local encheu'
+  const falhou = gravacaoAposSalvar({ ok: false, erro }, 'Goblins', 2)
+  assert.equal(falhou.salvo, false)
+  assert.deepEqual(pilulaDaBarra(falhou), {
+    tipo: 'aviso',
+    aviso: { texto: erro, tom: 'derrota', marca: 2 },
+  })
+  const semTexto = gravacaoAposSalvar({ ok: false, erro: null }, 'Goblins', 3)
+  assert.equal(semTexto.aviso?.texto, 'não deu para gravar no navegador')
+})
+
+test('baralho em dia (aberto, novo) não mostra pílula', () => {
+  assert.deepEqual(pilulaDaBarra(GRAVACAO_EM_DIA), { tipo: 'nada' })
 })

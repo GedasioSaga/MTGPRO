@@ -75,17 +75,22 @@
   max-width: 44ch;
 }
 
+/* O erro de gravação pode ser longo, e cortado ele deixaria de dizer o que
+   fazer: a pílula quebra linha e cresce para baixo, sempre inteira. O raio
+   de meia altura (26 / 2) ainda é pílula numa linha e não vira estádio em
+   três. */
 .editor-barra__estado .mod-pilula {
   max-width: 100%;
   min-width: 0;
+  padding-block: 4px;
+  border-radius: 13px;
+  white-space: normal;
+  line-height: 1.3;
 }
 
-/* O erro de gravação pode ser longo; o texto inteiro fica no `title`. */
 .editor-barra__estado-texto {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* Select nativo vestido de campo: o teclado e a lista do sistema continuam. */

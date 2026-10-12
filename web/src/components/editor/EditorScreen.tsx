@@ -31,8 +31,16 @@ import {
 import { salvarBaralho } from './deckStorage'
 import type { LinhaDeDeck } from './deckText'
 import { regrasDoFormato, validarBaralho } from './deckValidation'
-import { deCatalogo, deResumo, proximaCartaEmFoco } from './editorVisual'
-import type { CartaDaPrevia } from './editorVisual'
+import {
+  GRAVACAO_EM_DIA,
+  deCatalogo,
+  deResumo,
+  gravacaoAposEditar,
+  gravacaoAposSalvar,
+  pilulaDaBarra,
+  proximaCartaEmFoco,
+} from './editorVisual'
+import type { CartaDaPrevia, EstadoDeGravacao } from './editorVisual'
 import { Chevron } from './icones'
 import './editor.css'
 
@@ -66,14 +74,6 @@ type Sobreposicao =
   | { tipo: 'salvos' }
   | { tipo: 'arte'; zona: Zona; entrada: EntradaDeck }
 
-/** Recado da barra depois de salvar: o texto e se deu certo. */
-interface Aviso {
-  texto: string
-  tom: 'sucesso' | 'derrota'
-  /** Cada salvamento é um recado novo, mesmo com o mesmo texto: a pílula reentra. */
-  marca: number
-}
-
 export interface EditorScreenProps {
   onBack: () => void
 }
@@ -89,8 +89,9 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
   const [formatos, setFormatos] = useState<readonly FormatInfo[]>(FORMATOS_EMBUTIDOS)
   const [baralho, setBaralho] = useState<Baralho>(() => baralhoVazio(FORMATO_PADRAO))
   const [sobreposicao, setSobreposicao] = useState<Sobreposicao>({ tipo: 'nenhuma' })
-  const [aviso, setAviso] = useState<Aviso | null>(null)
-  const [salvo, setSalvo] = useState(true)
+  /** Salvo ou não, e o recado do último salvamento — um estado só, para editar
+   *  não poder esquecer de apagar o recado (`gravacaoAposEditar`). */
+  const [gravacao, setGravacao] = useState<EstadoDeGravacao>(GRAVACAO_EM_DIA)
   /** A carta em foco na coluna da direita — a última olhada, da busca ou do baralho. */
   const [foco, setFoco] = useState<CartaDaPrevia | null>(null)
   /** A última carta que entrou, para a linha dela deslizar e brilhar. */
@@ -132,7 +133,7 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
 
   const alterar = useCallback((mudar: (atual: Baralho) => Baralho) => {
     setBaralho(mudar)
-    setSalvo(false)
+    setGravacao(gravacaoAposEditar())
   }, [])
 
   const marcarAdicao = useCallback((chave: string, zona: Zona) => {
@@ -242,19 +243,12 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
   function salvar(): void {
     const resultado = salvarBaralho(baralho)
     marcaRef.current += 1
-    const marca = marcaRef.current
-    setSalvo(resultado.ok)
-    setAviso(
-      resultado.ok
-        ? { texto: `"${baralho.nome}" salvo neste navegador.`, tom: 'sucesso', marca }
-        : { texto: resultado.erro ?? 'não deu para gravar no navegador', tom: 'derrota', marca },
-    )
+    setGravacao(gravacaoAposSalvar(resultado, baralho.nome, marcaRef.current))
   }
 
   function novo(): void {
     setBaralho(baralhoVazio(baralho.formato))
-    setSalvo(true)
-    setAviso(null)
+    setGravacao(GRAVACAO_EM_DIA)
     setUltimaAdicao(null)
   }
 
@@ -263,12 +257,12 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
       cacheDeCartas.current.set(entrada.carta.chave, entrada.carta)
     }
     setBaralho(escolhido)
-    setSalvo(true)
+    setGravacao(GRAVACAO_EM_DIA)
     setSobreposicao({ tipo: 'nenhuma' })
-    setAviso(null)
     setUltimaAdicao(null)
   }
 
+  const pilula = pilulaDaBarra(gravacao)
   const semSobreposicao = sobreposicao.tipo === 'nenhuma'
   const arte = sobreposicao.tipo === 'arte' ? sobreposicao : null
 
@@ -317,21 +311,15 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
 
         <div className="editor-barra__acoes">
           <div className="editor-barra__estado" role="status">
-            {aviso !== null ? (
-              <Pilula
-                key={aviso.marca}
-                tom={aviso.tom}
-                ponto
-                title={aviso.texto}
-                className="mod-entrada"
-              >
-                <span className="editor-barra__estado-texto">{aviso.texto}</span>
+            {pilula.tipo === 'aviso' ? (
+              <Pilula key={pilula.aviso.marca} tom={pilula.aviso.tom} ponto className="mod-entrada">
+                <span className="editor-barra__estado-texto">{pilula.aviso.texto}</span>
               </Pilula>
-            ) : salvo ? null : (
+            ) : pilula.tipo === 'nao-salvo' ? (
               <Pilula ponto="var(--mod-brasa-ambar)" className="mod-entrada">
                 alterações não salvas
               </Pilula>
-            )}
+            ) : null}
           </div>
           <Botao tamanho="compacto" onClick={abrirSalvos}>
             Meus baralhos

@@ -580,6 +580,21 @@
   .mod-mana__ponto--g { background-color: var(--mod-mana-g); }
   .mod-mana__ponto--c { background-color: var(--mod-mana-c); }
 
+  /* Com letra: a cor deixa de ser o único sinal. Tinta escura em W, U, R, G
+     e C; clara no preto, onde a escura não chega a 4:1
+     (`tintaDaLetraDeMana`, editor). */
+  .mod-mana--letra .mod-mana__ponto {
+    display: grid;
+    place-items: center;
+    color: var(--mod-fundo);
+    font-family: var(--mod-fonte);
+    font-size: calc(var(--mod-mana-tam, 10px) * 0.6);
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .mod-mana--letra .mod-mana__ponto--b { color: var(--mod-texto-forte); }
+
   /* ======================================================================
    * Cabeçalho de tela e pílula de voltar
    * ==================================================================== */

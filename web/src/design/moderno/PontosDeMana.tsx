@@ -9,6 +9,11 @@ export interface PontosDeManaProps {
   tamanho?: number
   /** Texto para leitor de tela. Padrão: "Cores: vermelho e verde". */
   rotulo?: string
+  /**
+   * Escreve a letra (W, U, B, R, G, C) dentro de cada bolinha, para quem não
+   * distingue as cores. Pede `tamanho` de 14 px ou mais. Padrão `false`.
+   */
+  comLetra?: boolean
   className?: string
 }
 
@@ -20,6 +25,7 @@ export function PontosDeMana({
   cores,
   tamanho = 10,
   rotulo,
+  comLetra = false,
   className,
 }: PontosDeManaProps): ReactElement | null {
   const lista = normalizarCores(cores)
@@ -29,11 +35,13 @@ export function PontosDeMana({
     <span
       role="img"
       aria-label={rotulo ?? descreverCores(lista)}
-      className={clsx('mod-mana', className)}
+      className={clsx('mod-mana', comLetra && 'mod-mana--letra', className)}
       style={estilo}
     >
       {lista.map((cor) => (
-        <span key={cor} className={`mod-mana__ponto mod-mana__ponto--${cor.toLowerCase()}`} />
+        <span key={cor} className={`mod-mana__ponto mod-mana__ponto--${cor.toLowerCase()}`}>
+          {comLetra ? cor : null}
+        </span>
       ))}
     </span>
   )

@@ -10,7 +10,7 @@ import type { CardSummary } from '../../net/api'
 import type { Baralho, CartaCatalogo, EntradaDeck, Zona } from './deckModel'
 import { agruparPorTipo, totalDaZona } from './deckModel'
 import { TIPO_CATALOGO, aceitaTipo, cargaAtual, encerrarArraste, iniciarArraste } from './arrastarCarta'
-import { direcaoDaMudanca, rotuloDoGrupo, textoDoTotal } from './editorVisual'
+import { criarAnuncioDeAdicao, direcaoDaMudanca, rotuloDoGrupo, textoDoTotal } from './editorVisual'
 import { IconeMais, IconeMenos } from './icones'
 
 /** A última carta que entrou no baralho, para a linha dela se anunciar. */
@@ -114,10 +114,13 @@ export const ListaDoDeck = memo(function ListaDoDeck({
   const [modo, setModo] = useState<ModoDeVista>('lista')
   /** Cursor sobre a coluna, arrastando algo do catalogo. */
   const [alvoDeSolta, setAlvoDeSolta] = useState(false)
+  // Mora aqui, e não na linha: alternar Lista/Grade remonta as linhas, e a
+  // memória de qual adição já se anunciou precisa sobreviver a isso.
+  const [anunciarAdicao] = useState(criarAnuncioDeAdicao)
   const totalPrincipal = totalDaZona(baralho.principal) + (baralho.comandante === null ? 0 : 1)
   const grupos = agruparPorTipo(baralho.principal)
 
-  const acoes = { onAdicionar, onRemover, onMover, onEscolherArte, onPreview }
+  const acoes = { onAdicionar, onRemover, onMover, onEscolherArte, onPreview, anunciarAdicao }
 
   return (
     <section
@@ -243,6 +246,8 @@ interface AcoesDaLinha {
   onMover: (de: Zona, para: Zona, chave: string) => void
   onEscolherArte: (zona: Zona, entrada: EntradaDeck) => void
   onPreview?: (carta: CartaCatalogo | null) => void
+  /** `true` só na primeira vez que a adição de `marca` aparece numa linha. */
+  anunciarAdicao: (marca: number) => boolean
 }
 
 interface GrupoProps {
@@ -331,6 +336,7 @@ function Linha({
   onMover,
   onEscolherArte,
   onPreview,
+  anunciarAdicao,
 }: LinhaProps): ReactElement {
   const { carta } = entrada
   const destino: Zona = zona === 'reserva' ? 'principal' : 'reserva'
@@ -338,13 +344,18 @@ function Linha({
   // que escolheu, tanto na miniatura quanto na previa.
   const miniatura = entrada.imagemEscolhida ?? carta.imageArtCrop
   const linhaRef = useRef<HTMLDivElement | null>(null)
+  /** Marca do brilho em curso; nasce `null` em toda montagem. */
+  const [brilho, setBrilho] = useState<number | null>(null)
 
-  // Carta que acabou de entrar e caiu fora da vista: a lista rola até ela.
-  // `nearest` não mexe em nada quando a linha já está à mostra.
+  // Carta que acabou de entrar e caiu fora da vista: a lista rola até ela e a
+  // linha brilha. Só na adição — `anunciarAdicao` cala a mesma marca vista de
+  // novo, como na remontagem ao alternar Lista/Grade. `nearest` não mexe em
+  // nada quando a linha já está à mostra.
   useEffect(() => {
-    if (marca === null) return
+    if (marca === null || !anunciarAdicao(marca)) return
     linhaRef.current?.scrollIntoView({ block: 'nearest', behavior: reduzido ? 'auto' : 'smooth' })
-  }, [marca, reduzido])
+    setBrilho(marca)
+  }, [marca, reduzido, anunciarAdicao])
 
   return (
     <motion.li
@@ -370,7 +381,7 @@ function Linha({
         onMouseLeave={() => onPreview?.(null)}
         onBlur={() => onPreview?.(null)}
       >
-        {marca !== null ? <span key={marca} className="editor-linha__brilho" aria-hidden="true" /> : null}
+        {brilho !== null ? <span key={brilho} className="editor-linha__brilho" aria-hidden="true" /> : null}
 
         <Quantidade valor={entrada.quantidade} reduzido={reduzido} />
 
