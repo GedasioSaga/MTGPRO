@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactElement, ReactNode } from 'react'
 import {
   Botao,
@@ -351,15 +351,20 @@ function LinhaDaOpcao({
 }): ReactElement | null {
   const prefs = usePreferenciasStore()
   const reduzido = prefs.movimento === 'reduzido'
+  // A nota da linha descreve o seletor dela: o leitor de tela lê o efeito
+  // da opção junto com o nome, e não só quem passar o olho pela linha.
+  const notaId = useId()
 
   switch (id) {
     case 'particulas':
       return (
         <Linha
+          notaId={notaId}
           titulo="Partículas e brasas"
           nota="Brasas do menu e faíscas de dano, cura e morte na mesa. É o efeito mais caro da tela."
         >
           <Seletor
+            aria-describedby={notaId}
             rotulo="Partículas e brasas"
             opcoes={LIGA_DESLIGA}
             valor={prefs.particulas}
@@ -371,10 +376,12 @@ function LinhaDaOpcao({
     case 'texturas':
       return (
         <Linha
+          notaId={notaId}
           titulo="Textura dos materiais"
           nota="O relevo das superfícies. Desligada, tudo fica liso e repinta mais barato."
         >
           <Seletor
+            aria-describedby={notaId}
             rotulo="Textura dos materiais"
             opcoes={LIGADA_DESLIGADA}
             valor={prefs.texturas}
@@ -386,10 +393,12 @@ function LinhaDaOpcao({
     case 'vinheta':
       return (
         <Linha
+          notaId={notaId}
           titulo="Vinheta da cena"
           nota="O escurecimento nos cantos. Menos vinheta clareia as cartas das bordas."
         >
           <Seletor
+            aria-describedby={notaId}
             rotulo="Vinheta da cena"
             opcoes={VINHETAS}
             valor={prefs.vinheta}
@@ -402,10 +411,12 @@ function LinhaDaOpcao({
       if (telaCheia === null) return null
       return (
         <Linha
+          notaId={notaId}
           titulo="Tela cheia"
           nota="Não fica guardada: o navegador só entra em tela cheia a pedido, no clique."
         >
           <Seletor
+            aria-describedby={notaId}
             rotulo="Tela cheia"
             opcoes={LIGADA_DESLIGADA}
             valor={telaCheia.ativa}
@@ -417,10 +428,12 @@ function LinhaDaOpcao({
     case 'movimento':
       return (
         <Linha
+          notaId={notaId}
           titulo="Movimento"
           nota="Reduzido corta animação e transição em toda a interface, e soma ao que o sistema já pedir. Não devolve movimento a quem pediu redução no sistema."
         >
           <Seletor
+            aria-describedby={notaId}
             rotulo="Movimento"
             opcoes={MOVIMENTOS}
             valor={prefs.movimento}
@@ -432,6 +445,7 @@ function LinhaDaOpcao({
     case 'ritmo':
       return (
         <Linha
+          notaId={notaId}
           titulo="Ritmo da interface"
           nota={
             reduzido
@@ -440,6 +454,7 @@ function LinhaDaOpcao({
           }
         >
           <Seletor
+            aria-describedby={notaId}
             rotulo="Ritmo da interface"
             opcoes={RITMOS}
             valor={prefs.ritmo}
@@ -452,10 +467,12 @@ function LinhaDaOpcao({
     case 'velocidade':
       return (
         <Linha
+          notaId={notaId}
           titulo="Velocidade inicial"
           nota="Valor com que a mesa abre. Durante a partida a barra de reprodução continua mandando — Espaço pausa, 1 a 4 trocam a velocidade."
         >
           <Seletor
+            aria-describedby={notaId}
             rotulo="Velocidade inicial"
             opcoes={VELOCIDADE_OPCOES}
             valor={prefs.velocidade}
@@ -467,10 +484,13 @@ function LinhaDaOpcao({
 }
 
 function Linha({
+  notaId,
   titulo,
   nota,
   children,
 }: {
+  /** Id da nota, o mesmo que o seletor da linha usa em `aria-describedby`. */
+  notaId: string
   titulo: string
   nota: string
   children: ReactNode
@@ -479,7 +499,9 @@ function Linha({
     <div className="config-linha">
       <div className="config-linha__textos">
         <p className="mod-item config-linha__titulo">{titulo}</p>
-        <p className="mod-apoio config-linha__nota">{nota}</p>
+        <p id={notaId} className="mod-apoio config-linha__nota">
+          {nota}
+        </p>
       </div>
       <div className="config-linha__controle">{children}</div>
     </div>
