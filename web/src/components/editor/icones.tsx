@@ -75,6 +75,30 @@ export function SetaEsquerda({ className }: IconeProps): ReactElement {
   )
 }
 
+/** Capa do baralho: a caixa com a janela recortada, como no deckbox. */
+export function IconeCapa({ className }: IconeProps): ReactElement {
+  return (
+    <Svg className={className}>
+      <path d="M3 5.5h10v8H3z" {...TRACO} />
+      <path d="M2.5 3h11v2.5h-11z" {...TRACO} />
+      <path d="M5.5 8h5v3.5h-5z" {...TRACO} />
+    </Svg>
+  )
+}
+
+/** Favorito. Preenchida quando marcada — o traço só não basta como estado. */
+export function IconeEstrela({ className, cheia = false }: IconeProps & { cheia?: boolean }): ReactElement {
+  return (
+    <Svg className={className}>
+      <path
+        d="m8 2.3 1.7 3.6 3.9.5-2.9 2.7.7 3.9L8 11.1 4.6 13l.7-3.9-2.9-2.7 3.9-.5z"
+        {...TRACO}
+        fill={cheia ? 'currentColor' : 'none'}
+      />
+    </Svg>
+  )
+}
+
 export function SetaDireita({ className }: IconeProps): ReactElement {
   return (
     <Svg className={className}>

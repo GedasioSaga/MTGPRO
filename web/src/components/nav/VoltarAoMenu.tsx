@@ -62,6 +62,9 @@ export function VoltarAoMenu({
 
     function onKeyDown(event: globalThis.KeyboardEvent): void {
       if (event.key !== 'Escape') return
+      // Esc num campo de texto é do campo (limpar a busca, sair da edição) e
+      // Esc já tratado é de outro dono: nenhum dos dois é pedido de sair da tela.
+      if (!armado && (event.defaultPrevented || ehCampoDeTexto(event.target))) return
       event.preventDefault()
       if (armado) {
         event.stopPropagation()
@@ -103,6 +106,14 @@ export function VoltarAoMenu({
       <span aria-live="polite">{armado ? confirmacao : 'Menu'}</span>
     </button>
   )
+}
+
+/** Campo onde o Esc tem significado próprio. Botão, rádio e caixa não contam. */
+function ehCampoDeTexto(alvo: EventTarget | null): boolean {
+  if (!(alvo instanceof HTMLElement)) return false
+  if (alvo.isContentEditable || alvo instanceof HTMLTextAreaElement || alvo instanceof HTMLSelectElement) return true
+  if (!(alvo instanceof HTMLInputElement)) return false
+  return !['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'color', 'file'].includes(alvo.type)
 }
 
 function SetaVoltar(): ReactElement {

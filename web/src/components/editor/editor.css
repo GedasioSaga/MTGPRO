@@ -1047,6 +1047,32 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   min-width: 30px;
 }
 
+/* "Usar como capa": só aparece com a linha em foco ou sob o ponteiro, menos
+   na carta que já é a capa — ali ele fica, aceso, como indicador. */
+.editor-capa {
+  opacity: 0;
+  transition:
+    opacity var(--mod-dur-hover) ease,
+    background-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-linha-deck:focus-within .editor-capa,
+.editor-capa[aria-pressed='true'] {
+  opacity: 1;
+}
+
+.editor-capa[aria-pressed='true'] {
+  color: var(--mod-ciano-texto);
+}
+
+@media (hover: none) {
+  .editor-capa {
+    opacity: 1;
+  }
+}
+
 /* Estado vazio ----------------------------------------------------------------- */
 
 .editor-vazio {
@@ -1783,128 +1809,55 @@ html[data-movimento='reduzido'] .editor-grade-casca {
 
 /* Meus baralhos ------------------------------------------------------------- */
 
+/* A caixa em si mora em `caixaDeBaralho.css`; aqui só a grade e o "+". A
+   coluna mínima de 200 px deixa a janela da arte com ~150 px — abaixo disso
+   o recorte vira borrão. */
 .editor-grade-baralhos {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 26px 20px;
+  padding: 4px 4px 8px;
 }
 
-.editor-baralho {
-  position: relative;
+/* Pergunta de alterações não salvas, no topo da grade. */
+.editor-pergunta {
   display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-}
-
-/* Arte recortada (626 de largura nativa) num tile de até ~240: nunca ampliada. */
-.editor-baralho__arte {
-  position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 626 / 457;
-  background-color: var(--mod-vidro-forte);
-  background-position: center 30%;
-  background-size: cover;
-}
-
-.editor-baralho__inicial {
-  display: grid;
-  place-items: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-  background-color: var(--mod-vidro-hover);
-  font-size: 19px;
-  font-weight: 600;
-  color: var(--mod-texto-apoio);
-}
-
-.editor-baralho__selo {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  min-height: 22px;
-  background-color: color-mix(in srgb, var(--mod-fundo) 70%, var(--mod-ciano-2));
-}
-
-.editor-baralho__faixa {
-  display: flex;
-  flex: 1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px 12px;
+  gap: 10px 16px;
+  margin: 0 24px 14px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--editor-aviso) 45%, transparent);
+  border-radius: var(--mod-raio-item);
+  background-color: color-mix(in srgb, var(--editor-aviso) 10%, transparent);
 }
 
-.editor-baralho__nome {
+.editor-pergunta__texto {
+  flex: 1 1 260px;
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14.5px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--mod-texto);
+}
+
+.editor-pergunta__texto strong {
   font-weight: 600;
   color: var(--mod-texto-forte);
 }
 
-.editor-baralho__meta {
-  margin: 2px 0 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-  color: var(--mod-texto-apoio);
+.editor-pergunta__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.editor-baralho__cores {
-  flex-shrink: 0;
-  margin-left: auto;
+.editor-pergunta__falha {
+  margin: 0 24px 12px;
 }
 
-/* Apagar mora dentro do tile mas não é o clique do tile: aparece no hover e
-   no foco, e o clique nele para a propagação (ver BaralhosSalvos). */
-.editor-baralho__apagar {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  min-height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--mod-borda);
-  border-radius: var(--mod-raio-pilula);
-  background-color: color-mix(in srgb, var(--mod-fundo) 80%, transparent);
-  color: var(--mod-texto);
-  font-family: var(--mod-fonte);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  opacity: 0;
-  transition:
-    opacity var(--mod-dur-hover) ease,
-    background-color var(--mod-dur-hover) ease,
-    border-color var(--mod-dur-hover) ease,
-    color var(--mod-dur-hover) ease,
-    transform var(--mod-dur-press) var(--mod-ease-out);
-}
-
-.editor-baralho:focus-within .editor-baralho__apagar,
-.editor-baralho__apagar:focus-visible,
-.editor-baralho__apagar[data-armado] {
-  opacity: 1;
-}
-
-.editor-baralho__apagar[data-armado] {
-  border-color: color-mix(in srgb, var(--mod-derrota) 60%, transparent);
-  background-color: color-mix(in srgb, var(--mod-fundo) 55%, var(--mod-derrota));
-  color: var(--mod-texto-forte);
-}
-
-/* Em tela de toque não há hover: o botão fica sempre à mostra. */
+/* Em tela de toque não há hover: as ações da grade do catálogo ficam sempre à
+   mostra, e o selo "sem regras" sobe para não ficar embaixo delas. */
 @media (hover: none) {
-  .editor-baralho__apagar {
-    opacity: 1;
-  }
-
-  /* Idem as ações da grade do catálogo; o selo "sem regras" sobe para não
-     ficar embaixo delas. */
   .editor-grade-acoes {
     opacity: 1;
   }
@@ -1919,23 +1872,32 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   }
 }
 
+/* O "+" tem o contorno de uma caixa vazia: mesma altura das caixas ao lado. */
 .editor-baralho--novo {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 190px;
+  width: 100%;
+  height: 100%;
+  min-height: 260px;
   border: 1.5px dashed var(--mod-borda-forte);
-  border-radius: var(--mod-raio-item);
+  border-radius: 12px;
   background-color: transparent;
   color: var(--mod-texto-suave);
+  font-family: var(--mod-fonte);
   cursor: pointer;
   transition:
     border-color var(--mod-dur-hover) ease,
     color var(--mod-dur-hover) ease,
     background-color var(--mod-dur-hover) ease,
     transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-baralho--novo:focus-visible {
+  outline: 2px solid var(--mod-ciano-1);
+  outline-offset: 3px;
 }
 
 .editor-baralho__sinal {
@@ -2071,13 +2033,8 @@ html[data-movimento='reduzido'] .editor-grade-casca {
     color: var(--mod-texto-forte);
   }
 
-  .editor-baralho:hover .editor-baralho__apagar {
+  .editor-linha-deck:hover .editor-capa {
     opacity: 1;
-  }
-
-  .editor-baralho__apagar:hover:not([data-armado]) {
-    border-color: var(--mod-borda-forte);
-    color: var(--mod-texto-forte);
   }
 
   .editor-baralho--novo:hover {

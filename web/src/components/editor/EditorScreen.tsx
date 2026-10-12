@@ -27,7 +27,9 @@ import {
   remover,
   renomear,
   trocarFormato,
+  usarComoCapa,
 } from './deckModel'
+import { entradaDeCapa } from './capaDoBaralho'
 import { salvarBaralho } from './deckStorage'
 import type { TextoAnalisado } from './deckText'
 import { aplicarImportacao, resolverLinhas } from './resolverImportacao'
@@ -77,6 +79,8 @@ type Sobreposicao =
 
 export interface EditorScreenProps {
   onBack: () => void
+  /** Sai para o duelo com este baralho (já salvo) no Jogador 1. */
+  onJogar?: (baralho: Baralho) => void
 }
 
 /**
@@ -86,13 +90,15 @@ export interface EditorScreenProps {
  * montar e conferir acontecem lado a lado, em três colunas que rolam sozinhas,
  * porque montar deck é um ciclo curto: acha, adiciona, olha a curva, corrige.
  */
-export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
+export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactElement {
   const [formatos, setFormatos] = useState<readonly FormatInfo[]>(FORMATOS_EMBUTIDOS)
   const [baralho, setBaralho] = useState<Baralho>(() => baralhoVazio(FORMATO_PADRAO))
   const [sobreposicao, setSobreposicao] = useState<Sobreposicao>({ tipo: 'nenhuma' })
   /** Salvo ou não, e o recado do último salvamento — um estado só, para editar
    *  não poder esquecer de apagar o recado (`gravacaoAposEditar`). */
   const [gravacao, setGravacao] = useState<EstadoDeGravacao>(GRAVACAO_EM_DIA)
+  /** "Novo" com alterações não salvas pede um segundo clique, como o Menu. */
+  const [novoArmado, setNovoArmado] = useState(false)
   /** A carta em foco na coluna da direita — a última olhada, da busca ou do baralho. */
   const [foco, setFoco] = useState<CartaDaPrevia | null>(null)
   /** A última carta que entrou, para a linha dela deslizar e brilhar. */
@@ -250,27 +256,54 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
     [],
   )
 
-  function salvar(): void {
+  function salvar(): boolean {
     const resultado = salvarBaralho(baralho)
     marcaRef.current += 1
     setGravacao(gravacaoAposSalvar(resultado, baralho.nome, marcaRef.current))
+    return resultado.ok
   }
 
   function novo(): void {
+    if (!gravacao.salvo && !novoArmado) {
+      setNovoArmado(true)
+      return
+    }
+    setNovoArmado(false)
     setBaralho(baralhoVazio(baralho.formato))
     setGravacao(GRAVACAO_EM_DIA)
     setUltimaAdicao(null)
   }
 
   function abrir(escolhido: Baralho): void {
-    for (const entrada of [...escolhido.principal, ...escolhido.reserva]) {
-      cacheDeCartas.current.set(entrada.carta.chave, entrada.carta)
+    const entradas = [
+      ...(escolhido.comandante === null ? [] : [escolhido.comandante]),
+      ...escolhido.principal,
+      ...escolhido.reserva,
+    ]
+    for (const entrada of entradas) {
+      // Só carta completa entra no cache: uma que foi salva só com o resumo
+      // da busca (sem `legalities`) ficaria sem nunca ser completada.
+      if (Object.keys(entrada.carta.legalities).length > 0) {
+        cacheDeCartas.current.set(entrada.carta.chave, entrada.carta)
+      }
     }
     setBaralho(escolhido)
     setGravacao(GRAVACAO_EM_DIA)
     setSobreposicao({ tipo: 'nenhuma' })
     setUltimaAdicao(null)
   }
+
+  /** Apagar na grade o baralho aberto: ele continua na tela, mas não está mais salvo. */
+  const aoApagar = useCallback((id: string) => {
+    if (id === baralhoRef.current.id) setGravacao(gravacaoAposEditar())
+  }, [])
+
+  /** Clicar na capa escolhida de novo devolve a escolha à regra padrão. */
+  const usarCapa = useCallback(
+    (chave: string) => alterar((atual) => usarComoCapa(atual, atual.capa === chave ? null : chave)),
+    [alterar],
+  )
+  const chaveDaCapa = entradaDeCapa(baralho)?.carta.chave ?? null
 
   const pilula = pilulaDaBarra(gravacao)
   const semSobreposicao = sobreposicao.tipo === 'nenhuma'
@@ -285,7 +318,14 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
       <Brasas quantidade={BRASAS_DO_EDITOR} semente={SEMENTE_DAS_BRASAS} />
 
       <header className="editor-barra mod-entrada" style={estiloCascata(0)}>
-        <VoltarAoMenu onBack={onBack} foco atalhoEsc={semSobreposicao} />
+        {/* Com alteração não salva, sair pede um segundo clique (e o Esc só
+            desarma): um Esc no campo de busca não pode jogar fora o deck. */}
+        <VoltarAoMenu
+          onBack={onBack}
+          foco
+          atalhoEsc={semSobreposicao}
+          confirmacao={gravacao.salvo ? undefined : 'Sair sem salvar?'}
+        />
         <h1 className="editor-barra__titulo">Editor de Deck</h1>
 
         <label className="sr-only" htmlFor="editor-nome-do-deck">
@@ -337,8 +377,14 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
           <Botao tamanho="compacto" onClick={abrirTexto}>
             Texto
           </Botao>
-          <Botao tamanho="compacto" onClick={novo}>
-            Novo
+          <Botao
+            tamanho="compacto"
+            variante={novoArmado ? 'perigo' : 'secundario'}
+            onClick={novo}
+            onBlur={() => setNovoArmado(false)}
+            aria-label={novoArmado ? 'Descartar as alterações e começar um baralho novo' : 'Baralho novo'}
+          >
+            {novoArmado ? 'Descartar e criar?' : 'Novo'}
           </Botao>
           {/* Última na fila e única colorida: a ação primária fica onde o olho
               termina de varrer a barra, e não disputa com as três de apoio. */}
@@ -372,6 +418,8 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
           ultimaAdicao={ultimaAdicao}
           onAbrirTexto={abrirTexto}
           onAbrirSalvos={abrirSalvos}
+          capa={chaveDaCapa}
+          onUsarComoCapa={usarCapa}
           className="mod-entrada"
           style={estiloCascata(2)}
         />
@@ -401,7 +449,12 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
           <BaralhosSalvos
             key="salvos"
             idAtual={baralho.id}
+            nomeAtual={baralho.nome}
+            naoSalvo={!gravacao.salvo}
             onAbrir={abrir}
+            onJogar={(escolhido) => onJogar?.(escolhido)}
+            onSalvarAtual={salvar}
+            onApagado={aoApagar}
             onFechar={fecharSobreposicao}
           />
         ) : null}
