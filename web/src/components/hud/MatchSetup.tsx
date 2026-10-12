@@ -487,13 +487,18 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
     setPedidoDeFoco((n) => n + 1)
   }, [])
 
+  // O assento que a grade edita, já preso à mesa atual: entre diminuir o número
+  // de jogadores e o efeito acima corrigir `activeSeat`, existe um render em
+  // que ele aponta para fora — e a grade mostra (e escreve em) o assento 1.
+  const indiceDoSeat = activeSeats[activeSeat] !== undefined ? activeSeat : 0
+
   const escolherBaralho = useCallback(
     (deckId: string, evento: MouseEvent<HTMLButtonElement>) => {
       // `detail === 0`: clique sintetizado por Enter/Espaço, não pelo ponteiro.
       setViaTeclado(evento.detail === 0)
-      patchSeat(activeSeat, { deck: deckId, commander: '' })
+      patchSeat(indiceDoSeat, { deck: deckId, commander: '' })
     },
-    [activeSeat, patchSeat],
+    [indiceDoSeat, patchSeat],
   )
 
   const commanderNames = useMemo(
@@ -519,8 +524,9 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   )
 
   /**
-   * O assento que a grade edita. O `??` cobre `activeSeat` fora de faixa
-   * depois de diminuir o número de jogadores.
+   * O assento que a grade edita (`indiceDoSeat` já cobre `activeSeat` fora de
+   * faixa depois de diminuir o número de jogadores). `undefined` só com mesa
+   * sem assento nenhum.
    *
    * NÃO entra na condição de visibilidade da tela, e isso é deliberado. Ele
    * entrava, e o efeito era que uma lista de assentos vazia — `/api/formats`
@@ -530,8 +536,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
    * `MatchBooting` foi escrito para acabar. Visibilidade é do estado da
    * conexão; assento ausente é problema do miolo, e o miolo resolve abaixo.
    */
-  const seat: SeatChoice | undefined = activeSeats[activeSeat] ?? activeSeats[0]
-  const indiceDoSeat = activeSeats[activeSeat] !== undefined ? activeSeat : 0
+  const seat: SeatChoice | undefined = activeSeats[indiceDoSeat]
   const algumHumano = activeSeats.some((entry) => entry.human)
   const nenhumLegal = todosDecks.every((deck) => !deckIsLegal(deck, format.slug))
   const motivoJogadores = motivoDosJogadores(format, CONTAGENS_DE_JOGADORES)
@@ -620,12 +625,10 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                         ))}
                       </div>
 
-                      <section
-                        className="matchSetup__baralhos mod-entrada"
-                        style={estiloCascata(4)}
-                        aria-labelledby={tituloGradeId}
-                      >
-                        <div className="matchSetup__baralhosTopo">
+                      <section className="matchSetup__baralhos" aria-labelledby={tituloGradeId}>
+                        {/* Cascata no cabeçalho e em cada cartão, não na seção:
+                            fade dentro de fade chega embaçado e atrasado. */}
+                        <div className="matchSetup__baralhosTopo mod-entrada" style={estiloCascata(4)}>
                           <h2 id={tituloGradeId} className="matchSetup__baralhosTitulo">
                             Baralhos para o Jogador {indiceDoSeat + 1}
                           </h2>
