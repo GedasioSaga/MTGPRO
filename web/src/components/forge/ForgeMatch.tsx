@@ -38,6 +38,8 @@ import { StatsPanel } from '../hud/StatsPanel'
 import { MENSAGEM_CONEXAO_PERDIDA } from '../../state/partida'
 import { AutoSize } from './AutoSize'
 import { ConexaoPerdida } from './ConexaoPerdida'
+import { concessaoDeixaAMesaSeguindo, oponentesQueSeguem } from './concessao'
+import { SaidaDaPartida } from './SaidaDaPartida'
 import { MatchBooting } from './MatchBooting'
 import { Dock } from './dock/Dock'
 import type { DockHandle, MarcaDeAba } from './dock/Dock'
@@ -472,6 +474,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // jogador respondeu outra coisa em vez de confirmar, ele mudou de ideia.
   const [concedeArmed, setConcedeArmed] = useState(false)
   useEffect(() => setConcedeArmed(false), [choice])
+  // Você concedeu numa mesa que segue sem você: quantos ficaram (`null` = não
+  // concedeu). Mostra `SaidaDaPartida` até a partida acabar.
+  const [restantesAoSair, setRestantesAoSair] = useState<number | null>(null)
 
   // O motor da máquina: enquanto `skipMode` estiver ligado, toda pergunta que
   // chegar é respondida sozinha com a opção de passar. Sem opção de passar
@@ -640,14 +645,25 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // este assento da partida, os outros três continuando) acontece do lado
   // do servidor, para os assentos que ficam — não depende deste cliente
   // continuar conectado.
+  //
+  // Mesa de 3-4 com dois ou mais oponentes vivos (12/10/2026): conceder NÃO sai
+  // mais da mesa. Sair fechava o socket, o servidor matava a JVM do Forge e os
+  // bots nunca terminavam. Agora o motor tira só você (CR 104.3a/800.4a) e a
+  // tela pergunta: assistir até o fim ou voltar ao menu (`SaidaDaPartida`). No
+  // duelo, conceder continua encerrando com a vitória do outro e indo ao menu.
   const handleConcedeRequest = useCallback(() => {
     if (!concedeArmed) {
       setConcedeArmed(true)
       return
     }
     concede(LOCAL_SEAT)
+    if (view !== null && concessaoDeixaAMesaSeguindo(view.players, LOCAL_SEAT)) {
+      setConcedeArmed(false)
+      setRestantesAoSair(oponentesQueSeguem(view.players, LOCAL_SEAT))
+      return
+    }
     onVoltarAoMenu()
-  }, [concedeArmed, concede, onVoltarAoMenu])
+  }, [concedeArmed, concede, onVoltarAoMenu, view])
 
   // Sem arme/confirmação: `Action::OfferDraw` só existe no cardápio quando o
   // motor já a colocou lá (`offerDrawOption`), e recusar a oferta continua
@@ -1586,6 +1602,10 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
 
       {connection === 'lost' ? (
         <ConexaoPerdida mensagem={error ?? MENSAGEM_CONEXAO_PERDIDA} onVoltarAoMenu={onVoltarAoMenu} />
+      ) : null}
+
+      {restantesAoSair !== null && connection !== 'done' && connection !== 'lost' ? (
+        <SaidaDaPartida restantes={restantesAoSair} onVoltarAoMenu={onVoltarAoMenu} />
       ) : null}
     </div>
   )
