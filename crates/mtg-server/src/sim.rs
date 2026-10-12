@@ -245,6 +245,20 @@ impl Agent for StreamingAgent {
         self.flush(game);
         self.inner.on_game_end(game, outcome);
     }
+
+    // Mesma razão de `is_human`: todo assento chega ao motor embrulhado, e sem
+    // delegar a oferta de empate caía no padrão do trait (`false`) sem o bot
+    // de dentro ser consultado.
+    fn accepts_draw(&mut self, game: &Game) -> bool {
+        self.inner.accepts_draw(game)
+    }
+
+    // O cliente fechou a aba: o `Receiver` do outro lado (a reprodução em
+    // `routes.rs`) foi abortado e dropado. Sem isto a partida seguia até o
+    // teto de turnos numa thread de `spawn_blocking`, sem ninguém assistindo.
+    fn abandoned(&self) -> bool {
+        self.tx.is_closed()
+    }
 }
 
 /// Semente do bot do assento `index`.
@@ -447,6 +461,101 @@ mod tests {
             embrulho_de_humano.is_human(),
             "sem delegar, a ativação manual de mana (defeito 8) nunca chegaria a um jogador real"
         );
+    }
+
+    /// Agente de teste que só sabe responder à oferta de empate.
+    struct RespondeEmpate(bool);
+
+    impl Agent for RespondeEmpate {
+        fn name(&self) -> &str {
+            "responde-empate"
+        }
+        fn decide(&mut self, _game: &Game, _request: &Request, legal: &[Action]) -> Action {
+            legal.first().cloned().unwrap_or(Action::PassPriority)
+        }
+        fn accepts_draw(&mut self, _game: &Game) -> bool {
+            self.0
+        }
+    }
+
+    /// Partida pronta, só para ter um `&Game` a emprestar.
+    fn partida() -> Game {
+        let db = match mtg_cards::build_database() {
+            Ok(db) => Arc::new(db),
+            Err(err) => panic!("catálogo não carregou: {err:?}"),
+        };
+        let deck = mtg_cards::deck_by_name(&db, "Goblin Onslaught").expect("deck do catálogo");
+        let players = vec![PlayerConfig::new("A", deck.clone()), PlayerConfig::new("B", deck)];
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(mtg_core::engine::FirstLegalAgent), Box::new(mtg_core::engine::FirstLegalAgent)];
+        Game::new(db, players, agents, GameConfig::default(), 1).expect("partida monta")
+    }
+
+    /// Achado R4: o invólucro embrulha TODO assento, e sem delegar o
+    /// `accepts_draw` caía no padrão do trait (`false`) — a oferta de empate do
+    /// humano era recusada sem o bot de dentro ser consultado.
+    #[test]
+    fn streaming_agent_delega_accepts_draw_ao_agente_de_dentro() {
+        let game = partida();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        for aceita in [true, false] {
+            let mut embrulho = StreamingAgent {
+                observer: Observer::Spectator,
+                inner: Box::new(RespondeEmpate(aceita)),
+                tx: tx.clone(),
+                cursor: Arc::new(AtomicUsize::new(0)),
+            };
+            assert_eq!(embrulho.accepts_draw(&game), aceita);
+        }
+    }
+
+    /// Achado R4: cliente desconectado deixava a partida MTGPRO órfã. O
+    /// invólucro passa a se declarar abandonado quando o canal fecha, e o
+    /// motor encerra na decisão seguinte.
+    #[test]
+    fn streaming_agent_se_declara_abandonado_quando_o_cliente_sai() {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let embrulho = StreamingAgent {
+            observer: Observer::Spectator,
+            inner: Box::new(mtg_core::engine::FirstLegalAgent),
+            tx,
+            cursor: Arc::new(AtomicUsize::new(0)),
+        };
+        assert!(!embrulho.abandoned(), "com o cliente na linha a partida segue");
+        drop(rx);
+        assert!(embrulho.abandoned(), "sem ninguém do outro lado a partida é abandonada");
+    }
+
+    /// Ponta a ponta: o cliente recebe o `Init` e vai embora, e a thread da
+    /// partida termina sem pânico. Que ela pare na PRIMEIRA decisão quem
+    /// prova é `partida_abandonada_empata_na_primeira_decisao` (`mtg-core`),
+    /// junto com o teste acima; aqui é o caminho inteiro rodando.
+    #[test]
+    fn mesa_abandonada_depois_do_init_termina() {
+        let db = match mtg_cards::build_database() {
+            Ok(db) => Arc::new(db),
+            Err(err) => panic!("catálogo não carregou: {err:?}"),
+        };
+        let deck = mtg_cards::deck_by_name(&db, "Goblin Onslaught").expect("deck do catálogo");
+        let req = TableRequest {
+            seats: vec![Seat::new("A", deck.clone()), Seat::new("B", deck)],
+            format: Format::Casual,
+            seed: 7,
+            observer: Observer::Spectator,
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let partida = std::thread::spawn(move || run_table_blocking(db, req, tx, Vec::new()));
+        // O mulligan roda dentro de `Game::new` e já transmite eventos, então
+        // o `Init` pode não ser o primeiro frame: lê até ele.
+        loop {
+            match rx.blocking_recv() {
+                Some(ServerFrame::Init { .. }) => break,
+                Some(ServerFrame::Events { .. }) => continue,
+                outro => panic!("esperava Init, veio {outro:?}"),
+            }
+        }
+        drop(rx);
+        partida.join().expect("a thread da partida termina sem pânico");
     }
 
     #[test]

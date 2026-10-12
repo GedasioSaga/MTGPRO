@@ -1060,6 +1060,14 @@ async fn playback_loop(
             return;
         }
     }
+    // O canal fechou sem `Done` nem `Error`: a thread da partida morreu no
+    // meio (pânico, saída antecipada). Sem este aviso o cliente ficava
+    // esperando para sempre uma partida que já não existe.
+    warn!("simulação encerrou sem frame final; avisando o cliente");
+    let aviso = ServerFrame::Error {
+        message: "a partida foi interrompida no servidor antes de terminar".to_string(),
+    };
+    send_frame(&out, &aviso).await;
 }
 
 /// Teto de linhas na mensagem de erro de legalidade. Quatro assentos com deck
@@ -2508,6 +2516,49 @@ mod tests {
 
         drop(store);
         let _ = std::fs::remove_file(&caminho);
+    }
+
+    /// Achado R4: a thread da partida morreu (pânico, `return` sem `Done`) e o
+    /// canal fechou sem frame final. O `playback_loop` saía calado e o cliente
+    /// ficava esperando para sempre uma partida que já não existia.
+    #[tokio::test]
+    async fn playback_sem_frame_final_avisa_o_cliente_com_error() {
+        for frames_antes in [0usize, 1] {
+            let (sim_tx, sim_rx) = mpsc::channel::<ServerFrame>(4);
+            let (out_tx, mut out_rx) = mpsc::channel::<Message>(8);
+            if frames_antes == 1 {
+                let aviso = ServerFrame::Notice { player: 0, message: "x".to_string() };
+                sim_tx.send(aviso).await.expect("canal da simulação vivo");
+            }
+            drop(sim_tx);
+            playback_loop(sim_rx, out_tx, Arc::new(PlaybackControl::new()), 1.0, true).await;
+
+            let mut textos = Vec::new();
+            while let Some(Message::Text(t)) = out_rx.recv().await {
+                textos.push(t.to_string());
+            }
+            assert_eq!(textos.len(), frames_antes + 1, "{frames_antes} frame(s) e um aviso: {textos:?}");
+            let ultimo = textos.last().cloned().unwrap_or_default();
+            assert!(ultimo.contains(r#""type":"error""#), "último frame tem de ser error: {ultimo}");
+        }
+
+        // Contraprova: com `Done`, nada é acrescentado depois dele.
+        let (sim_tx, sim_rx) = mpsc::channel::<ServerFrame>(4);
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(8);
+        let fim = ServerFrame::Done {
+            outcome: mtg_core::state::GameOutcome::Draw,
+            turns: 1,
+            duration_ms: 0,
+        };
+        sim_tx.send(fim).await.expect("canal da simulação vivo");
+        drop(sim_tx);
+        playback_loop(sim_rx, out_tx, Arc::new(PlaybackControl::new()), 1.0, true).await;
+        let mut textos = Vec::new();
+        while let Some(Message::Text(t)) = out_rx.recv().await {
+            textos.push(t.to_string());
+        }
+        assert_eq!(textos.len(), 1, "Done fecha a reprodução sozinho: {textos:?}");
+        assert!(textos[0].contains(r#""type":"done""#), "{}", textos[0]);
     }
 
     /// Achado 3 (revisão da ponte deckList): sem `max_message_size`, o teto

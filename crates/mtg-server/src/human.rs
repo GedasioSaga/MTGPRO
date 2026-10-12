@@ -707,6 +707,15 @@ impl Agent for HumanAgent {
     fn on_game_end(&mut self, game: &Game, outcome: GameOutcome) {
         self.reserva.on_game_end(game, outcome);
     }
+
+    /// Recusa, e de propósito NÃO delega à reserva. A reserva é bot: deixá-la
+    /// aceitar um empate encerraria a partida de uma pessoa sem perguntar a
+    /// ela — o "jogo jogar por ele" que `LIMITE_PADRAO` existe para evitar.
+    /// Só acontece com dois assentos humanos na mesa (quem oferece não é
+    /// consultado); perguntar de verdade pede um quadro novo no protocolo.
+    fn accepts_draw(&mut self, _game: &Game) -> bool {
+        false
+    }
 }
 
 /// Dobra ações de rótulo e alvos iguais numa única `ChoiceOption`.
@@ -1602,6 +1611,33 @@ mod tests {
         assert_eq!(agente.esperar(1, 2), None);
         // Se estivesse esperando o prazo, seriam dois minutos.
         assert!(antes.elapsed() < Duration::from_secs(5));
+    }
+
+    /// Reserva que aceitaria qualquer empate.
+    struct ReservaQueAceita;
+
+    impl Agent for ReservaQueAceita {
+        fn name(&self) -> &str {
+            "reserva-que-aceita"
+        }
+        fn decide(&mut self, _game: &Game, _request: &Request, legal: &[Action]) -> Action {
+            legal.first().cloned().unwrap_or(Action::PassPriority)
+        }
+        fn accepts_draw(&mut self, _game: &Game) -> bool {
+            true
+        }
+    }
+
+    /// Achado R4, parte do `HumanAgent`: o empate oferecido a um assento de
+    /// GENTE não é repassado à reserva. Ela é bot, e aceitar por ele acabaria a
+    /// partida de uma pessoa sem ela ser perguntada.
+    #[test]
+    fn humano_nao_deixa_a_reserva_aceitar_empate_por_ele() {
+        let game = jogo_minimo();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut humano =
+            HumanAgent::new("eu", 0, tokio::sync::mpsc::channel(1).0, rx, Box::new(ReservaQueAceita));
+        assert!(!humano.accepts_draw(&game));
     }
 
     // -------------------------------------------------------------------
