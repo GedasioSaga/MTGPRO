@@ -95,9 +95,10 @@ fn run() -> Result<(), ImportError> {
             eprintln!("      grava mapa/liberadas.txt E mapa/quarentena-java.txt. --fumaca N joga N partidas com");
             eprintln!("      decks das cartas traduzidas.");
             eprintln!("  mtg-import forge-amostra [--db <arquivo.db>] [--forge-dir <clone>] [--n 40] [--semente S]");
-            eprintln!("      --saida <arquivo.md> [--chave <arquivo.md>]");
+            eprintln!("      --saida <arquivo.md> [--chave <arquivo.md>] [--base <liberadas já auditadas>]");
             eprintln!("      Oráculo + IR de N cartas para auditoria cega: toda carta que joga pelo Forge e, se faltar,");
-            eprintln!("      sorteio do gabarito com regras liberadas. A chave (qual é qual) vai num arquivo à parte.");
+            eprintln!("      sorteio do gabarito com regras liberadas (com --base, só carta com regra fora da base).");
+            eprintln!("      A chave (qual é qual) vai num arquivo à parte.");
             eprintln!();
             eprintln!("  --db  arquivo SQLite do catálogo. É o MESMO que o mtg-server lê.");
             eprintln!("        Padrão: ${{{env}}} se definida, senão {default}.",
@@ -575,6 +576,7 @@ fn forge_amostra(args: &[String]) -> Result<(), ImportError> {
     let mut semente = amostra::SEMENTE_PADRAO;
     let mut saida: Option<PathBuf> = None;
     let mut chave: Option<PathBuf> = None;
+    let mut base: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
@@ -587,12 +589,21 @@ fn forge_amostra(args: &[String]) -> Result<(), ImportError> {
             "--semente" => semente = valor.parse().map_err(|_| ImportError::Api(format!("--semente inválida: {valor}")))?,
             "--saida" => saida = Some(PathBuf::from(valor)),
             "--chave" => chave = Some(PathBuf::from(valor)),
+            "--base" => base = Some(PathBuf::from(valor)),
             outra => return Err(ImportError::Api(format!("opção desconhecida: {outra}"))),
         }
         i += 2;
     }
     let saida = saida.ok_or_else(|| ImportError::Api("faltou --saida <arquivo.md>".into()))?;
     let chave = chave.unwrap_or_else(|| saida.with_extension("chave.md"));
+    // `--base`: liberadas de um lote JÁ auditado; o complemento do gabarito só
+    // pega carta que usa ao menos uma regra fora dela.
+    let base_texto = match &base {
+        Some(p) => Some(std::fs::read_to_string(p).map_err(|e| ImportError::Io { path: p.display().to_string(), source: e })?),
+        None => None,
+    };
+    let base_pecas: Option<BTreeSet<String>> =
+        base_texto.as_deref().map(|t| mtg_forge_ir::liberacao::ler(t).into_iter().map(str::to_string).collect());
     let store = mtg_db::CardStore::open(&db)?;
     let novas = store.jogaveis_da_fonte("forge")?;
     let mut gabarito_liberado: Vec<mtg_db::LinhaGabarito> = Vec::new();
@@ -613,7 +624,8 @@ fn forge_amostra(args: &[String]) -> Result<(), ImportError> {
         let liberadas: BTreeSet<String> = mtg_forge_ir::liberacao::liberadas().iter().map(|s| s.to_string()).collect();
         // Carta sem peça nenhuma (criatura baunilha) não exercita regra do
         // tradutor: entraria na amostra só para diluir a auditoria.
-        let com_regra = res.traduzidas.into_iter().filter(|(_, p)| !p.is_empty() && p.is_subset(&liberadas));
+        let com_regra =
+            res.traduzidas.into_iter().filter(|(_, p)| amostra::entra_no_complemento(p, &liberadas, base_pecas.as_ref()));
         for (d, _) in com_regra {
             gabarito_liberado.push(mtg_db::LinhaGabarito {
                 oracle_text: oraculo.get(d.name.as_str()).copied().unwrap_or_default().to_string(),
@@ -630,7 +642,15 @@ fn forge_amostra(args: &[String]) -> Result<(), ImportError> {
         return Err(ImportError::Forge(format!("nada para auditar em {}: rode o sync com o Forge antes", db.display())));
     }
     gravar(&saida, &amostra::markdown(&sel, semente))?;
-    gravar(&chave, &amostra::markdown_chave(&sel, semente))?;
+    let mut md_chave = amostra::markdown_chave(&sel, semente);
+    if let (Some(p), Some(b)) = (&base, &base_pecas) {
+        md_chave.push_str(&format!(
+            "\nComplemento restrito a cartas com ao menos uma regra fora de `{}` ({} regras já auditadas).\n",
+            p.display(),
+            b.len()
+        ));
+    }
+    gravar(&chave, &md_chave)?;
     let n_novas = sel.chave.iter().filter(|(_, g)| *g == amostra::Grupo::Nova).count();
     println!(
         "amostra ............... {} cartas (semente {semente}): {n_novas} novas de {} + {} do gabarito liberado de {}",

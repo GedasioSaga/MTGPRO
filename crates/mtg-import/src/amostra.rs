@@ -13,6 +13,8 @@
 //! sorteio do gabarito cujas peças estão todas liberadas; qual carta é de
 //! qual grupo vai num arquivo de chave à parte ([`markdown_chave`]), para o
 //! auditor seguir cego e quem pediu poder ler os dois grupos separados.
+use std::collections::BTreeSet;
+
 use mtg_core::card::CardDef;
 use mtg_db::LinhaGabarito;
 use mtg_forge_ir::normaliza::zerar_exibicao;
@@ -110,6 +112,14 @@ pub fn compor(novas: &[LinhaGabarito], gabarito: &[LinhaGabarito], n: usize, sem
         total_novas: novas.len(),
         total_gabarito: resto.len(),
     }
+}
+
+/// Carta do gabarito que pode completar a amostra: usa ao menos uma peça,
+/// todas liberadas e, com `base` (a lista de um lote já auditado), ao menos
+/// uma FORA dela. Sem esse corte o complemento cairia em cartas que só usam
+/// regras auditadas antes e a auditoria não olharia o lote novo.
+pub fn entra_no_complemento(pecas: &BTreeSet<String>, liberadas: &BTreeSet<String>, base: Option<&BTreeSet<String>>) -> bool {
+    !pecas.is_empty() && pecas.is_subset(liberadas) && base.is_none_or(|b| pecas.iter().any(|p| !b.contains(p)))
 }
 
 /// A chave da amostra (para quem pediu a auditoria, NÃO para o auditor).
@@ -228,6 +238,29 @@ mod tests {
         let mut ruim = linha;
         ruim.definition = "{".into();
         assert!(markdown(&compor(&[ruim], &[], 1, 7), 7).contains("IR ilegível"));
+    }
+
+    fn conj(pecas: &[&str]) -> BTreeSet<String> {
+        pecas.iter().map(|p| p.to_string()).collect()
+    }
+
+    #[test]
+    fn complemento_exige_peca_liberada_e_fora_da_base() {
+        let liberadas = conj(&["API:Draw", "K:Flying", "T:Attacks"]);
+        let base = conj(&["API:Draw", "K:Flying"]);
+        // Sem base: qualquer carta com peça, todas liberadas.
+        assert!(entra_no_complemento(&conj(&["API:Draw"]), &liberadas, None));
+        // Borda: carta sem peça nenhuma (baunilha) nunca entra.
+        assert!(!entra_no_complemento(&conj(&[]), &liberadas, None));
+        assert!(!entra_no_complemento(&conj(&[]), &liberadas, Some(&base)));
+        // Peça fora das liberadas recusa, com ou sem base.
+        assert!(!entra_no_complemento(&conj(&["API:Draw", "API:Dig"]), &liberadas, None));
+        assert!(!entra_no_complemento(&conj(&["T:Attacks", "API:Dig"]), &liberadas, Some(&base)));
+        // Com base: só entra quem usa ao menos uma regra nova.
+        assert!(!entra_no_complemento(&conj(&["API:Draw", "K:Flying"]), &liberadas, Some(&base)));
+        assert!(entra_no_complemento(&conj(&["API:Draw", "T:Attacks"]), &liberadas, Some(&base)));
+        // Base vazia equivale a "tudo é novo".
+        assert!(entra_no_complemento(&conj(&["API:Draw"]), &liberadas, Some(&conj(&[]))));
     }
 
     fn so_nome(nome: &str) -> LinhaGabarito {
