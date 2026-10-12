@@ -109,6 +109,20 @@ fn pump_ativado_com_limite_por_turno() {
 }
 
 #[test]
+fn aura_conjura_pelo_enchant_sem_sp() {
+    let (_, t) = traduzir_script(
+        "Name:Bencao Inventada\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Creature\n\
+         T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigCompra | TriggerDescription$ When CARDNAME enters, draw a card.\n\
+         SVar:TrigCompra:DB$ Draw\n\
+         Oracle:Enchant creature\\nWhen Bencao Inventada enters, draw a card.\n",
+    )
+    .unwrap();
+    assert_eq!(t.abilities[0], Ability::Keyword(Keyword::Enchant(Box::new(Filter::HasType(CardType::Creature)))));
+    assert!(t.spell_effect.is_none(), "Aura não tem SP$: é permanente");
+    assert!(t.pecas.contains("K:Enchant"));
+}
+
+#[test]
 fn cleanup_some_da_sequencia() {
     let (e, _) = efeito_da_magica(
         "Name:Limpo Inventado\nManaCost:W\nTypes:Instant\n\
@@ -209,8 +223,11 @@ fn magica_sem_sp_e_permanente_com_sp_recusam() {
         recusa("Name:A\nManaCost:R\nTypes:Instant\nA:SP$ Draw\nA:AB$ Draw | Cost$ 1\nOracle:x\n"),
         "API:Draw[AB$ em mágica]"
     );
-    assert!(recusa("Name:A\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Creature\nA:SP$ Attach | ValidTgts$ Creature\nOracle:x\n")
-        .starts_with("K:Enchant"));
+    assert_eq!(
+        recusa("Name:A\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Creature\nA:SP$ Attach | ValidTgts$ Creature\nOracle:x\n"),
+        "API:Attach[SP$ em permanente]",
+        "a Aura conjura pelo Enchant; SP$ Attach é outra regra"
+    );
 }
 
 #[test]

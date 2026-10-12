@@ -11,12 +11,12 @@
 //! O mesmo vocabulário serve o `KW$` de `Pump`/`PumpAll` ([`lista`]): é a
 //! mesma grafia do Forge, então é a mesma peça.
 use mtg_core::card::{Ability, ReplacementAbility, ReplacementEvent};
-use mtg_core::ir::{Cost, Effect, Keyword};
+use mtg_core::ir::{Cost, Effect, Filter, Keyword};
 use mtg_core::mana::Color;
 use mtg_core::types::CounterKind;
 
 use crate::coletor::Coletor;
-use crate::expr::count;
+use crate::expr::{count, valid};
 use crate::moldura;
 use crate::recusa::Recusa;
 
@@ -25,6 +25,9 @@ pub fn traduzir(valor: &str, col: &mut Coletor) -> Result<Keyword, Recusa> {
         Some((b, p)) => (b.trim(), Some(p.trim())),
         None => (valor.trim(), None),
     };
+    if base == "Enchant" {
+        return encantar(param.unwrap_or_default(), col);
+    }
     let (peca, kw) = match param {
         None => sem_parametro(base).ok_or_else(|| Recusa::sem_regra(format!("K:{}", nome_da_peca(base))))?,
         Some(p) => com_parametro(base, p).ok_or_else(|| Recusa::sem_regra(format!("K:{base}")))?,
@@ -196,17 +199,50 @@ fn com_parametro(base: &str, param: &str) -> Option<(String, Keyword)> {
     Some((format!("K:{base}"), k))
 }
 
-/// As palavras-chave que levam custo. `Equip` fica de fora de propósito: o
-/// equipamento só faz algo pela estática "equipped creature gets..." (`S:`),
-/// que esta família não traduz; sem ela a peça teria suporte 0 no portão.
+/// As palavras-chave que levam custo. `Equip:3:Creature.Legendary:...` (equipar
+/// só certas criaturas) e `Equip:3:::ReduceCost$...` têm campos depois do
+/// custo e recusam em [`custo_de_mana`].
 fn com_custo(base: &str) -> Option<fn(Box<Cost>) -> Keyword> {
     match base {
         "Ward" => Some(Keyword::Ward),
         "Cycling" => Some(Keyword::Cycling),
         "Flashback" => Some(Keyword::Flashback),
         "Kicker" => Some(Keyword::Kicker),
+        "Equip" => Some(Keyword::Equip),
         _ => None,
     }
+}
+
+/// `Enchant:Creature`, `Enchant:Artifact,Creature:artifact or creature` (o
+/// último campo é só texto): o que a Aura pode encantar, que é também o alvo
+/// da mágica de Aura. O efeito da Aura em si vem das estáticas (`S:`).
+///
+/// Controlador no filtro (`Creature.YouCtrl`) recusa: `Keyword::Enchant` só
+/// leva `Filter`, e o compilador escreve "enchant creature you control" SEM o
+/// controlador — imitar perderia a restrição, e pôr `ControlledBy` daria uma
+/// forma que o portão não tem como medir. Encantar jogador também recusa: o
+/// filtro é de objeto.
+fn encantar(param: &str, col: &mut Coletor) -> Result<Keyword, Recusa> {
+    const PECA: &str = "K:Enchant";
+    let valid = param.split(':').next().unwrap_or_default().trim();
+    let mut filtros = Vec::new();
+    for alt in valid.split(',').map(str::trim) {
+        if matches!(alt, "Player" | "Opponent") || alt.starts_with("Player.") {
+            return Err(Recusa::new(PECA, "encantar jogador: o filtro de Enchant é de objeto"));
+        }
+        let (f, dono) = valid::filtro_de_objeto(alt, col)?;
+        if dono.is_some() {
+            return Err(Recusa::new(PECA, format!("encantar com controlador '{valid}'")));
+        }
+        filtros.push(f);
+    }
+    let filtro = match filtros.len() {
+        0 => return Err(Recusa::new(PECA, "Enchant sem o que encantar")),
+        1 => filtros.pop().unwrap_or(Filter::Any),
+        _ => Filter::Or(filtros),
+    };
+    col.peca(PECA);
+    Ok(Keyword::Enchant(Box::new(filtro)))
 }
 
 /// "1 U" → `Cost::Mana([Generic(1), Colored(Blue)])`, na ordem impressa. Só
@@ -243,7 +279,7 @@ mod tests {
 
     #[test]
     fn parametro_fora_da_forma_simples_recusa() {
-        assert_eq!(kw("Equip:2").unwrap_err().peca, "K:Equip");
+        assert_eq!(kw("Equip:3:Creature.Legendary+YouCtrl:legendary creature").unwrap_err().peca, "K:Equip");
         assert_eq!(kw("Hexproof:Card.Black:black").unwrap_err().peca, "K:Hexproof");
         assert_eq!(kw("Landwalk:Land.Legendary").unwrap_err().peca, "K:Landwalk");
         assert_eq!(kw("Protection from artifacts").unwrap_err().peca, "K:Protection");
@@ -266,7 +302,30 @@ mod tests {
         assert_eq!(kw("Ward:PayLife<2>").unwrap_err().peca, "K:Ward");
         assert_eq!(kw("Kicker:1 U:B").unwrap_err().peca, "K:Kicker");
         assert_eq!(kw("Cycling:").unwrap_err().peca, "K:Cycling");
-        assert_eq!(kw("Equip:2").unwrap_err().peca, "K:Equip");
+        assert_eq!(kw("Equip:2").unwrap(), Keyword::Equip(mana(vec![ManaSymbol::Generic(2)])));
+    }
+
+    #[test]
+    fn encantar_objeto_sem_controlador() {
+        use mtg_core::types::CardType;
+        assert_eq!(kw("Enchant:Creature").unwrap(), Keyword::Enchant(Box::new(Filter::HasType(CardType::Creature))));
+        assert_eq!(kw("Enchant:Permanent").unwrap(), Keyword::Enchant(Box::new(Filter::Any)));
+        assert_eq!(
+            kw("Enchant:Artifact,Creature:artifact or creature").unwrap(),
+            Keyword::Enchant(Box::new(Filter::Or(vec![
+                Filter::HasType(CardType::Artifact),
+                Filter::HasType(CardType::Creature)
+            ])))
+        );
+        assert_eq!(
+            kw("Enchant:Permanent.nonLand:nonland permanent").unwrap(),
+            Keyword::Enchant(Box::new(Filter::Not(Box::new(Filter::HasType(CardType::Land)))))
+        );
+        // Controlador, jogador e base desconhecida recusam.
+        assert_eq!(kw("Enchant:Creature.YouCtrl:creature you control").unwrap_err().peca, "K:Enchant");
+        assert_eq!(kw("Enchant:Player").unwrap_err().peca, "K:Enchant");
+        assert_eq!(kw("Enchant:Creature,Vehicle:creature or Vehicle").unwrap_err().peca, "Valid:Vehicle");
+        assert!(kw("Enchant:").is_err());
     }
 
     #[test]
