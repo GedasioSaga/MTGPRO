@@ -1,4 +1,5 @@
-//! Família P/T e palavra-chave: `Pump`, `PumpAll`, `Debuff`, `Protection`.
+//! Família P/T e palavra-chave: `Pump`, `PumpAll`, `Debuff`, `Protection`,
+//! `Animate`/`AnimateAll` (só P/T base e palavra-chave).
 //!
 //! Formas medidas no `definition` do gabarito (sync de 12/10/2026):
 //!
@@ -130,18 +131,63 @@ fn objeto_do_efeito<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Obj
     }
 }
 
-/// `Duration$`: ausente é até o fim do turno. "Até o seu próximo turno" é peça
-/// própria (`Dur:UntilYourNextTurn`): o gabarito quase não a tem, e assim ela
-/// é medida e liberada separada de `API:Pump`.
-fn duracao(p: &mut Params, col: &mut Coletor) -> Result<Duration, Recusa> {
-    match p.tomar("Duration") {
-        None => Ok(Duration::EndOfTurn),
-        Some("UntilYourNextTurn") => {
-            col.peca("Dur:UntilYourNextTurn");
-            Ok(Duration::YourNextTurn)
-        }
-        Some(v) => Err(p.recusa("Duration", format!("duração '{v}'"))),
+/// `Animate` sem mudar tipo: P/T BASE (`Power$`/`Toughness$`, camada 7b, é
+/// `SetPT`) e/ou palavra-chave (`Keywords$`, `GrantKeywords`). Virar criatura
+/// (`Types$`), cor, habilidade citada e "perde todas as habilidades" não têm
+/// efeito de uma vez no IR e recusam pelo parâmetro.
+pub fn animate<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    let alvo = objeto_do_efeito(p, col)?;
+    pt_base_e_palavras(p, col, alvo)
+}
+
+/// `AnimateAll`: o mesmo em todo permanente que casa `ValidCards$`.
+pub fn animate_all<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    let valid = p.exigir("ValidCards")?;
+    let alvo = ObjRef::All(selecao(valid, col)?);
+    pt_base_e_palavras(p, col, alvo)
+}
+
+fn pt_base_e_palavras<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>, alvo: ObjRef) -> Result<Effect, Recusa> {
+    // Sem isto, um Animate que só muda o tipo cairia em "sem P/T nem
+    // palavra-chave" e o ranking perderia a peça certa (`Types`).
+    if p.tomar("Types").is_some() {
+        return Err(p.recusa("Types", crate::params::MOTIVO_PARAMETRO));
     }
+    let duration = duracao(p, col)?;
+    let mut efeitos = Vec::new();
+    match (p.tomar("Power"), p.tomar("Toughness")) {
+        (None, None) => {}
+        (Some(forca), Some(resistencia)) => {
+            let power = count::quantidade(forca, col)?;
+            let toughness = count::quantidade(resistencia, col)?;
+            efeitos.push(Effect::SetPT { target: alvo.clone(), power, toughness, duration });
+        }
+        // O Forge muda só um dos dois; `SetPT` muda os dois juntos.
+        _ => return Err(p.recusa("Power", "P/T base de um lado só")),
+    }
+    if let Some(k) = p.tomar("Keywords") {
+        let keywords = keyword::lista(k, col).map_err(|r| r.na_linha(p.linha()))?;
+        efeitos.push(Effect::GrantKeywords { target: alvo, keywords, duration });
+    }
+    match efeitos.len() {
+        0 => Err(p.recusa("Power", "sem P/T base nem palavra-chave")),
+        1 => Ok(efeitos.pop().unwrap_or(Effect::Nothing)),
+        _ => Ok(Effect::Sequence(efeitos)),
+    }
+}
+
+/// `Duration$`: ausente é até o fim do turno. As outras são peça própria
+/// (`Dur:<nome>`): o gabarito quase não as tem, e assim cada uma é medida e
+/// liberada separada da API que a usa.
+fn duracao(p: &mut Params, col: &mut Coletor) -> Result<Duration, Recusa> {
+    let (peca, d) = match p.tomar("Duration") {
+        None => return Ok(Duration::EndOfTurn),
+        Some("UntilYourNextTurn") => ("Dur:UntilYourNextTurn", Duration::YourNextTurn),
+        Some("Permanent") => ("Dur:Permanent", Duration::Permanent),
+        Some(v) => return Err(p.recusa("Duration", format!("duração '{v}'"))),
+    };
+    col.peca(peca);
+    Ok(d)
 }
 
 /// `ModifyPT` e/ou `GrantKeywords` no mesmo objeto, na ordem do compilador.
@@ -404,6 +450,35 @@ mod tests {
         );
         assert_eq!(elo("SP$ Protection | ValidTgts$ Creature | Gains$ Choice | Choices$ AnyColor").unwrap_err().peca, "API:Protection/Gains");
         assert_eq!(elo("SP$ Protection | ValidTgts$ Creature | Gains$ Artifact").unwrap_err().peca, "API:Protection/Gains");
+    }
+
+    #[test]
+    fn animate_so_pt_base_e_palavra_chave() {
+        let (e, alvos, _) = elo("AB$ Animate | Defined$ Self | Power$ 5 | Toughness$ 5").unwrap();
+        assert_eq!(
+            e,
+            Effect::SetPT {
+                target: ObjRef::SelfObject,
+                power: Value::Const(5),
+                toughness: Value::Const(5),
+                duration: Duration::EndOfTurn
+            }
+        );
+        assert_eq!(alvos, 0);
+        let (e, _, pecas) =
+            elo("AB$ Animate | ValidTgts$ Creature | Power$ 4 | Toughness$ 2 | Keywords$ First Strike | Duration$ Permanent")
+                .unwrap();
+        let Effect::Sequence(passos) = e else { panic!("esperava sequência") };
+        assert!(matches!(passos[0], Effect::SetPT { duration: Duration::Permanent, .. }));
+        assert!(matches!(&passos[1], Effect::GrantKeywords { keywords, .. } if *keywords == vec![Keyword::FirstStrike]));
+        assert!(pecas.contains(&"Dur:Permanent".to_string()));
+        let (e, _, _) = elo("SP$ AnimateAll | ValidCards$ Creature.YouCtrl | Power$ 1 | Toughness$ 1").unwrap();
+        assert!(matches!(e, Effect::SetPT { target: ObjRef::All(_), .. }));
+        // Virar criatura, um lado só e nada útil recusam.
+        assert_eq!(elo("AB$ Animate | Defined$ Self | Power$ 3 | Toughness$ 3 | Types$ Creature").unwrap_err().peca, "API:Animate/Types");
+        assert_eq!(elo("AB$ Animate | Defined$ Self | Power$ 3").unwrap_err().peca, "API:Animate/Power");
+        assert_eq!(elo("AB$ Animate | Defined$ Self | Colors$ Red").unwrap_err().peca, "API:Animate/Power");
+        assert_eq!(elo("AB$ Animate | Defined$ Self | Keywords$ Haste | Triggers$ T").unwrap_err().peca, "API:Animate/Triggers");
     }
 
     #[test]

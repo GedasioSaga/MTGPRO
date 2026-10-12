@@ -24,6 +24,8 @@ pub const API_REGRAS: &[(&str, Regra)] = &[
     ("PumpAll", pt_keyword::pump_all),
     ("Debuff", pt_keyword::debuff),
     ("Protection", pt_keyword::protection),
+    ("Animate", pt_keyword::animate),
+    ("AnimateAll", pt_keyword::animate_all),
 ];
 
 pub fn regra(api: &str) -> Option<Regra> {
