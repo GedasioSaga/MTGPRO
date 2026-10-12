@@ -759,19 +759,30 @@ mod tests {
     }
 
     #[test]
-    fn triagem_embutida_e_legivel_e_esta_vazia_depois_do_lote_da_fase_1() {
+    fn triagem_embutida_e_legivel_e_so_tem_os_lotes_conhecidos() {
         // As 14 divergências do lote 1 eram bugs do compilador e foram
-        // consertadas (12/10/2026): a triagem versionada só guarda o comentário.
+        // consertadas (12/10/2026) e retiradas. A partir da Fase 3 a triagem
+        // guarda o que o tradutor NÃO conserta (script do Forge desatualizado,
+        // achado do compilador): toda linha tem veredito válido (`embutida`
+        // falha se não), e linha que deixou de divergir aparece em
+        // `triagem_sem_uso` no relatório do portão.
         // Lote F1 (12/10/2026, Fase 3): 7 linhas — 4 forge-certo (Harsh
         // Sustenance, Minions' Murmurs, Toil to Renown no compilador; Duress na
         // Lua) e 3 tradutor-errado (Letter of Acceptance, Orzhov Locket e
         // Psychic Symbiont: script do Forge diferente do oráculo).
         // Lote F4: 24 fichas "artifact/enchantment/land creature" que o
         // compilador grava com o tipo como subtipo; espera o conserto do
-        // compilador, que a família F4 não podia tocar. Fora dos dois lotes,
-        // linha nova aqui é divergência nova que ninguém consertou ainda.
+        // compilador, que a família F4 não podia tocar.
+        // Lote F2 (zona): 6 linhas — 1 forge-certo (Rathi Assassin: "permanent
+        // card" fora do campo) e 5 tradutor-errado (Dune Mover, Myr Kinsmith,
+        // Prayer of Binding, Rend Spirit, 70,000 Light-Years from Home).
+        // Merge F2: a contagem EXATA fica (somando o lote F2) em vez de só
+        // conferir que toda linha é válida, porque é ela que reprova linha nova
+        // sem dono: fora dos lotes, linha nova aqui é divergência nova que
+        // ninguém consertou ainda, e tem de entrar num lote com nota.
         const LOTE_F1: usize = 7;
         const LOTE_F4: usize = 24;
+        const LOTE_F2: usize = 6;
         let t = Triagens::embutida().unwrap();
         let linhas = mapa::ler_triagem(mapa::TRIAGEM).unwrap();
         let do_lote_f4 = linhas
@@ -779,7 +790,12 @@ mod tests {
             .filter(|l| l.peca == "API:Token" && l.veredito == VereditoTriagem::ForgeCerto && l.nota.contains("com subtipo"))
             .count();
         assert_eq!(do_lote_f4, LOTE_F4, "o lote F4 mudou: confira se o compilador já conserta o tipo da ficha");
-        assert_eq!(t.len(), LOTE_F1 + LOTE_F4, "triagem com linha fora dos lotes F1 e F4: confira se a carta ainda diverge");
+        assert!(t.de("Rathi Assassin").is_some(), "lote F2 embutido (busca por nome normalizado)");
+        assert_eq!(
+            t.len(),
+            LOTE_F1 + LOTE_F4 + LOTE_F2,
+            "triagem com linha fora dos lotes F1, F4 e F2: confira se a carta ainda diverge"
+        );
         let com = Triagens::de_texto("Lava Axe\tValid:Planeswalker\tforge-certo\t2026-10-12\tnota\n").unwrap();
         assert!(matches!(com.de("LAVA AXE"), Some((VereditoTriagem::ForgeCerto, _))), "busca normalizada");
     }

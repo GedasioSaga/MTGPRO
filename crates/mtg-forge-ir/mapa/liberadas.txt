@@ -1,12 +1,19 @@
 # Regras do tradutor liberadas pelo portão (mtg-import forge-portao --escrever-liberadas).
 # Escrito SÓ pelo portão; não editar à mão. Vazio = nenhuma carta entra pelo Forge.
 # commit 3a025afacf8f1c522ea528ff9bdeaf6e8324abfe
-# (merge das famílias F1+F4 da Fase 3; regerar com forge-portao --escrever-liberadas na Fase 4)
+# ARQUIVO GERADO: esta é a UNIÃO das regras medidas por família (F1+F4+F2) feita nos merges da Fase 3, não uma medida
+# do portão sobre o tradutor fundido; será regerado com forge-portao --escrever-liberadas no fim da Fase 4.
 # critério: n >= 30 aceitas (sem forge-certo), >= 98% iguais+equivalentes, 0 panic; trava global >= 97%
-# (merge das famílias F1+F4 da Fase 3; regerar com forge-portao --escrever-liberadas na Fase 4)
+API:ChangeZone
+API:ChangeZone[Battlefield>Hand]
+API:ChangeZone[Graveyard>Hand]
+API:ChangeZone[Library>Battlefield]
+API:ChangeZone[Library>Hand]
+API:Counter
 API:DamageAll
 API:DealDamage
 API:Destroy
+API:DestroyAll
 API:Discard
 API:Draw
 API:GainLife
@@ -14,11 +21,14 @@ API:LoseLife
 API:Mana
 API:Mill
 API:PutCounter
+API:Sacrifice
 API:Scry
 API:Surveil
 API:Token
+Alvo:TargetMin/TargetMax
 Cnt:Valid
 Cnt:xPaid
+Cost:Discard
 Cost:Mana
 Cost:Sac
 Cost:T
@@ -26,6 +36,7 @@ Def:Opponent
 Def:Player
 Def:Self
 Def:You
+K:Convoke
 K:Deathtouch
 K:Defender
 K:First Strike
@@ -39,18 +50,26 @@ K:Protection
 K:Reach
 K:Trample
 K:Vigilance
+Prop:<subtipo>
 Prop:Other
 Prop:Self
 Prop:YouCtrl
+Prop:YouOwn
 Prop:attacking
 Prop:blocking
+Prop:cmc<cmp>N
 Prop:withFlying
 T:ChangesZone[Any>Battlefield]
 Valid:Any
 Valid:Artifact
+Valid:Card
 Valid:Creature
 Valid:Enchantment
+Valid:Instant
 Valid:Land
 Valid:Opponent
+Valid:Permanent
+Valid:Permanent[carta]
 Valid:Planeswalker
 Valid:Player
+Valid:Sorcery

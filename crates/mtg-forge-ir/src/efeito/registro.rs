@@ -37,6 +37,14 @@ pub const API_REGRAS: &[(&str, Regra)] = &[
     ("RemoveCounter", ficha_marcador::remove_counter),
     ("MultiplyCounter", ficha_marcador::multiply_counter),
     ("CopyPermanent", ficha_marcador::copy_permanent),
+    // F2: zona, remoção, anular, sacrificar.
+    ("ChangeZone", zona::change_zone),
+    ("ChangeZoneAll", zona::change_zone_all),
+    ("DestroyAll", zona::destroy_all),
+    ("Sacrifice", zona::sacrifice),
+    ("Counter", zona::counter),
+    ("Attach", zona::attach),
+    ("SacrificeAll", zona::sacrifice_all),
 ];
 
 pub fn regra(api: &str) -> Option<Regra> {

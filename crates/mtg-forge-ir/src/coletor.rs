@@ -124,23 +124,42 @@ impl<'s> Coletor<'s> {
 
     /// Alvo CONTADO (`TargetMin$`/`TargetMax$`): um `TargetSpec::count` que
     /// ocupa `max` posições, devolvidas em ordem — a forma de
-    /// `compile/targets.rs::objects_count` ("up to two target creatures").
-    /// Depois dele `Defined$ Targeted` não tem a quem apontar sozinho (seriam
-    /// vários), então o último alvo fica vazio e a referência recusa.
+    /// `compile/targets.rs::objects_count` ("up to two target creatures":
+    /// `Sequence[X(Target 0), X(Target 1)]`, um elo por posição).
+    ///
+    /// Objeto no campo/numa zona (F4, F2) ou mágica na pilha (F2, anular;
+    /// mágica é objeto, CR 109.1: `TargetedController` de um elo seguinte é
+    /// quem a lançou). Jogador contado recusa: sem regra no tradutor ainda.
+    ///
+    /// Com uma posição só (`max == 1`, inclusive o padrão 1..1 da F2) o último
+    /// alvo é ela, e `Defined$ Targeted` num elo seguinte aponta para ela. Com
+    /// mais de uma, `Defined$ Targeted` falaria de TODOS os alvos, o que um
+    /// `ObjRef` só não diz: o último alvo fica vazio e a referência recusa.
+    ///
+    /// Merge F2+F4: as duas famílias tinham um `novo_alvo_contado` cada, com a
+    /// mesma faixa de posições; esta versão é a união (pilha da F2, posições
+    /// em `Vec` da F4, último alvo da F2 quando há uma posição só).
     pub fn novo_alvo_contado(&mut self, kind: TargetKind, descricao: String, min: u8, max: u8) -> Result<Vec<u8>, Recusa> {
-        if !matches!(kind, TargetKind::Object(_)) {
-            return Err(Recusa::new("Alvos:contado", "alvo contado que não é objeto: sem regra no tradutor ainda"));
-        }
+        let alcance = match &kind {
+            TargetKind::Object(_) | TargetKind::SpellOnStack(_) => Alcance::Objeto,
+            TargetKind::Player(_) | TargetKind::ObjectOrPlayer(_, _) => {
+                return Err(Recusa::new("Alvos:contado", "alvo contado que não é objeto: sem regra no tradutor ainda"));
+            }
+        };
         if max == 0 || min > max {
             return Err(Recusa::new("Alvos:contado", format!("faixa de alvos {min}..{max}")));
         }
         let base = target_slot_count(&self.alvos);
         let spec = TargetSpec::count(min, max, kind, descricao);
+        // Cada posição tem de caber em `Target(u8)`: a última é `base + max - 1`.
         let posicoes = (0..spec.slots())
             .map(|k| u8::try_from(base + k).map_err(|_| Recusa::new("Alvos:quantidade", "mais de 255 posições de alvo")))
             .collect::<Result<Vec<u8>, Recusa>>()?;
         self.alvos.push(spec);
-        self.ultimo_alvo = None;
+        self.ultimo_alvo = match posicoes.as_slice() {
+            [unica] => Some((*unica, alcance)),
+            _ => None,
+        };
         Ok(posicoes)
     }
 
@@ -208,5 +227,29 @@ mod tests {
         assert_eq!(c.fechar_habilidade().len(), 2);
         assert_eq!(c.ultimo_alvo(), None, "a habilidade seguinte não herda alvo");
         assert_eq!(c.novo_alvo(TargetKind::Player(PlayerRef::Each), "c".into()).unwrap(), 0);
+    }
+
+    /// A versão unida F2+F4 de `novo_alvo_contado`: pilha aceita (F2),
+    /// jogador recusa (F4), todas as posições em ordem (F4) e último alvo só
+    /// com uma posição (F2).
+    #[test]
+    fn alvo_contado_une_f2_e_f4() {
+        use mtg_core::ir::{Filter, Selector};
+        let svars = BTreeMap::new();
+        let mut c = Coletor::new("X", &svars);
+        let magica = TargetKind::SpellOnStack(Filter::Any);
+        assert_eq!(c.novo_alvo_contado(magica, "m".into(), 1, 1).unwrap(), vec![0]);
+        assert_eq!(c.ultimo_alvo(), Some((0, Alcance::Objeto)), "uma posição: Defined$ Targeted aponta para ela");
+        let criaturas = TargetKind::Object(Selector::creatures());
+        assert_eq!(c.novo_alvo_contado(criaturas.clone(), "c".into(), 0, 2).unwrap(), vec![1, 2]);
+        assert_eq!(c.ultimo_alvo(), None, "várias posições: nenhum ObjRef sozinho diz todas");
+        // "up to one" também é uma posição só.
+        assert_eq!(c.novo_alvo_contado(criaturas.clone(), "u".into(), 0, 1).unwrap(), vec![3]);
+        assert_eq!(c.ultimo_alvo(), Some((3, Alcance::Objeto)));
+        let r = c.novo_alvo_contado(TargetKind::Player(PlayerRef::Each), "j".into(), 1, 2).unwrap_err();
+        assert_eq!(r.peca, "Alvos:contado");
+        assert_eq!(c.novo_alvo_contado(criaturas.clone(), "z".into(), 0, 0).unwrap_err().peca, "Alvos:contado");
+        assert_eq!(c.novo_alvo_contado(criaturas, "i".into(), 3, 2).unwrap_err().peca, "Alvos:contado");
+        assert_eq!(c.fechar_habilidade().len(), 3, "recusa não empilha spec");
     }
 }

@@ -101,14 +101,21 @@ pub fn filtro_de_objeto(expr: &str, col: &mut Coletor) -> Result<(Filter, Option
         None => (expr.trim(), None),
     };
     let mut filtros: Vec<Filter> = Vec::new();
+    let mut peca_base = format!("Valid:{base}");
     match base {
         "Permanent" => {}
         b => match tipo_de_carta(b) {
             Some(t) if t != CardType::Battle && !t.is_spell_only() => filtros.push(Filter::HasType(t)),
+            // Subtipo como base ("Destroy all Forests", "Sacrifice a Goblin"):
+            // `HasSubtype`, a forma do compilador; uma peça para todos (F2).
+            None if subtipo(b) => {
+                filtros.push(Filter::HasSubtype(b.to_string()));
+                peca_base = PECA_SUBTIPO_BASE.to_string();
+            }
             _ => return Err(Recusa::sem_regra(format!("Valid:{b}"))),
         },
     }
-    col.peca(format!("Valid:{base}"));
+    col.peca(peca_base);
     let mut dono: Option<PlayerRef> = None;
     for prop in props.into_iter().flat_map(|p| p.split('+')) {
         let prop = prop.trim();
@@ -136,7 +143,8 @@ enum Prop {
     Dono(PlayerRef),
 }
 
-/// Nome da peça no vocabulário do mapeamento: comparações viram `<cmp>N`.
+/// Nome da peça no vocabulário do mapeamento: comparações viram `<cmp>N`;
+/// subtipo e tipo como propriedade viram uma peça só cada (F2).
 fn nome_da_peca(prop: &str) -> String {
     for campo in ["power", "toughness", "cmc"] {
         if let Some(resto) = prop.strip_prefix(campo) {
@@ -144,6 +152,9 @@ fn nome_da_peca(prop: &str) -> String {
                 return format!("Prop:{campo}<cmp>N");
             }
         }
+    }
+    if let Some(peca) = peca_de_tipo_ou_subtipo(prop) {
+        return peca.to_string();
     }
     format!("Prop:{prop}")
 }
@@ -192,6 +203,9 @@ fn outra_propriedade(prop: &str) -> Result<Prop, Recusa> {
         }
     }
     if let Some(f) = comparacao_de_campo(prop)? {
+        return Ok(Prop::Filtro(f));
+    }
+    if let Some(f) = tipo_ou_subtipo_como_propriedade(prop) {
         return Ok(Prop::Filtro(f));
     }
     Err(Recusa::sem_regra(format!("Prop:{prop}")))
@@ -340,6 +354,194 @@ pub fn filtro_de_carta(expr: &str, col: &mut Coletor) -> Result<Filter, Recusa> 
     })
 }
 
+// ---------------------------------------------------------------------------
+// Fora do campo de batalha (família zona, F2): carta no cemitério, na
+// biblioteca, no exílio, e mágica na pilha.
+// ---------------------------------------------------------------------------
+
+/// `ValidTgts$` de objeto numa zona que não é o campo: "target creature card
+/// from your graveyard" é `Object(Selector{Graveyard, Creature, You})`, a forma
+/// do compilador. Jogador não entra (não há "jogador no cemitério").
+pub fn alvo_em_zona(valid: &str, prompt: Option<&str>, zona: ZoneScope, col: &mut Coletor) -> Result<Escolha, Recusa> {
+    let selector = selecao_em_zona(valid, zona, col)?;
+    let padrao = format!("target {} card", valid.split(',').map(str::trim).collect::<Vec<_>>().join(" or ").to_lowercase());
+    Ok(Escolha { kind: TargetKind::Object(selector), descricao: descricao(prompt, &padrao) })
+}
+
+/// Conjunto de cartas de uma zona fora do campo (`ChangeType$`, `ValidTgts$`):
+/// alternativas por `,` viram `Or`, e o dono vai em `owner_scope`.
+pub fn selecao_em_zona(valid: &str, zona: ZoneScope, col: &mut Coletor) -> Result<Selector, Recusa> {
+    if zona == ZoneScope::Battlefield {
+        return Err(Recusa::new("Valid:zona", "seleção fora do campo pedida para o campo"));
+    }
+    let mut filtros = Vec::new();
+    let mut dono: Option<Option<PlayerRef>> = None;
+    for alt in valid.split(',').map(str::trim) {
+        let (f, d) = alternativa_de_carta(alt, col)?;
+        if dono.as_ref().is_some_and(|anterior| *anterior != d) {
+            return Err(Recusa::new("Valid:controlador", format!("alternativas com donos diferentes em '{valid}'")));
+        }
+        dono = Some(d);
+        filtros.push(f);
+    }
+    let filter = match filtros.len() {
+        0 => return Err(Recusa::new("Valid:vazio", "seleção sem base")),
+        1 => filtros.pop().unwrap_or(Filter::Any),
+        _ => Filter::Or(filtros),
+    };
+    Ok(Selector { zone: zona, filter, owner_scope: dono.flatten(), max: None })
+}
+
+/// Filtro de mágica na pilha (`TargetType$ Spell | ValidTgts$ Card.nonCreature`)
+/// → o `Filter` de `TargetKind::SpellOnStack`. `SpellOnStack` não tem lugar
+/// para "de quem": filtro com controlador recusa.
+pub fn filtro_de_magica(valid: &str, col: &mut Coletor) -> Result<Filter, Recusa> {
+    let mut filtros = Vec::new();
+    for alt in valid.split(',').map(str::trim) {
+        let (f, dono) = alternativa_de_carta(alt, col)?;
+        if dono.is_some() {
+            return Err(Recusa::new("Valid:controlador", format!("mágica-alvo com controlador em '{valid}'")));
+        }
+        filtros.push(f);
+    }
+    Ok(match filtros.len() {
+        0 => return Err(Recusa::new("Valid:vazio", "alvo sem base")),
+        1 => filtros.pop().unwrap_or(Filter::Any),
+        _ => Filter::Or(filtros),
+    })
+}
+
+/// Peça de `Permanent` fora do campo: separada da `Valid:Permanent` do campo
+/// porque a forma é outra (lá é "qualquer permanente", aqui é "carta de tipo
+/// de permanente") e o portão tem de medir as duas à parte.
+pub const PECA_PERMANENTE_CARTA: &str = "Valid:Permanent[carta]";
+/// Peça de subtipo usado como base (`Aura`, `Forest`) ou propriedade
+/// (`Card.Goblin`): uma peça para todos, senão cada subtipo seria uma regra
+/// com suporte pequeno demais para o portão medir.
+pub const PECA_SUBTIPO_BASE: &str = "Valid:<subtipo>";
+pub const PECA_SUBTIPO_PROP: &str = "Prop:<subtipo>";
+/// Peça de tipo de carta usado como propriedade (`Card.Creature`).
+pub const PECA_TIPO_PROP: &str = "Prop:<tipo>";
+
+/// Subtipos que não são de criatura e que o Forge usa em `ValidTgts$`/
+/// `ChangeType$` (terreno, artefato, encantamento, mágica). Os de criatura vêm
+/// de [`mtg_core::types::is_creature_type`]. Lista explícita: palavra fora
+/// dela (`TargetedCard`, `Emblem`) não pode virar subtipo por engano.
+const SUBTIPOS_NAO_CRIATURA: &[&str] = &[
+    "Plains", "Island", "Swamp", "Mountain", "Forest", "Desert", "Gate", "Lair", "Locus", "Mine", "Power-Plant", "Tower",
+    "Cave", "Sphere", "Town", "Equipment", "Vehicle", "Spacecraft", "Food", "Clue", "Treasure", "Blood", "Gold", "Fortification",
+    "Contraption", "Map", "Powerstone", "Incubator", "Junk", "Aura", "Saga", "Shrine", "Curse", "Cartouche", "Class",
+    "Room", "Rune", "Background", "Case", "Role", "Shard", "Arcane", "Trap", "Lesson", "Adventure",
+];
+
+/// Peça de "não é <subtipo>" como propriedade (`Creature.nonWall`).
+pub const PECA_SUBTIPO_NAO: &str = "Prop:non<subtipo>";
+
+fn subtipo(nome: &str) -> bool {
+    mtg_core::types::is_creature_type(nome) || SUBTIPOS_NAO_CRIATURA.contains(&nome)
+}
+
+/// Tipo (`Card.Creature`), subtipo (`Card.Goblin`) ou "não subtipo"
+/// (`Creature.nonWall`) usado como propriedade.
+fn tipo_ou_subtipo_como_propriedade(prop: &str) -> Option<Filter> {
+    if let Some(t) = tipo_de_carta(prop).filter(|t| *t != CardType::Battle) {
+        return Some(Filter::HasType(t));
+    }
+    if subtipo(prop) {
+        return Some(Filter::HasSubtype(prop.to_string()));
+    }
+    let resto = prop.strip_prefix("non")?;
+    subtipo(resto).then(|| Filter::Not(Box::new(Filter::HasSubtype(resto.to_string()))))
+}
+
+/// A peça agregada de [`tipo_ou_subtipo_como_propriedade`], se for o caso.
+fn peca_de_tipo_ou_subtipo(prop: &str) -> Option<&'static str> {
+    if tipo_de_carta(prop).is_some_and(|t| t != CardType::Battle) {
+        return Some(PECA_TIPO_PROP);
+    }
+    if subtipo(prop) {
+        return Some(PECA_SUBTIPO_PROP);
+    }
+    let resto = prop.strip_prefix("non")?;
+    subtipo(resto).then_some(PECA_SUBTIPO_NAO)
+}
+
+/// "permanent card": carta de tipo de permanente. Instantâneo e feitiço
+/// (inclusive tribal) são os únicos tipos de carta que não são de permanente
+/// no que o motor modela (CR 110.4).
+fn filtro_permanente_carta() -> Filter {
+    Filter::Not(Box::new(Filter::Or(vec![Filter::HasType(CardType::Instant), Filter::HasType(CardType::Sorcery)])))
+}
+
+/// Uma alternativa de carta fora do campo: `Card.YouOwn`, `Instant`,
+/// `Creature.nonBlack`, `Card.Goblin`, `Aura`. Diferenças para
+/// [`filtro_de_objeto`]: a base `Card` é "qualquer carta" e instantâneo/
+/// feitiço valem (no cemitério e na pilha existem); `Permanent` é "carta de
+/// tipo de permanente" (peça própria); subtipo vale como base e como
+/// propriedade, e tipo de carta como propriedade, na forma do compilador
+/// (`HasSubtype`, `HasType`); e `YouOwn`/`OppOwn` valem como dono (no
+/// cemitério dono e controlador são o mesmo, CR 108.4).
+///
+/// Merge F1+F2: a F2 chamava esta função de `filtro_de_carta`, nome que a F1
+/// já usava para o descarte (mão). Não são a mesma regra: esta registra a
+/// peça `Valid:Card`, aceita `Permanent` como carta de permanente e aceita
+/// dono, e a da F1 não; cada uma foi medida pelo portão no seu contexto
+/// (`liberadas.txt`). Fundir as duas mudaria em silêncio o que a F1 mediu,
+/// então esta foi renomeada; unificar só depois de o portão medir a forma
+/// única nos dois contextos.
+pub fn alternativa_de_carta(expr: &str, col: &mut Coletor) -> Result<(Filter, Option<PlayerRef>), Recusa> {
+    let (base, props) = match expr.split_once('.') {
+        Some((b, p)) => (b.trim(), Some(p)),
+        None => (expr.trim(), None),
+    };
+    let mut filtros: Vec<Filter> = Vec::new();
+    let peca_base = match base {
+        "Card" => format!("Valid:{base}"),
+        "Permanent" => {
+            filtros.push(filtro_permanente_carta());
+            PECA_PERMANENTE_CARTA.to_string()
+        }
+        b => match tipo_de_carta(b) {
+            Some(t) if t != CardType::Battle => {
+                filtros.push(Filter::HasType(t));
+                format!("Valid:{b}")
+            }
+            _ if subtipo(b) => {
+                filtros.push(Filter::HasSubtype(b.to_string()));
+                PECA_SUBTIPO_BASE.to_string()
+            }
+            _ => return Err(Recusa::sem_regra(format!("Valid:{b}"))),
+        },
+    };
+    col.peca(peca_base);
+    let mut dono: Option<PlayerRef> = None;
+    for prop in props.into_iter().flat_map(|p| p.split('+')) {
+        let prop = prop.trim();
+        let p = match prop {
+            "YouOwn" => Prop::Dono(PlayerRef::You),
+            "OppOwn" => Prop::Dono(PlayerRef::Opponents),
+            outra => propriedade(outra)?,
+        };
+        let peca = nome_da_peca(prop);
+        match p {
+            Prop::Filtro(f) => filtros.push(f),
+            Prop::Dono(d) => {
+                if dono.is_some() {
+                    return Err(Recusa::new(format!("Prop:{prop}"), "dois donos na mesma alternativa"));
+                }
+                dono = Some(d);
+            }
+        }
+        col.peca(peca);
+    }
+    let filtro = match filtros.len() {
+        0 => Filter::Any,
+        1 => filtros.pop().unwrap_or(Filter::Any),
+        _ => Filter::And(filtros),
+    };
+    Ok((filtro, dono))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -436,7 +638,11 @@ mod tests {
     #[test]
     fn o_que_nao_conhece_recusa_com_a_peca() {
         assert_eq!(traduz("Creature.IsRemembered").unwrap_err().peca, "Prop:IsRemembered");
-        assert_eq!(traduz("Wall").unwrap_err().peca, "Valid:Wall");
+        // Subtipo é base válida desde a F2 ("target Wall" é `HasSubtype`);
+        // palavra que não é tipo nem subtipo segue recusando com a peça.
+        assert_eq!(traduz("Wall").unwrap(), obj(Filter::HasSubtype("Wall".into()), None));
+        assert_eq!(traduz("Inventado").unwrap_err().peca, "Valid:Inventado");
+        assert_eq!(traduz("Creature.Inventado").unwrap_err().peca, "Prop:Inventado");
         assert_eq!(traduz("Creature.powerEQ2").unwrap_err().peca, "Prop:power<cmp>N");
         assert_eq!(traduz("Creature.cmcLT0").unwrap_err().peca, "Prop:cmc<cmp>N", "LT 0 não existe em u32");
         assert!(traduz("Creature.YouCtrl,Planeswalker.OppCtrl").is_err(), "dono diferente por alternativa");
