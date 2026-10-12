@@ -371,7 +371,9 @@ fn buscar<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>, dest: Option<SearchDest
     let busca = Effect::SearchLibrary { count, filter: sel.filter, player: player.clone(), dest };
     Ok(match dest {
         SearchDest::TopOfLibrary => busca,
-        _ => Effect::Sequence(vec![busca, Effect::ShuffleLibrary { player }]),
+        SearchDest::Hand | SearchDest::Graveyard | SearchDest::Battlefield { .. } => {
+            Effect::Sequence(vec![busca, Effect::ShuffleLibrary { player }])
+        }
     })
 }
 
