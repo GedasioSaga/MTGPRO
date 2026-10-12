@@ -1,0 +1,202 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Tradução de scripts inteiros. Os scripts são escritos à mão para o teste,
+//! com nomes inventados: nenhum arquivo do Forge entra no repositório.
+use mtg_core::card::{Ability, TriggerCondition};
+use mtg_core::ir::{Cost, Effect, Filter, Keyword, ObjRef, PlayerRef, Selector, TargetKind, Value};
+use mtg_core::types::CardType;
+use mtg_forge_ir::normaliza::canonica;
+use mtg_forge_ir::{parse_script, traduzir_face, traduzir_script};
+
+fn efeito_da_magica(script: &str) -> (Effect, Vec<mtg_core::ir::TargetSpec>) {
+    let (_, t) = traduzir_script(script).unwrap();
+    (t.spell_effect.unwrap(), t.spell_targets)
+}
+
+#[test]
+fn raio_inventado_vira_o_mesmo_ir_do_compilador() {
+    let (e, alvos) = efeito_da_magica(
+        "Name:Faisca Inventada\nManaCost:R\nTypes:Instant\n\
+         A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ CARDNAME deals 3 damage to any target.\n\
+         Oracle:Faisca Inventada deals 3 damage to any target.\n",
+    );
+    assert_eq!(e, Effect::DealDamage { amount: Value::Const(3), target: ObjRef::Target(0) });
+    assert_eq!(alvos.len(), 1);
+    assert!(matches!(alvos[0].kind, TargetKind::ObjectOrPlayer(_, PlayerRef::Each)));
+}
+
+#[test]
+fn sub_habilidade_encadeia_e_targeted_aponta_para_o_pai() {
+    let script = "Name:Pacto Inventado\nManaCost:1 B\nTypes:Sorcery\n\
+                  A:SP$ Draw | ValidTgts$ Player | NumCards$ 2 | SubAbility$ DBPerde | SpellDescription$ x\n\
+                  SVar:DBPerde:DB$ LoseLife | Defined$ Targeted | LifeAmount$ 2\n\
+                  Oracle:Target player draws two cards and loses 2 life.\n";
+    let (e, alvos) = efeito_da_magica(script);
+    assert_eq!(
+        e,
+        Effect::Sequence(vec![
+            Effect::DrawCards { count: Value::Const(2), player: PlayerRef::Target(0) },
+            Effect::LoseLife { amount: Value::Const(2), player: PlayerRef::Target(0) },
+        ])
+    );
+    assert_eq!(alvos.len(), 1);
+    let (_, t) = traduzir_script(script).unwrap();
+    for p in ["API:Draw", "API:LoseLife", "Def:Targeted", "Valid:Player"] {
+        assert!(t.pecas.contains(p), "faltou a peça {p}: {:?}", t.pecas);
+    }
+}
+
+#[test]
+fn etb_com_alvo_e_opcional() {
+    let (_, t) = traduzir_script(
+        "Name:Arqueiro Inventado\nManaCost:1 R\nTypes:Creature Goblin Archer\nPT:1/1\nK:Reach\n\
+         T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | OptionalDecider$ You | Execute$ TrigDano | TriggerDescription$ When CARDNAME enters, you may have it deal 1 damage to any target.\n\
+         SVar:TrigDano:DB$ DealDamage | ValidTgts$ Any | NumDmg$ 1\n\
+         SVar:AIPreference:Qualquer\n\
+         Oracle:Reach\\nWhen this creature enters, you may have it deal 1 damage to any target.\n",
+    )
+    .unwrap();
+    assert_eq!(t.abilities.len(), 2);
+    assert_eq!(t.abilities[0], Ability::Keyword(Keyword::Reach));
+    let Ability::Triggered(g) = &t.abilities[1] else { panic!("esperava gatilho: {:?}", t.abilities[1]) };
+    assert_eq!(g.trigger, TriggerCondition::EntersBattlefield(Selector::battlefield(Filter::IsSelf)));
+    assert!(g.optional);
+    assert_eq!(g.targets.len(), 1);
+    assert_eq!(g.effect, Effect::DealDamage { amount: Value::Const(1), target: ObjRef::Target(0) });
+    assert!(g.text.contains("Arqueiro Inventado"), "CARDNAME vira o nome no texto exibido");
+}
+
+#[test]
+fn ativada_com_custo_composto() {
+    let (_, t) = traduzir_script(
+        "Name:Tomo Inventado\nManaCost:3\nTypes:Artifact\n\
+         A:AB$ Draw | Cost$ 4 T | NumCards$ 1 | SpellDescription$ Draw a card.\n\
+         Oracle:{4}, {T}: Draw a card.\n",
+    )
+    .unwrap();
+    let Ability::Activated(a) = &t.abilities[0] else { panic!("esperava ativada") };
+    assert_eq!(a.cost, Cost::Composite(vec![Cost::Mana(vec![mtg_core::mana::ManaSymbol::Generic(4)]), Cost::Tap]));
+    assert_eq!(a.effect, Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You });
+    assert_eq!(a.text, "{4}, {T}: Draw a card.");
+}
+
+#[test]
+fn cleanup_some_da_sequencia() {
+    let (e, _) = efeito_da_magica(
+        "Name:Limpo Inventado\nManaCost:W\nTypes:Instant\n\
+         A:SP$ GainLife | LifeAmount$ 4 | SubAbility$ DBLimpa\nSVar:DBLimpa:DB$ Cleanup | ClearRemembered$ True\n\
+         Oracle:You gain 4 life.\n",
+    );
+    assert_eq!(e, Effect::GainLife { amount: Value::Const(4), player: PlayerRef::You });
+}
+
+#[test]
+fn destruir_sem_regenerar_com_filtro() {
+    let (e, alvos) = efeito_da_magica(
+        "Name:Golpe Inventado\nManaCost:1 B\nTypes:Instant\n\
+         A:SP$ Destroy | ValidTgts$ Creature.nonArtifact | NoRegen$ True\n\
+         Oracle:Destroy target nonartifact creature. It can't be regenerated.\n",
+    );
+    assert_eq!(e, Effect::Destroy { target: ObjRef::Target(0), no_regeneration: true });
+    let TargetKind::Object(sel) = &alvos[0].kind else { panic!("esperava objeto") };
+    assert_eq!(
+        sel.filter,
+        Filter::And(vec![Filter::HasType(CardType::Creature), Filter::Not(Box::new(Filter::HasType(CardType::Artifact)))])
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Recusas: cada uma com a peça certa.
+// ---------------------------------------------------------------------------
+
+fn recusa(script: &str) -> String {
+    traduzir_script(script).unwrap_err().peca
+}
+
+#[test]
+fn parametro_nao_consumido_recusa_com_a_peca() {
+    let p = recusa(
+        "Name:A\nManaCost:R\nTypes:Instant\nA:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | DamageSource$ Remembered\nOracle:x\n",
+    );
+    assert_eq!(p, "API:DealDamage/DamageSource");
+}
+
+#[test]
+fn api_sem_regra_recusa_com_a_peca() {
+    assert_eq!(recusa("Name:A\nManaCost:U\nTypes:Instant\nA:SP$ Counter | TargetType$ Spell\nOracle:x\n"), "API:Counter");
+    assert_eq!(
+        recusa("Name:A\nManaCost:U\nTypes:Instant\nA:SP$ DelayedTrigger | Mode$ Phase\nOracle:x\n"),
+        "API:DelayedTrigger",
+        "peça da tabela de recusas"
+    );
+}
+
+#[test]
+fn estatica_substituicao_e_chave_estranha_recusam() {
+    assert_eq!(
+        recusa("Name:A\nManaCost:G\nTypes:Creature Elf\nPT:1/1\nS:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ 1\nOracle:x\n"),
+        "S:Continuous"
+    );
+    assert_eq!(recusa("Name:A\nManaCost:G\nTypes:Creature Elf\nPT:1/1\nText:fora do script\nOracle:x\n"), "Script:chave Text");
+}
+
+#[test]
+fn svar_de_habilidade_orfa_recusa() {
+    assert_eq!(
+        recusa("Name:A\nManaCost:G\nTypes:Creature Elf\nPT:1/1\nK:Trample\nSVar:DBNada:DB$ Draw | NumCards$ 1\nOracle:Trample\n"),
+        "Script:SVar órfã"
+    );
+}
+
+#[test]
+fn ciclo_de_svar_recusa_sem_estourar_a_pilha() {
+    let p = recusa(
+        "Name:A\nManaCost:R\nTypes:Sorcery\nA:SP$ Draw | SubAbility$ DBA\n\
+         SVar:DBA:DB$ Draw | SubAbility$ DBB\nSVar:DBB:DB$ Draw | SubAbility$ DBA\nOracle:x\n",
+    );
+    assert_eq!(p, "Script:SubAbility");
+}
+
+#[test]
+fn magica_sem_sp_e_permanente_com_sp_recusam() {
+    assert_eq!(recusa("Name:A\nManaCost:R\nTypes:Sorcery\nK:Flash\nOracle:x\n"), "Script:SP$");
+    assert_eq!(
+        recusa("Name:A\nManaCost:1 G\nTypes:Creature Elf\nPT:1/1\nA:SP$ PermanentCreature | Cost$ 3\nOracle:x\n"),
+        "API:PermanentCreature[SP$ em permanente]"
+    );
+    assert_eq!(
+        recusa("Name:A\nManaCost:R\nTypes:Instant\nA:SP$ Draw\nA:AB$ Draw | Cost$ 1\nOracle:x\n"),
+        "API:Draw[AB$ em mágica]"
+    );
+    assert!(recusa("Name:A\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Creature\nA:SP$ Attach | ValidTgts$ Creature\nOracle:x\n")
+        .starts_with("K:Enchant"));
+}
+
+#[test]
+fn multiface_fica_para_depois() {
+    assert_eq!(recusa("Name:A\nTypes:Creature\nPT:1/1\nALTERNATE\nName:B\nTypes:Creature\nPT:2/2\n"), "Layout:multiface");
+}
+
+#[test]
+fn entrada_hostil_nao_entra_em_panico() {
+    for lixo in ["", ":", "A:", "A:|||", "A:SP$", "T:Mode$", "SVar::", "\u{0}\u{0}", "K:Toxic:999999", "PT:/", "Types:"] {
+        let s = parse_script(lixo);
+        for f in &s.faces {
+            let _ = traduzir_face(f);
+        }
+        let _ = traduzir_script(lixo);
+    }
+}
+
+#[test]
+fn forma_canonica_iguala_a_mesma_carta_escrita_de_dois_jeitos() {
+    // O mesmo efeito com a sub-habilidade vazia (Cleanup) e sem ela.
+    let (_, t1) = traduzir_script("Name:A\nManaCost:W\nTypes:Instant\nA:SP$ GainLife | LifeAmount$ 2\nOracle:x\n").unwrap();
+    let (_, t2) = traduzir_script(
+        "Name:A\nManaCost:W\nTypes:Instant\nA:SP$ GainLife | LifeAmount$ 2 | SubAbility$ L\nSVar:L:DB$ Cleanup | ClearRemembered$ True\nOracle:y\n",
+    )
+    .unwrap();
+    assert_eq!(
+        canonica(&t1.abilities, t1.spell_effect.as_ref(), &t1.spell_targets),
+        canonica(&t2.abilities, t2.spell_effect.as_ref(), &t2.spell_targets)
+    );
+}

@@ -22,7 +22,7 @@
 
 use mtg_core::card::{FaceLayout, FaceSet};
 
-use super::{compile_face, Compiled};
+use super::{compile_face, Compiled, Fontes};
 use crate::scryfall::ScryfallCard;
 
 /// `None` quando este caminho não se aplica — aí `compile_card` segue o normal.
@@ -33,7 +33,8 @@ pub(super) fn compile_every_face(card: &ScryfallCard, id: u32) -> Option<Compile
     // sempre, entao aceita-la daria uma jogada que nao existe.
     if layout == FaceLayout::Adventure {
         if let Err(why) = super::adventure::back_face_is_an_adventure(card) {
-            let mut reprovada = compile_face(card, id, Some(0), card.name.clone().unwrap_or_default(), Some(why));
+            let mut reprovada =
+                compile_face(card, id, Some(0), card.name.clone().unwrap_or_default(), Some(why), &Fontes::nenhuma());
             reprovada.faces = None;
             return Some(reprovada);
         }
@@ -51,7 +52,8 @@ pub(super) fn compile_every_face(card: &ScryfallCard, id: u32) -> Option<Compile
     // 1..n usam o nome DELAS, porque é assim que o texto de oráculo fala de si
     // e é o que a normalização troca por `~`.
     let nome_da_carta = card.name.clone().unwrap_or_default();
-    let mut face0 = compile_face(card, id, Some(0), nome_da_carta, None);
+    // Faces ainda não passam pelo Forge (peça F6): só o compilador.
+    let mut face0 = compile_face(card, id, Some(0), nome_da_carta, None, &Fontes::nenhuma());
 
     // O texto do CATÁLOGO é o da carta física, com todas as metades.
     //
@@ -68,7 +70,7 @@ pub(super) fn compile_every_face(card: &ScryfallCard, id: u32) -> Option<Compile
     let mut alternates = Vec::with_capacity(total - 1);
     for i in 1..total {
         let nome = card.face_name(Some(i)).to_string();
-        let compilada = compile_face(card, id, Some(i), nome, None);
+        let compilada = compile_face(card, id, Some(i), nome, None, &Fontes::nenhuma());
         if !compilada.playable {
             // A face 0 pode ter compilado; o veredito é da carta.
             face0.playable = false;

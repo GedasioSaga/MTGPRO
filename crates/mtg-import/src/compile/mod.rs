@@ -48,6 +48,7 @@ mod effect;
 mod effect_object;
 mod effect_player;
 mod faces;
+pub mod forge;
 mod keyword;
 mod registry;
 mod replacement;
@@ -78,9 +79,33 @@ use mtg_oracle::layouts::{self, LayoutVerdict};
 
 use ability::parse_permanent_paragraph;
 use effect::parse_effect_block;
+pub use forge::Fontes;
+use forge::MolduraScryfall;
 use keyword::parse_keyword_line;
 use targets::Targets;
 use text::{paragraphs, sem_efeito_residual};
+
+/// De onde veio o comportamento de uma carta jogável.
+///
+/// A ordem de consulta é fixa e é a regra do projeto: compilador, segunda
+/// passada, e só então o Forge. Quem já compila nunca é consultado de novo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FonteComportamento {
+    Compilador,
+    CompiladorSegunda,
+    Forge,
+}
+
+impl FonteComportamento {
+    /// Valor gravado em `cards.behavior_source`.
+    pub fn rotulo(self) -> &'static str {
+        match self {
+            FonteComportamento::Compilador => "compilador",
+            FonteComportamento::CompiladorSegunda => "compilador-2a",
+            FonteComportamento::Forge => "forge",
+        }
+    }
+}
 
 /// Resultado da compilação de uma carta.
 #[derive(Debug, Clone)]
@@ -103,6 +128,16 @@ pub struct Compiled {
     /// que o relatório possa dizer quantas cartas cada compilador comprou, e
     /// para que a amostra de fidelidade saiba exatamente o que auditar.
     pub second_pass: bool,
+    /// Quem deu o comportamento. Só significa algo quando `playable`.
+    pub source: FonteComportamento,
+    /// Por que o tradutor do Forge recusou, quando ele foi consultado e a
+    /// carta continuou não jogável (`peça: motivo`).
+    pub forge_recusa: Option<String>,
+    /// Quando o comportamento veio do Forge: por que o COMPILADOR não
+    /// compilou (motivo e trecho). O relatório de cobertura mede só o
+    /// compilador, e sem isto a carta sumiria dele.
+    pub compiler_reason: Option<String>,
+    pub compiler_pattern: Option<String>,
     /// Faces alternativas, quando a carta física tem mais de uma. `def` é
     /// sempre a face 0; estas são as 1..n, na ordem impressa. `None` para
     /// carta de uma face — e também para carta reprovada, porque meia carta de
@@ -142,6 +177,12 @@ fn layout_gate(card: &ScryfallCard) -> (Option<usize>, Option<Unsupported>) {
 }
 
 pub fn compile_card(card: &ScryfallCard, id: u32) -> Compiled {
+    compile_card_with(card, id, &Fontes::nenhuma())
+}
+
+/// Como [`compile_card`], podendo consultar outras fontes de comportamento
+/// (o Forge) quando as duas passadas do compilador falham.
+pub fn compile_card_with(card: &ScryfallCard, id: u32, fontes: &Fontes) -> Compiled {
     // Carta cujas faces todas viram `CardDef` não cabe numa definição só: quem
     // monta o conjunto é [`faces`], compilando cada face por este mesmo
     // caminho e devolvendo a carta física já com o `FaceSet` pronto.
@@ -157,7 +198,7 @@ pub fn compile_card(card: &ScryfallCard, id: u32) -> Compiled {
     // autorreferência sem casar em toda carta de duas faces.
     let name = card.name.clone().unwrap_or_default();
     let (face, layout_problem) = layout_gate(card);
-    compile_face(card, id, face, name, layout_problem)
+    compile_face(card, id, face, name, layout_problem, fontes)
 }
 
 /// Compila UMA face como se fosse uma carta de uma face só.
@@ -171,6 +212,7 @@ fn compile_face(
     face: Option<usize>,
     name: String,
     layout_problem: Option<Unsupported>,
+    fontes: &Fontes,
 ) -> Compiled {
     let mut problems: Vec<Unsupported> = Vec::new();
 
@@ -213,6 +255,9 @@ fn compile_face(
     let mut spell_effect = None;
     let mut spell_targets = Vec::new();
     let mut second_pass = false;
+    let mut source = FonteComportamento::Compilador;
+    let mut forge_recusa: Option<String> = None;
+    let mut compiler_block: Option<Unsupported> = None;
 
     // O lado da linha de P/T impresso em dígito é o único que o texto pode
     // tomar emprestado: "~'s power is equal to the number of Islands you
@@ -243,8 +288,40 @@ fn compile_face(
                 spell_effect = out.spell_effect;
                 spell_targets = out.spell_targets;
                 second_pass = true;
+                source = FonteComportamento::CompiladorSegunda;
             }
-            None => problems.push(what),
+            // Terceira fonte: o Forge, com a MESMA condição de segurança. O
+            // motivo que a carta reporta continua sendo o do compilador — é
+            // ele que guia o trabalho no compilador; o do Forge vai à parte.
+            None => match forge_pass(
+                fontes,
+                &MolduraScryfall {
+                    nome_carta: card.name.as_deref().unwrap_or_default(),
+                    nome_face: &face_name,
+                    faces: card.face_count(),
+                    custo: &mana_cost,
+                    tipo: &type_line,
+                    poder: card.face_power(face).and_then(|v| parse_printed_number(v).ok()),
+                    resistencia: card.face_toughness(face).and_then(|v| parse_printed_number(v).ok()),
+                    lealdade: loyalty,
+                    cores: card.face_colors(face).map(|c| parse_color_set(c)).unwrap_or_default(),
+                    oraculo: card.face_oracle_text(face),
+                },
+                problems.is_empty(),
+            ) {
+                Some(Ok(out)) => {
+                    abilities = out.abilities;
+                    spell_effect = out.spell_effect;
+                    spell_targets = out.spell_targets;
+                    source = FonteComportamento::Forge;
+                    compiler_block = Some(what);
+                }
+                Some(Err(recusa)) => {
+                    forge_recusa = Some(recusa.resumo());
+                    problems.push(what);
+                }
+                None => problems.push(what),
+            },
         },
     }
 
@@ -292,6 +369,10 @@ fn compile_face(
         Some(u) => (Some(u.reason), u.snippet),
         None => (None, None),
     };
+    let (compiler_reason, compiler_pattern) = match compiler_block {
+        Some(u) if playable => (Some(u.reason), u.snippet),
+        _ => (None, None),
+    };
     Compiled {
         def,
         playable,
@@ -300,8 +381,26 @@ fn compile_face(
         color_identity: color_letters(identity),
         colors: color_letters(colors),
         second_pass: playable && second_pass,
+        source,
+        forge_recusa: if playable { None } else { forge_recusa },
+        compiler_reason,
+        compiler_pattern,
         faces: None,
     }
+}
+
+/// Consulta o Forge. `None` quando ele não é consultado: sem índice, ou carta
+/// já barrada por outro problema (a mesma condição `clean` da segunda passada).
+fn forge_pass(
+    fontes: &Fontes,
+    moldura: &MolduraScryfall,
+    clean: bool,
+) -> Option<Result<forge::SaidaForge, mtg_forge_ir::Recusa>> {
+    let indice = fontes.forge?;
+    if !clean {
+        return None;
+    }
+    Some(forge::terceira_passada(indice, moldura, true))
 }
 
 /// Segunda passada de compilação de texto, delegada a `mtg_oracle::compile`.

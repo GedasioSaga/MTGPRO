@@ -11,12 +11,14 @@
 //! ```
 #![forbid(unsafe_code)]
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use mtg_import::compile::compile_card;
+use mtg_import::compile::{compile_card_with, FonteComportamento, Fontes};
+use mtg_import::forge_fonte::{self, ForgeIndice, Origem};
+use mtg_import::portao;
 use mtg_import::report::{self, CoverageHeader, CoverageReport};
 use mtg_oracle::coverage::{self, PoolMask};
 use mtg_import::scryfall::{self, reject_reason, PaperOracles, PRINTINGS_BULK};
@@ -53,6 +55,13 @@ struct SyncArgs {
     /// Onde gravar o relatório de padrões não suportados. `None` não grava.
     coverage: Option<PathBuf>,
     coverage_top: usize,
+    /// Clone do Forge (`--forge-dir`); sem a flag, `MTG_FORGE_DIR` ou `data/forge`.
+    forge_dir: Option<PathBuf>,
+    /// `--sem-forge`: ignora o Forge mesmo que exista (prova de que ele nunca
+    /// passa na frente: os dois syncs têm de dar o mesmo `compilador`).
+    sem_forge: bool,
+    /// Arquivo do índice único; sem a flag, `%LOCALAPPDATA%\mtgpro\forge-indice.txt`.
+    indice: Option<PathBuf>,
 }
 
 fn run() -> Result<(), ImportError> {
@@ -61,13 +70,22 @@ fn run() -> Result<(), ImportError> {
         Some("sync") => sync(parse_sync_args(&args[1..])?),
         Some("printings") => printings(parse_sync_args(&args[1..])?),
         Some("catalog") => catalog(),
+        Some("forge-indice") => forge_indice(&args[1..]),
+        Some("forge-portao") => forge_portao(&args[1..]),
         _ => {
             eprintln!("uso:");
             eprintln!("  mtg-import sync [--cache <dir>] [--db <arquivo.db>] [--bulk oracle_cards]");
             eprintln!("      [--limit N] [--offline] [--coverage <arquivo.md>] [--coverage-top 50]");
+            eprintln!("      [--forge-dir <clone>] [--indice <arquivo>] [--sem-forge]");
+            eprintln!("      Forge: --forge-dir, senão ${FORGE_DIR_ENV}, senão {FORGE_DIR_PADRAO}; ausente = só o compilador.");
             eprintln!("  mtg-import printings [--cache <dir>] [--db <arquivo.db>] [--limit N] [--offline]");
             eprintln!("      Carrega as ARTES (bulk default_cards, ~74 MB). Não toca em regra.");
             eprintln!("  mtg-import catalog");
+            eprintln!("  mtg-import forge-indice [--forge-dir <clone>] [--indice <arquivo>] [--db <arquivo.db>]");
+            eprintln!("      Gera/lê o índice único dos scripts do Forge e mede quantas cartas têm script.");
+            eprintln!("  mtg-import forge-portao [--db <arquivo.db>] [--forge-dir <clone>] [--indice <arquivo>]");
+            eprintln!("      [--regras A,B] [--relatorio <arquivo.md>] [--liberadas <arquivo>] [--escrever-liberadas]");
+            eprintln!("      Mede o tradutor do Forge contra o gabarito (N0 + N1) e libera regras por número.");
             eprintln!();
             eprintln!("  --db  arquivo SQLite do catálogo. É o MESMO que o mtg-server lê.");
             eprintln!("        Padrão: ${{{env}}} se definida, senão {default}.",
@@ -89,6 +107,9 @@ fn parse_sync_args(args: &[String]) -> Result<SyncArgs, ImportError> {
         report_lines: DEFAULT_REPORT_LINES,
         coverage: None,
         coverage_top: DEFAULT_COVERAGE_TOP,
+        forge_dir: None,
+        sem_forge: false,
+        indice: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -141,10 +162,186 @@ fn parse_sync_args(args: &[String]) -> Result<SyncArgs, ImportError> {
                 out.offline = true;
                 i += 1;
             }
+            "--forge-dir" => {
+                out.forge_dir = Some(PathBuf::from(value()?));
+                i += 2;
+            }
+            "--indice" => {
+                out.indice = Some(PathBuf::from(value()?));
+                i += 2;
+            }
+            "--sem-forge" => {
+                out.sem_forge = true;
+                i += 1;
+            }
             other => return Err(ImportError::Api(format!("opção desconhecida: {other}"))),
         }
     }
     Ok(out)
+}
+
+/// Variável que aponta o clone do Forge quando `--forge-dir` não vem.
+const FORGE_DIR_ENV: &str = "MTG_FORGE_DIR";
+const FORGE_DIR_PADRAO: &str = "data/forge";
+
+/// Clone do Forge: `--forge-dir`, senão `MTG_FORGE_DIR`, senão `data/forge`.
+fn forge_dir_escolhido(flag: Option<PathBuf>) -> PathBuf {
+    flag.or_else(|| std::env::var_os(FORGE_DIR_ENV).map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from(FORGE_DIR_PADRAO))
+}
+
+/// Carrega o índice do Forge imprimindo o que o usuário precisa ver.
+fn carregar_forge(dir: &Path, indice: Option<PathBuf>) -> Result<ForgeIndice, ImportError> {
+    let cache = indice.or_else(forge_fonte::caminho_cache_padrao);
+    let carga = ForgeIndice::carregar(dir, cache.as_deref(), |m| println!("{m}"))?;
+    let origem = match &carga.origem {
+        Origem::Cache => "lido do índice único".to_string(),
+        Origem::Gerado { motivo } => format!("GERADO agora ({motivo})"),
+        Origem::SemCache { motivo } => format!("lido do clone, sem índice ({motivo})"),
+    };
+    println!("fonte Forge ........... {} (commit {})", dir.display(), carga.indice.commit);
+    println!("    índice ............ {origem} em {:.1}s", carga.segundos);
+    println!(
+        "    scripts ........... {} cartas, {} fichas",
+        carga.indice.total_cartas(),
+        carga.indice.total_fichas()
+    );
+    Ok(carga.indice)
+}
+
+/// `mtg-import forge-indice` — gera ou lê o índice e mede a paridade de nomes.
+fn forge_indice(args: &[String]) -> Result<(), ImportError> {
+    let mut forge_dir = None;
+    let mut indice = None;
+    let mut db = None;
+    let mut i = 0;
+    while i < args.len() {
+        let valor = || args.get(i + 1).cloned().ok_or_else(|| ImportError::Api(format!("faltou o valor de {}", args[i])));
+        match args[i].as_str() {
+            "--forge-dir" => forge_dir = Some(PathBuf::from(valor()?)),
+            "--indice" => indice = Some(PathBuf::from(valor()?)),
+            "--db" => db = Some(PathBuf::from(valor()?)),
+            outra => return Err(ImportError::Api(format!("opção desconhecida: {outra}"))),
+        }
+        i += 2;
+    }
+    let dir = forge_dir_escolhido(forge_dir);
+    if !dir.is_dir() {
+        return Err(ImportError::Api(format!("fonte Forge ausente: {}", dir.display())));
+    }
+    let idx = carregar_forge(&dir, indice)?;
+    if let Some(db) = db {
+        let store = mtg_db::CardStore::open(&db)?;
+        let nomes = store.nomes()?;
+        let com = nomes.iter().filter(|n| idx.script(n).is_some()).count();
+        println!("catálogo com script ... {com} de {} cartas ({})", nomes.len(), db.display());
+    }
+    Ok(())
+}
+
+/// Opções de `forge-portao`.
+struct PortaoArgs {
+    db: PathBuf,
+    forge_dir: Option<PathBuf>,
+    indice: Option<PathBuf>,
+    /// Só filtra a TABELA impressa; a liberação é sempre sobre tudo.
+    regras: Option<BTreeSet<String>>,
+    relatorio: Option<PathBuf>,
+    liberadas: Option<PathBuf>,
+    escrever_liberadas: bool,
+}
+
+fn parse_portao_args(args: &[String]) -> Result<PortaoArgs, ImportError> {
+    let mut out = PortaoArgs {
+        db: mtg_db::default_db_path(),
+        forge_dir: None,
+        indice: None,
+        regras: None,
+        relatorio: None,
+        liberadas: None,
+        escrever_liberadas: false,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        if flag == "--escrever-liberadas" {
+            out.escrever_liberadas = true;
+            i += 1;
+            continue;
+        }
+        let valor = args.get(i + 1).cloned().ok_or_else(|| ImportError::Api(format!("faltou o valor de {flag}")))?;
+        match flag {
+            "--db" => out.db = PathBuf::from(valor),
+            "--forge-dir" => out.forge_dir = Some(PathBuf::from(valor)),
+            "--indice" => out.indice = Some(PathBuf::from(valor)),
+            "--regras" => out.regras = Some(valor.split(',').map(|s| s.trim().to_string()).collect()),
+            "--relatorio" => out.relatorio = Some(PathBuf::from(valor)),
+            "--liberadas" => out.liberadas = Some(PathBuf::from(valor)),
+            outra => return Err(ImportError::Api(format!("opção desconhecida: {outra}"))),
+        }
+        i += 2;
+    }
+    Ok(out)
+}
+
+/// `mtg-import forge-portao` — mede o tradutor do Forge contra o gabarito
+/// (cartas que já jogam por Lua ou pelo compilador) e libera regras por número.
+fn forge_portao(args: &[String]) -> Result<(), ImportError> {
+    let a = parse_portao_args(args)?;
+    let dir = forge_dir_escolhido(a.forge_dir.clone());
+    if !dir.is_dir() {
+        return Err(ImportError::Api(format!("fonte Forge ausente: {}", dir.display())));
+    }
+    let idx = carregar_forge(&dir, a.indice.clone())?;
+    let store = mtg_db::CardStore::open(&a.db)?;
+    let gabarito = store.gabarito_forge()?;
+    let inicio = Instant::now();
+    let res = portao::rodar(&idx, &gabarito, 60);
+    let segundos = inicio.elapsed().as_secs_f64();
+
+    println!("banco ................. {}", a.db.display());
+    println!("gabarito .............. {} cartas (lua + compilador + compilador-2a)", res.gabarito);
+    println!("    N0 aceitas ........ {} ({:.1}% do gabarito)", res.aceitas(), percent(res.aceitas(), res.gabarito));
+    println!("    N0 recusadas ...... {}", res.recusadas_total());
+    println!("    N1 iguais ......... {}", res.iguais);
+    println!("    N1 divergentes .... {}", res.divergentes);
+    println!("    PANIC ............. {}", res.panics);
+    println!("    definition ilegível {}", res.ilegiveis);
+    println!(
+        "    concordância global {:.2}% (trava {:.0}%: {})",
+        res.concordancia_global() * 100.0,
+        portao::CONCORDANCIA_GLOBAL * 100.0,
+        if res.trava_global_ok() { "ok" } else { "NÃO passa: nada é liberado" }
+    );
+    println!("tempo do portão ....... {segundos:.1}s");
+    println!();
+    for linha in portao::tabela(&res, a.regras.as_ref()) {
+        println!("{linha}");
+    }
+
+    let relatorio = a.relatorio.clone().or_else(|| {
+        forge_fonte::caminho_cache_padrao().and_then(|p| p.parent().map(|d| d.join("forge-portao.md")))
+    });
+    if let Some(caminho) = relatorio {
+        if let Some(pasta) = caminho.parent() {
+            std::fs::create_dir_all(pasta).map_err(|e| ImportError::Io { path: pasta.display().to_string(), source: e })?;
+        }
+        std::fs::write(&caminho, portao::markdown(&res, &idx.commit, segundos))
+            .map_err(|e| ImportError::Io { path: caminho.display().to_string(), source: e })?;
+        println!();
+        println!("relatório ............. {}", caminho.display());
+    }
+
+    let liberadas = res.liberadas();
+    if a.escrever_liberadas {
+        let caminho = a.liberadas.clone().unwrap_or_else(|| PathBuf::from(mtg_forge_ir::liberacao::CAMINHO_LIBERADAS));
+        std::fs::write(&caminho, portao::texto_liberadas(&res, &idx.commit))
+            .map_err(|e| ImportError::Io { path: caminho.display().to_string(), source: e })?;
+        println!("liberadas gravadas .... {} regras em {} (recompile para valer no sync)", liberadas.len(), caminho.display());
+    } else {
+        println!("liberadas (não gravadas; use --escrever-liberadas): {} regras", liberadas.len());
+    }
+    Ok(())
 }
 
 fn catalog() -> Result<(), ImportError> {
@@ -339,14 +536,22 @@ fn sync(args: SyncArgs) -> Result<(), ImportError> {
     let _ = downloaded;
 
     let paper = paper_oracles(&args)?;
+    let forge = fonte_forge(&args)?;
+    let fontes = match forge.as_ref() {
+        Some(f) => Fontes::com_forge(f),
+        None => Fontes::nenhuma(),
+    };
 
     let mut store = ImportStore::open(&args.db)?;
     println!("banco do catálogo ..... {} (o mesmo que o mtg-server lê)", args.db.display());
+    // Lido ANTES de gravar: é contra isto que o resumo diz quantas cartas o
+    // compilador tomou do Forge nesta carga.
+    let antes_forge = store.oracle_ids_via_forge()?;
     let mut coverage = CoverageReport::new();
     let started = Instant::now();
     let mut seen_ids: Vec<String> = Vec::new();
-    let stats =
-        import_file(&path, &mut store, args.limit, paper.as_ref(), &mut coverage, &mut seen_ids)?;
+    let entrada = Entrada { limit: args.limit, paper: paper.as_ref(), fontes, antes_forge: &antes_forge };
+    let stats = import_file(&path, &mut store, &entrada, &mut coverage, &mut seen_ids)?;
     // Carga parcial não pode podar: `--limit 500` apagaria as outras 32 mil.
     let pruned = match args.limit {
         None => store.prune_stale(&seen_ids)?,
@@ -357,11 +562,23 @@ fn sync(args: SyncArgs) -> Result<(), ImportError> {
     store.set_meta("bulk_updated_at", &updated_at)?;
     store.set_meta("cards_total", &stats.total_lines.to_string())?;
     store.set_meta("cards_playable", &stats.playable.to_string())?;
+    match &forge {
+        Some(f) => {
+            store.set_meta("forge_commit", &f.commit)?;
+            store.set_meta("forge_jogaveis", &stats.playable_forge.to_string())?;
+            store.set_meta("forge_liberadas_versao", &mtg_forge_ir::liberacao::versao())?;
+        }
+        None => {
+            store.set_meta("forge_commit", "ausente")?;
+            store.set_meta("forge_jogaveis", "0")?;
+        }
+    }
     // Sem o checkpoint o grosso do dado fica no `-wal` e o tamanho medido do
     // arquivo principal mentiria.
     store.checkpoint()?;
 
     print_summary(&stats, &store, args.report_lines)?;
+    print_forge_summary(&stats, &store, forge.as_ref(), args.report_lines)?;
     if pruned > 0 {
         println!("    removidas de carga anterior  {pruned} (cartas que a entrada agora recusa)");
     }
@@ -370,11 +587,13 @@ fn sync(args: SyncArgs) -> Result<(), ImportError> {
     println!("banco ................. {:.1} MB ({})", db_bytes as f64 / 1_048_576.0, args.db.display());
 
     if let Some(target) = &args.coverage {
+        // O relatório de cobertura mede o COMPILADOR: carta que só joga pelo
+        // Forge conta como não jogável aqui, com o motivo do compilador.
         let header = CoverageHeader {
             total_lines: stats.total_lines,
             rejected: stats.total_rejected(),
-            playable: stats.playable,
-            unplayable: stats.unplayable,
+            playable: stats.playable.saturating_sub(stats.playable_forge),
+            unplayable: stats.unplayable + stats.playable_forge,
             elapsed_secs: elapsed.as_secs_f64(),
             db_bytes,
         };
@@ -429,18 +648,58 @@ fn paper_oracles(args: &SyncArgs) -> Result<Option<PaperOracles>, ImportError> {
     Ok(Some(paper))
 }
 
+/// Fonte Forge desta carga: `None` com `--sem-forge` ou clone ausente.
+fn fonte_forge(args: &SyncArgs) -> Result<Option<ForgeIndice>, ImportError> {
+    if args.sem_forge {
+        println!("fonte Forge ........... desligada (--sem-forge): só o compilador");
+        return Ok(None);
+    }
+    let dir = forge_dir_escolhido(args.forge_dir.clone());
+    if !dir.is_dir() {
+        // Sem erro: o jogo funciona sem o Forge. Mas em voz alta.
+        println!("fonte Forge ........... ausente ({}): só o compilador", dir.display());
+        return Ok(None);
+    }
+    let indice = carregar_forge(&dir, args.indice.clone())?;
+    let liberadas = mtg_forge_ir::liberacao::liberadas().len();
+    println!(
+        "    regras liberadas .. {liberadas} (versão {})",
+        mtg_forge_ir::liberacao::versao()
+    );
+    if let Some(medido) = mtg_forge_ir::liberacao::commit_medido() {
+        if medido != indice.commit {
+            println!(
+                "aviso: liberadas medidas no commit {medido}, Forge agora em {}: rode mtg-import forge-portao",
+                indice.commit
+            );
+        }
+    }
+    Ok(Some(indice))
+}
+
+/// O que a carga recebe além do arquivo: limite, quem existe em papel e as
+/// fontes de comportamento.
+struct Entrada<'a> {
+    limit: Option<u64>,
+    paper: Option<&'a PaperOracles>,
+    fontes: Fontes<'a>,
+    /// `oracle_id` das linhas que eram do Forge antes desta carga.
+    antes_forge: &'a HashSet<String>,
+}
+
 /// Lê o JSONL, compila e enfileira. A gravação sai em lotes de
 /// `store::BATCH_SIZE`, cada lote numa transação — 32 mil `INSERT` soltos
 /// levariam minutos só de `fsync`.
 fn import_file(
     path: &Path,
     store: &mut ImportStore,
-    limit: Option<u64>,
-    paper: Option<&PaperOracles>,
+    entrada: &Entrada,
     coverage: &mut CoverageReport,
     // `oracle_id` de tudo que esta carga aceitou. É o que sobrevive à poda.
     seen_ids: &mut Vec<String>,
 ) -> Result<ImportStats, ImportError> {
+    let Entrada { limit, paper, fontes, antes_forge } = entrada;
+    let (limit, paper) = (*limit, *paper);
     let mut stats = ImportStats::default();
     let stream = scryfall::stream_cards(path)?;
     let mut index = 0u32;
@@ -471,30 +730,47 @@ fn import_file(
             stats.reject(DUPLICATE_NAME);
             continue;
         }
-        let compiled = compile_card(&card, index);
+        let compiled = compile_card_with(&card, index, fontes);
         index = index.saturating_add(1);
+        if fontes.forge.is_some_and(|f| f.script(card.name.as_deref().unwrap_or_default()).is_some()) {
+            stats.com_script_forge += 1;
+        }
         // O pool sai do `legalities` e da raridade do bulk, nao do IR: e o
         // denominador que diz quanto de um pool JOGAVEL esta coberto, e ele
         // precisa contar tambem a carta que nao compilou.
         let pools = pool_mask_of(&card);
         let has_legalities = card.legalities.as_ref().is_some_and(|m| !m.is_empty());
-        coverage.observe_card(&compiled.def.type_line, pools, compiled.playable, has_legalities);
+        let via_forge = compiled.playable && compiled.source == FonteComportamento::Forge;
+        // A cobertura observa o COMPILADOR: carta jogável só pelo Forge entra
+        // como bloqueada, com o motivo e o trecho em que o compilador parou.
+        coverage.observe_card(&compiled.def.type_line, pools, compiled.playable && !via_forge, has_legalities);
+        let (motivo, trecho) = if via_forge {
+            (compiled.compiler_reason.as_deref(), compiled.compiler_pattern.as_deref())
+        } else {
+            (compiled.reason.as_deref(), compiled.pattern.as_deref())
+        };
         if compiled.playable {
             stats.playable += 1;
             if compiled.second_pass {
                 stats.playable_second_pass += 1;
             }
+            if via_forge {
+                stats.playable_forge += 1;
+            } else if card.oracle_id.as_ref().is_some_and(|id| antes_forge.contains(id)) {
+                stats.forge_para_compilador += 1;
+            }
         } else {
             stats.note_unplayable(compiled.reason.as_deref().unwrap_or("motivo não registrado"));
-            match compiled.pattern.as_deref() {
+            if let Some(r) = compiled.forge_recusa.as_deref() {
+                *stats.forge_recusas.entry(r.to_string()).or_insert(0) += 1;
+            }
+        }
+        if !compiled.playable || via_forge {
+            match trecho {
                 Some(text) => coverage.add_text_block(text, &compiled.def.name, pools),
                 // Sem trecho de texto o que classifica é o MOTIVO. Sem ele,
                 // layout e vocabulário faltando viravam o mesmo número.
-                None => coverage.add_blocked_without_snippet(
-                    compiled.reason.as_deref().unwrap_or_default(),
-                    &compiled.def.name,
-                    pools,
-                ),
+                None => coverage.add_blocked_without_snippet(motivo.unwrap_or_default(), &compiled.def.name, pools),
             }
         }
         if let Some(id) = card.oracle_id.clone() {
@@ -541,7 +817,7 @@ fn print_summary(
     println!(
         "        pela 2a passada  {} ({} do compilador deste crate)",
         stats.playable_second_pass,
-        stats.playable.saturating_sub(stats.playable_second_pass)
+        stats.playable.saturating_sub(stats.playable_second_pass).saturating_sub(stats.playable_forge)
     );
     println!(
         "    não jogável ....... {} ({:.1}%)",
@@ -565,6 +841,36 @@ fn print_summary(
         println!("    barradas por carta curada de mesmo nome ... {blocked}");
     }
     assert_no_silent_loss(kept, store.written() as u64, blocked);
+    Ok(())
+}
+
+/// O bloco do Forge no resumo: quantas jogam por ele, quantas o compilador
+/// tomou dele, e o ranking das recusas (o que construir a seguir).
+fn print_forge_summary(
+    stats: &ImportStats,
+    store: &ImportStore,
+    forge: Option<&ForgeIndice>,
+    report_lines: usize,
+) -> Result<(), ImportError> {
+    println!();
+    println!("jogáveis via Forge: {}", stats.playable_forge);
+    println!("Forge para compilador: {}", stats.forge_para_compilador);
+    if forge.is_some() {
+        println!("cartas com script do Forge: {}", stats.com_script_forge);
+        let total: u64 = stats.forge_recusas.values().sum();
+        if report_lines > 0 && total > 0 {
+            println!("o que mais o tradutor do Forge recusa ({total} cartas consultadas e recusadas):");
+            let mut v: Vec<(&String, &u64)> = stats.forge_recusas.iter().collect();
+            v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+            for (motivo, n) in v.into_iter().take(report_lines) {
+                println!("    {n:>7}  {motivo}");
+            }
+        }
+    }
+    println!("jogáveis no banco por fonte de comportamento:");
+    for (fonte, n) in store.jogaveis_por_fonte()? {
+        println!("    {n:>7}  {}", fonte.as_deref().unwrap_or("(sem fonte: carga anterior à coluna)"));
+    }
     Ok(())
 }
 

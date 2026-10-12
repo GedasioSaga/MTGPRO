@@ -675,6 +675,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtg-forge-ir"
+version = "0.1.0"
+dependencies = [
+ "mtg-core",
+ "serde_json",
+]
+
+[[package]]
 name = "mtg-format"
 version = "0.1.0"
 dependencies = [
@@ -691,6 +699,7 @@ dependencies = [
  "flate2",
  "mtg-core",
  "mtg-db",
+ "mtg-forge-ir",
  "mtg-oracle",
  "serde",
  "serde_json",

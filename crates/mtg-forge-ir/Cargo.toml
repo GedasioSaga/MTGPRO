@@ -1,0 +1,16 @@
+[package]
+name = "mtg-forge-ir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Tradutor PURO de script do Forge para o IR do motor: recebe `&str`, devolve
+# IR ou `Recusa`. Não faz I/O — quem lê o disco, indexa por nome e decide quando
+# consultar é `mtg-import` (forge_fonte.rs). Por isso depende só de `mtg-core`:
+# o loop de teste deste crate não arrasta SQLite nem rede.
+[dependencies]
+mtg-core.workspace = true
+# Só para `normaliza`: a forma canônica do portão compara IR serializado. Já está
+# no grafo de build (mtg-core depende dele), então não entra crate novo.
+serde_json.workspace = true

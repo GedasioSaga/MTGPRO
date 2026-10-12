@@ -1,0 +1,26 @@
+# Regras do tradutor liberadas pelo portão (mtg-import forge-portao --escrever-liberadas).
+# Escrito SÓ pelo portão; não editar à mão. Vazio = nenhuma carta entra pelo Forge.
+# commit 3a025afacf8f1c522ea528ff9bdeaf6e8324abfe
+# gabarito 11307 | aceitas 1920 | iguais 1906 | concordância global 99.27%
+# critério: n >= 30 aceitas, >= 98% iguais, 0 panic; trava global >= 97%
+API:DealDamage
+API:Destroy
+API:GainLife
+Def:You
+K:Defender
+K:First Strike
+K:Flash
+K:Flying
+K:Haste
+K:Landwalk
+K:Lifelink
+K:Protection
+K:Reach
+K:Trample
+K:Vigilance
+Prop:Self
+Prop:attacking
+Prop:blocking
+T:ChangesZone[Any>Battlefield]
+Valid:Any
+Valid:Land

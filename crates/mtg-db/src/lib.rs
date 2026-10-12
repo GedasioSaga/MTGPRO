@@ -125,6 +125,23 @@ pub struct ImportedCard {
     /// Faces alternativas compiladas, quando a carta tem mais de uma. `None`
     /// para carta de uma face — que é a esmagadora maioria.
     pub faces: Option<FaceSet>,
+    /// De onde veio o comportamento (`compilador`, `compilador-2a`, `forge`);
+    /// `None` quando a carta não é jogável. `lua` só `seed_from` grava.
+    pub behavior_source: Option<String>,
+    /// Motivo da recusa do tradutor do Forge, quando a carta continua não
+    /// jogável e o Forge foi consultado.
+    pub forge_recusa: Option<String>,
+}
+
+/// Uma linha do gabarito do portão do Forge: carta jogável por Lua ou pelo
+/// compilador, com o `definition` cru (o portão desserializa e compara).
+#[derive(Debug, Clone)]
+pub struct LinhaGabarito {
+    pub name: String,
+    pub oracle_text: String,
+    pub behavior_source: String,
+    pub definition: String,
+    pub faces: bool,
 }
 
 /// Linha de catálogo para listagem — o que a UI precisa sem pagar o parse do
@@ -372,6 +389,14 @@ impl CardStore {
             CREATE INDEX IF NOT EXISTS idx_cards_playable_name ON cards(playable, name);
             "#,
         )?;
+        // Linha sem `oracle_id` é carta curada em Lua por construção (é o que
+        // `seed_from` grava). Bancos de antes da coluna `behavior_source`
+        // ganham o rótulo aqui; idempotente porque só toca o NULL.
+        self.conn.execute(
+            "UPDATE cards SET behavior_source = 'lua'
+             WHERE oracle_id IS NULL AND playable AND behavior_source IS NULL",
+            [],
+        )?;
         Ok(())
     }
 
@@ -387,7 +412,7 @@ impl CardStore {
     /// `migrate`, que trata NULLs como distintos — exatamente o que se quer,
     /// já que carta curada em Lua não tem `oracle_id`.
     fn add_import_columns(&self) -> Result<(), DbError> {
-        const COLUMNS: [(&str, &str); 12] = [
+        const COLUMNS: [(&str, &str); 14] = [
             ("oracle_id", "TEXT"),
             ("playable", "BOOLEAN NOT NULL DEFAULT 1"),
             ("unsupported_reason", "TEXT"),
@@ -408,6 +433,13 @@ impl CardStore {
             // de duas faces voltaria do banco só com a frente — jogando metade
             // do que está impresso, em silêncio.
             ("faces", "TEXT"),
+            // De onde veio o comportamento da linha jogável: `lua`,
+            // `compilador`, `compilador-2a` ou `forge`; NULL quando não é
+            // jogável. É o que prova que o Forge nunca passa na frente.
+            ("behavior_source", "TEXT"),
+            // Por que o tradutor do Forge recusou, quando a carta continua não
+            // jogável. Agregado, é o ranking vivo do que construir no IR.
+            ("forge_recusa", "TEXT"),
         ];
 
         let existing = self.column_names("cards")?;
@@ -459,8 +491,8 @@ impl CardStore {
                 INSERT INTO cards (
                     name, mana_cost_text, mana_value, colors_mask, types_mask,
                     type_line_text, power, toughness, rarity, set_code, art_key,
-                    oracle_text, definition, faces
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                    oracle_text, definition, faces, behavior_source, forge_recusa
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'lua', NULL)
                 ON CONFLICT(name) DO UPDATE SET
                     mana_cost_text = excluded.mana_cost_text,
                     mana_value     = excluded.mana_value,
@@ -480,7 +512,9 @@ impl CardStore {
                     oracle_id           = NULL,
                     playable            = 1,
                     unsupported_reason  = NULL,
-                    unsupported_pattern = NULL
+                    unsupported_pattern = NULL,
+                    behavior_source     = 'lua',
+                    forge_recusa        = NULL
                 "#,
                 params![
                     card.name,
@@ -568,7 +602,8 @@ impl CardStore {
                     definition = ?14, playable = ?15, unsupported_reason = ?16,
                     unsupported_pattern = ?17, image_art_crop = ?18, image_normal = ?19,
                     legalities = ?20, imported_at = ?21, color_identity = ?22,
-                    keywords = ?23, layout = ?24, faces = ?25
+                    keywords = ?23, layout = ?24, faces = ?25,
+                    behavior_source = ?26, forge_recusa = ?27
                 WHERE oracle_id = ?1
                 "#,
             )?;
@@ -579,10 +614,12 @@ impl CardStore {
                     types_mask, type_line_text, power, toughness, rarity, set_code,
                     art_key, oracle_text, definition, playable, unsupported_reason,
                     unsupported_pattern, image_art_crop, image_normal, legalities,
-                    imported_at, color_identity, keywords, layout, faces
+                    imported_at, color_identity, keywords, layout, faces,
+                    behavior_source, forge_recusa
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-                    ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25
+                    ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25,
+                    ?26, ?27
                 )
                 "#,
             )?;
@@ -618,6 +655,8 @@ impl CardStore {
                     card.keywords,
                     card.layout,
                     faces,
+                    card.behavior_source,
+                    card.forge_recusa,
                 ];
                 // Atualiza primeiro; só insere se o `oracle_id` ainda não
                 // existe. Fazer o contrário exigiria upsert com dois alvos de
@@ -1036,6 +1075,70 @@ impl CardStore {
             })
             .optional()?;
         Ok(value)
+    }
+
+    /// Nome de toda carta do catálogo, em ordem — para medir quantas têm
+    /// script do Forge (paridade com a Fase 0) sem pagar o parse do IR.
+    pub fn nomes(&self) -> Result<Vec<String>, DbError> {
+        let mut stmt = self.conn.prepare("SELECT name FROM cards ORDER BY name")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// `oracle_id` das linhas cujo comportamento hoje vem do Forge — lido antes
+    /// da carga para o resumo dizer quantas o compilador passou a cobrir.
+    pub fn oracle_ids_via_forge(&self) -> Result<std::collections::HashSet<String>, DbError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT oracle_id FROM cards WHERE behavior_source = 'forge' AND oracle_id IS NOT NULL")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = std::collections::HashSet::new();
+        for r in rows {
+            out.insert(r?);
+        }
+        Ok(out)
+    }
+
+    /// Jogáveis por fonte de comportamento, em ordem de fonte (NULL primeiro).
+    pub fn jogaveis_por_fonte(&self) -> Result<Vec<(Option<String>, u64)>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT behavior_source, COUNT(*) FROM cards WHERE playable GROUP BY behavior_source ORDER BY behavior_source",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)))?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (fonte, n) = r?;
+            out.push((fonte, u64::try_from(n).unwrap_or(0)));
+        }
+        Ok(out)
+    }
+
+    /// Gabarito do portão do Forge: jogáveis cuja IR veio de Lua ou do
+    /// compilador (nunca do próprio Forge — seria comparar consigo mesmo).
+    pub fn gabarito_forge(&self) -> Result<Vec<LinhaGabarito>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name, oracle_text, behavior_source, definition, faces IS NOT NULL FROM cards
+             WHERE playable AND behavior_source IN ('lua', 'compilador', 'compilador-2a')
+             ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(LinhaGabarito {
+                name: row.get(0)?,
+                oracle_text: row.get(1)?,
+                behavior_source: row.get(2)?,
+                definition: row.get(3)?,
+                faces: row.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
     }
 
     /// Totais do catálogo e recorte por coleção, para a tela de cobertura.
@@ -1650,6 +1753,8 @@ mod tests {
             keywords: Some("Trample".to_string()),
             layout: Some(if playable { "normal" } else { "split" }.to_string()),
             faces: None,
+            behavior_source: playable.then(|| "compilador".to_string()),
+            forge_recusa: None,
         }
     }
 
@@ -2295,6 +2400,36 @@ mod tests {
         assert_eq!(soma, 4, "o índice nunca é recortado, senão vira beco sem saída");
     }
 
+    /// A fonte do comportamento é gravada, o gabarito do portão nunca inclui
+    /// carta do próprio Forge, e a Lua homônima vence gravando `lua`.
+    #[test]
+    fn fonte_do_comportamento_gravada_e_lua_vence() {
+        let store = CardStore::open_in_memory().expect("abrir");
+        let compilada = imported(1, true);
+        let mut via_forge = imported(2, true);
+        via_forge.behavior_source = Some("forge".into());
+        let mut recusada = imported(3, false);
+        recusada.forge_recusa = Some("API:Charm: sem regra".into());
+        store.import_cards(&[compilada.clone(), via_forge.clone(), recusada]).expect("importar");
+
+        assert_eq!(
+            store.jogaveis_por_fonte().expect("contar"),
+            vec![(Some("compilador".to_string()), 1), (Some("forge".to_string()), 1)]
+        );
+        assert_eq!(
+            store.oracle_ids_via_forge().expect("ler"),
+            std::collections::HashSet::from(["oracle-000002".to_string()])
+        );
+        let gabarito = store.gabarito_forge().expect("gabarito");
+        assert_eq!(gabarito.len(), 1, "linha do Forge não entra no gabarito");
+        assert_eq!(gabarito[0].name, compilada.def.name);
+        assert_eq!(gabarito[0].behavior_source, "compilador");
+
+        store.seed_from(&CardDatabase::new(vec![via_forge.def.clone()])).expect("semear");
+        assert!(store.jogaveis_por_fonte().expect("contar").contains(&(Some("lua".to_string()), 1)));
+        assert!(store.oracle_ids_via_forge().expect("ler").is_empty(), "a Lua homônima tomou a linha");
+    }
+
     /// Monta uma carta com cor exata, para exercitar os modos de cor.
     fn colorida(nome: &str, cores: Vec<Color>) -> ImportedCard {
         let def = creature(nome, vec![ManaSymbol::Generic(1)], cores, 1, 1);
@@ -2311,6 +2446,8 @@ mod tests {
             keywords: None,
             layout: Some("normal".to_string()),
             faces: None,
+            behavior_source: Some("compilador".to_string()),
+            forge_recusa: None,
         }
     }
 

@@ -141,6 +141,16 @@ impl ImportStore {
         Ok(())
     }
 
+    /// Ver [`mtg_db::CardStore::oracle_ids_via_forge`] — lido ANTES da carga.
+    pub fn oracle_ids_via_forge(&self) -> Result<std::collections::HashSet<String>, ImportError> {
+        Ok(self.inner.oracle_ids_via_forge()?)
+    }
+
+    /// Jogáveis por `behavior_source`, no banco inteiro (inclui Lua).
+    pub fn jogaveis_por_fonte(&self) -> Result<Vec<(Option<String>, u64)>, ImportError> {
+        Ok(self.inner.jogaveis_por_fonte()?)
+    }
+
     /// Total e jogáveis no banco inteiro — inclui as cartas curadas em Lua,
     /// que compartilham a tabela. É de propósito: é este o número que o
     /// servidor vai reportar em `/api/stats`.
@@ -168,6 +178,10 @@ pub fn imported_card(card: &ScryfallCard, compiled: Compiled) -> ImportedCard {
         color_identity,
         colors,
         second_pass: _,
+        source,
+        forge_recusa,
+        compiler_reason: _,
+        compiler_pattern: _,
         faces,
     } = compiled;
     let _ = colors; // já está em `def` (custo de mana + `color_override`).
@@ -202,6 +216,9 @@ pub fn imported_card(card: &ScryfallCard, compiled: Compiled) -> ImportedCard {
         // que meia habilidade. O motor lançaria a frente e não saberia o que
         // fazer com o verso, e a partida seguiria como se nada faltasse.
         faces: if playable { faces } else { None },
+        // A fonte só existe para quem joga; a recusa do Forge só para quem não.
+        behavior_source: playable.then(|| source.rotulo().to_string()),
+        forge_recusa: if playable { None } else { forge_recusa },
     }
 }
 
