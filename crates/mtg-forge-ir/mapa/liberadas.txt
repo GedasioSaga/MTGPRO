@@ -1,7 +1,7 @@
 # Regras do tradutor liberadas pelo portão (mtg-import forge-portao --escrever-liberadas).
 # Escrito SÓ pelo portão; não editar à mão. Vazio = nenhuma carta entra pelo Forge.
 # commit 3a025afacf8f1c522ea528ff9bdeaf6e8324abfe
-# gabarito 11294 | aceitas 2186 | iguais 2161 | equivalentes (N2) 1 | forge-certo 24 | concordância global 100.00%
+# gabarito 11294 | aceitas 2198 | iguais 2173 | equivalentes (N2) 1 | forge-certo 24 | concordância global 100.00%
 # critério: n >= 30 aceitas (sem forge-certo), >= 98% iguais+equivalentes, 0 panic; trava global >= 97%
 API:DealDamage
 API:Destroy
