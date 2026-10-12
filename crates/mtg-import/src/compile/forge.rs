@@ -416,6 +416,46 @@ mod tests {
     }
 
     #[test]
+    fn marcadores_do_tradutor_sao_os_do_compilador() {
+        // O tradutor não depende do compilador e guarda uma CÓPIA do léxico
+        // de marcador de contabilidade: tudo que ele aceita o compilador
+        // também aceita, com o mesmo `CounterKind` (nunca o contrário).
+        use mtg_forge_ir::efeito::ficha_marcador::{tipo_de_marcador, MARCADORES_CONTABEIS};
+        for nome in MARCADORES_CONTABEIS {
+            assert_eq!(super::super::counters::counter_kind(nome), tipo_de_marcador(nome), "{nome}");
+        }
+        for (forge, oraculo) in [("P1P1", "+1/+1"), ("M1M1", "-1/-1"), ("CHARGE", "charge"), ("LOYALTY", "loyalty"), ("STUN", "stun")] {
+            assert_eq!(super::super::counters::counter_kind(oraculo), tipo_de_marcador(forge), "{forge}");
+        }
+        for fora in ["shield", "energy", "flying", "indestructible"] {
+            assert_eq!(super::super::counters::counter_kind(fora), None, "premissa: o compilador recusa '{fora}'");
+            assert_eq!(tipo_de_marcador(fora), None, "{fora}");
+        }
+    }
+
+    #[test]
+    fn ficha_vem_do_tokenscript_do_indice() {
+        // "Create two 1/1 white Soldier creature tokens." com nome inventado.
+        let texto = "Faisca Inventada makes two little soldiers out of thin air.";
+        let script = "Name:Faisca Inventada\nManaCost:R\nTypes:Instant\n\
+            A:SP$ Token | TokenAmount$ 2 | TokenScript$ w_1_1_soldado_inventado | TokenOwner$ You\n\
+            Oracle:Faisca Inventada makes two little soldiers out of thin air.\n";
+        let mut arquivos: Vec<(String, String)> = vec![("forge-gui/res/cardsfolder/x/faisca.txt".into(), script.into())];
+        arquivos.push((
+            "forge-gui/res/tokenscripts/w_1_1_soldado_inventado.txt".into(),
+            "Name:Soldado Token\nManaCost:no cost\nColors:white\nTypes:Creature Soldado\nPT:1/1\nOracle:\n".into(),
+        ));
+        let idx = ForgeIndice::de_arquivos(Path::new("forge-teste"), "abc1234".into(), arquivos);
+        let (custo, tipo) = (custo_r(), tipo_instant());
+        let m = MolduraScryfall { oraculo: texto, ..moldura_faisca(&custo, &tipo) };
+        let out = terceira_passada(&idx, &m, Modo::Portao).unwrap();
+        let Some(Effect::CreateToken { spec, count, .. }) = out.spell_effect else { panic!("esperava CreateToken") };
+        assert_eq!((spec.name.as_str(), spec.power, spec.toughness), ("Soldado", 1, 1));
+        assert_eq!(count, Value::Const(2));
+        assert!(out.pecas.contains("API:Token"));
+    }
+
+    #[test]
     fn panic_no_tradutor_vira_recusa_com_a_peca_de_panic() {
         // Não há script conhecido que derrube o tradutor; o teste entra pelo
         // MESMO invólucro que a terceira passada usa.

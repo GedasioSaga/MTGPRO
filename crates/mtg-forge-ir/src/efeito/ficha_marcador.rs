@@ -115,59 +115,66 @@ pub fn investigate<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effe
     Ok(Effect::CreateToken { spec, count, controller })
 }
 
+// Nas regras de marcador o `CounterType$` presente é conferido PRIMEIRO
+// (marcador de energia recusa como marcador, não pelo `Defined$ You` que vem
+// com ele), e o ausente só no fim: `Monstrosity$`, `Bolster$`, `Adapt$` e
+// `Support$` vêm sem ele, e a recusa certa é o parâmetro especial que sobrou.
+
 pub fn put_counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
-    let kind = marcador(p, "CounterType")?;
+    let kind = marcador(p)?;
     let count = quantidade(p, "CounterNum", col)?;
     let target = objeto_do_efeito(p, col)?;
+    let kind = marcador_exigido(p, kind)?;
     Ok(Effect::AddCounters { target, kind, count })
 }
 
 pub fn put_counter_all<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
-    let kind = marcador(p, "CounterType")?;
+    let kind = marcador(p)?;
     let count = quantidade(p, "CounterNum", col)?;
     let valid = p.exigir("ValidCards")?;
     let sel = selecao(valid, col).map_err(|r| r.na_linha(p.linha()))?;
+    let kind = marcador_exigido(p, kind)?;
     Ok(Effect::AddCounters { target: ObjRef::All(sel), kind, count })
 }
 
 pub fn remove_counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
-    let kind = marcador(p, "CounterType")?;
+    let kind = marcador(p)?;
     let target = objeto_do_efeito(p, col)?;
-    let count = match p.tomar("CounterNum") {
+    let num = p.tomar("CounterNum");
+    let kind = marcador_exigido(p, kind)?;
+    let count = match num {
         None => Value::Const(1),
         // "remove all X counters": a quantidade é o que o objeto carrega, lido
         // na resolução — a forma de `compile/counters.rs::removed_count`.
         Some("All") => Value::CountersOn(target.clone(), kind.clone()),
-        Some(v) => count::quantidade(v, col)?,
+        Some(v) => count::quantidade(v, col).map_err(|r| r.na_linha(p.linha()))?,
     };
     Ok(Effect::RemoveCounters { target, kind, count })
 }
 
 /// "Double the number of +1/+1 counters on X" — `Multiplier$` ausente é 2.
 pub fn multiply_counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
-    let kind = marcador(p, "CounterType")?;
-    if let Some(def) = p.tomar("Defined") {
-        if let Some(valid) = def.strip_prefix("Valid ") {
-            // "on each creature you control": cada objeto dobra o PRÓPRIO
-            // marcador. `CountersOn(All)` somaria o campo inteiro e daria essa
-            // soma a cada um — por isso `ForEach` com `Selected`, a forma do
-            // compilador em Kalonian Hydra.
-            let over = selecao(valid, col).map_err(|r| r.na_linha(p.linha()))?;
-            col.peca("Def:Valid");
-            let do_ = Effect::AddCounters {
-                target: ObjRef::Selected,
-                kind: kind.clone(),
-                count: Value::CountersOn(ObjRef::Selected, kind),
-            };
-            return Ok(Effect::ForEach { over, do_: Box::new(do_) });
-        }
+    let kind = marcador(p)?;
+    if let Some(valid) = p.tomar("Defined").and_then(|d| d.strip_prefix("Valid ")) {
+        // "on each creature you control": cada objeto dobra o PRÓPRIO
+        // marcador. `CountersOn(All)` somaria o campo inteiro e daria essa
+        // soma a cada um — por isso `ForEach` com `Selected`, a forma do
+        // compilador em Kalonian Hydra.
         if p.tomar("ValidTgts").is_some() {
             return Err(p.recusa("Defined", "ValidTgts$ e Defined$ no mesmo elo"));
         }
-        let target = defined::objeto(def, col).map_err(|r| r.na_linha(p.linha()))?;
-        return Ok(dobrar(target, kind));
+        let over = selecao(valid, col).map_err(|r| r.na_linha(p.linha()))?;
+        col.peca("Def:Valid");
+        let kind = marcador_exigido(p, kind)?;
+        let do_ = Effect::AddCounters {
+            target: ObjRef::Selected,
+            kind: kind.clone(),
+            count: Value::CountersOn(ObjRef::Selected, kind),
+        };
+        return Ok(Effect::ForEach { over, do_: Box::new(do_) });
     }
     let target = objeto_do_efeito(p, col)?;
+    let kind = marcador_exigido(p, kind)?;
     Ok(dobrar(target, kind))
 }
 
@@ -222,10 +229,11 @@ fn quantidade<'s>(p: &mut Params<'s>, chave: &str, col: &mut Coletor<'s>) -> Res
     }
 }
 
-/// `CounterType$` → `CounterKind`, no léxico fechado do compilador.
-fn marcador(p: &mut Params, chave: &str) -> Result<CounterKind, Recusa> {
-    let t = p.exigir(chave)?;
-    tipo_de_marcador(t).ok_or_else(|| {
+/// `CounterType$` → `CounterKind`, no léxico fechado do compilador. `None`
+/// quando o parâmetro não veio (quem decide é [`marcador_exigido`]).
+fn marcador(p: &mut Params) -> Result<Option<CounterKind>, Recusa> {
+    let Some(t) = p.tomar(CHAVE_MARCADOR) else { return Ok(None) };
+    tipo_de_marcador(t).map(Some).ok_or_else(|| {
         Recusa::new(
             format!("Marcador:{}", t.to_ascii_uppercase()),
             "marcador fora do léxico do compilador (o motor não executa a regra dele)",
@@ -233,6 +241,20 @@ fn marcador(p: &mut Params, chave: &str) -> Result<CounterKind, Recusa> {
         .na_linha(p.linha())
     })
 }
+
+/// Sem `CounterType$`, o parâmetro especial que sobrou (`Monstrosity$`...) é
+/// a recusa, se houver; senão, a ausência.
+fn marcador_exigido(p: &Params, kind: Option<CounterKind>) -> Result<CounterKind, Recusa> {
+    match kind {
+        Some(k) => Ok(k),
+        None => {
+            p.exigir_tudo_consumido()?;
+            Err(p.recusa(CHAVE_MARCADOR, "parâmetro obrigatório ausente"))
+        }
+    }
+}
+
+const CHAVE_MARCADOR: &str = "CounterType";
 
 /// O nome do marcador no Forge (`P1P1`, `CHARGE`, `Stun`, `QUEST`) →
 /// `CounterKind`. `None` fora do léxico.

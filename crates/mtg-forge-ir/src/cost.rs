@@ -110,10 +110,37 @@ fn composto(token: &str, col: &mut Coletor) -> Result<Cost, Recusa> {
                 outro => return Err(Recusa::sem_regra(format!("Cost:Discard[{}]", outro.unwrap_or_default()))),
             }
         }
+        "SubCounter" | "AddCounter" => marcador_de_si(nome, quantos()?, &args)?,
         outro => return Err(Recusa::sem_regra(format!("Cost:{outro}"))),
     };
     col.peca(format!("Cost:{nome}"));
     Ok(custo)
+}
+
+/// `SubCounter<1/CHARGE>` ("Remove a charge counter from ~") e
+/// `AddCounter<1/M1M1>` ("Put a -1/-1 counter on ~") — sempre na PRÓPRIA carta,
+/// como `Cost::RemoveCounters`/`AddCountersToSelf` e o compilador
+/// (`compile/counters.rs::remove_counters_cost`). Marcador de outro objeto
+/// ("from a creature you control") não tem forma no `Cost`; lealdade é
+/// habilidade de lealdade (`loyalty_change`), não custo.
+fn marcador_de_si(nome: &str, n: u8, args: &[&str]) -> Result<Cost, Recusa> {
+    let tipo = args.get(1).copied().unwrap_or_default();
+    if !matches!(args.get(2).copied(), None | Some("CARDNAME" | "NICKNAME")) {
+        return Err(Recusa::new(format!("Cost:{nome}"), "marcador de outro objeto que não a própria carta"));
+    }
+    if tipo.eq_ignore_ascii_case("LOYALTY") {
+        return Err(Recusa::new(
+            crate::liberacao::PECA_LEALDADE,
+            "habilidade de lealdade (loyalty_change) sem regra no tradutor ainda",
+        ));
+    }
+    let kind = crate::efeito::ficha_marcador::tipo_de_marcador(tipo).ok_or_else(|| {
+        Recusa::new(
+            format!("Marcador:{}", tipo.to_ascii_uppercase()),
+            "marcador fora do léxico do compilador (o motor não executa a regra dele)",
+        )
+    })?;
+    Ok(if nome == "SubCounter" { Cost::RemoveCounters(n, kind) } else { Cost::AddCountersToSelf(n, kind) })
 }
 
 /// O que se sacrifica: a própria carta, ou um permanente SEU que casa o filtro.
@@ -215,6 +242,27 @@ mod tests {
         assert_eq!(custo("Discard<1/Hand>").unwrap_err().peca, "Cost:Discard[Hand]");
         assert!(custo("Sac<1/Creature").is_err(), "'<' sem fechar");
         assert!(custo("").is_err());
+    }
+
+    #[test]
+    fn marcador_da_propria_carta_como_custo() {
+        use mtg_core::types::CounterKind;
+        assert_eq!(
+            custo("2 T SubCounter<1/CHARGE>").unwrap(),
+            Cost::Composite(vec![
+                Cost::Mana(vec![ManaSymbol::Generic(2)]),
+                Cost::Tap,
+                Cost::RemoveCounters(1, CounterKind::Charge)
+            ]),
+            "a forma do compilador para os Trigons"
+        );
+        assert_eq!(custo("SubCounter<1/P1P1/NICKNAME>").unwrap(), Cost::RemoveCounters(1, CounterKind::PlusOnePlusOne));
+        assert_eq!(custo("AddCounter<1/M1M1>").unwrap(), Cost::AddCountersToSelf(1, CounterKind::MinusOneMinusOne));
+        assert_eq!(custo("AddCounter<1/LOYALTY>").unwrap_err().peca, crate::liberacao::PECA_LEALDADE);
+        assert_eq!(custo("SubCounter<1/P1P1/Creature.YouCtrl/a creature you control>").unwrap_err().peca, "Cost:SubCounter");
+        assert_eq!(custo("SubCounter<X/STORAGE>").unwrap_err().peca, "Cost:SubCounter[X]");
+        assert_eq!(custo("SubCounter<1/ENERGY>").unwrap_err().peca, "Marcador:ENERGY");
+        assert!(custo("SubCounter<1>").is_err(), "sem tipo de marcador");
     }
 
     #[test]
