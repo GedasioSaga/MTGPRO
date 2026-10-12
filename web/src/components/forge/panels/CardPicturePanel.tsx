@@ -22,23 +22,18 @@
  * que faz só este painel re-renderizar a cada hover, em vez da tela inteira.
  */
 
-import type { CSSProperties, ReactElement, WheelEvent as ReactWheelEvent } from 'react'
-import { useEffect, useMemo, useState } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { EASE, clamp } from '../../../fx/fxMotion'
+import type { ReactElement, WheelEvent as ReactWheelEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { useMovimentoReduzido } from '../../../design/moderno'
+import { EASE } from '../../../fx/fxMotion'
 import { CardFace } from '../play/CardFace'
 import type { CardView } from '../../../types/protocol'
 import { useFocusStore } from '../focusStore'
 import { defaultFocus } from '../matchState'
-import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import type { PanelProps } from '../types'
+import { zoomAposRoda } from './zoomDaCarta'
 import './panels.css'
-
-const MIN_ZOOM = 0.6
-const MAX_ZOOM = 2.5
-/** Sensibilidade do scroll do mouse — testado por olho: um "clique" de roda
- *  (~100 de `deltaY`) muda o zoom em ~15%. */
-const WHEEL_SENSITIVITY = 0.0015
 
 export interface CardPicturePanelProps extends PanelProps {
   /** Emitido no clique quando a carta em foco tem duas faces. Ver nota do
@@ -47,7 +42,8 @@ export interface CardPicturePanelProps extends PanelProps {
 }
 
 export function CardPicturePanel({ match, onFlip }: CardPicturePanelProps): ReactElement {
-  const reduceMotion = useReducedMotion() === true
+  const reduceMotion = useMovimentoReduzido()
+  const stageRef = useRef<HTMLDivElement | null>(null)
   const focused = useFocusStore((s) => s.focused)
   // Sem cursor sobre carta nenhuma, mostra o que importa agora em vez de
   // "nada em foco" — ver o comentário grande em `defaultFocus`.
@@ -64,18 +60,16 @@ export function CardPicturePanel({ match, onFlip }: CardPicturePanelProps): Reac
   function handleWheel(event: ReactWheelEvent<HTMLDivElement>): void {
     if (card === null) return
     event.preventDefault()
-    setZoom((current) => clamp(current - event.deltaY * WHEEL_SENSITIVITY, MIN_ZOOM, MAX_ZOOM))
-  }
-
-  const chrome: CSSProperties = {
-    background: SKIN.THEME.css,
-    color: SKIN.TEXT.css,
-    fontFamily: FORGE_FONT_STACK,
-    fontSize: FONT_SIZE.default,
+    // `offsetWidth` é a largura de LAYOUT, sem o zoom aplicado: é a base de
+    // que o teto nativo (`zoomDaCarta.ts`) precisa. Lida antes do
+    // `setZoom`, porque o atualizador roda depois e o evento já terá passado.
+    const larguraBase = stageRef.current?.offsetWidth ?? 0
+    const deltaY = event.deltaY
+    setZoom((current) => zoomAposRoda(current, deltaY, larguraBase))
   }
 
   return (
-    <div className="forgePanel forgePicture" style={chrome} onWheel={handleWheel}>
+    <div className="forgePanel forgePicture" onWheel={handleWheel}>
       <AnimatePresence initial={false}>
         {card === null ? (
           <motion.p
@@ -89,13 +83,17 @@ export function CardPicturePanel({ match, onFlip }: CardPicturePanelProps): Reac
             Nenhuma carta em foco.
           </motion.p>
         ) : (
+          // Zoom por `transform` em string inteira (acelerado no compositor).
+          // Com movimento reduzido o zoom continua valendo — só deixa de
+          // deslizar até o valor novo.
           <motion.div
             key={card.id}
+            ref={stageRef}
             className="forgePicture__stage"
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1, scale: reduceMotion ? 1 : zoom }}
+            animate={{ opacity: 1, transform: `scale(${zoom})` }}
             exit={{ opacity: 0 }}
-            transition={{ duration: reduceMotion ? 0.1 : 0.16, ease: EASE.out }}
+            transition={{ duration: reduceMotion ? 0 : 0.16, ease: EASE.out }}
             onClick={() => onFlip?.(card)}
           >
             <CardFace card={card} size="large" fill detailOnHover={false} />

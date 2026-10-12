@@ -1,12 +1,12 @@
 /*
- * Cromo comum aos nove paineis do dock (VPrompt/VDock/VStack/VCombat/
- * GameLogPanel/VDetail/VPicture/VDev/VDependencies).
+ * Os nove painéis do dock (VPrompt/VDock/VStack/VCombat/GameLogPanel/
+ * VDetail/VPicture/VDev/VDependencies), na pele moderna (11/10/2026).
  *
- * Cor vem por `style` inline dos componentes — ela é MEDIDA e mora em
- * `forge/skin.ts` (duplicar hex aqui criaria uma segunda fonte de verdade).
- * Este arquivo só declara FORMA: nenhuma carta
- * assume altura fixa, todos preenchem a célula do dock que os hospeda e rolam
- * por dentro quando o conteúdo passa.
+ * O painel em si NÃO pinta fundo: o vidro é da célula do dock (`dock.css`).
+ * Aqui mora a forma e a hierarquia do conteúdo — nenhuma carta assume altura
+ * fixa, todos preenchem a célula e rolam por dentro quando o conteúdo passa.
+ * Cores dos tokens `--mod-*`/`--mesa-*`; movimento só `transform`/`opacity`,
+ * no teto da mesa.
  */
 
 .forgePanel {
@@ -16,16 +16,23 @@
   height: 100%;
   overflow: hidden;
   user-select: text;
+  color: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-size: 12.5px;
 }
 
+/* Estado vazio: uma frase curta e apagada, no meio do painel. */
 .forgePanel__empty {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
   place-items: center;
+  margin: 0;
   padding: 12px;
   text-align: center;
-  opacity: 0.62;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mod-texto-apoio);
 }
 
 /* Miniatura 50x70 de carta-fonte — Stack e Log (VStack.java:160-192,
@@ -41,8 +48,8 @@
   display: grid;
   place-items: center;
   height: 100%;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+  background: var(--mod-vidro-forte);
   font-size: 8px;
   line-height: 1.2;
   text-align: center;
@@ -54,93 +61,187 @@
 /* Prompt (VPrompt.java:125-142)                                          */
 /* --------------------------------------------------------------------- */
 
-.forgePrompt__bar {
+/*
+ * Hierarquia, de cima para baixo: o PASSO (rótulo pequeno em caixa alta), a
+ * INSTRUÇÃO (ciano claro, o que o olho lê primeiro), o estado (prioridade,
+ * vez, pilha) em tom de apoio, o prazo e os dois botões. Passo, prazo e
+ * botões ficam fora da rolagem; só o miolo rola quando a mesa aperta.
+ */
+.forgePrompt__passo {
   flex: none;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  text-align: center;
-  padding: 0 6px;
+  margin: 0;
+  padding: 2px 14px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--mod-texto-apoio);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .forgePrompt__body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 12px;
+  padding: 0 14px 8px;
 }
 
 .forgePrompt__line {
   margin: 0 0 8px;
-  line-height: 1.3;
+  line-height: 1.4;
+}
+
+/* A linha principal: o que fazer agora. */
+.forgePrompt__instrucao {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--mod-ciano-texto);
+  text-wrap: pretty;
+}
+
+.forgePrompt__instrucao strong {
+  color: var(--mod-texto-forte);
+  font-weight: 600;
+}
+
+/* A pergunta do motor quando a instrução já ocupa a linha principal. */
+.forgePrompt__pergunta {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--mod-texto);
+}
+
+.forgePrompt__recusa {
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--mod-derrota-fundo);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--mod-derrota-texto);
+}
+
+.forgePrompt__estado {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+.forgePrompt__estado strong {
+  font-weight: 600;
+  color: var(--mod-texto);
+}
+
+/* As mesmas cores do campo: ciano = prioridade (o ponto no retrato),
+   dourado = vez (o contorno do painel e a pílula "Sua vez"). */
+.forgePrompt__estado .forgePrompt__prioridade {
+  color: var(--mod-ciano-texto);
+}
+
+.forgePrompt__estado .forgePrompt__vez {
+  color: var(--mesa-vez, var(--mod-vitoria));
 }
 
 /*
- * O relogio do prazo: fora do corpo rolavel, colado nos botoes.
+ * O prazo: fora do corpo rolável, colado nos botões — com a mesa cheia ele
+ * caía abaixo da dobra e aparecia cortado. Prazo que exige rolar para ser
+ * lido não cumpre a função de prazo.
  *
- * Ele estava dentro do corpo e, com a mesa cheia, caia abaixo da dobra e
- * aparecia cortado ao meio na borda de rolagem. Prazo que exige rolar para ser
- * lido nao cumpre a funcao de prazo.
+ * A barra encolhe por `transform: scaleX` (só compositor), recebendo o valor
+ * novo a cada 250 ms e deslizando linear até ele: anda contínua sem que nada
+ * redesenhe layout.
  */
+.forgePrompt__prazo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0 14px 8px;
+}
+
+.forgePrompt__barra {
+  position: relative;
+  flex: 1 1 auto;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.forgePrompt__barraFill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: var(--mod-ciano-2);
+  background-image: linear-gradient(90deg, var(--mod-ciano-2), var(--mod-ciano-1));
+  transform-origin: left center;
+  transition: transform 250ms linear;
+}
+
+/* Pergunta nova: enche de uma vez, sem deslizar do valor da anterior. */
+.forgePrompt__barraFill--instantaneo {
+  transition: none;
+}
+
 .forgePrompt__timer {
   flex: none;
   margin: 0;
-  padding: 0 12px 6px;
   font-size: 12px;
   line-height: 1.25;
-  color: rgba(255, 255, 255, 0.55);
-  /* Numeral tabular: sem isto o relogio muda de largura a cada segundo e a
-     linha inteira treme. */
   font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-suave);
 }
 
-.forgePrompt__timer--tight {
-  color: #ffb4a8;
+.forgePrompt__aviso {
+  flex: none;
+  margin: 0;
+  padding: 0 14px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--mod-texto-suave);
+}
+
+/* Menos de 15 s: o prazo inteiro vira vermelho e a frase do "bot decide"
+   aparece — é a hora em que ela importa. */
+.forgePrompt__prazo--apertado .forgePrompt__barraFill {
+  background-image: none;
+  background-color: var(--mod-derrota);
+}
+
+.forgePrompt__prazo--apertado .forgePrompt__timer,
+.forgePrompt__aviso--apertado {
+  color: var(--mod-derrota-texto);
   font-weight: 600;
 }
 
 .forgePrompt__actions {
   flex: none;
-  display: flex;
-  gap: 2px;
-  padding: 2px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 0 10px 10px;
 }
 
+/* Rótulos longos ("Clique nas criaturas para atacar", "Pulando… (clique
+   para parar)") quebram em duas linhas em vez de vazar do botão. */
 .forgePrompt__btn {
-  flex: 1 1 50%;
-  min-height: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  border-radius: 999px;
-  font-weight: 700;
-  font-family: inherit;
-  color: #fff;
-  cursor: pointer;
-  padding: 4px 10px;
-}
-
-/* Ciano medido em `docs/ref/forge/_crop-prompt-dock.png`: botão ativo mais
-   claro, o segundo (Cancel/End Turn) mais escuro — a mesma dupla que o
-   screenshot mostra em "OK" e "End Turn". */
-.forgePrompt__btn--primary {
-  background: linear-gradient(180deg, #3fc9ef 0%, #1ca7dc 100%);
-}
-
-.forgePrompt__btn--secondary {
-  background: linear-gradient(180deg, #2f8fa8 0%, #2c869e 100%);
-}
-
-/* Sem decisão pendente os dois botões ficam inertes — mesmo alfa que o
-   Forge usa para botão desabilitado em `VDock.java:663`, reaproveitado aqui
-   para a mesma leitura em toda a tela: apagado é "não faz nada agora". */
-.forgePrompt__btn:disabled {
-  opacity: 0.38;
-  cursor: default;
-}
-
-.forgePrompt__question {
-  font-weight: 700;
+  min-width: 0;
+  padding: 6px 10px;
+  white-space: normal;
+  line-height: 1.15;
+  text-align: center;
 }
 
 /* Lista rolável para quando sobra mais de uma opção fora dos dois botões
@@ -152,35 +253,44 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  gap: 4px;
+  padding: 0 10px 8px;
 }
 
 .forgePrompt__optionBtn {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  border: 0;
-  border-radius: 6px;
-  padding: 6px 8px;
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
+  min-height: 30px;
+  border: 1px solid var(--mod-borda);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--mod-vidro);
+  color: var(--mod-texto);
   font-family: inherit;
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
 .forgePrompt__optionBtn:hover,
 .forgePrompt__optionBtn:focus-visible {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--mod-vidro-hover);
+  color: var(--mod-texto-forte);
+}
+
+.forgePrompt__optionBtn:active {
+  transform: scale(0.98);
 }
 
 .forgePrompt__optionNum {
   flex: none;
-  opacity: 0.6;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  color: var(--mod-ciano-texto);
 }
 
 /* --------------------------------------------------------------------- */
@@ -196,7 +306,7 @@
   align-content: center;
   justify-content: center;
   gap: var(--dock-btn-gap, 10px);
-  padding: 6px;
+  padding: 4px 8px 8px;
 }
 
 .forgeDock__btn {
@@ -205,16 +315,44 @@
   height: var(--dock-btn-size, 30px);
   display: grid;
   place-items: center;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  border: 1px solid var(--mod-borda);
+  border-radius: 8px;
+  background: var(--mod-vidro);
+  color: var(--mod-texto);
   cursor: pointer;
   font-family: inherit;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
-.forgeDock__btn:hover:not(:disabled) {
-  background: var(--forge-hover);
+@media (hover: hover) and (pointer: fine) {
+  .forgeDock__btn:hover:not(:disabled) {
+    background: var(--mod-vidro-hover);
+    border-color: var(--mod-borda-forte);
+    color: var(--mod-texto-forte);
+  }
+}
+
+.forgeDock__btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+/* Botão de estado LIGADO (Auto-Pass, setas de alvo, Macro, tocando). */
+.forgeDock__btn--on {
+  background: var(--mod-ciano-fundo);
+  border-color: var(--mod-ciano-borda);
+  color: var(--mod-ciano-texto);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .forgeDock__btn--on:hover:not(:disabled) {
+    background: rgb(63 201 239 / 0.2);
+    border-color: var(--mod-ciano-borda);
+    color: var(--mod-ciano-texto);
+  }
 }
 
 /* Mesmo alfa que o Forge usa para botão desabilitado (VDock.java:663). */
@@ -232,30 +370,61 @@
 /* Stack (VStack.java:160-192)                                            */
 /* --------------------------------------------------------------------- */
 
+.forgeStack {
+  position: relative;
+}
+
 .forgeStack__list {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  padding: 0 6px 6px;
+}
+
+/* Por cima da lista, e não ao lado: o último item que resolve ainda está
+   piscando quando a pilha já ficou vazia, e não pode ser empurrado. */
+.forgeStack__vazia {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 
 .forgeStack__item {
+  position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 3px;
+  gap: 10px;
+  padding: 5px;
+  border-radius: 8px;
   cursor: default;
 }
 
-.forgeStack__item:hover {
-  background: var(--forge-hover);
+@media (hover: hover) and (pointer: fine) {
+  .forgeStack__item:hover {
+    background: var(--mod-vidro-hover);
+  }
 }
 
 .forgeStack__text {
   flex: 1 1 auto;
   min-width: 0;
+  margin: 0;
   padding-top: 3px;
-  line-height: 1.35;
+  line-height: 1.4;
   overflow-wrap: break-word;
+}
+
+/* O brilho de resolução: camada ciano que só PISCA a opacidade quando o item
+   sai da pilha (o motion a anima em `StackPanel.tsx`). Antes era uma sombra
+   animada, que repinta a cada quadro. */
+.forgeStack__brilho {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgb(63 201 239 / 0.22);
+  box-shadow: inset 0 0 0 1px var(--mod-ciano-borda);
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* --------------------------------------------------------------------- */
@@ -266,12 +435,13 @@
   flex: 1 1 auto;
   min-height: 0;
   margin: 0;
-  padding: 8px 10px;
+  padding: 2px 14px 10px;
   overflow: auto;
   white-space: pre-wrap;
-  font-family: 'Consolas', 'SFMono-Regular', Menlo, monospace;
+  font-family: 'Cascadia Mono', Consolas, 'SFMono-Regular', Menlo, monospace;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
+  color: var(--mod-texto);
 }
 
 /* --------------------------------------------------------------------- */
@@ -282,18 +452,28 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  padding: 0 6px 6px;
 }
 
 .forgeLog__row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 8px;
-  line-height: 1.35;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  line-height: 1.4;
+  color: var(--mod-texto);
 }
 
+/* A zebra do Forge, quase apagada: separa as linhas sem desenhar grade. */
+.forgeLog__row--par {
+  background: rgb(255 255 255 / 0.025);
+}
+
+/* Início de turno: o marco do log, em branco cheio. */
 .forgeLog__row--turn {
-  font-weight: 700;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
 }
 
 .forgeLog__text {
@@ -305,6 +485,21 @@
 /* --------------------------------------------------------------------- */
 /* Card Detail (VDetail.java)                                             */
 /* --------------------------------------------------------------------- */
+
+/*
+ * Troca de carta em foco é crossfade: a que sai e a que entra ocupam a MESMA
+ * célula de grade, uma por cima da outra. Em coluna, a nova nascia empurrada
+ * para baixo da antiga e só aparecia quando a antiga terminava de sumir —
+ * 160 ms de atraso em cada hover.
+ */
+.forgePanel.forgeDetail {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.forgeDetail > * {
+  grid-area: 1 / 1;
+}
 
 .forgeDetail__face {
   display: flex;
@@ -320,16 +515,19 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px 2px;
-  font-weight: 700;
-  font-size: 14px;
+  padding: 2px 14px 2px;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.3;
+  color: var(--mod-texto-forte);
 }
 
 .forgeDetail__type {
   flex: none;
   margin: 0;
-  padding: 0 12px 6px;
-  opacity: 0.82;
+  padding: 0 14px 8px;
+  font-size: 12.5px;
+  color: var(--mod-texto-suave);
 }
 
 .forgeDetail__metaRow {
@@ -337,59 +535,75 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  margin: 0 14px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--mod-borda);
 }
 
 .forgeDetail__setCode {
   font-variant-numeric: tabular-nums;
-  opacity: 0.8;
+  font-size: 12px;
+  color: var(--mod-texto-apoio);
 }
 
 .forgeDetail__rarity {
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: rgba(224, 194, 120, 0.28);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--mod-vitoria-fundo);
+  color: var(--mod-vitoria);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
 }
 
 .forgeDetail__text {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 12px 12px;
+  padding: 10px 14px 12px;
 }
 
 .forgeDetail__text p {
   margin: 0 0 8px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mod-texto);
 }
 
 /* --------------------------------------------------------------------- */
 /* Card Picture (VPicture.java)                                          */
 /* --------------------------------------------------------------------- */
 
+/* Mesma receita de crossfade do detalhe: carta que sai e carta que entra na
+   mesma célula de grade, centradas. */
 .forgePicture {
   flex: 1 1 auto;
   min-height: 0;
-  display: flex;
-  padding: 6px;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  padding: 2px 10px 10px;
   overflow: hidden;
   cursor: pointer;
   touch-action: none;
   /* Contêiner de tamanho: dá `cqh`/`cqw` para a caixa 5:7 abaixo escolher a
-     maior largura que ainda cabe nas duas dimensões (nem toda `Card` filha
-     reserva a proporção sozinha — ver comentário de `.mtgc--fill` em
-     `card.css`). */
+     maior largura que ainda cabe nas duas dimensões. */
   container-type: size;
 }
 
+/*
+ * A maior carta 5:7 que cabe no painel — e NUNCA mais larga que a imagem:
+ * 488 px é a largura nativa do `normal` do Scryfall (`LARGURA_NATIVA_CARTA`,
+ * `design/moderno`). Painel grande em tela grande deixava a carta ampliada.
+ */
 .forgePicture__stage {
-  margin: auto;
-  width: min(100%, calc(100cqh * 5 / 7));
+  grid-area: 1 / 1;
+  width: min(100%, calc(100cqh * 5 / 7), 488px);
   aspect-ratio: 5 / 7;
+}
+
+.forgePicture > .forgePanel__empty {
+  grid-area: 1 / 1;
 }
 
 /* --------------------------------------------------------------------- */
@@ -404,30 +618,33 @@
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 4px;
-  padding: 6px;
+  padding: 2px 8px 8px;
 }
 
 .forgeDev__btn {
-  flex: 0 0 47%;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.05);
-  color: #fff;
+  flex: 0 0 calc(50% - 2px);
+  border: 1px solid var(--mod-borda);
+  border-radius: 8px;
+  background: var(--mod-vidro);
+  color: var(--mod-texto);
   font-family: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
   text-align: center;
-  padding: 6px 4px;
+  padding: 7px 4px;
   cursor: pointer;
 }
 
-.forgeDev__btn:hover {
-  background: var(--forge-hover);
+@media (hover: hover) and (pointer: fine) {
+  .forgeDev__btn:hover:not(:disabled) {
+    background: var(--mod-vidro-hover);
+  }
 }
 
 .forgeDev__btn--on {
-  background: var(--forge-active);
-  border-color: var(--forge-active);
-  font-weight: 700;
+  background: var(--mod-ciano-fundo);
+  border-color: var(--mod-ciano-borda);
+  color: var(--mod-ciano-texto);
+  font-weight: 600;
 }
 
 /* Mesmo alfa de botão desabilitado do resto da tela (VDock.java:663) — sem
@@ -437,26 +654,13 @@
   cursor: default;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .forgePrompt__btn,
-  .forgeDock__btn,
-  .forgeDev__btn {
-    transition: none;
-  }
-}
-
-/*
- * A linha que anuncia o modo de escolher alvo.
- *
- * Destacada de propósito: ela compete com quatro outras linhas do prompt
- * (Priority, Turn, Phase, Stack) que são estado passivo, e esta é a única que
- * pede uma AÇÃO agora. Mesma cor do realce de alvo na mesa, para o olho ligar
- * o texto ao que está aceso.
- */
-.forgePrompt__alvo {
-  color: #6be36b;
-  font-weight: 700;
-  border-left: 3px solid #6be36b;
-  padding-left: 8px;
-  margin-bottom: 4px;
+/* O motivo de o painel estar inerte, escrito na tela e não só no `title`:
+   controle desabilitado sem explicação parece quebrado. */
+.forgeDev__motivo {
+  flex: none;
+  margin: 0;
+  padding: 0 14px 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mod-texto-apoio);
 }

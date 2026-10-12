@@ -1276,6 +1276,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       if (match === null) return id
       return docTitle(id, {
         playerName: (s) => match.seats.find((x) => x.id === s)?.name ?? `Assento ${s}`,
+        localSeat: match.localSeat,
         stackCount: match.view.stack.length,
         combatCount: match.view.cards.filter((c) => c.attacking !== null).length,
         unseen: (s) => {

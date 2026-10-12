@@ -5,11 +5,11 @@
  *
  * A mesa NÃO pinta mais com `SKIN`: as cores dela vêm dos tokens `--mod-*`
  * (`design/moderno/moderno.css`) e das variáveis `--mesa-*` de `forge.css`.
- * `SKIN` continua aqui, intacto, porque três leitores ainda dependem dele: o
+ * `SKIN` continua aqui, intacto, porque dois leitores ainda dependem dele: o
  * portão `tools/gauntlet/medirTela.cjs` (via `dev/applyFixture.ts`, confere
- * que a paleta medida não derivou), o lobby (`hud/MatchSetup.tsx`, tom dos
- * assentos) e a seta de alvo (`TARGETING_ARROW_FALLBACK`). É a referência do
- * original, não a tinta da tela.
+ * que a paleta medida não derivou) e o lobby (`hud/MatchSetup.tsx`, que tira
+ * o tom dos assentos de `SKIN.ACTIVE` e de `TARGETING_ARROW_FALLBACK`). É a
+ * referência do original, não a tinta da tela.
  *
  * Nada no bloco medido abaixo foi escolhido por gosto. O Forge não guarda a paleta num arquivo de
  * cor: ele lê pixels de coordenadas fixas de `forge-gui/res/skins/default/
@@ -101,44 +101,19 @@ export const TARGETING_ARROW_FALLBACK = {
   planeswalker: skinColor('#C74EDB'),
 } as const
 
-/**
- * Tipografia.
+/*
+ * Tipografia: a mesa usa Jost (`--mod-fonte`, `design/moderno/moderno.css`).
  *
- * O Forge embute `font1.ttf`, que a tabela `name` identifica como **Samsung
- * Sharp Sans Medium** — fonte proprietária da Samsung. Ela não entra aqui: não
- * é do Forge para redistribuir, e a licença dela não acompanha a GPL do
- * repositório de origem.
+ * O Forge embute `font1.ttf`, que a tabela `name` identifica como Samsung
+ * Sharp Sans Medium — fonte proprietária da Samsung, que não entra aqui. Jost
+ * (SIL OFL) é geométrica da mesma família de desenho e já era a substituta
+ * antes do redesign; o redesign de 11/10/2026 a tornou a fonte de tudo.
  *
- * A substituta é **Jost** (SIL OFL, Google Fonts): geométrica de mesma família
- * de desenho — terminações retas, `a` de andar único, `t` sem cauda — que é o
- * que faz o texto do Forge parecer o que parece. Onde o Jost não carregar, a
- * pilha cai em geométricas do sistema antes de qualquer sans genérica.
+ * Os tamanhos de fonte do Forge (`FONT_SIZE`, `FORGE_FONT_STACK`) saíram deste
+ * arquivo no redesign: a hierarquia da mesa agora é a da base moderna, e
+ * nenhum leitor sobrou para eles. Os valores originais estão no histórico do
+ * git (commit a3e24fc) e em `FSkin.java:1134` / `CMatchUI.java:1590`.
  */
-export const FORGE_FONT_STACK =
-  "'Jost', 'Century Gothic', 'URW Gothic', 'Questrial', system-ui, sans-serif"
-
-/**
- * Tamanhos de fonte, em px, como o Forge os fixa.
- *
- * O Forge escala tudo por `FSkin.getRelativeFont(n)`, então estes são os `n`
- * literais do código, não o resultado renderizado.
- */
-export const FONT_SIZE = {
-  /** `FSkin.java:1134` — o padrão de que o resto herda. */
-  default: 12,
-  /** `CMatchUI.java:1590,1683` — a mensagem do prompt é bem maior que o resto. */
-  prompt: 21,
-  /** `CardPanel.java:206` — nome da carta, negrito. */
-  cardName: 13,
-  /** `CardPanel.java:216` — poder/resistência, negrito. */
-  cardPT: 13,
-  /** `CardPanel.java:223` — dano marcado, negrito. */
-  cardDamage: 15,
-  /** `CardPanel.java:231` — identificador da carta. */
-  cardId: 11,
-  /** `PlayerDetailsPanel.java:190` — contagem de zona e de mana. */
-  detailLabel: 14,
-} as const
 
 /**
  * Geometria do dock, em px.

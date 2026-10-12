@@ -12,27 +12,25 @@
  * verdade, é aqui que a leitura de `view` muda, não a formatação abaixo dela.
  */
 
-import type { CSSProperties, ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { useMemo } from 'react'
 import type { CardView, GameView, ObjectId, PlayerId } from '../../../types/protocol'
 import { defenderObject, defenderPlayer } from '../../../types/protocol'
-import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import type { MatchState, PanelProps } from '../types'
 import './panels.css'
 
 export function CombatPanel({ match }: PanelProps): ReactElement {
-  const chrome: CSSProperties = {
-    background: SKIN.THEME.css,
-    color: SKIN.TEXT.css,
-    fontFamily: FORGE_FONT_STACK,
-    fontSize: FONT_SIZE.default,
-  }
-
   const text = useMemo(() => combatReport(match), [match])
 
+  // Sem atacante, uma frase curta no lugar de um `<pre>` vazio — retângulo
+  // mudo parece painel quebrado.
   return (
-    <div className="forgePanel forgeCombat" style={chrome}>
-      <pre className="forgePlainText">{text}</pre>
+    <div className="forgePanel forgeCombat">
+      {text === '' ? (
+        <p className="forgePanel__empty">Nenhum combate em andamento.</p>
+      ) : (
+        <pre className="forgePlainText">{text}</pre>
+      )}
     </div>
   )
 }

@@ -139,20 +139,24 @@ export const DEFAULT_MATCH_LAYOUT: DockLayout = [
  * Títulos das abas que não dependem de quem está sentado.
  *
  * Os que dependem — campo e mão — saem de `docTitle` abaixo, porque o Forge
- * escreve o NOME DO JOGADOR na aba ("Gosford Field", "Ivan Field"), não um
- * rótulo genérico.
+ * escreve o NOME DO JOGADOR na aba, não um rótulo genérico.
+ *
+ * Em português desde o redesign de 11/10/2026 (o desenho aprovado escreve
+ * "Pilha 0", "Combate 0", "Carta em foco", "Sua mão"). "Log", "Dock",
+ * "Prompt" e "Dev Mode" ficam como no Forge: são os nomes que o jogador de
+ * Forge procura, e o desenho aprovado também os mantém.
  */
 const STATIC_TITLES: Partial<Record<DocId, string>> = {
-  REPORT_STACK: 'Stack',
-  REPORT_COMBAT: 'Combat',
+  REPORT_STACK: 'Pilha',
+  REPORT_COMBAT: 'Combate',
   REPORT_LOG: 'Log',
-  REPORT_DEPENDENCIES: 'Dependencies',
+  REPORT_DEPENDENCIES: 'Dependências',
   REPORT_STATS: 'Leitura',
   BUTTON_DOCK: 'Dock',
   REPORT_MESSAGE: 'Prompt',
   DEV_MODE: 'Dev Mode',
-  CARD_DETAIL: 'Card Detail',
-  CARD_PICTURE: 'Card Picture',
+  CARD_DETAIL: 'Detalhe da carta',
+  CARD_PICTURE: 'Carta em foco',
 }
 
 /**
@@ -160,19 +164,23 @@ const STATIC_TITLES: Partial<Record<DocId, string>> = {
  *
  * Três detalhes que vêm do Forge e não são decoração:
  *
- * - Aba de painel com conteúdo contável mostra a contagem, com espaço antes dos
- *   dois-pontos: `"Stack : 0"`, `"Combat : 3"` (`VStack.java:129`,
- *   `VCombat.java:116`). O espaço é do original.
- * - Aba de campo é `"<nome> Field"` (`"Gosford Field"`).
+ * - Aba de painel com conteúdo contável mostra a contagem (`VStack.java:129`,
+ *   `VCombat.java:116`): `"Pilha 0"`, `"Combate 3"`.
+ * - Aba de campo é o NOME do assento (o Forge escreve `"Gosford Field"`; o
+ *   desenho aprovado em 11/10/2026 tirou o "Field", que só repetia o óbvio).
  * - Campo de oponente que mudou desde a última vez que foi olhado ganha
- *   `"(N new)"` — é como o jogador sabe que algo aconteceu numa mesa que ele
- *   não está vendo. Sem isso, jogar de 3 ou 4 com os oponentes em aba seria
- *   jogar às cegas.
+ *   `"(N novas)"` — é como o jogador sabe que algo aconteceu numa mesa que
+ *   ele não está vendo. Sem isso, jogar de 3 ou 4 com os oponentes em aba
+ *   seria jogar às cegas.
+ *
+ * A mão do assento local é "Sua mão"; `localSeat` ausente cai no nome.
  */
 export function docTitle(
   id: DocId,
   ctx: {
     playerName: (seat: PlayerId) => string
+    /** O assento deste cliente — a mão dele vira "Sua mão". */
+    localSeat?: PlayerId
     /** Itens na pilha, para `REPORT_STACK`. */
     stackCount?: number
     /** Atacantes declarados, para `REPORT_COMBAT`. */
@@ -183,17 +191,17 @@ export function docTitle(
 ): string {
   const seat = seatOfDoc(id)
   if (seat !== null) {
-    if (id.startsWith('HAND_')) return `${ctx.playerName(seat)} Hand`
+    if (id.startsWith('HAND_')) {
+      return seat === ctx.localSeat ? 'Sua mão' : `Mão de ${ctx.playerName(seat)}`
+    }
     const n = ctx.unseen?.(seat) ?? 0
-    return n > 0
-      ? `${ctx.playerName(seat)} Field (${n} new)`
-      : `${ctx.playerName(seat)} Field`
+    return n > 0 ? `${ctx.playerName(seat)} (${n} ${n === 1 ? 'nova' : 'novas'})` : ctx.playerName(seat)
   }
   if (id === 'REPORT_STACK' && ctx.stackCount !== undefined) {
-    return `Stack : ${ctx.stackCount}`
+    return `Pilha ${ctx.stackCount}`
   }
   if (id === 'REPORT_COMBAT' && ctx.combatCount !== undefined) {
-    return `Combat : ${ctx.combatCount}`
+    return `Combate ${ctx.combatCount}`
   }
   return STATIC_TITLES[id] ?? id
 }

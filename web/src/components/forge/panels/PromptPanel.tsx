@@ -1,10 +1,11 @@
 /**
  * O painel de prompt — o mais importante da tela (`VPrompt.java:125-142`).
  *
- * Barra cinza com a situação corrente, corpo de texto grande com o estado do
- * turno, e exatamente dois botões — "OK" e "Cancel"/"End Turn"
+ * A situação corrente no topo, o corpo com a instrução e o estado do turno,
+ * e exatamente dois botões — "OK" e "Cancel"/"End Turn"
  * (`VPrompt.java:137-139`). `Escape` aciona o botão da direita
- * (`VPrompt.java:74-85`).
+ * (`VPrompt.java:74-85`). Na pele moderna (11/10/2026) a situação virou um
+ * passo em caixa alta pequena e a instrução, a linha ciano que se lê primeiro.
  *
  * É AQUI que a decisão do jogador mora agora — o painel flutuante que
  * cobria a mão saiu (`components/match/ChoicePanel.tsx`, apagado). Com uma
@@ -26,18 +27,15 @@
 
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
-import type { CSSProperties } from 'react'
 import { clsx } from 'clsx'
-import { motion, useReducedMotion } from 'motion/react'
-import { EASE } from '../../../fx/fxMotion'
+import { Botao } from '../../../design/moderno'
 import type { ChoiceFrame, ChoiceOption, ObjectId } from '../../../types/protocol'
 // Uma definição só de "qual das opções é a oferta de empate", compartilhada
 // com o botão do dock (`ForgeMatch`) — duas definições divergiriam na
 // primeira mudança de rótulo.
 import { opcoesDoPainel, opcoesSemCartaClicavel } from '../../../state/matchStore'
 import type { PanelProps, MatchState } from '../types'
-import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
-import { status } from '../../../design/tokens'
+import { fracaoDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
 import './panels.css'
 
 /** O modo de combate está aberto (defeito 9) — atacantes/bloqueadores sendo
@@ -387,36 +385,37 @@ export function PromptPanel({
   }, [choice])
 
   const view = match.view
-  const priorityName = view.priorityPlayer !== null ? seatName(match, view.priorityPlayer) : '—'
-  const activeName = seatName(match, view.activePlayer)
-  const stackLabel = view.stack.length === 0 ? 'Empty' : String(view.stack.length)
-  const segundos = Math.ceil(remainingMs / 1000)
+  // "você" no lugar do nome do próprio baralho: é a pergunta que o jogador
+  // faz ao olhar o prompt ("é comigo?"), e o desenho aprovado responde assim.
+  const priorityName =
+    view.priorityPlayer !== null
+      ? rotuloDoAssento(view.priorityPlayer, match.localSeat, seatName(match, view.priorityPlayer))
+      : '—'
+  const activeName = rotuloDoAssento(view.activePlayer, match.localSeat, seatName(match, view.activePlayer))
+  const stackLabel = rotuloDaPilha(view.stack.length)
   const apertado = remainingMs > 0 && remainingMs < 15_000
-
-  const chrome: CSSProperties = {
-    background: SKIN.THEME.css,
-    color: SKIN.TEXT.css,
-    fontFamily: FORGE_FONT_STACK,
-    fontSize: FONT_SIZE.default,
-  }
-  const barStyle: CSSProperties = {
-    background: `linear-gradient(180deg, ${SKIN.INACTIVE.css}, #2b2b2b)`,
-    borderBottom: `1px solid ${SKIN.BORDERS.css}`,
-  }
+  const fracao = choice === null ? 0 : fracaoDoPrazo(remainingMs, choice.timeoutMs)
+  // Pergunta nova: a barra ENCHE de uma vez, sem deslizar do valor da
+  // pergunta anterior. Só depois do primeiro tique ela anda (linear, 250 ms
+  // por tique, que é o intervalo do relógio — a barra nunca para).
+  const barraCheia = choice !== null && remainingMs >= choice.timeoutMs
+  // Alvo ou combate ocupam a linha principal; a pergunta do motor desce um
+  // degrau na hierarquia. Sem eles, a pergunta É a instrução.
+  const temAcao = alvoDe !== null || emCombate !== null
+  const classeDaPergunta = temAcao ? 'forgePrompt__pergunta' : 'forgePrompt__instrucao'
 
   return (
-    <div className="forgePanel forgePrompt" style={chrome}>
-      <div className="forgePrompt__bar" style={barStyle}>
-        {title ?? view.stepLabel}
-      </div>
+    <div className="forgePanel forgePrompt">
+      {/* O PASSO: rótulo pequeno em caixa alta, fora da rolagem. */}
+      <p className="forgePrompt__passo">{title ?? view.stepLabel}</p>
 
-      <div className="forgePrompt__body" style={{ fontSize: FONT_SIZE.prompt }}>
+      <div className="forgePrompt__body">
         {/* Escolhendo alvo: esta linha é a única coisa na tela que diz que
             existe um modo, o que ele espera e como sair. Sem ela o jogador
             clica numa carta, a mesa muda de realce, e cliques fora do alvo
             somem sem explicação. */}
         {alvoDe !== null ? (
-          <p className="forgePrompt__line forgePrompt__alvo">
+          <p className="forgePrompt__instrucao">
             Escolha o alvo de <strong>{alvoDe}</strong> — Esc cancela
           </p>
         ) : null}
@@ -424,7 +423,7 @@ export function PromptPanel({
             a mesa muda de realce e nada explica o que clicar nem onde está o
             botão que confirma. */}
         {emCombate !== null ? (
-          <p className="forgePrompt__line forgePrompt__alvo">
+          <p className="forgePrompt__instrucao">
             {emCombate.tipo === 'ataque'
               ? 'Clique no oponente (ou planeswalker) para escolher o defensor, depois nas suas criaturas — clique de novo desfaz. Shift+clique numa pilha ataca com todas.'
               : 'Clique no atacante, depois nos seus bloqueadores — clique de novo desfaz.'}
@@ -433,44 +432,66 @@ export function PromptPanel({
         {/* Recusa do motor (defeito 9): antes deste campo o `RejectedFrame`
             chegava e sumia — `isServerFrame` (protocol.ts) nem reconhecia o
             tipo. Clicar OK e nada acontecer, sem dizer por quê, é o pior
-            resultado possível. */}
+            resultado possível. `role="alert"`: quem usa leitor de tela
+            também precisa ouvir o motivo. */}
         {rejeitado !== null ? (
-          <p className="forgePrompt__line" style={{ color: status.danger }}>
+          <p className="forgePrompt__recusa" role="alert">
             Recusado: {rejeitado}
           </p>
         ) : null}
         {choice !== null ? (
-          <p className="forgePrompt__line forgePrompt__question">{choice.prompt}</p>
+          <p className={classeDaPergunta}>{choice.prompt}</p>
         ) : view.prompt !== null ? (
-          <p className="forgePrompt__line">{view.prompt}</p>
+          <p className={classeDaPergunta}>{view.prompt}</p>
         ) : null}
-        {/* Nome em negrito e colorido — MESMAS cores do contorno/selo em
-            `Field.tsx` (amarelo = de quem é a vez, teal = quem tem a
-            prioridade), para que o jogador aprenda o código de cor uma vez
-            e o reconheça nos dois lugares da tela. As duas linhas continuam
-            separadas porque são perguntas diferentes (defeito 6): a vez
-            muda uma vez por turno, a prioridade troca a cada ação. */}
-        <p className="forgePrompt__line">
-          Priority: <strong style={{ color: SKIN.ACTIVE.css }}>{priorityName}</strong>
+        {/* Nome em negrito e colorido — MESMAS cores do campo (dourado = de
+            quem é a vez, o contorno do painel; ciano = quem tem a prioridade,
+            o ponto no retrato), para que o jogador aprenda o código de cor
+            uma vez e o reconheça nos dois lugares. Vez e prioridade continuam
+            separadas porque são perguntas diferentes (defeito 6): a vez muda
+            uma vez por turno, a prioridade troca a cada ação. Turno e fase
+            não se repetem aqui: estão no passo, logo acima. */}
+        <p className="forgePrompt__estado">
+          <span>
+            Prioridade <strong className="forgePrompt__prioridade">{priorityName}</strong>
+          </span>
+          <span>
+            Vez <strong className="forgePrompt__vez">{activeName}</strong>
+          </span>
+          <span>
+            Pilha <strong>{stackLabel}</strong>
+          </span>
         </p>
-        <p className="forgePrompt__line">
-          Turn: {view.turn} (<strong style={{ color: SKIN.PHASE_ACTIVE_ENABLED.css }}>{activeName}</strong>)
-        </p>
-        <p className="forgePrompt__line">Phase: {view.stepLabel}</p>
-        <p className="forgePrompt__line">Stack: {stackLabel}</p>
       </div>
 
       {/* O relógio fica FORA do corpo rolável, e isso não é detalhe de estilo.
           Dentro dele, com a mesa cheia, a linha do prazo caía abaixo da dobra e
           aparecia cortada ao meio na borda de rolagem — um prazo que só se lê
           rolando não serve como prazo. Aqui ele é `flex: none`, encostado nos
-          botões, e some junto com a pergunta. */}
+          botões, e some junto com a pergunta. A frase do bot fica no `title`
+          com folga de tempo e aparece escrita nos últimos 15 s. */}
       {choice !== null ? (
-        <p className={clsx('forgePrompt__timer', apertado && 'forgePrompt__timer--tight')}>
-          {expirou
-            ? 'Tempo esgotado — um bot decidiu por você e a partida seguiu'
-            : `${segundos}s — sem resposta, um bot decide por você`}
-        </p>
+        expirou ? (
+          <p className="forgePrompt__aviso">Tempo esgotado — um bot decidiu por você e a partida seguiu</p>
+        ) : (
+          <>
+            <div
+              className={clsx('forgePrompt__prazo', apertado && 'forgePrompt__prazo--apertado')}
+              title="Sem resposta, um bot decide por você"
+            >
+              <div className="forgePrompt__barra" aria-hidden="true">
+                <span
+                  className={clsx('forgePrompt__barraFill', barraCheia && 'forgePrompt__barraFill--instantaneo')}
+                  style={{ transform: `scaleX(${fracao})` }}
+                />
+              </div>
+              <p className="forgePrompt__timer">{rotuloDoPrazo(remainingMs)}</p>
+            </div>
+            {apertado ? (
+              <p className="forgePrompt__aviso forgePrompt__aviso--apertado">Sem resposta, um bot decide por você</p>
+            ) : null}
+          </>
+        )
       ) : null}
 
       {listOptions.length > 0 ? (
@@ -521,6 +542,12 @@ function seatName(match: MatchState, id: number): string {
   return match.seats.find((seat) => seat.id === id)?.name ?? `Player ${id + 1}`
 }
 
+/**
+ * Os dois botões do prompt são o `Botao` da base: OK em ciano (o primário da
+ * mesa, um só) e o da direita em vidro. A pressão é o `scale(0.97)` do CSS da
+ * base — antes era um `whileTap` do motion, que rodava pela thread principal
+ * no clique mais repetido da partida.
+ */
 function PromptButton({
   label,
   tone,
@@ -532,19 +559,16 @@ function PromptButton({
   onClick: () => void
   disabled?: boolean
 }): ReactElement {
-  const reduceMotion = useReducedMotion() === true
-
   return (
-    <motion.button
-      type="button"
-      className={`forgePrompt__btn forgePrompt__btn--${tone}`}
+    <Botao
+      variante={tone === 'primary' ? 'primario' : 'secundario'}
+      tamanho="compacto"
+      className="forgePrompt__btn"
       onClick={onClick}
       disabled={disabled}
       title={disabled ? 'Nenhuma decisão pendente' : undefined}
-      whileTap={reduceMotion || disabled ? undefined : { scale: 0.96 }}
-      transition={{ duration: 0.1, ease: EASE.out }}
     >
       {label}
-    </motion.button>
+    </Botao>
   )
 }
