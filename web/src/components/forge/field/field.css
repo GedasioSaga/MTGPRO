@@ -129,7 +129,17 @@
 }
 
 .forge-field__trocarRetrato:active {
-  transform: scale(0.94);
+  transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .forge-field__trocarRetrato:active {
+    transform: none;
+  }
+}
+
+html[data-movimento='reduzido'] .forge-field__trocarRetrato:active {
+  transform: none;
 }
 
 .forge-field__trocarRetrato:focus-visible {

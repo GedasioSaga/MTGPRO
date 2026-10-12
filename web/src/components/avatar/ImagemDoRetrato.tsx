@@ -5,6 +5,9 @@ import { posicaoDaImagem } from './retratos'
 import type { RetratoVisivel } from './retratos'
 import './retrato.css'
 
+/** URLs que já chegaram ao navegador nesta sessão (estão no cache dele). */
+const JA_CARREGADAS = new Set<string>()
+
 export interface ImagemDoRetratoProps {
   retrato: RetratoVisivel | null
   className?: string
@@ -29,6 +32,9 @@ export function ImagemDoRetrato({ retrato, className }: ImagemDoRetratoProps): R
   const [pronta, setPronta] = useState<string | null>(null)
   if (retrato === null || falhou === retrato.src) return null
   const { src } = retrato
+  // Imagem que já carregou uma vez nesta sessão aparece na hora: o fade é
+  // para a chegada, não para cada troca de aba da mesa que remonta o painel.
+  const jaVista = JA_CARREGADAS.has(src)
   return (
     <span className={clsx('retrato', className)} aria-hidden="true">
       <span className="retrato__quadro">
@@ -39,8 +45,12 @@ export function ImagemDoRetrato({ retrato, className }: ImagemDoRetratoProps): R
           draggable={false}
           decoding="async"
           style={posicaoDaImagem(retrato.aspecto, retrato.enquadramento)}
-          data-pronta={pronta === src ? '' : undefined}
-          onLoad={() => setPronta(src)}
+          data-pronta={jaVista || pronta === src ? '' : undefined}
+          data-instantanea={jaVista ? '' : undefined}
+          onLoad={() => {
+            JA_CARREGADAS.add(src)
+            setPronta(src)
+          }}
           onError={() => setFalhou(src)}
         />
       </span>
