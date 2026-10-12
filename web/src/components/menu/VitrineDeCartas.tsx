@@ -50,8 +50,11 @@ import type { CartaDaVitrine, EstadoImagem, Lado } from './vitrine'
  * tela a cada troca (uma vitrine falando sozinha a cada 8 s é hostil).
  */
 
-/** O leque abre com um fio de quique: entrada rara, decorativa. */
-const MOLA_LEQUE: Transition = { type: 'spring', visualDuration: 0.6, bounce: 0.2, delay: 0.12 }
+/**
+ * O leque abre com um fio de quique: entrada decorativa, que nada espera. Sai
+ * junto com o título (120 ms) para as duas metades da tela chegarem juntas.
+ */
+const MOLA_LEQUE: Transition = { type: 'spring', visualDuration: 0.5, bounce: 0.18, delay: 0.12 }
 /** O leque segue o ponteiro: até 14 px e 6 graus. */
 const PARALLAX_PX = 14
 const PARALLAX_GRAUS = 6

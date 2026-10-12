@@ -33,9 +33,11 @@
   opacity: 0;
 }
 
+/* A coluna do menu cede antes da vitrine: em 1000 px ela fica em 320 e o
+   leque ainda cabe com carta legível. */
 .menu-palco {
   display: grid;
-  grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, clamp(320px, 31vw, 440px)) minmax(0, 1fr);
   column-gap: clamp(24px, 4vw, 72px);
   align-items: center;
   min-height: 0;
@@ -463,7 +465,7 @@
   transform: scale(0.97);
   transition:
     opacity 280ms var(--mod-ease-out) 60ms,
-    transform 400ms var(--mod-ease-out);
+    transform 300ms var(--mod-ease-out);
 }
 
 /*
