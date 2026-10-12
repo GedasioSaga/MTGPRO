@@ -25,8 +25,10 @@
 import { useEffect, useRef } from 'react'
 import type { ReactElement } from 'react'
 import { createPortal } from 'react-dom'
+import { Botao, Pilula } from '../../../design/moderno'
 import { CardFace } from '../play/CardFace'
 import type { CardView } from '../../../types/protocol'
+import './field.css'
 
 export interface ZoneModalProps {
   title: string
@@ -59,11 +61,10 @@ export function ZoneModal({ title, cards, aviso = null, onClose }: ZoneModalProp
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
+  // Véu sem `backdrop-filter`: o desfoque de tela inteira seria refeito por
+  // cima da mesa a cada quadro em que algo nela se mexesse (regra da mesa).
   return createPortal(
-    <div
-      className="fixed inset-0 z-[300] flex items-center justify-center bg-[rgba(6,6,9,0.82)] p-8 backdrop-blur-[2px]"
-      onClick={onClose}
-    >
+    <div className="forge-zona" onClick={onClose}>
       <div
         ref={painelRef}
         tabIndex={-1}
@@ -71,26 +72,25 @@ export function ZoneModal({ title, cards, aviso = null, onClose }: ZoneModalProp
         aria-modal="true"
         aria-label={title}
         onClick={(event) => event.stopPropagation()}
-        className="metal-plate flex max-h-full w-full max-w-[1100px] flex-col gap-5 overflow-hidden rounded-2xl border border-edge-hair p-8 outline-none"
+        className="forge-zona__painel"
       >
-        <header className="flex shrink-0 items-center justify-between gap-4">
-          <h2 className="font-display m-0 text-[22px] leading-none text-ink-strong">{title}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="metal-plate caps cursor-pointer rounded-lg px-4 py-2 text-[11px] tracking-wide-caps text-ink hover:brightness-125"
-          >
+        <header className="forge-zona__topo">
+          <h2 className="forge-zona__titulo">{title}</h2>
+          {aviso === null ? (
+            <Pilula>{cards.length === 1 ? '1 carta' : `${cards.length} cartas`}</Pilula>
+          ) : null}
+          <Botao tamanho="compacto" className="forge-zona__fechar" onClick={onClose}>
             Fechar
-          </button>
+          </Botao>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="forge-zona__corpo">
           {aviso !== null ? (
-            <p className="text-[13px] text-ink-muted">{aviso}</p>
+            <p className="forge-zona__aviso">{aviso}</p>
           ) : cards.length === 0 ? (
-            <p className="text-[13px] text-ink-muted">Vazia.</p>
+            <p className="forge-zona__aviso">Vazia.</p>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,150px))] justify-start gap-x-5 gap-y-6">
+            <div className="forge-zona__grade">
               {cards.map((card) => (
                 <CardFace key={card.id} card={card} size="medium" detailOnHover={false} />
               ))}

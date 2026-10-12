@@ -27,7 +27,7 @@
  */
 
 import type { CSSProperties, ReactElement, ReactNode } from 'react'
-import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
+import { clsx } from 'clsx'
 import { MAX_SPEED, useMatchStore } from '../../../state/matchStore'
 import type { PanelProps } from '../types'
 import './panels.css'
@@ -58,7 +58,7 @@ export type DockButtonId =
 export type TargetingArcsState = 'off' | 'mouseover' | 'on'
 
 export interface DockPanelProps extends PanelProps {
-  /** Botões de alternância (ligado destaca com a cor de aba ativa do skin). */
+  /** Botões de alternância (ligado destaca em ciano, `.forgeDock__btn--on`). */
   toggled?: Partial<Record<DockButtonId, boolean>>
   /** Opacidade 0.38, mesmo valor de `VDock.java:663`. */
   disabled?: Partial<Record<DockButtonId, boolean>>
@@ -144,14 +144,8 @@ export function DockPanel({
   showHiddenButtons = false,
   onAction,
 }: DockPanelProps): ReactElement {
-  const chrome: CSSProperties & { '--forge-hover'?: string } = {
-    background: SKIN.THEME.css,
-    color: SKIN.TEXT.css,
-    fontFamily: FORGE_FONT_STACK,
-    fontSize: FONT_SIZE.default,
-    ...gridVars(),
-    '--forge-hover': SKIN.HOVER.css,
-  }
+  // Só a geometria da grade vai inline; cor e fonte são do `panels.css`.
+  const chrome: CSSProperties = gridVars()
 
   // Os três botões de transporte leem e escrevem `matchStore` direto (ver o
   // comentário no topo do arquivo) — nada disto passa por `onAction`.
@@ -190,8 +184,7 @@ export function DockPanel({
             <button
               key={button.id}
               type="button"
-              className="forgeDock__btn"
-              style={isOn ? { background: SKIN.ACTIVE.css, borderColor: SKIN.ACTIVE.css } : undefined}
+              className={clsx('forgeDock__btn', isOn && 'forgeDock__btn--on')}
               disabled={isDisabled}
               title={tooltip}
               aria-label={tooltip}

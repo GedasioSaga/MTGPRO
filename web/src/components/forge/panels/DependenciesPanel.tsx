@@ -11,8 +11,7 @@
  * Até lá, `lines` vazio é um painel vazio, honesto sobre o que a UI sabe.
  */
 
-import type { CSSProperties, ReactElement } from 'react'
-import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
+import type { ReactElement } from 'react'
 import type { PanelProps } from '../types'
 import './panels.css'
 
@@ -22,16 +21,14 @@ export interface DependenciesPanelProps extends PanelProps {
 }
 
 export function DependenciesPanel({ lines = [] }: DependenciesPanelProps): ReactElement {
-  const chrome: CSSProperties = {
-    background: SKIN.THEME.css,
-    color: SKIN.TEXT.css,
-    fontFamily: FORGE_FONT_STACK,
-    fontSize: FONT_SIZE.default,
-  }
-
+  // Vazio diz POR QUÊ: hoje é sempre vazio, porque o motor não manda o grafo.
   return (
-    <div className="forgePanel forgeDependencies" style={chrome}>
-      <pre className="forgePlainText">{lines.join('\n')}</pre>
+    <div className="forgePanel forgeDependencies">
+      {lines.length === 0 ? (
+        <p className="forgePanel__empty">Sem dependências a mostrar — o motor ainda não envia esse dado.</p>
+      ) : (
+        <pre className="forgePlainText">{lines.join('\n')}</pre>
+      )}
     </div>
   )
 }

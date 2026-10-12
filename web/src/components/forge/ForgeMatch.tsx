@@ -73,8 +73,9 @@ import type { DockButtonId, EmCombate, TargetingArcsState } from './panels'
 import { DEFAULT_MATCH_LAYOUT, docTitle, seatLayout, seatOfDoc } from './layout'
 import type { DockLayout, DocId } from './layout'
 import { buildMatchState, resolve, seatOrderFrom, UnseenTracker } from './matchState'
-import { FONT_SIZE, FORGE_FONT_STACK, PLAY_AREA, SKIN } from './skin'
+import { PLAY_AREA } from './skin'
 import type { MatchState } from './types'
+import { Botao } from '../../design/moderno'
 import './forge.css'
 
 /**
@@ -195,8 +196,8 @@ function TargetArrowsGate({
  * mora aqui, do mesmo jeito que `TargetArrowsGate` acima já mora local a este
  * arquivo em vez de em `focusStore.ts`.
  *
- * Sem CSS novo (`forge.css` está fora do escopo desta tarefa): tudo em
- * `style` inline, com os tokens de `SKIN` que o resto do arquivo já usa.
+ * O visual mora em `forge.css` (`.forge-yield*`), na pele moderna; o botão
+ * de fechar é o `Botao` da base.
  */
 function YieldSettingsModal({
   armedSteps,
@@ -208,65 +209,28 @@ function YieldSettingsModal({
   onClose: () => void
 }): ReactElement {
   return (
-    <div
-      role="presentation"
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0, 0, 0, 0.55)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 200,
-      }}
-    >
+    <div role="presentation" className="forge-yield" onClick={onClose}>
       <div
         role="dialog"
         aria-label="Yield Settings"
+        className="forge-yield__painel"
         onClick={(e) => e.stopPropagation()}
-        style={{
-          background: SKIN.THEME.css,
-          color: SKIN.TEXT.css,
-          fontFamily: FORGE_FONT_STACK,
-          fontSize: FONT_SIZE.default,
-          borderRadius: 6,
-          padding: '16px 20px',
-          minWidth: 260,
-          maxHeight: '80vh',
-          overflowY: 'auto',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
-        }}
       >
-        <h3 style={{ margin: '0 0 4px', fontSize: FONT_SIZE.default + 2 }}>Yield Settings</h3>
-        <p style={{ margin: '0 0 12px', opacity: 0.8 }}>
-          Pare nestes passos mesmo quando não houver nada para decidir.
-        </p>
-        <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        <h3 className="forge-yield__titulo">Yield Settings</h3>
+        <p className="forge-yield__apoio">Pare nestes passos mesmo quando não houver nada para decidir.</p>
+        <ul className="forge-yield__lista">
           {STEP_SEQUENCE.map((step) => (
-            <li key={step} style={{ padding: '4px 0' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <li key={step}>
+              <label className="forge-yield__item">
                 <input type="checkbox" checked={armedSteps.has(step)} onChange={() => onToggle(step)} />
                 {STEP_LABEL[step]}
               </label>
             </li>
           ))}
         </ul>
-        <button
-          type="button"
-          onClick={onClose}
-          style={{
-            marginTop: 12,
-            background: SKIN.ACTIVE.css,
-            color: SKIN.TEXT.css,
-            border: 'none',
-            borderRadius: 4,
-            padding: '6px 14px',
-            cursor: 'pointer',
-          }}
-        >
+        <Botao variante="primario" tamanho="compacto" onClick={onClose}>
           Fechar
-        </button>
+        </Botao>
       </div>
     </div>
   )
@@ -280,35 +244,16 @@ function YieldSettingsModal({
  * `dismissNotice`, então não há diferença de estado entre elas.
  */
 function NoticeBanner({ message, onDismiss }: { message: string; onDismiss: () => void }): ReactElement {
+  // A região viva é o invólucro, e o clique é de um `<button>` dentro dele:
+  // conteúdo de botão vira só o NOME do botão para o leitor de tela, então um
+  // `role="status"` no próprio botão não seria anunciado. Posição fixa à
+  // viewport (`.forge-aviso`, `forge.css`): não depende de como o ancestral
+  // está posicionado.
   return (
-    <div
-      role="status"
-      onClick={onDismiss}
-      title="Clique para dispensar"
-      style={{
-        // `fixed`, e não `absolute`: `forge-match__content` é posicionado via
-        // `forge.css` (fora do escopo desta tarefa), e este componente não
-        // pode assumir que aquele container tem `position: relative` — fixo
-        // à viewport funciona não importa como o ancestral está posicionado.
-        position: 'fixed',
-        top: 10,
-        left: '50%',
-        transform: 'translateX(-50%)',
-        background: SKIN.THEME.css,
-        color: SKIN.TEXT.css,
-        border: `1px solid ${SKIN.ACTIVE.css}`,
-        borderRadius: 4,
-        padding: '6px 16px',
-        fontFamily: FORGE_FONT_STACK,
-        fontSize: FONT_SIZE.default,
-        maxWidth: '70%',
-        textAlign: 'center',
-        cursor: 'pointer',
-        zIndex: 100,
-        boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-      }}
-    >
-      {message}
+    <div role="status" className="forge-aviso">
+      <button type="button" className="forge-aviso__botao" onClick={onDismiss} title="Clique para dispensar">
+        {message}
+      </button>
     </div>
   )
 }
@@ -1331,6 +1276,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       if (match === null) return id
       return docTitle(id, {
         playerName: (s) => match.seats.find((x) => x.id === s)?.name ?? `Assento ${s}`,
+        localSeat: match.localSeat,
         stackCount: match.view.stack.length,
         combatCount: match.view.cards.filter((c) => c.attacking !== null).length,
         unseen: (s) => {
@@ -1350,7 +1296,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // mesa, para o fundo e a moldura não piscarem na troca.
   if (match === null) {
     return (
-      <div className="forge-match" style={{ background: SKIN.THEME2.css }}>
+      <div className="forge-match mod-tela">
         <div className="forge-match__content">
           {connection === 'idle' ? null : (
             <MatchBooting
@@ -1516,7 +1462,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   }
 
   return (
-    <div className="forge-match" style={{ background: SKIN.THEME2.css }}>
+    <div className="forge-match mod-tela">
       <div className="forge-match__content" data-dock-root>
         <Dock
           layout={layoutParaAssentos}

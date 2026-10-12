@@ -71,12 +71,16 @@
 }
 
 /* Camada que gira: separada do footprint para que virar não empurre layout —
-   mesma ideia de `.mtgc__tilt` em `card.css`. */
+   mesma ideia de `.mtgc__tilt` em `card.css`.
+
+   Virar é o gesto mais repetido da partida, então gira no tempo da mesa
+   (`--mod-dur-mesa`, ~150 ms) com saída forte e SEM quique. Antes eram 380 ms
+   com sobressalto: bonito uma vez, lento na vigésima terra da partida. */
 .forgeCardFace__tilt {
   position: absolute;
   inset: 0;
   transform-origin: 50% 50%;
-  transition: transform 380ms cubic-bezier(0.34, 1.28, 0.5, 1);
+  transition: transform var(--mod-dur-mesa) var(--mod-ease-out);
 }
 
 .forgeCardFace--tapped .forgeCardFace__tilt {
@@ -91,7 +95,7 @@
   object-fit: contain;
   border-radius: var(--r);
   opacity: 0;
-  transition: opacity 220ms ease;
+  transition: opacity var(--mod-dur-mesa) ease;
   pointer-events: none;
 }
 
@@ -163,26 +167,27 @@
   display: flex;
   align-items: baseline;
   gap: 1px;
-  padding: 0 0.4em;
+  padding: 0 0.45em;
   border-radius: 999px;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-weight: 700;
+  font-family: var(--mod-fonte);
+  font-weight: 600;
   font-size: calc(var(--cw) * 0.09);
+  font-variant-numeric: tabular-nums;
   line-height: 1.6;
-  color: #fff;
-  background: rgba(8, 6, 14, 0.85);
+  color: var(--mod-texto-forte);
+  background: rgb(8 8 13 / 0.86);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 1px 2px rgba(0, 0, 0, 0.5);
+    inset 0 0 0 1px rgb(255 255 255 / 0.14),
+    0 1px 3px rgb(0 0 0 / 0.5);
   pointer-events: none;
 }
 
 .forgeCardFace__pt--mod {
-  color: #ffd76b;
+  color: var(--mod-vitoria);
 }
 
 .forgeCardFace__pt--hurt {
-  color: #ff6a5c;
+  color: var(--mod-derrota-texto);
 }
 
 /* Contadores (+1/+1, veneno, carga...) — canto oposto ao P/T, mesma
@@ -199,25 +204,26 @@
 }
 
 .forgeCardFace__counter {
-  padding: 0 0.4em;
+  padding: 0 0.45em;
   border-radius: 999px;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-weight: 700;
+  font-family: var(--mod-fonte);
+  font-weight: 600;
   font-size: calc(var(--cw) * 0.07);
+  font-variant-numeric: tabular-nums;
   line-height: 1.6;
-  color: #fff;
-  background: rgba(8, 6, 14, 0.85);
+  color: var(--mod-texto-forte);
+  background: rgb(8 8 13 / 0.86);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 1px 2px rgba(0, 0, 0, 0.5);
+    inset 0 0 0 1px rgb(255 255 255 / 0.14),
+    0 1px 3px rgb(0 0 0 / 0.5);
 }
 
 .forgeCardFace__counter--plus {
-  color: #9dfca0;
+  color: var(--mod-sucesso-texto);
 }
 
 .forgeCardFace__counter--minus {
-  color: #ff8f85;
+  color: var(--mod-derrota-texto);
 }
 
 .forgeCardFace__counter--loyalty {
@@ -236,16 +242,17 @@
   top: 2px;
   left: 2px;
   z-index: 9;
-  padding: 0 0.4em;
+  padding: 0 0.45em;
   border-radius: 999px;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-weight: 700;
+  font-family: var(--mod-fonte);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1.6;
-  color: #fff;
-  background: rgba(8, 6, 14, 0.82);
+  color: var(--mod-texto-forte);
+  background: rgb(8 8 13 / 0.84);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
-    0 1px 2px rgba(0, 0, 0, 0.5);
+    inset 0 0 0 1px rgb(255 255 255 / 0.16),
+    0 1px 3px rgb(0 0 0 / 0.5);
   pointer-events: none;
 }
 
@@ -267,10 +274,12 @@
   border-radius: var(--r);
   pointer-events: none;
   box-shadow:
-    0 0 0 calc(var(--cw) * 0.014) #6be36b,
-    0 0 calc(var(--cw) * 0.16) rgba(107, 227, 107, 0.55);
+    0 0 0 calc(var(--cw) * 0.014) var(--mesa-jogavel, #6be36b),
+    0 0 calc(var(--cw) * 0.16) var(--mesa-jogavel-brilho, rgb(107 227 107 / 0.55));
+  /* Só a opacidade respira: a sombra é desenhada uma vez e fica parada. */
   animation: forgePlayablePulse 1.4s ease-in-out infinite;
-  transition: transform 380ms cubic-bezier(0.34, 1.28, 0.5, 1);
+  /* Mesmo tempo e curva de `.forgeCardFace__tilt`: o contorno gira junto. */
+  transition: transform var(--mod-dur-mesa) var(--mod-ease-out);
 }
 
 /*
@@ -311,13 +320,13 @@
   border-radius: 999px;
   color: #fff;
   box-shadow:
-    0 0 0 2px rgba(8, 6, 14, 0.85),
-    0 2px 6px rgba(0, 0, 0, 0.5);
+    0 0 0 2px rgb(8 8 13 / 0.86),
+    0 2px 6px rgb(0 0 0 / 0.5);
   pointer-events: none;
   transform: translate(-50%, -50%);
   transition:
-    opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    opacity var(--mod-dur-mesa) var(--mod-ease-out),
+    transform var(--mod-dur-mesa) var(--mod-ease-out);
 
   @starting-style {
     opacity: 0;
@@ -350,7 +359,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .forgeCombatBadge {
-    transition: opacity 160ms ease;
+    transition: opacity var(--mod-dur-mesa) ease;
   }
 }
 
@@ -381,21 +390,30 @@
   gap: 2px;
   padding: 4px;
   min-width: max-content;
-  border-radius: 8px;
-  background: rgba(12, 10, 18, 0.96);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
-    0 8px 20px rgba(0, 0, 0, 0.55);
+  border: 1px solid var(--mod-borda);
+  border-radius: 10px;
+  background: rgb(16 17 24 / 0.97);
+  box-shadow: 0 14px 34px rgb(0 0 0 / 0.55);
+  font-family: var(--mod-fonte);
+  /* Popover que abre poucas vezes por partida: só um fade curto. Sem
+     deslocamento porque o lado (acima ou abaixo da carta) é decidido em
+     `posicaoDoMenu.ts`, e uma origem fixa estaria errada metade das vezes. */
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
 }
 
 .forgePlayPicker__item {
-  padding: 5px 10px;
+  min-height: 30px;
+  padding: 6px 12px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 7px;
   background: transparent;
-  color: #fff;
+  color: var(--mod-texto);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
@@ -403,7 +421,8 @@
 
 .forgePlayPicker__item:hover,
 .forgePlayPicker__item:focus-visible {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--mod-vidro-hover);
+  color: var(--mod-texto-forte);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -22,6 +22,13 @@ interface Arrow {
   labelAt: Point | null
 }
 
+/**
+ * Cores das setas. As de ataque e bloqueio são as mesmas das marcas de
+ * combate na carta (`forge/play/play.css`, `.forgeCombatBadge--*`), e
+ * `breach`/`block` coincidem com o vermelho e o azul de mana da base moderna
+ * (`--mod-mana-r`, `--mod-mana-u`). Ficam literais aqui porque viram atributo
+ * `fill`/`stroke` de SVG e cor de `<marker>`, que não herdam bem `var()`.
+ */
 const TONE_COLOR: Record<ArrowTone, string> = {
   breach: '#e8604f',
   spell: '#e8a94c',
@@ -32,6 +39,15 @@ const TONE_COLOR: Record<ArrowTone, string> = {
   // pontas do mesmo combate, e precisam se separar num relance.
   block: '#3d8fd6',
 }
+
+/**
+ * O número de dano na ponta do traço, na pele moderna (11/10/2026): Jost no
+ * lugar da fonte de exibição antiga, e a pastilha no escuro da base. Por
+ * `style` inline porque a regra base mora em `App.css`, fora desta peça, e
+ * estilo inline vence classe sem precisar de `!important`.
+ */
+const ESTILO_NUMERO = { fontFamily: 'var(--mod-fonte)', fontWeight: 600 } as const
+const ESTILO_PASTILHA = { fill: 'rgb(8 8 13 / 0.92)', stroke: 'rgb(232 96 79 / 0.5)' } as const
 
 /** Comprimento do traço de dano, em px de tela. Curto de propósito. */
 const STUB_LENGTH = 46
@@ -203,12 +219,14 @@ export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN, combatDraft, some
                   cx={arrow.labelAt.x}
                   cy={arrow.labelAt.y}
                   r={14}
+                  style={ESTILO_PASTILHA}
                 />
                 <text
                   className="target-arrows__label"
                   x={arrow.labelAt.x}
                   y={arrow.labelAt.y}
                   fill={color}
+                  style={ESTILO_NUMERO}
                 >
                   {arrow.label}
                 </text>

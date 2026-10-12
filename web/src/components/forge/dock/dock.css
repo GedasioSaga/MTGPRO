@@ -1,10 +1,17 @@
 /*
- * O dock do Forge desktop: células absolutas dentro de um container relativo,
- * cabeçalho de abas, alça de redimensionamento e a prévia de drop.
+ * O dock do Forge desktop, na pele moderna (redesign de 11/10/2026).
  *
- * Os números (`--dock-head-h`, `--dock-tab-radius`, ...) e as cores
- * (`--dock-color-*`) chegam via `style` inline em `Dock.tsx`, lidos direto de
- * `skin.ts` — nenhum valor aqui é reescrito à mão. Mude um, mude só lá.
+ * A GEOMETRIA é a do Forge e não mudou: células absolutas, contíguas, nas
+ * frações do `match.xml`, com a alça de redimensionamento DENTRO de cada uma
+ * (`--dock-border-t`). O `[data-cell-id]` mede exatamente o que media — o
+ * portão `tools/gauntlet/medirTela.cjs` confere isso.
+ *
+ * O que mudou é o desenho dentro da célula: um painel de vidro escuro (sem
+ * desfoque) recuado `--mesa-fresta` de cada lado, abas em pílula com o realce
+ * ciano deslizando por recorte, e o contorno dourado de quem tem a vez.
+ *
+ * Números da geometria chegam por `style` inline em `Dock.tsx`, lidos de
+ * `skin.ts` (`DOCK`, `MESA`); cores, dos tokens `--mod-*`/`--mesa-*`.
  */
 
 .dock {
@@ -13,23 +20,60 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  font-family: var(--font-sans, system-ui, sans-serif);
+  font-family: var(--mod-fonte);
 }
 
 /*
- * Corpo da célula: fundo NÃO opaco (`SKIN.THEME` a 224/255) para a textura da
- * mesa passar por baixo, sem canto arredondado (`DragCell.java:86`). A borda é
- * um fio de luz (`SKIN.BORDERS` a 99/255), não uma linha branca — por isso
- * `border` normal (que soma opacidade errada com o fundo) dá lugar a
- * `box-shadow` inset, que fica por cima sem se misturar com o preenchimento.
+ * A célula em si não pinta nada: o painel é o `::before`, recuado pela
+ * fresta, e o conteúdo (cabeça + corpo) recua o mesmo tanto pelo `padding`.
+ * Assim a fresta entre painéis vizinhos é escura e a célula continua do
+ * tamanho que o Forge manda.
  */
 .dock-cell {
   position: absolute;
-  background-color: var(--dock-color-theme);
-  box-shadow: inset 0 0 0 1px var(--dock-color-borders);
   display: flex;
   flex-direction: column;
+  padding: var(--mesa-fresta);
   overflow: hidden;
+}
+
+.dock-cell::before {
+  content: '';
+  position: absolute;
+  inset: var(--mesa-fresta);
+  border-radius: var(--mesa-raio);
+  background-color: var(--mesa-painel);
+  box-shadow:
+    inset 0 0 0 1px var(--mesa-borda),
+    var(--mod-luz-topo);
+  pointer-events: none;
+}
+
+/*
+ * De quem é a vez: contorno dourado no painel INTEIRO do campo, cabeça
+ * incluída — é o que responde "sou eu ou o inimigo?" num relance.
+ *
+ * Camada própria por cima do conteúdo, e só a opacidade dela anima: crescer
+ * um `box-shadow` repintaria a célula a cada quadro da troca de turno. O
+ * `:has` lê a classe que `Field.tsx` já põe no campo da vez; o dock não
+ * precisa saber o que é um campo.
+ */
+.dock-cell::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  inset: var(--mesa-fresta);
+  border-radius: var(--mesa-raio);
+  box-shadow:
+    inset 0 0 0 1.5px var(--mesa-vez),
+    inset 0 0 24px var(--mesa-vez-brilho);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+}
+
+.dock-cell:has(.forge-field--active-turn)::after {
+  opacity: 1;
 }
 
 .dock-cell__body {
@@ -37,6 +81,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  border-radius: 0 0 var(--mesa-raio) var(--mesa-raio);
 }
 
 .dock-cell__panel {
@@ -46,9 +91,9 @@
 
 /*
  * Alça de redimensionamento: DENTRO da célula (`DOCK.BORDER_T` a partir da
- * aresta), não uma margem entre células — a fresta de 5px que parece margem é
- * esta faixa. Invisível por padrão; só o cursor muda, para não desenhar uma
- * linha que a célula vizinha não tem do lado dela.
+ * aresta), não uma margem entre células. Com a fresta, ela cai justamente
+ * sobre a faixa escura entre dois painéis — o lugar onde o olho procura a
+ * divisória. Invisível; só o cursor muda.
  */
 .dock-cell__handle {
   position: absolute;
@@ -73,35 +118,41 @@
   touch-action: none;
 }
 
-/* Cabeçalho de abas: só existe quando a célula tem mais de um doc. */
+/* Cabeça de abas: a aba tem a altura do Forge, a cabeça soma o respiro. */
 .dock-head {
   position: relative;
-  flex: 0 0 var(--dock-head-h);
-  height: var(--dock-head-h);
+  z-index: 1;
+  flex: 0 0 auto;
+  height: calc(var(--dock-head-h) + 2 * var(--dock-head-respiro));
   display: flex;
-  align-items: stretch;
-  background-color: color-mix(in oklab, var(--dock-color-theme) 100%, white 6%);
+  align-items: center;
+  padding: var(--dock-head-respiro) 6px var(--dock-head-respiro) 2px;
   touch-action: none;
 }
 
-/* Alça de arraste da célula inteira (`DragCell.java:414`), à esquerda das abas. */
+/* Alça de arraste da célula inteira (`DragCell.java:414`): seis pontos. */
 .dock-head__grip {
-  flex: 0 0 10px;
+  flex: 0 0 8px;
+  align-self: center;
+  height: 12px;
+  margin: 0 1px 0 4px;
   cursor: grab;
-  background-image: repeating-linear-gradient(
-    180deg,
-    var(--dock-color-borders) 0,
-    var(--dock-color-borders) 1px,
-    transparent 1px,
-    transparent 4px
-  );
-  opacity: 0.5;
-  margin: 5px 2px;
+  background-image: radial-gradient(circle, rgb(255 255 255 / 0.7) 0.9px, transparent 1.3px);
+  background-size: 4px 4px;
+  opacity: 0.35;
+  transition: opacity var(--mod-dur-hover) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dock-head:hover .dock-head__grip {
+    opacity: 0.75;
+  }
 }
 
 .dock-head__tabs {
   position: relative;
   flex: 1 1 auto;
+  height: var(--dock-head-h);
   display: flex;
   align-items: stretch;
   overflow: hidden;
@@ -112,47 +163,56 @@
 }
 
 /*
- * O retângulo colorido que desliza entre abas. Fica ATRÁS das abas (`z-index:
- * 0`) e sozinho carrega a cor ativa — a aba ativa em si não pinta o próprio
- * fundo (ver `.dock-tab--active` abaixo), senão haveria duas superfícies da
- * mesma cor uma sobre a outra e o slide ficaria escondido debaixo do salto
- * instantâneo do CSS.
+ * O realce da aba ativa: cobre a fileira inteira e é RECORTADO até a pílula
+ * da aba (`recorteDaAba`, `peleDaCelula.ts`). Trocar de aba anima só o
+ * recorte — repinta, não refaz layout. Fica atrás das abas (`z-index: 0`), e
+ * a aba ativa não pinta fundo próprio, senão o deslize sumiria embaixo dela.
  */
 .dock-head__indicator {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  inset: 0;
   z-index: 0;
-  background-color: var(--dock-color-active);
-  border-top-left-radius: var(--dock-tab-radius);
-  border-top-right-radius: var(--dock-tab-radius);
+  background-color: rgb(63 201 239 / 0.16);
+  box-shadow: inset 0 0 0 1px rgb(63 201 239 / 0.28);
+  border-radius: var(--mod-raio-pilula);
+  pointer-events: none;
 }
 
+/* Bloco, não flex: só assim um nome de baralho longo demais para a célula
+   termina em reticências em vez de ser cortado no meio de uma letra. A
+   altura fecha com a do Forge: 2 x `--dock-tab-inset-y` + 16 = `HEAD_H`. */
 .dock-tab {
   position: relative;
   z-index: 1;
   flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-right: var(--dock-tab-margin);
-  padding: var(--dock-tab-inset-y) var(--dock-tab-inset-x);
+  padding: var(--dock-tab-inset-y) 9px;
   border: none;
-  border-top-left-radius: var(--dock-tab-radius);
-  border-top-right-radius: var(--dock-tab-radius);
-  background-color: var(--dock-color-inactive);
-  color: var(--dock-color-text);
-  font: inherit;
+  border-radius: var(--mod-raio-pilula);
+  background-color: transparent;
+  color: var(--mod-texto-apoio);
+  font-family: var(--mod-fonte);
   font-size: 12px;
-  line-height: 1.2;
+  font-weight: 500;
+  line-height: 16px;
   white-space: nowrap;
   cursor: pointer;
+  /* Sem transição de cor: na mesa só transform/opacity animam, e a troca de
+     cor junto do recorte que desliza já é instantânea aos olhos. */
 }
 
 .dock-tab--active {
-  /* A cor ativa vem do `.dock-head__indicator` atrás. */
-  background-color: transparent;
-  font-weight: 700;
+  color: var(--mod-texto-forte);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dock-tab:not(.dock-tab--active):hover {
+    color: var(--mod-texto);
+  }
 }
 
 .dock-tab--measuring {
@@ -166,123 +226,145 @@
 .dock-overflow {
   position: relative;
   flex: 0 0 var(--dock-overflow-w);
+  height: var(--dock-head-h);
   display: flex;
 }
 
 .dock-overflow__btn {
   flex: 1 1 auto;
   border: none;
-  background: color-mix(in oklab, var(--dock-color-theme) 100%, black 12%);
-  color: var(--dock-color-text);
-  font: inherit;
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mod-vidro);
+  color: var(--mod-texto-suave);
+  font-family: var(--mod-fonte);
   font-size: 11px;
+  font-weight: 600;
   cursor: pointer;
 }
 
-.dock-overflow__menu {
+/* Menus pequenos do dock: popover opaco, sem desfoque. Abrem uma vez de vez
+   em quando, então ganham uma entrada curta a partir do canto do gatilho. */
+.dock-overflow__menu,
+.dock-menu__menu {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 4px);
   right: 0;
-  z-index: 20;
   display: flex;
   flex-direction: column;
-  min-width: 140px;
   padding: 4px;
-  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--mod-borda);
+  border-radius: 10px;
+  background-color: var(--mesa-popover);
+  box-shadow: 0 14px 34px rgb(0 0 0 / 0.55);
+  transform-origin: top right;
+  transition:
+    opacity var(--mod-dur-mesa) var(--mod-ease-out),
+    transform var(--mod-dur-mesa) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
 }
 
-.dock-overflow__item {
+.dock-overflow__menu {
+  z-index: 20;
+  min-width: 140px;
+}
+
+.dock-menu__menu {
+  z-index: 60;
+  min-width: 200px;
+}
+
+.dock-overflow__item,
+.dock-menu__item {
   border: none;
   background: transparent;
-  color: var(--dock-color-text);
-  font: inherit;
-  font-size: 12px;
+  color: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-size: 12.5px;
   text-align: left;
-  padding: 6px 8px;
-  border-radius: 4px;
+  padding: 7px 10px;
+  border-radius: 7px;
   cursor: pointer;
 }
 
 .dock-overflow__item:hover,
-.dock-overflow__item:focus-visible {
-  background-color: var(--dock-color-active);
+.dock-overflow__item:focus-visible,
+.dock-menu__item:hover,
+.dock-menu__item:focus-visible {
+  background-color: var(--mod-vidro-hover);
+  color: var(--mod-texto-forte);
 }
 
 /*
  * Menu do dock: fixo no canto do container inteiro, não de uma célula — por
  * isso `position: absolute` relativo a `.dock` (que já é `position: relative`),
  * não a `.dock-cell`. Continua no lugar não importa como o layout foi mexido.
+ * Desce até a fileira de abas da célula do canto, alinhado com as pílulas.
  */
 .dock-menu {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: calc(var(--mesa-fresta) + var(--dock-head-respiro) - 1px);
+  right: calc(var(--mesa-fresta) + 6px);
   z-index: 60;
 }
 
 .dock-menu__btn {
+  display: grid;
+  place-items: center;
   width: 22px;
   height: 22px;
   border: none;
-  border-radius: var(--radius-sm, 6px);
-  background: color-mix(in oklab, var(--dock-color-theme) 100%, black 12%);
-  color: var(--dock-color-text);
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mod-vidro);
+  color: var(--mod-texto-suave);
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
 }
 
-.dock-menu__menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  min-width: 190px;
-  padding: 4px;
-  border-radius: var(--radius-sm, 6px);
+@media (hover: hover) and (pointer: fine) {
+  .dock-menu__btn:hover,
+  .dock-overflow__btn:hover {
+    background-color: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
 }
 
-.dock-menu__item {
-  border: none;
-  background: transparent;
-  color: var(--dock-color-text);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  padding: 6px 8px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.dock-menu__item:hover,
-.dock-menu__item:focus-visible {
-  background-color: var(--dock-color-active);
-}
-
-/* Fantasma que segue o cursor durante o arraste de uma aba. */
+/*
+ * Fantasma que segue o cursor durante o arraste de uma aba. A posição vem por
+ * `transform` inline (`TabGhost`, `Dock.tsx`), não por `left`/`top`: o
+ * fantasma anda a cada quadro do arraste e não pode refazer layout para isso.
+ */
 .dock-ghost {
   position: fixed;
   z-index: 100;
   top: 0;
   left: 0;
-  transform: translate(-50%, -140%);
-  padding: var(--dock-tab-inset-y) var(--dock-tab-inset-x);
-  border-radius: var(--dock-tab-radius);
-  background-color: var(--dock-color-active);
-  color: var(--dock-color-text);
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
   pointer-events: none;
 }
 
-/* Prévia translúcida do retângulo que vai nascer ao soltar a aba. */
+.dock-ghost__aba {
+  padding: var(--dock-tab-inset-y) 10px;
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mod-ciano-2);
+  background-image: var(--mod-ciano);
+  box-shadow: var(--mod-brilho-ciano);
+  color: var(--mod-tinta-sobre-ciano);
+  font-family: var(--mod-fonte);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Prévia do retângulo que vai nascer ao soltar a aba. */
 .dock-drop-preview {
   position: absolute;
   z-index: 50;
   pointer-events: none;
-  background-color: color-mix(in oklab, var(--dock-color-active) 38%, transparent);
-  box-shadow: inset 0 0 0 2px var(--dock-color-active);
+  border-radius: var(--mesa-raio);
+  background-color: rgb(63 201 239 / 0.14);
+  box-shadow: inset 0 0 0 2px var(--mod-ciano-borda);
 }

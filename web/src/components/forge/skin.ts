@@ -1,7 +1,17 @@
 /**
- * O skin `default` do Forge desktop, em valores MEDIDOS.
+ * O skin `default` do Forge desktop, em valores MEDIDOS — e, no fim do
+ * arquivo, a geometria da pele moderna (`MESA`) que a mesa usa desde o
+ * redesign de 11/10/2026.
  *
- * Nada aqui foi escolhido por gosto. O Forge não guarda a paleta num arquivo de
+ * A mesa NÃO pinta mais com `SKIN`: as cores dela vêm dos tokens `--mod-*`
+ * (`design/moderno/moderno.css`) e das variáveis `--mesa-*` de `forge.css`.
+ * `SKIN` continua aqui, intacto, porque dois leitores ainda dependem dele: o
+ * portão `tools/gauntlet/medirTela.cjs` (via `dev/applyFixture.ts`, confere
+ * que a paleta medida não derivou) e o lobby (`hud/MatchSetup.tsx`, que tira
+ * o tom dos assentos de `SKIN.ACTIVE` e de `TARGETING_ARROW_FALLBACK`). É a
+ * referência do original, não a tinta da tela.
+ *
+ * Nada no bloco medido abaixo foi escolhido por gosto. O Forge não guarda a paleta num arquivo de
  * cor: ele lê pixels de coordenadas fixas de `forge-gui/res/skins/default/
  * sprite_icons.png` (`FSkin.Colors.updateColor` chama `bimPreferredSprite
  * .getRGB(x0, y0)` — `forge/toolbox/FSkin.java:472`), e as coordenadas vivem no
@@ -91,44 +101,19 @@ export const TARGETING_ARROW_FALLBACK = {
   planeswalker: skinColor('#C74EDB'),
 } as const
 
-/**
- * Tipografia.
+/*
+ * Tipografia: a mesa usa Jost (`--mod-fonte`, `design/moderno/moderno.css`).
  *
- * O Forge embute `font1.ttf`, que a tabela `name` identifica como **Samsung
- * Sharp Sans Medium** — fonte proprietária da Samsung. Ela não entra aqui: não
- * é do Forge para redistribuir, e a licença dela não acompanha a GPL do
- * repositório de origem.
+ * O Forge embute `font1.ttf`, que a tabela `name` identifica como Samsung
+ * Sharp Sans Medium — fonte proprietária da Samsung, que não entra aqui. Jost
+ * (SIL OFL) é geométrica da mesma família de desenho e já era a substituta
+ * antes do redesign; o redesign de 11/10/2026 a tornou a fonte de tudo.
  *
- * A substituta é **Jost** (SIL OFL, Google Fonts): geométrica de mesma família
- * de desenho — terminações retas, `a` de andar único, `t` sem cauda — que é o
- * que faz o texto do Forge parecer o que parece. Onde o Jost não carregar, a
- * pilha cai em geométricas do sistema antes de qualquer sans genérica.
+ * Os tamanhos de fonte do Forge (`FONT_SIZE`, `FORGE_FONT_STACK`) saíram deste
+ * arquivo no redesign: a hierarquia da mesa agora é a da base moderna, e
+ * nenhum leitor sobrou para eles. Os valores originais estão no histórico do
+ * git (commit a3e24fc) e em `FSkin.java:1134` / `CMatchUI.java:1590`.
  */
-export const FORGE_FONT_STACK =
-  "'Jost', 'Century Gothic', 'URW Gothic', 'Questrial', system-ui, sans-serif"
-
-/**
- * Tamanhos de fonte, em px, como o Forge os fixa.
- *
- * O Forge escala tudo por `FSkin.getRelativeFont(n)`, então estes são os `n`
- * literais do código, não o resultado renderizado.
- */
-export const FONT_SIZE = {
-  /** `FSkin.java:1134` — o padrão de que o resto herda. */
-  default: 12,
-  /** `CMatchUI.java:1590,1683` — a mensagem do prompt é bem maior que o resto. */
-  prompt: 21,
-  /** `CardPanel.java:206` — nome da carta, negrito. */
-  cardName: 13,
-  /** `CardPanel.java:216` — poder/resistência, negrito. */
-  cardPT: 13,
-  /** `CardPanel.java:223` — dano marcado, negrito. */
-  cardDamage: 15,
-  /** `CardPanel.java:231` — identificador da carta. */
-  cardId: 11,
-  /** `PlayerDetailsPanel.java:190` — contagem de zona e de mana. */
-  detailLabel: 14,
-} as const
 
 /**
  * Geometria do dock, em px.
@@ -243,3 +228,25 @@ export const FIELD = {
   /** `PlayerDetailsPanel.java:117-124` — 7 linhas de altura igual. */
   DETAIL_ROWS: 7,
 } as const
+
+/**
+ * Geometria da pele moderna — a ÚNICA parte deste arquivo que não veio do
+ * Forge (redesign aprovado em 11/10/2026, `docs/design/redesign-moderno.md`).
+ *
+ * As células do `match.xml` continuam contíguas e do mesmo tamanho: o
+ * `[data-cell-id]` que o portão mede não muda um pixel. O que muda é o que se
+ * desenha DENTRO de cada uma: o painel recua `FRESTA` de cada lado (dois
+ * vizinhos ficam a `2 * FRESTA` de distância, a fresta escura entre cartões do
+ * mock) e a fileira de abas ganha `CABECA_RESPIRO` em cima e embaixo para a
+ * aba virar pílula sem encostar na borda do painel. A aba em si continua com
+ * `DOCK.HEAD_H` de altura.
+ */
+export const MESA = {
+  /** Recuo do painel em cada lado da célula, em px. */
+  FRESTA: 4,
+  /** Respiro acima e abaixo da fileira de abas, em px. */
+  CABECA_RESPIRO: 4,
+} as const
+
+/** Altura total da cabeça de uma célula: a aba do Forge mais o respiro. */
+export const CABECA_H = DOCK.HEAD_H + 2 * MESA.CABECA_RESPIRO

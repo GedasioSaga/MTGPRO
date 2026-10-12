@@ -18,17 +18,13 @@
 
 import clsx from 'clsx'
 import type { ReactElement } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useMovimentoReduzido } from '../../../design/moderno'
 import { EASE } from '../../../fx/fxMotion'
 import { CrownIcon, ExileIcon, GraveyardIcon, HandIcon, LibraryIcon } from '../../board/BoardIcons'
-import { cssVars } from '../../board/boardVisuals'
 import { ManaSymbol } from '../../card/ManaCost'
-import { SKIN } from '../skin'
 import type { Seat } from '../types'
 import './field.css'
-
-/** A zebra da linha alternada — só este painel usa `SKIN.ZEBRA`, então a var fica local a ele. */
-const DETAILS_VARS = cssVars({ '--forge-zebra': SKIN.ZEBRA.css })
 
 /** As oito zonas que este painel expõe — as duas linhas de mana não são zona, não abrem nada ao clicar. */
 export type FieldZoneKey =
@@ -102,14 +98,16 @@ function SideboardIcon({ className }: IconProps) {
  * `AnimatePresence` porque o span antigo não deixa rastro, ele só some.
  */
 function TickingNumber({ value }: { value: number }) {
-  const reduced = useReducedMotion() === true
+  const reduced = useMovimentoReduzido()
   if (reduced) return <span className="forge-detail-cell__count">{value}</span>
+  // `transform` como string inteira: o motion a acelera no compositor; a
+  // escala solta (`scale`) ele anima pela thread principal.
   return (
     <motion.span
       key={value}
       className="forge-detail-cell__count"
-      initial={{ scale: 1.22, opacity: 0.55 }}
-      animate={{ scale: 1, opacity: 1 }}
+      initial={{ transform: 'scale(1.22)', opacity: 0.55 }}
+      animate={{ transform: 'scale(1)', opacity: 1 }}
       transition={{ duration: 0.16, ease: EASE.out }}
     >
       {value}
@@ -141,6 +139,9 @@ function DetailCell({ spec, onOpenZone }: { spec: CellSpec; onOpenZone?: (zone: 
         className="forge-detail-cell forge-detail-cell--clickable"
         onClick={() => onOpenZone?.(zone)}
         aria-label={`${spec.label}: ${spec.count}`}
+        // O ícone sozinho não diz o nome da zona a quem enxerga a tela; o
+        // `title` diz, sem ocupar espaço na coluna estreita.
+        title={spec.label}
       >
         {content}
       </button>
@@ -148,7 +149,7 @@ function DetailCell({ spec, onOpenZone }: { spec: CellSpec; onOpenZone?: (zone: 
   }
 
   return (
-    <div className="forge-detail-cell" aria-label={`${spec.label}: ${spec.count}`}>
+    <div className="forge-detail-cell" aria-label={`${spec.label}: ${spec.count}`} title={spec.label}>
       {content}
     </div>
   )
@@ -199,7 +200,7 @@ export function PlayerDetailsPanel({ seat, onOpenZone, className }: PlayerDetail
   ]
 
   return (
-    <div className={clsx('forge-details', className)} style={DETAILS_VARS}>
+    <div className={clsx('forge-details', className)}>
       {rows.map((pair, rowIndex) => (
         // Índice como key é seguro aqui: a grade é estrutural e fixa (sempre 7 linhas,
         // sempre a mesma ordem) — não é uma lista que reordena ou filtra.

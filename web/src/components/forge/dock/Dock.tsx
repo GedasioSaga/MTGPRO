@@ -24,12 +24,14 @@ import {
   useState,
 } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { clsx } from 'clsx'
+import { useMovimentoReduzido } from '../../../design/moderno'
 import type { CellRect, DockCell, DockLayout, DocId } from '../layout'
 import { layoutIsSound } from '../layout'
-import { DOCK, SKIN } from '../skin'
+import { DOCK, MESA } from '../skin'
 import type { DockRenderer } from '../types'
+import { areaDoCorpo, recorteDaAba } from './peleDaCelula'
 import {
   activateTab,
   cellPixelRect,
@@ -186,7 +188,9 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
   { layout: defaultLayout, render, onLayoutChange, title },
   ref,
 ) {
-  const reduced = useReducedMotion() === true
+  // Sistema OU a preferência "Movimento: Reduzido" — o `useReducedMotion` do
+  // motion só enxerga o sistema.
+  const reduced = useMovimentoReduzido()
   const containerRef = useRef<HTMLDivElement | null>(null)
 
   const [layout, setLayout] = useState<DockLayout>(() => loadStoredLayout(defaultLayout))
@@ -481,11 +485,10 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
       '--dock-tab-margin': `${DOCK.TAB_MARGIN}px`,
       '--dock-tab-padding': `${DOCK.TAB_PADDING}px`,
       '--dock-overflow-w': `${DOCK.OVERFLOW_W}px`,
-      '--dock-color-theme': SKIN.THEME.css,
-      '--dock-color-borders': SKIN.BORDERS.css,
-      '--dock-color-active': SKIN.ACTIVE.css,
-      '--dock-color-inactive': SKIN.INACTIVE.css,
-      '--dock-color-text': SKIN.TEXT.css,
+      '--dock-head-respiro': `${MESA.CABECA_RESPIRO}px`,
+      // Uma fonte só para a fresta: `areaDoCorpo` desconta o MESMO número que
+      // o CSS recua, senão o corpo calculado e o desenhado divergiriam.
+      '--mesa-fresta': `${MESA.FRESTA}px`,
     }
     // `CSSProperties` não declara custom properties — mesmo idioma de
     // `components/board/boardVisuals.tsx:cssVars`, sem importar daquele
@@ -593,8 +596,10 @@ function DockCellView({
   // vizinha saiu) perde toda alça de arrastar e fica presa ali para sempre.
   // Era a metade do defeito 5 que `fillGap` não causa e não resolve.
   const hasHeader = true
-  const bodyHeight = pxRect.height - (hasHeader ? DOCK.HEAD_H : 0)
-  const bodyArea = { w: pxRect.width, h: bodyHeight }
+  // O corpo desconta a fresta do painel e a cabeça de abas (`peleDaCelula.ts`);
+  // a célula em si continua do tamanho que o Forge manda.
+  const bodyArea = areaDoCorpo(pxRect.width, pxRect.height)
+  const bodyHeight = bodyArea.h
 
   return (
     <div
@@ -608,12 +613,19 @@ function DockCellView({
           cell={cell}
           title={title}
           dimmedDocs={dimmedDocs}
+          reduced={reduced}
           onActivate={onActivate}
           onTabPointerDown={onTabPointerDown}
           onGripPointerDown={onGripPointerDown}
         />
       ) : null}
 
+      {/* `scale` solto, e não a string `transform`, DE PROPÓSITO: em repouso
+          o motion escreve `transform: none` para `scale: 1`, enquanto a
+          string deixaria `scale(1)` fixo no corpo — e todo `transform`
+          diferente de `none` vira bloco de contenção para descendente
+          `position: fixed` e contexto de empilhamento para a mão inteira. O
+          pulso só roda depois de um resize, fora do ritmo da partida. */}
       <motion.div
         className="dock-cell__body"
         style={{ height: bodyHeight }}
@@ -660,16 +672,25 @@ interface DockHeadProps {
   cell: DockCell
   title: (id: DocId) => string
   dimmedDocs: ReadonlySet<DocId>
+  reduced: boolean
   onActivate: (cellId: string, doc: DocId) => void
   onTabPointerDown: (cellId: string, doc: DocId, e: ReactPointerEvent<HTMLButtonElement>) => void
   onGripPointerDown: (cellId: string, e: ReactPointerEvent<HTMLDivElement>) => void
 }
 
-function DockHead({ cell, title, dimmedDocs, onActivate, onTabPointerDown, onGripPointerDown }: DockHeadProps) {
+/** Posição da aba ativa e largura da fileira — o que `recorteDaAba` precisa. */
+interface MedidaDaAba {
+  left: number
+  width: number
+  fileira: number
+}
+
+function DockHead({ cell, title, dimmedDocs, reduced, onActivate, onTabPointerDown, onGripPointerDown }: DockHeadProps) {
   const headerRef = useRef<HTMLDivElement | null>(null)
+  const tabsRef = useRef<HTMLDivElement | null>(null)
   const tabRefs = useRef<Map<DocId, HTMLButtonElement>>(new Map())
   const [visibleDocs, setVisibleDocs] = useState<ReadonlySet<DocId>>(() => new Set(cell.docs))
-  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null)
+  const [indicator, setIndicator] = useState<MedidaDaAba | null>(null)
 
   const docsKey = cell.docs.join('|')
 
@@ -705,7 +726,12 @@ function DockHead({ cell, title, dimmedDocs, onActivate, onTabPointerDown, onGri
       setVisibleDocs(visible)
 
       const activeBtn = tabRefs.current.get(cell.active)
-      setIndicator(activeBtn ? { left: activeBtn.offsetLeft, width: activeBtn.offsetWidth } : null)
+      const fileira = tabsRef.current
+      setIndicator(
+        activeBtn && fileira
+          ? { left: activeBtn.offsetLeft, width: activeBtn.offsetWidth, fileira: fileira.clientWidth }
+          : null,
+      )
     }
 
     recompute()
@@ -722,12 +748,16 @@ function DockHead({ cell, title, dimmedDocs, onActivate, onTabPointerDown, onGri
   return (
     <div className="dock-head" ref={headerRef}>
       <div className="dock-head__grip" onPointerDown={(e) => onGripPointerDown(cell.id, e)} aria-hidden="true" />
-      <div className="dock-head__tabs">
+      <div className="dock-head__tabs" ref={tabsRef}>
+        {/* Realce recortado, não reposicionado: animar `left`/`width` refazia
+            layout a cada quadro da troca de aba; o recorte só repinta. Nasce
+            no lugar (`initial={false}`) e só desliza quando a aba muda. */}
         {indicator ? (
           <motion.div
             className="dock-head__indicator"
-            animate={{ left: indicator.left, width: indicator.width }}
-            transition={{ duration: DUR_TAB, ease: EASE_OUT }}
+            initial={false}
+            animate={{ clipPath: recorteDaAba(indicator, indicator.fileira) }}
+            transition={{ duration: reduced ? 0 : DUR_TAB, ease: EASE_OUT }}
           />
         ) : null}
         {cell.docs
@@ -823,7 +853,7 @@ function OverflowMenu({ cellId, hiddenDocs, title, onActivate }: OverflowMenuPro
         +{hiddenDocs.length}
       </button>
       {open ? (
-        <div className="dock-overflow__menu glass" role="listbox">
+        <div className="dock-overflow__menu" role="listbox">
           {hiddenDocs.map((doc) => (
             <button
               key={doc}
@@ -898,7 +928,7 @@ function DockMenu({ onReset }: DockMenuProps) {
         ☰
       </button>
       {open ? (
-        <div className="dock-menu__menu glass" role="menu">
+        <div className="dock-menu__menu" role="menu">
           <button
             type="button"
             role="menuitem"
@@ -934,15 +964,24 @@ interface TabGhostProps {
 }
 
 function TabGhost({ pointer, tilt, label, reduced }: TabGhostProps) {
+  // Posição por `transform`, não por `left`/`top`: o fantasma anda a cada
+  // quadro do arraste, e `left`/`top` refariam layout em cada um. O recuo
+  // `-50% / -140%` (centrado, um pouco acima do cursor) vai na MESMA string,
+  // no elemento de fora; a inclinação, no de dentro, onde o motion a anima.
   return (
-    <motion.div
+    <div
       className="dock-ghost"
-      style={{ left: pointer.x, top: pointer.y }}
-      animate={{ rotate: reduced ? 0 : tilt, scale: reduced ? 1 : 1.04 }}
-      transition={{ duration: reduced ? 0.001 : DUR_GHOST, ease: EASE_OUT }}
+      style={{ transform: `translate3d(${pointer.x}px, ${pointer.y}px, 0) translate(-50%, -140%)` }}
     >
-      {label}
-    </motion.div>
+      <motion.div
+        className="dock-ghost__aba"
+        initial={false}
+        animate={{ transform: reduced ? 'rotate(0deg) scale(1)' : `rotate(${tilt}deg) scale(1.04)` }}
+        transition={{ duration: reduced ? 0.001 : DUR_GHOST, ease: EASE_OUT }}
+      >
+        {label}
+      </motion.div>
+    </div>
   )
 }
 

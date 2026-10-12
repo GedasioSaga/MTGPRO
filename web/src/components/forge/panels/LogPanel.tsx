@@ -4,8 +4,8 @@
  * Diferente de `hud/GameLog.tsx` — que reconstrói o histórico observando o
  * stream de `MatchEvent` para ganhar ícone por tipo —, este painel é a leitura
  * LITERAL do que o Forge desenha: uma linha por `view.logTail[i]`, zebra
- * alternando `SKIN.ZEBRA` e um tom mais escuro medido no screenshot, entrada
- * de turno em negrito, e miniatura embutida quando a linha cita uma carta
+ * alternada (na pele moderna, quase apagada — `.forgeLog__row--par`), entrada
+ * de turno em destaque, e miniatura embutida quando a linha cita uma carta
  * (`GameLogPanel.java:203-205`).
  *
  * "Cita uma carta" aqui significa citar pelo IDENTIFICADOR — o motor grava a
@@ -15,21 +15,15 @@
  * que o resto da tela já indexa em `match.byId`.
  */
 
-import type { CSSProperties, ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { useEffect, useMemo, useRef } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { clsx } from 'clsx'
+import { motion } from 'motion/react'
+import { useMovimentoReduzido } from '../../../design/moderno'
 import { EASE } from '../../../fx/fxMotion'
 import { CardFace } from '../play/CardFace'
-import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import type { PanelProps } from '../types'
 import './panels.css'
-
-/** Medido em `docs/ref/forge/interface-overview.png`: o tom escuro da zebra
- *  do log, mais fundo que `SKIN.ZEBRA` (#213D49). Não está em `skin.ts`
- *  porque o levantamento de cor daquele arquivo cobriu só as 16 entradas do
- *  enum `FSkin.Colors` — a zebra alternada é decisão de layout do painel de
- *  log, não uma cor do skin em si. */
-const ZEBRA_DARK_CSS = 'rgb(23 42 51)'
 
 /** `"Nome da carta (123)"` → captura o id, que é o que casamos contra
  *  `match.byId`. O nome pode conter apóstrofo e vírgula ("Sun's ...",
@@ -53,13 +47,6 @@ function isTurnLine(line: string): boolean {
 }
 
 export function LogPanel({ match, onFocus }: PanelProps): ReactElement {
-  const chrome: CSSProperties = {
-    background: SKIN.THEME.css,
-    color: SKIN.TEXT.css,
-    fontFamily: FORGE_FONT_STACK,
-    fontSize: FONT_SIZE.default,
-  }
-
   const scrollRef = useRef<HTMLDivElement>(null)
   const logTail = match.view.logTail
 
@@ -74,8 +61,16 @@ export function LogPanel({ match, onFocus }: PanelProps): ReactElement {
 
   const lastIndex = logTail.length - 1
 
+  if (logTail.length === 0) {
+    return (
+      <div className="forgePanel forgeLog">
+        <p className="forgePanel__empty">O registro da partida aparece aqui.</p>
+      </div>
+    )
+  }
+
   return (
-    <div className="forgePanel forgeLog" style={chrome}>
+    <div className="forgePanel forgeLog">
       <div className="forgeLog__list" ref={scrollRef}>
         {logTail.map((line, index) => (
           <LogRow
@@ -108,18 +103,14 @@ function LogRow({
   byId: PanelProps['match']['byId']
   onFocus: PanelProps['onFocus']
 }): ReactElement {
-  const reduceMotion = useReducedMotion() === true
+  const reduceMotion = useMovimentoReduzido()
   const cardId = useMemo(() => referencedCardId(line, byId), [line, byId])
   const card = cardId !== null ? byId[cardId] : undefined
   const bold = isTurnLine(line)
-  const rowStyle: CSSProperties = {
-    background: index % 2 === 0 ? SKIN.ZEBRA.css : ZEBRA_DARK_CSS,
-  }
 
   const content = (
     <div
-      className={bold ? 'forgeLog__row forgeLog__row--turn' : 'forgeLog__row'}
-      style={rowStyle}
+      className={clsx('forgeLog__row', index % 2 === 0 && 'forgeLog__row--par', bold && 'forgeLog__row--turn')}
       onMouseEnter={() => (card !== undefined ? onFocus(card) : undefined)}
       onMouseLeave={() => (card !== undefined ? onFocus(null) : undefined)}
     >
@@ -134,11 +125,13 @@ function LogRow({
 
   if (!animateIn) return content
 
+  // Linha nova sobe 8 px e acende. `transform` como string inteira: o motion
+  // a acelera no compositor; `y` solto ele animaria pela thread principal.
   return (
     <motion.div
-      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: reduceMotion ? 0.1 : 0.18, ease: EASE.out }}
+      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(8px)' }}
+      animate={reduceMotion ? { opacity: 1 } : { opacity: 1, transform: 'translateY(0px)' }}
+      transition={{ duration: reduceMotion ? 0.1 : 0.16, ease: EASE.out }}
     >
       {content}
     </motion.div>

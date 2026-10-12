@@ -1,14 +1,12 @@
 /*
- * A tela de embarque do duelo (`MatchBooting.tsx`).
- *
- * Paleta vinda de `skin.ts` — os mesmos valores medidos do sprite do Forge,
- * escritos aqui como literal porque CSS não lê TypeScript: THEME `#1A1A1A` a
- * 224/255, BORDERS branco a 99/255, ZEBRA `#213D49`, e o azul de realce
- * `#437991` que `forge.css` já usa na barra de rolagem.
+ * A tela de embarque do duelo (`MatchBooting.tsx`), na base moderna:
+ * aurora atrás, painel de vidro, rótulo, título, degraus e a barra
+ * indeterminada em ciano.
  *
  * Ela cobre a área de conteúdo inteira, não o viewport: o pai
  * (`.forge-match__content`) é `position: relative`, então `inset: 0` para
- * exatamente onde a mesa começaria.
+ * exatamente onde a mesa começaria. `.mod-tela` dá o isolamento para a aurora
+ * ficar atrás sem z-index; a posição absoluta daqui vence a dela.
  */
 
 .matchBooting {
@@ -21,36 +19,32 @@
 
 .matchBooting__panel {
   width: min(420px, 100%);
-  padding: 28px 32px 32px;
-  border: 1px solid rgb(255 255 255 / 0.388);
-  border-radius: 4px;
-  background: rgb(26 26 26 / 0.878);
-  box-shadow: 0 18px 48px rgb(0 0 0 / 0.55);
+  padding: 28px 32px 30px;
   text-align: center;
 }
 
 .matchBooting__eyebrow {
   margin: 0;
-  font-size: 10px;
-  color: #437991;
+  color: var(--mod-ciano-texto);
 }
 
 .matchBooting__title {
-  margin: 6px 0 22px;
+  margin: 8px 0 24px;
+  font-family: var(--mod-fonte);
   font-size: 22px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: #fff;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--mod-texto-forte);
 }
 
 /* Os degraus: lista sem marcador nativo, alinhada à esquerda dentro do painel
    centrado — texto corrido centralizado seria mais difícil de varrer. */
 .matchBooting__steps {
-  margin: 0 0 20px;
+  margin: 0 0 22px;
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 10px;
+  gap: 12px;
   text-align: left;
 }
 
@@ -58,107 +52,113 @@
   display: grid;
   grid-template-columns: 14px 1fr;
   align-items: center;
-  gap: 10px;
-  font-size: 12px;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.3;
 }
 
 .matchBooting__dot {
+  position: relative;
   width: 8px;
   height: 8px;
   justify-self: center;
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.22);
+  background: rgb(255 255 255 / 0.2);
 }
 
 .matchBooting__step--feito .matchBooting__dot {
-  background: #437991;
+  background: var(--mod-ciano-1);
 }
 
 .matchBooting__step--feito .matchBooting__label {
-  color: rgb(255 255 255 / 0.62);
+  color: var(--mod-texto-suave);
 }
 
 .matchBooting__step--agora .matchBooting__dot {
-  background: #fff;
-  box-shadow: 0 0 0 4px rgb(67 121 145 / 0.35);
-  animation: matchBootingPulse 1.4s ease-in-out infinite;
+  background: var(--mod-texto-forte);
+}
+
+/* O degrau de agora respira: um anel que cresce e apaga. Camada própria, só
+   `transform` e `opacity` — a sombra pulsando de antes repintava a cada
+   quadro. */
+.matchBooting__step--agora .matchBooting__dot::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: inherit;
+  border: 1.5px solid var(--mod-ciano-1);
+  opacity: 0;
+  animation: matchBootingRespira 1.4s var(--mod-ease-out) infinite;
 }
 
 .matchBooting__step--agora .matchBooting__label {
-  color: #fff;
+  color: var(--mod-texto-forte);
 }
 
 .matchBooting__step--espera .matchBooting__label {
-  color: rgb(255 255 255 / 0.34);
+  color: var(--mod-texto-apoio);
 }
 
-/* Barra INDETERMINADA de propósito: um retângulo que atravessa, não uma
+/* Barra INDETERMINADA de propósito: um brilho que atravessa, não uma
    porcentagem. O motor não relata progresso, e fingir que relata seria a
    interface afirmando o que não sabe. */
 .matchBooting__bar {
   position: relative;
-  height: 2px;
+  height: 3px;
   overflow: hidden;
-  border-radius: 1px;
-  background: rgb(255 255 255 / 0.1);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.08);
 }
 
 .matchBooting__barFill {
   position: absolute;
   inset-block: 0;
   width: 38%;
-  border-radius: 1px;
-  background: linear-gradient(90deg, transparent, #437991, transparent);
-  animation: matchBootingSweep 1.5s ease-in-out infinite;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--mod-ciano-1), transparent);
+  animation: matchBootingSweep 1.5s var(--mod-ease-in-out) infinite;
 }
 
 .matchBooting__hint {
   margin: 16px 0 0;
-  font-size: 11px;
+  font-size: 12.5px;
   line-height: 1.5;
-  color: rgb(255 255 255 / 0.5);
+  color: var(--mod-texto-apoio);
 }
 
 .matchBooting__hint code {
-  padding: 1px 4px;
-  border-radius: 2px;
-  background: #213d49;
-  color: rgb(255 255 255 / 0.8);
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--mod-poco);
+  box-shadow: inset 0 0 0 1px var(--mod-borda);
+  color: var(--mod-texto);
+  font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  font-size: 11.5px;
 }
 
 .matchBooting__error {
   margin: 0;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: var(--mod-raio-botao);
+  background: var(--mod-derrota-fundo);
+  font-size: 13.5px;
   line-height: 1.5;
-  color: #d98c8c;
+  color: var(--mod-derrota-texto);
 }
 
 .matchBooting__back {
-  margin-top: 20px;
-  padding: 8px 20px;
-  border: 1px solid rgb(255 255 255 / 0.388);
-  border-radius: 3px;
-  background: #213d49;
-  color: #fff;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 140ms ease;
+  margin-top: 22px;
 }
 
-.matchBooting__back:hover {
-  background: #4e626a;
-}
-
-@keyframes matchBootingPulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 4px rgb(67 121 145 / 0.35);
+@keyframes matchBootingRespira {
+  0% {
+    opacity: 0.8;
+    transform: scale(0.6);
   }
-  50% {
-    box-shadow: 0 0 0 7px rgb(67 121 145 / 0.12);
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.4);
   }
 }
 
@@ -172,15 +172,26 @@
 }
 
 /* Movimento reduzido: os degraus continuam contando a história por cor, que é
-   onde a informação de verdade está. Só o movimento sai. */
+   onde a informação de verdade está. Só o movimento sai; a barra vira uma
+   faixa parada. */
 @media (prefers-reduced-motion: reduce) {
-  .matchBooting__step--agora .matchBooting__dot,
+  .matchBooting__step--agora .matchBooting__dot::after,
   .matchBooting__barFill {
     animation: none;
   }
 
   .matchBooting__barFill {
     width: 100%;
-    background: rgb(67 121 145 / 0.5);
+    background: rgb(63 201 239 / 0.45);
   }
+}
+
+html[data-movimento='reduzido'] .matchBooting__step--agora .matchBooting__dot::after,
+html[data-movimento='reduzido'] .matchBooting__barFill {
+  animation: none;
+}
+
+html[data-movimento='reduzido'] .matchBooting__barFill {
+  width: 100%;
+  background: rgb(63 201 239 / 0.45);
 }

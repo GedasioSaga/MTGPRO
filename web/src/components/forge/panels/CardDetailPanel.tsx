@@ -24,14 +24,14 @@
  */
 
 import { useMemo } from 'react'
-import type { CSSProperties, ReactElement } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import type { ReactElement } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { useMovimentoReduzido } from '../../../design/moderno'
 import { EASE } from '../../../fx/fxMotion'
 import { ManaCost } from '../../card/ManaCost'
 import type { CardView } from '../../../types/protocol'
 import { useFocusStore } from '../focusStore'
 import { defaultFocus } from '../matchState'
-import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import type { PanelProps } from '../types'
 import './panels.css'
 
@@ -42,22 +42,15 @@ export interface CardDetailPanelProps extends PanelProps {
 }
 
 export function CardDetailPanel({ match, onFlip }: CardDetailPanelProps): ReactElement {
-  const reduceMotion = useReducedMotion() === true
+  const reduceMotion = useMovimentoReduzido()
   const focused = useFocusStore((s) => s.focused)
   // Sem cursor sobre carta nenhuma, mostra o que importa agora em vez de
   // "nada em foco" — ver o comentário grande em `defaultFocus`.
   const fallback = useMemo(() => defaultFocus(match.view, match.byId), [match.view, match.byId])
   const card = focused ?? fallback
 
-  const chrome: CSSProperties = {
-    background: SKIN.THEME.css,
-    color: SKIN.TEXT.css,
-    fontFamily: FORGE_FONT_STACK,
-    fontSize: FONT_SIZE.default,
-  }
-
   return (
-    <div className="forgePanel forgeDetail" style={chrome}>
+    <div className="forgePanel forgeDetail">
       <AnimatePresence initial={false}>
         {card === null ? (
           <motion.p

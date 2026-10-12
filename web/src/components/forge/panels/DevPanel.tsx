@@ -12,8 +12,7 @@
  * decide o que cada id faz.
  */
 
-import type { CSSProperties, ReactElement } from 'react'
-import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
+import type { ReactElement } from 'react'
 import type { PanelProps } from '../types'
 import './panels.css'
 
@@ -99,17 +98,11 @@ export interface DevPanelProps extends PanelProps {
 const DISABLED_REASON = 'Sem suporte no protocolo hoje'
 
 export function DevPanel({ toggled = {}, disabled = true, onAction }: DevPanelProps): ReactElement {
-  const chrome: CSSProperties & { '--forge-hover'?: string; '--forge-active'?: string } = {
-    background: SKIN.THEME.css,
-    color: SKIN.TEXT.css,
-    fontFamily: FORGE_FONT_STACK,
-    fontSize: FONT_SIZE.default,
-    '--forge-hover': SKIN.HOVER.css,
-    '--forge-active': SKIN.ACTIVE.css,
-  }
-
   return (
-    <div className="forgePanel forgeDev" style={chrome}>
+    <div className="forgePanel forgeDev">
+      {/* Controle desabilitado com o motivo ESCRITO na tela, não só no
+          `title` que ninguém vê sem passar o mouse em cada botão. */}
+      {disabled ? <p className="forgeDev__motivo">{DISABLED_REASON} — os botões abaixo ficam inertes.</p> : null}
       <div className="forgeDev__grid">
         {BUTTONS.map((button) => {
           const isOn = button.toggle === true && toggled[button.id] === true

@@ -184,8 +184,9 @@ export const PHASE_TRACK = [
  * O estado visual de um degrau da trilha.
  *
  * Quatro estados, não dois, e é isso que dá a leitura instantânea de turno no
- * Forge: a cor diz se a fase é a de AGORA, e o brilho diz se o jogador armou
- * uma parada nela. As quatro cores estão em `SKIN.PHASE_*`.
+ * Forge: o preenchimento diz se a fase é a de AGORA, e a tinta diz se o
+ * jogador armou uma parada nela. Os quatro visuais estão em `field.css`
+ * (`.forge-phase-chip--*`); as cores medidas do original, em `SKIN.PHASE_*`.
  */
 export type PhaseChipState =
   | 'active-enabled'

@@ -1,8 +1,10 @@
 import { memo, useState } from 'react'
 import type { ReactElement } from 'react'
 import { clsx } from 'clsx'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
+import { useMovimentoReduzido } from '../../../design/moderno'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
+import { DURACAO_MESA_S, EASE_MESA, transformDaMao } from '../movimentoMesa'
 import { CardFace } from '../play/CardFace'
 import { packHand } from './handArea'
 import './hand.css'
@@ -28,22 +30,18 @@ export interface HandProps {
   onCardChoice?: (card: CardView, options: ChoiceOption[]) => void
 }
 
-/** `[0.16, 1, 0.3, 1]` — mesma curva de saída já em uso em `hud/Toast.tsx`. */
-const EASE_OUT = [0.16, 1, 0.3, 1] as const
-
 /**
  * Entrada e reflow: carta comprada desliza da direita, e carta que muda de
  * lugar desliza até o lugar novo.
  *
  * Uma curva só para os dois porque desde que a posição passou a ir por
  * `transform` (ver o comentário grande em `style`, abaixo) os dois são o MESMO
- * movimento — uma interpolação de `x`/`y` até o valor que o empacotador
- * calculou. Manter duas curvas separadas era distinguir dois casos que o motor
- * de animação já não distingue.
+ * movimento — uma interpolação até o valor que o empacotador calculou. A
+ * curva e o teto são os da mesa (`movimentoMesa.ts`): 180 ms, saída forte.
  */
-const SLIDE_TRANSITION = { duration: 0.22, ease: EASE_OUT }
+const SLIDE_TRANSITION = { duration: DURACAO_MESA_S, ease: EASE_MESA }
 /** Carta jogada: sobe em direção ao campo, com fade — mais rápida que a entrada. */
-const PLAY_TRANSITION = { duration: 0.18, ease: EASE_OUT }
+const PLAY_TRANSITION = { duration: 0.15, ease: EASE_MESA }
 const INSTANT = { duration: 0 }
 
 /**
@@ -69,7 +67,8 @@ export const Hand = memo(function Hand({
   pickerCardId = null,
   onCardChoice,
 }: HandProps): ReactElement {
-  const reduceMotion = useReducedMotion() ?? false
+  // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
+  const reduceMotion = useMovimentoReduzido()
   const [hoveredId, setHoveredId] = useState<number | null>(null)
   const { placed } = packHand({ cards, width, height })
 
@@ -137,17 +136,19 @@ export const Hand = memo(function Hand({
                 zIndex: hovered ? 999 : order,
               }}
               // Carta comprada entra deslizando da direita, de onde fica a
-              // biblioteca; o `+72` é sobre a posição final dela.
+              // biblioteca; o `+72` é sobre a posição final dela. Posição e
+              // giro numa string `transform` só (acelerada no compositor —
+              // ver `movimentoMesa.ts`), nunca `x`/`y`/`rotate` soltos.
               initial={
                 reduceMotion
                   ? false
-                  : { opacity: 0, x: rect.x + 72, y: rect.y, rotate: 6 }
+                  : { opacity: 0, transform: transformDaMao(rect.x + 72, rect.y, 6) }
               }
-              animate={{ opacity: 1, x: rect.x, y: rect.y, rotate: 0 }}
+              animate={{ opacity: 1, transform: transformDaMao(rect.x, rect.y, 0) }}
               exit={
                 reduceMotion
                   ? { opacity: 0 }
-                  : { opacity: 0, y: rect.y - 56, transition: PLAY_TRANSITION }
+                  : { opacity: 0, transform: transformDaMao(rect.x, rect.y - 56, 0), transition: PLAY_TRANSITION }
               }
               transition={reduceMotion ? INSTANT : SLIDE_TRANSITION}
             >
