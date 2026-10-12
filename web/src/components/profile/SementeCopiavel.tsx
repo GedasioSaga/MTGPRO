@@ -12,7 +12,7 @@ import type { ReactElement } from 'react'
  *
  * Copiar pode falhar: `navigator.clipboard` não existe em contexto inseguro e
  * pode ser negado por permissão. Em vez de fingir sucesso, o botão SELECIONA o
- * próprio texto e diz que o Ctrl+C é com o usuário.
+ * próprio número e diz que o Ctrl+C é com o usuário.
  */
 
 const AVISO_MS = 1800
@@ -23,6 +23,12 @@ const LEGENDA: Readonly<Record<Estado, string>> = {
   ocioso: 'copiar',
   copiada: 'copiada',
   selecionada: 'Ctrl+C',
+}
+
+const AVISO_FALADO: Readonly<Record<Estado, string>> = {
+  ocioso: '',
+  copiada: 'Semente copiada',
+  selecionada: 'Semente selecionada; use Ctrl+C para copiar',
 }
 
 export interface SementeCopiavelProps {
@@ -52,20 +58,28 @@ export function SementeCopiavel({ semente, receita }: SementeCopiavelProps): Rea
   }
 
   return (
-    <button
-      ref={botaoRef}
-      type="button"
-      className="perfil-semente"
-      data-estado={estado}
-      title={`Semente ${semente} — ${receita}`}
-      aria-label={`Copiar a semente ${semente} desta partida`}
-      onClick={() => void copiar()}
-    >
-      <span className="perfil-semente__numero">{semente}</span>
-      <span className="perfil-semente__acao" aria-hidden="true">
-        {LEGENDA[estado]}
+    <>
+      <button
+        ref={botaoRef}
+        type="button"
+        className="perfil-semente mod-pressionavel"
+        data-estado={estado}
+        title={`Semente ${semente} — ${receita}`}
+        aria-label={`Copiar a semente ${semente} desta partida`}
+        onClick={() => void copiar()}
+      >
+        <span aria-hidden="true">semente</span>
+        <span className="perfil-semente__numero">{semente}</span>
+        <span className="perfil-semente__acao" aria-hidden="true">
+          {LEGENDA[estado]}
+        </span>
+      </button>
+      {/* O aviso visível fica dentro do botão, cujo nome não muda; quem usa
+          leitor de tela ouve o resultado por esta região. */}
+      <span className="sr-only" role="status">
+        {AVISO_FALADO[estado]}
       </span>
-    </button>
+    </>
   )
 }
 

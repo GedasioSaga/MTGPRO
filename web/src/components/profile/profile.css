@@ -1,387 +1,548 @@
 /* --------------------------------------------------------------------------
- * PROFILE — o histórico de partidas desta máquina.
+ * PERFIL — o histórico de partidas desta máquina, no redesign moderno.
  *
- * Direção: painel de torneio, não dashboard. A tela é uma folha de resultados
- * lida de cima para baixo — números grandes no topo, tabelas no meio, o boletim
- * de cada partida embaixo —, e a única cor cheia é o acento sobre o que venceu.
- * Todo o resto vive na escada de cinza do sistema, porque com quatro assentos
- * por linha qualquer cor a mais transforma a lista em vitral.
+ * Fonte visual: `docs/design/redesign-moderno.md` (mock "Perfil"). A leitura é
+ * de cima para baixo: quatro números, o desempenho por baralho e por formato
+ * lado a lado, e o boletim de cada partida embaixo — inteiro ABAIXO dos dois
+ * painéis (o mock sobrepunha "Apagar histórico" ao painel de formatos).
  *
- * A largura é limitada em `--perfil-largura`: tabela de cinco colunas esticada
- * num monitor ultrawide separa o nome do número por um deserto, e o olho perde
- * a linha no caminho.
+ * Só tokens `--mod-*`. A cor cheia mora em três lugares, cada um com motivo:
+ * a barra de aproveitamento (ciano ganha, vermelho perde), o selo da partida
+ * (dourado vitória, vermelho derrota) e o chip de quem venceu (dourado).
+ *
+ * Sem camada de propósito: vence as classes base de `@layer components`.
  * ----------------------------------------------------------------------- */
 
-.perfil-legenda {
-  margin-left: auto;
-  color: var(--color-ink-faint);
-  font-size: 12px;
+/* Rolagem --------------------------------------------------------------- */
+
+/* A raiz `.mod-tela` não rola (a aurora e as brasas ficam presas a ela); quem
+   rola é esta camada, então o fundo fica parado enquanto o conteúdo desce. */
+.perfil-rolagem {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
 }
 
-.perfil-corpo {
-  --perfil-largura: 1180px;
-
+.perfil-conteudo {
   display: flex;
   flex-direction: column;
-  gap: 34px;
-  max-width: var(--perfil-largura);
-  margin: 30px auto 64px;
+  gap: 28px;
+  /* Largura do mock (1196 px de conteúdo): tabela esticada num ultrawide
+     separa o nome do número por um deserto, e o olho perde a linha. */
+  max-width: 1300px;
+  margin: 0 auto;
+  padding: 44px 52px 72px;
 }
 
-/* Fichas do topo ---------------------------------------------------------- */
+.perfil-conteudo > .mod-topo {
+  margin-bottom: 12px;
+}
 
-.perfil-tiles {
+/* Quatro números ------------------------------------------------------- */
+
+.perfil-fichas {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
 }
 
-.perfil-tile {
+.perfil-ficha {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px 18px 14px;
+  gap: 10px;
+  min-width: 0;
+  padding: 20px 20px 18px;
 }
 
-.perfil-tile__valor {
-  color: var(--color-ink-strong);
-  /* Menor que o `--text-numeral` da mesa: aqui são quatro lado a lado. */
-  font-size: 2rem;
+.perfil-ficha__rotulo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--mod-texto-suave);
+}
+
+.perfil-ficha__ponto {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.perfil-ficha__valor {
+  margin: 2px 0 0;
+  font-size: 40px;
   line-height: 1;
 }
 
-.perfil-tile__nota {
-  color: var(--color-ink-muted);
-  font-size: 12px;
-  line-height: 1.35;
+/* "Melhor baralho" é um nome, não um número: menor e com corte em duas linhas. */
+.perfil-ficha__valor--nome {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--mod-texto-forte);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
-/* Seções ------------------------------------------------------------------ */
+.perfil-ficha__nota {
+  margin: auto 0 0;
+}
 
-.perfil-secao {
+/* Os dois painéis ------------------------------------------------------ */
+
+.perfil-paineis {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+
+.perfil-painel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  min-width: 0;
+  padding: 18px 22px 10px;
 }
 
-.perfil-secao__cabeca {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+.perfil-painel__titulo {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--mod-borda);
+  font-size: 18px;
 }
 
-.perfil-secao__regua {
-  flex: 1;
-  height: 1px;
-}
+/* Por baralho ---------------------------------------------------------- */
 
-.perfil-apagar {
-  border-radius: var(--radius-sm);
-  padding: 6px 12px;
-  border: 1px solid var(--color-edge-hair);
-  background: transparent;
-  color: var(--color-ink-muted);
-  font-size: 11px;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  cursor: pointer;
-  transition:
-    color var(--duration-micro) var(--ease-standard),
-    border-color var(--duration-micro) var(--ease-standard);
-}
-
-.perfil-apagar:hover {
-  color: var(--color-ink);
-  border-color: var(--color-edge);
-}
-
-.perfil-apagar[data-armado='true'] {
-  color: var(--color-danger);
-  border-color: color-mix(in srgb, var(--color-danger) 55%, transparent);
-  background: var(--color-danger-bg);
-}
-
-/* Tabelas ----------------------------------------------------------------- */
-
-.perfil-tabela {
+.perfil-baralhos {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
-  color: var(--color-ink);
+  font-size: 14.5px;
+  color: var(--mod-texto);
 }
 
-.perfil-tabela thead th {
-  padding: 0 12px 8px;
-  text-align: left;
-  color: var(--color-ink-faint);
-  font-size: var(--text-hud);
-  font-weight: 600;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  border-bottom: 1px solid var(--color-edge-hair);
-}
-
-.perfil-tabela tbody td,
-.perfil-tabela tbody th {
-  padding: 11px 12px;
+.perfil-baralhos td,
+.perfil-baralhos tbody th {
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--mod-borda);
   text-align: left;
   font-weight: 400;
-  border-bottom: 1px solid var(--color-edge-hair);
   vertical-align: middle;
+  transition: background-color var(--mod-dur-hover) ease;
 }
 
-.perfil-tabela tbody tr:last-child td,
-.perfil-tabela tbody tr:last-child th {
+.perfil-baralhos tbody tr:last-child > * {
   border-bottom: none;
 }
 
-.perfil-tabela__nome {
-  color: var(--color-ink-strong);
-  font-weight: 600;
-  white-space: nowrap;
+.perfil-baralhos tbody th {
+  padding-left: 0;
 }
 
-.perfil-tabela__meta {
-  color: var(--color-ink-muted);
+@media (hover: hover) and (pointer: fine) {
+  .perfil-baralhos tbody tr:hover > * {
+    background-color: var(--mod-vidro);
+  }
+}
+
+/* Pontos à esquerda, nome em cima e formatos embaixo, alinhados ao nome. */
+.perfil-baralho__nome {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+}
+
+.perfil-baralho__pontos {
+  grid-row: 1 / span 2;
+  min-width: 10px;
+}
+
+.perfil-baralho__titulo {
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  color: var(--mod-texto-forte);
+}
+
+.perfil-baralho__formatos {
+  grid-column: 2;
   font-size: 12px;
 }
 
-.perfil-tabela__num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+.perfil-baralho__num {
   width: 1%;
   white-space: nowrap;
-}
-
-/* Barra de aproveitamento ------------------------------------------------- */
-
-.perfil-barra {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 170px;
-}
-
-.perfil-barra__trilho {
-  position: relative;
-  flex: 1;
-  height: 6px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.07);
-  overflow: hidden;
-}
-
-.perfil-barra__preenchimento {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent-deep), var(--accent));
-  transition: width var(--duration-slow) var(--ease-out);
-}
-
-.perfil-barra__valor {
-  min-width: 3ch;
   text-align: right;
-  color: var(--color-ink-strong);
   font-variant-numeric: tabular-nums;
 }
 
-/* Lista de partidas ------------------------------------------------------- */
+.perfil-baralho__jogos {
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+.perfil-baralho__barra {
+  width: 40%;
+  min-width: 80px;
+}
+
+.perfil-baralho__pct {
+  min-width: 4.5ch;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+/*
+ * Barra de aproveitamento. O trilho é o mesmo tom da barra, bem mais claro, e
+ * por isso o estado se lê na barra inteira, não só na ponta preenchida.
+ */
+.perfil-barra {
+  position: relative;
+  display: block;
+  height: 6px;
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mod-vidro-forte);
+}
+
+.perfil-barra[data-tom='alto'] {
+  background-color: var(--mod-ciano-fundo);
+}
+
+.perfil-barra[data-tom='baixo'] {
+  background-color: var(--mod-derrota-fundo);
+}
+
+/*
+ * A barra cresce na entrada com `clip-path` (sem reflow, sem esticar a ponta
+ * redonda como faria um `scaleX`), um pouco depois de a linha aparecer. O `--i`
+ * vem da linha, pela herança da variável.
+ */
+.perfil-barra__cheio {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  animation: perfil-barra-crescer var(--duration-slower) var(--mod-ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 12) * var(--mod-cascata) + 120ms);
+}
+
+.perfil-barra[data-tom='alto'] .perfil-barra__cheio {
+  background-color: var(--mod-ciano-1);
+}
+
+.perfil-barra[data-tom='baixo'] .perfil-barra__cheio {
+  background-color: var(--mod-derrota);
+}
+
+@keyframes perfil-barra-crescer {
+  from {
+    clip-path: inset(0 100% 0 0 round 999px);
+  }
+  to {
+    clip-path: inset(0 0 0 0 round 999px);
+  }
+}
+
+/* Por formato ---------------------------------------------------------- */
+
+.perfil-formatos {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.perfil-formato {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+}
+
+.perfil-formato__linha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+  row-gap: 2px;
+  margin: 0;
+}
+
+.perfil-formato__nome {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.perfil-formato__campeao {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--mod-texto-suave);
+}
+
+.perfil-formato__campeao strong {
+  font-weight: 500;
+  color: var(--mod-texto);
+}
+
+/* Últimas partidas ----------------------------------------------------- */
+
+.perfil-partidas {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.perfil-partidas__cabeca {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+/* Armado, o botão deixa de ser oferta e vira decisão: contorno cheio. */
+.perfil-apagar[data-armado='true'] {
+  border-color: var(--mod-derrota);
+  color: var(--mod-texto-forte);
+}
 
 .perfil-lista {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  list-style: none;
   margin: 0;
   padding: 0;
+  list-style: none;
 }
 
 .perfil-partida {
   display: grid;
-  grid-template-columns: minmax(120px, 150px) 1fr auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 18px;
-  padding: 12px 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-edge-hair);
-  background: var(--color-surface-base);
+  gap: 10px 16px;
+  min-height: 54px;
+  padding: 10px 14px;
+  transition: background-color var(--mod-dur-hover) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .perfil-partida:hover {
+    background-color: var(--mod-vidro-forte);
+  }
+}
+
+/* Selos do mesmo tamanho: a data da linha de baixo começa onde a de cima. */
+.perfil-partida__selo {
+  justify-content: center;
+  min-width: 92px;
 }
 
 .perfil-partida__quando {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  margin: 0;
+  white-space: nowrap;
 }
 
-.perfil-partida__data {
-  color: var(--color-ink);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.perfil-partida__assentos {
+.perfil-assentos {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  list-style: none;
+  gap: 6px;
+  min-width: 0;
   margin: 0;
   padding: 0;
+  list-style: none;
 }
 
 .perfil-assento {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  padding: 5px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-edge-hair);
-  background: var(--color-surface-sunken);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-seletor-item);
+  background-color: var(--mod-vidro-forte);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--mod-texto);
 }
 
-/* O único ponto de cor cheia da tela: quem levou a partida. */
+/* Quem levou a partida. A troca de luminância (texto dourado contra cinza)
+   segura a leitura também sem a cor; o leitor de tela ouve "venceu". */
 .perfil-assento[data-vencedor='true'] {
-  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-  background: var(--accent-bg);
-}
-
-.perfil-assento__nome {
-  color: var(--color-ink);
-  font-size: 12px;
-}
-
-.perfil-assento[data-vencedor='true'] .perfil-assento__nome {
-  color: var(--accent-bright);
+  border-color: color-mix(in srgb, var(--mod-vitoria) 50%, transparent);
+  background-color: var(--mod-vitoria-fundo);
   font-weight: 600;
+  color: var(--mod-vitoria);
 }
 
-.perfil-assento__bot {
-  color: var(--color-ink-faint);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.perfil-assento__voce {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--mod-ciano-texto);
 }
 
 .perfil-partida__numeros {
   display: flex;
   align-items: center;
-  gap: 16px;
-}
-
-.perfil-numero {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-}
-
-.perfil-numero__valor {
-  color: var(--color-ink-strong);
+  justify-self: end;
+  gap: 18px;
   font-size: 14px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
+  white-space: nowrap;
+  color: var(--mod-texto);
 }
 
-.perfil-numero__rotulo {
-  color: var(--color-ink-faint);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.perfil-partida__numeros .mod-numero {
+  font-weight: 500;
 }
 
-.perfil-partida__desfecho {
-  min-width: 12ch;
-  color: var(--color-ink-muted);
+.perfil-partida__ritmo {
+  margin-left: 4px;
   font-size: 12px;
+  color: var(--mod-texto-apoio);
 }
 
-.perfil-partida__desfecho[data-tipo='empate'],
-.perfil-partida__desfecho[data-tipo='inconcluso'] {
-  color: var(--color-ink-faint);
-  font-style: italic;
-}
-
-/* Semente ----------------------------------------------------------------- */
+/* Semente ---------------------------------------------------------------- */
 
 .perfil-semente {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-edge-hair);
-  background: var(--color-surface-sunken);
-  color: var(--color-ink);
-  font-family: var(--font-mono);
-  font-size: 12px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-seletor-item);
+  background-color: transparent;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--mod-texto-apoio);
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
   transition:
-    color var(--duration-micro) var(--ease-standard),
-    border-color var(--duration-micro) var(--ease-standard);
+    transform var(--mod-dur-press) var(--mod-ease-out),
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease;
 }
 
-.perfil-semente:hover,
-.perfil-semente:focus-visible {
-  color: var(--color-ink-strong);
-  border-color: var(--color-edge-strong);
-}
-
-.perfil-semente[data-estado='copiada'],
-.perfil-semente[data-estado='selecionada'] {
-  color: var(--color-success);
-  border-color: color-mix(in srgb, var(--color-success) 45%, transparent);
+/* 30 px de desenho, 44 px de alvo: o dedo não precisa mirar no contorno. */
+.perfil-semente::after {
+  content: '';
+  position: absolute;
+  inset: -7px -4px;
 }
 
 .perfil-semente__numero {
   font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-suave);
 }
 
 .perfil-semente__acao {
-  color: var(--color-ink-faint);
-  font-family: var(--font-sans);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--mod-ciano-texto);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .perfil-semente:hover {
+    border-color: var(--mod-borda-forte);
+    background-color: var(--mod-vidro-forte);
+    color: var(--mod-texto-suave);
+  }
+}
+
+.perfil-semente[data-estado='copiada'],
+.perfil-semente[data-estado='selecionada'] {
+  border-color: color-mix(in srgb, var(--mod-sucesso) 55%, transparent);
+  background-color: var(--mod-sucesso-fundo);
 }
 
 .perfil-semente[data-estado='copiada'] .perfil-semente__acao,
 .perfil-semente[data-estado='selecionada'] .perfil-semente__acao {
-  color: inherit;
+  color: var(--mod-sucesso-texto);
 }
 
-/* Vazio ------------------------------------------------------------------- */
+/* Vazio ------------------------------------------------------------------ */
 
 .perfil-vazio {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 18px;
-  max-width: 560px;
-  margin: 96px auto;
-  text-align: left;
+  width: 100%;
+  max-width: 620px;
+  margin: 24px auto 0;
+  padding: 36px 36px 30px;
+}
+
+/* As cinco cores em pentágono, na ordem WUBRG da roda de cores. */
+.perfil-vazio__roda {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  flex: none;
+}
+
+.perfil-vazio__roda::before {
+  content: '';
+  position: absolute;
+  inset: 14px;
+  border: 1px solid var(--mod-borda);
+  border-radius: 50%;
+}
+
+.perfil-vazio__cor {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background-color: var(--cor);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.35),
+    0 0 16px color-mix(in srgb, var(--cor) 55%, transparent);
+  transform: rotate(calc(var(--k) * 72deg)) translateY(-28px);
 }
 
 .perfil-vazio__titulo {
-  color: var(--color-ink-strong);
-  font-family: var(--font-display);
-  font-size: 26px;
-  letter-spacing: 0.02em;
+  margin: 4px 0 0;
+  font-size: 24px;
 }
 
 .perfil-vazio__corpo {
-  color: var(--color-ink);
-  font-size: 14px;
+  max-width: 60ch;
+  margin: 0;
+  font-size: 15px;
   line-height: 1.6;
+  color: var(--mod-texto);
 }
 
 .perfil-vazio__caminho {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  list-style: none;
+  gap: 12px;
   margin: 0;
   padding: 0;
-  color: var(--color-ink);
-  font-size: 13px;
+  list-style: none;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--mod-texto);
 }
 
 .perfil-vazio__caminho li {
@@ -391,41 +552,96 @@
 }
 
 .perfil-vazio__caminho strong {
-  color: var(--color-ink-strong);
   font-weight: 600;
+  color: var(--mod-texto-forte);
 }
 
 .perfil-vazio__passo {
   display: grid;
   place-items: center;
+  width: 26px;
+  height: 26px;
   flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 9999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  background: var(--accent-bg);
-  color: var(--accent-bright);
-  font-size: 11px;
+  border: 1px solid var(--mod-ciano-borda);
+  border-radius: 50%;
+  background-color: var(--mod-ciano-fundo);
+  font-size: 12.5px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  color: var(--mod-ciano-texto);
 }
 
 .perfil-vazio__nota {
-  padding-top: 14px;
-  border-top: 1px solid var(--color-edge-hair);
-  color: var(--color-ink-faint);
-  font-size: 12px;
-  line-height: 1.6;
+  max-width: 62ch;
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--mod-borda);
 }
 
-/* Telas estreitas --------------------------------------------------------- */
+/* Movimento reduzido: as barras já nascem cheias (a linha ainda entra com o
+   fade curto da base). O "zera tudo" de `theme.css` só encurta a animação;
+   aqui ela some de vez. */
+@media (prefers-reduced-motion: reduce) {
+  .perfil-barra__cheio {
+    animation: none;
+  }
+}
+
+html[data-movimento='reduzido'] .perfil-barra__cheio {
+  animation: none;
+}
+
+/* Telas estreitas -------------------------------------------------------- */
+
+@media (max-width: 1080px) {
+  .perfil-fichas {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .perfil-paineis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 @media (max-width: 900px) {
+  .perfil-conteudo {
+    padding: 28px 16px 56px;
+  }
+
   .perfil-partida {
-    grid-template-columns: 1fr;
-    gap: 12px;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .perfil-assentos,
+  .perfil-partida__numeros {
+    grid-column: 1 / -1;
   }
 
   .perfil-partida__numeros {
     flex-wrap: wrap;
+    justify-self: start;
+  }
+}
+
+@media (max-width: 560px) {
+  .perfil-fichas {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .perfil-painel {
+    padding: 16px 16px 8px;
+  }
+
+  .perfil-baralhos td,
+  .perfil-baralhos tbody th {
+    padding: 10px 4px;
+  }
+
+  .perfil-baralho__barra {
+    min-width: 40px;
+  }
+
+  .perfil-vazio {
+    padding: 28px 20px 24px;
   }
 }

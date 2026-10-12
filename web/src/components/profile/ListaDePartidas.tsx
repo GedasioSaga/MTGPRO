@@ -1,97 +1,101 @@
-import { motion, useReducedMotion } from 'motion/react'
 import type { ReactElement } from 'react'
-import { easingArray, duration } from '../../design/tokens'
+import { Pilula, PainelVidro, estiloCascata } from '../../design/moderno'
 import type { PartidaRegistrada } from './historico'
+import { assentoDoJogador } from './resumo'
 import { SementeCopiavel } from './SementeCopiavel'
-import { formatarQuando, formatarDuracao, rotuloDeBot, rotuloDeFormato } from './rotulos'
+import {
+  formatarDuracao,
+  formatarQuando,
+  rotuloDeBot,
+  rotuloDeFormato,
+  seloDaPartida,
+} from './rotulos'
 
 /**
  * As últimas partidas, da mais recente para a mais antiga — a aba de histórico
- * do MTGO lida por cima: quando, em que formato, quem sentou, quem levou.
+ * do MTGO lida por cima: como acabou para você, quando, em que formato, quem
+ * sentou, quem levou.
  *
- * A entrada é escalonada porque a lista chega inteira de uma vez; sem escada o
- * bloco aparece como um piscar. O passo é curto e some com movimento reduzido.
+ * A entrada é a cascata da base (`mod-entrada`): a lista chega inteira de uma
+ * vez e, sem escada, o bloco aparece como um piscar. Depois do 12º item as
+ * linhas entram juntas, e com movimento reduzido viram um fade curto.
  */
-
-/** Teto do escalonamento: acima disto a última linha entraria tarde demais. */
-const PASSO_MS = 24
-const ESCADA_MAXIMA_MS = 240
-
-/**
- * A mesma curva de `tokens`, copiada para uma tupla mutável — o token é
- * `as const` e o `ease` do motion pede `[number, number, number, number]`.
- */
-const CURVA: [number, number, number, number] = [...easingArray.out]
 
 export interface ListaDePartidasProps {
   partidas: readonly PartidaRegistrada[]
+  /** Índice de cascata da primeira linha. */
+  cascataInicial: number
 }
 
-export function ListaDePartidas({ partidas }: ListaDePartidasProps): ReactElement {
-  const reduced = useReducedMotion() === true
-
+export function ListaDePartidas({ partidas, cascataInicial }: ListaDePartidasProps): ReactElement {
   return (
     <ol className="perfil-lista">
-      {partidas.map((partida, indice) => (
-        <motion.li
-          key={partida.id}
-          className="perfil-partida"
-          initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{
-            duration: duration.base / 1000,
-            ease: CURVA,
-            delay: reduced ? 0 : Math.min(indice * PASSO_MS, ESCADA_MAXIMA_MS) / 1000,
-          }}
-        >
-          <div className="perfil-partida__quando">
-            <span className="perfil-partida__data">{formatarQuando(partida.terminadaEm)}</span>
-            <span className="caps text-hud text-ink-muted">
-              {rotuloDeFormato(partida.formato)}
-            </span>
-          </div>
+      {partidas.map((partida, indice) => {
+        const selo = seloDaPartida(partida)
+        const meu = assentoDoJogador(partida)
+        return (
+          <PainelVidro
+            key={partida.id}
+            elemento="li"
+            item
+            className="perfil-partida mod-entrada"
+            style={estiloCascata(cascataInicial + indice)}
+          >
+            <Pilula tom={selo.tom} className="perfil-partida__selo">
+              {selo.texto}
+            </Pilula>
 
-          <ul className="perfil-partida__assentos">
-            {partida.assentos.map((assento, cadeira) => (
-              <li
-                key={`${assento.deck}-${cadeira}`}
-                className="perfil-assento"
-                data-vencedor={partida.vencedor === cadeira}
-              >
-                <span className="perfil-assento__nome">{assento.nome}</span>
-                <span className="perfil-assento__bot">{rotuloDeBot(assento.bot)}</span>
-              </li>
-            ))}
-          </ul>
+            <p className="perfil-partida__quando mod-apoio">
+              <time dateTime={new Date(partida.terminadaEm).toISOString()}>
+                {formatarQuando(partida.terminadaEm)}
+              </time>{' '}
+              · {rotuloDeFormato(partida.formato)}
+            </p>
 
-          <div className="perfil-partida__numeros">
-            <Numero rotulo="turnos" valor={String(partida.turnos)} />
-            <Numero rotulo={`duração ${partida.velocidade}×`} valor={formatarDuracao(partida.duracaoMs)} />
-            <span className="perfil-partida__desfecho" data-tipo={partida.encerramento}>
-              {textoDeDesfecho(partida)}
-            </span>
-            <SementeCopiavel semente={partida.semente} receita={receitaDe(partida)} />
-          </div>
-        </motion.li>
-      ))}
+            <ul className="perfil-assentos" aria-label="Assentos">
+              {partida.assentos.map((assento, cadeira) => {
+                const venceu = partida.vencedor === cadeira
+                const voce = meu === cadeira
+                return (
+                  <li
+                    key={`${assento.deck}-${cadeira}`}
+                    className="perfil-assento"
+                    data-vencedor={venceu}
+                    title={voce ? `${assento.nome} — você` : `${assento.nome} — bot ${rotuloDeBot(assento.bot)}`}
+                  >
+                    {assento.nome}
+                    {/* O espaço some no layout flexível, mas separa as palavras
+                        para o leitor de tela. */}
+                    {voce ? (
+                      <>
+                        {' '}
+                        <span className="perfil-assento__voce">você</span>
+                      </>
+                    ) : null}
+                    <span className="sr-only">
+                      {voce ? '' : `, bot ${rotuloDeBot(assento.bot)}`}
+                      {venceu ? ', venceu' : ''}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+
+            <p className="perfil-partida__numeros">
+              <span>
+                <span className="mod-numero">{partida.turnos}</span> turnos
+              </span>
+              <span title="Tempo transmitido: muda com a velocidade escolhida na mesa">
+                <span className="mod-numero">{formatarDuracao(partida.duracaoMs)}</span>
+                <span className="perfil-partida__ritmo">a {partida.velocidade}×</span>
+              </span>
+              <SementeCopiavel semente={partida.semente} receita={receitaDe(partida)} />
+            </p>
+          </PainelVidro>
+        )
+      })}
     </ol>
   )
-}
-
-function Numero({ rotulo, valor }: { rotulo: string; valor: string }) {
-  return (
-    <span className="perfil-numero">
-      <span className="perfil-numero__valor">{valor}</span>
-      <span className="perfil-numero__rotulo">{rotulo}</span>
-    </span>
-  )
-}
-
-function textoDeDesfecho(partida: PartidaRegistrada): string {
-  if (partida.encerramento === 'empate') return 'empate'
-  if (partida.encerramento === 'inconcluso') return 'sem decisão'
-  const vencedor = partida.vencedor === null ? null : partida.assentos[partida.vencedor]
-  return vencedor === undefined || vencedor === null ? 'sem decisão' : `venceu ${vencedor.nome}`
 }
 
 /** A mesa em uma linha só: é isso que reproduz a partida junto com a semente. */

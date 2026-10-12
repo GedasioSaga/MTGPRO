@@ -1,4 +1,6 @@
-import type { ReactElement } from 'react'
+import { useEffect, useRef } from 'react'
+import type { CSSProperties, ReactElement } from 'react'
+import { Botao, PainelVidro, estiloCascata } from '../../design/moderno'
 
 /**
  * O estado vazio.
@@ -6,37 +8,84 @@ import type { ReactElement } from 'react'
  * Não há fichas zeradas aqui de propósito: "0 partidas · 0% de aproveitamento"
  * parece dado e não é — é a ausência dele, desenhada como se fosse resultado. O
  * vazio honesto diz o que falta e o caminho exato para preencher.
+ *
+ * A roda das cinco cores é o único enfeite, e é do assunto: é o que a mesa vai
+ * ter depois que a primeira partida terminar.
  */
 
-export function PerfilVazio(): ReactElement {
+/** WUBRG, no sentido da roda de cores do Magic. */
+const RODA = ['w', 'u', 'b', 'r', 'g'] as const
+
+export interface PerfilVazioProps {
+  /** O caminho para o menu, onde está o Duelo. */
+  onVoltar: () => void
+  /**
+   * Recebe o foco na montagem. Só quando o vazio nasce de "Apagar histórico":
+   * o botão que tinha o foco acabou de sumir, e foco no `body` é teclado
+   * perdido. Na abertura da tela quem recebe o foco é a pílula "Menu".
+   */
+  focar?: boolean
+}
+
+export function PerfilVazio({ onVoltar, focar = false }: PerfilVazioProps): ReactElement {
+  const tituloRef = useRef<HTMLHeadingElement | null>(null)
+
+  useEffect(() => {
+    if (focar) tituloRef.current?.focus()
+  }, [focar])
+
   return (
-    <div className="perfil-vazio">
-      <h2 className="perfil-vazio__titulo">Nenhuma partida ainda</h2>
-      <p className="perfil-vazio__corpo">
+    <PainelVidro elemento="section" className="perfil-vazio" aria-labelledby="perfil-vazio-titulo">
+      <span className="perfil-vazio__roda mod-entrada" style={estiloCascata(1)} aria-hidden="true">
+        {RODA.map((cor, k) => (
+          <span
+            key={cor}
+            className="perfil-vazio__cor"
+            style={{ '--cor': `var(--mod-mana-${cor})`, '--k': String(k) } as CSSProperties}
+          />
+        ))}
+      </span>
+
+      <h2
+        id="perfil-vazio-titulo"
+        ref={tituloRef}
+        tabIndex={-1}
+        className="perfil-vazio__titulo mod-titulo-secao mod-entrada"
+        style={estiloCascata(2)}
+      >
+        Nenhuma partida ainda
+      </h2>
+      <p className="perfil-vazio__corpo mod-entrada" style={estiloCascata(3)}>
         O histórico é escrito quando um duelo chega ao fim. Nada foi simulado até
         agora nesta máquina, então não há o que somar.
       </p>
 
       <ol className="perfil-vazio__caminho">
-        <li>
+        <li className="mod-entrada" style={estiloCascata(4)}>
           <span className="perfil-vazio__passo">1</span>
-          Volte ao menu e escolha <strong>Duelo</strong>.
+          <span>
+            Volte ao menu e escolha <strong>Duelo</strong>.
+          </span>
         </li>
-        <li>
+        <li className="mod-entrada" style={estiloCascata(5)}>
           <span className="perfil-vazio__passo">2</span>
-          Monte a mesa: formato, assentos, baralhos e a semente.
+          <span>Monte a mesa: formato, assentos, baralhos e a semente.</span>
         </li>
-        <li>
+        <li className="mod-entrada" style={estiloCascata(6)}>
           <span className="perfil-vazio__passo">3</span>
-          Deixe a partida terminar — o registro entra aqui no fim dela.
+          <span>Deixe a partida terminar — o registro entra aqui no fim dela.</span>
         </li>
       </ol>
 
-      <p className="perfil-vazio__nota">
+      <Botao variante="primario" className="mod-entrada" style={estiloCascata(7)} onClick={onVoltar}>
+        Voltar ao menu
+      </Botao>
+
+      <p className="perfil-vazio__nota mod-apoio mod-entrada" style={estiloCascata(8)}>
         Com o motor fora do ar a mesa cai no replay de demonstração, que são
         frames enlatados. Esse replay não entra no histórico: a semente dele não
         reproduz nada, e um registro que não se rejoga não é registro.
       </p>
-    </div>
+    </PainelVidro>
   )
 }
