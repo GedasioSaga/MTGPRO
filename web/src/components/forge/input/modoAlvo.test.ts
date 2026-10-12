@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { abrir, alvosCandidatos, escolher, estaAceso, opcoesComoFonte } from './modoAlvo.ts'
+import { abrir, alvosCandidatos, cartasAcesas, escolher, estaAceso, opcoesComoFonte } from './modoAlvo.ts'
 import type { ModoAlvo } from './modoAlvo.ts'
 import type { ChoiceOption } from '../../../types/protocol.ts'
 
@@ -190,6 +190,37 @@ test('com alvo escolhido, a fonte nao rouba a decisao', () => {
   assert.equal(efeito.tipo, 'responde')
   if (efeito.tipo !== 'responde') return
   assert.equal(efeito.index, 25, 'clicar no alvo escolhe a habilidade com alvo')
+})
+
+/**
+ * O gesto de clicar na fonte existia (`escolher`), mas a carta-fonte não
+ * acendia nem ficava clicável: a mesa só acende o que está no mapa de cartas,
+ * e o mapa tinha só os alvos. Achado da revisão R2 (`ForgeMatch.tsx:921`).
+ */
+test('a fonte acende no modo de alvo quando tem habilidade sem alvo', () => {
+  const EZURI = 198
+  const regenera = opcao(25, 'Ativar Ezuri (habilidade 1) em Fyndhorn', [EZURI, 4])
+  const overrun = opcao(27, 'Ativar Ezuri (habilidade 2)', [EZURI])
+  const inicio = abrir(EZURI, [regenera, overrun])
+  if (inicio.tipo !== 'segue') throw new Error('o modo tinha que abrir')
+
+  const acesas = cartasAcesas(inicio.modo)
+  assert.deepEqual([...acesas.keys()].sort((a, b) => a - b), [4, EZURI])
+  // Na fonte, a opção é a SEM alvo: é o rótulo dela que a dica de hover mostra.
+  assert.deepEqual(acesas.get(EZURI)?.map((o) => o.index), [27])
+})
+
+test('sem habilidade sem alvo, a fonte continua apagada no modo', () => {
+  const RAIO = 11
+  const inicio = abrir(RAIO, [opcao(1, 'Raio em A', [RAIO, 4]), opcao(2, 'Raio em B', [RAIO, 48])])
+  if (inicio.tipo !== 'segue') throw new Error('o modo tinha que abrir')
+  assert.deepEqual([...cartasAcesas(inicio.modo).keys()].sort((a, b) => a - b), [4, 48])
+})
+
+test('alvo jogador nao entra no mapa de cartas (o avatar tem o dele)', () => {
+  const inicio = abrir(BOLT, [opcao(1, 'em A', [BOLT, 200]), opcao(2, 'em jogador 2', [BOLT], [1])])
+  if (inicio.tipo !== 'segue') throw new Error('o modo tinha que abrir')
+  assert.deepEqual([...cartasAcesas(inicio.modo).keys()], [200])
 })
 
 test('sem opcao sem alvo, clicar na fonte continua sendo ignorado', () => {

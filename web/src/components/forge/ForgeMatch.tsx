@@ -43,7 +43,7 @@ import { PlayArea } from './play/PlayArea'
 import { ZoneModal } from './field/ZoneModal'
 import type { FieldZoneKey } from './field/PlayerDetailsPanel'
 import { useFocusStore } from './focusStore'
-import { abrir, alvosCandidatos, escolher, opcoesComoFonte } from './input/modoAlvo'
+import { abrir, alvosCandidatos, cartasAcesas, escolher, opcoesComoFonte } from './input/modoAlvo'
 import type { Efeito, ModoAlvo } from './input/modoAlvo'
 import {
   abrirAtaque,
@@ -920,15 +920,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       return acesos
     }
     if (modoAlvo === null) return linksDaPergunta
-    const acesos = new Map<ObjectId, ChoiceOption[]>()
-    for (const alvo of alvosCandidatos(modoAlvo)) {
-      if (alvo.tipo !== 'carta') continue
-      // O valor não é lido durante o modo (o clique vai para a máquina, não
-      // para a opção), mas precisa ser não-vazio: é `length > 0` que faz a
-      // carta acender e virar clicável.
-      acesos.set(alvo.id, [...modoAlvo.opcoes])
-    }
-    return acesos
+    // Os alvos E a própria fonte quando ela tem habilidade sem alvo — o
+    // clique nela é o gesto que escolhe essa habilidade (`escolher`).
+    return cartasAcesas(modoAlvo)
   }, [modoCombate, modoAlvo, linksDaPergunta])
 
   // Janela de diagnostico, so em desenvolvimento.
