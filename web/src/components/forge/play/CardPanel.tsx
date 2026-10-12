@@ -19,14 +19,14 @@
 
 import clsx from 'clsx'
 import { motion } from 'motion/react'
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
-import { createPortal } from 'react-dom'
 import { useMovimentoReduzido } from '../../../design/moderno'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
+import { soltarFocoDe } from '../focusStore'
 import { DURACAO_MESA_S, EASE_MESA, transformDaVaga } from '../movimentoMesa'
 import { CardFace } from './CardFace'
-import { posicaoDoMenu } from './posicaoDoMenu'
+import { MenuDeDesempate } from './MenuDeDesempate'
 import type { PlacedCard } from '../types'
 import './play.css'
 
@@ -56,7 +56,12 @@ export interface CardPanelProps {
    * nenhum painel — quem monta `PlayArea` decide se quer o dock alimentado.
    */
   onFocus?: (card: CardView | null) => void
+  /** Fecha o menuzinho de desempate (Esc ou clique fora dele). */
+  onFecharPicker?: () => void
 }
+
+/** Fecho que não fecha nada: o padrão quando o dono não passa `onFecharPicker`. */
+function semFechar(): void {}
 
 /**
  * Movimento da vaga, no ritmo da mesa (`movimentoMesa.ts`): posição e escala
@@ -75,6 +80,7 @@ function CardPanelComponent({
   pickerOpen = false,
   onCardChoice,
   onFocus,
+  onFecharPicker = semFechar,
 }: CardPanelProps): ReactElement {
   // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
   const reduceMotion = useMovimentoReduzido()
@@ -98,39 +104,16 @@ function CardPanelComponent({
   const playable = choiceOptions !== undefined && choiceOptions.length > 0
   const showPicker = pickerOpen && playable && choiceOptions.length > 1
 
-  // O menu é desenhado na janela, não dentro da vaga: lá dentro ele ficava
-  // preso no z-index desta carta, e a carta de baixo (a pilha de Mountains
-  // embaixo do Raging Goblin, medido jogando em 11/10/2026) era pintada por
-  // cima dele. Fora da vaga, a posição sai da caixa da carta na tela.
+  // O menu é desenhado na janela (`MenuDeDesempate`), não dentro da vaga: lá
+  // dentro ele ficava preso no z-index desta carta, e a carta de baixo (a
+  // pilha de Mountains embaixo do Raging Goblin, medido jogando em
+  // 11/10/2026) era pintada por cima dele.
   const slotRef = useRef<HTMLDivElement | null>(null)
-  const pickerRef = useRef<HTMLDivElement | null>(null)
-  const [pickerPos, setPickerPos] = useState<{ left: number; top: number } | null>(null)
 
-  useLayoutEffect(() => {
-    if (!showPicker) return
-    function posicionar(): void {
-      const slot = slotRef.current
-      const menu = pickerRef.current
-      if (slot === null || menu === null) return
-      setPickerPos(
-        posicaoDoMenu(
-          slot.getBoundingClientRect(),
-          { w: menu.offsetWidth, h: menu.offsetHeight },
-          { w: window.innerWidth, h: window.innerHeight },
-        ),
-      )
-    }
-    posicionar()
-    window.addEventListener('resize', posicionar)
-    // `true`: o campo rola por dentro (`overflow-y: auto`), e rolagem de
-    // elemento não sobe até a janela sem a fase de captura.
-    window.addEventListener('scroll', posicionar, true)
-    return () => {
-      window.removeEventListener('resize', posicionar)
-      window.removeEventListener('scroll', posicionar, true)
-      setPickerPos(null)
-    }
-  }, [showPicker])
+  // Carta que sai do campo com o ponteiro em cima (destruída, devolvida): o
+  // `pointerleave` não chega, e o painel de detalhe ficava preso nela
+  // (revisão R2, `CardPanel.tsx:150`).
+  useEffect(() => () => soltarFocoDe(card.id), [card.id])
 
   function handleSelect(comShift = false): void {
     if (!playable) return
@@ -219,36 +202,15 @@ function CardPanelComponent({
           ×{stackSize}
         </span>
       ) : null}
-      {showPicker
-        ? createPortal(
-            <div
-              ref={pickerRef}
-              className="forgePlayPicker"
-              role="menu"
-              aria-label={`Escolher ação para ${card.name ?? 'carta'}`}
-              // Escondido até a primeira medida: o menu precisa existir para
-              // ter tamanho, e a conta de posição precisa do tamanho.
-              style={{
-                left: pickerPos?.left ?? 0,
-                top: pickerPos?.top ?? 0,
-                visibility: pickerPos === null ? 'hidden' : undefined,
-              }}
-            >
-              {choiceOptions.map((option) => (
-                <button
-                  key={option.index}
-                  type="button"
-                  role="menuitem"
-                  className="forgePlayPicker__item"
-                  onClick={() => onCardChoice?.(card, [option])}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>,
-            document.body,
-          )
-        : null}
+      {showPicker ? (
+        <MenuDeDesempate
+          ancora={slotRef}
+          nome={card.name ?? 'carta'}
+          opcoes={choiceOptions}
+          onEscolher={(option) => onCardChoice?.(card, [option])}
+          onFechar={onFecharPicker}
+        />
+      ) : null}
     </motion.div>
   )
 }
@@ -287,7 +249,8 @@ function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps
     anterior.choiceOptions === proximo.choiceOptions &&
     anterior.pickerOpen === proximo.pickerOpen &&
     anterior.onCardChoice === proximo.onCardChoice &&
-    anterior.onFocus === proximo.onFocus
+    anterior.onFocus === proximo.onFocus &&
+    anterior.onFecharPicker === proximo.onFecharPicker
   )
 }
 

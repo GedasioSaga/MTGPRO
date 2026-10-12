@@ -27,8 +27,6 @@
  * quadro.
  */
 .forge-hand__card {
-  /* Contém o menuzinho de desempate abaixo (`.forge-hand__picker`), que se
-     posiciona em absoluto relativo a este nó. */
   position: relative;
   width: 100%;
   height: 100%;
@@ -77,57 +75,9 @@
   }
 }
 
-/* Menuzinho de desempate — mesma carta tocando duas opções (dois caminhos
-   para lançar o mesmo feitiço, por exemplo). O cliente nunca escolhe
-   sozinho nesse caso; só abre a lista para o jogador decidir. */
-.forge-hand__picker {
-  position: absolute;
-  z-index: 20;
-  bottom: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-bottom: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px;
-  min-width: max-content;
-  border: 1px solid var(--mod-borda);
-  border-radius: 10px;
-  background: var(--mesa-popover, rgb(16 17 24 / 0.97));
-  box-shadow: 0 14px 34px rgb(0 0 0 / 0.55);
-  font-family: var(--mod-fonte);
-  /* Abre acima da carta: nasce da base, onde a carta está. */
-  transform-origin: bottom center;
-  transition:
-    opacity var(--mod-dur-mesa) var(--mod-ease-out),
-    transform var(--mod-dur-mesa) var(--mod-ease-out);
-
-  @starting-style {
-    opacity: 0;
-    transform: translateX(-50%) scale(0.96);
-  }
-}
-
-.forge-hand__pickerItem {
-  min-height: 30px;
-  padding: 6px 12px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--mod-texto);
-  font-family: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.forge-hand__pickerItem:hover,
-.forge-hand__pickerItem:focus-visible {
-  background: var(--mod-vidro-hover);
-  color: var(--mod-texto-forte);
-}
+/* O menuzinho de desempate da mão saiu daqui: abria acima da carta, dentro
+   da célula, e o `overflow: auto` do dock o cortava. Agora é o mesmo menu
+   do campo, desenhado na janela (`play/MenuDeDesempate.tsx`, `play.css`). */
 
 @media (prefers-reduced-motion: reduce) {
   .forge-hand__card {

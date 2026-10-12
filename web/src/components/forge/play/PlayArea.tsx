@@ -39,6 +39,8 @@ export interface PlayAreaProps {
    * `useFocusStore`, ver `focusStore.ts`) nos dois.
    */
   onFocus?: (card: CardView | null) => void
+  /** Fecha o menuzinho de desempate (Esc ou clique fora) — repassado a cada `CardPanel`. */
+  onFecharPicker?: () => void
 }
 
 /**
@@ -64,6 +66,7 @@ export const PlayArea = memo(function PlayArea({
   pickerCardId = null,
   onCardChoice,
   onFocus,
+  onFecharPicker,
 }: PlayAreaProps): ReactElement {
   const result = useMemo(
     () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping }),
@@ -87,6 +90,7 @@ export const PlayArea = memo(function PlayArea({
               pickerOpen={pickerCardId === placed.card.id}
               onCardChoice={onCardChoice}
               onFocus={onFocus}
+              onFecharPicker={onFecharPicker}
             />
           ))}
         </AnimatePresence>

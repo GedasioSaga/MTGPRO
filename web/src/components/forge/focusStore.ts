@@ -18,7 +18,7 @@
  */
 
 import { create } from 'zustand'
-import type { CardView } from '../../types/protocol'
+import type { CardView, ObjectId } from '../../types/protocol'
 
 interface FocusStore {
   focused: CardView | null
@@ -29,3 +29,22 @@ export const useFocusStore = create<FocusStore>((set) => ({
   focused: null,
   setFocus: (card) => set({ focused: card }),
 }))
+
+/**
+ * A carta `id` saiu da tela: se era ela a focada, o foco sai junto.
+ *
+ * Quem chama é a carta ao desmontar. Ela sai da mesa com o ponteiro em cima
+ * (jogada da mão, destruída no campo), o `pointerleave` nunca chega, e sem
+ * isto o painel de detalhe ficava preso numa carta que não existe mais
+ * (revisão R2, `CardPanel.tsx:150`). Só zera se for ELA: a carta vizinha
+ * desmontando não pode apagar o foco de quem está sob o cursor.
+ */
+export function soltarFocoDe(id: ObjectId): void {
+  const { focused, setFocus } = useFocusStore.getState()
+  if (focused !== null && focused.id === id) setFocus(null)
+}
+
+/** Partida nova: o store vive fora do React e não desmonta com a mesa. */
+export function zerarFoco(): void {
+  useFocusStore.getState().setFocus(null)
+}
