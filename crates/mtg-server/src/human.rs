@@ -60,6 +60,13 @@ use crate::protocol::{ChoiceOption, ServerFrame};
 /// ::limite`), que é o caminho que já existe.
 pub const LIMITE_PADRAO: Duration = Duration::from_secs(600);
 
+/// Teto da fila de respostas do humano — no canal (`routes.rs` cria o par com
+/// `sync_channel` deste tamanho) e em `HumanAgent::pendentes`. Um jogador de
+/// verdade tem no máximo um punhado de respostas em trânsito; 64 é folga de
+/// sobra, e sem teto um cliente mandando `choice` em laço crescia a fila sem
+/// fim.
+pub const MAX_RESPOSTAS_NA_FILA: usize = 64;
+
 /// A resposta do humano pelo canal.
 ///
 /// `Escolha` é o caminho de sempre: um índice no cardápio enumerado que
@@ -126,8 +133,9 @@ pub struct HumanAgent {
     assento: usize,
     saida: Sender<ServerFrame>,
     respostas: Receiver<Resposta>,
-    /// Quem decide quando o humano não responde: desconexão, aba fechada,
-    /// tempo esgotado. Sem isto a partida travava e nem os OUTROS jogadores
+    /// Quem decide quando o humano não responde (desconexão, aba fechada,
+    /// tempo esgotado) E a requisição não tem jogada neutra — ver
+    /// `jogada_neutra`. Sem isto a partida travava e nem os OUTROS jogadores
     /// conseguiam terminar.
     reserva: Box<dyn Agent>,
     limite: Duration,
@@ -415,7 +423,17 @@ impl HumanAgent {
             match resposta {
                 Resposta::ArmarParada { passo, armar } => self.aplicar_parada(passo, armar),
                 Resposta::Conceder => self.concessao_pendente = true,
-                outra => self.pendentes.push_back(outra),
+                outra => {
+                    // Com teto: sem pergunta aberta nada consome `pendentes`,
+                    // e cada `decide` silencioso drenava o canal para dentro
+                    // dela. Sai a MAIS VELHA — resposta antiga é de pergunta
+                    // já fechada, e a nova é a que pode ainda valer.
+                    if self.pendentes.len() >= MAX_RESPOSTAS_NA_FILA {
+                        self.pendentes.pop_front();
+                        warn!("respostas pendentes no teto; a mais antiga foi descartada");
+                    }
+                    self.pendentes.push_back(outra);
+                }
             }
         }
     }
@@ -478,6 +496,38 @@ impl HumanAgent {
         };
         let _ = self.saida.blocking_send(quadro);
     }
+}
+
+impl HumanAgent {
+    /// O humano não respondeu (prazo estourado ou socket morto). Sai a jogada
+    /// que não muda nada por ele; só quando a requisição não tem jogada neutra
+    /// (escolha obrigatória: alvo de gatilho, descarte) a reserva decide —
+    /// alguém tem de decidir, senão os outros assentos ficam presos.
+    fn sem_resposta(&mut self, game: &Game, request: &Request, legal: &[Action]) -> Action {
+        match jogada_neutra(legal) {
+            Some(neutra) => neutra,
+            None => self.reserva.decide(game, request, legal),
+        }
+    }
+}
+
+/// A jogada que não faz nada pelo jogador: passar a prioridade, manter a mão,
+/// declarar zero atacantes ou zero bloqueadores (CR 508.1/509.1 — não atacar
+/// e não bloquear são sempre legais). `None` quando `legal` não tem nenhuma.
+///
+/// Antes, prazo estourado entregava a decisão ao bot inteiro, que conjurava e
+/// atacava pelo jogador — o "jogo jogar por ele" que `LIMITE_PADRAO` existe
+/// para evitar, só que no fim do prazo em vez do começo.
+fn jogada_neutra(legal: &[Action]) -> Option<Action> {
+    legal
+        .iter()
+        .find(|a| match a {
+            Action::PassPriority | Action::KeepHand => true,
+            Action::Attack { assignments } => assignments.is_empty(),
+            Action::Block { assignments } => assignments.is_empty(),
+            _ => false,
+        })
+        .cloned()
 }
 
 impl HumanAgent {
@@ -657,8 +707,8 @@ impl Agent for HumanAgent {
             timeout_ms: self.limite.as_millis() as u64,
         };
         if self.saida.blocking_send(quadro).is_err() {
-            warn!("humano desconectado antes da pergunta; a reserva decide");
-            return self.reserva.decide(game, request, legal);
+            warn!("humano desconectado antes da pergunta; jogada neutra no lugar dele");
+            return self.sem_resposta(game, request, legal);
         }
 
         // Defeito 9: `DeclareAttackers`/`DeclareBlockers` aceitam também uma
@@ -698,8 +748,8 @@ impl Agent for HumanAgent {
                 escolha
             }
             None => {
-                warn!("humano não respondeu em {:?}; a reserva decide", self.limite);
-                self.reserva.decide(game, request, legal)
+                warn!("humano não respondeu em {:?}; jogada neutra no lugar dele", self.limite);
+                self.sem_resposta(game, request, legal)
             }
         }
     }
@@ -1638,6 +1688,99 @@ mod tests {
         let mut humano =
             HumanAgent::new("eu", 0, tokio::sync::mpsc::channel(1).0, rx, Box::new(ReservaQueAceita));
         assert!(!humano.accepts_draw(&game));
+    }
+
+    /// Reserva agressiva: escolhe sempre a ÚLTIMA ação legal — jogar terreno,
+    /// atacar com tudo. Se ela decidir, o teste vê.
+    struct ReservaAgressiva;
+
+    impl Agent for ReservaAgressiva {
+        fn name(&self) -> &str {
+            "reserva-agressiva"
+        }
+        fn decide(&mut self, _game: &Game, _request: &Request, legal: &[Action]) -> Action {
+            legal.last().cloned().unwrap_or(Action::PassPriority)
+        }
+    }
+
+    fn humano_sem_resposta(
+        saida: tokio::sync::mpsc::Sender<ServerFrame>,
+        respostas: Receiver<Resposta>,
+    ) -> HumanAgent {
+        HumanAgent::new("eu", 0, saida, respostas, Box::new(ReservaAgressiva))
+            .com_limite(Duration::from_millis(20))
+    }
+
+    /// Achado R4: prazo estourado deixava o bot inteiro jogar pelo humano. O
+    /// que sai agora é a jogada que não muda nada por ele.
+    #[test]
+    fn prazo_estourado_aplica_o_padrao_seguro_e_nao_o_bot() {
+        let game = jogo_minimo();
+        let p0 = mtg_core::ids::PlayerId::P0;
+        let terreno = Action::PlayLand { object: ObjectId(10), face: 0 };
+        let casos: [(Request, Vec<Action>, Action); 3] = [
+            (Request::Priority { player: p0 }, vec![Action::PassPriority, terreno.clone()], Action::PassPriority),
+            (
+                Request::Mulligan { player: p0, mulligans_taken: 0 },
+                vec![Action::KeepHand, Action::Mulligan],
+                Action::KeepHand,
+            ),
+            (
+                Request::DeclareAttackers { player: p0, eligible: vec![ObjectId(10)] },
+                vec![
+                    Action::Attack { assignments: Vec::new() },
+                    Action::Attack { assignments: vec![(ObjectId(10), Defender::Player(mtg_core::ids::PlayerId::P1))] },
+                ],
+                Action::Attack { assignments: Vec::new() },
+            ),
+        ];
+        for (pedido, legal, seguro) in casos {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+            let (_respondo, respostas) = mpsc::channel::<Resposta>();
+            let mut agente = humano_sem_resposta(tx, respostas);
+            let escolha = agente.decide(&game, &pedido, &legal);
+            assert!(matches!(rx.try_recv(), Ok(ServerFrame::Choice { .. })), "{pedido:?}: a pergunta saiu");
+            assert_eq!(escolha, seguro, "{pedido:?}: prazo estourado não joga pelo humano");
+        }
+    }
+
+    /// Borda: requisição sem jogada neutra (escolha obrigatória) continua com
+    /// a reserva — não há "passar" para devolver.
+    #[test]
+    fn prazo_estourado_sem_jogada_neutra_fica_com_a_reserva() {
+        let game = jogo_minimo();
+        let pedido = Request::Priority { player: mtg_core::ids::PlayerId::P0 };
+        // Rótulos diferentes de propósito: duas `PlayLand` dobrariam num botão
+        // só e o agente seguiria sem perguntar.
+        let legal = [Action::PlayLand { object: ObjectId(10), face: 0 }, Action::Mulligan];
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (_respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente = humano_sem_resposta(tx, respostas);
+        assert_eq!(agente.decide(&game, &pedido, &legal), Action::Mulligan, "a reserva decide");
+        assert!(matches!(rx.try_recv(), Ok(ServerFrame::Choice { .. })), "a pergunta saiu e o prazo estourou");
+    }
+
+    /// Achado R4: `pendentes` crescia sem teto — a cada `decide` silencioso o
+    /// canal era drenado para dentro dela e nada saía até a próxima pergunta.
+    #[test]
+    fn pendentes_tem_teto_e_guarda_as_mais_novas() {
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente =
+            HumanAgent::new("eu", 0, tokio::sync::mpsc::channel(1).0, respostas, Box::new(ReservaQueAceita));
+        let total = MAX_RESPOSTAS_NA_FILA * 3;
+        for rodada in 0..3 {
+            for i in 0..MAX_RESPOSTAS_NA_FILA {
+                let seq = u64::try_from(rodada * MAX_RESPOSTAS_NA_FILA + i).expect("cabe");
+                respondo.send(Resposta::Escolha { seq, index: 0 }).expect("canal vivo");
+            }
+            agente.drenar_paradas();
+        }
+        assert_eq!(agente.pendentes.len(), MAX_RESPOSTAS_NA_FILA, "teto respeitado");
+        let ultima = u64::try_from(total - 1).expect("cabe");
+        assert!(
+            matches!(agente.pendentes.back(), Some(Resposta::Escolha { seq, .. }) if *seq == ultima),
+            "a mais nova fica; a velha é a que sai"
+        );
     }
 
     // -------------------------------------------------------------------

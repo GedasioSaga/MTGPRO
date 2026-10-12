@@ -35,6 +35,17 @@ pub enum DbError {
     Serde(#[from] serde_json::Error),
     #[error("deck não encontrado: {0}")]
     DeckNotFound(String),
+    /// Paginação com número que não cabe no `INTEGER` do SQLite.
+    #[error("valor fora da faixa: {0}")]
+    ForaDaFaixa(String),
+}
+
+/// `usize` de paginação como o `INTEGER` (i64) do SQLite. Acima de `i64::MAX`
+/// é erro: o `as i64` de antes virava negativo, e o SQLite lê OFFSET negativo
+/// como zero e LIMIT negativo como "sem limite" — página errada, calada.
+fn inteiro_sqlite(valor: usize, campo: &str) -> Result<i64, DbError> {
+    i64::try_from(valor)
+        .map_err(|_| DbError::ForaDaFaixa(format!("{campo} = {valor} não cabe num inteiro do SQLite")))
 }
 
 /// Como comparar as cores pedidas com a cor impressa da carta.
@@ -719,8 +730,8 @@ impl CardStore {
         let (where_sql, filter_params) = build_filter(q);
         let sql = format!("SELECT definition FROM cards{where_sql} ORDER BY name LIMIT ? OFFSET ?");
         let mut params = filter_params;
-        params.push(Box::new(q.limit as i64));
-        params.push(Box::new(q.offset as i64));
+        params.push(Box::new(inteiro_sqlite(q.limit, "limit")?));
+        params.push(Box::new(inteiro_sqlite(q.offset, "offset")?));
 
         let mut stmt = self.conn.prepare(&sql)?;
         let param_refs: Vec<&dyn ToSql> = params.iter().map(|p| p.as_ref()).collect();
@@ -741,6 +752,9 @@ impl CardStore {
     /// nunca repetem nem pulam item, o que uma ordenação por coluna repetida
     /// (raridade, custo) não garantiria.
     pub fn search_page(&self, q: &CardQuery) -> Result<CardPage, DbError> {
+        // Antes do COUNT: pedido impossível não paga a varredura.
+        let limit = inteiro_sqlite(q.limit, "limit")?;
+        let offset = inteiro_sqlite(q.offset, "offset")?;
         let (where_sql, filter_params) = build_filter(q);
 
         let count_sql = format!("SELECT COUNT(*) FROM cards{where_sql}");
@@ -753,8 +767,8 @@ impl CardStore {
         let sql =
             format!("SELECT {SUMMARY_COLUMNS} FROM cards{where_sql} ORDER BY name LIMIT ? OFFSET ?");
         let mut params = filter_params;
-        params.push(Box::new(q.limit as i64));
-        params.push(Box::new(q.offset as i64));
+        params.push(Box::new(limit));
+        params.push(Box::new(offset));
 
         let mut stmt = self.conn.prepare(&sql)?;
         let refs: Vec<&dyn ToSql> = params.iter().map(|p| p.as_ref()).collect();
@@ -950,7 +964,7 @@ impl CardStore {
         );
         let mut stmt = self.conn.prepare(&recentes)?;
         let mut items: Vec<Printing> = stmt
-            .query_map(params![oracle_id, name, set_code, limit as i64], ler)?
+            .query_map(params![oracle_id, name, set_code, inteiro_sqlite(limit, "limit")?], ler)?
             .collect::<Result<Vec<_>, _>>()?;
 
         // Sem isto o teto silenciosamente esconde a original. Uma consulta a
@@ -1953,6 +1967,31 @@ mod tests {
         let mut ordered = seen.clone();
         ordered.sort();
         assert_eq!(ordered, seen, "ordenação instável entre páginas");
+    }
+
+    /// Achado R4: `offset as i64` com valor acima de `i64::MAX` virava negativo,
+    /// e o SQLite trata OFFSET negativo como zero — devolvia a PRIMEIRA página
+    /// para um pedido de página impossível, sem erro nenhum.
+    #[test]
+    fn offset_ou_limit_fora_do_sqlite_e_erro_e_nao_primeira_pagina() {
+        let store = CardStore::open_in_memory().expect("abrir banco em memória");
+        let batch: Vec<ImportedCard> = (0..5).map(|i| imported(i, true)).collect();
+        store.import_cards(&batch).expect("import_cards");
+
+        let fora = usize::MAX;
+        let pagina = store.search_page(&CardQuery { limit: 10, offset: fora, ..Default::default() });
+        assert!(matches!(pagina, Err(DbError::ForaDaFaixa(_))), "{pagina:?}");
+        let busca = store.search(&CardQuery { limit: 10, offset: fora, ..Default::default() });
+        assert!(matches!(busca, Err(DbError::ForaDaFaixa(_))), "{busca:?}");
+        let limite = store.search_page(&CardQuery { limit: fora, ..Default::default() });
+        assert!(matches!(limite, Err(DbError::ForaDaFaixa(_))), "{limite:?}");
+
+        // Borda que cabe: página vazia, não erro.
+        let vazia = store
+            .search_page(&CardQuery { limit: 10, offset: 1_000, ..Default::default() })
+            .expect("offset grande mas válido");
+        assert!(vazia.items.is_empty());
+        assert_eq!(vazia.total, 5);
     }
 
     #[test]

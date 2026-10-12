@@ -523,6 +523,11 @@ fn build_query(params: &CardsParams) -> Result<CardQuery, ApiFailure> {
         .unwrap_or(DEFAULT_PAGE_LIMIT)
         .clamp(1, MAX_PAGE_LIMIT);
     let offset = parse_usize(params.offset.as_deref(), "offset")?.unwrap_or(0);
+    // O SQLite pagina em i64. Offset acima disso é pedido impossível, não
+    // página vazia — e o banco recusaria com erro interno (500).
+    if i64::try_from(offset).is_err() {
+        return Err(ApiFailure::BadRequest(format!("offset {offset} fora da faixa")));
+    }
 
     Ok(CardQuery {
         text: params.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
@@ -729,9 +734,46 @@ async fn formats(State(state): State<Arc<AppState>>) -> Json<Vec<FormatSummary>>
 /// até o teto: 1 MiB.
 const MAX_WS_MESSAGE_BYTES: usize = 1024 * 1024;
 
-async fn ws_match(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn ws_match(
+    headers: axum::http::HeaderMap,
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+) -> axum::response::Response {
+    let origem = headers.get(axum::http::header::ORIGIN);
+    if !origem_permitida(origem) {
+        warn!(origem = ?origem, "upgrade de /ws/match recusado: Origin de fora");
+        return StatusCode::FORBIDDEN.into_response();
+    }
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| handle_socket(socket, state))
+        .into_response()
+}
+
+/// `Origin` que pode abrir partida. O navegador manda o cabeçalho em todo
+/// upgrade de WebSocket, e sem esta conferência qualquer página aberta podia
+/// abrir `ws://127.0.0.1:<porta>/ws/match` e subir partidas e JVMs do Forge.
+///
+/// Passam: a própria máquina (`localhost`, `127.0.0.1`, `[::1]`, qualquer
+/// porta, http ou https — o Vite em desenvolvimento e o app desktop, que
+/// abre a janela em `http://127.0.0.1:<porta>`), os esquemas do Tauri, e
+/// pedido SEM `Origin`, que é cliente fora de navegador (teste, `mesa-manual`)
+/// — esse não é o vetor, porque página web não consegue omitir o cabeçalho.
+fn origem_permitida(origem: Option<&HeaderValue>) -> bool {
+    let Some(valor) = origem else { return true };
+    let Ok(texto) = valor.to_str() else { return false };
+    if matches!(texto, "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost") {
+        return true;
+    }
+    let Some(resto) = texto.strip_prefix("http://").or_else(|| texto.strip_prefix("https://")) else {
+        return false;
+    };
+    // Porta só de dígitos; qualquer outra coisa depois do `:` faz o resto
+    // inteiro ser tratado como host, e aí não casa com nenhum nome abaixo.
+    let host = match resto.rsplit_once(':') {
+        Some((h, porta)) if !porta.is_empty() && porta.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => resto,
+    };
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
 /// Controla a *reprodução* dos eventos já computados, nunca a simulação.
@@ -807,7 +849,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     // porque o outro lado precisa de `recv_timeout` — o do tokio tem
     // `blocking_recv`, mas sem prazo, e sem prazo uma aba fechada segura a
     // thread da partida para sempre.
-    let mut respostas: Option<std::sync::mpsc::Sender<Resposta>> = None;
+    let mut respostas: Option<std::sync::mpsc::SyncSender<Resposta>> = None;
     // Assento do humano nesta mesa, ao lado de `respostas` pela mesma razão:
     // `None` quando não há humano (ou a mesa ainda não começou), e troca a
     // cada `start`. Sem isto, `ArmStop` não teria como recusar o pedido de
@@ -899,7 +941,10 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     // humano na mesa, `ligacao` é `None` e a partida roda
                     // exatamente como antes — nenhum caminho novo.
                     let ligacao = humano_pedido.map(|assento| {
-                        let (tx, rx) = std::sync::mpsc::channel::<Resposta>();
+                        // Com teto: cliente mandando `choice` em laço não
+                        // cresce a fila sem fim (ver `encaminhar_resposta`).
+                        let (tx, rx) =
+                            std::sync::mpsc::sync_channel::<Resposta>(crate::human::MAX_RESPOSTAS_NA_FILA);
                         respostas = Some(tx);
                         LigacaoHumana { assento, respostas: rx, limite: None }
                     });
@@ -918,7 +963,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 control.reset();
                 let control_for_playback = control.clone();
                 let out_for_playback = out_tx.clone();
-                let speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
+                let speed = velocidade_de_reproducao(speed);
                 let ritmo_no_servidor = assento_humano.is_none();
                 playback = Some(tokio::spawn(playback_loop(
                     sim_rx,
@@ -928,7 +973,16 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     ritmo_no_servidor,
                 )));
             }
-            Ok(ClientMessage::Pause) => control.pause(),
+            Ok(ClientMessage::Pause) => {
+                if reproducao_pode_pausar(assento_humano) {
+                    control.pause();
+                } else {
+                    // Sem `send_error`: o cliente fecha a mesa ao receber
+                    // `error`. A tela já pausa a própria fila; aqui só não
+                    // seguramos a pergunta do jogador atrás dos eventos.
+                    tracing::debug!("pause com humano na mesa ignorado no servidor");
+                }
+            }
             Ok(ClientMessage::Resume) => control.resume(),
             Ok(ClientMessage::Step) => control.step(),
             Ok(ClientMessage::Choice { seq, index }) => {
@@ -1022,12 +1076,9 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
 /// porque ele vem pelo mesmo canal, atrás dos eventos que o antecedem — o
 /// jogador vê o que aconteceu antes de decidir.
 ///
-/// Consequência de pausar com humano na mesa: `gate()` segura os `Events`, o
-/// canal enche, e o `blocking_send` do `Choice` fica preso atrás deles. Ou
-/// seja, pausar congela a sua própria vez também. É o comportamento certo
-/// para quem assiste e estranho para quem joga, e fica anotado porque a
-/// correção (não deixar pausar quando o assento é humano) é decisão de
-/// produto, não de código.
+/// Pausar com humano na mesa seguraria o `Choice` atrás dos `Events` parados
+/// enquanto o prazo da pergunta corre; por isso `handle_socket` só pausa mesa
+/// sem humano (`reproducao_pode_pausar`).
 ///
 /// `ritmo_no_servidor` é falso quando há humano na mesa. Aí a tela já toca
 /// cada evento no ritmo dela, e dormir aqui também fazia o jogador esperar a
@@ -1068,6 +1119,33 @@ async fn playback_loop(
         message: "a partida foi interrompida no servidor antes de terminar".to_string(),
     };
     send_frame(&out, &aviso).await;
+}
+
+/// Faixa aceita de `speed` no `start`. Abaixo de 0,1 cada lote dormiria mais
+/// de dez vezes a própria duração (com `1e-9`, para sempre); acima de 100 o
+/// sono some e a partida chega de rajada.
+const VELOCIDADE_MIN: f64 = 0.1;
+const VELOCIDADE_MAX: f64 = 100.0;
+
+/// `speed` do cliente dentro da faixa. Zero, negativo e não-finito não têm
+/// sentido como velocidade e voltam ao padrão (1x), não ao teto.
+fn velocidade_de_reproducao(speed: f64) -> f64 {
+    if speed.is_finite() && speed > 0.0 {
+        speed.clamp(VELOCIDADE_MIN, VELOCIDADE_MAX)
+    } else {
+        1.0
+    }
+}
+
+/// Pausar a REPRODUÇÃO só vale com mesa sem humano.
+///
+/// Com humano, `gate()` segurava os `Events` e o `Choice` ficava preso atrás
+/// deles no canal — mas o prazo da pergunta (`human::LIMITE_PADRAO`) já
+/// corria desde que ela entrou no canal, e a reprodução pausada consumia os
+/// 600 s do jogador sem a pergunta ter chegado à tela. Sem humano não há
+/// prazo nenhum correndo, e pausar é só assistir mais devagar.
+fn reproducao_pode_pausar(assento_humano: Option<usize>) -> bool {
+    assento_humano.is_none()
 }
 
 /// Teto de linhas na mensagem de erro de legalidade. Quatro assentos com deck
@@ -1466,12 +1544,22 @@ fn assento_pertence_ao_humano(assento_humano: Option<usize>, seat: usize) -> boo
 
 async fn encaminhar_resposta(
     out: &mpsc::Sender<Message>,
-    respostas: &mut Option<std::sync::mpsc::Sender<Resposta>>,
+    respostas: &mut Option<std::sync::mpsc::SyncSender<Resposta>>,
     resposta: Resposta,
 ) {
     match respostas.as_ref() {
-        Some(tx) => {
-            if tx.send(resposta).is_err() {
+        // `try_send`, nunca `send`: este é o laço async do socket, e um `send`
+        // bloqueante numa fila cheia travaria a thread do executor.
+        Some(tx) => match tx.try_send(resposta) {
+            Ok(()) => {}
+            // Fila cheia: o agente está atrás de `MAX_RESPOSTAS_NA_FILA`
+            // respostas que ainda nem leu. A excedente é lixo ou repetição
+            // — um clique legítimo nunca chega aqui —, e guardá-la só
+            // faria a fila crescer sem fim.
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                warn!("fila de respostas do humano cheia; resposta descartada");
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
                 // A partida acabou e o agente foi dropado. Não é erro do
                 // cliente — ele respondeu tarde — então continua sem
                 // `ServerFrame::Error`. Mas DEIXA RASTRO: sem o log, uma
@@ -1481,7 +1569,7 @@ async fn encaminhar_resposta(
                 warn!("resposta do cliente chegou depois do fim da partida; descartada");
                 *respostas = None;
             }
-        }
+        },
         None => {
             send_error(out, "não há assento humano nesta partida").await;
         }
@@ -1727,6 +1815,92 @@ mod tests {
         let mut p = params();
         p.offset = Some("1e9".into());
         assert!(matches!(build_query(&p), Err(ApiFailure::BadRequest(_))));
+    }
+
+    /// Achado R4: `offset` cabe em `usize` mas não em `i64` (o tipo do SQLite)
+    /// e o `as i64` do banco virava negativo — página errada, calada.
+    #[test]
+    fn offset_que_nao_cabe_no_sqlite_e_400() {
+        let mut p = params();
+        p.offset = Some(u64::MAX.to_string());
+        assert!(matches!(build_query(&p), Err(ApiFailure::BadRequest(_))), "u64::MAX");
+        p.offset = Some((1u64 << 63).to_string());
+        assert!(matches!(build_query(&p), Err(ApiFailure::BadRequest(_))), "i64::MAX + 1");
+        // Borda que cabe: i64::MAX é aceito (a página só vem vazia).
+        p.offset = Some(i64::MAX.to_string());
+        assert_eq!(build_query(&p).expect("i64::MAX cabe").offset, usize::try_from(i64::MAX).expect("64 bits"));
+    }
+
+    /// Achado R4: `speed` sem teto — `1e-9` congelava a reprodução (cada lote
+    /// dormia bilhões de vezes a duração) e `1e9` a transformava em rajada.
+    #[test]
+    fn velocidade_fica_entre_um_decimo_e_cem() {
+        assert_eq!(velocidade_de_reproducao(1.0), 1.0);
+        assert_eq!(velocidade_de_reproducao(2.5), 2.5);
+        assert_eq!(velocidade_de_reproducao(1e-9), 0.1);
+        assert_eq!(velocidade_de_reproducao(1e9), 100.0);
+        // Valor sem sentido volta ao padrão, não ao teto.
+        for lixo in [0.0, -3.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(velocidade_de_reproducao(lixo), 1.0, "{lixo}");
+        }
+    }
+
+    /// Achado R4: com humano na mesa, pausar a reprodução segurava o `Choice`
+    /// atrás dos eventos parados, e o prazo de 600 s corria sem a pergunta
+    /// ter chegado à tela.
+    #[test]
+    fn pause_so_vale_sem_humano_na_mesa() {
+        assert!(reproducao_pode_pausar(None), "mesa só de bots pausa");
+        assert!(!reproducao_pode_pausar(Some(0)), "com humano a reprodução não para");
+        assert!(!reproducao_pode_pausar(Some(3)));
+    }
+
+    /// Achado R4: o upgrade do `/ws/match` não conferia o `Origin`, e qualquer
+    /// página aberta no navegador podia abrir partidas (e JVMs do Forge).
+    #[test]
+    fn origem_do_upgrade_so_local_ou_tauri() {
+        let aceita = |o: Option<&str>| origem_permitida(o.map(|s| HeaderValue::from_str(s).expect("header")).as_ref());
+        for ok in [
+            None,
+            Some("http://localhost:5173"),
+            Some("http://127.0.0.1:8787"),
+            Some("https://localhost:443"),
+            Some("http://localhost"),
+            Some("http://[::1]:8787"),
+            Some("tauri://localhost"),
+            Some("http://tauri.localhost"),
+            Some("https://tauri.localhost"),
+        ] {
+            assert!(aceita(ok), "{ok:?} devia passar");
+        }
+        for ruim in [
+            "https://evil.example",
+            "http://localhost.evil.example",
+            "http://127.0.0.1.evil.example:80",
+            "http://localhost:80@evil.example",
+            "http://localhost:",
+            "http://localhost:5173/x",
+            "null",
+            "file://",
+            "ftp://localhost:21",
+            "tauri://evil",
+        ] {
+            assert!(!aceita(Some(ruim)), "{ruim} não podia passar");
+        }
+    }
+
+    /// Achado R4: canal de respostas sem limite — um cliente mandando `choice`
+    /// em laço crescia a fila sem fim. Fila cheia descarta, sem bloquear.
+    #[tokio::test]
+    async fn resposta_com_fila_cheia_e_descartada_sem_bloquear() {
+        let (out_tx, _out_rx) = mpsc::channel::<Message>(4);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Resposta>(2);
+        let mut respostas = Some(tx);
+        for seq in 0..50 {
+            encaminhar_resposta(&out_tx, &mut respostas, Resposta::Escolha { seq, index: 0 }).await;
+        }
+        assert!(respostas.is_some(), "fila cheia não é partida acabada");
+        assert_eq!(rx.try_iter().count(), 2, "só cabe o que a fila comporta");
     }
 
     #[test]
@@ -2559,6 +2733,38 @@ mod tests {
         }
         assert_eq!(textos.len(), 1, "Done fecha a reprodução sozinho: {textos:?}");
         assert!(textos[0].contains(r#""type":"done""#), "{}", textos[0]);
+    }
+
+    /// Ponta a ponta do `Origin`: página de outro site não troca de protocolo.
+    #[tokio::test]
+    async fn upgrade_de_origem_estranha_e_recusado() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::{TcpListener, TcpStream};
+
+        let state = table_state();
+        let router = Router::new().route("/ws/match", get(ws_match)).with_state(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("abrir porta efêmera");
+        let addr = listener.local_addr().expect("endereço local do listener");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        for (origem, esperado) in [("https://evil.example", "HTTP/1.1 403"), ("http://127.0.0.1:5173", "HTTP/1.1 101")] {
+            let mut stream = TcpStream::connect(addr).await.expect("conectar no servidor de teste");
+            let handshake = format!(
+                "GET /ws/match HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: {origem}\r\nUpgrade: websocket\r\n\
+                 Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            );
+            stream.write_all(handshake.as_bytes()).await.expect("mandar handshake");
+            let mut cabecalho = Vec::new();
+            let mut byte = [0u8; 1];
+            while !cabecalho.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).await.expect("ler resposta do upgrade");
+                cabecalho.push(byte[0]);
+            }
+            let texto = String::from_utf8_lossy(&cabecalho);
+            assert!(texto.starts_with(esperado), "{origem}: {texto}");
+        }
     }
 
     /// Achado 3 (revisão da ponte deckList): sem `max_message_size`, o teto

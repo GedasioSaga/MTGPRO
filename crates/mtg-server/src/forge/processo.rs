@@ -89,6 +89,35 @@ pub enum ErroForge {
     Silencio { segundos: u64 },
 }
 
+impl ErroForge {
+    /// A frase que vai para a TELA (`ServerFrame::Error`): curta, sem caminho
+    /// do disco, sem o fim do stderr da JVM e sem trecho do fio. O `Display`
+    /// completo continua indo para o log (`warn!(%erro, ...)`), que é onde
+    /// quem investiga olha.
+    pub fn para_tela(&self) -> String {
+        match self {
+            ErroForge::Indisponivel(_) => {
+                "motor do Forge indisponível nesta máquina (o motivo está no log do servidor)".to_string()
+            }
+            ErroForge::Spawn { .. } => "não consegui iniciar o motor do Forge".to_string(),
+            ErroForge::SemReady { segundos, .. } => {
+                format!("o motor do Forge não ficou pronto em {segundos} s")
+            }
+            ErroForge::Recusou { .. } => "o motor do Forge recusou a partida".to_string(),
+            ErroForge::Caiu { .. } => "o motor do Forge saiu antes de terminar a partida".to_string(),
+            ErroForge::FioQuebrado { .. } => "o motor do Forge respondeu fora do contrato".to_string(),
+            ErroForge::Silencio { segundos } => {
+                format!("o motor do Forge ficou {segundos} s sem responder")
+            }
+        }
+    }
+}
+
+/// Prazo do `java -version` que acha o Java de verdade. JVM com disco frio
+/// sobe em segundos; travada, sem prazo, segurava a thread para sempre — e é
+/// a thread do `/api/engines` e a do `start`.
+const PRAZO_JAVA_VERSION: Duration = Duration::from_secs(15);
+
 // ---------------------------------------------------------------------------
 // Onde estão o Java, o jar e o Forge
 // ---------------------------------------------------------------------------
@@ -213,9 +242,16 @@ pub fn java_de_verdade(java: &Path) -> Result<PathBuf, String> {
         return Ok(real);
     }
     let mut cmd = Command::new(java);
-    cmd.args(["-XshowSettings:properties", "-version"]).stdin(Stdio::null());
-    sem_janela(&mut cmd);
-    let saida = cmd.output().map_err(|err| format!("o Java em {} não roda: {err}", java.display()))?;
+    cmd.args(["-XshowSettings:properties", "-version"]);
+    let saida = saida_com_prazo(cmd, PRAZO_JAVA_VERSION)
+        .map_err(|err| format!("o Java em {} não roda: {err}", java.display()))?
+        .ok_or_else(|| {
+            format!(
+                "o Java em {} não respondeu em {} s ao -version",
+                java.display(),
+                PRAZO_JAVA_VERSION.as_secs()
+            )
+        })?;
     let texto = String::from_utf8_lossy(&saida.stderr);
     if !saida.status.success() {
         let primeira = texto.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
@@ -229,6 +265,67 @@ pub fn java_de_verdade(java: &Path) -> Result<PathBuf, String> {
         c.insert(java.to_path_buf(), real.clone());
     }
     Ok(real)
+}
+
+/// Roda `cmd` até o fim, com prazo. `Ok(None)`: estourou, e o processo (com
+/// a árvore) foi morto. stdout e stderr são lidos em threads próprias:
+/// esperar o fim com o pipe cheio e ninguém lendo travaria o filho no `write`.
+fn saida_com_prazo(mut cmd: Command, prazo: Duration) -> std::io::Result<Option<std::process::Output>> {
+    const PASSO: Duration = Duration::from_millis(25);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    sem_janela(&mut cmd);
+    let mut filho = cmd.spawn()?;
+    let leitores = coletar_em_thread(filho.stdout.take())
+        .and_then(|out| coletar_em_thread(filho.stderr.take()).map(|err| (out, err)));
+    let (leitor_out, leitor_err) = match leitores {
+        Ok(par) => par,
+        Err(err) => {
+            matar_e_recolher(&mut filho);
+            return Err(err);
+        }
+    };
+    let limite = Instant::now() + prazo;
+    let status = loop {
+        match filho.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < limite => thread::sleep(PASSO),
+            Ok(None) => {
+                matar_e_recolher(&mut filho);
+                return Ok(None);
+            }
+            Err(err) => {
+                matar_e_recolher(&mut filho);
+                return Err(err);
+            }
+        }
+    };
+    // Thread de leitura que entrou em pânico perde só a saída, não o status.
+    let stdout = leitor_out.join().unwrap_or_default();
+    let stderr = leitor_err.join().unwrap_or_default();
+    Ok(Some(std::process::Output { status, stdout, stderr }))
+}
+
+/// Lê `fonte` até o fim numa thread. `None` vira saída vazia.
+fn coletar_em_thread<R: Read + Send + 'static>(
+    fonte: Option<R>,
+) -> std::io::Result<thread::JoinHandle<Vec<u8>>> {
+    thread::Builder::new().name("forge-saida".into()).spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut f) = fonte {
+            let _ = f.read_to_end(&mut buf);
+        }
+        buf
+    })
+}
+
+/// Mata o filho com a árvore e recolhe. Erro de `kill` é o filho já ter
+/// saído; o `wait` recolhe do mesmo jeito.
+fn matar_e_recolher(filho: &mut Child) {
+    if matches!(filho.try_wait(), Ok(None)) {
+        matar_arvore(filho.id());
+        let _ = filho.kill();
+    }
+    let _ = filho.wait();
 }
 
 /// `java.home` na saída de `-XshowSettings:properties` (vai para o stderr).
@@ -413,8 +510,35 @@ impl ProcessoForge {
 
     /// Espera o `ready`, que tem de ser a PRIMEIRA linha. Estourou o prazo:
     /// mata a JVM e devolve o erro com o fim do stderr.
-    pub fn esperar_ready(&mut self, prazo: Duration) -> Result<InfoReady, ErroForge> {
-        match self.linhas.recv_timeout(prazo) {
+    ///
+    /// `cancelado` é conferido a cada tique: o cliente que fecha a aba durante
+    /// a subida da JVM devolve `Ok(None)` na hora, em vez de deixar o Java
+    /// vivo até o fim do prazo (60 s). Quem chama solta o processo, e o
+    /// `Drop` o mata.
+    pub fn esperar_ready(
+        &mut self,
+        prazo: Duration,
+        cancelado: impl Fn() -> bool,
+    ) -> Result<Option<InfoReady>, ErroForge> {
+        const TIQUE_READY: Duration = Duration::from_millis(250);
+        let limite = Instant::now() + prazo;
+        loop {
+            let resta = limite.saturating_duration_since(Instant::now());
+            match self.linhas.recv_timeout(resta.min(TIQUE_READY)) {
+                Err(RecvTimeoutError::Timeout) if cancelado() => return Ok(None),
+                Err(RecvTimeoutError::Timeout) if Instant::now() < limite => continue,
+                outro => return self.primeira_linha(outro, prazo).map(Some),
+            }
+        }
+    }
+
+    /// O que a primeira linha (ou a falta dela) diz sobre a subida da ponte.
+    fn primeira_linha(
+        &mut self,
+        lida: Result<LinhaLida, RecvTimeoutError>,
+        prazo: Duration,
+    ) -> Result<InfoReady, ErroForge> {
+        match lida {
             Ok(LinhaLida::Quadro(quadro)) => match *quadro {
                 QuadroPonte::Ready(info) => Ok(info),
                 QuadroPonte::Error { message } => {
@@ -773,6 +897,66 @@ mod tests {
         assert!(motivo.contains("não roda") || motivo.contains("falhou"), "{motivo}");
         let em_cache = JAVA_REAL.get().and_then(|c| c.lock().ok().map(|c| c.contains_key(&falso)));
         assert_ne!(em_cache, Some(true), "erro não pode ficar guardado");
+    }
+
+    /// Achado R4: a frase da tela não leva caminho, stderr nem trecho de fio.
+    #[test]
+    fn para_tela_nao_vaza_caminho_nem_stderr() {
+        let caminho = "C:\\Users\\fulano\\jdk\\bin\\java.exe";
+        let erros = [
+            ErroForge::Indisponivel(format!("MTG_JAVA aponta para {caminho}, que não existe")),
+            ErroForge::Spawn { programa: caminho.to_string(), fonte: std::io::Error::other("negado") },
+            ErroForge::SemReady { segundos: 60, cauda: format!("\nÚltimas linhas do Forge:\n{caminho}") },
+            ErroForge::Recusou { mensagem: format!("falta {caminho}"), cauda: String::new() },
+            ErroForge::Caiu { cauda: format!("\n{caminho}") },
+            ErroForge::FioQuebrado { erro: "json".to_string(), trecho: caminho.to_string() },
+            ErroForge::Silencio { segundos: 120 },
+        ];
+        for erro in &erros {
+            let tela = erro.para_tela();
+            assert!(!tela.contains("C:\\") && !tela.contains("fulano"), "{erro:?} vazou: {tela}");
+            assert!(tela.contains("Forge"), "{tela}");
+            assert!(erro.to_string().contains("C:\\") || matches!(erro, ErroForge::Silencio { .. }), "o log continua completo");
+        }
+    }
+
+    /// Achado R4: `java -version` sem prazo segurava a thread para sempre se
+    /// o Java travasse. Com prazo, o processo é morto e a resposta é `None`.
+    #[test]
+    fn processo_com_prazo_e_morto_quando_estoura() {
+        #[cfg(windows)]
+        let cmd = {
+            let mut c = Command::new("powershell");
+            c.args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"]);
+            c
+        };
+        #[cfg(not(windows))]
+        let cmd = {
+            let mut c = Command::new("sleep");
+            c.arg("30");
+            c
+        };
+        let t0 = Instant::now();
+        let saida = saida_com_prazo(cmd, Duration::from_millis(500)).expect("o processo sobe");
+        assert!(saida.is_none(), "estourou o prazo: não há saída");
+        assert!(t0.elapsed() < Duration::from_secs(10), "esperou o processo inteiro: {:?}", t0.elapsed());
+
+        // Caminho feliz: o processo acaba dentro do prazo e a saída vem.
+        #[cfg(windows)]
+        let cmd = {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "echo oi 1>&2"]);
+            c
+        };
+        #[cfg(not(windows))]
+        let cmd = {
+            let mut c = Command::new("sh");
+            c.args(["-c", "echo oi 1>&2"]);
+            c
+        };
+        let saida = saida_com_prazo(cmd, Duration::from_secs(10)).expect("o processo sobe").expect("terminou no prazo");
+        assert!(saida.status.success());
+        assert!(String::from_utf8_lossy(&saida.stderr).contains("oi"));
     }
 
     /// O defeito do lançador `javapath`, reproduzido sem Java: `cmd` sobe um
