@@ -39,6 +39,25 @@ export interface DesempenhoDeFormato {
   vitoriasDoCampeao: number
 }
 
+/**
+ * O desempenho do USUÁRIO, e só dele: as partidas em que ele sentou num
+ * assento (`AssentoRegistrado.humano`).
+ *
+ * É o único aproveitamento global que significa alguma coisa. Somado sobre
+ * todos os assentos, todo jogo decidido dá uma vitória e N−1 derrotas, e o
+ * número sairia 1/N sempre — 50% em todo duelo de bots, por construção.
+ */
+export interface DesempenhoDoJogador {
+  /** Partidas registradas com um assento do usuário. */
+  jogadas: number
+  vitorias: number
+  derrotas: number
+  /** Das jogadas, as que tiveram vencedor. Denominador do aproveitamento. */
+  decididas: number
+  /** 0..1 sobre `decididas`; `null` quando nenhuma foi decidida. */
+  aproveitamento: number | null
+}
+
 export interface ResumoDoPerfil {
   total: number
   decididos: number
@@ -52,6 +71,7 @@ export interface ResumoDoPerfil {
   formatos: DesempenhoDeFormato[]
   /** O melhor baralho da estante, ou `null` se nada foi decidido ainda. */
   destaque: DesempenhoDeBaralho | null
+  jogador: DesempenhoDoJogador
 }
 
 export function resumirHistorico(partidas: readonly PartidaRegistrada[]): ResumoDoPerfil {
@@ -68,6 +88,36 @@ export function resumirHistorico(partidas: readonly PartidaRegistrada[]): Resumo
     baralhos,
     formatos,
     destaque: baralhos.find((b) => b.aproveitamento !== null) ?? null,
+    jogador: desempenhoDoJogador(partidas),
+  }
+}
+
+/** O índice do assento do usuário nesta partida, ou `null` se só jogaram bots
+ *  (ou se o registro é anterior ao campo `humano`). */
+export function assentoDoJogador(partida: PartidaRegistrada): number | null {
+  const indice = partida.assentos.findIndex((a) => a.humano === true)
+  return indice === -1 ? null : indice
+}
+
+function desempenhoDoJogador(partidas: readonly PartidaRegistrada[]): DesempenhoDoJogador {
+  let jogadas = 0
+  let vitorias = 0
+  let derrotas = 0
+  for (const partida of partidas) {
+    const meu = assentoDoJogador(partida)
+    if (meu === null) continue
+    jogadas += 1
+    if (partida.encerramento !== 'vitoria') continue
+    if (partida.vencedor === meu) vitorias += 1
+    else derrotas += 1
+  }
+  const decididas = vitorias + derrotas
+  return {
+    jogadas,
+    vitorias,
+    derrotas,
+    decididas,
+    aproveitamento: decididas === 0 ? null : vitorias / decididas,
   }
 }
 

@@ -1,5 +1,7 @@
-import { outcomeWinner } from '../../types/protocol'
-import type { Outcome } from '../../types/protocol'
+// Extensão explícita no import de VALOR: é o que deixa `node --test
+// --experimental-strip-types` carregar este módulo sem o bundler.
+import { outcomeWinner } from '../../types/protocol.ts'
+import type { Outcome } from '../../types/protocol.ts'
 import type { TableSetup } from '../../state/matchStore'
 
 /**
@@ -33,6 +35,13 @@ export interface AssentoRegistrado {
   bot: string
   /** CR 903.3 — só em Commander, e só quando o assento declarou um. */
   commander?: string
+  /**
+   * Quem sentou aqui foi o usuário (`SeatFrame.human`). Só aparece quando é
+   * verdade, e só em partidas gravadas depois de 11/10/2026: registro antigo
+   * sem o campo não diz que ninguém jogou — diz que não se sabe. Por isso a
+   * tela só fala em Vitória/Derrota quando o campo está presente.
+   */
+  humano?: true
 }
 
 /** Como a partida acabou. `inconcluso` é o motor parando sem decidir. */
@@ -158,6 +167,7 @@ export function registrarFimDePartida(fim: FimDePartida): PartidaRegistrada | nu
         nome: fim.playerNames[indice] ?? deck,
         bot: assento.bot,
         ...(assento.commander ? { commander: assento.commander } : {}),
+        ...(assento.human === true ? { humano: true as const } : {}),
       }
     }),
     semente: fim.setup.seed,
@@ -223,5 +233,10 @@ function partidaValida(valor: unknown): valor is PartidaRegistrada {
 function assentoValido(valor: unknown): boolean {
   if (typeof valor !== 'object' || valor === null) return false
   const a = valor as AssentoRegistrado
-  return typeof a.deck === 'string' && typeof a.nome === 'string' && typeof a.bot === 'string'
+  return (
+    typeof a.deck === 'string' &&
+    typeof a.nome === 'string' &&
+    typeof a.bot === 'string' &&
+    (a.humano === undefined || a.humano === true)
+  )
 }

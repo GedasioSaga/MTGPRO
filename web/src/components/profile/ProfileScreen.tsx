@@ -1,31 +1,50 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import { VoltarAoMenu } from '../nav/VoltarAoMenu'
+import { fetchDecks } from '../../net/api'
+import {
+  Botao,
+  Brasas,
+  FundoAurora,
+  PainelVidro,
+  TopoDeTela,
+  estiloCascata,
+} from '../../design/moderno'
 import { lerHistorico, limparHistorico } from './historico'
 import type { PartidaRegistrada } from './historico'
 import { resumirHistorico } from './resumo'
+import { mapaDeCores } from './perfilVisual'
 import { PainelDeResumo } from './PainelDeResumo'
 import { TabelaDeBaralhos } from './TabelaDeBaralhos'
-import { TabelaDeFormatos } from './TabelaDeFormatos'
+import { CartoesDeFormato } from './CartoesDeFormato'
 import { ListaDePartidas } from './ListaDePartidas'
 import { PerfilVazio } from './PerfilVazio'
 import './profile.css'
 
 /**
- * Profile: histórico de partidas, desempenho por baralho e estatísticas.
+ * Perfil: histórico de partidas, desempenho por baralho e estatísticas.
  *
  * Quem grava é a store da mesa, no instante em que o `done` do motor fecha a
- * fila (ver `registrarFimDePartida`). Esta tela só LÊ — nada aqui vai ao
- * servidor, e por isso ela abre instantânea e funciona com o motor fora do ar.
+ * fila (ver `registrarFimDePartida`). Esta tela só LÊ o histórico, que mora no
+ * navegador — por isso ela abre instantânea e funciona com o motor fora do ar.
+ *
+ * A única ida ao servidor é enfeite opcional: `GET /api/decks` dá a identidade
+ * de cor de cada baralho, desenhada em pontos de mana. Sem resposta, os pontos
+ * simplesmente não aparecem; número nenhum depende dela.
  *
  * A leitura acontece uma vez, na montagem, e é isso que se quer: a tela é
  * alcançada a partir do menu, então nenhuma partida pode terminar enquanto ela
  * estiver em cena. Assinar o depósito seria maquinário para um evento que não
  * pode acontecer.
  *
- * Nenhuma sobreposição é aberta aqui, então o `Escape` continua sendo do botão
- * de voltar — daí a chamada nua `<VoltarAoMenu onBack={onBack} foco />`.
+ * Nenhuma sobreposição é aberta aqui, então o `Escape` continua sendo da
+ * pílula de voltar (`TopoDeTela` usa o próprio `VoltarAoMenu`).
  */
+
+/** Índices da entrada em cascata: cabeçalho 0, fichas 1–4, depois os painéis. */
+const CASCATA_PAINEIS = 5
+const CASCATA_PARTIDAS = 7
+
+const SEM_CORES: ReadonlyMap<string, readonly string[]> = new Map()
 
 export interface ProfileScreenProps {
   onBack: () => void
@@ -33,6 +52,10 @@ export interface ProfileScreenProps {
 
 export function ProfileScreen({ onBack }: ProfileScreenProps): ReactElement {
   const [partidas, setPartidas] = useState<PartidaRegistrada[]>(() => lerHistorico())
+  // Distingue o vazio de abertura do vazio que o usuário acabou de criar: só
+  // o segundo precisa recolher o foco do botão que sumiu.
+  const [apagou, setApagou] = useState(false)
+  const cores = useCoresDosBaralhos(partidas.length > 0)
   const resumo = useMemo(() => resumirHistorico(partidas), [partidas])
   // O depósito guarda em ordem cronológica; a tela lê ao contrário.
   const recentes = useMemo(() => [...partidas].reverse(), [partidas])
@@ -40,62 +63,113 @@ export function ProfileScreen({ onBack }: ProfileScreenProps): ReactElement {
   function apagar(): void {
     limparHistorico()
     setPartidas([])
+    setApagou(true)
   }
+
+  const vazio = partidas.length === 0
 
   return (
     <section
-      className="fixed inset-0 z-[100] overflow-y-auto bg-surface-void px-8 py-6"
-      aria-label="Profile"
+      className="mod-tela fixed inset-0 z-[100]"
+      aria-labelledby="perfil-titulo"
     >
-      <header className="flex flex-wrap items-center gap-6">
-        <VoltarAoMenu onBack={onBack} foco />
-        <h1 className="caps text-[20px] tracking-wide-caps text-ink-strong">Profile</h1>
-        <p className="perfil-legenda">
-          {partidas.length === 0
-            ? 'histórico local desta máquina'
-            : `${partidas.length} ${partidas.length === 1 ? 'partida registrada' : 'partidas registradas'} nesta máquina`}
-        </p>
-      </header>
+      <FundoAurora intensidade={0.6} />
+      <Brasas quantidade={14} semente={53} />
 
-      {partidas.length === 0 ? (
-        <PerfilVazio />
-      ) : (
-        <div className="perfil-corpo">
-          <PainelDeResumo resumo={resumo} />
+      <div className="perfil-rolagem">
+        <div className="perfil-conteudo">
+          <TopoDeTela
+            titulo="Perfil"
+            tituloId="perfil-titulo"
+            subtitulo={
+              vazio
+                ? 'histórico local desta máquina'
+                : `${partidas.length} ${partidas.length === 1 ? 'partida registrada' : 'partidas registradas'} nesta máquina`
+            }
+            onVoltar={onBack}
+            focoVoltar
+            className="mod-entrada"
+          />
 
-          <Secao titulo="Por baralho">
-            <TabelaDeBaralhos baralhos={resumo.baralhos} />
-          </Secao>
+          {vazio ? (
+            <PerfilVazio onVoltar={onBack} focar={apagou} />
+          ) : (
+            <>
+              <PainelDeResumo resumo={resumo} cores={cores} />
 
-          <Secao titulo="Por formato">
-            <TabelaDeFormatos formatos={resumo.formatos} />
-          </Secao>
+              <div className="perfil-paineis">
+                <Painel titulo="Por baralho" cascata={CASCATA_PAINEIS}>
+                  <TabelaDeBaralhos
+                    baralhos={resumo.baralhos}
+                    cores={cores}
+                    cascataInicial={CASCATA_PAINEIS + 1}
+                  />
+                </Painel>
 
-          <Secao titulo="Últimas partidas" acao={<ApagarHistorico onApagar={apagar} />}>
-            <ListaDePartidas partidas={recentes} />
-          </Secao>
+                <Painel titulo="Por formato" cascata={CASCATA_PAINEIS + 1}>
+                  <CartoesDeFormato
+                    formatos={resumo.formatos}
+                    cascataInicial={CASCATA_PAINEIS + 2}
+                  />
+                </Painel>
+              </div>
+
+              <section className="perfil-partidas" aria-labelledby="perfil-partidas-titulo">
+                <div className="perfil-partidas__cabeca mod-entrada" style={estiloCascata(CASCATA_PARTIDAS)}>
+                  <h2 id="perfil-partidas-titulo" className="mod-titulo-secao">
+                    Últimas partidas
+                  </h2>
+                  <ApagarHistorico onApagar={apagar} />
+                </div>
+                <ListaDePartidas partidas={recentes} cascataInicial={CASCATA_PARTIDAS + 1} />
+              </section>
+            </>
+          )}
         </div>
-      )}
+      </div>
     </section>
   )
 }
 
-interface SecaoProps {
+/**
+ * Identidade de cor por deck, de `GET /api/decks`. Só pergunta quando há o que
+ * colorir; falha (motor fora do ar, modo de demonstração) deixa o mapa vazio.
+ */
+function useCoresDosBaralhos(ativo: boolean): ReadonlyMap<string, readonly string[]> {
+  const [cores, setCores] = useState<ReadonlyMap<string, readonly string[]>>(SEM_CORES)
+
+  useEffect(() => {
+    if (!ativo) return
+    const controle = new AbortController()
+    fetchDecks(controle.signal)
+      .then((decks) => setCores(mapaDeCores(decks)))
+      .catch(() => {
+        // Sem servidor não há cor a mostrar, e não há o que avisar: os pontos
+        // são enfeite, e o histórico inteiro continua na tela.
+      })
+    return () => controle.abort()
+  }, [ativo])
+
+  return cores
+}
+
+interface PainelProps {
   titulo: string
-  acao?: ReactNode
+  cascata: number
   children: ReactNode
 }
 
-function Secao({ titulo, acao, children }: SecaoProps) {
+function Painel({ titulo, cascata, children }: PainelProps) {
   return (
-    <section className="perfil-secao" aria-label={titulo}>
-      <div className="perfil-secao__cabeca">
-        <h2 className="caps text-hud text-ink-muted">{titulo}</h2>
-        <span className="perfil-secao__regua rule-soft" aria-hidden="true" />
-        {acao}
-      </div>
+    <PainelVidro
+      elemento="section"
+      className="perfil-painel mod-entrada"
+      style={estiloCascata(cascata)}
+      aria-label={titulo}
+    >
+      <h2 className="perfil-painel__titulo mod-titulo-secao">{titulo}</h2>
       {children}
-    </section>
+    </PainelVidro>
   )
 }
 
@@ -109,8 +183,9 @@ function ApagarHistorico({ onApagar }: { onApagar: () => void }) {
   const [armado, setArmado] = useState(false)
 
   return (
-    <button
-      type="button"
+    <Botao
+      variante="perigo"
+      tamanho="compacto"
       className="perfil-apagar"
       data-armado={armado}
       onBlur={() => setArmado(false)}
@@ -124,6 +199,6 @@ function ApagarHistorico({ onApagar }: { onApagar: () => void }) {
       }}
     >
       {armado ? 'Confirmar: apagar tudo' : 'Apagar histórico'}
-    </button>
+    </Botao>
   )
 }
