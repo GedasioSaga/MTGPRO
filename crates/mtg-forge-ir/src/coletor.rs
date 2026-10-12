@@ -1,0 +1,122 @@
+//! Estado que a tradução de UMA face carrega de regra em regra.
+//!
+//! Dois escopos convivem aqui e não podem se misturar:
+//!
+//! - **da face**: peças usadas (é por elas que o portão mede e libera) e SVars
+//!   já referenciadas (SVar de habilidade que ninguém referenciou recusa);
+//! - **da habilidade**: a lista de alvos. Cada `ValidTgts$` em qualquer elo da
+//!   cadeia empilha um `TargetSpec` na ordem em que aparece, e `Defined$
+//!   Targeted` aponta para o alvo mais recente — o do elo pai, que é como o
+//!   Forge resolve. [`Coletor::fechar_habilidade`] entrega a lista e zera.
+use std::collections::{BTreeMap, BTreeSet};
+
+use mtg_core::ir::{target_slot_count, TargetKind, TargetSpec};
+
+use crate::recusa::Recusa;
+use crate::script::Svar;
+
+/// Que tipo de coisa o último alvo escolhe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alcance {
+    Jogador,
+    Objeto,
+    ObjetoOuJogador,
+}
+
+#[derive(Debug)]
+pub struct Coletor<'s> {
+    /// Nome da face, para trocar `CARDNAME` no texto exibido.
+    pub nome: &'s str,
+    svars: &'s BTreeMap<String, Svar>,
+    pecas: BTreeSet<String>,
+    svars_usadas: BTreeSet<String>,
+    alvos: Vec<TargetSpec>,
+    ultimo_alvo: Option<(u8, Alcance)>,
+}
+
+impl<'s> Coletor<'s> {
+    pub fn new(nome: &'s str, svars: &'s BTreeMap<String, Svar>) -> Coletor<'s> {
+        Coletor {
+            nome,
+            svars,
+            pecas: BTreeSet::new(),
+            svars_usadas: BTreeSet::new(),
+            alvos: Vec::new(),
+            ultimo_alvo: None,
+        }
+    }
+
+    pub fn peca(&mut self, peca: impl Into<String>) {
+        self.pecas.insert(peca.into());
+    }
+
+    pub fn pecas(&self) -> &BTreeSet<String> {
+        &self.pecas
+    }
+
+    pub fn into_pecas(self) -> BTreeSet<String> {
+        self.pecas
+    }
+
+    /// SVar pelo nome, marcando-a como referenciada.
+    pub fn svar(&mut self, nome: &str) -> Option<&'s Svar> {
+        let s = self.svars.get(nome)?;
+        self.svars_usadas.insert(nome.to_string());
+        Some(s)
+    }
+
+    pub fn svar_usada(&self, nome: &str) -> bool {
+        self.svars_usadas.contains(nome)
+    }
+
+    /// Empilha um alvo e devolve a posição dele em `ctx.targets`.
+    pub fn novo_alvo(&mut self, kind: TargetKind, descricao: String) -> Result<u8, Recusa> {
+        let alcance = match &kind {
+            TargetKind::Player(_) => Alcance::Jogador,
+            TargetKind::Object(_) => Alcance::Objeto,
+            TargetKind::ObjectOrPlayer(_, _) => Alcance::ObjetoOuJogador,
+            TargetKind::SpellOnStack(_) => {
+                return Err(Recusa::new("Base:Spell", "alvo na pilha: sem regra no tradutor ainda"));
+            }
+        };
+        let posicao = u8::try_from(target_slot_count(&self.alvos))
+            .map_err(|_| Recusa::new("Alvos:quantidade", "mais de 255 posições de alvo"))?;
+        self.alvos.push(TargetSpec::single(kind, descricao));
+        self.ultimo_alvo = Some((posicao, alcance));
+        Ok(posicao)
+    }
+
+    pub fn ultimo_alvo(&self) -> Option<(u8, Alcance)> {
+        self.ultimo_alvo
+    }
+
+    /// Entrega os alvos da habilidade que acabou e prepara a próxima.
+    pub fn fechar_habilidade(&mut self) -> Vec<TargetSpec> {
+        self.ultimo_alvo = None;
+        std::mem::take(&mut self.alvos)
+    }
+
+    /// Texto exibido: descrição do Forge com o nome no lugar de `CARDNAME`.
+    pub fn texto(&self, descricao: Option<&str>) -> String {
+        descricao.unwrap_or_default().replace("CARDNAME", self.nome).replace("NICKNAME", self.nome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use mtg_core::ir::PlayerRef;
+
+    #[test]
+    fn alvos_sao_por_habilidade_e_em_ordem() {
+        let svars = BTreeMap::new();
+        let mut c = Coletor::new("X", &svars);
+        assert_eq!(c.novo_alvo(TargetKind::Player(PlayerRef::Each), "a".into()).unwrap(), 0);
+        assert_eq!(c.novo_alvo(TargetKind::Player(PlayerRef::Opponents), "b".into()).unwrap(), 1);
+        assert_eq!(c.ultimo_alvo(), Some((1, Alcance::Jogador)));
+        assert_eq!(c.fechar_habilidade().len(), 2);
+        assert_eq!(c.ultimo_alvo(), None, "a habilidade seguinte não herda alvo");
+        assert_eq!(c.novo_alvo(TargetKind::Player(PlayerRef::Each), "c".into()).unwrap(), 0);
+    }
+}

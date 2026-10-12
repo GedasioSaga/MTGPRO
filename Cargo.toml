@@ -10,6 +10,7 @@ members = [
     "crates/mtg-script",
     "crates/mtg-server",
     "crates/mtg-import",
+    "crates/mtg-forge-ir",
 ]
 
 [workspace.package]
@@ -27,6 +28,7 @@ mtg-db    = { path = "crates/mtg-db" }
 mtg-oracle = { path = "crates/mtg-oracle" }
 mtg-script = { path = "crates/mtg-script" }
 mtg-import = { path = "crates/mtg-import" }
+mtg-forge-ir = { path = "crates/mtg-forge-ir" }
 
 serde      = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

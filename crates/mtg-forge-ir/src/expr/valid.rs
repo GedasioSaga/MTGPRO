@@ -1,0 +1,372 @@
+//! `ValidTgts$ Creature.nonBlack+YouCtrl,Planeswalker` e afins.
+//!
+//! Gramática que o Forge usa: alternativas separadas por `,`; cada alternativa é
+//! `Base[.prop+prop...]`. A base é tipo de carta, `Permanent`, ou um dos alvos
+//! especiais `Any`, `Player`, `Opponent`.
+//!
+//! A forma de saída IMITA o compilador (medido no `definition` do gabarito):
+//! "any target" é `ObjectOrPlayer(Or[Creature, Planeswalker], Each)`; quem
+//! controla vai em `owner_scope` (`YouCtrl` → You; `OppCtrl` e `YouDontCtrl` →
+//! Opponents), não em `Filter::ControlledBy`. A ordem dentro de `And` não
+//! importa: o portão a normaliza (o próprio compilador não é consistente nela).
+use mtg_core::ir::{Filter, Keyword, PlayerRef, Selector, TargetKind, ZoneScope};
+use mtg_core::mana::Color;
+use mtg_core::types::{CardType, Supertype};
+
+use crate::coletor::Coletor;
+use crate::recusa::Recusa;
+
+/// Alvo traduzido: o tipo e o texto que a UI mostra.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Escolha {
+    pub kind: TargetKind,
+    pub descricao: String,
+}
+
+/// `ValidTgts$` inteiro → tipo de alvo.
+pub fn alvo(valid: &str, prompt: Option<&str>, col: &mut Coletor) -> Result<Escolha, Recusa> {
+    let alternativas: Vec<&str> = valid.split(',').map(str::trim).collect();
+    if alternativas.contains(&"Any") {
+        if alternativas.len() != 1 {
+            return Err(Recusa::new("Valid:Any", format!("'Any' combinado com outra base: '{valid}'")));
+        }
+        col.peca("Valid:Any");
+        let sel = Selector::battlefield(Filter::Or(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::HasType(CardType::Planeswalker),
+        ]));
+        let descricao = descricao(prompt, "any target");
+        return Ok(Escolha { kind: TargetKind::ObjectOrPlayer(sel, PlayerRef::Each), descricao });
+    }
+
+    let mut jogador: Option<PlayerRef> = None;
+    let mut filtros: Vec<Filter> = Vec::new();
+    let mut dono: Option<Option<PlayerRef>> = None;
+    for alt in &alternativas {
+        let quem = match *alt {
+            "Player" => Some(PlayerRef::Each),
+            "Opponent" => Some(PlayerRef::Opponents),
+            _ => None,
+        };
+        if let Some(pr) = quem {
+            if jogador.is_some() {
+                return Err(Recusa::new("Valid:Player", format!("duas bases de jogador em '{valid}'")));
+            }
+            col.peca(format!("Valid:{alt}"));
+            jogador = Some(pr);
+            continue;
+        }
+        let (f, d) = filtro_de_objeto(alt, col)?;
+        // Um `Selector` só tem um `owner_scope`: alternativas com donos
+        // diferentes não cabem num alvo só.
+        if dono.as_ref().is_some_and(|anterior| *anterior != d) {
+            return Err(Recusa::new("Valid:controlador", format!("alternativas com controladores diferentes em '{valid}'")));
+        }
+        dono = Some(d);
+        filtros.push(f);
+    }
+
+    let padrao = format!("target {}", alternativas.join(" or ").to_lowercase());
+    let descricao = descricao(prompt, &padrao);
+    let selector = |filtros: Vec<Filter>, dono: Option<PlayerRef>| Selector {
+        zone: ZoneScope::Battlefield,
+        filter: if filtros.len() == 1 { filtros.into_iter().next().unwrap_or(Filter::Any) } else { Filter::Or(filtros) },
+        owner_scope: dono,
+        max: None,
+    };
+    let kind = match (jogador, filtros.is_empty()) {
+        (Some(pr), true) => TargetKind::Player(pr),
+        (None, false) => TargetKind::Object(selector(filtros, dono.flatten())),
+        (Some(pr), false) => TargetKind::ObjectOrPlayer(selector(filtros, dono.flatten()), pr),
+        (None, true) => return Err(Recusa::new("Valid:vazio", "ValidTgts$ sem base")),
+    };
+    Ok(Escolha { kind, descricao })
+}
+
+fn descricao(prompt: Option<&str>, padrao: &str) -> String {
+    match prompt.map(str::trim) {
+        Some(p) if !p.is_empty() => {
+            let p = p.strip_prefix("Select ").unwrap_or(p);
+            p.to_string()
+        }
+        _ => padrao.to_string(),
+    }
+}
+
+/// Uma alternativa de objeto: `Creature.nonBlack+YouCtrl` → filtro e dono.
+pub fn filtro_de_objeto(expr: &str, col: &mut Coletor) -> Result<(Filter, Option<PlayerRef>), Recusa> {
+    let (base, props) = match expr.split_once('.') {
+        Some((b, p)) => (b.trim(), Some(p)),
+        None => (expr.trim(), None),
+    };
+    let mut filtros: Vec<Filter> = Vec::new();
+    match base {
+        "Permanent" => {}
+        b => match tipo_de_carta(b) {
+            Some(t) if t != CardType::Battle && !t.is_spell_only() => filtros.push(Filter::HasType(t)),
+            _ => return Err(Recusa::sem_regra(format!("Valid:{b}"))),
+        },
+    }
+    col.peca(format!("Valid:{base}"));
+    let mut dono: Option<PlayerRef> = None;
+    for prop in props.into_iter().flat_map(|p| p.split('+')) {
+        let prop = prop.trim();
+        match propriedade(prop)? {
+            Prop::Filtro(f) => filtros.push(f),
+            Prop::Dono(d) => {
+                if dono.is_some() {
+                    return Err(Recusa::new(format!("Prop:{prop}"), "dois controladores na mesma alternativa"));
+                }
+                dono = Some(d);
+            }
+        }
+        col.peca(nome_da_peca(prop));
+    }
+    let filtro = match filtros.len() {
+        0 => Filter::Any,
+        1 => filtros.into_iter().next().unwrap_or(Filter::Any),
+        _ => Filter::And(filtros),
+    };
+    Ok((filtro, dono))
+}
+
+enum Prop {
+    Filtro(Filter),
+    Dono(PlayerRef),
+}
+
+/// Nome da peça no vocabulário do mapeamento: comparações viram `<cmp>N`.
+fn nome_da_peca(prop: &str) -> String {
+    for campo in ["power", "toughness", "cmc"] {
+        if let Some(resto) = prop.strip_prefix(campo) {
+            if comparacao(resto).is_some() {
+                return format!("Prop:{campo}<cmp>N");
+            }
+        }
+    }
+    format!("Prop:{prop}")
+}
+
+fn propriedade(prop: &str) -> Result<Prop, Recusa> {
+    let f = match prop {
+        "YouCtrl" => return Ok(Prop::Dono(PlayerRef::You)),
+        "OppCtrl" | "YouDontCtrl" => return Ok(Prop::Dono(PlayerRef::Opponents)),
+        "Other" => Filter::IsOther,
+        "attacking" => Filter::Attacking,
+        "blocking" => Filter::Blocking,
+        "tapped" => Filter::Tapped,
+        "untapped" => Filter::Untapped,
+        "token" => Filter::Token,
+        "nonToken" | "!token" => Filter::NonToken,
+        "Basic" => Filter::HasSupertype(Supertype::Basic),
+        "nonBasic" => Filter::Not(Box::new(Filter::HasSupertype(Supertype::Basic))),
+        "Legendary" => Filter::HasSupertype(Supertype::Legendary),
+        "nonLegendary" => Filter::Not(Box::new(Filter::HasSupertype(Supertype::Legendary))),
+        "Colorless" => Filter::Colorless,
+        "MultiColor" => Filter::Multicolored,
+        outra => return outra_propriedade(outra),
+    };
+    Ok(Prop::Filtro(f))
+}
+
+fn outra_propriedade(prop: &str) -> Result<Prop, Recusa> {
+    if let Some(c) = cor(prop) {
+        return Ok(Prop::Filtro(Filter::HasColor(c)));
+    }
+    if let Some(resto) = prop.strip_prefix("non") {
+        if let Some(c) = cor(resto) {
+            return Ok(Prop::Filtro(Filter::Not(Box::new(Filter::HasColor(c)))));
+        }
+        if let Some(t) = tipo_de_carta(resto) {
+            return Ok(Prop::Filtro(Filter::Not(Box::new(Filter::HasType(t)))));
+        }
+    }
+    if let Some(resto) = prop.strip_prefix("without") {
+        if let Some(k) = palavra_chave(resto) {
+            return Ok(Prop::Filtro(Filter::Not(Box::new(Filter::HasKeyword(k)))));
+        }
+    } else if let Some(resto) = prop.strip_prefix("with") {
+        if let Some(k) = palavra_chave(resto) {
+            return Ok(Prop::Filtro(Filter::HasKeyword(k)));
+        }
+    }
+    if let Some(f) = comparacao_de_campo(prop)? {
+        return Ok(Prop::Filtro(f));
+    }
+    Err(Recusa::sem_regra(format!("Prop:{prop}")))
+}
+
+/// `powerGE4`, `toughnessLE2`, `cmcEQ3`. `None` quando não é comparação.
+fn comparacao_de_campo(prop: &str) -> Result<Option<Filter>, Recusa> {
+    let recusa = || Recusa::new(nome_da_peca(prop), format!("comparação '{prop}' sem forma no IR"));
+    if let Some(resto) = prop.strip_prefix("power") {
+        let Some((op, n)) = comparacao(resto) else { return Ok(None) };
+        return pt_filtro(op, n, Filter::PowerAtLeast, Filter::PowerAtMost).map(Some).ok_or_else(recusa);
+    }
+    if let Some(resto) = prop.strip_prefix("toughness") {
+        let Some((op, n)) = comparacao(resto) else { return Ok(None) };
+        return pt_filtro(op, n, Filter::ToughnessAtLeast, Filter::ToughnessAtMost).map(Some).ok_or_else(recusa);
+    }
+    if let Some(resto) = prop.strip_prefix("cmc") {
+        let Some((op, n)) = comparacao(resto) else { return Ok(None) };
+        let n = u32::try_from(n).map_err(|_| recusa())?;
+        let f = match op {
+            "GE" => Filter::ManaValueAtLeast(n),
+            "LE" => Filter::ManaValueAtMost(n),
+            "EQ" => Filter::ManaValueExactly(n),
+            "GT" => Filter::ManaValueAtLeast(n.checked_add(1).ok_or_else(recusa)?),
+            "LT" => Filter::ManaValueAtMost(n.checked_sub(1).ok_or_else(recusa)?),
+            _ => return Err(recusa()),
+        };
+        return Ok(Some(f));
+    }
+    Ok(None)
+}
+
+fn pt_filtro(op: &str, n: i32, pelo_menos: fn(i32) -> Filter, no_maximo: fn(i32) -> Filter) -> Option<Filter> {
+    match op {
+        "GE" => Some(pelo_menos(n)),
+        "LE" => Some(no_maximo(n)),
+        "GT" => n.checked_add(1).map(pelo_menos),
+        "LT" => n.checked_sub(1).map(no_maximo),
+        // P/T exato não tem filtro próprio no IR; recusar é mais honesto que
+        // montar um And que o compilador nunca escreve.
+        _ => None,
+    }
+}
+
+/// "GE4" → ("GE", 4). Só número literal: `GEX` (variável) não é comparação fixa.
+fn comparacao(resto: &str) -> Option<(&str, i32)> {
+    let op = resto.get(..2)?;
+    if !matches!(op, "GE" | "LE" | "GT" | "LT" | "EQ") {
+        return None;
+    }
+    resto.get(2..)?.parse::<i32>().ok().map(|n| (op, n))
+}
+
+fn cor(nome: &str) -> Option<Color> {
+    match nome {
+        "White" => Some(Color::White),
+        "Blue" => Some(Color::Blue),
+        "Black" => Some(Color::Black),
+        "Red" => Some(Color::Red),
+        "Green" => Some(Color::Green),
+        _ => None,
+    }
+}
+
+pub(crate) fn tipo_de_carta(nome: &str) -> Option<CardType> {
+    match nome {
+        "Artifact" => Some(CardType::Artifact),
+        "Battle" => Some(CardType::Battle),
+        "Creature" => Some(CardType::Creature),
+        "Enchantment" => Some(CardType::Enchantment),
+        "Instant" => Some(CardType::Instant),
+        "Land" => Some(CardType::Land),
+        "Planeswalker" => Some(CardType::Planeswalker),
+        "Sorcery" => Some(CardType::Sorcery),
+        _ => None,
+    }
+}
+
+/// Palavras-chave sem parâmetro que aparecem em `with<X>`/`without<X>`.
+fn palavra_chave(nome: &str) -> Option<Keyword> {
+    let k = match nome {
+        "Flying" => Keyword::Flying,
+        "Reach" => Keyword::Reach,
+        "Trample" => Keyword::Trample,
+        "Defender" => Keyword::Defender,
+        "Haste" => Keyword::Haste,
+        "Vigilance" => Keyword::Vigilance,
+        "Deathtouch" => Keyword::Deathtouch,
+        "Lifelink" => Keyword::Lifelink,
+        "Menace" => Keyword::Menace,
+        "Flash" => Keyword::Flash,
+        "Hexproof" => Keyword::Hexproof,
+        "Shroud" => Keyword::Shroud,
+        "Indestructible" => Keyword::Indestructible,
+        "Fear" => Keyword::Fear,
+        "Intimidate" => Keyword::Intimidate,
+        "Shadow" => Keyword::Shadow,
+        "Horsemanship" => Keyword::Horsemanship,
+        _ => return None,
+    };
+    Some(k)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn traduz(valid: &str) -> Result<TargetKind, Recusa> {
+        let svars = BTreeMap::new();
+        let mut c = Coletor::new("X", &svars);
+        alvo(valid, None, &mut c).map(|e| e.kind)
+    }
+
+    fn obj(filter: Filter, owner: Option<PlayerRef>) -> TargetKind {
+        TargetKind::Object(Selector { zone: ZoneScope::Battlefield, filter, owner_scope: owner, max: None })
+    }
+
+    #[test]
+    fn any_target_imita_o_compilador() {
+        let k = traduz("Any").unwrap();
+        let TargetKind::ObjectOrPlayer(sel, PlayerRef::Each) = k else { panic!("forma errada: {k:?}") };
+        assert_eq!(
+            sel.filter,
+            Filter::Or(vec![Filter::HasType(CardType::Creature), Filter::HasType(CardType::Planeswalker)])
+        );
+        assert!(traduz("Any,Creature").is_err());
+    }
+
+    #[test]
+    fn jogador_e_planeswalker() {
+        let k = traduz("Player,Planeswalker").unwrap();
+        assert_eq!(
+            k,
+            TargetKind::ObjectOrPlayer(Selector::battlefield(Filter::HasType(CardType::Planeswalker)), PlayerRef::Each)
+        );
+        assert_eq!(traduz("Opponent").unwrap(), TargetKind::Player(PlayerRef::Opponents));
+        assert!(traduz("Player,Opponent").is_err());
+    }
+
+    #[test]
+    fn propriedades_e_controlador() {
+        assert_eq!(
+            traduz("Creature.nonBlack").unwrap(),
+            obj(
+                Filter::And(vec![
+                    Filter::HasType(CardType::Creature),
+                    Filter::Not(Box::new(Filter::HasColor(Color::Black)))
+                ]),
+                None
+            )
+        );
+        assert_eq!(traduz("Creature.OppCtrl").unwrap(), obj(Filter::HasType(CardType::Creature), Some(PlayerRef::Opponents)));
+        assert_eq!(
+            traduz("Creature.powerGE4").unwrap(),
+            obj(Filter::And(vec![Filter::HasType(CardType::Creature), Filter::PowerAtLeast(4)]), None)
+        );
+        assert_eq!(traduz("Permanent.nonLand").unwrap(), obj(Filter::Not(Box::new(Filter::HasType(CardType::Land))), None));
+        assert_eq!(
+            traduz("Artifact,Enchantment").unwrap(),
+            obj(Filter::Or(vec![Filter::HasType(CardType::Artifact), Filter::HasType(CardType::Enchantment)]), None)
+        );
+        assert_eq!(
+            traduz("Creature.cmcLT1").unwrap(),
+            obj(Filter::And(vec![Filter::HasType(CardType::Creature), Filter::ManaValueAtMost(0)]), None)
+        );
+    }
+
+    #[test]
+    fn o_que_nao_conhece_recusa_com_a_peca() {
+        assert_eq!(traduz("Creature.IsRemembered").unwrap_err().peca, "Prop:IsRemembered");
+        assert_eq!(traduz("Wall").unwrap_err().peca, "Valid:Wall");
+        assert_eq!(traduz("Creature.powerEQ2").unwrap_err().peca, "Prop:power<cmp>N");
+        assert_eq!(traduz("Creature.cmcLT0").unwrap_err().peca, "Prop:cmc<cmp>N", "LT 0 não existe em u32");
+        assert!(traduz("Creature.YouCtrl,Planeswalker.OppCtrl").is_err(), "dono diferente por alternativa");
+        assert!(traduz("Instant").is_err(), "alvo na pilha não é desta fase");
+    }
+}

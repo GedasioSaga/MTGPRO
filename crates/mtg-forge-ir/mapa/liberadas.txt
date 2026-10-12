@@ -1,0 +1,2 @@
+# Regras do tradutor liberadas pelo portão (mtg-import forge-portao).
+# Escrito SÓ pelo portão; não editar à mão. Vazio = nenhuma carta entra pelo Forge.
