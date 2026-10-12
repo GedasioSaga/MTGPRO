@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { ReactElement } from 'react'
+import { chaveDaPartida } from '../forge/chaveDaPartida'
 import { FimDePartida } from '../forge/FimDePartida'
 import { ForgeMatch } from '../forge/ForgeMatch'
 import { MatchSetup } from '../hud/MatchSetup'
@@ -70,6 +71,9 @@ export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement 
   // Isto é um simulador: ninguém joga, mas alguém escolhe o confronto. Quem
   // dispara `start` é a tela de abertura; daí em diante o HUD assume.
   useEffect(() => teardown, [teardown])
+  // Uma mesa por partida: "Jogar de novo" monta a mesa do zero, sem as
+  // paradas, o Auto-Pass e as macros da anterior (ver `chaveDaPartida.ts`).
+  const partida = useMatchStore((s) => chaveDaPartida(s.setup))
 
   return (
     <>
@@ -77,7 +81,7 @@ export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement 
           ela mesma. A tela do Forge é uma janela de painéis, e o fundo dela
           vive em `forge.css`. */}
       <div className="app-shell__table">
-        <ForgeMatch onVoltarAoMenu={onVoltarAoMenu} />
+        <ForgeMatch key={partida} onVoltarAoMenu={onVoltarAoMenu} />
       </div>
 
       {/* A pergunta do jogador não é mais um painel flutuante por cima da

@@ -42,7 +42,8 @@ import { Hand } from './hand/Hand'
 import { PlayArea } from './play/PlayArea'
 import { ZoneModal } from './field/ZoneModal'
 import type { FieldZoneKey } from './field/PlayerDetailsPanel'
-import { useFocusStore } from './focusStore'
+import { useFocusStore, zerarFoco } from './focusStore'
+import { conteudoDaZona } from './field/conteudoDaZona'
 import { abrir, alvosCandidatos, cartasAcesas, escolher, opcoesComoFonte } from './input/modoAlvo'
 import type { Efeito, ModoAlvo } from './input/modoAlvo'
 import {
@@ -74,7 +75,7 @@ import type { DockButtonId, EmCombate, TargetingArcsState } from './panels'
 import { docTitle, fieldDoc, seatOfDoc } from './layout'
 import type { DocId } from './layout'
 import { armazemDoNavegador, chaveDaMesa, layoutInicialDaMesa, layoutPadraoDaMesa } from './layoutSalvo'
-import { buildMatchState, resolve, seatOrderFrom, UnseenTracker } from './matchState'
+import { buildMatchState, seatOrderFrom, UnseenTracker } from './matchState'
 import { PLAY_AREA } from './skin'
 import type { MatchState } from './types'
 import { Botao } from '../../design/moderno'
@@ -210,10 +211,21 @@ function YieldSettingsModal({
   onToggle: (step: Step) => void
   onClose: () => void
 }): ReactElement {
+  // Modal fecha no Esc. `aria-modal` também é o que faz o teclado do prompt
+  // (`panels/tecladoDoPrompt.ts`) deixar o Esc e o Enter para cá.
+  useEffect(() => {
+    function aoTeclar(event: KeyboardEvent): void {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', aoTeclar)
+    return () => window.removeEventListener('keydown', aoTeclar)
+  }, [onClose])
+
   return (
     <div role="presentation" className="forge-yield" onClick={onClose}>
       <div
         role="dialog"
+        aria-modal="true"
         aria-label="Yield Settings"
         className="forge-yield__painel"
         onClick={(e) => e.stopPropagation()}
@@ -302,6 +314,13 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // Pergunta nova (ou respondida): o menu de uma pergunta anterior não pode
   // sobreviver para a próxima, senão reabriria sozinho sem clique nenhum.
   useEffect(() => setPickerCardId(null), [choice])
+  // Esc ou clique fora do menu. Identidade estável: vai até cada carta, que é memo.
+  const fecharPicker = useCallback(() => setPickerCardId(null), [])
+
+  // A carta em foco mora num store fora do React (`focusStore.ts`), que não
+  // desmonta com a mesa: sem isto a partida seguinte abria mostrando a carta
+  // em foco da anterior. A mesa remonta por partida (`MatchScreen`).
+  useEffect(() => zerarFoco, [])
 
   // `ServerFrame::Notice` (defeito "virei 3 land e do nada acabou o meu
   // turno"): some sozinho depois de um tempo — é um recado, não uma
@@ -1205,80 +1224,20 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     return buildMatchState(view, cards, LOCAL_SEAT)
   }, [view, cards])
 
-  /** A zona aberta no modal (defeito 10), ou `null` fechado. */
-  const [zonaAberta, setZonaAberta] = useState<{
-    titulo: string
-    cartas: readonly CardView[]
-    aviso?: string
-  } | null>(null)
-
   /**
-   * Decide o que uma zona MOSTRA, e para QUEM (pedido explícito da tarefa).
+   * A zona aberta no modal (defeito 10), ou `null` fechado.
    *
-   * - **biblioteca**: oculta para TODO MUNDO, inclusive o dono (CR 401.1 — a
-   *   ordem é segredo até do próprio jogador). Nem é questão de esconder o
-   *   conteúdo: o motor não manda os ids (`GameView` não tem campo
-   *   `libraries`), só a contagem — não há o que desenhar mesmo se quisesse.
-   * - **mão alheia**: oculta — só o dono vê o que carrega. O motor já redige
-   *   `CardView.name`/`oracleText` para `null` quando a mão não é do
-   *   observador, então abrir mostraria só cartas de verso para baixo; a
-   *   decisão é nem oferecer isso como se fosse informação nova.
-   * - **cemitério, exílio, comando**: públicos — qualquer jogador vê a
-   *   qualquer hora, de qualquer assento (CR 400.2, 406.2, 903.6).
-   * - **flashback, extra, sideboard**: o motor não modela essas zonas hoje
-   *   (`PlayerDetailsPanel.tsx:177-184`, contagem sempre 0) — abrir avisa
-   *   isso em vez de um clique morto e silencioso, que é exatamente o
-   *   defeito 10 de novo, só que num terceiro lugar.
+   * Guarda só QUAL zona; o conteúdo sai da mesa a cada render
+   * (`conteudoDaZona`, que também decide o que é oculto e para quem). Antes o
+   * clique copiava as cartas, e o cemitério aberto não via a carta que caía
+   * nele (revisão R2).
    */
-  const abrirZona = useCallback(
-    (seat: PlayerId, zone: FieldZoneKey): void => {
-      if (match === null || view === null) return
-      const assento = match.seats.find((s) => s.id === seat)
-      if (assento === undefined) return
-
-      if (zone === 'library') {
-        setZonaAberta({
-          titulo: `Biblioteca de ${assento.name}`,
-          cartas: [],
-          aviso: 'Oculta por regra — ninguém vê a própria biblioteca (CR 401.1), nem o motor manda o conteúdo dela.',
-        })
-        return
-      }
-      if (zone === 'hand') {
-        if (seat === LOCAL_SEAT) {
-          setZonaAberta({ titulo: 'Sua mão', cartas: assento.hand })
-          return
-        }
-        setZonaAberta({
-          titulo: `Mão de ${assento.name}`,
-          cartas: [],
-          aviso: 'Mão oculta — só o dono vê o que carrega.',
-        })
-        return
-      }
-      if (zone === 'graveyard') {
-        setZonaAberta({ titulo: `Cemitério de ${assento.name}`, cartas: resolve(view.graveyards[seat], match.byId) })
-        return
-      }
-      if (zone === 'exile') {
-        setZonaAberta({ titulo: `Exílio de ${assento.name}`, cartas: resolve(view.exiles[seat], match.byId) })
-        return
-      }
-      if (zone === 'command') {
-        setZonaAberta({
-          titulo: `Zona de comando de ${assento.name}`,
-          cartas: resolve(view.command[seat], match.byId),
-        })
-        return
-      }
-      // flashback | extra | sideboard
-      setZonaAberta({
-        titulo: `${zone === 'flashback' ? 'Flashback' : zone === 'extra' ? 'Extra' : 'Sideboard'} de ${assento.name}`,
-        cartas: [],
-        aviso: 'Esta zona ainda não existe no motor — o contador é sempre 0 porque não há o que contar.',
-      })
-    },
-    [match, view],
+  const [zonaAberta, setZonaAberta] = useState<{ seat: PlayerId; zone: FieldZoneKey } | null>(null)
+  const abrirZona = useCallback((seat: PlayerId, zone: FieldZoneKey): void => setZonaAberta({ seat, zone }), [])
+  const fecharZona = useCallback(() => setZonaAberta(null), [])
+  const conteudoAberto = useMemo(
+    () => (zonaAberta === null || match === null ? null : conteudoDaZona(match, zonaAberta.seat, zonaAberta.zone)),
+    [zonaAberta, match],
   )
 
   const title = useCallback(
@@ -1407,6 +1366,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
                 choiceLinks={choiceLinks}
                 pickerCardId={pickerCardId}
                 onCardChoice={handleCardChoice}
+                onFecharPicker={fecharPicker}
               />
             )}
           </AutoSize>
@@ -1442,6 +1402,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
                 choiceLinks={choiceLinks}
                 pickerCardId={pickerCardId}
                 onCardChoice={handleCardChoice}
+                onFecharPicker={fecharPicker}
               />
             )}
           </AutoSize>
@@ -1533,12 +1494,12 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
 
       <CardBrowser open={deckBrowserOpen} onClose={() => setDeckBrowserOpen(false)} />
 
-      {zonaAberta !== null ? (
+      {conteudoAberto !== null ? (
         <ZoneModal
-          title={zonaAberta.titulo}
-          cards={zonaAberta.cartas}
-          aviso={zonaAberta.aviso}
-          onClose={() => setZonaAberta(null)}
+          title={conteudoAberto.titulo}
+          cards={conteudoAberto.cartas}
+          aviso={conteudoAberto.aviso}
+          onClose={fecharZona}
         />
       ) : null}
 
