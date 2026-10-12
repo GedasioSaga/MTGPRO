@@ -4,7 +4,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import mtgpro.ponte.modelo.DivisaoDeDano;
 import mtgpro.ponte.modelo.Opcao;
+import mtgpro.ponte.modelo.Par;
 import mtgpro.ponte.modelo.Quadro;
 
 import java.io.IOException;
@@ -56,6 +58,7 @@ final class Roteiro {
     private final List<Regra> regras = new ArrayList<>();
     private final BlockingQueue<Object> fila = new LinkedBlockingQueue<>();
     private final Map<Long, Quadro.Ask> perguntas = new ConcurrentHashMap<>();
+    private final Map<Long, DivisaoDeDano> divisoes = new ConcurrentHashMap<>();
     private final Map<String, Integer> asksPorTipo = new TreeMap<>();
     private final Map<String, Integer> exercitado = new LinkedHashMap<>();
     private final Set<Long> jaRecusadas = new HashSet<>();
@@ -106,7 +109,7 @@ final class Roteiro {
             fim.countDown();
         });
         fio.aoEnviar(q -> {
-            if (q instanceof Quadro.Ask || q instanceof Quadro.Rejeitada || q instanceof Quadro.Aviso
+            if (q instanceof Quadro.Ask || q instanceof Quadro.AskDano || q instanceof Quadro.Rejeitada || q instanceof Quadro.Aviso
                     || q instanceof Quadro.Done || q instanceof Quadro.Erro || q instanceof Quadro.ErroDeBaralho) {
                 r.fila.offer(q);
             }
@@ -178,7 +181,7 @@ final class Roteiro {
                     }
                     continue;
                 }
-                final Quadro.Ask a = (Quadro.Ask) q;
+                final Quadro.Ask a = q instanceof Quadro.AskDano ad ? registrarDivisao(ad) : (Quadro.Ask) q;
                 perguntas.put(a.seq(), a);
                 asksPorTipo.merge(a.kind(), 1, Integer::sum);
                 final String linha = decidir(a);
@@ -244,6 +247,10 @@ final class Roteiro {
                 return null;
             case "@pares":
                 return pares(a);
+            case "@dividir":
+                return dividir(a, false);
+            case "@dividirErrado":
+                return dividir(a, true);
             case "@silencio":
                 return SILENCIO;
             default:
@@ -313,6 +320,35 @@ final class Roteiro {
             return "{\"type\":\"block\",\"seq\":" + a.seq() + ",\"assignments\":" + pares + "}";
         }
         return null;
+    }
+
+    /** A divisao de dano chega como {@link Quadro.AskDano}; o roteiro guarda o campo novo e decide pelo {@link Quadro.Ask}. */
+    private Quadro.Ask registrarDivisao(Quadro.AskDano ad) {
+        divisoes.put(ad.seq(), ad.combatDamage());
+        return ad.comoAsk();
+    }
+
+    /**
+     * {@code assignCombatDamage} montado pelo "humano": a divisao padrao, mandada por fora do
+     * indice (exercita o par a par e a regra). {@code errada} soma 1 a mais, para a ponte
+     * recusar com o motivo; a recusa cai no padrao da pergunta, como toda recusa do roteiro.
+     */
+    private String dividir(Quadro.Ask a, boolean errada) {
+        final DivisaoDeDano d = divisoes.get(a.seq());
+        if (d == null) {
+            return null;
+        }
+        final JsonArray pares = new JsonArray();
+        for (Par<Long, Integer> p : d.defaultAssignment()) {
+            final JsonArray par = new JsonArray();
+            par.add(p.primeiro());
+            par.add(p.segundo());
+            pares.add(par);
+        }
+        exercitar(errada ? "dividirDanoErrado" : "dividirDano");
+        final int aoDefensor = d.defaultToDefender() + (errada ? 1 : 0);
+        return "{\"type\":\"assignCombatDamage\",\"seq\":" + a.seq() + ",\"assignments\":" + pares
+                + ",\"toDefender\":" + aoDefensor + "}";
     }
 
     private void anotar(Quadro.Ask a, Opcao o) {

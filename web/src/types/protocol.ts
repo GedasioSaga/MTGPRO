@@ -587,6 +587,41 @@ export interface ChoiceFrame {
    * vem dentro da opção de conjurar e o campo não vem.
    */
   kind?: string
+  /**
+   * Só na pergunta de dividir o dano de combate (`kind`
+   * `divideCombatDamage`, motor do Forge): o que o painel de divisão precisa
+   * (`DivisaoDeDanoPanel.tsx`). A resposta é `AssignCombatDamageFrame`; a
+   * opção 0 continua sendo a distribuição padrão.
+   */
+  combatDamage?: DivisaoDeDanoDeCombate
+}
+
+/** Um bloqueador da divisão de dano: id do `view`, nome e o letal que falta nele. */
+export interface BloqueadorNaDivisao {
+  id: ObjectId
+  name: string | null
+  lethal: number
+}
+
+/**
+ * A divisão do dano de combate de uma criatura entre os bloqueadores — e o
+ * defensor, com atropelar (`protocol.rs::DivisaoDeDanoDeCombate`). Os
+ * bloqueadores vêm na ordem de atribuição, com o letal de cada um (1 com
+ * toque mortal). `anyOrder`: em qualquer ordem; sem ele, letal em ordem.
+ * `lethalBeforeDefender`: o defensor só recebe com todo bloqueador letal.
+ */
+export interface DivisaoDeDanoDeCombate {
+  attacker: ObjectId
+  attackerName: string | null
+  damage: number
+  blockers: BloqueadorNaDivisao[]
+  defender: Defender | null
+  trample: boolean
+  deathtouch: boolean
+  anyOrder: boolean
+  lethalBeforeDefender: boolean
+  defaultAssignment: [ObjectId, number][]
+  defaultToDefender: number
 }
 
 /**
@@ -749,6 +784,19 @@ export interface ConcedeFrame {
   seat: number
 }
 
+/**
+ * A divisão do dano de combate montada no painel (`ClientMessage::
+ * AssignCombatDamage`): `[bloqueador, dano]` e o que vai ao defensor. Mesma
+ * regra de `DeclareAttackFrame`: o servidor só repassa, a ponte confere e
+ * recusa com `RejectedFrame` (pergunta ainda aberta).
+ */
+export interface AssignCombatDamageFrame {
+  type: 'assignCombatDamage'
+  seq: number
+  assignments: [ObjectId, number][]
+  toDefender: number
+}
+
 export type ClientFrame =
   | StartFrame
   | { type: 'pause' }
@@ -764,6 +812,7 @@ export type ClientFrame =
   | DeclareBlockFrame
   | ArmStopFrame
   | ConcedeFrame
+  | AssignCombatDamageFrame
 
 /** Guarda de runtime: JSON de rede não é confiável só porque tem tipo. */
 export function isServerFrame(value: unknown): value is ServerFrame {

@@ -96,6 +96,11 @@ pub enum Resposta {
     /// Sem carga: só existe UM assento por `HumanAgent`, e é sempre o dele
     /// mesmo que se desiste.
     Conceder,
+    /// A divisão do dano de combate montada na mesa
+    /// (`ClientMessage::AssignCombatDamage`). Só o motor do Forge pergunta
+    /// isso (`kind` `divideCombatDamage`); o motor MTGPRO divide sozinho e
+    /// trata esta resposta como ruído de cliente.
+    DanoDeCombate { seq: u64, assignments: Vec<(ObjectId, u32)>, to_defender: u32 },
 }
 
 /// O que `routes.rs` entrega a `sim` para ligar um assento ao socket.
@@ -329,6 +334,11 @@ impl HumanAgent {
                     warn!(seq, "atribuição de combate fora de requisição de combate");
                     self.rejeitar(seq, "esta pergunta não é de combate");
                 }
+                Resposta::DanoDeCombate { seq: s, .. } if s != seq => self.avisar_resposta_atrasada(s, seq),
+                Resposta::DanoDeCombate { .. } => {
+                    warn!(seq, "divisão de dano de combate no motor MTGPRO, que não pergunta isso");
+                    self.rejeitar(seq, "esta pergunta não é de divisão de dano de combate");
+                }
             }
         }
     }
@@ -395,6 +405,11 @@ impl HumanAgent {
                     }
                 }
                 Resposta::Bloqueio { seq: s, .. } => self.avisar_resposta_atrasada(s, seq),
+                Resposta::DanoDeCombate { seq: s, .. } if s != seq => self.avisar_resposta_atrasada(s, seq),
+                Resposta::DanoDeCombate { .. } => {
+                    warn!(seq, "divisão de dano de combate na declaração de combate");
+                    self.rejeitar(seq, "esta pergunta não é de divisão de dano de combate");
+                }
             }
         }
     }
@@ -708,6 +723,7 @@ impl Agent for HumanAgent {
             // O alvo aqui vem dentro da opção de conjurar (`objetos_de`), não
             // numa pergunta própria: a mesa não precisa do tipo.
             kind: None,
+            combat_damage: None,
         };
         if self.saida.blocking_send(quadro).is_err() {
             warn!("humano desconectado antes da pergunta; jogada neutra no lugar dele");

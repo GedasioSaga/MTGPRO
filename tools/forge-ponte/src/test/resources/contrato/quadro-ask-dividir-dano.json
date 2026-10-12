@@ -1,0 +1,52 @@
+{
+  "type": "ask",
+  "seq": 31,
+  "player": 0,
+  "prompt": "Divida o dano de combate de Craw Wurm (7)",
+  "kind": "divideCombatDamage",
+  "options": [
+    {
+      "index": 0,
+      "label": "Distribuição padrão",
+      "objects": [],
+      "players": []
+    }
+  ],
+  "timeoutMs": 600000,
+  "defaultIndex": 0,
+  "combatDamage": {
+    "attacker": 220,
+    "attackerName": "Craw Wurm",
+    "damage": 7,
+    "blockers": [
+      {
+        "id": 221,
+        "name": "Grizzly Bears",
+        "lethal": 2
+      },
+      {
+        "id": 222,
+        "name": "Hill Giant",
+        "lethal": 3
+      }
+    ],
+    "defender": {
+      "Player": 1
+    },
+    "trample": true,
+    "deathtouch": false,
+    "anyOrder": true,
+    "lethalBeforeDefender": true,
+    "defaultAssignment": [
+      [
+        221,
+        2
+      ],
+      [
+        222,
+        3
+      ]
+    ],
+    "defaultToDefender": 2
+  }
+}

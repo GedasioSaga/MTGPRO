@@ -84,6 +84,7 @@ import {
   StackPanel,
 } from './panels'
 import type { DockButtonId, EmCombate, TargetingArcsState } from './panels'
+import { DivisaoDeDanoPanel } from './panels/DivisaoDeDanoPanel'
 import { docTitle, fieldDoc, seatOfDoc } from './layout'
 import type { DocId } from './layout'
 import { armazemDoNavegador, chaveDaMesa, layoutInicialDaMesa, layoutPadraoDaMesa } from './layoutSalvo'
@@ -301,6 +302,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const declareBlock = useMatchStore((s) => s.declareBlock)
   const armStop = useMatchStore((s) => s.armStop)
   const concede = useMatchStore((s) => s.concede)
+  const assignCombatDamage = useMatchStore((s) => s.assignCombatDamage)
   const notice = useMatchStore((s) => s.notice)
   const dismissNotice = useMatchStore((s) => s.dismissNotice)
 
@@ -1454,6 +1456,20 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
 
     switch (id) {
       case 'REPORT_MESSAGE':
+        // Dividir o dano de combate (motor do Forge): o painel de divisão
+        // ocupa a célula do prompt enquanto a pergunta está aberta.
+        if (choice !== null && choice.combatDamage !== undefined) {
+          return (
+            <DivisaoDeDanoPanel
+              {...painel}
+              choice={{ ...choice, combatDamage: choice.combatDamage }}
+              recebidaEm={choiceRecebidaEm}
+              title={`Turno ${match.view.turn} — ${match.view.stepLabel}`}
+              rejeitado={rejeitadoAtual}
+              onConfirmar={assignCombatDamage}
+            />
+          )
+        }
         return (
           <PromptPanel
             {...painel}

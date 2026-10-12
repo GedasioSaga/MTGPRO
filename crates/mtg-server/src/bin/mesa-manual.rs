@@ -412,6 +412,9 @@ fn converter_mensagem(msg: ClientMessage, assento_manual: usize) -> Option<Respo
             }
             Some(Resposta::Conceder)
         }
+        ClientMessage::AssignCombatDamage { seq, assignments, to_defender } => {
+            Some(Resposta::DanoDeCombate { seq, assignments, to_defender })
+        }
         ClientMessage::Start { .. } | ClientMessage::Pause | ClientMessage::Resume | ClientMessage::Step => {
             log_evento(json!({
                 "evento": "mensagem_ignorada",
@@ -435,6 +438,9 @@ fn log_resposta_enviada(assento: usize, resposta: &Resposta) {
             json!({"tipo": "armar_parada", "passo": passo, "armar": armar})
         }
         Resposta::Conceder => json!({"tipo": "conceder"}),
+        Resposta::DanoDeCombate { seq, assignments, to_defender } => {
+            json!({"tipo": "dano_de_combate", "seq": seq, "assignments": assignments, "to_defender": to_defender})
+        }
     };
     log_evento(json!({"evento": "resposta_enviada", "assento": assento, "modo": "manual", "corpo": corpo}));
 }

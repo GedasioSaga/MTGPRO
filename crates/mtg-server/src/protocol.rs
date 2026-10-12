@@ -182,6 +182,19 @@ pub enum ClientMessage {
     Concede {
         seat: usize,
     },
+    /// A divisão do dano de combate que o jogador montou no painel da mesa,
+    /// em resposta a um `ServerFrame::Choice` com `combat_damage` (motor do
+    /// Forge, `kind` `divideCombatDamage`): quanto vai a cada bloqueador e
+    /// quanto ao defensor (atropelar). Igual a `DeclareAttack`, são
+    /// identificadores crus e o servidor não valida nada — quem confere a
+    /// regra (soma, letal antes do jogador) é o Forge, e divisão ilegal volta
+    /// como `ServerFrame::Rejected` com a pergunta ainda aberta.
+    AssignCombatDamage {
+        seq: u64,
+        assignments: Vec<(ObjectId, u32)>,
+        #[serde(default)]
+        to_defender: u32,
+    },
 }
 
 fn default_speed() -> f64 {
@@ -301,6 +314,15 @@ pub enum ServerFrame {
         /// conjurar e o campo fica ausente; cliente antigo não o lê.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<String>,
+        /// Só na pergunta de dividir o dano de combate (`kind`
+        /// `divideCombatDamage`, motor do Forge): a criatura, o dano, os
+        /// bloqueadores com o letal de cada um e o defensor quando a sobra
+        /// pode ir a ele. A mesa abre o painel de divisão e responde com
+        /// `ClientMessage::AssignCombatDamage`; as `options` continuam valendo
+        /// (a 0 é a distribuição padrão), então um cliente que não conhece o
+        /// campo ainda consegue seguir.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        combat_damage: Option<DivisaoDeDanoDeCombate>,
     },
     /// Um `ClientMessage::DeclareAttack`/`DeclareBlock` foi recusado pela
     /// validação do motor — id inventado, criatura de outro jogador, criatura
@@ -357,6 +379,50 @@ pub struct ChoiceOption {
     /// frame novo sem quebrar.
     #[serde(default)]
     pub players: Vec<usize>,
+}
+
+/// O que a mesa precisa para o jogador dividir o dano de combate de uma
+/// criatura (`ServerFrame::Choice::combat_damage`). Espelho de
+/// `DivisaoDeDano.java` da ponte do Forge, que é quem preenche.
+///
+/// Os bloqueadores vêm na ordem de atribuição, cada um com o dano letal que
+/// falta nele (1 com toque mortal, CR 702.2c). `defender` só vem quando a
+/// sobra pode ir ao defensor (atropelar, CR 702.19c). `any_order`: os
+/// bloqueadores em qualquer ordem; sem ele, letal em ordem.
+/// `lethal_before_defender`: o defensor só recebe depois de todo bloqueador
+/// ter o letal. `default_*` é a divisão padrão, a mesma do botão "Padrão".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DivisaoDeDanoDeCombate {
+    pub attacker: ObjectId,
+    #[serde(default)]
+    pub attacker_name: Option<String>,
+    pub damage: u32,
+    pub blockers: Vec<BloqueadorNaDivisao>,
+    #[serde(default)]
+    pub defender: Option<Defender>,
+    #[serde(default)]
+    pub trample: bool,
+    #[serde(default)]
+    pub deathtouch: bool,
+    #[serde(default)]
+    pub any_order: bool,
+    #[serde(default)]
+    pub lethal_before_defender: bool,
+    #[serde(default)]
+    pub default_assignment: Vec<(ObjectId, u32)>,
+    #[serde(default)]
+    pub default_to_defender: u32,
+}
+
+/// Um bloqueador da divisão: id do `view`, nome e o letal que falta nele.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BloqueadorNaDivisao {
+    pub id: ObjectId,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub lethal: u32,
 }
 
 // ---------------------------------------------------------------------------

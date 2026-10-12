@@ -1,0 +1,135 @@
+/*
+ * O painel de dividir o dano de combate (`DivisaoDeDanoPanel.tsx`), na mesma
+ * célula do prompt e com a mesma hierarquia dele (passo, instrução, corpo
+ * rolável, botões embaixo). Uma linha por bloqueador: nome, o letal que falta
+ * e o contador "− n +". Movimento: só a pressão dos botões.
+ */
+
+.divisaoDano__regras {
+  margin: -4px 0 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--mod-texto-apoio);
+}
+
+.divisaoDano__linhas {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.divisaoDano__linha {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--mod-borda);
+  border-radius: 8px;
+  background: var(--mod-vidro);
+}
+
+/* O jogador defensor (atropelar) se destaca dos bloqueadores: é para onde vai
+   a sobra, e o "+" dele só acende depois do letal em todos. */
+.divisaoDano__linha--defensor {
+  border-style: dashed;
+}
+
+.divisaoDano__nome {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--mod-texto-forte);
+}
+
+.divisaoDano__letal {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--mod-texto-apoio);
+}
+
+.divisaoDano__letal--ok {
+  color: var(--mod-ciano-texto);
+}
+
+.divisaoDano__controle {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.divisaoDano__passo {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--mod-borda);
+  border-radius: 6px;
+  background: var(--mod-vidro);
+  color: var(--mod-texto-forte);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .divisaoDano__passo:hover:not(:disabled) {
+    background: var(--mod-vidro-hover);
+    border-color: var(--mod-borda-forte);
+  }
+}
+
+.divisaoDano__passo:focus-visible {
+  outline: 2px solid var(--mod-ciano-borda);
+  outline-offset: 1px;
+}
+
+.divisaoDano__passo:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.divisaoDano__passo:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.divisaoDano__valor {
+  min-width: 22px;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--mod-texto-forte);
+}
+
+/* O total: o que falta (apoio) até fechar (ciano). */
+.divisaoDano__total {
+  flex: none;
+  margin: 0;
+  padding: 0 14px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-suave);
+}
+
+.divisaoDano__total--fechado {
+  color: var(--mod-ciano-texto);
+  font-weight: 600;
+}
+
+.divisaoDano__prazo {
+  font-weight: 400;
+  color: var(--mod-texto-apoio);
+}

@@ -147,6 +147,13 @@ export interface MatchStore {
    * na tela agora.
    */
   concede: (seat: PlayerId) => void
+  /**
+   * A divisão do dano de combate montada no painel (`DivisaoDeDanoPanel`),
+   * para a pergunta `divideCombatDamage` em aberto. Mesma regra de
+   * `declareAttack`: pode voltar `rejected` (pergunta continua aberta), então
+   * não fecha `choice` — quem fecha é o próximo frame do servidor.
+   */
+  assignCombatDamage: (assignments: readonly (readonly [ObjectId, number])[], toDefender: number) => void
   /** Dispensa o recado atual. Quem mostra chama isto ao fechar (clique ou
    *  temporizador) — o servidor não espera resposta nenhuma para `Notice`. */
   dismissNotice: () => void

@@ -31,6 +31,13 @@ final class Sessao {
             } else {
                 p.entregar(c);
             }
+        } else if (c instanceof Comando.DanoDeCombate) {
+            final Perguntas p = perguntas;
+            if (p == null) {
+                fio.enviar(new Quadro.Erro("resposta sem partida em andamento"));
+            } else {
+                p.entregar(c);
+            }
         } else if (c instanceof Comando.Conceder) {
             final Partida p = partida;
             if (p != null) {

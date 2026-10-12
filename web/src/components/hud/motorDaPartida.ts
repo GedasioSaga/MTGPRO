@@ -47,7 +47,7 @@ export function situacaoDoForge(status: EngineStatus | null): SituacaoDoForge {
  */
 export const NOTA_DO_FORGE =
   'No Forge a legalidade do formato não é conferida, e algumas decisões raras ' +
-  '(dividir dano de combate, por exemplo) ainda saem no padrão automático.'
+  'ainda saem no padrão automático, com aviso na mesa.'
 
 export interface EntradaDoMotor {
   /** O que o jogador marcou no seletor (nasce de `motorPadrao`). */
