@@ -2,6 +2,7 @@ import { clsx } from 'clsx'
 import { useEffect, useId, useState } from 'react'
 import type { KeyboardEvent, ReactElement } from 'react'
 import { fetchCardPage } from '../../net/api'
+import { ordenarPorNome } from './retratos'
 
 /** Espera depois da última tecla antes de perguntar ao servidor. */
 const ESPERA_MS = 250
@@ -68,7 +69,7 @@ export function BuscaDeArte({ escolhida, onEscolher }: BuscaDeArteProps): ReactE
           vistos.add(carta.imageArtCrop)
           itens.push({ url: carta.imageArtCrop, nome: carta.name })
         }
-        setResultado({ estado: 'pronto', termo, itens, total: pagina.total })
+        setResultado({ estado: 'pronto', termo, itens: ordenarPorNome(itens, termo), total: pagina.total })
       })
       .catch(() => {
         if (!controle.signal.aborted) setResultado({ estado: 'erro', termo })

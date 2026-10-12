@@ -218,6 +218,36 @@ export function posicaoDaImagem(aspecto: number, e: Enquadramento): {
   return { left: pct(0.5 - e.cx * w), top: pct(0.5 - e.cy * h), width: pct(w), height: pct(h) }
 }
 
+// ---------------------------------------------------------------------------
+// Busca de arte
+// ---------------------------------------------------------------------------
+
+function normalizar(texto: string): string {
+  return texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+}
+
+/**
+ * Ordem da grade de arte: o nome exato primeiro, depois quem começa com o que
+ * foi digitado, depois quem contém, e por fim o resto (o servidor também casa
+ * pelo texto de regras). Sem isso "Shivan Dragon" punha Garth One-Eye na
+ * frente — e o Enter, que escolhe a primeira, escolhia a carta errada.
+ * Estável: empate mantém a ordem do servidor.
+ */
+export function ordenarPorNome<T extends { nome: string }>(itens: readonly T[], termo: string): T[] {
+  const alvo = normalizar(termo)
+  const peso = (nome: string): number => {
+    const n = normalizar(nome)
+    if (n === alvo) return 0
+    if (n.startsWith(alvo)) return 1
+    if (n.includes(alvo)) return 2
+    return 3
+  }
+  return itens
+    .map((item, indice) => ({ item, indice, peso: peso(item.nome) }))
+    .sort((a, b) => a.peso - b.peso || a.indice - b.indice)
+    .map((x) => x.item)
+}
+
 /** O quadrado visível em pixels da imagem de origem — o `drawImage` da redução. */
 export function recorteEmPixels(
   largura: number,

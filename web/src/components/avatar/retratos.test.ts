@@ -9,6 +9,7 @@ import {
   lerRetratosSalvos,
   limitarEnquadramento,
   mudarZoom,
+  ordenarPorNome,
   posicaoDaImagem,
   recorteEmPixels,
   rotuloDaChave,
@@ -104,6 +105,20 @@ test('posicao da imagem cobre sempre o quadrado, mesmo na borda', () => {
   const top = parseFloat(p.top)
   assert.ok(left <= 0 && left + parseFloat(p.width) >= 99.99)
   assert.ok(top <= 0 && top + parseFloat(p.height) >= 99.99)
+})
+
+test('busca de arte poe o nome exato na frente, mesmo que o servidor nao ponha', () => {
+  // Ordem real que o catálogo devolveu para "Shivan Dragon" em 12/10/2026.
+  const servidor = [{ nome: 'Garth One-Eye' }, { nome: 'Kyscu Drake' }, { nome: 'Shivan Dragon' }, { nome: 'Viashivan Dragon' }]
+  assert.deepEqual(
+    ordenarPorNome(servidor, 'shivan dragon').map((c) => c.nome),
+    ['Shivan Dragon', 'Viashivan Dragon', 'Garth One-Eye', 'Kyscu Drake'],
+  )
+  assert.deepEqual(
+    ordenarPorNome([{ nome: 'Lightning Bolt' }, { nome: 'Bolt Bend' }], 'bolt').map((c) => c.nome),
+    ['Bolt Bend', 'Lightning Bolt'],
+  )
+  assert.deepEqual(ordenarPorNome([{ nome: 'Éowyn' }], 'eowyn').map((c) => c.nome), ['Éowyn'])
 })
 
 test('recorte em pixels e o quadrado visivel da origem', () => {
