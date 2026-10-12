@@ -110,6 +110,14 @@ fn composto(token: &str, col: &mut Coletor) -> Result<Cost, Recusa> {
                 outro => return Err(Recusa::sem_regra(format!("Cost:Discard[{}]", outro.unwrap_or_default()))),
             }
         }
+        // Lealdade antes da quantidade: "+0" (`AddCounter<0/LOYALTY>`) é
+        // habilidade de lealdade, não custo de zero marcadores.
+        "SubCounter" | "AddCounter" if args.get(1).is_some_and(|t| t.eq_ignore_ascii_case("LOYALTY")) => {
+            return Err(Recusa::new(
+                crate::liberacao::PECA_LEALDADE,
+                "habilidade de lealdade (loyalty_change) sem regra no tradutor ainda",
+            ));
+        }
         "SubCounter" | "AddCounter" => marcador_de_si(nome, quantos()?, &args)?,
         outro => return Err(Recusa::sem_regra(format!("Cost:{outro}"))),
     };
@@ -127,12 +135,6 @@ fn marcador_de_si(nome: &str, n: u8, args: &[&str]) -> Result<Cost, Recusa> {
     let tipo = args.get(1).copied().unwrap_or_default();
     if !matches!(args.get(2).copied(), None | Some("CARDNAME" | "NICKNAME")) {
         return Err(Recusa::new(format!("Cost:{nome}"), "marcador de outro objeto que não a própria carta"));
-    }
-    if tipo.eq_ignore_ascii_case("LOYALTY") {
-        return Err(Recusa::new(
-            crate::liberacao::PECA_LEALDADE,
-            "habilidade de lealdade (loyalty_change) sem regra no tradutor ainda",
-        ));
     }
     let kind = crate::efeito::ficha_marcador::tipo_de_marcador(tipo).ok_or_else(|| {
         Recusa::new(
@@ -259,6 +261,8 @@ mod tests {
         assert_eq!(custo("SubCounter<1/P1P1/NICKNAME>").unwrap(), Cost::RemoveCounters(1, CounterKind::PlusOnePlusOne));
         assert_eq!(custo("AddCounter<1/M1M1>").unwrap(), Cost::AddCountersToSelf(1, CounterKind::MinusOneMinusOne));
         assert_eq!(custo("AddCounter<1/LOYALTY>").unwrap_err().peca, crate::liberacao::PECA_LEALDADE);
+        assert_eq!(custo("AddCounter<0/LOYALTY>").unwrap_err().peca, crate::liberacao::PECA_LEALDADE, "+0 é lealdade");
+        assert_eq!(custo("SubCounter<X/LOYALTY>").unwrap_err().peca, crate::liberacao::PECA_LEALDADE);
         assert_eq!(custo("SubCounter<1/P1P1/Creature.YouCtrl/a creature you control>").unwrap_err().peca, "Cost:SubCounter");
         assert_eq!(custo("SubCounter<X/STORAGE>").unwrap_err().peca, "Cost:SubCounter[X]");
         assert_eq!(custo("SubCounter<1/ENERGY>").unwrap_err().peca, "Marcador:ENERGY");
