@@ -159,6 +159,14 @@ fn ciclo_de_svar_recusa_sem_estourar_a_pilha() {
 #[test]
 fn magica_sem_sp_e_permanente_com_sp_recusam() {
     assert_eq!(recusa("Name:A\nManaCost:R\nTypes:Sorcery\nK:Flash\nOracle:x\n"), "Script:SP$");
+    assert_eq!(
+        recusa("Name:A\nManaCost:1 G\nTypes:Creature Elf\nPT:1/1\nA:SP$ PermanentCreature | Cost$ 3\nOracle:x\n"),
+        "API:PermanentCreature[SP$ em permanente]"
+    );
+    assert_eq!(
+        recusa("Name:A\nManaCost:R\nTypes:Instant\nA:SP$ Draw\nA:AB$ Draw | Cost$ 1\nOracle:x\n"),
+        "API:Draw[AB$ em mágica]"
+    );
     assert!(recusa("Name:A\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Creature\nA:SP$ Attach | ValidTgts$ Creature\nOracle:x\n")
         .starts_with("K:Enchant"));
 }

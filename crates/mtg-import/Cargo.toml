@@ -12,6 +12,9 @@ mtg-db.workspace = true
 # carta multiface o compilador pode ler é decisão de regras, e mora com
 # as regras, não no leitor de JSON.
 mtg-oracle.workspace = true
+# Terceira fonte de comportamento: tradutor de script do Forge (só consultado
+# quando as duas passadas do compilador falham).
+mtg-forge-ir.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

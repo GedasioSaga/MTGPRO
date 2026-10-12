@@ -130,7 +130,11 @@ fn habilidade<'s>(
     match tipo {
         "SP" => {
             if !e_magica {
-                return Err(Recusa::new(format!("SP$ {api} em permanente"), "mágica de permanente com efeito (Aura, Fase 1)").na_linha(linha));
+                return Err(Recusa::new(
+                    format!("API:{api}[SP$ em permanente]"),
+                    "mágica de permanente com efeito próprio (Aura, custo alternativo): sem regra ainda",
+                )
+                .na_linha(linha));
             }
             if out.spell_effect.is_some() {
                 return Err(Recusa::new("Script:SP$", "mais de uma SP$ na face").na_linha(linha));
@@ -141,7 +145,8 @@ fn habilidade<'s>(
         }
         "AB" => {
             if e_magica {
-                return Err(Recusa::new("AB$ em mágica", "habilidade ativada em instantâneo/feitiço").na_linha(linha));
+                return Err(Recusa::new(format!("API:{api}[AB$ em mágica]"), "habilidade ativada em instantâneo/feitiço")
+                    .na_linha(linha));
             }
             let custo_bruto = p.exigir("Cost")?;
             let cost = cost::traduzir(custo_bruto, col).map_err(|r| r.na_linha(linha))?;

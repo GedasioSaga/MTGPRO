@@ -699,6 +699,7 @@ dependencies = [
  "flate2",
  "mtg-core",
  "mtg-db",
+ "mtg-forge-ir",
  "mtg-oracle",
  "serde",
  "serde_json",

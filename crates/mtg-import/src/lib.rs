@@ -64,6 +64,15 @@ pub struct ImportStats {
     /// em vez do compilador deste crate. Dois compiladores convivem aqui; sem
     /// este número não dá para saber qual dos dois está pagando a cobertura.
     pub playable_second_pass: u64,
+    /// Quantas das `playable` vieram do Forge (terceira fonte).
+    pub playable_forge: u64,
+    /// Linhas que eram do Forge na carga anterior e agora o compilador cobre:
+    /// o sinal visível de que a substituição automática aconteceu.
+    pub forge_para_compilador: u64,
+    /// Cartas da carga que têm script no Forge (paridade com a Fase 0).
+    pub com_script_forge: u64,
+    /// Recusas do tradutor do Forge, por `peça: motivo`.
+    pub forge_recusas: BTreeMap<String, u64>,
     pub unplayable: u64,
     /// Motivo pelo qual a carta não é jogável, do mais frequente ao menos.
     pub unplayable_reasons: BTreeMap<String, u64>,

@@ -29,6 +29,15 @@ pub fn liberadas() -> &'static BTreeSet<&'static str> {
     conjunto()
 }
 
+/// Commit do Forge em que o portão mediu a lista (linha `# commit <hash>`).
+pub fn commit_medido() -> Option<&'static str> {
+    commit_do_cabecalho(LIBERADAS)
+}
+
+pub fn commit_do_cabecalho(texto: &str) -> Option<&str> {
+    texto.lines().find_map(|l| l.strip_prefix("# commit ")).map(str::trim)
+}
+
 /// A primeira peça fora da lista recusa a carta.
 pub fn exigir_liberadas<'a>(pecas: impl IntoIterator<Item = &'a String>) -> Result<(), Recusa> {
     let lib = conjunto();
@@ -90,6 +99,8 @@ mod tests {
         let texto = formatar(&pecas, &["gerado pelo portão".to_string()]);
         assert!(texto.starts_with("# gerado pelo portão\nAPI:Draw\nK:Flying\n"));
         assert_eq!(ler(&texto).len(), 2);
+        assert_eq!(commit_do_cabecalho("# x\n# commit abc123\nAPI:Draw\n"), Some("abc123"));
+        assert_eq!(commit_do_cabecalho("API:Draw\n"), None);
     }
 
     #[test]
