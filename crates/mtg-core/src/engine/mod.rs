@@ -97,6 +97,16 @@ pub trait Agent: Send {
     fn accepts_draw(&mut self, _game: &Game) -> bool {
         false
     }
+    /// Ninguém mais acompanha esta partida — o cliente que a pediu foi
+    /// embora. `Game::ask` consulta isto antes de cada decisão e, sendo
+    /// `true`, encerra a partida em empate em vez de seguir até o teto de
+    /// turnos numa thread que só gasta CPU.
+    ///
+    /// `false` por padrão: só o invólucro de transmissão do servidor sabe se
+    /// o canal com o cliente fechou.
+    fn abandoned(&self) -> bool {
+        false
+    }
 }
 
 /// Agente que sempre escolhe a primeira ação legal. Usado como placeholder
@@ -347,6 +357,12 @@ impl Game {
         let legal = self.legal_actions_for(&request);
         if legal.is_empty() {
             return Action::PassPriority;
+        }
+        // Antes do atalho de ação única: uma sequência de jogadas forçadas
+        // também não deve seguir depois que ninguém mais assiste.
+        if self.agents.get(player.index()).is_some_and(|a| a.abandoned()) {
+            turn::force_draw(self, "partida abandonada: ninguém mais acompanha");
+            return legal.into_iter().next().unwrap_or(Action::PassPriority);
         }
         if legal.len() == 1 {
             self.state.pending = request;

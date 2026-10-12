@@ -121,11 +121,7 @@ fn semente_java(seed: u64) -> i64 {
 pub fn run_partida_forge(pedido: PedidoForge, tx: Sender<ServerFrame>) {
     match ConfigForge::do_ambiente() {
         Ok(cfg) => run_partida_com_config(&cfg, &pedido, &tx),
-        Err(motivo) => {
-            let erro = ErroForge::Indisponivel(motivo);
-            warn!(%erro, "start com motor do Forge recusado");
-            let _ = tx.blocking_send(ServerFrame::Error { message: erro.to_string() });
-        }
+        Err(motivo) => avisar_erro(&tx, &ErroForge::Indisponivel(motivo)),
     }
 }
 
@@ -135,9 +131,15 @@ pub fn run_partida_com_config(cfg: &ConfigForge, pedido: &PedidoForge, tx: &Send
     let resultado = ProcessoForge::iniciar(cfg, &pedido.argumentos())
         .and_then(|jvm| transmitir(jvm, pedido.seed, tx, PRAZO_READY));
     if let Err(erro) = resultado {
-        warn!(%erro, "partida no motor do Forge terminou com erro");
-        let _ = tx.blocking_send(ServerFrame::Error { message: erro.to_string() });
+        avisar_erro(tx, &erro);
     }
+}
+
+/// O erro inteiro (caminhos, fim do stderr da JVM) vai para o log; para o
+/// cliente vai só a frase curta de [`ErroForge::para_tela`].
+fn avisar_erro(tx: &Sender<ServerFrame>, erro: &ErroForge) {
+    warn!(%erro, "partida no motor do Forge terminou com erro");
+    let _ = tx.blocking_send(ServerFrame::Error { message: erro.para_tela() });
 }
 
 /// Repassa os quadros de uma JVM já iniciada até o `done`.
@@ -151,7 +153,9 @@ pub(crate) fn transmitir(
     prazo_ready: Duration,
 ) -> Result<(), ErroForge> {
     let inicio = Instant::now();
-    let info = jvm.esperar_ready(prazo_ready)?;
+    let Some(info) = jvm.esperar_ready(prazo_ready, || tx.is_closed())? else {
+        return Ok(()); // cliente foi embora durante a subida; o `Drop` mata a JVM
+    };
     info!(
         cartas = info.cards,
         init_ms = info.init_ms,
@@ -395,6 +399,35 @@ mod tests {
         let gasto = t0.elapsed();
         assert!(matches!(resultado, Err(ErroForge::SemReady { .. })), "{resultado:?}");
         assert!(gasto < Duration::from_secs(10), "levou {gasto:?}: o processo não foi morto");
+    }
+
+    /// Achado R4: cliente que sai ANTES do `ready` deixava a JVM viva até o
+    /// prazo do `ready` (60 s na vida real). Agora a espera confere o cliente
+    /// a cada tique, e a saída não é erro de ninguém.
+    #[test]
+    fn cliente_que_sai_antes_do_ready_nao_espera_o_prazo() {
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+        let t0 = Instant::now();
+        let resultado = transmitir(mudo(), 1, &tx, Duration::from_secs(20));
+        let gasto = t0.elapsed();
+        assert!(resultado.is_ok(), "cliente que sai não é erro: {resultado:?}");
+        assert!(gasto < Duration::from_secs(5), "esperou o prazo do ready inteiro: {gasto:?}");
+    }
+
+    /// Achado R4: o `ErroForge` ia inteiro para a tela — caminhos absolutos e
+    /// o fim do stderr da JVM. O cliente recebe a frase curta; o detalhe fica
+    /// no log do servidor.
+    #[test]
+    fn erro_que_vai_ao_cliente_e_curto() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let erro = ErroForge::Caiu {
+            cauda: "\nÚltimas linhas do Forge:\nat C:\\Users\\fulano\\forge\\Main.java".to_string(),
+        };
+        avisar_erro(&tx, &erro);
+        let Ok(ServerFrame::Error { message }) = rx.try_recv() else { panic!("esperava Error") };
+        assert!(!message.contains("C:\\") && !message.contains("Últimas linhas"), "{message}");
+        assert!(message.contains("Forge"), "a frase ainda diz qual motor: {message}");
     }
 
     /// Cliente que fecha a aba no meio: `transmitir` sai sem erro na

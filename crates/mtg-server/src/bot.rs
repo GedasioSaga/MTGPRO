@@ -62,6 +62,12 @@ impl Agent for SeededBot {
     fn on_game_end(&mut self, game: &Game, outcome: GameOutcome) {
         self.inner.on_game_end(game, outcome);
     }
+
+    /// Quem avalia a oferta de empate é o bot de `mtg-ai`. Sem delegar, o
+    /// padrão do trait (`false`) recusava toda oferta sem consultá-lo.
+    fn accepts_draw(&mut self, game: &Game) -> bool {
+        self.inner.accepts_draw(game)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +140,41 @@ mod tests {
             Err(err) => panic!("Game::new falhou com semente {seed}: {err:?}"),
         };
         game.run()
+    }
+
+    /// Agente de teste que só sabe responder à oferta de empate.
+    struct RespondeEmpate(bool);
+
+    impl Agent for RespondeEmpate {
+        fn name(&self) -> &str {
+            "responde-empate"
+        }
+        fn decide(&mut self, _game: &Game, _request: &Request, legal: &[Action]) -> Action {
+            legal.first().cloned().unwrap_or(Action::PassPriority)
+        }
+        fn accepts_draw(&mut self, _game: &Game) -> bool {
+            self.0
+        }
+    }
+
+    /// Achado R4: sem delegar, o `accepts_draw` do invólucro era o padrão do
+    /// trait (`false`) e a heurística do bot nunca era consultada — toda
+    /// oferta de empate do humano era recusada, qualquer que fosse a mesa.
+    #[test]
+    fn accepts_draw_e_do_agente_de_dentro() {
+        let db = database();
+        let a = deck(&db, "Goblin Onslaught");
+        let players = vec![
+            PlayerConfig { name: "A".to_string(), deck: a.clone(), commander: None },
+            PlayerConfig { name: "B".to_string(), deck: a, commander: None },
+        ];
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(mtg_core::engine::FirstLegalAgent), Box::new(mtg_core::engine::FirstLegalAgent)];
+        let game = Game::new(db, players, agents, config(), 1).expect("partida monta");
+        for aceita in [true, false] {
+            let mut bot = SeededBot { label: "B".to_string(), inner: Box::new(RespondeEmpate(aceita)) };
+            assert_eq!(bot.accepts_draw(&game), aceita, "a resposta tem de ser a do bot de dentro");
+        }
     }
 
     #[test]

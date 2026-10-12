@@ -183,8 +183,12 @@ pub fn imported_card(card: &ScryfallCard, compiled: Compiled) -> ImportedCard {
         compiler_reason: _,
         compiler_pattern: _,
         faces,
+        custo_cru,
     } = compiled;
     let _ = colors; // já está em `def` (custo de mana + `color_override`).
+    // Só faz sentido ler o `cmc` quando o custo não foi lido: no caso normal o
+    // valor de mana sai do custo, que é a fonte da verdade.
+    let mana_value_cru = custo_cru.as_ref().and(card.cmc).and_then(cmc_gravavel);
 
     if !playable {
         def.abilities.clear();
@@ -219,7 +223,23 @@ pub fn imported_card(card: &ScryfallCard, compiled: Compiled) -> ImportedCard {
         // A fonte só existe para quem joga; a recusa do Forge só para quem não.
         behavior_source: playable.then(|| source.rotulo().to_string()),
         forge_recusa: if playable { None } else { forge_recusa },
+        mana_cost_cru: custo_cru,
+        mana_value_cru,
     }
+}
+
+/// `cmc` do Scryfall como inteiro gravável em `mana_value`.
+///
+/// O valor vem de arquivo externo: `NaN`, negativo e absurdo viram `None` (e
+/// a coluna fica com o valor do custo lido, 0). A fração some para baixo — a
+/// meia-mana das cartas Un ({HW}, cmc 0.5) vale 0 na coluna inteira.
+fn cmc_gravavel(cmc: f64) -> Option<i64> {
+    if !cmc.is_finite() || cmc < 0.0 || cmc > f64::from(u32::MAX) {
+        return None;
+    }
+    // `as` seguro: o valor é finito e está em [0, u32::MAX], que cabe em i64
+    // sem perda; `floor` já tirou a fração, então nada é truncado em silêncio.
+    Some(cmc.floor() as i64)
 }
 
 #[cfg(test)]
@@ -276,6 +296,52 @@ mod tests {
         assert_eq!(record.color_identity.as_deref(), Some("G"));
         assert_eq!(record.keywords.as_deref(), Some("Trample"));
         assert_eq!(record.layout.as_deref(), Some("normal"));
+    }
+
+    /// Carta cujo custo o léxico não lê. Antes ela ia para o banco com custo
+    /// vazio e valor de mana 0, calada; agora vai com o texto cru do Scryfall.
+    fn custo_ilegivel(oracle_id: &str, cost: &str, cmc: serde_json::Value) -> ScryfallCard {
+        let json = serde_json::json!({
+            "oracle_id": oracle_id,
+            "name": format!("Carta {oracle_id}"),
+            "mana_cost": cost,
+            "cmc": cmc,
+            "type_line": "Creature — Human",
+            "oracle_text": "",
+            "power": "1",
+            "toughness": "1",
+            "rarity": "common",
+            "set": "tst",
+            "collector_number": "1",
+            "layout": "normal",
+        });
+        serde_json::from_value(json).expect("carta de teste tem de desserializar")
+    }
+
+    #[test]
+    fn custo_que_o_lexico_nao_le_grava_o_custo_cru_e_o_cmc() {
+        let mut store = ImportStore::open_in_memory().expect("abrir");
+        let casos = [
+            // Entrada típica: um custo que o léxico não sabe ler.
+            ("o-gleemax", "{1000000}", serde_json::json!(1000000.0), 1_000_000),
+            // Bordas: meia-mana (cmc fracionário) e cmc ausente ou negativo.
+            ("o-meia", "{HW}", serde_json::json!(0.5), 0),
+            ("o-sem-cmc", "{HW}", serde_json::Value::Null, 0),
+            ("o-negativo", "{HW}", serde_json::json!(-3.0), 0),
+        ];
+        for (id, cost, cmc, _) in &casos {
+            let card = custo_ilegivel(id, cost, cmc.clone());
+            let record = imported_card(&card, compile_card(&card, 0));
+            assert!(!record.playable, "{id}: custo ilegível não pode virar jogável");
+            assert!(record.unsupported_reason.is_some(), "{id}: o motivo tem de ficar gravado");
+            store.push(record).expect("push");
+        }
+        store.flush().expect("flush");
+        for (id, cost, _, mv) in &casos {
+            let detail = store.inner.find_by_oracle_id(id).expect("ler").expect("existe");
+            assert_eq!(detail.summary.mana_cost, *cost, "{id}: custo cru, não vazio");
+            assert_eq!(detail.summary.mana_value, *mv, "{id}: valor de mana do cmc");
+        }
     }
 
     #[test]

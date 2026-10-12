@@ -282,7 +282,7 @@ fn production_units(
                     ManaSymbol::Colored(c) | ManaSymbol::MonoHybrid(c) | ManaSymbol::Phyrexian(c) => {
                         out.push(Produce::fixed(*c))
                     }
-                    ManaSymbol::Hybrid(a, b) => out.push(Produce {
+                    ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => out.push(Produce {
                         colors: ColorSet::single(*a).union(ColorSet::single(*b)),
                         colorless: false,
                     }),
@@ -324,7 +324,7 @@ fn production_units(
                 ManaSymbol::Colored(c) | ManaSymbol::MonoHybrid(c) | ManaSymbol::Phyrexian(c) => {
                     Produce::fixed(*c)
                 }
-                ManaSymbol::Hybrid(a, b) => Produce {
+                ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => Produce {
                     colors: ColorSet::single(*a).union(ColorSet::single(*b)),
                     colorless: false,
                 },
@@ -613,6 +613,12 @@ fn build_reqs(
                     push!(Accept::Colors(ColorSet::single(*c)), false);
                 }
             }
+            // CR 107.4f — qualquer uma das duas cores, ou 2 de vida.
+            ManaSymbol::HybridPhyrexian(a, b) => {
+                if !life_symbols.contains(&i) {
+                    push!(Accept::Colors(ColorSet::single(*a).union(ColorSet::single(*b))), false);
+                }
+            }
         }
         if reqs.len() > MAX_REQS {
             return None;
@@ -628,7 +634,7 @@ fn special_symbols(symbols: &[ManaSymbol]) -> (Vec<usize>, Vec<usize>) {
     for (i, s) in symbols.iter().enumerate() {
         match s {
             ManaSymbol::MonoHybrid(_) => mono.push(i),
-            ManaSymbol::Phyrexian(_) => phyrexian.push(i),
+            ManaSymbol::Phyrexian(_) | ManaSymbol::HybridPhyrexian(_, _) => phyrexian.push(i),
             _ => {}
         }
     }
@@ -1182,7 +1188,7 @@ fn produced_mana(
                 ManaSymbol::Colored(c) | ManaSymbol::MonoHybrid(c) | ManaSymbol::Phyrexian(c) => {
                     Some((Some(*c), 1))
                 }
-                ManaSymbol::Hybrid(a, b) => {
+                ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => {
                     let chosen = color.filter(|c| c == a || c == b).unwrap_or(*a);
                     Some((Some(chosen), 1))
                 }
@@ -1289,6 +1295,7 @@ fn render_symbols(symbols: &[ManaSymbol]) -> String {
             ManaSymbol::Hybrid(a, b) => format!("{{{}/{}}}", a.letter(), b.letter()),
             ManaSymbol::MonoHybrid(c) => format!("{{2/{}}}", c.letter()),
             ManaSymbol::Phyrexian(c) => format!("{{{}/P}}", c.letter()),
+            ManaSymbol::HybridPhyrexian(a, b) => format!("{{{}/{}/P}}", a.letter(), b.letter()),
             ManaSymbol::Snow => "{S}".to_string(),
             ManaSymbol::X => "{X}".to_string(),
         })
@@ -1888,7 +1895,9 @@ fn mana_choice_colors(
             // Só o símbolo híbrido carrega escolha (CR 107.4c); os demais
             // símbolos do custo são fixos e não mudam com `color`.
             let hybrid = symbols.iter().fold(ColorSet::COLORLESS, |acc, s| match s {
-                ManaSymbol::Hybrid(a, b) => acc.union(ColorSet::single(*a)).union(ColorSet::single(*b)),
+                ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => {
+                    acc.union(ColorSet::single(*a)).union(ColorSet::single(*b))
+                }
                 _ => acc,
             });
             colors_or_none(hybrid)

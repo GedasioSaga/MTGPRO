@@ -335,6 +335,15 @@ fn parse_symbol(body: &str, whole: &str) -> ManaSymbol {
     if let Some(c) = single_color(body) {
         return ManaSymbol::Colored(c);
     }
+    // CR 107.4f — {G/W/P}: qualquer uma das duas cores, ou 2 de vida.
+    let parts: Vec<&str> = body.split('/').collect();
+    if let [a, b, p] = parts.as_slice() {
+        if p.eq_ignore_ascii_case("P") {
+            if let (Some(a), Some(b)) = (single_color(a), single_color(b)) {
+                return ManaSymbol::HybridPhyrexian(a, b);
+            }
+        }
+    }
     if let Some((left, right)) = body.split_once('/') {
         // CR 107.4d — {C/P}: a cor nomeada ou 2 de vida.
         if right.eq_ignore_ascii_case("P") {

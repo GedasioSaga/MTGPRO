@@ -74,6 +74,11 @@ pub fn simbolo(token: &str) -> Option<ManaSymbol> {
         [c] => Color::from_letter(*c).map(ManaSymbol::Colored),
         ['2', c] => Color::from_letter(*c).map(ManaSymbol::MonoHybrid),
         [c, 'P'] => Color::from_letter(*c).map(ManaSymbol::Phyrexian),
+        // "GWP" — híbrido phyrexiano (Ajani, Sleeper Agent: "1 G GWP W").
+        [a, b, 'P'] => match (Color::from_letter(*a), Color::from_letter(*b)) {
+            (Some(x), Some(y)) if x != y => Some(ManaSymbol::HybridPhyrexian(x, y)),
+            _ => None,
+        },
         [a, b] => match (Color::from_letter(*a), Color::from_letter(*b)) {
             (Some(x), Some(y)) if x != y => Some(ManaSymbol::Hybrid(x, y)),
             _ => None,
@@ -183,6 +188,12 @@ mod tests {
         assert_eq!(custo("WU").unwrap().symbols, vec![ManaSymbol::Hybrid(Color::White, Color::Blue)]);
         assert_eq!(custo("2R").unwrap().symbols, vec![ManaSymbol::MonoHybrid(Color::Red)]);
         assert_eq!(custo("BP").unwrap().symbols, vec![ManaSymbol::Phyrexian(Color::Black)]);
+        assert_eq!(
+            custo("1 G GWP W").unwrap().symbols[2],
+            ManaSymbol::HybridPhyrexian(Color::Green, Color::White),
+            "híbrido phyrexiano do Ajani, Sleeper Agent"
+        );
+        assert!(custo("GGP").is_err(), "híbrido phyrexiano de uma cor só não existe");
         assert_eq!(custo("X C S").unwrap().symbols, vec![ManaSymbol::X, ManaSymbol::Colorless, ManaSymbol::Snow]);
         assert!(custo("WW").is_err(), "híbrido da mesma cor não existe");
         assert!(custo("300").is_err(), "genérico fora de u8 recusa em vez de truncar");

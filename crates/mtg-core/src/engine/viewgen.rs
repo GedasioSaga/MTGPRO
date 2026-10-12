@@ -358,6 +358,7 @@ fn render_symbol(symbol: &ManaSymbol) -> String {
         ManaSymbol::Hybrid(a, b) => format!("{{{}/{}}}", a.letter(), b.letter()),
         ManaSymbol::MonoHybrid(c) => format!("{{2/{}}}", c.letter()),
         ManaSymbol::Phyrexian(c) => format!("{{{}/P}}", c.letter()),
+        ManaSymbol::HybridPhyrexian(a, b) => format!("{{{}/{}/P}}", a.letter(), b.letter()),
         ManaSymbol::Snow => "{S}".to_string(),
         ManaSymbol::X => "{X}".to_string(),
     }
