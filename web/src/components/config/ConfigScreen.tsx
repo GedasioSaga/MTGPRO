@@ -1,10 +1,26 @@
-import { clsx } from 'clsx'
-import { useCallback, useEffect, useState } from 'react'
-import type { ReactElement, ReactNode } from 'react'
-import { VoltarAoMenu } from '../nav/VoltarAoMenu'
-import { Panel } from '../ui/Panel'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactElement, ReactNode } from 'react'
+import {
+  Botao,
+  FundoAurora,
+  PainelVidro,
+  Seletor,
+  TopoDeTela,
+  estiloCascata,
+} from '../../design/moderno'
+import type { OpcaoSeletor } from '../../design/moderno'
 import { usePreferenciasStore, VELOCIDADES } from '../../state/preferenciasStore'
 import type { Movimento, Ritmo, Vinheta } from '../../state/preferenciasStore'
+import {
+  CATEGORIAS,
+  direcaoDaTroca,
+  indiceAoTeclar,
+  opcoesDaCategoria,
+  rotuloQuantidade,
+  rotuloVelocidade,
+} from './categorias'
+import type { CategoriaId, OpcaoId } from './categorias'
+import { PreviaAoVivo } from './PreviaAoVivo'
 import './config.css'
 
 /**
@@ -20,254 +36,434 @@ import './config.css'
  * qual é a tela anterior, e o `App` não sabe o que a tela faz. O estado mora na
  * store, que persiste sozinha e se aplica desde a abertura do aplicativo.
  *
- * O desenho é de duas colunas a partir de 1280px porque uma coluna estreita num
- * monitor largo custa duas vezes: joga metade da tela fora E empurra a lista
- * para baixo da dobra, obrigando a rolar para achar um ajuste que caberia
- * inteiro na primeira tela. A AMOSTRA fica em cima e atravessa as duas colunas
- * — ela é a única peça aqui que mostra em vez de descrever, e a vinheta que ela
- * pré-visualiza é um gradiente radial da caixa inteira: caixa maior, vinheta
- * mais fiel ao que a mesa vai fazer.
+ * Desenho (redesign moderno, `docs/design/redesign-moderno.md`): categorias à
+ * esquerda como abas verticais, as opções da categoria aberta no centro e a
+ * prévia ao vivo à direita — a única peça que MOSTRA em vez de descrever.
  */
 
 export interface ConfigScreenProps {
   onBack: () => void
 }
 
-interface Opcao<T> {
-  valor: T
-  rotulo: string
-}
-
-const VINHETAS: readonly Opcao<Vinheta>[] = [
+const VINHETAS: readonly OpcaoSeletor<Vinheta>[] = [
   { valor: 'forte', rotulo: 'Forte' },
   { valor: 'suave', rotulo: 'Suave' },
   { valor: 'nenhuma', rotulo: 'Nenhuma' },
 ]
 
-const MOVIMENTOS: readonly Opcao<Movimento>[] = [
+const MOVIMENTOS: readonly OpcaoSeletor<Movimento>[] = [
   { valor: 'automatico', rotulo: 'Automático' },
   { valor: 'reduzido', rotulo: 'Reduzido' },
 ]
 
-const RITMOS: readonly Opcao<Ritmo>[] = [
+const RITMOS: readonly OpcaoSeletor<Ritmo>[] = [
   { valor: 'calmo', rotulo: 'Calmo' },
   { valor: 'padrao', rotulo: 'Padrão' },
   { valor: 'agil', rotulo: 'Ágil' },
 ]
 
-const LIGA_DESLIGA: readonly Opcao<boolean>[] = [
+const LIGA_DESLIGA: readonly OpcaoSeletor<boolean>[] = [
   { valor: true, rotulo: 'Ligadas' },
   { valor: false, rotulo: 'Desligadas' },
 ]
 
-const LIGADA_DESLIGADA: readonly Opcao<boolean>[] = [
+const LIGADA_DESLIGADA: readonly OpcaoSeletor<boolean>[] = [
   { valor: true, rotulo: 'Ligada' },
   { valor: false, rotulo: 'Desligada' },
 ]
 
-const VELOCIDADE_OPCOES: readonly Opcao<number>[] = VELOCIDADES.map((valor) => ({
+const VELOCIDADE_OPCOES: readonly OpcaoSeletor<number>[] = VELOCIDADES.map((valor) => ({
   valor,
-  rotulo: `${valor}×`,
+  rotulo: rotuloVelocidade(valor),
 }))
 
-/** Cabeçalho e conteúdo compartilham a mesma caixa; um só valor os alinha. */
-const CAIXA = 'mx-auto w-full max-w-[1464px]'
+/** Quanto o conteúdo desliza ao trocar de categoria. */
+const DESLIZE_TROCA_PX = 8
+
+/** Por quanto tempo "Padrões restaurados" fica na tela. */
+const AVISO_RESTAURADO_MS = 2400
+
+const ID_PAINEL = 'config-painel'
+
+interface Troca {
+  /** `false` na abertura e quando a troca veio do teclado: aí não anima. */
+  animar: boolean
+  direcao: -1 | 1
+}
 
 export function ConfigScreen({ onBack }: ConfigScreenProps): ReactElement {
-  const prefs = usePreferenciasStore()
+  const restaurar = usePreferenciasStore((s) => s.restaurar)
   const telaCheia = useTelaCheia()
-  const reduzido = prefs.movimento === 'reduzido'
+  const aviso = useAvisoDeRestauracao()
+
+  const [ativa, setAtiva] = useState<CategoriaId>('imagem')
+  const [troca, setTroca] = useState<Troca>({ animar: false, direcao: 1 })
+  const categoria = CATEGORIAS.find((c) => c.id === ativa) ?? CATEGORIAS[0]
+  const opcoes = opcoesDaCategoria(categoria.id, telaCheia !== null)
+
+  function escolherCategoria(id: CategoriaId, peloTeclado: boolean): void {
+    if (id === ativa) return
+    const de = CATEGORIAS.findIndex((c) => c.id === ativa)
+    const para = CATEGORIAS.findIndex((c) => c.id === id)
+    setTroca({ animar: !peloTeclado, direcao: direcaoDaTroca(de, para) < 0 ? -1 : 1 })
+    setAtiva(id)
+  }
+
+  function restaurarPadroes(): void {
+    restaurar()
+    aviso.avisar()
+  }
+
+  const estiloTroca = {
+    '--config-deslize': `${troca.direcao * DESLIZE_TROCA_PX}px`,
+  } as CSSProperties
 
   return (
-    <section
-      className="fixed inset-0 z-[100] overflow-y-auto bg-surface-void px-8 py-6"
-      aria-label="Configurações"
-    >
-      <header className={clsx(CAIXA, 'flex flex-wrap items-center gap-6')}>
-        <VoltarAoMenu onBack={onBack} foco />
-        <h1 className="caps text-[20px] tracking-wide-caps text-ink-strong">Configurações</h1>
-        <button
-          type="button"
-          onClick={prefs.restaurar}
-          className={clsx(
-            'caps ml-auto cursor-pointer rounded-md border border-edge-hair px-3.5 py-2',
-            'text-hud text-ink-muted',
-            'transition-colors duration-[var(--duration-micro)] ease-standard',
-            'hover:border-edge hover:text-ink-strong',
-          )}
-        >
-          Restaurar padrões
-        </button>
-      </header>
+    <section className="mod-tela config-tela" aria-labelledby="config-titulo">
+      <FundoAurora intensidade={0.6} parallax />
 
-      <div
-        className={clsx(
-          CAIXA,
-          'mt-6 grid grid-cols-1 gap-6 pb-10',
-          'xl:grid-cols-[minmax(0,880px)_minmax(0,1fr)]',
-        )}
-      >
-        <div className="flex flex-col gap-5">
-          <Grupo titulo="Imagem" nota="Custo de placa de vídeo e leitura da mesa.">
-            <Linha
-              titulo="Partículas e brasas"
-              nota="Brasas do menu e faíscas de dano, cura e morte na mesa. É o efeito mais caro da tela."
-            >
-              <Segmentado
-                rotulo="Partículas"
-                opcoes={LIGA_DESLIGA}
-                valor={prefs.particulas}
-                onEscolher={(valor) => prefs.definir('particulas', valor)}
+      <div className="config-rolagem">
+        <div className="config-caixa">
+          <TopoDeTela
+            className="config-topo mod-entrada"
+            titulo="Configurações"
+            tituloId="config-titulo"
+            subtitulo="Ajustes salvos neste computador. Valem na hora."
+            onVoltar={onBack}
+            focoVoltar
+            direita={
+              <>
+                <span role="status" className="config-aviso">
+                  {aviso.numero > 0 ? (
+                    <span
+                      key={aviso.numero}
+                      className="config-aviso__texto"
+                      data-saindo={aviso.saindo ? '' : undefined}
+                      aria-hidden={aviso.saindo || undefined}
+                    >
+                      <IconeConfere />
+                      Padrões restaurados
+                    </span>
+                  ) : null}
+                </span>
+                <Botao onClick={restaurarPadroes}>Restaurar padrões</Botao>
+              </>
+            }
+          />
+
+          <div className="config-grade">
+            <div className="config-lateral mod-entrada" style={estiloCascata(1)}>
+              <ListaDeCategorias
+                ativa={ativa}
+                telaCheiaSuportada={telaCheia !== null}
+                onEscolher={escolherCategoria}
               />
-            </Linha>
+              <p className="mod-apoio config-lateral__som">
+                Som ainda não existe no MTGPRO: o simulador não toca uma nota sequer. Quando
+                existir, o volume entra aqui — até lá, um cursor de volume seria um botão que não
+                faz nada.
+              </p>
+            </div>
 
-            <Linha
-              titulo="Textura dos materiais"
-              nota="O relevo do feltro, do metal escovado e da pedra. Desligada, as superfícies ficam lisas e repintam mais barato."
+            <PainelVidro
+              elemento="section"
+              role="tabpanel"
+              id={ID_PAINEL}
+              aria-labelledby={idDaAba(categoria.id)}
+              className="config-painel mod-entrada"
+              style={estiloCascata(2)}
             >
-              <Segmentado
-                rotulo="Textura dos materiais"
-                opcoes={LIGADA_DESLIGADA}
-                valor={prefs.texturas}
-                onEscolher={(valor) => prefs.definir('texturas', valor)}
-              />
-            </Linha>
-
-            <Linha
-              titulo="Vinheta da cena"
-              nota="O escurecimento nos cantos. Menos vinheta clareia as cartas das bordas."
-            >
-              <Segmentado
-                rotulo="Vinheta da cena"
-                opcoes={VINHETAS}
-                valor={prefs.vinheta}
-                onEscolher={(valor) => prefs.definir('vinheta', valor)}
-              />
-            </Linha>
-
-            {telaCheia !== null ? (
-              <Linha
-                titulo="Tela cheia"
-                nota="Não fica guardada: o navegador só entra em tela cheia a pedido direto, no clique."
+              {/* A chave remonta o conteúdo a cada troca: é o que reinicia o deslize. */}
+              <div
+                key={categoria.id}
+                className="config-conteudo"
+                data-animar={troca.animar ? '' : undefined}
+                style={estiloTroca}
               >
-                <Segmentado
-                  rotulo="Tela cheia"
-                  opcoes={LIGADA_DESLIGADA}
-                  valor={telaCheia.ativa}
-                  onEscolher={telaCheia.definir}
-                />
-              </Linha>
-            ) : null}
-          </Grupo>
+                <h2 className="mod-titulo-secao">{categoria.titulo}</h2>
+                <p className="mod-apoio config-conteudo__nota">{categoria.nota}</p>
+                <div className="config-linhas">
+                  {opcoes.map((id) => (
+                    <LinhaDaOpcao key={id} id={id} telaCheia={telaCheia} />
+                  ))}
+                </div>
+              </div>
+            </PainelVidro>
 
-          <Grupo titulo="Movimento" nota="Vale para a tela inteira, inclusive fora daqui.">
-            <Linha
-              titulo="Movimento"
-              nota="Reduzido corta animação e transição em toda a interface, e soma ao que o sistema já pedir. Não devolve movimento a quem pediu redução no sistema."
-            >
-              <Segmentado
-                rotulo="Movimento"
-                opcoes={MOVIMENTOS}
-                valor={prefs.movimento}
-                onEscolher={(valor) => prefs.definir('movimento', valor)}
-              />
-            </Linha>
-
-            <Linha
-              titulo="Ritmo da interface"
-              nota={
-                reduzido
-                  ? 'Sem efeito enquanto o movimento estiver reduzido.'
-                  : 'Multiplica todas as durações da interface: calmo alonga, ágil encurta.'
-              }
-            >
-              <Segmentado
-                rotulo="Ritmo da interface"
-                opcoes={RITMOS}
-                valor={prefs.ritmo}
-                desabilitado={reduzido}
-                onEscolher={(valor) => prefs.definir('ritmo', valor)}
-              />
-            </Linha>
-          </Grupo>
-
-          <Grupo titulo="Simulação" nota="Com que ritmo o motor entrega a partida.">
-            <Linha
-              titulo="Velocidade inicial"
-              nota="Valor com que a mesa abre. Durante a partida a barra de reprodução continua mandando — Espaço pausa, 1 a 4 trocam a velocidade."
-            >
-              <Segmentado
-                rotulo="Velocidade inicial"
-                opcoes={VELOCIDADE_OPCOES}
-                valor={prefs.velocidade}
-                onEscolher={(valor) => prefs.definir('velocidade', valor)}
-              />
-            </Linha>
-          </Grupo>
-
-          <p className="px-1 text-[12px] leading-5 text-ink-muted">
-            Som ainda não existe no MTGPRO: o simulador não toca uma nota sequer. Quando existir, o
-            volume entra aqui — até lá, um cursor de volume seria um botão que não faz nada.
-          </p>
+            <PreviaAoVivo
+              categoria={categoria.id}
+              className="mod-entrada"
+              style={estiloCascata(3)}
+            />
+          </div>
         </div>
-
-        <Amostra />
       </div>
     </section>
   )
 }
 
+function idDaAba(id: CategoriaId): string {
+  return `config-aba-${id}`
+}
+
 // ---------------------------------------------------------------------------
-// Amostra
+// Categorias
 // ---------------------------------------------------------------------------
 
 /**
- * A tela cobre o `body`, então a vinheta de verdade fica embaixo dela e mudá-la
- * não se veria daqui. Esta amostra repete feltro, metal e vinheta com as mesmas
- * variáveis, e a ficha desliza no ponteiro — assim textura, vinheta, ritmo e
- * movimento mostram o efeito na hora, sem exigir uma volta ao menu.
+ * Abas verticais. A fileira inteira é uma parada só do Tab; as setas trocam de
+ * categoria (e marcam), Home e End vão às pontas, e o Tab seguinte entra no
+ * painel.
  *
- * Ocupa a coluna inteira à direita (`h-full`) porque a vinheta é um gradiente
- * radial da caixa: numa tira baixa só aparece o miolo transparente, e o ajuste
- * que ela existe para mostrar não aparece. Caixa alta, canto escuro visível.
+ * O realce de vidro com a barra ciano é UM elemento que desliza até a aba
+ * marcada — 220 ms quando a troca vem do ponteiro, instantâneo quando vem do
+ * teclado (ação de teclado não espera animação). É o mesmo critério do
+ * `Seletor` da base.
  */
-function Amostra(): ReactElement {
+function ListaDeCategorias({
+  ativa,
+  telaCheiaSuportada,
+  onEscolher,
+}: {
+  ativa: CategoriaId
+  telaCheiaSuportada: boolean
+  onEscolher: (id: CategoriaId, peloTeclado: boolean) => void
+}): ReactElement {
+  const listaRef = useRef<HTMLDivElement | null>(null)
+  const realceRef = useRef<HTMLSpanElement | null>(null)
+  const abasRef = useRef<(HTMLButtonElement | null)[]>([])
+  const medidoRef = useRef(false)
+  const peloTecladoRef = useRef(false)
+  const medirRef = useRef<(animar: boolean) => void>(() => {})
+  const indiceAtivo = Math.max(
+    0,
+    CATEGORIAS.findIndex((c) => c.id === ativa),
+  )
+
+  useLayoutEffect(() => {
+    medirRef.current = (animar: boolean): void => {
+      const realce = realceRef.current
+      const aba = abasRef.current[indiceAtivo]
+      if (realce == null || aba == null) return
+      // Atributo e posição no MESMO quadro: a transição usa o estilo de
+      // depois da troca, então a presença de `data-animar` decide.
+      if (animar) realce.setAttribute('data-animar', '')
+      else realce.removeAttribute('data-animar')
+      realce.style.width = `${aba.offsetWidth}px`
+      realce.style.height = `${aba.offsetHeight}px`
+      realce.style.transform = `translate3d(${aba.offsetLeft}px, ${aba.offsetTop}px, 0)`
+      realce.setAttribute('data-medido', '')
+      medidoRef.current = true
+    }
+    // A primeira medida e a que vem do teclado são instantâneas.
+    medirRef.current(medidoRef.current && !peloTecladoRef.current)
+  }, [indiceAtivo])
+
+  // Fonte que termina de carregar ou janela que muda de largura: remede sem
+  // animar. Só quando o tamanho MUDA — o primeiro disparo do observador apagaria
+  // a transição de uma troca recém-medida.
+  useEffect(() => {
+    const lista = listaRef.current
+    if (lista === null) return
+    let anterior: { largura: number; altura: number } | null = null
+    const observador = new ResizeObserver(([entrada]) => {
+      if (entrada === undefined) return
+      const { width: largura, height: altura } = entrada.contentRect
+      if (anterior !== null && (anterior.largura !== largura || anterior.altura !== altura)) {
+        medirRef.current(false)
+      }
+      anterior = { largura, altura }
+    })
+    observador.observe(lista)
+    return () => observador.disconnect()
+  }, [])
+
+  function aoClicar(id: CategoriaId, evento: MouseEvent<HTMLButtonElement>): void {
+    // `detail === 0`: clique sintetizado por Enter/Espaço, não pelo ponteiro.
+    peloTecladoRef.current = evento.detail === 0
+    onEscolher(id, peloTecladoRef.current)
+  }
+
+  function aoTeclar(evento: KeyboardEvent<HTMLDivElement>): void {
+    const focada = abasRef.current.findIndex((aba) => aba === document.activeElement)
+    const destino = indiceAoTeclar(focada >= 0 ? focada : indiceAtivo, evento.key, CATEGORIAS.length)
+    if (destino === null) return
+    const alvo = CATEGORIAS[destino]
+    if (alvo === undefined) return
+    evento.preventDefault()
+    peloTecladoRef.current = true
+    abasRef.current[destino]?.focus()
+    onEscolher(alvo.id, true)
+  }
+
   return (
-    <div className="config-amostra table-felt flex h-[220px] flex-col items-center justify-center gap-6 rounded-xl px-10 xl:h-full">
-      <p className="caps text-hud text-ink">Amostra</p>
-      <div className="config-amostra__ficha metal-plate flex w-fit items-center gap-3 rounded-lg px-4 py-3">
-        <span className="size-2.5 rounded-full bg-accent accent-glow" aria-hidden="true" />
-        <span className="caps text-hud text-ink">Ficha</span>
-      </div>
-      <span className="config-amostra__vinheta" aria-hidden="true" />
+    <div
+      ref={listaRef}
+      role="tablist"
+      aria-label="Categorias"
+      aria-orientation="vertical"
+      className="config-categorias"
+      onKeyDown={aoTeclar}
+    >
+      <span ref={realceRef} className="config-categorias__realce" aria-hidden="true" />
+      {CATEGORIAS.map((c, i) => {
+        const marcada = c.id === ativa
+        return (
+          <button
+            key={c.id}
+            ref={(no) => {
+              abasRef.current[i] = no
+            }}
+            type="button"
+            role="tab"
+            id={idDaAba(c.id)}
+            aria-selected={marcada}
+            aria-controls={ID_PAINEL}
+            tabIndex={marcada ? 0 : -1}
+            className="config-aba mod-pressionavel"
+            onClick={(evento) => aoClicar(c.id, evento)}
+          >
+            <span className="config-aba__titulo">{c.titulo}</span>
+            <span className="config-aba__contagem">
+              {rotuloQuantidade(opcoesDaCategoria(c.id, telaCheiaSuportada).length)}
+            </span>
+          </button>
+        )
+      })}
     </div>
   )
 }
 
 // ---------------------------------------------------------------------------
-// Peças da lista
+// Opções
 // ---------------------------------------------------------------------------
 
-function Grupo({
-  titulo,
-  nota,
-  children,
+/**
+ * Uma linha por opção. Os textos, os valores e os destinos na store são os
+ * mesmos de antes do redesign — só o desenho mudou.
+ */
+function LinhaDaOpcao({
+  id,
+  telaCheia,
 }: {
-  titulo: string
-  nota: string
-  children: ReactNode
-}): ReactElement {
-  return (
-    // `pt-7` não é respiro: é o que põe o cabeçalho ABAIXO da faixa de realce da
-    // chapa (28px em `.metal-plate`), onde o fundo já é constante e escuro.
-    <Panel material="metal" className="px-6 pt-7 pb-4">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h2 className="caps text-[13px] tracking-wide-caps text-ink-strong">{titulo}</h2>
-        <p className="text-[12px] text-ink-muted">{nota}</p>
-      </div>
-      <div className="mt-1 divide-y divide-edge-hair">{children}</div>
-    </Panel>
-  )
+  id: OpcaoId
+  telaCheia: TelaCheia | null
+}): ReactElement | null {
+  const prefs = usePreferenciasStore()
+  const reduzido = prefs.movimento === 'reduzido'
+
+  switch (id) {
+    case 'particulas':
+      return (
+        <Linha
+          titulo="Partículas e brasas"
+          nota="Brasas do menu e faíscas de dano, cura e morte na mesa. É o efeito mais caro da tela."
+        >
+          <Seletor
+            rotulo="Partículas e brasas"
+            opcoes={LIGA_DESLIGA}
+            valor={prefs.particulas}
+            onEscolher={(valor) => prefs.definir('particulas', valor)}
+          />
+        </Linha>
+      )
+
+    case 'texturas':
+      return (
+        <Linha
+          titulo="Textura dos materiais"
+          nota="O relevo das superfícies. Desligada, tudo fica liso e repinta mais barato."
+        >
+          <Seletor
+            rotulo="Textura dos materiais"
+            opcoes={LIGADA_DESLIGADA}
+            valor={prefs.texturas}
+            onEscolher={(valor) => prefs.definir('texturas', valor)}
+          />
+        </Linha>
+      )
+
+    case 'vinheta':
+      return (
+        <Linha
+          titulo="Vinheta da cena"
+          nota="O escurecimento nos cantos. Menos vinheta clareia as cartas das bordas."
+        >
+          <Seletor
+            rotulo="Vinheta da cena"
+            opcoes={VINHETAS}
+            valor={prefs.vinheta}
+            onEscolher={(valor) => prefs.definir('vinheta', valor)}
+          />
+        </Linha>
+      )
+
+    case 'telaCheia':
+      if (telaCheia === null) return null
+      return (
+        <Linha
+          titulo="Tela cheia"
+          nota="Não fica guardada: o navegador só entra em tela cheia a pedido, no clique."
+        >
+          <Seletor
+            rotulo="Tela cheia"
+            opcoes={LIGADA_DESLIGADA}
+            valor={telaCheia.ativa}
+            onEscolher={telaCheia.definir}
+          />
+        </Linha>
+      )
+
+    case 'movimento':
+      return (
+        <Linha
+          titulo="Movimento"
+          nota="Reduzido corta animação e transição em toda a interface, e soma ao que o sistema já pedir. Não devolve movimento a quem pediu redução no sistema."
+        >
+          <Seletor
+            rotulo="Movimento"
+            opcoes={MOVIMENTOS}
+            valor={prefs.movimento}
+            onEscolher={(valor) => prefs.definir('movimento', valor)}
+          />
+        </Linha>
+      )
+
+    case 'ritmo':
+      return (
+        <Linha
+          titulo="Ritmo da interface"
+          nota={
+            reduzido
+              ? 'Sem efeito enquanto o movimento estiver reduzido.'
+              : 'Multiplica todas as durações da interface: calmo alonga, ágil encurta.'
+          }
+        >
+          <Seletor
+            rotulo="Ritmo da interface"
+            opcoes={RITMOS}
+            valor={prefs.ritmo}
+            desabilitado={reduzido}
+            onEscolher={(valor) => prefs.definir('ritmo', valor)}
+          />
+        </Linha>
+      )
+
+    case 'velocidade':
+      return (
+        <Linha
+          titulo="Velocidade inicial"
+          nota="Valor com que a mesa abre. Durante a partida a barra de reprodução continua mandando — Espaço pausa, 1 a 4 trocam a velocidade."
+        >
+          <Seletor
+            rotulo="Velocidade inicial"
+            opcoes={VELOCIDADE_OPCOES}
+            valor={prefs.velocidade}
+            onEscolher={(valor) => prefs.definir('velocidade', valor)}
+          />
+        </Linha>
+      )
+  }
 }
 
 function Linha({
@@ -280,59 +476,58 @@ function Linha({
   children: ReactNode
 }): ReactElement {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2.5 py-3.5">
-      <div className="min-w-[240px] flex-1">
-        <p className="text-[13.5px] text-ink-strong">{titulo}</p>
-        <p className="mt-1 max-w-[56ch] text-[12px] leading-[1.45] text-ink-muted">{nota}</p>
+    <div className="config-linha">
+      <div className="config-linha__textos">
+        <p className="mod-item config-linha__titulo">{titulo}</p>
+        <p className="mod-apoio config-linha__nota">{nota}</p>
       </div>
-      {children}
+      <div className="config-linha__controle">{children}</div>
     </div>
   )
 }
 
-function Segmentado<T extends string | number | boolean>({
-  rotulo,
-  opcoes,
-  valor,
-  desabilitado = false,
-  onEscolher,
-}: {
-  rotulo: string
-  opcoes: readonly Opcao<T>[]
-  valor: T
-  desabilitado?: boolean
-  onEscolher: (valor: T) => void
-}): ReactElement {
+// ---------------------------------------------------------------------------
+// Aviso de "Padrões restaurados"
+// ---------------------------------------------------------------------------
+
+/**
+ * "Restaurar padrões" pode mudar opções de uma categoria que nem está aberta,
+ * e aí o clique não mostraria nada. O aviso confirma que ele fez efeito.
+ *
+ * `numero` cresce a cada clique e é a chave do texto: um nó novo na região
+ * `status` é o que faz o leitor de tela anunciar de novo no segundo clique.
+ * Depois de `AVISO_RESTAURADO_MS` o texto apaga (sai de vista e do leitor).
+ */
+function useAvisoDeRestauracao(): { numero: number; saindo: boolean; avisar: () => void } {
+  const [numero, setNumero] = useState(0)
+  const [saindo, setSaindo] = useState(false)
+
+  useEffect(() => {
+    if (numero === 0) return
+    const relogio = window.setTimeout(() => setSaindo(true), AVISO_RESTAURADO_MS)
+    return () => window.clearTimeout(relogio)
+  }, [numero])
+
+  const avisar = useCallback(() => {
+    setNumero((n) => n + 1)
+    setSaindo(false)
+  }, [])
+
+  return { numero, saindo, avisar }
+}
+
+function IconeConfere(): ReactElement {
   return (
-    <div
-      role="radiogroup"
-      aria-label={rotulo}
-      className={clsx(
-        'metal-well flex shrink-0 gap-1 rounded-md p-1',
-        'transition-opacity duration-[var(--duration-micro)] ease-standard',
-        desabilitado && 'pointer-events-none opacity-40',
-      )}
-    >
-      {opcoes.map((opcao) => (
-        <button
-          key={String(opcao.valor)}
-          type="button"
-          role="radio"
-          aria-checked={opcao.valor === valor}
-          disabled={desabilitado}
-          onClick={() => onEscolher(opcao.valor)}
-          className={clsx(
-            'min-w-[76px] cursor-pointer rounded-sm px-3 py-1.5 text-[12.5px] font-semibold',
-            'transition-[background-color,color] duration-[var(--duration-micro)] ease-standard',
-            opcao.valor === valor
-              ? 'bg-accent text-ink-inverse'
-              : 'text-ink-muted hover:bg-white/8 hover:text-ink-strong',
-          )}
-        >
-          {opcao.rotulo}
-        </button>
-      ))}
-    </div>
+    <svg className="config-aviso__icone" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path
+        d="M3.5 8.5 6.5 11.5 12.5 4.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   )
 }
 
