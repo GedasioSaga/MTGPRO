@@ -1,7 +1,7 @@
 # Regras do tradutor liberadas pelo portão (mtg-import forge-portao --escrever-liberadas).
 # Escrito SÓ pelo portão; não editar à mão. Vazio = nenhuma carta entra pelo Forge.
 # commit 3a025afacf8f1c522ea528ff9bdeaf6e8324abfe
-# ARQUIVO GERADO: esta é a UNIÃO das regras medidas por família (F1+F4+F2) feita nos merges da Fase 3, não uma medida
+# ARQUIVO GERADO: esta é a UNIÃO das regras medidas por família (F1+F4+F2+F5) feita nos merges da Fase 3, não uma medida
 # do portão sobre o tradutor fundido; será regerado com forge-portao --escrever-liberadas no fim da Fase 4.
 # critério: n >= 30 aceitas (sem forge-certo), >= 98% iguais+equivalentes, 0 panic; trava global >= 97%
 API:ChangeZone
@@ -28,6 +28,7 @@ API:Token
 Alvo:TargetMin/TargetMax
 Cnt:Valid
 Cnt:xPaid
+Cond:IsPresent
 Cost:Discard
 Cost:Mana
 Cost:Sac
@@ -35,6 +36,7 @@ Cost:T
 Def:Opponent
 Def:Player
 Def:Self
+Def:TriggeredCardController
 Def:You
 K:Convoke
 K:Deathtouch
@@ -43,23 +45,38 @@ K:First Strike
 K:Flash
 K:Flying
 K:Haste
+K:Hexproof
 K:Landwalk
 K:Lifelink
 K:Menace
 K:Protection
+K:Prowess
 K:Reach
 K:Trample
 K:Vigilance
 Prop:<subtipo>
 Prop:Other
 Prop:Self
+Prop:Subtipo
+Prop:White
 Prop:YouCtrl
 Prop:YouOwn
 Prop:attacking
 Prop:blocking
 Prop:cmc<cmp>N
+Prop:power<cmp>N
 Prop:withFlying
+R:Moved[ETBTapped]
+S:AffectedDefined[Self]
+S:CantBlockBy
+S:Continuous[AddKeyword]
+S:Continuous[AddPT]
+S:ReduceCost
 T:ChangesZone[Any>Battlefield]
+T:ChangesZone[Battlefield>Graveyard]
+T:Jogador
+T:Phase
+T:SpellCast
 Valid:Any
 Valid:Artifact
 Valid:Card
@@ -73,3 +90,4 @@ Valid:Permanent[carta]
 Valid:Planeswalker
 Valid:Player
 Valid:Sorcery
+Valid:Subtipo

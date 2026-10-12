@@ -18,6 +18,8 @@
 //! | `K:` | [`keyword`] |
 //! | `Cost$` | [`cost`] |
 //! | `T:` | [`trigger`] |
+//! | `S:` | [`static_`] |
+//! | `R:` | [`replacement`] |
 //! | `API$` | [`efeito`] |
 //! | `ValidTgts$`, `Defined$`, quantidade | [`expr`] |
 //! | `TokenScript$` (tokenscripts) | [`ficha`] |
@@ -40,7 +42,9 @@ pub mod normaliza;
 pub mod oraculo;
 pub mod params;
 pub mod recusa;
+pub mod replacement;
 pub mod script;
+pub mod static_;
 pub mod trigger;
 
 use std::collections::BTreeSet;
@@ -103,6 +107,9 @@ pub(crate) fn traduzir_face_em<'s>(
         col.peca(liberacao::PECA_LEALDADE);
     }
     let mut out = Traducao::default();
+    // Gatilhos ficam à parte até o fim da face: a metade secundária de "X ou
+    // Y" só se junta à principal depois que as duas foram lidas.
+    let mut gatilhos = Vec::new();
     for linha in &face.linhas {
         match linha.tipo {
             script::TipoLinha::K => {
@@ -114,13 +121,20 @@ pub(crate) fn traduzir_face_em<'s>(
                 if e_magica {
                     return Err(Recusa::new("T:em mágica", "gatilho em instantâneo/feitiço").na_linha(linha.numero));
                 }
-                let t = trigger::traduzir(&linha.valor, linha.numero, &mut col)?;
-                out.abilities.push(Ability::Triggered(t));
+                gatilhos.push(trigger::traduzir_linha(&linha.valor, linha.numero, &mut col)?);
             }
-            script::TipoLinha::S => return Err(cabeca("S", "Mode", &linha.valor).na_linha(linha.numero)),
-            script::TipoLinha::R => return Err(cabeca("R", "Event", &linha.valor).na_linha(linha.numero)),
+            script::TipoLinha::S => {
+                if e_magica {
+                    return Err(em_magica(cabeca("S", "Mode", &linha.valor)).na_linha(linha.numero));
+                }
+                out.abilities.extend(static_::traduzir(&linha.valor, linha.numero, &mut col)?);
+            }
+            script::TipoLinha::R => {
+                out.abilities.push(replacement::traduzir(&linha.valor, linha.numero, e_magica, &mut col)?);
+            }
         }
     }
+    out.abilities.extend(trigger::juntar(gatilhos, &mut col)?.into_iter().map(Ability::Triggered));
     if e_magica && out.spell_effect.is_none() {
         return Err(Recusa::new("Script:SP$", "instantâneo/feitiço sem SP$"));
     }
@@ -155,13 +169,20 @@ pub(crate) fn traduzir_face_em<'s>(
     Ok(out)
 }
 
-/// Peça de uma linha `S:`/`R:` que esta fase não traduz: `S:<Mode>`/`R:<Event>`.
+/// Peça de uma linha `S:`/`R:` em instantâneo/feitiço (custo reduzido da
+/// própria mágica, efeito que vale da mão): `S:<Mode>`/`R:<Event>`, sem regra.
 fn cabeca(prefixo: &str, chave: &str, valor: &str) -> Recusa {
     let modo = script::pares(valor)
         .ok()
         .and_then(|ps| ps.into_iter().find(|(k, _)| *k == chave).map(|(_, v)| v.to_string()))
         .unwrap_or_else(|| "?".to_string());
     Recusa::sem_regra(format!("{prefixo}:{modo}"))
+}
+
+/// Estática que vale enquanto a mágica está na mão ou na pilha: o IR só tem
+/// as que valem com a carta no campo.
+fn em_magica(r: Recusa) -> Recusa {
+    Recusa::new(format!("{}[em mágica]", r.peca), "estática em instantâneo/feitiço sem regra ainda")
 }
 
 /// `A:` — `SP$` é o efeito da mágica, `AB$` é habilidade ativada.

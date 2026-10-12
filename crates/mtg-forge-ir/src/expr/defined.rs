@@ -7,7 +7,7 @@
 //! `PlayerRef`, objeto para `ObjRef`.
 use mtg_core::ir::{ObjRef, PlayerRef};
 
-use crate::coletor::{Alcance, Coletor};
+use crate::coletor::{Alcance, Coletor, RefGatilho};
 use crate::recusa::Recusa;
 
 /// O que um `Defined$` nomeia, sem ainda decidir a forma no IR.
@@ -20,6 +20,12 @@ pub enum Lado {
 /// Classifica o `Defined$` para efeitos que aceitam jogador OU objeto (dano).
 /// `None` quando o tradutor não conhece a forma.
 pub fn lado(def: &str, col: &Coletor) -> Option<Lado> {
+    if let Some(r) = col.lado_do_gatilho(def) {
+        return Some(match r {
+            RefGatilho::Jogador(_) => Lado::Jogador,
+            RefGatilho::Objeto(_) => Lado::Objeto,
+        });
+    }
     match def {
         "You" | "Player" | "Opponent" | "Player.Opponent" | "TargetedController" | "TargetedPlayer" => Some(Lado::Jogador),
         "Self" => Some(Lado::Objeto),
@@ -32,6 +38,12 @@ pub fn lado(def: &str, col: &Coletor) -> Option<Lado> {
 }
 
 pub fn jogador(def: &str, col: &mut Coletor) -> Result<PlayerRef, Recusa> {
+    if def.starts_with("Triggered") {
+        return match col.ref_do_gatilho(def)? {
+            RefGatilho::Jogador(pr) => Ok(pr),
+            RefGatilho::Objeto(_) => Err(Recusa::new(format!("Def:{def}"), "referente do gatilho é objeto, não jogador")),
+        };
+    }
     let (peca, pr) = match def {
         "You" => ("Def:You", PlayerRef::You),
         "Player" => ("Def:Player", PlayerRef::Each),
@@ -53,6 +65,12 @@ pub fn jogador(def: &str, col: &mut Coletor) -> Result<PlayerRef, Recusa> {
 }
 
 pub fn objeto(def: &str, col: &mut Coletor) -> Result<ObjRef, Recusa> {
+    if def.starts_with("Triggered") {
+        return match col.ref_do_gatilho(def)? {
+            RefGatilho::Objeto(r) => Ok(r),
+            RefGatilho::Jogador(_) => Err(Recusa::new(format!("Def:{def}"), "referente do gatilho é jogador, não objeto")),
+        };
+    }
     let (peca, r) = match def {
         "Self" => ("Def:Self", ObjRef::SelfObject),
         "Targeted" => match col.ultimo_alvo() {

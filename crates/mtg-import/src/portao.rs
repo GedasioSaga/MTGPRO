@@ -776,13 +776,19 @@ mod tests {
         // Lote F2 (zona): 6 linhas — 1 forge-certo (Rathi Assassin: "permanent
         // card" fora do campo) e 5 tradutor-errado (Dune Mover, Myr Kinsmith,
         // Prayer of Binding, Rend Spirit, 70,000 Light-Years from Home).
-        // Merge F2: a contagem EXATA fica (somando o lote F2) em vez de só
+        // Lote F5 (gatilhos e estáticas): 2 linhas — Caltrops (forge-certo:
+        // bug do compilador de oráculo, que a F5 não pode tocar) e Radiant
+        // Essence (tradutor-errado: script do Forge errado).
+        // Merges F2/F5: a contagem EXATA fica (somando os lotes) em vez de só
         // conferir que toda linha é válida, porque é ela que reprova linha nova
         // sem dono: fora dos lotes, linha nova aqui é divergência nova que
-        // ninguém consertou ainda, e tem de entrar num lote com nota.
+        // ninguém consertou ainda, e tem de entrar num lote com nota. A lista
+        // de nomes da F5 virou conferência por nome, como a do lote F2: listar
+        // as 39 cartas aqui duplicaria o triagem.tsv sem pegar nada a mais.
         const LOTE_F1: usize = 7;
         const LOTE_F4: usize = 24;
         const LOTE_F2: usize = 6;
+        const LOTE_F5: usize = 2;
         let t = Triagens::embutida().unwrap();
         let linhas = mapa::ler_triagem(mapa::TRIAGEM).unwrap();
         let do_lote_f4 = linhas
@@ -791,10 +797,13 @@ mod tests {
             .count();
         assert_eq!(do_lote_f4, LOTE_F4, "o lote F4 mudou: confira se o compilador já conserta o tipo da ficha");
         assert!(t.de("Rathi Assassin").is_some(), "lote F2 embutido (busca por nome normalizado)");
+        for nome in ["Caltrops", "Radiant Essence"] {
+            assert!(t.de(nome).is_some(), "lote F5 embutido: falta {nome}");
+        }
         assert_eq!(
             t.len(),
-            LOTE_F1 + LOTE_F4 + LOTE_F2,
-            "triagem com linha fora dos lotes F1, F4 e F2: confira se a carta ainda diverge"
+            LOTE_F1 + LOTE_F4 + LOTE_F2 + LOTE_F5,
+            "triagem com linha fora dos lotes F1, F4, F2 e F5: confira se a carta ainda diverge"
         );
         let com = Triagens::de_texto("Lava Axe\tValid:Planeswalker\tforge-certo\t2026-10-12\tnota\n").unwrap();
         assert!(matches!(com.de("LAVA AXE"), Some((VereditoTriagem::ForgeCerto, _))), "busca normalizada");

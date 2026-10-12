@@ -138,14 +138,15 @@ pub fn filtro_de_objeto(expr: &str, col: &mut Coletor) -> Result<(Filter, Option
     Ok((filtro, dono))
 }
 
-enum Prop {
+pub(crate) enum Prop {
     Filtro(Filter),
     Dono(PlayerRef),
 }
 
 /// Nome da peça no vocabulário do mapeamento: comparações viram `<cmp>N`;
-/// subtipo e tipo como propriedade viram uma peça só cada (F2).
-fn nome_da_peca(prop: &str) -> String {
+/// subtipo e tipo como propriedade viram uma peça só cada (F2). Visível no
+/// crate porque `expr::carta` (F5) cai aqui para a propriedade que não conhece.
+pub(crate) fn nome_da_peca(prop: &str) -> String {
     for campo in ["power", "toughness", "cmc"] {
         if let Some(resto) = prop.strip_prefix(campo) {
             if comparacao(resto).is_some() {
@@ -159,7 +160,7 @@ fn nome_da_peca(prop: &str) -> String {
     format!("Prop:{prop}")
 }
 
-fn propriedade(prop: &str) -> Result<Prop, Recusa> {
+pub(crate) fn propriedade(prop: &str) -> Result<Prop, Recusa> {
     let f = match prop {
         "YouCtrl" => return Ok(Prop::Dono(PlayerRef::You)),
         "OppCtrl" | "YouDontCtrl" => return Ok(Prop::Dono(PlayerRef::Opponents)),
@@ -427,11 +428,18 @@ pub const PECA_TIPO_PROP: &str = "Prop:<tipo>";
 /// `ChangeType$` (terreno, artefato, encantamento, mágica). Os de criatura vêm
 /// de [`mtg_core::types::is_creature_type`]. Lista explícita: palavra fora
 /// dela (`TargetedCard`, `Emblem`) não pode virar subtipo por engano.
+///
+/// Merge F5: `Adventure` saiu, pelo mesmo motivo que a F5 a tirou de
+/// `expr::carta`: o subtipo só existe na face de aventura lançada (CR 715.4,
+/// peça F6), e sem ela `HasSubtype("Adventure")` casa com nada. Com a F5
+/// caindo em [`propriedade`] para a propriedade que não conhece, a palavra
+/// aqui fazia `ValidCard$ Card.Adventure` (Storyteller Pixie) passar com
+/// peças já liberadas e um gatilho inerte em silêncio.
 const SUBTIPOS_NAO_CRIATURA: &[&str] = &[
     "Plains", "Island", "Swamp", "Mountain", "Forest", "Desert", "Gate", "Lair", "Locus", "Mine", "Power-Plant", "Tower",
     "Cave", "Sphere", "Town", "Equipment", "Vehicle", "Spacecraft", "Food", "Clue", "Treasure", "Blood", "Gold", "Fortification",
     "Contraption", "Map", "Powerstone", "Incubator", "Junk", "Aura", "Saga", "Shrine", "Curse", "Cartouche", "Class",
-    "Room", "Rune", "Background", "Case", "Role", "Shard", "Arcane", "Trap", "Lesson", "Adventure",
+    "Room", "Rune", "Background", "Case", "Role", "Shard", "Arcane", "Trap", "Lesson",
 ];
 
 /// Peça de "não é <subtipo>" como propriedade (`Creature.nonWall`).
