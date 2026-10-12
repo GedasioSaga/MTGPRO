@@ -125,6 +125,9 @@ fn cabeca(prefixo: &str, chave: &str, valor: &str) -> Recusa {
     Recusa::sem_regra(format!("{prefixo}:{modo}"))
 }
 
+/// Peça de `ActivationLimit$` (habilidade ativada com limite por turno).
+pub const PECA_LIMITE_POR_TURNO: &str = "AB:ActivationLimit";
+
 /// `A:` — `SP$` é o efeito da mágica, `AB$` é habilidade ativada.
 fn habilidade<'s>(
     valor: &'s str,
@@ -166,6 +169,18 @@ fn habilidade<'s>(
                 Some("True") => TimingRestriction::Sorcery,
                 Some(v) => return Err(p.recusa("SorcerySpeed", format!("valor '{v}'"))),
             };
+            // "Activate only once each turn": `ActivationLimit$` do Forge é
+            // POR TURNO (o por jogo é `GameActivationLimit$`, que recusa), e o
+            // compilador escreve `uses_per_turn`. Peça própria para o portão.
+            let uses_per_turn = match p.tomar("ActivationLimit") {
+                None => None,
+                Some(v) => {
+                    let n = v.trim().parse::<u8>().ok().filter(|n| *n >= 1);
+                    let n = n.ok_or_else(|| p.recusa("ActivationLimit", format!("valor '{v}'")))?;
+                    col.peca(PECA_LIMITE_POR_TURNO);
+                    Some(n)
+                }
+            };
             let descricao = col.texto(p.tomar("SpellDescription"));
             let effect = efeito::traduzir_efeito(api, p, col, 0)?;
             out.abilities.push(Ability::Activated(ActivatedAbility {
@@ -174,7 +189,7 @@ fn habilidade<'s>(
                 effect,
                 timing,
                 restriction: Condition::Always,
-                uses_per_turn: None,
+                uses_per_turn,
                 loyalty_change: None,
                 text: format!("{}: {descricao}", cost::texto(custo_bruto)),
             }));

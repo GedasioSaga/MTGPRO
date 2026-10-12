@@ -80,18 +80,32 @@ fn entra_com_marcadores(param: &str, col: &mut Coletor) -> Result<ReplacementAbi
     Ok(ReplacementAbility { event: ReplacementEvent::EntersWithCounters(kind, amount), replacement: Effect::Nothing, text })
 }
 
-/// Marcador do Forge → `CounterKind`. Só os que o compilador também escreve
-/// com variante própria (`compile/counters.rs::counter_kind`). Marcador de
-/// escudo e os de P/T parcial (`P1P0`, `M0M1`) ficam de fora: o compilador não
-/// os lê, e um nome solto viraria `Named` sem o efeito que a regra dá.
+/// Marcador do Forge → `CounterKind`, na forma do compilador
+/// (`compile/counters.rs::counter_kind`): os de variante própria, e os "de
+/// contagem" (sem regra própria, só lidos pelas habilidades da carta) como
+/// `Named` em minúsculas. Escudo, lealdade e os de P/T parcial (`P1P0`) ficam
+/// de fora: o compilador não os lê, e um nome solto viraria `Named` sem o
+/// efeito que a regra dá a eles.
 fn marcador(tipo: &str) -> Option<CounterKind> {
     match tipo {
         "P1P1" => Some(CounterKind::PlusOnePlusOne),
         "M1M1" => Some(CounterKind::MinusOneMinusOne),
         "CHARGE" => Some(CounterKind::Charge),
+        "STUN" => Some(CounterKind::Stun),
+        outro if MARCADORES_DE_CONTAGEM.contains(&outro) => Some(CounterKind::Named(outro.to_ascii_lowercase())),
         _ => None,
     }
 }
+
+/// Os marcadores de `etbCounter` do Forge que o compilador lê como `Named`
+/// (estão no `BOOKKEEPING` de `compile/counters.rs`, que diz por que cada um
+/// é só contagem). Lista fechada de propósito: marcador novo entra quando o
+/// compilador o aceitar.
+const MARCADORES_DE_CONTAGEM: &[&str] = &[
+    "AGE", "ARROWHEAD", "BRICK", "CREDIT", "CRYSTAL", "DIVINITY", "DOOM", "DREAM", "ECHO", "FADE", "FILM", "FIRE", "GEM",
+    "GROWTH", "HEALING", "HOPE", "HOUR", "ICE", "INTERVENTION", "ISOLATION", "JAVELIN", "MINING", "NET", "OIL", "OMEN", "ORE",
+    "PAGE", "POLYP", "REVIVAL", "SCREAM", "SHELL", "SLEIGHT", "SOUL", "STUDY", "TASK", "TIDE", "TIME", "VOID", "WISH",
+];
 
 /// `KW$ Flying & First Strike` (de `Pump`/`PumpAll`) e `Keywords$` (de
 /// `Debuff`/`Animate`): o Forge separa por `" & "`. Uma palavra-chave que não
@@ -276,6 +290,11 @@ mod tests {
         // Condição (reforço), marcador sem forma e quantidade calculada recusam.
         assert_eq!(traduzir_linha("etbCounter:P1P1:2:CheckSVar$ WasKicked:x", &mut c).unwrap_err().peca, "K:etbCounter");
         assert_eq!(traduzir_linha("etbCounter:SHIELD:1", &mut c).unwrap_err().peca, "K:etbCounter");
+        assert_eq!(traduzir_linha("etbCounter:P1P0:1", &mut c).unwrap_err().peca, "K:etbCounter");
+        let Some(Ability::Replacement(r)) = traduzir_linha("etbCounter:OIL:3", &mut c).unwrap() else {
+            panic!("esperava substituição")
+        };
+        assert_eq!(r.event, ReplacementEvent::EntersWithCounters(CounterKind::Named("oil".into()), Value::Const(3)));
         assert_eq!(traduzir_linha("etbCounter:P1P1:X", &mut c).unwrap_err().peca, "Cnt:X");
         assert!(traduzir_linha("etbCounter:", &mut c).is_err());
     }
