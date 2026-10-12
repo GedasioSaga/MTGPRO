@@ -42,7 +42,23 @@ use crate::protocol::{ChoiceOption, ServerFrame};
 /// lento; o custo de esperar de menos é o jogo JOGAR POR ELE, que é pior. Não
 /// é configurável ainda — quando for, o teto continua existindo, porque sem
 /// teto nenhum uma aba fechada segura a thread da partida para sempre.
-pub const LIMITE_PADRAO: Duration = Duration::from_secs(120);
+///
+/// **Era 120 s, e 120 s estava calibrado para o jogo errado.** Isto aqui é uma
+/// partida LOCAL contra bots: não há adversário humano esperando a vez, então
+/// não existe o motivo que faz um relógio de jogada existir em jogo online. O
+/// único motivo real do teto é o que o parágrafo acima diz — aba fechada não
+/// pode segurar a thread para sempre.
+///
+/// Medido JOGANDO em 30/08/2026, e o efeito é o oposto do pretendido: uma
+/// decisão de combate em Commander multiplayer (ler a mesa, contar bloqueios,
+/// decidir se o comandante entra na troca) passa de dois minutos com folga, e
+/// o prazo estourando no meio fazia o BOT decidir a jogada mais importante do
+/// turno. "O jogo JOGAR POR ELE" era exatamente o que acontecia.
+///
+/// Dez minutos protegem contra a aba abandonada sem funcionar como relógio de
+/// partida. Quem quiser jogo cronometrado configura por assento (`LigacaoHumana
+/// ::limite`), que é o caminho que já existe.
+pub const LIMITE_PADRAO: Duration = Duration::from_secs(600);
 
 /// A resposta do humano pelo canal.
 ///
@@ -468,7 +484,7 @@ impl HumanAgent {
     /// Troca o prazo de resposta deste assento.
     ///
     /// Existe para o assento dirigido por AGENTE, que pensa em segundos ou
-    /// dezenas deles e estouraria os 120 s de `LIMITE_PADRAO` — e aí a reserva
+    /// dezenas deles e podia estourar o `LIMITE_PADRAO` — e aí a reserva
     /// decidiria, a partida deixaria de ser manual e ninguém notaria olhando o
     /// placar. O padrão continua sendo o do humano de carne: generoso o
     /// bastante para não jogar por ele, curto o bastante para uma aba fechada

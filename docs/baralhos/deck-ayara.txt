@@ -1,0 +1,68 @@
+Deck
+1 Sol Ring
+1 Hunter of Eyeblights
+1 Infestation Sage
+1 Creakwood Safewright
+1 Elderfang Disciple
+1 Elvish Doomsayer
+1 Iron-Shield Elf
+1 Plague Witch
+1 Prowess of the Fair
+1 Scarblade Elite
+1 Scarblade Scout
+1 Scarred Vinebreeder
+1 Skemfar Avenger
+1 Deadbridge Shaman
+1 Eyeblight Assassin
+1 Koma's Faithful
+1 Lys Alana Scarblade
+1 Moonglove Extractor
+1 Nadier's Nightblade
+1 Dawnhand Eulogist
+1 Moonglove Winnower
+1 Nightshade Harvester
+1 Drider
+1 Eyeblight Cullers
+1 Gloom Ripper
+1 Ruthless Winnower
+1 Adventuring Gear
+1 Altar of the Brood
+1 Arcum's Astrolabe
+1 Armor of Shadows
+1 Basilisk Collar
+1 Bear Trap
+1 Bladed Bracers
+1 Blood Fountain
+1 Bloodcurdling Scream
+1 Bloodforged Battle-Axe
+1 Aeolipile
+1 Aeronaut's Wings
+1 Aid the Fallen
+1 Alchemist's Vial
+1 Afflict
+1 Aggressive Negotiations
+1 Arcade Cabinet
+1 Arcane Encyclopedia
+1 Archenemy's Charm
+1 Arterial Flow
+1 Ashes to Ashes
+1 Agonizing Syphon
+1 Aligned Hedron Network
+1 Ambition's Cost
+1 Anchovy & Banana Pizza
+1 Ancient Craving
+1 Arcane Spyglass
+1 Ashen Powder
+1 Aether Snap
+1 Blight Grenade
+1 Clear the Stage
+1 Argentum Armor
+1 Assassin's Strike
+1 Bad Deal
+1 Bag End Banquet
+1 Bloodsoaked Altar
+1 Book of Rass
+36 Swamp
+
+Commander
+1 Ayara, First of Locthwain

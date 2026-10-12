@@ -135,6 +135,25 @@ export function abrir(fonte: number, opcoes: readonly ChoiceOption[]): Efeito {
  * (`InputSelectTargets.java:165-320` valida e simplesmente não adiciona).
  */
 export function escolher(modo: ModoAlvo, alvo: Alvo): Efeito {
+  // Clique na PRÓPRIA fonte escolhe a habilidade que não pede alvo.
+  //
+  // O comentário de `abrir` já prometia tratar "uma opção sem alvo além da
+  // própria fonte", mas só o caso de opção única estava implementado. Com duas
+  // ou mais opções — uma que pede alvo e outra que não — a que não pede ficava
+  // inalcançável: `alvosDaOpcao` filtra a fonte fora, então ela não produz
+  // candidato nenhum, e o modo de alvo só aceita clique em candidato.
+  //
+  // Medido JOGANDO em 30/08/2026, turno 13: Ezuri com "{G}: regenera outro
+  // Elfo" (pede alvo) e "{2}{G}{G}{G}: Elfos ganham +3/+3 e atropelar" (não
+  // pede). O overrun — a habilidade que ganha a partida — não tinha gesto
+  // nenhum na tela. Clicar na fonte de novo é o gesto que o jogador tenta
+  // primeiro, e agora é o que resolve.
+  const semAlvo = modo.opcoes.find(
+    (o) => alvosDaOpcao(o, modo.fonte).length === 0 && (o.players ?? []).length === 0,
+  )
+  if (semAlvo !== undefined && alvo.tipo === 'carta' && alvo.id === modo.fonte) {
+    return { tipo: 'responde', index: semAlvo.index }
+  }
   if (!estaAceso(modo, alvo)) return { tipo: 'segue', modo }
 
   const escolhidos = [...modo.escolhidos, alvo]

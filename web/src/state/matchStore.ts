@@ -374,6 +374,24 @@ function handleFrame(frame: ServerFrame, set: SetState, get: GetState): void {
       break
 
     case 'events': {
+      // Evento chegando com pergunta na tela = o servidor JÁ resolveu aquela
+      // pergunta sem esta resposta. Só acontece por uma via: o prazo estourou
+      // e a reserva decidiu (`human.rs`, "humano não respondeu em 120s").
+      //
+      // Sem isto a partida MORRE para o jogador, e foi medido jogando em
+      // 30/08/2026: `revelarEscolha` pausa a reprodução ao mostrar a pergunta
+      // (certo — é para você decidir com a mesa parada), mas nada religava.
+      // Passado o prazo, a fila nunca mais drenava, o `choice` NOVO ficava
+      // preso em `pendingChoice`, e a tela seguia com os botões desabilitados
+      // em "Tempo esgotado" para sempre. O servidor continuava perguntando a
+      // cada 120s, o cliente nunca mais respondia: dois minutos de distração
+      // custavam a partida inteira, sem nada na tela dizendo o que houve.
+      // `pendingChoice` NÃO é zerado de propósito: se a pergunta seguinte já
+      // chegou, ela tem que sobreviver e ser revelada quando a fila drenar.
+      // Quem está morto é só o `choice` que está NA TELA.
+      if (get().choice !== null) {
+        set({ choice: null, rejected: null, playing: true })
+      }
       if (frame.events.length === 0) {
         set(viewPatch(frame.view, get().log))
         break
@@ -645,42 +663,20 @@ export function linkChoiceToHand(
   return links
 }
 
-/**
- * Rótulo exato que `human.rs::rotular` devolve para `Action::PassPriority` —
- * a única ação que produz este texto (`rotular`, linha "PassPriority =>
- * \"Passar\""). Não é um chute em cima de texto solto: é o valor que o motor
- * sempre manda para essa ação específica, então casar por igualdade é seguro.
- */
-const PASS_LABEL = 'Passar'
 
 /**
- * A opção que passa a vez, dentro da pergunta em aberto — ou `null` quando
- * esta pergunta não tem uma (mulligan, cor, ordem de bloqueio: essas não se
- * "passam", se decidem, e ficam inteiras no painel).
- *
- * Existe para que "Passar" saia da lista de botões e vire o botão flutuante
- * de Continuar — DotP nunca mistura os dois no mesmo lugar.
+ * O cardapio do painel de prompt vive em cardapioDoPrompt.ts: e logica pura,
+ * sem socket, e precisava sair daqui para poder ser testada — este modulo
+ * importa o WebSocket, e o carregador de teste do Node nao resolve isso.
+ * Reexportado para nao mexer em quem ja importava daqui.
  */
-export function findPassOption(choice: ChoiceFrame | null): ChoiceOption | null {
-  if (choice === null) return null
-  return choice.options.find((o) => o.label === PASS_LABEL && o.objects.length === 0) ?? null
-}
-
-/**
- * Rótulo exato que `human.rs::rotular` devolve para `Action::OfferDraw` —
- * mesma garantia de `PASS_LABEL` acima: é o valor fixo que o motor sempre
- * manda para essa ação específica.
- */
-const OFFER_DRAW_LABEL = 'Propor empate'
-
-/**
- * A opção que propõe empate, dentro da pergunta em aberto — ou `null` quando
- * esta pergunta não tem uma. Só existe durante `Priority`, e só para o
- * assento humano com mais de um jogador vivo
- * (`engine::cast::enumerate_priority`, defeito 8): nas demais perguntas, ou
- * no assento do bot, a opção simplesmente não está em `choice.options`.
- */
-export function findOfferDrawOption(choice: ChoiceFrame | null): ChoiceOption | null {
-  if (choice === null) return null
-  return choice.options.find((o) => o.label === OFFER_DRAW_LABEL && o.objects.length === 0) ?? null
-}
+export {
+  findPassOption,
+  findOfferDrawOption,
+  findConcedeOption,
+  opcoesDoPainel,
+  temJogadaReal,
+  autoPassDeveSegurar,
+  atacantesElegiveis,
+  opcoesSemCartaClicavel,
+} from './cardapioDoPrompt'

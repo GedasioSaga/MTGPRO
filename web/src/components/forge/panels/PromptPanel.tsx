@@ -30,11 +30,11 @@ import type { CSSProperties } from 'react'
 import { clsx } from 'clsx'
 import { motion, useReducedMotion } from 'motion/react'
 import { EASE } from '../../../fx/fxMotion'
-import type { ChoiceFrame, ChoiceOption } from '../../../types/protocol'
+import type { ChoiceFrame, ChoiceOption, ObjectId } from '../../../types/protocol'
 // Uma definição só de "qual das opções é a oferta de empate", compartilhada
 // com o botão do dock (`ForgeMatch`) — duas definições divergiriam na
 // primeira mudança de rótulo.
-import { findOfferDrawOption } from '../../../state/matchStore'
+import { opcoesDoPainel, opcoesSemCartaClicavel } from '../../../state/matchStore'
 import type { PanelProps, MatchState } from '../types'
 import { SKIN, FONT_SIZE, FORGE_FONT_STACK } from '../skin'
 import { status } from '../../../design/tokens'
@@ -154,16 +154,35 @@ export function PromptPanel({
   // `cast.rs` (a ordem) e em `human.rs` (a contagem). Aquilo fazia o motor
   // PERGUNTAR demais; isto faz a tela ESCOLHER errado o que perguntar. Duas
   // camadas, dois consertos, e o segundo só apareceu depois do primeiro.
-  const ofertaDeEmpate = findOfferDrawOption(choice)
-  const panelOptions: ChoiceOption[] =
-    choice === null
-      ? []
-      : choice.options.filter(
-          (o) =>
-            o.objects.length === 0 &&
-            o.index !== passOption?.index &&
-            o.index !== ofertaDeEmpate?.index,
-        )
+  // QUARTA categoria com representação própria: conceder, que mora no botão
+  // "Concede" do dock e tem canal próprio (`ClientMessage::Concede`). Achado
+  // JOGANDO em 30/08/2026, no turno 1 de um Commander: com um terreno em jogo
+  // as opções eram passar, ativar o terreno, propor empate e conceder — as
+  // três primeiras saíam pelo filtro e sobrava `[Conceder]`, então
+  // `okOption` virou "Conceder". O botão grande do prompt, o que o Enter
+  // aciona, DESISTIA da partida.
+  //
+  // É o mesmo defeito da oferta de empate, um ator depois: ela foi filtrada
+  // em 28/08 e a concessão passou batido porque vinha atrás dela na
+  // enumeração — só assume o posto nas janelas em que o empate não é
+  // oferecido.
+  // As opções que tocam carta saem do painel porque o realce mora na própria
+  // carta — menos quando a carta não está clicável em lugar nenhum. É o caso
+  // da zona de comando: sem isto, "Conjurar <comandante>" não tinha gesto
+  // nenhum na tela, e o comandante ficava injogável (medido jogando em
+  // 30/08/2026, mesa de 4). Elas voltam como botão.
+  const zonaDaCarta = (id: ObjectId): string | undefined => match.view?.cards.find((c) => c.id === id)?.zone
+  const panelOptions: ChoiceOption[] = opcoesDoPainel(choice, passOption)
+  /**
+   * Opções órfãs: tocam carta que não está clicável em zona nenhuma (zona de
+   * comando, cemitério, exílio).
+   *
+   * Elas entram na LISTA, nunca em `okOption`. Deixá-las virar o botão grande
+   * repetiria exatamente o defeito de "Propor empate" e "Conceder": o jogador
+   * aperta Enter esperando seguir em frente e faz outra coisa — aqui, lançaria
+   * o comandante sem querer. O botão de avançar tem que continuar avançando.
+   */
+  const orfas: ChoiceOption[] = opcoesSemCartaClicavel(choice, passOption, zonaDaCarta)
 
   // Binário puro: exatamente duas opções, nenhuma delas "passar" — cabem
   // inteiras nos dois botões principais (ex.: mulligan "Ficar"/"Mulligar").
@@ -185,7 +204,7 @@ export function PromptPanel({
   const mostraEndTurn = !isBinary && passOption !== null
   // "Muitas opções" (escolher cor, ordenar bloqueadores): sobra pra lista
   // rolável ACIMA dos botões — nunca um painel cobrindo a mesa.
-  const listOptions = !isBinary && panelOptions.length > 1 ? panelOptions : []
+  const listOptions = !isBinary && panelOptions.length > 1 ? [...panelOptions, ...orfas] : orfas
 
   // Quando OK é só "passar", ele se chama OK — não "Passar".
   //

@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Caminho do baralho até a mesa · MTGPRO</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #eb6c36;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 0.75rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 0.95rem;
+      color: var(--color-muted);
+      max-width: 62ch;
+      margin-bottom: 1.75rem;
+      line-height: 1.5;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · MTGPRO</p>
+    <h1>Caminho do baralho até a mesa</h1>
+    <p class="subtitle">Dois jeitos de chegar à partida — o baralho pré-pronto e o baralho do jogador — convergem na mesma checagem de legalidade antes do motor subir a mesa.</p>
+
+    <svg viewBox="0 0 1080 980" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+        <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+      <!-- Zone A: caminho pré-pronto -->
+      <rect x="24" y="48" width="232" height="256" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+      <rect x="100" y="52" width="80" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="140" y="61" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">CAMINHO A</text>
+
+      <!-- Zone B: caminho do jogador -->
+      <rect x="664" y="48" width="412" height="256" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+      <rect x="828" y="52" width="84" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="870" y="61" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">CAMINHO B</text>
+
+      <!-- ============ ARROWS (drawn before boxes) ============ -->
+
+      <!-- A1 -> A2 (vertical, straight) -->
+      <line x1="140" y1="144" x2="140" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <rect x="148" y="176" width="44" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="170" y="185" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">LISTA</text>
+
+      <!-- B1 -> Validação local (horizontal, straight) -->
+      <line x1="840" y1="112" x2="900" y2="112" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+      <rect x="848" y="92" width="44" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="870" y="101" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">CHECA</text>
+
+      <!-- B1 -> B2 (vertical, straight) -->
+      <line x1="760" y1="144" x2="760" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <rect x="768" y="176" width="44" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="790" y="185" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SALVA</text>
+
+      <!-- A2 -> Lobby (elbow, exits bottom, enters top, moving right) -->
+      <path d="M 140,288 V 320 Q 140,328 148,328 H 412 Q 420,328 420,336 V 368"
+            fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+      <!-- B2 -> Lobby (elbow, exits bottom, enters top, moving left) -->
+      <path d="M 760,288 V 320 Q 760,328 752,328 H 508 Q 500,328 500,336 V 368"
+            fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+      <!-- Lobby -> build_table (vertical, straight) -->
+      <line x1="460" y1="432" x2="460" y2="512" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <rect x="468" y="464" width="48" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="492" y="473" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">START</text>
+
+      <!-- build_table -> Validação de formato (vertical, straight, ACCENT — o encontro dos dois caminhos) -->
+      <line x1="460" y1="576" x2="460" y2="656" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <rect x="468" y="608" width="76" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="506" y="617" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">VIOLATIONS</text>
+
+      <!-- Validação de formato -> Motor (vertical, straight) -->
+      <line x1="460" y1="720" x2="460" y2="800" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <rect x="468" y="752" width="64" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="500" y="761" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">APROVADO</text>
+
+      <!-- ============ NODES ============ -->
+
+      <!-- A1: Baralhos pré-prontos (store) -->
+      <rect x="40" y="80" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="40" y="80" width="200" height="64" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+      <rect x="48" y="88" width="28" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+      <text x="62" y="97" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LUA</text>
+      <text x="140" y="116" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Baralhos pré-prontos</text>
+      <text x="140" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">decks.rs · boot</text>
+
+      <!-- A2: GET /api/decks (backend) -->
+      <rect x="40" y="224" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="40" y="224" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="48" y="232" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="62" y="241" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+      <text x="140" y="260" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">GET /api/decks</text>
+      <text x="140" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">routes.rs · decks()</text>
+
+      <!-- B1: Editor de Deck (input) -->
+      <rect x="680" y="80" width="160" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="680" y="80" width="160" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+      <rect x="688" y="88" width="28" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+      <text x="702" y="97" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">WEB</text>
+      <text x="760" y="116" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Editor de Deck</text>
+      <text x="760" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">editor/ (web)</text>
+
+      <!-- Validação local (optional, dashed) -->
+      <rect x="900" y="80" width="160" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="900" y="80" width="160" height="64" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+      <rect x="908" y="88" width="28" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.40)" stroke-width="0.8"/>
+      <text x="922" y="97" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OPT</text>
+      <text x="980" y="116" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Validação local</text>
+      <text x="980" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">deckValidation.ts</text>
+
+      <!-- B2: localStorage (store) -->
+      <rect x="680" y="224" width="160" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="680" y="224" width="160" height="64" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+      <rect x="688" y="232" width="28" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+      <text x="702" y="241" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LS</text>
+      <text x="760" y="260" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">localStorage</text>
+      <text x="760" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">mtgpro.baralhos.v1</text>
+
+      <!-- Lobby de partida (backend / convergência visual) -->
+      <rect x="360" y="368" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="360" y="368" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="368" y="376" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="382" y="385" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+      <text x="460" y="404" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Lobby de partida</text>
+      <text x="460" y="420" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">MatchSetup.tsx</text>
+
+      <!-- build_table (backend) -->
+      <rect x="360" y="512" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="360" y="512" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="368" y="520" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="382" y="529" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">WS</text>
+      <text x="460" y="548" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">build_table</text>
+      <text x="460" y="564" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">routes.rs · /ws/match</text>
+
+      <!-- Validação de formato (FOCAL) -->
+      <rect x="360" y="656" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="360" y="656" width="200" height="64" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+      <rect x="368" y="664" width="28" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+      <text x="382" y="673" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FMT</text>
+      <text x="460" y="692" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Validação de formato</text>
+      <text x="460" y="708" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">mtg-format · validate.rs</text>
+
+      <!-- Motor da partida (backend) -->
+      <rect x="360" y="800" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="360" y="800" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="368" y="808" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="382" y="817" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RUN</text>
+      <text x="460" y="836" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Motor da partida</text>
+      <text x="460" y="852" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">mtg-core · Game</text>
+
+      <!-- ============ ANNOTATION CALLOUTS (max 2) ============ -->
+
+      <!-- Callout 1: dupla validação — a do cliente é conveniência -->
+      <text x="1060" y="40" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="end">confere na hora — não é a que vale</text>
+      <path d="M 1000,50 Q 990,66 980,78" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="1" stroke-dasharray="4,3"/>
+      <circle cx="980" cy="78" r="2" fill="#2d3142"/>
+
+      <!-- Callout 2: baralho embutido não persiste no servidor -->
+      <text x="40" y="592" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="start">não persiste — viaja e morre com a partida</text>
+      <path d="M 160,584 Q 260,560 356,546" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="1" stroke-dasharray="4,3"/>
+      <circle cx="356" cy="546" r="2" fill="#2d3142"/>
+
+      <!-- ============ LEGEND ============ -->
+      <line x1="40" y1="904" x2="1040" y2="904" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+      <text x="40" y="920" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+
+      <rect x="40" y="936" width="14" height="10" rx="2" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+      <text x="60" y="944" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Focal · validação que vale</text>
+
+      <rect x="248" y="936" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="268" y="944" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Backend / rota</text>
+
+      <rect x="424" y="936" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+      <text x="444" y="944" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Store</text>
+
+      <rect x="536" y="936" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+      <text x="556" y="944" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Entrada do jogador</text>
+
+      <rect x="720" y="936" width="14" height="10" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,2"/>
+      <text x="740" y="944" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Opcional / conveniência</text>
+
+      <line x1="928" y1="941" x2="956" y2="941" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+      <text x="964" y="944" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Ponto de encontro</text>
+    </svg>
+  </div>
+</body>
+</html>

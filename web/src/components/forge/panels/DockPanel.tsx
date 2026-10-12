@@ -195,7 +195,24 @@ export function DockPanel({
               disabled={isDisabled}
               title={tooltip}
               aria-label={tooltip}
-              aria-pressed={button.id === 'targetingArcs' || button.id === 'playPause' || isOn ? isOn : undefined}
+              /*
+               * Botão de ESTADO anuncia o estado nos dois sentidos; botão de
+               * AÇÃO não anuncia nenhum.
+               *
+               * Antes a condição terminava em `|| isOn`, e o efeito era que um
+               * toggle DESLIGADO perdia o atributo: `Auto-Pass` desligado ficava
+               * indistinguível de um botão comum para leitor de tela, enquanto
+               * `Targeting Arcs` — no mesmo dock, com a mesma função — anunciava
+               * "off". Quem decide agora é a presença da chave em `toggled`, que
+               * é exatamente o mapa dos botões que carregam estado.
+               */
+              aria-pressed={
+                button.id === 'targetingArcs' ||
+                button.id === 'playPause' ||
+                button.id in toggled
+                  ? isOn
+                  : undefined
+              }
               onClick={() => {
                 switch (button.id) {
                   case 'playPause':

@@ -65,6 +65,14 @@ export interface PartidaRegistrada {
   duracaoMs: number
 }
 
+/**
+ * Rótulo de `AssentoRegistrado.deck` quando o assento jogou com `deckList`
+ * embutido (baralho do Editor) em vez de um id do catálogo. O baralho embutido
+ * não tem slug nenhum — inventar um id seria uma mentira mais específica que
+ * a verdade, então o histórico registra o fato em vez de fingir uma origem.
+ */
+const DECK_EMBUTIDO_ROTULO = 'Baralho do Editor'
+
 const CHAVE = 'mtgpro.historico'
 const VERSAO = 1
 /** Registros guardados. Acima disto a leitura pesa mais que a memória vale. */
@@ -143,12 +151,15 @@ export function registrarFimDePartida(fim: FimDePartida): PartidaRegistrada | nu
     id: novoId(fim.setup.seed),
     terminadaEm: Date.now(),
     formato: fim.setup.format,
-    assentos: fim.setup.seats.map((assento, indice) => ({
-      deck: assento.deck,
-      nome: fim.playerNames[indice] ?? assento.deck,
-      bot: assento.bot,
-      ...(assento.commander ? { commander: assento.commander } : {}),
-    })),
+    assentos: fim.setup.seats.map((assento, indice) => {
+      const deck = assento.deck ?? DECK_EMBUTIDO_ROTULO
+      return {
+        deck,
+        nome: fim.playerNames[indice] ?? deck,
+        bot: assento.bot,
+        ...(assento.commander ? { commander: assento.commander } : {}),
+      }
+    }),
     semente: fim.setup.seed,
     velocidade: fim.setup.speed,
     encerramento: encerramentoDe(fim.outcome),

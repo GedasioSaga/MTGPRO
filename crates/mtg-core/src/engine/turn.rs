@@ -336,6 +336,15 @@ fn run_turn(game: &mut Game) {
 fn begin_turn(game: &mut Game) {
     let active = game.state.active_player;
     let turn = game.state.turn;
+    // O turno começa no passo de desvirar (CR 500.1) — e o passo precisa valer
+    // ANTES do log e dos eventos abaixo, porque `push_log` carimba a entrada
+    // com `state.step` do instante da chamada.
+    //
+    // Sem isto o passo ainda era o `Cleanup` do turno ANTERIOR, e toda virada
+    // de turno saía no log como "T6 Cleanup: turno 6 — Fulano". O turno 1
+    // escapava por acidente: o estado nasce em `Untap`, então só ele acertava.
+    // Achado JOGANDO em 30/08/2026, lendo o log da própria partida.
+    game.state.step = Step::Untap;
     for player in game.state.players.iter_mut() {
         player.reset_turn_counters();
     }

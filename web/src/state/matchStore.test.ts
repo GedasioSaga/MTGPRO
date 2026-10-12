@@ -1,0 +1,436 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import {
+  atacantesElegiveis,
+  autoPassDeveSegurar,
+  findConcedeOption,
+  findOfferDrawOption,
+  opcoesDoPainel,
+  opcoesSemCartaClicavel,
+  temJogadaReal,
+} from './cardapioDoPrompt.ts'
+import type { ChoiceFrame, ChoiceOption } from '../types/protocol.ts'
+
+/** Uma opção como `human.rs::rotular` manda: rótulo fixo, `objects` vazio. */
+function opcao(index: number, label: string, objects: number[] = []): ChoiceOption {
+  return { index, label, objects, players: [] }
+}
+
+function pergunta(options: ChoiceOption[]): ChoiceFrame {
+  return { type: 'choice', seq: 1, player: 0, prompt: 'Sua vez de agir', options, timeoutMs: 120_000 }
+}
+
+/**
+ * A janela de prioridade exata que quebrou jogando em 30/08/2026: turno 1 de
+ * um Commander, um terreno em jogo. Passar sai pelo botão da direita, ativar
+ * o terreno sai pelo realce na carta, empate e concessão saem pelo dock —
+ * então o painel não deve ter decisão nenhuma, e `okOption` cai em "passar".
+ */
+const JANELA_DO_TURNO_1 = [
+  opcao(0, 'Passar'),
+  opcao(1, 'Ativar Forest (mana)', [31]),
+  opcao(2, 'Propor empate'),
+  opcao(3, 'Conceder'),
+]
+
+test('conceder nao vira decisao do painel', () => {
+  const c = pergunta(JANELA_DO_TURNO_1)
+  const painel = opcoesDoPainel(c, opcao(0, 'Passar'))
+  assert.deepEqual(painel, [], 'nenhuma opcao do turno 1 e decisao de verdade')
+})
+
+test('conceder nao sequestra o botao de seguir em frente', () => {
+  const passar = opcao(0, 'Passar')
+  const painel = opcoesDoPainel(pergunta(JANELA_DO_TURNO_1), passar)
+  // `okOption` do PromptPanel é exatamente esta expressão.
+  const ok = painel[0] ?? passar
+  assert.equal(ok.label, 'Passar', 'o botao grande precisa AVANCAR, nunca desistir')
+  assert.notEqual(ok.label, 'Conceder')
+})
+
+test('sem a oferta de empate a concessao continua fora', () => {
+  // A oferta só existe com mais de um oponente vivo. Sem ela, "Conceder" é a
+  // única sobrevivente do filtro antigo — foi assim que o defeito apareceu.
+  const passar = opcao(0, 'Passar')
+  const painel = opcoesDoPainel(pergunta([passar, opcao(1, 'Conceder')]), passar)
+  // `length` e nao `deepEqual([])`: a assinatura de asserção do deepEqual
+  // estreita `painel` para `never[]` e o acesso abaixo deixa de compilar.
+  assert.equal(painel.length, 0)
+  assert.equal((painel[0] ?? passar).label, 'Passar')
+})
+
+test('decisao de verdade continua chegando ao painel', () => {
+  // A guarda não pode engolir decisão legítima: mulligan não tem "passar",
+  // e as duas opções precisam sobreviver para virar os dois botões.
+  const c = pergunta([opcao(0, 'Ficar com a mão'), opcao(1, 'Mulligan')])
+  const painel = opcoesDoPainel(c, null)
+  assert.deepEqual(
+    painel.map((o) => o.label),
+    ['Ficar com a mão', 'Mulligan'],
+  )
+})
+
+test('modo de magica sobrevive ao filtro', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Modo: compre um card'), opcao(2, 'Conceder')])
+  const painel = opcoesDoPainel(c, passar)
+  assert.deepEqual(
+    painel.map((o) => o.label),
+    ['Modo: compre um card'],
+  )
+})
+
+test('so reconhece a concessao sem carta, pelo rotulo exato', () => {
+  // Uma carta CHAMADA "Conceder" toca objeto, então não é a ação de desistir.
+  // Ela sai do painel pelo filtro de `objects` (o realce mora na carta), mas
+  // o que importa aqui é que `findConcedeOption` NÃO a reivindique: se
+  // reivindicasse, uma carta homônima passaria a suprimir a concessão real.
+  const c = pergunta([opcao(0, 'Conceder', [7])])
+  assert.equal(findConcedeOption(c), null)
+  assert.deepEqual(opcoesDoPainel(c, null), [])
+})
+
+test('acha cada acao onipresente pelo rotulo do motor', () => {
+  const c = pergunta(JANELA_DO_TURNO_1)
+  assert.equal(findConcedeOption(c)?.index, 3)
+  assert.equal(findOfferDrawOption(c)?.index, 2)
+})
+
+test('pergunta ausente nao quebra', () => {
+  assert.equal(findConcedeOption(null), null)
+  assert.deepEqual(opcoesDoPainel(null, null), [])
+})
+
+// ---------------------------------------------------------------------------
+// Guarda do Auto-Pass. Achado JOGANDO em 30/08/2026: ligado para atravessar o
+// turno do oponente, ele seguiu ligado e passou os turnos 3, 4 e 5 do proprio
+// jogador — nenhum terreno jogado, 3 de dano levados.
+// ---------------------------------------------------------------------------
+
+const MEU_ASSENTO = 0
+const OPONENTE = 1
+
+/** A janela exata que custou os tres turnos: meu turno, main, terreno na mao. */
+const MINHA_MAIN_COM_JOGADA = [
+  opcao(0, 'Passar'),
+  opcao(1, 'Jogar Forest', [23]),
+  opcao(2, 'Propor empate'),
+  opcao(3, 'Conceder'),
+]
+
+test('auto-pass segura na minha fase principal quando ha jogada real', () => {
+  const passar = opcao(0, 'Passar')
+  const segurou = autoPassDeveSegurar(
+    pergunta(MINHA_MAIN_COM_JOGADA), passar, 'PrecombatMain', MEU_ASSENTO, MEU_ASSENTO,
+  )
+  assert.equal(segurou, true, 'passar aqui custa o terreno do turno')
+})
+
+test('auto-pass NAO segura no turno do oponente', () => {
+  const passar = opcao(0, 'Passar')
+  // Mesma pergunta, turno do outro: e exatamente para isto que o botao existe.
+  const segurou = autoPassDeveSegurar(
+    pergunta(MINHA_MAIN_COM_JOGADA), passar, 'PrecombatMain', OPONENTE, MEU_ASSENTO,
+  )
+  assert.equal(segurou, false)
+})
+
+test('auto-pass SEGURA em declare attackers', () => {
+  // Achado jogando o turno 13: seis criaturas prontas, oponente em 4 de vida,
+  // e a guarda antiga (so as mains) deixaria o Auto-Pass passar o combate.
+  const naoAtacar = opcao(0, 'Nao atacar')
+  const janelaDeAtaque = pergunta([naoAtacar, opcao(1, 'Atacar: seis criaturas', [15, 25, 47])])
+  assert.equal(
+    autoPassDeveSegurar(janelaDeAtaque, null, 'DeclareAttackers', MEU_ASSENTO, MEU_ASSENTO),
+    true,
+    'declarar atacantes e a jogada mais cara do turno',
+  )
+})
+
+test('auto-pass NAO segura fora dos passos que custam jogada', () => {
+  const passar = opcao(0, 'Passar')
+  for (const passo of ['Upkeep', 'Draw', 'BeginCombat', 'EndCombat', 'End', 'Cleanup'] as const) {
+    assert.equal(
+      autoPassDeveSegurar(pergunta(MINHA_MAIN_COM_JOGADA), passar, passo, MEU_ASSENTO, MEU_ASSENTO),
+      false,
+      'passo ' + passo + ' nao constroi turno, o botao deve seguir passando',
+    )
+  }
+})
+
+test('auto-pass NAO segura na minha main sem jogada real', () => {
+  // So passar, empate e conceder: nao ha o que fazer, entao segurar aqui seria
+  // travar o jogador numa pergunta vazia — o oposto do que a guarda quer.
+  const passar = opcao(0, 'Passar')
+  const vazia = pergunta([passar, opcao(1, 'Propor empate'), opcao(2, 'Conceder')])
+  assert.equal(
+    autoPassDeveSegurar(vazia, passar, 'PrecombatMain', MEU_ASSENTO, MEU_ASSENTO),
+    false,
+  )
+})
+
+test('auto-pass segura na segunda fase principal tambem', () => {
+  const passar = opcao(0, 'Passar')
+  assert.equal(
+    autoPassDeveSegurar(pergunta(MINHA_MAIN_COM_JOGADA), passar, 'PostcombatMain', MEU_ASSENTO, MEU_ASSENTO),
+    true,
+  )
+})
+
+test('jogada real ignora as tres acoes onipresentes', () => {
+  const passar = opcao(0, 'Passar')
+  const so_onipresentes = pergunta([passar, opcao(1, 'Propor empate'), opcao(2, 'Conceder')])
+  assert.equal(temJogadaReal(so_onipresentes, passar), false)
+  assert.equal(temJogadaReal(pergunta(MINHA_MAIN_COM_JOGADA), passar), true)
+})
+
+test('ativar mana sozinha NAO conta como jogada real', () => {
+  // Tapar terreno sem ter o que lancar nao avanca o turno. O motor ja trata
+  // mana-pura como nao-pergunta; se a guarda contasse mana como jogada, ela
+  // pararia em TODA fase principal so por existir terreno desvirado.
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Ativar Forest (mana)', [17]), opcao(2, 'Conceder')])
+  assert.equal(temJogadaReal(c, passar), false)
+  assert.equal(
+    autoPassDeveSegurar(c, passar, 'PrecombatMain', MEU_ASSENTO, MEU_ASSENTO),
+    false,
+    'so mana disponivel: o Auto-Pass deve seguir passando',
+  )
+})
+
+test('mana COM cor declarada tambem nao conta', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Ativar Birds of Paradise (mana: verde)', [31])])
+  assert.equal(temJogadaReal(c, passar), false)
+})
+
+test('mana mais uma jogada de verdade CONTA', () => {
+  // O terreno na mao e a jogada; a mana ao lado nao pode mascara-la.
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([
+    passar,
+    opcao(1, 'Ativar Forest (mana)', [17]),
+    opcao(2, 'Jogar Plains', [8]),
+  ])
+  assert.equal(temJogadaReal(c, passar), true)
+  assert.equal(autoPassDeveSegurar(c, passar, 'PrecombatMain', MEU_ASSENTO, MEU_ASSENTO), true)
+})
+
+test('habilidade ativada que NAO e de mana conta como jogada', () => {
+  // "Ativar Ezuri, Renegade Leader" (regenerar / pump) nao casa com o padrao
+  // de mana e precisa segurar o Auto-Pass.
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Ativar Ezuri, Renegade Leader', [99])])
+  assert.equal(temJogadaReal(c, passar), true)
+})
+
+// ---------------------------------------------------------------------------
+// Elegiveis para atacar. Achado JOGANDO em 30/08/2026, turno 15 de um
+// Commander: seis criaturas prontas, o motor oferecendo sete PLANOS de ataque,
+// e a tela deixando clicar em UMA — a unica que aparecia sozinha num plano.
+// ---------------------------------------------------------------------------
+
+/** Os planos exatos que o motor mandou naquela janela. */
+const PLANOS_DO_MOTOR = [
+  opcao(0, 'Não atacar'),
+  opcao(1, 'Atacar: seis criaturas', [15, 25, 29, 47, 52, 198]),
+  opcao(2, 'Atacar: Gilt-Leaf Archdruid', [52]),
+  opcao(3, 'Atacar: Warrior + Archdruid', [15, 52]),
+  opcao(4, 'Atacar: tres', [15, 25, 52]),
+  opcao(5, 'Atacar: quatro', [15, 25, 29, 52]),
+  opcao(6, 'Atacar: cinco', [15, 25, 29, 47, 52]),
+]
+
+test('elegiveis para atacar sao a UNIAO dos planos, nao os planos de tamanho 1', () => {
+  const naoAtacar = opcao(0, 'Não atacar')
+  const elegiveis = atacantesElegiveis(pergunta(PLANOS_DO_MOTOR), naoAtacar)
+  assert.deepEqual(
+    [...elegiveis].sort((a, b) => a - b),
+    [15, 25, 29, 47, 52, 198],
+    'as seis criaturas prontas precisam ser clicaveis',
+  )
+})
+
+test('o filtro antigo deixaria so a criatura com plano solo', () => {
+  // Prova de que o teste acima tem dente: esta e exatamente a conta velha.
+  const naoAtacar = opcao(0, 'Não atacar')
+  const antigo = PLANOS_DO_MOTOR.filter(
+    (o) => o.objects.length === 1 && o.index !== naoAtacar.index,
+  ).map((o) => o.objects[0])
+  assert.deepEqual(antigo, [52], 'o filtro velho via uma criatura de seis')
+})
+
+test('sem duplicata quando a mesma criatura aparece em varios planos', () => {
+  const naoAtacar = opcao(0, 'Não atacar')
+  const elegiveis = atacantesElegiveis(pergunta(PLANOS_DO_MOTOR), naoAtacar)
+  assert.equal(new Set(elegiveis).size, elegiveis.length, 'a 52 esta em seis planos')
+})
+
+test('a opcao de nao atacar nao entra nos elegiveis', () => {
+  const naoAtacar = opcao(0, 'Não atacar')
+  const elegiveis = atacantesElegiveis(pergunta(PLANOS_DO_MOTOR), naoAtacar)
+  assert.ok(!elegiveis.includes(0), 'indice da opcao nao e ObjectId')
+})
+
+test('pergunta ausente devolve lista vazia', () => {
+  assert.deepEqual(atacantesElegiveis(null, null), [])
+})
+
+// ---------------------------------------------------------------------------
+// Opcao orfa: toca carta que o jogador nao consegue clicar em lugar nenhum.
+// Achado JOGANDO em 30/08/2026, mesa de 4, turno 9: o motor oferecia
+// "Conjurar Ezuri, Renegade Leader" (comandante, na zona de comando), o painel
+// escondia a opcao porque ela toca carta, e a zona de comando nao desenha
+// carta clicavel. O comandante ficava INJOGAVEL pela interface.
+// ---------------------------------------------------------------------------
+
+/** Uma tabela de zona por id, como a view entrega. */
+function zonas(mapa: Record<number, string>) {
+  return (id: number) => mapa[id]
+}
+
+test('opcao que toca carta na zona de comando volta para o painel', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Conjurar Ezuri, Renegade Leader', [396])])
+  const orfas = opcoesSemCartaClicavel(c, passar, zonas({ 396: 'Command' }))
+  assert.deepEqual(
+    orfas.map((o) => o.label),
+    ['Conjurar Ezuri, Renegade Leader'],
+    'sem isto o comandante nao tem gesto nenhum na tela',
+  )
+})
+
+test('opcao que toca carta na mao NAO volta: o realce mora na carta', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Jogar Forest', [23])])
+  assert.deepEqual(opcoesSemCartaClicavel(c, passar, zonas({ 23: 'Hand' })), [])
+})
+
+test('opcao que toca carta no campo NAO volta', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Ativar Forest (mana)', [17])])
+  assert.deepEqual(opcoesSemCartaClicavel(c, passar, zonas({ 17: 'Battlefield' })), [])
+})
+
+test('basta UM objeto alcancavel para a opcao nao ser orfa', () => {
+  // Ezuri no campo mirando um elfo no campo: o realce funciona pelos dois.
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Ativar Ezuri em Elvish Warrior', [198, 15])])
+  assert.deepEqual(
+    opcoesSemCartaClicavel(c, passar, zonas({ 198: 'Battlefield', 15: 'Battlefield' })),
+    [],
+  )
+})
+
+test('cemiterio e exilio tambem nao tem carta clicavel', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([
+    passar,
+    opcao(1, 'Lancar do cemiterio', [40]),
+    opcao(2, 'Lancar do exilio', [41]),
+  ])
+  const orfas = opcoesSemCartaClicavel(c, passar, zonas({ 40: 'Graveyard', 41: 'Exile' }))
+  assert.equal(orfas.length, 2, 'nenhuma das duas zonas desenha carta clicavel')
+})
+
+test('passar, empate e conceder nunca entram como orfas', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Propor empate'), opcao(2, 'Conceder')])
+  assert.deepEqual(opcoesSemCartaClicavel(c, passar, zonas({})), [])
+})
+
+test('id que a view NAO conhece vira orfa: e o caso da biblioteca', () => {
+  // Corrige uma escolha errada minha. Eu havia escrito o oposto ("nao inventar
+  // botao"), e jogando o turno 7 apareceu o caso real: District Guide manda
+  // "procure um terreno basico", a opcao chega com 33 ids de cartas da
+  // BIBLIOTECA — nenhum deles em view.cards, porque a biblioteca e oculta — e
+  // sem botao a busca fica impossivel. Tutor inteiro fica injogavel.
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Forest', [93, 74, 84])])
+  const orfas = opcoesSemCartaClicavel(c, passar, zonas({}))
+  assert.deepEqual(orfas.map((o) => o.label), ['Forest'])
+})
+
+test('busca com opcao de falhar: as duas precisam de botao', () => {
+  // "Nenhuma" nao toca carta (sai pelo painel comum); "Forest" toca carta da
+  // biblioteca (sai como orfa). Juntas, o jogador ve as duas.
+  const nenhuma = opcao(0, 'Nenhuma')
+  const c = pergunta([nenhuma, opcao(1, 'Forest', [93, 74])])
+  const doPainel = opcoesDoPainel(c, null)
+  const orfas = opcoesSemCartaClicavel(c, null, zonas({}))
+  assert.deepEqual(doPainel.map((o) => o.label), ['Nenhuma'])
+  assert.deepEqual(orfas.map((o) => o.label), ['Forest'])
+})
+
+test('a orfa NAO pode virar o botao de seguir em frente', () => {
+  // A orfa entra na LISTA, nunca em okOption. Deixa-la virar o botao grande
+  // repetiria o defeito de "Propor empate" e "Conceder": o jogador aperta
+  // Enter esperando avancar e lanca o comandante sem querer.
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Conjurar Ezuri, Renegade Leader', [396])])
+  const doPainel = opcoesDoPainel(c, passar)
+  const orfas = opcoesSemCartaClicavel(c, passar, zonas({ 396: 'Command' }))
+
+  // Esta e a expressao de `okOption` no PromptPanel: so `panelOptions`, sem as
+  // orfas. Se alguem juntar as duas listas de novo, este teste cai.
+  const ok = doPainel[0] ?? passar
+  assert.equal(ok.label, 'Passar', 'o botao grande precisa continuar avancando')
+  assert.equal(orfas.length, 1, 'mas a orfa nao pode sumir: ela vai para a lista')
+  assert.equal(orfas[0].label, 'Conjurar Ezuri, Renegade Leader')
+})
+
+// ---------------------------------------------------------------------------
+// Criterio estreitado: so DESENVOLVER segura o Auto-Pass. Achado jogando o
+// turno 11 — com Arbor Elf e Ezuri no campo, a guarda travava em toda main e
+// o botao virava inutil.
+// ---------------------------------------------------------------------------
+
+test('habilidade de permanente no campo NAO segura o auto-pass', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([
+    passar,
+    opcao(1, 'Ativar Arbor Elf (habilidade 1) em Forest', [3, 84]),
+    opcao(2, 'Ativar Ezuri, Renegade Leader (habilidade 1) em Arbor Elf', [198, 3]),
+  ])
+  const zona = zonas({ 3: 'Battlefield', 84: 'Battlefield', 198: 'Battlefield' })
+  assert.equal(temJogadaReal(c, passar, zona), false, 'essas seguem disponiveis na proxima janela')
+  assert.equal(
+    autoPassDeveSegurar(c, passar, 'PrecombatMain', MEU_ASSENTO, MEU_ASSENTO, zona),
+    false,
+    'travar aqui todo turno faz o botao perder a serventia',
+  )
+})
+
+test('carta da mao SEGURA: terreno e um por turno', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Jogar Forest', [23])])
+  const zona = zonas({ 23: 'Hand' })
+  assert.equal(temJogadaReal(c, passar, zona), true)
+  assert.equal(autoPassDeveSegurar(c, passar, 'PrecombatMain', MEU_ASSENTO, MEU_ASSENTO, zona), true)
+})
+
+test('comandante na zona de comando SEGURA', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Conjurar Ezuri, Renegade Leader', [396])])
+  const zona = zonas({ 396: 'Command' })
+  assert.equal(temJogadaReal(c, passar, zona), true, 'lancar o comandante desenvolve o jogo')
+})
+
+test('mao mais campo juntos: a carta da mao manda', () => {
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([
+    passar,
+    opcao(1, 'Ativar Arbor Elf (habilidade 1) em Forest', [3, 84]),
+    opcao(2, 'Conjurar Imperious Perfect', [7]),
+  ])
+  const zona = zonas({ 3: 'Battlefield', 84: 'Battlefield', 7: 'Hand' })
+  assert.equal(temJogadaReal(c, passar, zona), true, 'ha uma criatura para descer')
+})
+
+test('sem tabela de zonas cai no criterio antigo', () => {
+  // Os testes de unidade antigos passam sem a tabela e continuam valendo.
+  const passar = opcao(0, 'Passar')
+  const c = pergunta([passar, opcao(1, 'Ativar Arbor Elf (habilidade 1)', [3])])
+  assert.equal(temJogadaReal(c, passar), true)
+})

@@ -1,0 +1,68 @@
+Deck
+1 Sol Ring
+1 Active Volcano
+1 Adventuring Gear
+1 Akki War Paint
+1 Altar of the Brood
+1 Arcum's Astrolabe
+1 Artifact Blast
+1 Assault Strobe
+1 Banners Raised
+1 Barge In
+1 Barrage of Expendables
+1 Basilisk Collar
+1 Abrade
+1 Accelerate
+1 Aeolipile
+1 Aeronaut's Wings
+1 Agility
+1 Alchemist's Vial
+1 Aliban's Tower
+1 Ancestors' Aid
+1 Angel's Feather
+1 Ankh of Mishra
+1 Antagonize
+1 Arcane Signet
+1 Ark of Blight
+1 Armillary Sphere
+1 Act of Treason
+1 Ancient Runes
+1 Arc Lightning
+1 Arcade Cabinet
+1 Arcane Encyclopedia
+1 Ashnod's Altar
+1 Aspect of Manticore
+1 Avengers Disassembled
+1 Barbed Battlegear
+1 Basalt Monolith
+1 Bathe in Dragonfire
+1 Battle Frenzy
+1 Bearded Axe
+1 Aether Flash
+1 Aether Sting
+1 Aftershock
+1 Aligned Hedron Network
+1 Ambush
+1 Anarchy
+1 Arcane Spyglass
+1 Artillerize
+1 Barbed Field
+1 Barl's Cage
+1 Act of Aggression
+1 Aether Charge
+1 Apocalypse
+1 Berserkers' Onslaught
+1 Blood Rites
+1 Brawl
+1 Burning Anger
+1 Burning Fields
+1 Argentum Armor
+1 Bag End Banquet
+1 Book of Rass
+1 Dragon Roost
+1 Dreamstone Hedron
+1 Elemental Eruption
+36 Mountain
+
+Commander
+1 Balthor the Stout

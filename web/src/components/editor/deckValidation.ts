@@ -15,13 +15,19 @@
  * vez. Quem monta deck quer a lista inteira, não um problema por rodada.
  */
 import type { FormatInfo } from '../../net/api'
-import type { Baralho, CartaCatalogo, EntradaDeck } from './deckModel'
+import type { Baralho, CartaCatalogo, EntradaDeck } from './deckModel.ts'
+// Extensão explícita só no import de VALOR: é o que permite `node --test
+// --experimental-strip-types` resolver o módulo sem passar pelo bundler
+// (`import type` acima é apagado antes de precisar resolver arquivo nenhum).
+// Sem isto, `deckEmbutido.test.ts` (que importa este arquivo por tabela)
+// quebrava em `ERR_MODULE_NOT_FOUND` — o comando de teste do projeto nunca
+// tinha exercitado esta cadeia de imports antes de existir teste aqui.
 import {
   copiasNoBaralho,
   ehCriaturaLendaria,
   ehTerrenoBasico,
   tamanhoDoDeck,
-} from './deckModel'
+} from './deckModel.ts'
 
 /**
  * Que regra a violação quebrou. Existe para a tela poder tratar tamanho à

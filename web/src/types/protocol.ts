@@ -591,11 +591,30 @@ export type ServerFrame =
   | RejectedFrame
   | NoticeFrame
 
-/** Um assento pedido no frame `start`. */
+/**
+ * Um assento pedido no frame `start`.
+ *
+ * `deck` e `deckList` são MUTUAMENTE EXCLUSIVOS — exatamente um dos dois por
+ * assento (`crates/mtg-server/src/protocol.rs::SeatRequest`). `deck` é o id de
+ * `GET /api/decks`, o baralho pré-montado do catálogo. `deckList` é o baralho
+ * que o Editor de Deck montou neste navegador: carta e quantidade embutidas
+ * na própria mensagem, porque ele nunca foi salvo no servidor (ver
+ * `components/hud/deckEmbutido.ts`).
+ */
 export interface SeatFrame {
-  deck: string
+  deck?: string
+  /**
+   * CR 100.2/903 validado pelo servidor como se fosse um deck do catálogo —
+   * não inclui o comandante, que só entra por `commander` (ver
+   * `EmbeddedCard` em `protocol.rs`).
+   */
+  deckList?: { name: string; count: number }[]
   bot: string
-  /** CR 903.3 — só em Commander; ausente usa o comandante da própria lista. */
+  /**
+   * CR 903.3 — só em Commander. Com `deck`, ausente usa o comandante que a
+   * própria lista do catálogo declara; com `deckList` é a ÚNICA fonte, porque
+   * não há lista prévia nenhuma para declarar um padrão.
+   */
   commander?: string
   /** Quem senta aqui é o usuário. Só um assento por partida — o servidor
    *  recusa o segundo, porque a conexão é uma só e não haveria como saber de

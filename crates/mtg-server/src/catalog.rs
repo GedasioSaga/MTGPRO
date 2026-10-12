@@ -8,6 +8,7 @@
 //! `mtg-cards` resolve sozinho de onde ler (variável `MTG_CARDS_DIR`, o
 //! diretório `cards/` do repositório, ou a cópia embutida no binário), então o
 //! servidor roda tanto do checkout quanto de um binário solto.
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use mtg_cards::{DeckList, Format};
@@ -181,6 +182,80 @@ pub fn open_store(lua: &CardDatabase) -> Option<CardStore> {
     Some(store)
 }
 
+/// O catálogo que a MESA usa para jogar: as cartas curadas em Lua mais tudo
+/// que o importador marcou `playable` no SQLite (`CardStore::load_playable`).
+///
+/// `load()` (acima) devolve só o Lua — a curadoria manual, hoje umas duas
+/// centenas de cartas. O Editor de Deck e o navegador de cartas do
+/// front-end enxergam um catálogo bem maior, o do SQLite (`open_store`),
+/// com milhares de cartas que o importador conseguiu compilar para o motor.
+/// Sem esta fusão, um baralho montado ali com uma dessas cartas "não existe
+/// no catálogo" para a mesa — mesmo sendo jogável — porque `state.db`
+/// nunca tinha ouvido falar dela. É o mesmo defeito que os binários de
+/// desenvolvimento `mesa-manual` e `validar-decks` já contornam cada um com
+/// a própria cópia desta função; esta é a versão que o SERVIDOR usa.
+///
+/// Em colisão de nome a curada em Lua vence: é a versão escrita e conferida
+/// à mão. Nunca falha alto — sem SQLite disponível, ou com `load_playable`
+/// indisponível, a mesa continua rodando só com o Lua, exatamente como hoje.
+///
+/// Ids ficam estáveis para quem já tinha um `CardDefId` calculado contra o
+/// `lua` original: `reindex` numera pela posição no vetor, as cartas curadas
+/// continuam sendo as primeiras (mesma ordem relativa) e só as vindas do
+/// SQLite são anexadas depois — nenhum id que já existia muda de carta.
+pub fn catalogo_de_partida(lua: CardDatabase) -> CardDatabase {
+    let Some(store) = open_store(&lua) else {
+        return lua;
+    };
+    let Ok(do_banco) = store.load_playable() else {
+        return lua;
+    };
+    merge_catalog(lua, do_banco)
+}
+
+/// A fusão em si, separada de `catalogo_de_partida` só pelo I/O do SQLite —
+/// a lógica de mesclar dois `CardDatabase` é pura, e testá-la não deve
+/// depender de abrir banco nenhum (o resto do arquivo já tem um teste que
+/// mexe em `MTG_DB_PATH`, e dois testes mexendo na mesma variável global é
+/// corrida entre threads de teste, não cobertura a mais).
+///
+/// As faces alternativas das duas origens (`lua.faces` e `do_banco.faces`,
+/// carta de transformar/dividida/MDFC/aventura) são preservadas pelo MESMO
+/// caminho que `mtg_db::build_database` usa: presas pela POSIÇÃO no vetor
+/// final antes do `reindex`, e só ligadas ao id definitivo (`set_faces`)
+/// depois dele. `CardDatabase::new(cards)` sozinho zera `faces` — era isto
+/// que fazia toda carta de duas faces jogável perder a face de trás para
+/// sempre ao entrar na mesa, sem erro nem log (`CardDatabase::face` cai de
+/// volta na face 0 em silêncio).
+fn merge_catalog(lua: CardDatabase, do_banco: CardDatabase) -> CardDatabase {
+    // (posição no vetor final, faces) — presos ANTES do `reindex` abaixo,
+    // porque é ele quem decide o id definitivo de cada carta.
+    let mut faces_por_posicao: Vec<(usize, mtg_core::card::FaceSet)> = Vec::new();
+    let mut cards = lua.cards;
+    for (posicao, carta) in cards.iter().enumerate() {
+        if let Some(set) = lua.faces.get(&carta.id) {
+            faces_por_posicao.push((posicao, set.clone()));
+        }
+    }
+    let ja_tem: HashSet<String> = cards.iter().map(|c| c.name.to_ascii_lowercase()).collect();
+    for carta in do_banco.cards {
+        if !ja_tem.contains(&carta.name.to_ascii_lowercase()) {
+            if let Some(set) = do_banco.faces.get(&carta.id) {
+                faces_por_posicao.push((cards.len(), set.clone()));
+            }
+            cards.push(carta);
+        }
+    }
+
+    let mut db = CardDatabase::new(cards);
+    db.reindex();
+    for (posicao, set) in faces_por_posicao {
+        let Some(id) = db.cards.get(posicao).map(|c| c.id) else { continue };
+        db.set_faces(id, set.layout, set.alternates);
+    }
+    db
+}
+
 /// Id de URL a partir do nome: minúsculas, sem acento comum ao português e com
 /// hífen no lugar de qualquer coisa que não seja letra ou dígito.
 fn slug(name: &str) -> String {
@@ -217,6 +292,67 @@ mod tests {
     // arquivo, para o codigo de producao acima seguir coberto pelo lint.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use mtg_core::{CardDef, CardDefId, CardType, FaceLayout, ManaCost, Rarity, TypeLine};
+
+    /// Criatura mínima só com o que `merge_catalog` observa (nome e id) —
+    /// os testes deste módulo não jogam a carta, só checam se ela sobrevive
+    /// à fusão do catálogo.
+    fn creature(name: &str) -> CardDef {
+        let mut type_line = TypeLine::default();
+        type_line.types.push(CardType::Creature);
+        CardDef {
+            id: CardDefId(0),
+            name: name.to_string(),
+            mana_cost: ManaCost::FREE,
+            type_line,
+            color_override: None,
+            power: Some(1),
+            toughness: Some(1),
+            loyalty: None,
+            abilities: Vec::new(),
+            spell_effect: None,
+            spell_targets: Vec::new(),
+            oracle_text: String::new(),
+            flavor_text: None,
+            rarity: Rarity::Common,
+            set_code: "TST".to_string(),
+            collector_number: "1".to_string(),
+            artist: None,
+            art_key: None,
+        }
+    }
+
+    /// Achado 2 (revisão da ponte deckList): `catalogo_de_partida` fundia
+    /// Lua + SQLite com `CardDatabase::new(cards)`, que zera `faces` — toda
+    /// carta de duas faces jogável perdia a face de trás em silêncio.
+    /// Reverter `merge_catalog` para esse caminho (tirar o
+    /// `faces_por_posicao`/`set_faces` e usar só `CardDatabase::new(cards);
+    /// db.reindex(); db`) faz este teste falhar — confirmado manualmente
+    /// antes deste commit, e desfeito depois de confirmar.
+    #[test]
+    fn merge_catalog_preserva_faces_das_duas_origens() {
+        // Carta jogável do SQLite com duas faces — o cenário do achado.
+        let mut do_banco = CardDatabase::new(vec![creature("Fé // Chama")]);
+        do_banco.reindex();
+        let fisica = do_banco.cards[0].id;
+        do_banco.set_faces(fisica, FaceLayout::ModalDfc, vec![creature("Fé"), creature("Chama")]);
+
+        // Catálogo curado, sem essa carta — ela só existe no SQLite.
+        let mut lua = CardDatabase::new(vec![creature("Floresta Ancestral")]);
+        lua.reindex();
+
+        let combinado = merge_catalog(lua, do_banco);
+
+        let id = combinado
+            .id_by_name("Fé // Chama")
+            .expect("carta física entrou no catálogo combinado");
+        assert_eq!(combinado.layout(id), FaceLayout::ModalDfc, "layout perdido na fusão");
+        assert_eq!(
+            combinado.face(id, 2).map(|f| f.name.clone()),
+            Some("Chama".to_string()),
+            "segunda face inacessível depois da fusão — exatamente o achado 2"
+        );
+    }
 
     #[test]
     fn slug_normaliza_nome() {

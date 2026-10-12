@@ -4,7 +4,8 @@
 //! (`sim::run_match_blocking`) roda inteira, sem parar, numa thread
 //! bloqueante à parte; o que este módulo pausa é a entrega dos frames já
 //! computados ao cliente. Ver `docs/ENGINE_CONTRACT.md`.
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use mtg_core::card::{CardDatabase, CardDef};
+use mtg_core::ids::CardDefId;
 use mtg_core::mana::Color;
 use mtg_core::types::CardType;
 use mtg_db::{CardBrief, CardPage, CardQuery, CardStore, CatalogStats, ColorMode, PrintingPage};
@@ -28,14 +30,14 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tracing::{error, warn};
 
-use mtg_cards::Format;
+use mtg_cards::{DeckList, Format};
 use mtg_format::{validate_with, CatalogLegality, LegalitySource, ScryfallLegality, Violation};
 
 use crate::catalog::DeckInfo;
 use crate::human::{LigacaoHumana, Resposta};
 use crate::protocol::{
-    ClientMessage, DeckLegality, DeckSummary, FormatSummary, HealthResponse, Perspective,
-    SeatRequest, ServerFrame,
+    ClientMessage, DeckLegality, DeckSummary, EmbeddedCard, FormatSummary, HealthResponse,
+    Perspective, SeatRequest, ServerFrame,
 };
 use crate::sim::{self, MatchRequest, Seat, TableRequest, MAX_SEATS, MIN_SEATS};
 
@@ -47,6 +49,17 @@ const DEFAULT_PAGE_LIMIT: usize = 60;
 
 pub struct AppState {
     pub db: Arc<CardDatabase>,
+    /// Só as cartas escritas à mão em Lua.
+    ///
+    /// Separado de `db` desde que existe `catalogo_de_partida`: `db` passou a
+    /// ser o catálogo FUNDIDO (Lua + tudo que o SQLite marca jogável), e há
+    /// dois lugares onde usar o fundido no lugar do curado causa estrago —
+    /// `load_legality` (ver `com_curadas`) e `open_store`, que **semeia o
+    /// SQLite** com o que recebe. Semear com o fundido regrava as linhas
+    /// importadas por cima com dados de carta curada, e carta curada não tem
+    /// `oracle_id` — o efeito medido foi 11.307 cartas perdendo o `oracle_id`
+    /// no banco, em silêncio, na simples subida do servidor.
+    pub curadas: Arc<CardDatabase>,
     pub decks: Vec<DeckInfo>,
     /// Banimento e rotação de verdade, vindos do Scryfall. `None` quando o
     /// banco não tem esse dado — ver `AppState::violations`.
@@ -55,7 +68,36 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(db: Arc<CardDatabase>, decks: Vec<DeckInfo>) -> AppState {
-        AppState { legality: crate::catalog::load_legality(&db), db, decks }
+        let legality = crate::catalog::load_legality(&db);
+        AppState { legality, curadas: Arc::clone(&db), db, decks }
+    }
+
+    /// Como `new`, mas com a lista de curadas dada à parte.
+    ///
+    /// Existe por causa de `catalogo_de_partida`: desde que o servidor funde o
+    /// catálogo Lua com tudo que o SQLite marca jogável, `self.db` deixou de
+    /// ser "as cartas escritas à mão" e passou a ser ~11 mil. Passar esse `db`
+    /// grande para `load_legality` alimenta `ScryfallLegality::with_curated`,
+    /// e o contrato de `curated` é **"conhecida, logo legal em qualquer
+    /// formato"** (`scryfall_legality.rs`, `legal_in`) — pensado para as
+    /// poucas cartas antigas que o bulk descarta por serem digital-only.
+    ///
+    /// Hoje isso não muda veredito nenhum: as 11.307 jogáveis têm `legalities`
+    /// preenchido, então `get()` sempre acha e o ramo de `curated` nunca é
+    /// alcançado. Mas é bomba armada — o próprio importador documenta que
+    /// "`legalities` ausente não é o mesmo que ilegal", e no dia em que entrar
+    /// uma jogável sem esse dado ela viraria legal em todo formato **em
+    /// silêncio**, sem nunca ter sido vetada à mão.
+    ///
+    /// Por isso a curadoria continua sendo só o catálogo Lua, e o catálogo
+    /// fundido serve apenas para resolver nome e expandir baralho.
+    pub fn com_curadas(
+        db: Arc<CardDatabase>,
+        decks: Vec<DeckInfo>,
+        curadas: Arc<CardDatabase>,
+    ) -> AppState {
+        let legality = crate::catalog::load_legality(&curadas);
+        AppState { legality, curadas, db, decks }
     }
 
     pub fn deck(&self, id: &str) -> Option<&DeckInfo> {
@@ -66,11 +108,16 @@ impl AppState {
     /// `mtg-format` devolve o conjunto inteiro, e quem monta deck quer a lista
     /// inteira, não um problema por rodada.
     ///
+    /// Recebe `&DeckList`, não `&DeckInfo`: um deck do catálogo passa
+    /// `&d.list`, e um baralho embutido (`SeatRequest::deck_list`) não tem
+    /// `DeckInfo` nenhum — só existe a lista que chegou na mensagem. As duas
+    /// origens passam pela MESMA validação a partir daqui.
+    ///
     /// Sem índice do Scryfall a checagem cai em `CatalogLegality`, que valida
     /// tamanho, cópias, singleton, identidade de cor e raridade mas **não**
     /// banimento. Degradar assim é melhor que o alternativo: o índice vazio
     /// responde "ilegal" para tudo, e aí nenhuma partida começaria.
-    pub fn violations(&self, deck: &DeckInfo, format: Format) -> Vec<Violation> {
+    pub fn violations(&self, deck: &DeckList, format: Format) -> Vec<Violation> {
         let result = match &self.legality {
             Some(index) => self.validate(deck, format, index),
             None => self.validate(deck, format, &CatalogLegality::new(&self.db)),
@@ -80,11 +127,11 @@ impl AppState {
 
     fn validate<L: LegalitySource + ?Sized>(
         &self,
-        deck: &DeckInfo,
+        deck: &DeckList,
         format: Format,
         legality: &L,
     ) -> Result<(), Vec<Violation>> {
-        validate_with(&deck.list, &self.db, format, legality)
+        validate_with(deck, &self.db, format, legality)
     }
 
     /// Quantos jogadores este formato aceita na mesa.
@@ -114,7 +161,11 @@ struct CatalogState {
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     let catalog = Arc::new(CatalogState {
-        store: crate::catalog::open_store(&state.db).map(Mutex::new),
+        // `curadas`, NAO `db`: open_store SEMEIA o SQLite com o que recebe, e
+        // desde catalogo_de_partida o `db` e o catalogo fundido. Semear com ele
+        // regrava as linhas importadas por cima com dados de carta curada, que
+        // nao tem oracle_id — 11.307 cartas o perderam em silencio na subida.
+        store: crate::catalog::open_store(&state.curadas).map(Mutex::new),
         curated: state.db.clone(),
     });
 
@@ -591,7 +642,7 @@ async fn decks(State(state): State<Arc<AppState>>) -> Json<Vec<DeckSummary>> {
             legality: Format::ALL
                 .into_iter()
                 .map(|format| {
-                    let found = state.violations(d, format);
+                    let found = state.violations(&d.list, format);
                     DeckLegality {
                         format: format.slug().to_string(),
                         legal: found.is_empty(),
@@ -624,7 +675,7 @@ async fn formats(State(state): State<Arc<AppState>>) -> Json<Vec<FormatSummary>>
         .map(|format| {
             let (min_players, max_players) = AppState::seat_range(format);
             let deck_count =
-                state.decks.iter().filter(|d| state.violations(d, format).is_empty()).count();
+                state.decks.iter().filter(|d| state.violations(&d.list, format).is_empty()).count();
             FormatSummary {
                 slug: format.slug().to_string(),
                 name: format.to_string(),
@@ -645,8 +696,24 @@ async fn formats(State(state): State<Arc<AppState>>) -> Json<Vec<FormatSummary>>
 // WebSocket
 // ---------------------------------------------------------------------------
 
+/// Teto de tamanho de mensagem do WebSocket. Sem isto o teto real é o padrão
+/// do `axum` (64 MiB): `serde_json` já aloca o corpo inteiro ANTES de
+/// `MAX_EMBEDDED_ENTRIES`/`MAX_EMBEDDED_LIBRARY` (abaixo) rejeitarem uma lista
+/// grande demais, e os comentários que prometem esses tetos mentiam sobre o
+/// que o cliente conseguia de fato mandar.
+///
+/// A conta que justifica o número: um `start` legítimo tem no máximo
+/// `MAX_SEATS` (4) assentos, cada um com até `MAX_EMBEDDED_ENTRIES` (300)
+/// linhas de até `MAX_NAME_BYTES` (256) bytes de nome — `{"name":"…","count":
+/// 255},` fica em ~280 bytes por linha, então cada assento pesa ~84 KB e a
+/// mesa inteira, ~336 KB. Dobrar isso dá folga a acento/aspas escapadas e
+/// aos outros campos do frame, e ainda sobra mais de uma ordem de grandeza
+/// até o teto: 1 MiB.
+const MAX_WS_MESSAGE_BYTES: usize = 1024 * 1024;
+
 async fn ws_match(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state))
+    ws.max_message_size(MAX_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_socket(socket, state))
 }
 
 /// Controla a *reprodução* dos eventos já computados, nunca a simulação.
@@ -971,26 +1038,34 @@ fn build_table(
 
     for (index, request) in seats.iter().enumerate() {
         let position = index + 1;
-        let Some(deck) = state.deck(&request.deck) else {
-            problems.push(format!("Assento {position}: deck desconhecido: {}", request.deck));
-            continue;
-        };
-        for violation in state.violations(deck, format) {
-            problems.push(format!("Assento {position} ({}): {violation}", deck.name));
-        }
 
-        // Comandante pedido pelo cliente ganha do declarado pela lista — é o
-        // que permite trocar o comandante sem editar `decks.rs`.
-        let commander = match request.commander.as_deref() {
-            Some(name) => match state.db.id_by_name(name) {
-                Some(id) => Some(id),
-                None => {
-                    problems.push(format!("Assento {position}: comandante desconhecido: {name}"));
-                    None
-                }
-            },
-            None => deck.commander_id,
+        // Exatamente uma origem de baralho por assento — ver o comentário de
+        // `SeatRequest` em `protocol.rs`. As duas juntas, ou nenhuma das
+        // duas, são entrada hostil e não ambiguidade que valha adivinhar.
+        let resolved = match (request.deck.as_deref(), request.deck_list.as_deref()) {
+            (Some(_), Some(_)) => {
+                problems.push(format!(
+                    "Assento {position}: manda deck OU deckList, nunca os dois"
+                ));
+                None
+            }
+            (None, None) => {
+                problems.push(format!("Assento {position}: sem deck nem deckList"));
+                None
+            }
+            (Some(id), None) => {
+                resolve_catalog_seat(state, position, id, request.commander.as_deref(), format, &mut problems)
+            }
+            (None, Some(entries)) => resolve_embedded_seat(
+                state,
+                position,
+                entries,
+                request.commander.clone(),
+                format,
+                &mut problems,
+            ),
         };
+        let Some((nome, cartas, commander)) = resolved else { continue };
 
         // O bot do assento humano NÃO é ignorado: ele vira a reserva que
         // decide quando o jogador desconecta ou deixa o prazo passar (ver
@@ -1007,8 +1082,7 @@ fn build_table(
                 humano = Some(built.len());
             }
         }
-        let mut seat =
-            Seat::new(unique_name(&deck.name, &mut taken), deck.cards.clone()).with_bot(bot);
+        let mut seat = Seat::new(unique_name(&nome, &mut taken), cartas).with_bot(bot);
         if let Some(id) = commander {
             seat = seat.with_commander(id);
         }
@@ -1039,6 +1113,247 @@ fn build_table(
     // dá a mensagem antes de gastar uma thread bloqueante.
     table.validate().map_err(|err| err.to_string())?;
     Ok((table, humano))
+}
+
+/// Resolve um assento do caminho ANTIGO: deck do catálogo por id.
+///
+/// Empurra toda violação achada em `problems` e devolve `None` só quando o
+/// id não existe — não há nada para montar. Comandante pedido e inexistente
+/// vira problema mas NÃO devolve `None`: o assento monta assim mesmo (sem
+/// comandante), porque o único efeito de `problems` não estar vazio é
+/// `build_table` recusar a mesa inteira ao final — o mesmo contrato de antes
+/// desta função existir, preservado à risca (requisito duro 2).
+fn resolve_catalog_seat(
+    state: &AppState,
+    position: usize,
+    id: &str,
+    commander_override: Option<&str>,
+    format: Format,
+    problems: &mut Vec<String>,
+) -> Option<(String, Vec<CardDefId>, Option<CardDefId>)> {
+    let Some(deck) = state.deck(id) else {
+        problems.push(format!("Assento {position}: deck desconhecido: {id}"));
+        return None;
+    };
+    for violation in state.violations(&deck.list, format) {
+        problems.push(format!("Assento {position} ({}): {violation}", deck.name));
+    }
+
+    // Comandante pedido pelo cliente ganha do declarado pela lista — é o
+    // que permite trocar o comandante sem editar `decks.rs`.
+    let commander = match commander_override {
+        Some(name) => match state.db.id_by_name(name) {
+            Some(id) => Some(id),
+            None => {
+                problems.push(format!("Assento {position}: comandante desconhecido: {name}"));
+                None
+            }
+        },
+        None => deck.commander_id,
+    };
+    Some((deck.name.clone(), deck.cards.clone(), commander))
+}
+
+/// Teto de linhas distintas num baralho embutido (defeito "o Editor de Deck
+/// não pode ser jogado"). Um Commander real tem no máximo 99 linhas na
+/// biblioteca — é singleton — e o triplo é folga generosa para Casual, sem
+/// abrir espaço para um corpo hostil de milhares de entradas forçar uma
+/// varredura por nome (`CardDatabase::id_by_name` é busca linear) contra o
+/// catálogo inteiro, uma vez por entrada.
+const MAX_EMBEDDED_ENTRIES: usize = 300;
+
+/// Teto do total de cartas que a biblioteca de um baralho embutido pode
+/// somar. Commander pede 99; dez vezes isso cobre até o Casual mais inchado
+/// sem deixar uma "biblioteca" de milhares de cópias virar `Vec` real.
+const MAX_EMBEDDED_LIBRARY: u64 = 1000;
+
+/// `None` quando `name` resolve no catálogo que a mesa usa para jogar
+/// (`state.db` — curada em Lua + jogável do SQLite, ver
+/// `catalog::catalogo_de_partida`). Do contrário, o motivo em português.
+///
+/// Distingue duas causas bem diferentes para quem está montando deck
+/// (requisito duro 3): "nunca ouvi falar" (nome errado, ou carta que nem o
+/// Scryfall conhece) de "conheço, mas não sei jogar" (a carta é real — tem
+/// `legalities` no índice do Scryfall — mas o importador não conseguiu
+/// compilar as habilidades dela para o motor). Confundir as duas esconderia
+/// qual é o problema de verdade: a primeira é erro de digitação; a segunda
+/// não tem correção nenhuma do lado de quem monta o baralho.
+fn unknown_card_reason(state: &AppState, name: &str) -> Option<&'static str> {
+    if state.db.id_by_name(name).is_some() {
+        return None;
+    }
+    match &state.legality {
+        Some(index) if index.rarity(name).is_some() => {
+            Some("existe no catálogo, mas o motor não sabe jogar esta carta")
+        }
+        _ => Some("não existe no catálogo"),
+    }
+}
+
+/// Resolve o baralho embutido de um assento (`SeatRequest::deck_list`) numa
+/// `DeckList`, pronta para `AppState::violations` — a MESMA checagem de CR
+/// 100.2/903 que um deck do catálogo recebe (requisito duro 1: nenhum
+/// caminho paralelo mais frouxo para o baralho embutido).
+///
+/// Confere forma hostil primeiro (lista vazia, contagem de linhas, nome
+/// vazio ou gigante, quantidade zero, soma da biblioteca) e SÓ DEPOIS resolve
+/// cada nome contra o catálogo — na ordem inversa, um corpo com dez mil
+/// linhas forçaria dez mil buscas lineares antes de sermos recusados por
+/// simplesmente ter dez mil linhas.
+///
+/// Antes de virar `DeckList::cards`, linhas do MESMO nome (comparação
+/// insensível a caixa, igual `CardDatabase::by_name`) são somadas numa linha
+/// só. Sem isto, `validate_with` (mtg-format) checa singleton/teto de cópias
+/// POR LINHA (`*count > 1`), e um corpo hostil que espalha a mesma carta em
+/// N linhas de contagem 1 nunca dispararia a violação — CR 903.5b furado em
+/// silêncio, com a validação devolvendo `Ok`.
+fn resolve_embedded_deck(
+    state: &AppState,
+    position: usize,
+    format: Format,
+    entries: &[EmbeddedCard],
+    commander: Option<String>,
+) -> Result<DeckList, Vec<String>> {
+    if entries.is_empty() {
+        return Err(vec![format!("Assento {position}: baralho embutido sem cartas")]);
+    }
+    if entries.len() > MAX_EMBEDDED_ENTRIES {
+        return Err(vec![format!(
+            "Assento {position}: {} cartas distintas na lista, teto {MAX_EMBEDDED_ENTRIES}",
+            entries.len()
+        )]);
+    }
+
+    let mut problems: Vec<String> = Vec::new();
+    // Chave = nome em minúsculas; valor = (nome como a primeira linha
+    // escreveu, soma corrente). A soma é `u64` — `entries.len()` linhas de
+    // até `u8::MAX` cada uma passam de `u8` fácil antes mesmo de chegar no
+    // teto da biblioteca — para o estouro virar erro nomeado (abaixo) em vez
+    // de truncar em silêncio num `as u8`.
+    let mut somas: HashMap<String, (String, u64)> = HashMap::new();
+    let mut ordem: Vec<String> = Vec::with_capacity(entries.len());
+    let mut total: u64 = 0;
+    for entry in entries {
+        let name = entry.name.trim();
+        if name.is_empty() {
+            problems.push(format!("Assento {position}: nome de carta vazio na lista"));
+            continue;
+        }
+        if name.len() > MAX_NAME_BYTES {
+            problems.push(format!(
+                "Assento {position}: nome de carta longo demais ({} bytes, teto {MAX_NAME_BYTES})",
+                name.len()
+            ));
+            continue;
+        }
+        if entry.count == 0 {
+            problems.push(format!("Assento {position}: {name}: quantidade zero"));
+            continue;
+        }
+        total += u64::from(entry.count);
+        if total > MAX_EMBEDDED_LIBRARY {
+            problems.push(format!(
+                "Assento {position}: baralho passa de {MAX_EMBEDDED_LIBRARY} cartas somadas"
+            ));
+            break;
+        }
+        let chave = name.to_lowercase();
+        match somas.entry(chave.clone()) {
+            Entry::Occupied(mut linha) => linha.get_mut().1 += u64::from(entry.count),
+            Entry::Vacant(linha) => {
+                // Checado só na primeira linha de cada nome: repetir por
+                // linha duplicaria a mesma mensagem uma vez por cópia hostil.
+                if let Some(motivo) = unknown_card_reason(state, name) {
+                    problems.push(format!("Assento {position}: {name}: {motivo}"));
+                }
+                ordem.push(chave);
+                linha.insert((name.to_string(), u64::from(entry.count)));
+            }
+        }
+    }
+
+    // Uma linha só por nome agora, com a soma de todas as ocorrências —
+    // é isto que fecha o furo do singleton (ver doc da função). Estourar
+    // `u8` aqui é código de bug alheio (`resolve_catalog_seat`/`decks.rs`
+    // nunca produzem isto), mas para um baralho embutido é entrada hostil
+    // plausível (muitas linhas pequenas da mesma carta) e vira problema
+    // nomeado, nunca `as u8` truncando a contagem real.
+    let mut cards: Vec<(String, u8)> = Vec::with_capacity(ordem.len());
+    for chave in &ordem {
+        if let Some((nome_original, soma)) = somas.get(chave) {
+            match u8::try_from(*soma) {
+                Ok(count) => cards.push((nome_original.clone(), count)),
+                Err(_) => problems.push(format!(
+                    "Assento {position}: {nome_original}: {soma} cópias somadas, não cabem numa carta (teto 255)"
+                )),
+            }
+        }
+    }
+
+    if let Some(nome_bruto) = commander.as_deref() {
+        let nome = nome_bruto.trim();
+        if nome.is_empty() {
+            problems.push(format!("Assento {position}: nome de comandante vazio"));
+        } else if nome.len() > MAX_NAME_BYTES {
+            problems.push(format!(
+                "Assento {position}: nome de comandante longo demais ({} bytes, teto {MAX_NAME_BYTES})",
+                nome.len()
+            ));
+        } else if let Some(motivo) = unknown_card_reason(state, nome) {
+            problems.push(format!("Assento {position}: comandante {nome}: {motivo}"));
+        }
+    }
+
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+
+    let nome_assento = commander.clone().unwrap_or_else(|| "Baralho personalizado".to_string());
+    Ok(DeckList {
+        name: nome_assento,
+        description: String::new(),
+        colors: Vec::new(),
+        format,
+        commander,
+        cards,
+    })
+}
+
+/// Resolve um assento do caminho NOVO: baralho embutido na mensagem.
+///
+/// Mesmo contrato de `resolve_catalog_seat` (empurra em `problems`, `None`
+/// só quando não há nada montável) para o laço de `build_table` tratar os
+/// dois caminhos iguais. Ao contrário do catálogo, aqui NÃO há atalho: sem
+/// `DeckInfo` pré-carregado, expandir por nome (`DeckList::expand`) é a
+/// única forma de chegar num `Vec<CardDefId>` para o motor.
+fn resolve_embedded_seat(
+    state: &AppState,
+    position: usize,
+    entries: &[EmbeddedCard],
+    commander: Option<String>,
+    format: Format,
+    problems: &mut Vec<String>,
+) -> Option<(String, Vec<CardDefId>, Option<CardDefId>)> {
+    let list = match resolve_embedded_deck(state, position, format, entries, commander) {
+        Ok(list) => list,
+        Err(msgs) => {
+            problems.extend(msgs);
+            return None;
+        }
+    };
+    for violation in state.violations(&list, format) {
+        problems.push(format!("Assento {position} (baralho embutido): {violation}"));
+    }
+    let Some(cards) = list.expand(&state.db) else {
+        // Cinto e suspensório: `resolve_embedded_deck` já confirmou toda
+        // carta contra `state.db` acima. Chegar aqui é bug de código, não
+        // entrada hostil — e a mesa não pode nascer com uma biblioteca
+        // menor que a pedida.
+        problems.push(format!("Assento {position}: falha interna ao expandir o baralho embutido"));
+        return None;
+    };
+    let commander_id = list.commander.as_deref().and_then(|_| list.commander_id(&state.db));
+    Some((list.name.clone(), cards, commander_id))
 }
 
 /// Nome de assento único. Dois assentos com o mesmo deck teriam o mesmo nome, e
@@ -1395,7 +1710,28 @@ mod tests {
     }
 
     fn seat(deck: &str) -> SeatRequest {
-        SeatRequest { deck: deck.to_string(), bot: None, commander: None, human: false }
+        SeatRequest {
+            deck: Some(deck.to_string()),
+            deck_list: None,
+            bot: None,
+            commander: None,
+            human: false,
+        }
+    }
+
+    fn seat_embutido(cards: Vec<(&str, u8)>, commander: Option<&str>) -> SeatRequest {
+        SeatRequest {
+            deck: None,
+            deck_list: Some(
+                cards
+                    .into_iter()
+                    .map(|(name, count)| EmbeddedCard { name: name.to_string(), count })
+                    .collect(),
+            ),
+            bot: None,
+            commander: commander.map(str::to_string),
+            human: false,
+        }
     }
 
     /// Descarta o assento humano de propósito: os testes de montagem de mesa
@@ -1702,6 +2038,298 @@ mod tests {
         assert_eq!(table.seats[1].bot, mtg_ai::DEFAULT_BOT);
     }
 
+    // -----------------------------------------------------------------
+    // Baralho embutido (`SeatRequest::deck_list`): o Editor de Deck monta o
+    // baralho no navegador e não existe rota nenhuma para salvá-lo no
+    // servidor, então a mesa precisa aceitar o baralho inteiro dentro da
+    // própria mensagem `start`. Ver o comentário grande de `SeatRequest`.
+    // -----------------------------------------------------------------
+
+    /// Requisito duro 1: o MESMO deck do catálogo, mandado como lista
+    /// embutida, tem de montar exatamente igual — mesmo tamanho de
+    /// biblioteca, mesmo comandante. Prova que não existe caminho paralelo
+    /// mais frouxo: as duas origens passam pela mesma `AppState::violations`.
+    #[test]
+    fn baralho_embutido_do_mesmo_deck_do_catalogo_monta_igual() {
+        let state = table_state();
+        let catalogo = state.deck("conclave-of-emmara").expect("deck do catálogo tem de existir");
+        let cartas: Vec<(&str, u8)> =
+            catalogo.list.cards.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+        let embutido = seat_embutido(cartas, catalogo.commander.as_deref());
+        let (mesa, humano) = build_table(
+            &state,
+            &[seat("conclave-of-emmara"), embutido],
+            Some("commander"),
+            Observer::Spectator,
+            7,
+        )
+        .expect("mesa com baralho embutido idêntico ao do catálogo devia montar");
+        assert_eq!(humano, None);
+        assert_eq!(
+            mesa.seats[0].deck.len(),
+            mesa.seats[1].deck.len(),
+            "as duas origens têm de expandir para o mesmo tamanho de biblioteca"
+        );
+        assert!(mesa.seats[1].commander.is_some(), "baralho embutido perdeu o comandante");
+        assert_eq!(
+            mesa.seats[0].commander, mesa.seats[1].commander,
+            "mesmo comandante nas duas origens"
+        );
+    }
+
+    /// Requisito duro 1, lado da recusa: um baralho embutido com o tamanho
+    /// errado (60 cartas, sem comandante) tem de disparar as MESMAS
+    /// violações de CR 903.5a/903.3 que o deck de 60 do catálogo já dispara
+    /// (`deck_de_sessenta_em_commander_devolve_as_violacoes_de_uma_vez`).
+    #[test]
+    fn baralho_embutido_passa_pela_mesma_validacao_de_legalidade() {
+        let state = table_state();
+        let sessenta = state.deck("goblin-onslaught").expect("deck de 60 tem de existir");
+        let cartas: Vec<(&str, u8)> =
+            sessenta.list.cards.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+        let embutido = seat_embutido(cartas, None);
+        let Err(message) = build_table(
+            &state,
+            &[embutido, seat("conclave-of-emmara")],
+            Some("commander"),
+            Observer::Spectator,
+            1,
+        ) else {
+            panic!("baralho embutido de 60 cartas sem comandante passou em Commander");
+        };
+        assert!(message.contains("100"), "violação de tamanho não apareceu: {message}");
+        assert!(message.contains("comandante"), "violação de comandante não apareceu: {message}");
+    }
+
+    /// Requisito duro 3: carta que não existe em lugar nenhum do catálogo
+    /// produz um erro que cita O NOME dela, e não um genérico "deck
+    /// inválido" nem uma carta trocada em silêncio.
+    #[test]
+    fn carta_embutida_inexistente_produz_erro_nomeado() {
+        let state = table_state();
+        let embutido = seat_embutido(
+            vec![("Ornitorrinco Voador de Marte", 1)],
+            Some("Emmara, Soul of the Accord"),
+        );
+        let Err(message) = build_table(
+            &state,
+            &[embutido, seat("conclave-of-emmara")],
+            Some("commander"),
+            Observer::Spectator,
+            1,
+        ) else {
+            panic!("carta inexistente no baralho embutido foi aceita");
+        };
+        assert!(
+            message.contains("Ornitorrinco Voador de Marte"),
+            "erro não cita a carta: {message}"
+        );
+        assert!(message.contains("não existe no catálogo"), "erro não diz o motivo: {message}");
+    }
+
+    /// Requisito duro 3, a outra metade: uma carta REAL (o Scryfall conhece
+    /// as legalidades dela) mas que o motor não sabe simular tem de dizer
+    /// isso — não pode virar a MESMA mensagem de "nome digitado errado".
+    /// Unitário e não passa pela mesa inteira de propósito: a distinção
+    /// depende só de `state.legality`, e construir o índice à mão aqui é o
+    /// que torna o teste determinístico em qualquer máquina, tenha ou não o
+    /// catálogo real do Scryfall em disco.
+    #[test]
+    fn motivo_de_carta_desconhecida_distingue_inexistente_de_nao_jogavel() {
+        let (db, _) = crate::catalog::load().expect("catálogo Lua tem de carregar");
+        let legalidade = ScryfallLegality::from_rows([(
+            "Carta Real Sem Motor",
+            "rare",
+            r#"{"commander":"legal"}"#,
+        )]);
+        let db = Arc::new(db);
+        let state = AppState {
+            curadas: Arc::clone(&db),
+            db,
+            decks: Vec::new(),
+            legality: Some(legalidade),
+        };
+
+        assert_eq!(
+            unknown_card_reason(&state, "Carta Real Sem Motor"),
+            Some("existe no catálogo, mas o motor não sabe jogar esta carta"),
+        );
+        assert_eq!(
+            unknown_card_reason(&state, "Carta Que Nao Existe Em Lugar Nenhum"),
+            Some("não existe no catálogo"),
+        );
+    }
+
+    /// Requisito duro 4: lista vazia é entrada hostil, não um baralho de
+    /// zero cartas válido.
+    #[test]
+    fn baralho_embutido_vazio_e_recusado() {
+        let state = table_state();
+        let embutido = seat_embutido(vec![], None);
+        let Err(message) = build_table(
+            &state,
+            &[embutido, seat("conclave-of-emmara")],
+            Some("commander"),
+            Observer::Spectator,
+            1,
+        ) else {
+            panic!("baralho embutido vazio foi aceito");
+        };
+        assert!(message.contains("sem cartas"), "erro não explica a lista vazia: {message}");
+    }
+
+    /// Requisito duro 4: milhares de entradas não podem forçar o servidor a
+    /// varrer o catálogo inteiro uma vez por linha — o teto tem de recusar
+    /// ANTES de resolver nome nenhum.
+    #[test]
+    fn baralho_embutido_com_entradas_demais_e_recusado() {
+        let state = table_state();
+        let cartas: Vec<(&str, u8)> =
+            std::iter::repeat_n(("Forest", 1), MAX_EMBEDDED_ENTRIES + 1).collect();
+        let embutido = seat_embutido(cartas, None);
+        let Err(message) = build_table(
+            &state,
+            &[embutido, seat("conclave-of-emmara")],
+            Some("commander"),
+            Observer::Spectator,
+            1,
+        ) else {
+            panic!("baralho embutido com entradas demais foi aceito");
+        };
+        assert!(
+            message.contains(&format!("teto {MAX_EMBEDDED_ENTRIES}")),
+            "erro não cita o teto de entradas: {message}"
+        );
+    }
+
+    /// Requisito duro 4: nome gigante (corpo hostil tentando inflar a
+    /// mensagem ou explorar algum limite de string por aí) é recusado com
+    /// mensagem própria, não um erro de desserialização genérico.
+    #[test]
+    fn nome_de_carta_embutida_gigante_e_recusado() {
+        let state = table_state();
+        let nome_gigante = "a".repeat(MAX_NAME_BYTES + 1);
+        let embutido = seat_embutido(vec![(nome_gigante.as_str(), 1)], None);
+        let Err(message) = build_table(
+            &state,
+            &[embutido, seat("conclave-of-emmara")],
+            Some("commander"),
+            Observer::Spectator,
+            1,
+        ) else {
+            panic!("nome de carta gigante foi aceito");
+        };
+        assert!(message.contains("longo demais"), "erro não fala do nome gigante: {message}");
+    }
+
+    /// Requisito duro 4: quantidade absurda (sozinha, ou somada entre
+    /// linhas) não pode virar uma alocação gigante — `DeckList::expand`
+    /// materializa uma cópia por unidade.
+    #[test]
+    fn soma_de_copias_embutidas_acima_do_teto_e_recusada() {
+        let state = table_state();
+        let cartas = vec![
+            ("Carta Fictícia 1", u8::MAX),
+            ("Carta Fictícia 2", u8::MAX),
+            ("Carta Fictícia 3", u8::MAX),
+            ("Carta Fictícia 4", u8::MAX),
+        ];
+        let embutido = seat_embutido(cartas, None);
+        let Err(message) = build_table(
+            &state,
+            &[embutido, seat("conclave-of-emmara")],
+            Some("commander"),
+            Observer::Spectator,
+            1,
+        ) else {
+            panic!("baralho embutido com soma de cópias absurda foi aceito");
+        };
+        assert!(
+            message.contains("cartas somadas"),
+            "erro não cita o teto de soma da biblioteca: {message}"
+        );
+    }
+
+    /// Achado 1 (revisão da ponte deckList): a mesma carta espalhada em
+    /// várias linhas de `count` 1 tem de somar ANTES de `validate_with`
+    /// checar singleton — sem a soma, cada linha isolada tem `count == 1` e
+    /// CR 903.5b nunca dispara. Reproduz o exemplo do achado: 40 linhas de
+    /// "Sol Ring" (count 1 cada) mais 59 outras cartas do próprio deck de
+    /// Commander real do catálogo, 99 no total — mesmo tamanho de biblioteca
+    /// que o deck original, então a ÚNICA violação nova é o singleton.
+    #[test]
+    fn linhas_repetidas_de_uma_carta_embutida_somam_para_o_teto_de_singleton() {
+        let state = table_state();
+        let catalogo = state.deck("conclave-of-emmara").expect("deck do catálogo tem de existir");
+        let mut cartas: Vec<(&str, u8)> = catalogo
+            .list
+            .cards
+            .iter()
+            .filter(|(nome, count)| nome.as_str() != "Sol Ring" && *count == 1)
+            .take(59)
+            .map(|(nome, count)| (nome.as_str(), *count))
+            .collect();
+        assert_eq!(cartas.len(), 59, "catálogo de teste mudou de forma — ajuste a contagem");
+        for _ in 0..40 {
+            cartas.push(("Sol Ring", 1));
+        }
+        let embutido = seat_embutido(cartas, catalogo.commander.as_deref());
+        let Err(message) = build_table(
+            &state,
+            &[embutido, seat("conclave-of-emmara")],
+            Some("commander"),
+            Observer::Spectator,
+            1,
+        ) else {
+            panic!("baralho com Sol Ring espalhado em 40 linhas de count 1 foi aceito em Commander");
+        };
+        assert!(
+            message.contains("Sol Ring") && message.contains("singleton"),
+            "violação de singleton não aparece nomeada: {message}"
+        );
+        assert!(
+            message.contains("40 cópias"),
+            "a soma das 40 linhas não chegou inteira na violação: {message}"
+        );
+    }
+
+    /// Requisito duro 4: `deck` e `deckList` juntos são ambiguidade, não uma
+    /// preferência implícita por um dos dois.
+    #[test]
+    fn deck_e_deck_list_juntos_sao_recusados() {
+        let state = table_state();
+        let mut embutido = seat_embutido(vec![("Forest", 1)], None);
+        embutido.deck = Some("conclave-of-emmara".to_string());
+        let Err(message) = build_table(
+            &state,
+            &[embutido, seat("conclave-of-emmara")],
+            Some("commander"),
+            Observer::Spectator,
+            1,
+        ) else {
+            panic!("assento com deck e deckList juntos foi aceito");
+        };
+        assert!(message.contains("deck OU deckList"), "erro não explica a ambiguidade: {message}");
+    }
+
+    /// Requisito duro 4, o oposto: assento sem origem nenhuma de baralho.
+    #[test]
+    fn assento_sem_deck_e_sem_deck_list_e_recusado() {
+        let state = table_state();
+        let mut vazio = seat_embutido(vec![("Forest", 1)], None);
+        vazio.deck_list = None;
+        let Err(message) = build_table(
+            &state,
+            &[vazio, seat("conclave-of-emmara")],
+            Some("commander"),
+            Observer::Spectator,
+            1,
+        ) else {
+            panic!("assento sem deck nem deckList foi aceito");
+        };
+        assert!(message.contains("sem deck nem deckList"), "erro não explica a ausência: {message}");
+    }
+
     #[test]
     fn nome_de_assento_repetido_ganha_sufixo() {
         let mut taken: Vec<String> = Vec::new();
@@ -1711,18 +2339,156 @@ mod tests {
         assert_eq!(unique_name("Adeliz", &mut taken), "Adeliz");
     }
 
-    /// Único teste que mexe em `MTG_DB_PATH` — o valor `:memory:` evita que
-    /// rodar a suíte crie arquivo de banco na árvore do repositório.
+    /// Único teste que mexe em `MTG_DB_PATH` — o arquivo vai para o diretório
+    /// temporário do sistema, nunca para a árvore do repositório.
+    ///
+    /// Cobre DUAS coisas, de propósito na mesma função: um segundo teste
+    /// tocando a mesma variável global seria corrida entre threads, não
+    /// cobertura a mais.
+    ///
+    /// 1. O router monta (rota duplicada viraria pânico aqui, não 404 em
+    ///    produção).
+    /// 2. `build_router` semeia o SQLite com as cartas CURADAS, nunca com o
+    ///    catálogo fundido. Achado JOGANDO em 30/08/2026, lendo o log da
+    ///    subida: desde `catalogo_de_partida`, `state.db` virou o catálogo
+    ///    fundido (~11 mil), e `open_store` **semeia** o banco com o que
+    ///    recebe. Semear com o fundido regrava as linhas importadas por cima
+    ///    com dados de carta curada — e carta curada não tem `oracle_id`. O
+    ///    efeito medido no banco real foi **11.307 cartas perdendo o
+    ///    `oracle_id`**, em silêncio, só por subir o servidor.
     #[test]
-    fn router_builds_with_all_catalog_routes() {
-        std::env::set_var("MTG_DB_PATH", ":memory:");
-        let db = match mtg_cards::build_database() {
+    fn router_semeia_com_as_curadas_e_nao_com_o_catalogo_fundido() {
+        let caminho = std::env::temp_dir().join("mtgpro-teste-semeadura.db");
+        let _ = std::fs::remove_file(&caminho);
+        std::env::set_var("MTG_DB_PATH", &caminho);
+
+        let curadas = match mtg_cards::build_database() {
             Ok(db) => db,
             Err(err) => panic!("catálogo não carregou: {err}"),
         };
-        let state = Arc::new(AppState::new(Arc::new(db), Vec::new()));
-        // Rota duplicada ou conflito de padrão viraria pânico aqui, não 404
-        // em produção.
-        let _router = build_router(state);
+        let quantas_curadas = curadas.cards.len() as u64;
+
+        // Um "fundido" sintético: as curadas mais cartas que só existiriam
+        // vindas do SQLite. É o formato que `catalogo_de_partida` produz.
+        let mut fundido = curadas.clone();
+        let molde = match fundido.cards.first() {
+            Some(c) => c.clone(),
+            None => panic!("catálogo curado vazio"),
+        };
+        for i in 0..25 {
+            let mut extra = molde.clone();
+            extra.name = format!("Carta Importada {i}");
+            fundido.cards.push(extra);
+        }
+        fundido.reindex();
+        assert!(
+            fundido.cards.len() > curadas.cards.len(),
+            "o fundido precisa ser maior que o curado para o teste valer"
+        );
+
+        let state = Arc::new(AppState::com_curadas(
+            Arc::new(fundido),
+            Vec::new(),
+            Arc::new(curadas),
+        ));
+        let _router = build_router(Arc::clone(&state));
+
+        let store = match mtg_db::CardStore::open(&caminho) {
+            Ok(s) => s,
+            Err(err) => panic!("banco de teste não abriu: {err}"),
+        };
+        let stats = match store.stats() {
+            Ok(s) => s,
+            Err(err) => panic!("stats falhou: {err}"),
+        };
+        assert_eq!(
+            stats.total, quantas_curadas,
+            "o router semeou o catálogo FUNDIDO no SQLite; \
+             semear com o fundido apaga o oracle_id das cartas importadas"
+        );
+
+        drop(store);
+        let _ = std::fs::remove_file(&caminho);
+    }
+
+    /// Achado 3 (revisão da ponte deckList): sem `max_message_size`, o teto
+    /// real de mensagem do WebSocket era o padrão do `axum` (64 MiB) — uma
+    /// mensagem grande demais chegava inteira em `serde_json::from_str`
+    /// ANTES de qualquer checagem própria (`MAX_EMBEDDED_ENTRIES`/
+    /// `MAX_EMBEDDED_LIBRARY`) rejeitar o `deckList`.
+    ///
+    /// Roteador mínimo (só `/ws/match`, sem `build_router`) de propósito:
+    /// `build_router` chama `catalog::open_store`, que abre o SQLite real do
+    /// caminho de `MTG_DB_PATH` — `router_builds_with_all_catalog_routes`
+    /// (acima) já é o único teste que mexe nessa variável global, e um
+    /// segundo teste tocando nela é corrida entre threads de teste, não
+    /// cobertura a mais.
+    #[tokio::test]
+    async fn mensagem_ws_acima_do_teto_e_recusada_antes_de_processar() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::{TcpListener, TcpStream};
+
+        let state = table_state();
+        let router = Router::new().route("/ws/match", get(ws_match)).with_state(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("abrir porta efêmera");
+        let addr = listener.local_addr().expect("endereço local do listener");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let mut stream = TcpStream::connect(addr).await.expect("conectar no servidor de teste");
+        let handshake = "GET /ws/match HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+        stream.write_all(handshake.as_bytes()).await.expect("mandar handshake");
+
+        let mut cabecalho = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            stream.read_exact(&mut byte).await.expect("ler resposta do upgrade");
+            cabecalho.push(byte[0]);
+            if cabecalho.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+        assert!(
+            String::from_utf8_lossy(&cabecalho).starts_with("HTTP/1.1 101"),
+            "servidor não trocou de protocolo para WebSocket: {}",
+            String::from_utf8_lossy(&cabecalho)
+        );
+
+        // Frame de texto acima do teto, mascarado (RFC 6455 exige máscara em
+        // todo frame cliente->servidor). Comprimento > 65535 usa o marcador
+        // 127 e 8 bytes de tamanho estendido.
+        let tamanho = MAX_WS_MESSAGE_BYTES + 1024;
+        let mascara: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+        let mut frame = Vec::with_capacity(tamanho + 14);
+        frame.push(0x81); // FIN=1, opcode=texto
+        frame.push(0xFF); // bit de máscara + comprimento estendido de 8 bytes
+        frame.extend_from_slice(&(tamanho as u64).to_be_bytes());
+        frame.extend_from_slice(&mascara);
+        for i in 0..tamanho {
+            frame.push(b'a' ^ mascara[i % 4]);
+        }
+        stream.write_all(&frame).await.expect("mandar frame acima do teto");
+        stream.flush().await.expect("flush do frame");
+
+        // Sem o teto, o corpo chegaria inteiro em `serde_json::from_str`,
+        // falharia o parse (não é JSON) e o servidor devolveria
+        // `ServerFrame::Error` com "mensagem inválida" — é essa resposta que
+        // a asserção abaixo prova que nunca chega. Com o teto, a conexão
+        // fecha antes de qualquer desserialização, e por isso o timeout aqui
+        // não é falha: é exatamente o que "recusou sem responder" parece.
+        let mut resto = Vec::new();
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.read_to_end(&mut resto),
+        )
+        .await;
+        let texto = String::from_utf8_lossy(&resto);
+        assert!(
+            !texto.contains("mensagem inv"),
+            "servidor processou a mensagem acima do teto em vez de recusar por tamanho \
+             ({} bytes de volta): {texto}",
+            resto.len()
+        );
     }
 }

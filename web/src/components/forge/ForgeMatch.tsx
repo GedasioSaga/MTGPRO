@@ -22,7 +22,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import type { CardView, ChoiceFrame, ChoiceOption, Defender, GameView, ObjectId, PlayerId, Step } from '../../types/protocol'
 import { STEP_LABEL, STEP_SEQUENCE, defenderObject, defenderPlayer, isPlaneswalker } from '../../types/protocol'
-import { findOfferDrawOption, findPassOption, useMatchStore } from '../../state/matchStore'
+import {
+  atacantesElegiveis,
+  autoPassDeveSegurar,
+  findOfferDrawOption,
+  findPassOption,
+  useMatchStore,
+} from '../../state/matchStore'
 import type { CombatDraft } from '../board/TargetArrows'
 import { TargetArrows } from '../board/TargetArrows'
 import { CardBrowser } from '../hud/CardBrowser'
@@ -547,7 +553,15 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
 
     if (autoPass) {
       const pass = findPassOption(choice)
-      if (pass !== null) {
+      // Segura na janela em que passar sozinho custa jogada — o seu turno,
+      // numa fase principal, com algo real a fazer. Ele NÃO se desliga (isso
+      // continua sendo o contrato do botão); só não responde por você aqui.
+      const zonaDaCarta = (id: ObjectId): string | undefined =>
+        view?.cards.find((c) => c.id === id)?.zone
+      const segurar =
+        view !== null &&
+        autoPassDeveSegurar(choice, pass, view.step, view.activePlayer, LOCAL_SEAT, zonaDaCarta)
+      if (pass !== null && !segurar) {
         answerChoice(pass.index)
         return
       }
@@ -736,14 +750,23 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       // recusa a atribuição INTEIRA — uma escolha errada derruba as certas
       // junto, que é o pior formato possível para o jogador entender.
       //
-      // As opções "Atacar com X" que o motor mandou já SÃO `eligible_attackers`
-      // enumerado por ele, com o `ObjectId` em `objects[0]`. Usar isso elimina
-      // a divergência entre o que a tela deixa clicar e o que o motor aceita —
-      // duas listas com a mesma pergunta sempre divergem na primeira mudança.
-      const criaturasElegiveis = choice.options
-        .filter((o) => o.objects.length === 1 && o.index !== passOption?.index)
-        .map((o) => o.objects[0])
-        .filter((id): id is ObjectId => id !== undefined)
+      // As opções que o motor manda numa janela de ataque são PLANOS INTEIROS,
+      // não uma opção por criatura: cada `ChoiceOption` traz em `objects` o
+      // conjunto de atacantes daquele plano, e o motor enumera vários
+      // subconjuntos ("ataca com as 6", "ataca só com o Archdruid", "ataca com
+      // Warrior + Archdruid", ...).
+      //
+      // Por isso a lista de elegíveis é a UNIÃO dos objetos de todos os planos,
+      // não os planos de tamanho 1. O filtro anterior era `objects.length === 1`,
+      // apoiado na premissa (escrita aqui) de que o atacante vinha em
+      // `objects[0]` de uma opção por criatura — premissa falsa.
+      //
+      // Medido JOGANDO em 30/08/2026, turno 15 de um Commander: seis criaturas
+      // prontas no campo, o motor oferecendo sete planos, e a tela deixando
+      // clicar em UMA — a única que por acaso aparecia sozinha num plano. O
+      // mesmo filtro alimenta `handleAlphaStrike`, então "atacar com tudo"
+      // atacava com uma criatura só.
+      const criaturasElegiveis = atacantesElegiveis(choice, passOption)
       setModoCombate({ tipo: 'ataque', modo: abrirAtaque(LOCAL_SEAT, criaturasElegiveis, defensores) })
       return
     }

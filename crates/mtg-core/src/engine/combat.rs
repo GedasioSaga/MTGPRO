@@ -1507,19 +1507,45 @@ fn collect_attacker_damage(
         }
         if remaining > 0 && !trample {
             // Sem Atropelar o excedente não vaza: sobra no último bloqueador.
+            //
+            // E soma na atribuição que JÁ existe para ele, em vez de virar um
+            // segundo `Damage`. CR 510.1c é UMA atribuição por bloqueador: o
+            // excedente preso é parte dela, não um evento novo.
+            //
+            // Empurrar um segundo item fazia `damage::deal` tratar o mesmo
+            // dano como dois eventos independentes — e por evento roda a
+            // substituição de CR 614 (`replacement::damage_would_be_dealt`).
+            // Uma substituição que não escale pelo valor ("em vez disso,
+            // compre um card") aconteceria DUAS vezes. O sintoma visível era
+            // menor: a linha de log duplicada que apareceu jogando em
+            // 30/08/2026, "Branchblight Stalker causa 2 de dano" duas vezes,
+            // onde o correto é uma linha de 4.
+            //
+            // O `rev().find()` sempre acerta: com `remaining > 0` aqui, o laço
+            // acima não saiu pelo `break` (ele só sai com `remaining <= 0`),
+            // logo percorreu todos os `live_blockers` e cada volta empurrou um
+            // item — o último é o de `live_blockers.last()`.
             if let Some(last) = live_blockers.last() {
                 *pending.entry(*last).or_insert(0) += remaining;
-                out.push(Damage {
-                    source: attacker,
-                    controller: Some(ch.controller),
-                    target: DamageTarget::Object(*last),
-                    amount: remaining,
-                    kind: DamageKind::Combat,
-                    deathtouch,
-                    lifelink,
-                    infect,
-                    colors: ch.colors,
-                });
+                let alvo = DamageTarget::Object(*last);
+                match out
+                    .iter_mut()
+                    .rev()
+                    .find(|d| d.source == attacker && d.target == alvo)
+                {
+                    Some(ja) => ja.amount += remaining,
+                    None => out.push(Damage {
+                        source: attacker,
+                        controller: Some(ch.controller),
+                        target: alvo,
+                        amount: remaining,
+                        kind: DamageKind::Combat,
+                        deathtouch,
+                        lifelink,
+                        infect,
+                        colors: ch.colors,
+                    }),
+                }
             }
             remaining = 0;
         }

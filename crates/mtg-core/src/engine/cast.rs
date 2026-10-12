@@ -392,6 +392,27 @@ fn collect_sources(game: &Game, player: PlayerId, exclude: Option<ObjectId>) -> 
                     continue;
                 }
             }
+            // CR 302.6 — o PLANEJADOR tem de recusar exatamente a mesma fonte
+            // que o executor (`activate_mana_ability`) vai recusar.
+            //
+            // Sem isto, criatura de mana recém-jogada entrava na lista como se
+            // estivesse pronta. O desempate de `sort_by_key` abaixo é
+            // `(flexibility, object.0)`, então um elfo de {G} com id BAIXO
+            // ficava à frente de uma floresta de {G} com id alto, `match_all`
+            // gastava o único pip nele, e `activate_mana_ability` recusava na
+            // hora de executar. `pay_mana` não replaneja: o pool ficava vazio
+            // e o lançamento caía com "pool insuficiente após ativar fontes".
+            //
+            // Achado JOGANDO em 30/08/2026, turno 3 de um Commander: Fyndhorn
+            // Elves recém-descido ao lado de uma Forest desvirada, e o motor
+            // recusando um custo de {G} que a Forest pagava sozinha. A
+            // impressão digital estava no próprio cardápio — ele oferecia
+            // "Ativar Forest (mana)" e NÃO "Ativar Fyndhorn Elves (mana)",
+            // porque `collect_mana_activation_actions` já aplicava o enjoo e
+            // só este ponto tinha ficado de fora.
+            if enjoo_impede_o_custo(game, obj, &ability.cost) {
+                continue;
+            }
             if !can_pay_from(game, player, Some(obj), &ability.cost, 0) {
                 continue;
             }
@@ -2686,6 +2707,108 @@ mod tests_mana_manual {
             text: "{T}: Adicione {G}.".to_string(),
         })];
         def
+    }
+
+    /// Floresta de teste — o par VERDE de `montanha`.
+    ///
+    /// Existe para montar mesa com duas fontes de `{G}` de flexibilidade
+    /// IGUAL: é o empate que faz `collect_sources` cair no desempate por id,
+    /// e é ele que expõe o defeito do teste abaixo.
+    fn floresta(id: u32) -> CardDef {
+        let mut def = card(id, "Floresta de Teste", vec![CardType::Land]);
+        def.power = None;
+        def.toughness = None;
+        def.abilities = vec![Ability::Mana(ManaAbility {
+            cost: Cost::Tap,
+            production: ManaProduction::Fixed(vec![ManaSymbol::Colored(Color::Green)]),
+            restriction: Condition::always(),
+            rider: None,
+            uses_per_turn: None,
+            text: "{T}: Adicione {G}.".to_string(),
+        })];
+        def
+    }
+
+    /// Elfo enjoado não pode ROUBAR o pagamento de uma floresta sã.
+    ///
+    /// Achado JOGANDO em 30/08/2026, turno 3 de um Commander: Fyndhorn Elves
+    /// recém-descido ao lado de uma Forest desvirada, e o motor recusando um
+    /// custo de `{G}` que a Forest pagava sozinha, com "pool insuficiente após
+    /// ativar fontes para {G}".
+    ///
+    /// `collect_sources` não aplicava CR 302.6, então o elfo entrava na lista
+    /// de fontes. A ordenação `(flexibility, object.0)` o punha ANTES da
+    /// floresta (id menor, mesma flexibilidade), `match_all` casava o único
+    /// pip com ele, e `activate_mana_ability` — que aplica CR 302.6 — recusava
+    /// na execução. `pay_mana` não replaneja: o pool ficava vazio.
+    ///
+    /// Por que `elfo_enjoado_nao_produz_mana_nem_e_oferecido` não pegou: lá o
+    /// elfo está SOZINHO no campo. Com uma fonte só, não há solução para
+    /// roubar, e o buraco de `collect_sources` fica invisível. É preciso a
+    /// segunda fonte, sã, para o defeito aparecer.
+    #[test]
+    fn elfo_enjoado_nao_rouba_pagamento_de_floresta_sa() {
+        let agents: Vec<Box<dyn Agent>> =
+            vec![Box::new(HumanoDeMentira), Box::new(FirstLegalAgent)];
+        let mut game = mesa(vec![elfo(0), floresta(1)], agents);
+
+        // A floresta nasce PRIMEIRO de proposito: `spawn` consome a
+        // biblioteca pelo topo, entao quem nasce antes fica com o id MAIOR. O
+        // elfo precisa do id menor para vencer o desempate de
+        // `sort_by_key((flexibility, object.0))` — e essa vitoria que fazia o
+        // planejador gastar o pip nele.
+        let mata = spawn(&mut game, P0, 1, ZoneId::BATTLEFIELD);
+        let elf = spawn(&mut game, P0, 0, ZoneId::BATTLEFIELD);
+
+        // O defeito depende da ORDEM: sem este guard o teste poderia passar
+        // por acidente numa montagem em que a floresta já viesse primeiro.
+        assert!(
+            elf.0 < mata.0,
+            "montagem inválida: o elfo precisa ter id MENOR que a floresta,              senão o desempate de collect_sources não é exercitado"
+        );
+
+        if let Some(o) = game.state.object_mut(elf) {
+            o.summoning_sick = true;
+        }
+
+        let simbolos = vec![ManaSymbol::Colored(Color::Green)];
+
+        let solucao = match solve_mana(&game, P0, &simbolos, 0, None, 0) {
+            Some(s) => s,
+            None => panic!("a floresta desvirada paga {{G}} sozinha"),
+        };
+        assert!(
+            solucao.activations.iter().all(|a| a.source != elf),
+            "CR 302.6 — solve_mana escolheu o elfo enjoado como fonte: {:?}",
+            solucao.activations
+        );
+        assert!(
+            solucao.activations.iter().any(|a| a.source == mata),
+            "a floresta sã tinha que ser a fonte escolhida"
+        );
+
+        assert!(
+            pay_mana(&mut game, P0, &simbolos, 0, &[]).is_ok(),
+            "com uma floresta desvirada no campo, {{G}} TEM de ser pagável"
+        );
+        assert!(
+            game.state.object(mata).is_some_and(|o| o.tapped),
+            "a floresta é que devia ter virado"
+        );
+        assert!(
+            game.state.object(elf).is_some_and(|o| !o.tapped),
+            "o elfo enjoado não podia ter sido virado"
+        );
+
+        // Contraprova: sem a floresta o custo é MESMO impagável. Sem ela as
+        // asserções acima passariam num motor que ignora fonte nenhuma.
+        if let Some(o) = game.state.object_mut(mata) {
+            o.tapped = true;
+        }
+        assert!(
+            solve_mana(&game, P0, &simbolos, 0, None, 0).is_none(),
+            "só o elfo enjoado disponível: {{G}} tem de ser impagável"
+        );
     }
 
     /// CR 302.6 na habilidade de MANA, nos dois caminhos que existem.

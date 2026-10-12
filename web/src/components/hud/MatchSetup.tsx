@@ -7,9 +7,12 @@ import type { DeckInfo, FormatInfo } from '../../net/api'
 import { useMatchStore } from '../../state/matchStore'
 import { usePreferenciasStore } from '../../state/preferenciasStore'
 import type { SeatFrame } from '../../types/protocol'
+import type { Baralho } from '../editor/deckModel'
+import { listarBaralhos } from '../editor/deckStorage'
 import { SKIN, TARGETING_ARROW_FALLBACK } from '../forge/skin'
 import type { SkinColor } from '../forge/skin'
 import { CardBrowser } from './CardBrowser'
+import { baralhoComoDeckInfo, ehBaralhoDeEditor, idDeLobby, paraCartasEmbutidas } from './deckEmbutido'
 import { VoltarAoMenu } from '../nav/VoltarAoMenu'
 import { IconButton } from '../ui/IconButton'
 import './matchSetup.css'
@@ -213,6 +216,12 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
 
   const [decks, setDecks] = useState<readonly DeckInfo[]>(FALLBACK_DECKS)
   const [formats, setFormats] = useState<readonly FormatInfo[]>(FALLBACK_FORMATS)
+  // Lido uma vez, na montagem: esta tela desmonta inteira ao navegar para o
+  // Editor (`App.tsx` só a mantém montada durante `igniting`/`match`) e volta
+  // a montar ao entrar de novo, então reabrir o lobby já relê o que o Editor
+  // acabou de salvar. `listarBaralhos` nunca lança — baralho corrompido no
+  // `localStorage` já sai filtrado de lá.
+  const [baralhosEditor] = useState<readonly Baralho[]>(() => listarBaralhos())
   const [live, setLive] = useState(false)
   const [formatSlug, setFormatSlug] = useState('casual')
   const [seatCount, setSeatCount] = useState(2)
@@ -291,6 +300,50 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
     [ordered, formatSlug],
   )
 
+  /**
+   * Os baralhos do Editor, na forma que o resto da tela já sabe desenhar e
+   * validar. `legality` é calculada para TODOS os formatos de uma vez
+   * (`baralhoComoDeckInfo`), então trocar `formatSlug` não recalcula nada
+   * aqui — só troca qual chave `deckIsLegal`/`deckViolations` leem.
+   */
+  const decksEditor = useMemo(
+    () => baralhosEditor.map((baralho) => baralhoComoDeckInfo(baralho, formats)),
+    [baralhosEditor, formats],
+  )
+
+  /**
+   * A lista que a mesa inteira enxerga: catálogo primeiro, Editor depois. É
+   * ESTA lista, não `decks`, que decide o que aparece na tela e o que pode ser
+   * escolhido — `decks` continua existindo separado só porque é o que o efeito
+   * de carga (`fetchDecks`) e o selo "Baralhos vindos do motor" precisam.
+   */
+  const todosDecks = useMemo(() => [...decks, ...decksEditor], [decks, decksEditor])
+
+  /**
+   * O contador ao lado de cada formato, recontado sobre `todosDecks`.
+   *
+   * O `deckCount` que `GET /api/formats` manda conta só os `.lua` do motor —
+   * o servidor não tem como saber dos baralhos do Editor, que vivem no
+   * `localStorage` deste navegador. Sem esta recontagem a barra lateral diz
+   * "Commander 2" com seis baralhos legais logo ao lado, e o número que o
+   * jogador lê primeiro é o único errado da tela.
+   */
+  const formatosComContagem = useMemo(
+    () =>
+      ordered.map((entry) => ({
+        ...entry,
+        deckCount: todosDecks.filter((deck) => deckIsLegal(deck, entry.slug)).length,
+      })),
+    [ordered, todosDecks],
+  )
+
+  /** Baralho do Editor por id de lobby — o que `handleSubmit` consulta para
+   *  montar o `deckList` do assento, sem precisar varrer o array de novo. */
+  const baralhosEditorPorId = useMemo(
+    () => new Map(baralhosEditor.map((baralho) => [idDeLobby(baralho), baralho])),
+    [baralhosEditor],
+  )
+
   const activeSeats = useMemo(() => seats.slice(0, seatCount), [seats, seatCount])
 
   // O assento em foco no centro nunca pode apontar para fora da mesa atual —
@@ -312,14 +365,14 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
       setSeatCount((count) => Math.min(Math.max(count, next.minPlayers), next.maxPlayers))
       setSeats((current) =>
         current.map((seat) => {
-          const chosen = decks.find((entry) => entry.id === seat.deck)
+          const chosen = todosDecks.find((entry) => entry.id === seat.deck)
           if (chosen !== undefined && deckIsLegal(chosen, next.slug)) return seat
-          const legal = decks.find((entry) => deckIsLegal(entry, next.slug))
+          const legal = todosDecks.find((entry) => deckIsLegal(entry, next.slug))
           return legal === undefined ? seat : { ...seat, deck: legal.id, commander: '' }
         }),
       )
     },
-    [decks],
+    [todosDecks],
   )
 
   const patchSeat = useCallback((index: number, patch: Partial<SeatChoice>) => {
@@ -338,7 +391,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   const problems = useMemo<readonly SeatProblem[]>(() => {
     const out: SeatProblem[] = []
     activeSeats.forEach((seat, index) => {
-      const deck = decks.find((entry) => entry.id === seat.deck)
+      const deck = todosDecks.find((entry) => entry.id === seat.deck)
       if (deck === undefined) {
         out.push({ seat: index, deckName: seat.deck, messages: ['deck desconhecido'] })
         return
@@ -347,7 +400,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
       if (messages.length > 0) out.push({ seat: index, deckName: deck.name, messages })
     })
     return out
-  }, [activeSeats, decks, formatSlug])
+  }, [activeSeats, todosDecks, formatSlug])
 
   const blocked = problems.length > 0
 
@@ -358,16 +411,35 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
       const parsed = Number.parseInt(seedText, 10)
       const seed = Number.isFinite(parsed) && parsed >= 0 ? parsed % (MAX_SEED + 1) : randomSeed()
       const frames: SeatFrame[] = activeSeats.map((seat) => {
-        const frame: SeatFrame = { deck: seat.deck, bot: seat.bot }
-        if (seat.commander.length > 0) frame.commander = seat.commander
         // So vai no fio quando e verdade: `human: false` em quatro assentos
         // seria ruido num frame que o cliente antigo tambem manda.
-        if (seat.human) frame.human = true
+        const human = seat.human ? { human: true as const } : {}
+
+        if (ehBaralhoDeEditor(seat.deck)) {
+          const baralho = baralhosEditorPorId.get(seat.deck)
+          // `blocked` já teria barrado o envio se este id não resolvesse mais
+          // para um baralho — só chegaria aqui se o `localStorage` mudasse
+          // ENTRE o clique e este map. Sem o baralho não há `deckList` para
+          // montar; cai para `deck` como o catálogo faria com um id
+          // desconhecido, e o servidor recusa com o mesmo "deck desconhecido".
+          if (baralho === undefined) return { deck: seat.deck, bot: seat.bot, ...human }
+
+          const frame: SeatFrame = { deckList: paraCartasEmbutidas(baralho), bot: seat.bot, ...human }
+          // Com `deckList` não há lista prévia para declarar comandante — a
+          // escolha do assento vence, e na ausência dela é o comandante que o
+          // próprio baralho do Editor tem (ver `SeatRequest::commander`).
+          const comandante = seat.commander.length > 0 ? seat.commander : baralho.comandante?.carta.nome
+          if (comandante !== undefined && comandante.length > 0) frame.commander = comandante
+          return frame
+        }
+
+        const frame: SeatFrame = { deck: seat.deck, bot: seat.bot, ...human }
+        if (seat.commander.length > 0) frame.commander = seat.commander
         return frame
       })
       start({ format: formatSlug, seats: frames, seed, speed })
     },
-    [activeSeats, blocked, formatSlug, seedText, speed, start],
+    [activeSeats, baralhosEditorPorId, blocked, formatSlug, seedText, speed, start],
   )
 
   const fade = reduceMotion ? undefined : { duration: 0.26, ease: [0.16, 1, 0.3, 1] as const }
@@ -380,10 +452,10 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
 
   const commanderNames = useMemo(
     () =>
-      decks
+      todosDecks
         .map((deck) => deck.commander)
         .filter((name): name is string => typeof name === 'string' && name.length > 0),
-    [decks],
+    [todosDecks],
   )
 
   const size =
@@ -428,7 +500,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
               transition={rise(0.04)}
             >
               <NavRail
-                formats={ordered}
+                formats={formatosComContagem}
                 selected={formatSlug}
                 onSelect={chooseFormat}
                 onVoltarAoMenu={onVoltarAoMenu}
@@ -439,8 +511,15 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                 <header className="matchSetup__header">
                   <h1 className="matchSetup__title">Selecionar baralhos</h1>
                   <p className="matchSetup__subtitle">
-                    {seatCount} bots, um baralho cada, nenhuma mão humana. {formatLabel(format)},{' '}
-                    {size}.
+                    {/* O texto precisa acompanhar o estado da própria tela: com um
+                        assento marcado como seu, "nenhuma mão humana" contradiz o
+                        botão logo abaixo, que já diz "Você joga neste assento". */}
+                    {seats.some((s) => s.human)
+                      ? seatCount - 1 === 1
+                        ? 'Você joga num assento, um bot joga no outro.'
+                        : `Você joga num assento, ${seatCount - 1} bots jogam nos outros.`
+                      : `${seatCount} bots, um baralho cada, nenhuma mão humana.`}{' '}
+                    {formatLabel(format)}, {size}.
                   </p>
                   <span
                     className={clsx('matchSetup__engineBadge', live && 'matchSetup__engineBadge--live')}
@@ -500,7 +579,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                       <SeatPanel
                         index={activeSeat}
                         seat={seat}
-                        decks={decks}
+                        decks={todosDecks}
                         formatSlug={formatSlug}
                         requiresCommander={format.requiresCommander}
                         commanderNames={commanderNames}
@@ -708,8 +787,25 @@ function SeatPanel({
   const selectedDeck = decks.find((entry) => entry.id === seat.deck) ?? decks[0]
   const declared = selectedDeck?.commander ?? null
 
+  // `minInlineSize: 0` não é enfeite: o UA stylesheet dá a TODO `fieldset` um
+  // `min-inline-size: min-content`, e sem anular isso ele se recusa a encolher
+  // abaixo do próprio conteúdo. Uma linha de violação longa ("formato exige
+  // comandante e a lista não declara nenhum · …") esticava a coluna inteira
+  // para ~2200px dentro de um painel de 730px, e o `text-overflow: ellipsis`
+  // de `.matchSetup__deckSub` nunca disparava porque o elemento nunca chegava
+  // a ser apertado.
   return (
-    <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <fieldset
+      style={{
+        border: 'none',
+        margin: 0,
+        padding: 0,
+        minInlineSize: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 14,
+      }}
+    >
       <legend className="sr-only">Jogador {index + 1}</legend>
 
       <div className="matchSetup__seatHead">
@@ -865,7 +961,14 @@ function DeckRow({
         {colors !== null ? <span className="matchSetup__deckColors">{colors}</span> : null}
       </span>
       <span className="matchSetup__deckMeta">
-        <span className="matchSetup__deckName">{deck.name}</span>
+        <span className="matchSetup__deckNameRow">
+          <span className="matchSetup__deckName">{deck.name}</span>
+          {/* Requisito 1: de onde o baralho veio não pode exigir adivinhação.
+              Só o Editor ganha etiqueta — o catálogo é o padrão silencioso. */}
+          {deck.origin === 'editor' ? (
+            <span className="matchSetup__deckOriginTag">Meu baralho</span>
+          ) : null}
+        </span>
         <span className={clsx('matchSetup__deckSub', !legal && 'matchSetup__deckSub--illegal')}>
           {subtitle}
         </span>

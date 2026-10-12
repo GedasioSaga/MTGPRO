@@ -10,15 +10,48 @@ use mtg_core::state::GameOutcome;
 use mtg_core::view::{GameView, MatchEvent};
 use serde::{Deserialize, Serialize};
 
+/// Uma carta do baralho embutido de um assento: nome exato e quantidade na
+/// biblioteca (comandante não entra aqui — ver `SeatRequest::commander`).
+///
+/// `count` é `u8` de propósito, e não um inteiro maior: nenhum formato real
+/// aceita mais que 255 cópias de uma carta, então um valor que não cabe em
+/// `u8` só pode ser entrada hostil, e a MESMA regra que já vale para
+/// `DeckList::cards` (`mtg-format`) evita reinventar o teto — um corpo com
+/// `"count": 99999` falha a desserialização da mensagem inteira, sem chegar
+/// perto de alocar nada.
+#[derive(Debug, Clone, Deserialize)]
+pub struct EmbeddedCard {
+    pub name: String,
+    pub count: u8,
+}
+
 /// Um assento pedido pelo cliente no frame `start`.
 ///
-/// `deck` é o id de `GET /api/decks`. `bot` e `commander` são opcionais: bot
-/// ausente cai no padrão do servidor, comandante ausente usa o que a própria
-/// lista declara (CR 903.3).
+/// ## Duas origens de baralho, mutuamente exclusivas
+///
+/// `deck` é o id de `GET /api/decks` — o baralho pré-montado do catálogo,
+/// forma original. `deckList` é a lista de cartas embutida na própria
+/// mensagem — o baralho que o jogador montou no Editor de Deck do
+/// navegador, que só existe no `localStorage` dele e nunca foi salvo no
+/// servidor (por isso a mensagem carrega o baralho inteiro, e não um id).
+/// Um assento manda EXATAMENTE UM dos dois; `routes.rs` recusa nenhum, os
+/// dois, ou uma lista que não resolve inteira contra o catálogo — mesma
+/// validação de CR 100.2/903 nos dois casos (não existe caminho mais frouxo
+/// para o baralho embutido).
+///
+/// `bot` e `commander` são opcionais nos dois casos: bot ausente cai no
+/// padrão do servidor. Comandante ausente, com `deck`, usa o que a própria
+/// lista do catálogo declara (CR 903.3); com `deckList` não há lista prévia
+/// nenhuma para declarar nada, então `commander` é a ÚNICA fonte — ausente
+/// e `format` exigindo comandante vira a mesma violação `MissingCommander`
+/// que um deck do catálogo sem comandante receberia.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SeatRequest {
-    pub deck: String,
+    #[serde(default)]
+    pub deck: Option<String>,
+    #[serde(default)]
+    pub deck_list: Option<Vec<EmbeddedCard>>,
     #[serde(default)]
     pub bot: Option<String>,
     #[serde(default)]

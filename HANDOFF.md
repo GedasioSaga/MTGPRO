@@ -29,7 +29,352 @@ Pronto quando **as cinco** valerem, cada uma verificável por terceiro:
 | 5 | **Campo de batalha** | Vence comparação cega contra `docs/ref/forge/interface-overview.png` (Forge desktop, 3 jogadores). **A bar mudou em 27/08** — ver abaixo. |
 | 6 | **Catálogo jogável** | **Bar nova, dada pelo usuário em 28/08: pelo menos 20.000 cartas com `playable=1`.** Hoje: **10.738 de 33.518 (32,0%)**, medido em `c7cff65`. Continua sendo *meio*, não fim — a linha 1 é que encerra o projeto —, mas agora tem número. |
 
-## Estado atual — 29/08, noite (LEIA ESTA SEÇÃO PRIMEIRO)
+## Entrega ao jogador — 30/08, fim de tarde (LEIA ESTA PRIMEIRO)
+
+O usuário assumiu o teste manual. O ambiente foi preparado para ele **escolher
+baralho**, e não só jogar um baralho fixo.
+
+**Quatro baralhos Commander de 100 cartas, um por cor**, semeados no
+`localStorage` do Chrome dele e visíveis no lobby com a etiqueta `MEU BARALHO`:
+
+| Baralho | Comandante | Terreno |
+|---|---|---|
+| Ezuri Elfos | Ezuri, Renegade Leader | Forest |
+| Ayara Preto | Ayara, First of Locthwain | Swamp |
+| Balthor Vermelho | Balthor the Stout | Mountain |
+| Laquatus Azul | Ambassador Laquatus | Island |
+
+Com os 2 do motor (Conclave of Emmara, Storm of Adeliz) são **6 baralhos legais
+em Commander** — mesa de 4 com quatro decks distintos é possível.
+
+### Dois defeitos reais achados e corrigidos nesta preparação
+
+**1. Contador de formato mentia** (`web/src/components/hud/MatchSetup.tsx`).
+O `deckCount` de `GET /api/formats` conta só os `.lua` do motor; o servidor não
+tem como saber dos baralhos do Editor, que vivem no `localStorage`. A barra
+lateral dizia "Commander 2" com seis baralhos legais na lista ao lado. Agora
+`formatosComContagem` reconta sobre `todosDecks` — a lista que a tela de fato
+desenha. Medido: `Duelo 10 | Commander 6 | Standard 0 | Modern 3 | Pauper 0`.
+
+**2. `<fieldset>` estourava a coluna em 3x** (mesmo arquivo, `SeatPanel`).
+O UA stylesheet dá a todo `fieldset` um `min-inline-size: min-content`. Uma
+linha de violação longa esticava o painel de assento para **2243px dentro de
+730px**, e o `text-overflow: ellipsis` de `.matchSetup__deckSub` nunca disparava
+— o elemento nunca chegava a ser apertado. `minInlineSize: 0` no `fieldset`
+resolve. Medido: `scrollWidth` 2243 → 728, igual ao `clientWidth`.
+
+Nenhum `min-width: 0` em descendente resolvia: a regra estava num ancestral, e
+`min-content` não aparece em arquivo nenhum de `web/src/` — é do navegador.
+
+**Efeito colateral que enganou:** enquanto o estouro existia,
+`Page.captureScreenshot` do CDP dava timeout de 30s e parecia renderer travado.
+Não estava: `PerformanceObserver({entryTypes:['longtask']})` voltou **vazio** e
+uma sonda de 20 frames mediu **119 fps**. Depois do fix a captura voltou. Ou
+seja — a página nunca travou, mas a falha de captura tinha causa real.
+
+### Um defeito meu, que o lobby pegou
+
+`docs/tmp/montar-deck.mjs` filtrava por `playable` e identidade de cor (CR
+903.4), e **nunca olhava `legalities`**. São eixos independentes: *Ancestral
+Recall* é mono-azul e o motor sabe executá-la, e é **banida** em Commander;
+*Bag of Stroopwafels* é acorn, `not_legal`. Os decks azul e vermelho saíram
+ilegais e a validação do lobby os reprovou — funcionou. `legalNoFormato()`
+agora corta: **31 cartas** removidas em cada um dos dois.
+
+### Como o jogador recupera os baralhos se limpar o navegador
+
+`docs/baralhos/*.txt` — quatro listas em texto, prontas para o
+**Editor de Deck → Importar**. É o caminho suportado; a semeadura por
+`localStorage` foi só atalho.
+
+### Arquivos novos desta preparação
+
+- `docs/tmp/semear-baralhos.mjs` — converte lista de nomes na carga exata de
+  `mtgpro.baralhos.v1`, com `color_identity` e `legalities` completos (o
+  esqueleto reduzido de `cartaDoResumo` faria o lobby reprovar sem motivo)
+- `docs/tmp/provar-4-baralhos.mjs` — mesa de 4 pelo protocolo, sem navegador
+- `docs/tmp/deck-{ayara,balthor,laquatus}.json`, `docs/baralhos/*.txt`
+- `web/public/baralhos-semente.json` — 303 KB servidos pelo Vite para semear
+
+### Evidência
+
+- `tsc -p tsconfig.app.json --noEmit --incremental false` → exit 0
+- `node --test --experimental-strip-types` → **64 testes, 0 falhas**
+- `node docs/tmp/provar-4-baralhos.mjs` → mesa de 4, os 4 baralhos aceitos pelo
+  servidor, **120 turnos, `{"Winner":3}`**, 1389 frames de evento, 104 escolhas
+- Lobby medido no DOM: 6 baralhos Commander, **zero texto de violação**,
+  `painelScroll == painelClient == 728`, `subTemReticencia: true`
+
+---
+
+## Estado atual — 30/08, tarde (LEIA ESTA SEÇÃO PRIMEIRO)
+
+Sessão de **jogar de verdade**, no navegador, em Commander. O pedido do usuário
+foi explícito: parar de usar os baralhos pré-prontos e jogar com baralho montado
+a partir das cartas jogáveis.
+
+**11.307 jogáveis de 33.518 (33,7%)** — o número subiu de 10.738 com a rodada 17.
+
+### O buraco que bloqueava o pedido, e que foi fechado
+
+O Editor de Deck salvava em `localStorage` e **o baralho montado nunca podia ser
+jogado**: `GET /api/decks` só lê os `.lua` do boot e não existe rota de escrita.
+O próprio `deckStorage.ts:9-11` admitia isso em comentário. Sem ponte, "jogue com
+seu baralho" era impossível.
+
+Agora o assento aceita uma **lista embutida** na mensagem `start`
+(`SeatRequest.deckList`), alternativa ao `deck` por id, e os dois caminhos passam
+pela **mesma** validação (`AppState::violations` → `mtg-format`). Nada persiste no
+servidor: o baralho viaja na mensagem e morre com a partida, de propósito.
+
+Descoberta colateral que valia sozinha a rodada: o motor rodava **só o catálogo
+curado em Lua (~174 cartas)**. `catalog::catalogo_de_partida` passou a fundir o
+Lua com tudo que o SQLite marca `playable`, então as 11.307 do Editor agora são
+alcançáveis em partida.
+
+### Defeitos achados JOGANDO, não por teste
+
+| # | Defeito | Onde | Estado |
+|---|---|---|---|
+| 12 | **O botão primário do prompt era `Conceder`** — `okOption = panelOptions[0]`, e "Conceder" sobrevivia ao filtro por não tocar carta e não ser passar. Quem apertasse o botão grande (ou Enter) **desistia da partida** | `PromptPanel.tsx` → hoje `state/cardapioDoPrompt.ts` | **corrigido e verificado na tela** |
+| 17 | Virada de turno carimbada no passo `Cleanup` do turno anterior (`T6 Cleanup: turno 6 — …`). `run_turn` chama `begin_turn` antes do laço de passos, e `push_log` lê `state.step` do instante | `engine/turn.rs::begin_turn` | **corrigido, CR 500.1** |
+| 2 e 5 | Menu dizia "Você assiste" e o lobby dizia "nenhuma mão humana" **com o assento humano já marcado** | `menuItems.ts`, `MatchSetup.tsx` | **corrigido** |
+| 15 | `Auto-Pass` passou os turnos 3, 4 e 5 **do próprio jogador**: nenhum terreno jogado, 3 de dano levado. Era o comportamento documentado ("não se desliga na virada de turno"), mas na prática é armadilha | dock, `cardapioDoPrompt.ts` | **corrigido** — o botão continua ligado; só não responde sozinho no seu turno, em fase principal, com jogada real. Ativar mana sozinha não conta como jogada, espelhando `human.rs::cardapio_so_mana` |
+| 16 | `Auto-Pass` é toggle e não expõe `aria-pressed` nem estado no rótulo; `Targeting Arcs (off)` do mesmo dock expõe os dois | dock | **aberto** |
+| 13 | Terreno aparece com `summoningSick` (`[enjoo]`); enjoo só se aplica a criatura (CR 302.6) | `view` | **aberto, cosmético** |
+
+**Sete suspeitas viraram falso positivo** e estão registradas no ledger para não
+serem reabertas: deck ilegal selecionável (o botão de iniciar trava com motivo),
+`color_identity` ausente no lookup (existe, vem como string), oponente com mão 0
+(ordem de mulligan), prompt expirado com botão vivo (ambos `disabled`), contador
+do dock (estava certo), "partida sumiu" e "carta sem nome acessível".
+
+**Duas dessas foram erro de método meu, e valem mais que o achado:**
+
+1. *"A partida sumiu para o lobby"* era **hot reload do Vite**, disparado por um
+   agente meu editando `web/` enquanto eu jogava. Regra que fica: não jogar
+   durante fase que escreve no front.
+2. *"A carta na mão não tem nome acessível"* saiu de inspeção rasa — olhei o
+   wrapper `.forge-hand__card` e a `<img>`. O elemento interativo é o `CardFace`
+   interno, que tem `role="img"` e `aria-label` completo (*"Raging Goblin, {R},
+   Creature — Goblin Berserker, 1/1"*), com a imagem corretamente decorativa
+   (`alt="" aria-hidden="true"`). Regra que fica: acessibilidade se confere no
+   elemento que recebe foco, não no contêiner.
+
+### O incidente do banco — a ponte corrompeu `data/catalog.db` na subida
+
+Achado lendo o log da subida do servidor, não por teste. **Custou 11.133 cartas
+e foi consertado no mesmo turno**, mas é o que mais merece ser lembrado.
+
+`catalogo_de_partida` fez `state.db` virar o catálogo fundido (~11 mil). O
+problema: `build_router` chama `catalog::open_store(&state.db)`, e `open_store`
+**semeia o SQLite** com o que recebe. Antes eram as 174 do Lua — inofensivo.
+Depois da ponte, o servidor passou a regravar as 11.307 linhas importadas por
+cima, com dados de carta curada — e **carta curada não tem `oracle_id`**.
+
+Medido: `SEM oracle_id` foi de **0 para 11.307**, em silêncio, só por subir o
+servidor. O log denunciava (`catálogo curado semeado no SQLite cards=11307`,
+onde sempre dissera 174) e nada mais.
+
+| Passo | O que foi feito |
+|---|---|
+| Conserto | `AppState` ganhou o campo `curadas`; `build_router` semeia com ele, nunca com `db` |
+| Guarda | `router_semeia_com_as_curadas_e_nao_com_o_catalogo_fundido` — mutado, falha com a mensagem do defeito |
+| Reparo | banco restaurado de `data/r17.db` (snapshot íntegro) + `mtg-import sync --offline` |
+| Verificação | `SEM oracle_id = 174` — exatamente as curadas em Lua, que legitimamente não têm |
+
+Backup do estado danificado em `data/catalog.db.antes-do-reparo`, caso alguém
+queira periciar. **A lição:** ler o log da subida do servidor é barato e pegou
+o que 1.655 testes não pegaram — porque nenhum teste sobe o servidor real
+contra o banco real.
+
+### Dois defeitos de jogabilidade achados JOGANDO com o baralho próprio
+
+| # | Defeito | Causa raiz | Estado |
+|---|---|---|---|
+| 20 | Motor recusava um custo de `{G}` com uma Forest desvirada no campo | **CR 302.6 não era aplicada no PLANEJADOR.** `collect_sources` não chamava `enjoo_impede_o_custo`, então um Fyndhorn Elves recém-descido entrava na lista de fontes; o desempate `(flexibility, object.0)` o punha na frente da Forest (id 4 < 82); `match_all` gastava o único pip nele; `activate_mana_ability` — que *aplica* 302.6 — recusava na execução; e `pay_mana` não replaneja | **corrigido** |
+| 10 | Um único timeout de 120s **matava a partida de vez** | `revelarEscolha` pausa a reprodução ao mostrar a pergunta (certo), mas nada religava quando a reserva decidia. A fila parava, o `choice` novo ficava preso em `pendingChoice`, e a tela seguia em "Tempo esgotado" para sempre — enquanto o servidor perguntava de novo a cada 120s | **corrigido** |
+
+O defeito 20 é a **segunda** vez que o mesmo bug é consertado: o fix de 28/08
+fechou `activate_mana_ability` e `collect_mana_activation_actions` e deixou
+`collect_sources` aberto. O teste daquela rodada põe **um** elfo enjoado sozinho
+no campo — com fonte única não há solução para roubar, e o buraco fica
+invisível. Foi preciso a segunda fonte, sã, para o defeito aparecer.
+
+A impressão digital estava no próprio cardápio, à vista: ele oferecia
+`Ativar Forest (mana)` e **não** `Ativar Fyndhorn Elves (mana)`. Um caminho já
+aplicava o enjoo, o outro não.
+
+**#19 foi retirado — era falso positivo.** Eu havia relatado "carta do campo
+fica inclicável sob outra", medindo o centro e uma grade de 9 pontos. Varrendo a
+borda pixel a pixel, a carta de baixo **é** clicável numa faixa de **16px no
+topo** (dy 0→14). O empilhamento com deslocamento é o comportamento do Forge
+desktop, portado de propósito em `empacotarCampo.ts` (porte de `PlayArea.java`).
+
+O que sobra é um alvo de clique estreito — 16px de 126px, 13% da altura —, não
+um defeito de funcionamento. **Regra que fica:** para medir alcançabilidade de
+elemento sobreposto, varrer a borda pixel a pixel; amostragem em grade mente
+quando a área exposta é uma faixa fina. O Playwright também mira o centro por
+padrão, e foi o "subtree intercepts pointer events" dele que me convenceu.
+
+### Mesa de 4 fecha — critério de pronto nº 1 cumprido e medido
+
+```
+jogadores=["Ezuri, Renegade Leader","Storm of Adeliz","Conclave of Emmara","Ezuri, Renegade Leader #2"]
+FIM — desfecho={"Winner":3} turnos=52
+699 eventos · 45 escolhas · sem pânico, sem trava
+```
+
+Commander de quatro assentos, do começo ao fim, com o **baralho montado por mim
+em dois deles**. Reproduzir: `node docs/tmp/provar-ponte.mjs legal 190000 4`.
+
+### Mais três defeitos achados jogando, todos corrigidos
+
+| # | Defeito | Causa raiz | Como foi achado |
+|---|---|---|---|
+| 22 | A tela deixava clicar em **uma criatura de seis** ao declarar atacantes | O motor manda **planos** de ataque (cada opção com N objetos), e o cliente filtrava por `objects.length === 1` — apoiado num comentário que afirmava que cada opção trazia o atacante em `objects[0]`. Das 7 opções, só uma tinha 1 objeto | Turno 15, seis criaturas prontas, oponente em 4 de vida |
+| 21 | A guarda do Auto-Pass não cobria `DeclareAttackers` | `FASES_PRINCIPAIS` listava só as duas mains | Na **minha própria correção**, jogando o turno 13 |
+| 27 | A guarda do Auto-Pass **travava a partida em toda main** | O critério "tem jogada real" contava habilidade de permanente já em jogo (`Ativar Arbor Elf`, `Ativar Ezuri`), e essas existem em toda janela. O botão nunca mais passava nada | Turno 11, partida **parada** com o Auto-Pass ligado |
+
+O #27 é a **segunda** vez que a minha própria guarda precisou de conserto:
+primeiro faltava `DeclareAttackers`, depois sobrava habilidade de campo. O
+critério final é mais estreito e defensável: **só desenvolver segura** — carta da
+mão (terreno é um por turno, feitiço só na sua main) ou da zona de comando.
+Habilidade de permanente no campo continua disponível na janela seguinte, e é
+exatamente o que quem liga o Auto-Pass quer atravessar.
+| 23 | Dano de combate fatiado em **dois eventos** onde CR 510.1c define uma atribuição | `combat.rs` empurrava um segundo `Damage` para o mesmo par com o excedente preso no bloqueador. `damage::deal` roda a substituição de **CR 614 por item** — uma substituição que não escale pelo valor aconteceria duas vezes | Log da partida: "causa 2 de dano" duas vezes, para um 4/2 |
+
+O #22 é o mais caro dos três: o mesmo cálculo alimenta o `handleAlphaStrike`, então
+"atacar com tudo" atacava com **uma** criatura.
+
+No #23 minha hipótese estava errada — culpei o `Toxic`. Toxic é gatilho, gated em
+`DealsCombatDamageToPlayer`, e está correto. A coincidência que enganou:
+`Toxic 2` == toughness 2 do bloqueador == cada parcela. Três "2" sem relação.
+Mutando o conserto, o teste reproduz o **log exato** da partida real.
+
+### O comandante era injogável pela interface — o pior defeito da sessão
+
+Mesa de 4, turno 9, com três Forest em jogo. O motor oferecia
+`Conjurar Ezuri, Renegade Leader` (`objects=[396]`, zona `Command`). Na tela:
+
+| | |
+|---|---|
+| Painel de prompt | só "OK" e "End Turn" |
+| Elemento `[data-card-id="396"]` | **não existe** |
+| Modal da zona de comando | abre, mostra a carta, **nada clicável** |
+
+**Nenhum gesto na interface lançava o comandante.** Em Commander, a carta que dá
+nome ao formato.
+
+Causa, e é a mesma família de `Propor empate` e `Conceder`: `opcoesDoPainel` tira
+do painel toda opção com `objects` não-vazio, na premissa de que ela tem
+representação própria — o realce na própria carta. A premissa vale para mão e
+campo e **falha** para zona de comando, cemitério e exílio, que só têm contador
+no dock. A opção ficava órfã: escondida do painel, e sem carta para acender.
+
+`opcoesSemCartaClicavel` devolve ao painel a opção cujos objetos estão **todos**
+em zona sem carta clicável. Com um refinamento que veio de olhar o resultado na
+tela: a órfã entra na **lista**, nunca em `okOption` — deixá-la virar o botão
+grande repetiria o defeito que ela mesma corrige, e o jogador lançaria o
+comandante ao apertar Enter para passar.
+
+Verificado ao vivo, botões do prompt:
+`["3 Conjurar Ezuri, Renegade Leader", "OK", "End Turn"]` — comandante na lista
+com atalho de tecla, "OK" de volta ao papel de avançar. Depois do clique: **Ezuri
+no campo e a zona de comando vazia**.
+
+### A mesma família, mais duas vezes: opção que o motor oferece e a tela esconde
+
+O defeito do comandante não era um caso isolado — é um **padrão**, e ele reaparece
+toda vez que a opção toca uma carta que a mesa não desenha como alvo clicável.
+
+| # | Onde apareceu | Por quê |
+|---|---|---|
+| 28 | **Overrun do Ezuri** (`{2}{G}{G}{G}`: Elfos +3/+3 e atropelar) | A carta também tem `{G}: regenera outro Elfo`, que **pede alvo**. Clicar nela abre o modo de alvo, e `alvosDaOpcao` filtra a própria fonte fora — a habilidade sem alvo não produz candidato, e o modo só aceita clique em candidato |
+| 29 | **Buscar terreno na biblioteca** (District Guide) | A opção chega com **33 objetos**, todas as Forest da biblioteca, e **nenhum está em `view.cards`** — a biblioteca é oculta por definição. Sem carta na view, não há nada para clicar |
+
+O #28 se resolve pelo gesto que o jogador tenta primeiro: **clicar de novo na
+própria fonte** escolhe a habilidade que não pede alvo. O comentário de `abrir`
+já prometia isso ("uma opção sem alvo além da própria fonte"), mas só o caso de
+opção única estava implementado.
+
+O #29 é **erro meu, e do tipo pior**: o filtro que eu havia escrito para o
+comandante exigia `zona !== undefined`, então id desconhecido não virava órfã. Eu
+até escrevi um teste documentando a escolha — *"id sem zona conhecida não vira
+órfã, para não inventar botão"* — e com isso tornei o erro permanente. O caso real
+é o inverso: **a carta que a view não conhece é a que mais precisa de botão**.
+Sem o conserto, a categoria inteira de tutores fica injogável.
+
+### O prazo de decisão estava calibrado para o jogo errado
+
+`LIMITE_PADRAO` eram **120 s**. Jogando Commander e *pensando* nas jogadas, o
+prazo estourou três vezes em passos de combate — e a reserva decidiu a jogada
+mais importante do turno por mim.
+
+A ironia está no próprio comentário da constante: *"o custo de esperar de menos
+é o jogo JOGAR POR ELE, que é pior"*. Era exatamente isso que acontecia.
+
+O número vinha do modelo errado. Isto é uma partida **local contra bots**: não há
+adversário humano esperando a vez, então não existe o motivo que faz um relógio
+de jogada existir em jogo online. O único motivo real do teto é o que o
+comentário já dizia — aba fechada não pode segurar a thread para sempre.
+
+Agora são **600 s**: protegem contra a aba abandonada sem funcionar como relógio
+de partida. Quem quiser jogo cronometrado configura por assento
+(`LigacaoHumana::limite`), caminho que já existia.
+
+### Verificado ao vivo nesta rodada
+
+- **A correção do travamento (#10) funciona.** Deixei o prazo estourar de
+  propósito no Declare Attackers: a tela mostrou "Tempo esgotado" com os botões
+  desabilitados e, 45 s depois, a partida havia **destravado sozinha** — `seq`
+  14 → 18, passo → Main 2, botões de volta a "OK"/"End Turn". Antes ficava presa
+  para sempre.
+- **A guarda do Auto-Pass cobre o combate (#21).** Ligado, ele segurou no
+  Declare Attackers em vez de passar o ataque.
+- **Declarar bloqueadores** funciona: prompt próprio, só o Ezuri elegível (o
+  Boreal Druid estava tapado), e "Não bloquear" como opção legítima.
+
+### Regras de Magic que passaram nesta rodada
+
+- **Mana Leak** anulou minha Civic Wayfinder porque eu não tinha `{3}` sobrando —
+  contramágica com custo condicional, resolvida certo.
+- Gatilho opcional (`you may search`) pergunta **Sim/Não** com os rótulos do
+  servidor, não "OK/Cancel" genéricos.
+- A busca filtra corretamente (só terreno básico ou Gate) e oferece **"Nenhuma"**,
+  que é falhar a busca de propósito — decisão legítima em Magic.
+- `Confirmar ataque (1)` mostra a contagem de atacantes montados.
+
+### O padrão dos meus erros: ler estado em transição
+
+Quatro falsos positivos nesta sessão vieram da mesma causa — eu li a view no meio
+de uma transição e tomei estado residual por estado final. O caso mais claro:
+acusei "só uma criatura pode atacar" e o log mostrava as **seis** atacando.
+
+**Regra que fica:** o log de eventos é o registro do que aconteceu; a view é uma
+foto que pode estar no meio de um movimento. Antes de acusar, confirmar no log.
+
+O quinto foi diferente e mostra o método funcionando: "habilidade ativada
+oferecida com a carta na mão" — confirmei antes de acusar e era **Cycling**
+(CR 702.29a só funciona da mão). O motor estava certo.
+
+### O que os revisores acharam que o construtor não viu
+
+Três revisores independentes, um por dimensão, convergiram no **mesmo** achado
+crítico — o sinal mais forte que existe:
+
+- **CR 903.5b furada.** `resolve_embedded_deck` não agregava por nome, e
+  `validate_with` checa cópias **por linha**. Mandar a mesma carta em 40 linhas de
+  `count: 1` passava pelo singleton de Commander. A validação devolvia `Ok` onde
+  devia devolver `Err` — e era exatamente o caminho novo.
+- **Faces descartadas em silêncio.** `catalogo_de_partida` montava o catálogo com
+  um construtor que zera o mapa de faces: carta de transformar/dividida/MDFC
+  passava a existir só com a face frontal, sem erro e sem log. É o padrão "carta
+  compila e mente" que este projeto já sofreu.
+- Teto de tamanho de mensagem do WebSocket ausente: os limites só agiam **depois**
+  de desserializar o payload inteiro.
+
+## Estado anterior — 29/08, noite
 
 **10.738 jogáveis de 33.518 (32,0%)**, em `c7cff65`, ramo `jogabilidade-forge`.
 `data/catalog.db` já está promovido — o servidor serve este número.

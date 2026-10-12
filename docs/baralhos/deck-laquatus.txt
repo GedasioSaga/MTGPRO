@@ -1,0 +1,68 @@
+Deck
+1 Sol Ring
+1 Elvenking's Harper
+1 Grey Havens Navigator
+1 Soulknife Spy
+1 Abjure
+1 Aboshan's Desire
+1 Adventuring Gear
+1 Aether Spellbomb
+1 Altar of the Brood
+1 Annul
+1 Arcane Flight
+1 Arcum's Astrolabe
+1 Artful Dodge
+1 Aspirant's Ascent
+1 Banishing Knack
+1 Aeolipile
+1 Aeronaut's Wings
+1 Aether Tunnel
+1 Agoraphobia
+1 Alchemist's Vial
+1 Alexi's Cloak
+1 Angel's Feather
+1 Ankh of Mishra
+1 Aquitect's Defenses
+1 Arcane Signet
+1 Ark of Blight
+1 Armillary Sphere
+1 Armory of Iroas
+1 Amazing Acrobatics
+1 Anchor to the Aether
+1 Arcade Cabinet
+1 Arcane Encyclopedia
+1 Archmage's Charm
+1 Artificer's Epiphany
+1 Ashnod's Altar
+1 Barbed Battlegear
+1 Basalt Monolith
+1 Befuddle
+1 Belbe's Armor
+1 Acid Rain
+1 Aetherize
+1 Airborne Aid
+1 Aligned Hedron Network
+1 Ancestral Reminiscence
+1 Aquatic Incursion
+1 Arcane Spyglass
+1 Argivian Restoration
+1 Auramancer's Guise
+1 Barl's Cage
+1 Aether Gale
+1 Arcane Melee
+1 Astral Wingspan
+1 Blinding Spray
+1 Brilliant Plan
+1 Capture of Jingzhou
+1 Coma Veil
+1 Confirm Suspicions
+1 Amnesia
+1 Argentum Armor
+1 Artistic Refusal
+1 Bag End Banquet
+1 Bewildering Blizzard
+1 Book of Rass
+36 Island
+
+Commander
+1 Ambassador Laquatus

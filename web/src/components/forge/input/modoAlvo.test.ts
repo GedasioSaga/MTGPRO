@@ -151,3 +151,56 @@ test('estaAceso com modo nulo e falso, e nao explode', () => {
   const nada: ModoAlvo | null = null
   assert.equal(estaAceso(nada, { tipo: 'carta', id: 1 }), false)
 })
+
+/**
+ * Habilidade sem alvo, numa carta que TAMBEM tem habilidade com alvo.
+ *
+ * Achado JOGANDO em 30/08/2026, turno 13 de um Commander: Ezuri com
+ * "{G}: regenera outro Elfo" (pede alvo) e "{2}{G}{G}{G}: Elfos ganham +3/+3 e
+ * atropelar" (nao pede). O clique na carta abria o modo de alvo, e o modo so
+ * aceita clique em candidato — a opcao sem alvo nao produz candidato nenhum,
+ * porque `alvosDaOpcao` filtra a fonte fora. O overrun ficava injogavel.
+ */
+test('clique na fonte escolhe a habilidade que nao pede alvo', () => {
+  const EZURI = 198
+  const regeneraA = opcao(25, 'Ativar Ezuri (habilidade 1) em Fyndhorn', [EZURI, 4])
+  const regeneraB = opcao(26, 'Ativar Ezuri (habilidade 1) em Elder Druid', [EZURI, 48])
+  const overrun = opcao(27, 'Ativar Ezuri (habilidade 2)', [EZURI])
+
+  const inicio = abrir(EZURI, [regeneraA, regeneraB, overrun])
+  assert.equal(inicio.tipo, 'segue', 'ha escolha a fazer: o modo abre')
+  if (inicio.tipo !== 'segue') return
+
+  const efeito = escolher(inicio.modo, { tipo: 'carta', id: EZURI })
+  assert.equal(efeito.tipo, 'responde', 'clicar na propria fonte resolve')
+  if (efeito.tipo !== 'responde') return
+  assert.equal(efeito.index, 27, 'e resolve na habilidade SEM alvo')
+})
+
+test('com alvo escolhido, a fonte nao rouba a decisao', () => {
+  // Clicar num alvo legal continua escolhendo a opcao COM alvo.
+  const EZURI = 198
+  const regenera = opcao(25, 'Ativar Ezuri (habilidade 1) em Fyndhorn', [EZURI, 4])
+  const overrun = opcao(27, 'Ativar Ezuri (habilidade 2)', [EZURI])
+
+  const inicio = abrir(EZURI, [regenera, overrun])
+  if (inicio.tipo !== 'segue') throw new Error('o modo tinha que abrir')
+
+  const efeito = escolher(inicio.modo, { tipo: 'carta', id: 4 })
+  assert.equal(efeito.tipo, 'responde')
+  if (efeito.tipo !== 'responde') return
+  assert.equal(efeito.index, 25, 'clicar no alvo escolhe a habilidade com alvo')
+})
+
+test('sem opcao sem alvo, clicar na fonte continua sendo ignorado', () => {
+  // A fonte nao e alvo legal de si mesma aqui — o clique nao pode responder.
+  const RAIO = 11
+  const a = opcao(1, 'Raio em Fyndhorn', [RAIO, 4])
+  const b = opcao(2, 'Raio em Elder Druid', [RAIO, 48])
+
+  const inicio = abrir(RAIO, [a, b])
+  if (inicio.tipo !== 'segue') throw new Error('o modo tinha que abrir')
+
+  const efeito = escolher(inicio.modo, { tipo: 'carta', id: RAIO })
+  assert.equal(efeito.tipo, 'segue', 'clique em carta que nao e alvo e ignorado')
+})

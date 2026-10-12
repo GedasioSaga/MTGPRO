@@ -570,13 +570,35 @@
   gap: 2px;
 }
 
+.matchSetup__deckNameRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .matchSetup__deckName {
+  min-width: 0;
   font-size: 13.5px;
   font-weight: 600;
   color: #fff;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Etiqueta de origem — só o baralho do Editor a leva (requisito 1). Cor fixa,
+   independente de `--seat-tint`: a origem é do baralho, não do assento. */
+.matchSetup__deckOriginTag {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(67 121 145 / 0.3);
+  color: rgb(255 255 255 / 0.85);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .matchSetup__deckSub {

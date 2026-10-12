@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import type { FormatInfo } from '../../net/api.ts'
+import type { Baralho, CartaCatalogo, EntradaDeck } from '../editor/deckModel.ts'
+import {
+  baralhoComoDeckInfo,
+  ehBaralhoDeEditor,
+  idDeLobby,
+  paraCartasEmbutidas,
+  problemasEstruturais,
+} from './deckEmbutido.ts'
+
+function carta(nome: string, overrides: Partial<CartaCatalogo> = {}): CartaCatalogo {
+  return {
+    chave: nome.toLowerCase(),
+    oracleId: null,
+    nome,
+    manaCost: '',
+    manaValue: 1,
+    colors: [],
+    colorIdentity: [],
+    typeLine: 'Creature — Human',
+    rarity: 'common',
+    setCode: 'tst',
+    playable: true,
+    unsupportedReason: null,
+    imageArtCrop: null,
+    imageNormal: null,
+    oracleText: '',
+    legalities: {},
+    ...overrides,
+  }
+}
+
+function entrada(nome: string, quantidade: number, overrides: Partial<CartaCatalogo> = {}): EntradaDeck {
+  return { carta: carta(nome, overrides), quantidade, printingId: null, imagemEscolhida: null }
+}
+
+function baralho(overrides: Partial<Baralho> = {}): Baralho {
+  return {
+    id: 'baralho-1',
+    nome: 'Meu Baralho',
+    formato: 'modern',
+    principal: [],
+    reserva: [],
+    comandante: null,
+    atualizadoEm: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+const FORMATO_MODERN: FormatInfo = {
+  slug: 'modern',
+  name: 'Modern',
+  minDeckSize: 60,
+  exactDeckSize: null,
+  maxCopies: 4,
+  requiresCommander: false,
+  minPlayers: 2,
+  maxPlayers: 2,
+  deckCount: 0,
+}
+
+const FORMATO_COMMANDER: FormatInfo = {
+  slug: 'commander',
+  name: 'Commander',
+  minDeckSize: 100,
+  exactDeckSize: 100,
+  maxCopies: 1,
+  requiresCommander: true,
+  minPlayers: 2,
+  maxPlayers: 4,
+  deckCount: 0,
+}
+
+test('idDeLobby prefixa com editor: e ehBaralhoDeEditor reconhece só esse prefixo', () => {
+  const b = baralho()
+  const id = idDeLobby(b)
+  assert.equal(id, 'editor:baralho-1')
+  assert.equal(ehBaralhoDeEditor(id), true)
+  assert.equal(ehBaralhoDeEditor('goblin-onslaught'), false)
+})
+
+test('paraCartasEmbutidas converte só o principal, na forma {name, count}', () => {
+  const b = baralho({
+    principal: [entrada('Lightning Bolt', 4), entrada('Mountain', 20)],
+    reserva: [entrada('Pyroblast', 3)],
+    comandante: entrada('Krenko, Mob Boss', 1),
+  })
+  const cartas = paraCartasEmbutidas(b)
+  assert.deepEqual(cartas, [
+    { name: 'Lightning Bolt', count: 4 },
+    { name: 'Mountain', count: 20 },
+  ])
+  // Nem reserva nem comandante vazam para o deckList — CR 903.3 e o formato
+  // do fio (`SeatRequest::commander`) exigem que fiquem de fora.
+  assert.equal(cartas.some((c) => c.name === 'Pyroblast'), false)
+  assert.equal(cartas.some((c) => c.name === 'Krenko, Mob Boss'), false)
+})
+
+test('paraCartasEmbutidas de um baralho vazio não quebra — caso do campo opcional ausente', () => {
+  assert.deepEqual(paraCartasEmbutidas(baralho()), [])
+})
+
+test('problemasEstruturais não acusa nada num baralho normal', () => {
+  const b = baralho({ principal: [entrada('Lightning Bolt', 4)] })
+  assert.deepEqual(problemasEstruturais(b), [])
+})
+
+test('problemasEstruturais acusa mais de 300 entradas distintas', () => {
+  const principal = Array.from({ length: 301 }, (_, i) => entrada(`Carta ${i}`, 1))
+  const problemas = problemasEstruturais(baralho({ principal }))
+  assert.equal(problemas.some((p) => p.includes('301 cartas distintas')), true)
+})
+
+test('problemasEstruturais acusa soma de cópias acima de 1000', () => {
+  const b = baralho({ principal: [entrada('Forest', 1001)] })
+  const problemas = problemasEstruturais(b)
+  assert.equal(problemas.some((p) => p.includes('1000 cartas somadas')), true)
+})
+
+test('problemasEstruturais acusa quantidade fora de 1–255 — localStorage editado à mão', () => {
+  // A UI do Editor nunca digita isto (`MAX_COPIAS_ABSOLUTO` é 99), mas
+  // `deckStorage.ler` não capa o valor — só garante que é um `number`.
+  const b = baralho({ principal: [entrada('Forest', 300)] })
+  const problemas = problemasEstruturais(b)
+  assert.equal(problemas.some((p) => p.includes('fora da faixa 1–255')), true)
+})
+
+test('problemasEstruturais acusa nome acima de 256 bytes', () => {
+  const nomeGigante = 'A'.repeat(300)
+  const b = baralho({ principal: [entrada(nomeGigante, 1)] })
+  const problemas = problemasEstruturais(b)
+  assert.equal(problemas.some((p) => p.includes('passa de 256 bytes')), true)
+})
+
+test('problemasEstruturais acusa comandante com mais de uma cópia', () => {
+  const b = baralho({ comandante: entrada('Krenko, Mob Boss', 2) })
+  const problemas = problemasEstruturais(b)
+  assert.equal(problemas.some((p) => p.includes('uma única cópia')), true)
+})
+
+test('baralhoComoDeckInfo: baralho legal em Modern fica com legal:true e origin editor', () => {
+  const b = baralho({
+    formato: 'modern',
+    principal: [entrada('Lightning Bolt', 4), entrada('Mountain', 56, { typeLine: 'Basic Land — Mountain', manaValue: 0 })],
+  })
+  const info = baralhoComoDeckInfo(b, [FORMATO_MODERN])
+  assert.equal(info.id, 'editor:baralho-1')
+  assert.equal(info.origin, 'editor')
+  assert.equal(info.commander, null)
+  assert.equal(info.cardCount, 60)
+  assert.equal(info.legality?.modern.legal, true)
+  assert.deepEqual(info.legality?.modern.violations, [])
+})
+
+test('baralhoComoDeckInfo: Commander sem comandante trava com o mesmo motivo do servidor', () => {
+  const b = baralho({ formato: 'commander', principal: [entrada('Lightning Bolt', 1)] })
+  const info = baralhoComoDeckInfo(b, [FORMATO_COMMANDER])
+  assert.equal(info.legality?.commander.legal, false)
+  assert.equal(
+    info.legality?.commander.violations.includes(
+      'formato exige comandante e a lista não declara nenhum',
+    ),
+    true,
+  )
+})
+
+test('baralhoComoDeckInfo cobre TODOS os formatos passados, não só um', () => {
+  const b = baralho({ principal: [entrada('Lightning Bolt', 4), entrada('Mountain', 56, { typeLine: 'Basic Land — Mountain', manaValue: 0 })] })
+  const info = baralhoComoDeckInfo(b, [FORMATO_MODERN, FORMATO_COMMANDER])
+  assert.ok(info.legality?.modern !== undefined)
+  assert.ok(info.legality?.commander !== undefined)
+  // 60 cartas sem comandante é legal em Modern e ilegal em Commander — a
+  // MESMA lista, dois veredicts diferentes, cada um sob sua própria chave.
+  assert.equal(info.legality?.modern.legal, true)
+  assert.equal(info.legality?.commander.legal, false)
+})
+
+test('baralhoComoDeckInfo propaga problema estrutural para todo formato', () => {
+  const b = baralho({ principal: [entrada('Forest', 300)] })
+  const info = baralhoComoDeckInfo(b, [FORMATO_MODERN, FORMATO_COMMANDER])
+  assert.equal(info.legality?.modern.legal, false)
+  assert.equal(info.legality?.commander.legal, false)
+})

@@ -214,3 +214,56 @@ fn agentes_degenerados_nao_travam_o_motor() {
     let outcome = game.run();
     assert!(!matches!(outcome, GameOutcome::Ongoing), "motor travou com agentes degenerados");
 }
+
+/// CR 500.1 — o turno começa no passo de desvirar, e o log tem de dizer isso.
+///
+/// Achado JOGANDO em 30/08/2026: o log da partida trazia "T6 Cleanup: turno 6
+/// — Storm of Adeliz". `run_turn` chamava `begin_turn` ANTES do laço de
+/// passos, e `push_log` carimba a entrada com `state.step` do instante — que
+/// ainda era o `Cleanup` do turno anterior. Só o turno 1 acertava, porque o
+/// estado nasce em `Untap` e mascarava o defeito nos testes existentes.
+#[test]
+fn virada_de_turno_e_carimbada_no_passo_de_desvirar() {
+    use mtg_core::Step;
+
+    let db = database();
+    let a = deck(&db, "Goblin Onslaught");
+    let b = deck(&db, "Azorius Control");
+
+    let players = vec![
+        PlayerConfig { name: "Alice".to_string(), deck: a, commander: None },
+        PlayerConfig { name: "Bob".to_string(), deck: b, commander: None },
+    ];
+    let agents: Vec<Box<dyn Agent>> = vec![
+        Box::new(DiceAgent::new("alice", 11)),
+        Box::new(DiceAgent::new("bob", 12)),
+    ];
+    let mut game = match Game::new(Arc::clone(&db), players, agents, config(), 11) {
+        Ok(g) => g,
+        Err(err) => panic!("Game::new falhou: {err:?}"),
+    };
+    game.run();
+
+    let viradas: Vec<_> = game
+        .state
+        .log
+        .iter()
+        .filter(|e| e.text.starts_with("turno "))
+        .collect();
+
+    assert!(
+        viradas.len() >= 3,
+        "a partida precisa virar de turno algumas vezes para o teste valer; viradas={}",
+        viradas.len()
+    );
+    for e in &viradas {
+        assert_eq!(
+            e.step,
+            Step::Untap,
+            "virada de turno carimbada no passo errado: turno {} passo {:?} — {}",
+            e.turn,
+            e.step,
+            e.text
+        );
+    }
+}

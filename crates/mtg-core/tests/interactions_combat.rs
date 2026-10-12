@@ -61,6 +61,9 @@ fn combat_cards() -> Vec<CardDef> {
         creature_def_costed("Web Spinner", "{1}{G}", 1, 3, &[Keyword::Reach]),
         creature_def_costed("Two-Headed Brute", "{2}{R}", 3, 3, &[Keyword::Menace]),
         creature_def_costed("Stomping Ox", "{3}{G}", 5, 5, &[Keyword::Trample]),
+        // 4/2 SEM Atropelar: poder acima do letal de um bloqueador 2/2, e o
+        // excedente fica preso nele. E a mesa do teste de CR 510.1c abaixo.
+        creature_def_costed("Espeto Sem Saida", "{2}{G}", 4, 2, &[]),
         creature_def_costed(
             "Venomous Charger",
             "{3}{B}",
@@ -869,5 +872,57 @@ fn alvo_ilegal_tambem_impede_a_magica_de_aparecer() {
     assert!(
         in_graveyard(&game, victim),
         "CR 704.5g — 2 de dano numa 2/2 é letal"
+    );
+}
+
+/// CR 510.1c — atribuir dano a um bloqueador é UMA atribuição, mesmo quando o
+/// poder do atacante excede o letal dele.
+///
+/// Achado JOGANDO em 30/08/2026: o log da partida trazia "Branchblight Stalker
+/// causa 2 de dano a Furnace Whelp" DUAS vezes, para um atacante 4/2 contra um
+/// bloqueador 2/2. O total estava certo (2 de letal + 2 de excedente = 4), mas
+/// o motor emitia dois `Damage` para o mesmo par (fonte, alvo).
+///
+/// Por que isso não é cosmético: `damage::deal` trata cada item do lote como um
+/// evento independente e roda a substituição de CR 614
+/// (`replacement::damage_would_be_dealt`) POR ITEM. Uma substituição que não
+/// escale pelo valor — "em vez disso, compre um card" — aconteceria duas vezes.
+#[test]
+fn excedente_sem_atropelar_e_uma_atribuicao_so() {
+    let mut game = combat_game(passing_agents());
+    let atacante = put_ready(&mut game, "Espeto Sem Saida", P0);
+    let bloqueadora = put_ready(&mut game, "Vanilla Bear", P1);
+
+    attack_with(&mut game, atacante);
+    combat::declare_blockers(&mut game, &[(bloqueadora, atacante)]);
+
+    let log_antes = game.state.log.len();
+    combat::combat_damage_step(&mut game, false);
+
+    // A REGRA: poder 4 marca 4 no bloqueador. Já passava antes do conserto —
+    // é a metade sã do achado, e fica como guarda de que o fix não a quebrou.
+    assert_eq!(
+        damage_on(&game, bloqueadora),
+        4,
+        "CR 510.1c — 2 de letal mais 2 de excedente preso = 4 marcados"
+    );
+
+    // O DEFEITO: um evento, uma linha. Falhava com 2 antes do conserto.
+    let linhas: Vec<&str> = game.state.log[log_antes..]
+        .iter()
+        .map(|e| e.text.as_str())
+        // `starts_with`, nao `contains`: o Espeto aparece nas DUAS linhas do
+        // combate — como fonte numa e como alvo na do bloqueador.
+        .filter(|t| t.starts_with("Espeto Sem Saida causa"))
+        .collect();
+    assert_eq!(
+        linhas.len(),
+        1,
+        "uma atribuição = um evento de dano. Emitido: {linhas:?}"
+    );
+    assert!(
+        linhas[0].contains("causa 4 de dano"),
+        "o evento único carrega o total, não a parcela: {}",
+        linhas[0]
     );
 }

@@ -78,7 +78,7 @@
 //! # Encerramento sem trava
 //!
 //! Cada pergunta ao assento manual já tem prazo por si só —
-//! `human::LIMITE_PADRAO` (120s), com a `reserva` (bot) decidindo se ninguém
+//! `human::LIMITE_PADRAO` (600s), com a `reserva` (bot) decidindo se ninguém
 //! respondeu a tempo. Isto é herdado de `human.rs`, não reimplementado aqui:
 //! fechar stdin (EOF) derruba o `Sender` do lado do agente, e
 //! `std::sync::mpsc::Receiver::recv_timeout` devolve `Disconnected` na hora

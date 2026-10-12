@@ -34,13 +34,22 @@ pub use routes::{build_router, AppState};
 /// Porta padrão do servidor. `0` pede uma porta efêmera ao sistema.
 pub const DEFAULT_PORT: u16 = 8787;
 
-/// Carrega o catálogo curado e monta o estado compartilhado.
+/// Carrega o catálogo curado, funde com o que o SQLite marca jogável
+/// (`catalog::catalogo_de_partida` — é o que permite um baralho embutido
+/// citar qualquer uma das cartas jogáveis do catálogo, não só a curadoria em
+/// Lua) e monta o estado compartilhado.
 ///
 /// Falhar aqui aponta o erro para o script de carta, em vez de virar 500 na
 /// primeira partida.
 pub fn load_state() -> Result<Arc<AppState>, mtg_cards::LoadError> {
-    let (db, decks) = catalog::load()?;
-    Ok(Arc::new(AppState::new(Arc::new(db), decks)))
+    let (lua, decks) = catalog::load()?;
+    // A curadoria de legalidade sai do catálogo LUA, não do fundido: ver
+    // `AppState::com_curadas`. O fundido serve para resolver nome e expandir
+    // baralho; quem diz "esta carta é legal neste formato" continua sendo o
+    // índice do Scryfall, com as poucas curadas cobrindo o buraco do bulk.
+    let curadas = Arc::new(lua);
+    let db = catalog::catalogo_de_partida((*curadas).clone());
+    Ok(Arc::new(AppState::com_curadas(Arc::new(db), decks, curadas)))
 }
 
 /// Serve até o processo acabar. O `listener` vem de fora porque quem embute

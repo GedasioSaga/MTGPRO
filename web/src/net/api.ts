@@ -31,6 +31,13 @@ export interface DeckInfo {
   cardCount?: number
   /** Veredito por formato, indexado pelo slug. Vem de `GET /api/decks`. */
   legality?: Readonly<Record<string, DeckLegality>>
+  /**
+   * De onde este baralho veio — ausente (ou `'catalogo'`) para o que
+   * `GET /api/decks` devolveu, `'editor'` para o que `hud/deckEmbutido.ts`
+   * monta a partir do `localStorage` do Editor de Deck. O lobby usa isto só
+   * para desenhar a etiqueta; a legalidade e a seleção não diferenciam.
+   */
+  origin?: 'catalogo' | 'editor'
 }
 
 export interface DeckLegality {

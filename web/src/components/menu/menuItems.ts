@@ -44,7 +44,10 @@ export const MENU_ITEMS: readonly MenuItem[] = [
   {
     id: 'duelo',
     label: 'Duelo',
-    subline: 'Dois bots, um baralho cada. Você assiste.',
+    // Descrevia o produto anterior, o simulador que só se assistia. Desde que
+    // existe `HumanAgent` o jogador senta na mesa, e a linha escondia
+    // justamente a razão de o programa existir hoje.
+    subline: 'Sente na mesa contra a IA, ou assista dois bots.',
     initial: 'D',
     kind: 'live',
     // O único `primary`: é a razão de o programa existir. Dois seriam nenhum.
