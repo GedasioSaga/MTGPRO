@@ -709,8 +709,13 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
     for (separator, negated) in [(" without ", true), (" with ", false)] {
         if let Some((head, tail)) = rest.split_once(separator) {
             let qualifier = parse_with_qualifier(tail)?;
-            extra.push(if negated { Filter::Not(Box::new(qualifier)) } else { qualifier });
             let (head, tail_owner) = strip_owner(head.trim());
+            if !negated {
+                if let Some(filter) = creature_qualifier_on_last_alternative(head, &qualifier) {
+                    return Ok(FilterPhrase { filter: combine(filter, extra), owner: owner.or(tail_owner) });
+                }
+            }
+            extra.push(if negated { Filter::Not(Box::new(qualifier)) } else { qualifier });
             rest = head;
             owner = owner.or(tail_owner);
             break;
@@ -789,6 +794,87 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
     Ok(FilterPhrase { filter: combine(base, extra), owner })
 }
 
+/// "artifact, enchantment, or creature with flying" (Broken Wings), "... with
+/// power 4 or greater" (Make Your Move): o qualificador depois da última
+/// parcela vale SÓ para ela.
+///
+/// A leitura que o resto de `parse_filter_phrase` faz (qualificador sobre a
+/// união inteira) exigiria que artefato e encantamento voassem ou tivessem
+/// poder, e o alvo deixaria de alcançá-los — a carta destruiria só criaturas,
+/// que não é o que está impresso. Por isso vale só quando o qualificador é de
+/// criatura (palavra-chave, poder, resistência), a última parcela é criatura e
+/// as anteriores são tipos que nunca têm essa característica. "Creature or
+/// planeswalker with mana value 3 or less" (Bloodchief's Thirst) fica de fora:
+/// valor de mana é de TODA carta, e aí o qualificador é mesmo compartilhado.
+/// (12/10/2026, achado pelo portão do tradutor do Forge)
+fn creature_qualifier_on_last_alternative(head: &str, qualifier: &Filter) -> Option<Filter> {
+    if !matches!(
+        qualifier,
+        Filter::HasKeyword(_)
+            | Filter::PowerAtLeast(_)
+            | Filter::PowerAtMost(_)
+            | Filter::ToughnessAtLeast(_)
+            | Filter::ToughnessAtMost(_)
+    ) {
+        return None;
+    }
+    let mut alts = if head.contains(", ") {
+        parse_comma_list(head)?
+    } else {
+        head.split(" or ")
+            .map(|part| parse_noun_group(part.trim()).ok())
+            .collect::<Option<Vec<_>>>()?
+    };
+    if alts.len() < 2 {
+        return None;
+    }
+    let last = alts.pop()?;
+    let is_creature = match &last {
+        Filter::HasType(CardType::Creature) => true,
+        Filter::And(parts) => parts.contains(&Filter::HasType(CardType::Creature)),
+        _ => false,
+    };
+    let earlier_cannot_have_it = alts.iter().all(|alt| {
+        matches!(
+            alt,
+            Filter::HasType(
+                CardType::Artifact
+                    | CardType::Enchantment
+                    | CardType::Land
+                    | CardType::Planeswalker
+                    | CardType::Battle
+            )
+        )
+    });
+    if !is_creature || !earlier_cannot_have_it {
+        return None;
+    }
+    alts.push(Filter::And(vec![last, qualifier.clone()]));
+    Some(Filter::Or(alts))
+}
+
+/// "another creature or artifact" (Acolyte of Aclazotz), "another artifact or
+/// land" (Slagdrill Scrapper): o "another"/"other" da PRIMEIRA parcela vale
+/// para a lista inteira. Sem repô-lo nas demais, "artifact" sozinho aceitava a
+/// própria fonte (Slagdrill Scrapper é artefato) e o custo "sacrifice another"
+/// deixava de excluí-la. Parcela que já traz o seu próprio "another"/"other"
+/// fica como está, e a que repete o artigo ("another creature or AN
+/// enchantment") também: o artigo abre um sintagma novo, e a leitura de que o
+/// "another" o alcança é discutível — fica o que o compilador sempre fez.
+/// (12/10/2026, achado pelo portão do tradutor do Forge)
+fn distribute_other(parts: Vec<&str>) -> Vec<String> {
+    const SEM_HERANCA: [&str; 5] = ["another ", "other ", "a ", "an ", "the "];
+    let lead = parts.first().and_then(|first| ["another ", "other "].into_iter().find(|w| first.starts_with(w)));
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, part)| match lead {
+            Some(word) if i > 0 && !SEM_HERANCA.iter().any(|w| part.starts_with(w)) => format!("{word}{part}"),
+            _ => (*part).to_string(),
+        })
+        .collect()
+}
+
 /// Parcelas de uma disjunção, com o substantivo compartilhado reposto.
 ///
 /// "attacking or blocking creature": o substantivo é dito uma vez só, no fim, e
@@ -796,8 +882,8 @@ pub(super) fn parse_filter_phrase(phrase: &str) -> Parsed<FilterPhrase> {
 /// "ou" volta a descrever conjunto; sem ele "attacking" sozinho não descreve
 /// nada e a frase inteira cai.
 fn parse_disjunction(rest: &str, separator: &str) -> Parsed<Vec<Filter>> {
-    let parts: Vec<&str> = rest.split(separator).map(str::trim).collect();
-    let shared_noun = parts.last().copied().and_then(head_noun);
+    let parts = distribute_other(rest.split(separator).map(str::trim).collect());
+    let shared_noun = parts.last().map(String::as_str).and_then(head_noun);
     let mut alts = Vec::new();
     for part in &parts {
         match parse_noun_group(part) {
@@ -998,17 +1084,16 @@ fn parse_comma_adjectives(rest: &str) -> Option<Filter> {
 /// Parcelas de uma enumeração com vírgula, ou `None` se alguma não for sintagma.
 fn parse_comma_list(rest: &str) -> Option<Vec<Filter>> {
     let mut alts = Vec::new();
-    for raw in rest.split(',') {
+    let parts = rest.split(',').map(|raw| {
         let part = raw.trim();
         // A última parcela da enumeração vem com o conectivo colado: "artifacts,
         // creatures, and enchantments". Só "or " era removido, então "and
         // enchantments" caía como sintagma e a lista inteira ia junto — o motivo
         // reportado virava o absurdo `substantivo 'creature,'`. (21/08/2026)
-        let part = ["and/or ", "and ", "or "]
-            .iter()
-            .find_map(|c| part.strip_prefix(c))
-            .unwrap_or(part);
-        alts.push(parse_noun_group(part).ok()?);
+        ["and/or ", "and ", "or "].iter().find_map(|c| part.strip_prefix(c)).unwrap_or(part)
+    });
+    for part in distribute_other(parts.collect()) {
+        alts.push(parse_noun_group(&part).ok()?);
     }
     (alts.len() >= 2).then_some(alts)
 }
@@ -1662,7 +1747,9 @@ mod posse_e_disjuncao_tests {
             filtro("other snow and zombie creatures"),
             Filter::Or(vec![
                 Filter::And(vec![Filter::IsOther, Filter::HasSupertype(Supertype::Snow), Filter::HasType(CardType::Creature)]),
-                Filter::And(vec![Filter::HasSubtype("Zombie".to_string()), Filter::HasType(CardType::Creature)]),
+                // "other" da primeira parcela vale para a lista toda: um
+                // Zumbi da própria fonte também fica de fora.
+                Filter::And(vec![Filter::IsOther, Filter::HasSubtype("Zombie".to_string()), Filter::HasType(CardType::Creature)]),
             ])
         );
         assert_eq!(

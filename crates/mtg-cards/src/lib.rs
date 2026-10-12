@@ -424,6 +424,25 @@ card {
         );
     }
 
+    /// "Target player or planeswalker": o alvo é jogador OU planeswalker. A
+    /// versão curada só aceitava jogador, e o portão de fidelidade do tradutor
+    /// do Forge a flagrou contra o Forge (12/10/2026).
+    #[test]
+    fn lava_axe_acerta_jogador_ou_planeswalker() {
+        use mtg_core::ir::{Filter, ObjRef, PlayerRef, TargetKind, Value};
+        let db = db();
+        let card = db.by_name("Lava Axe").expect("Lava Axe existe");
+        let TargetKind::ObjectOrPlayer(sel, who) = &card.spell_targets[0].kind else {
+            panic!("esperava objeto-ou-jogador: {:?}", card.spell_targets);
+        };
+        assert_eq!(sel.filter, Filter::HasType(CardType::Planeswalker));
+        assert_eq!(*who, PlayerRef::Each);
+        assert_eq!(
+            card.spell_effect,
+            Some(Effect::DealDamage { amount: Value::Const(5), target: ObjRef::Target(0) })
+        );
+    }
+
     #[test]
     fn oracle_text_preenchido_em_carta_com_habilidade() {
         for card in &db().cards {

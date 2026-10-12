@@ -759,10 +759,13 @@ mod tests {
     }
 
     #[test]
-    fn triagem_embutida_e_legivel_e_tem_o_lote_da_fase_1() {
+    fn triagem_embutida_e_legivel_e_esta_vazia_depois_do_lote_da_fase_1() {
+        // As 14 divergências do lote 1 eram bugs do compilador e foram
+        // consertadas (12/10/2026): a triagem versionada só guarda o comentário.
+        // Linha nova aqui é divergência nova que ninguém consertou ainda.
         let t = Triagens::embutida().unwrap();
-        assert_eq!(t.len(), 14);
-        assert!(matches!(t.de("Blood Pact"), Some((VereditoTriagem::ForgeCerto, _))));
-        assert!(matches!(t.de("LAVA AXE"), Some((VereditoTriagem::ForgeCerto, _))), "busca normalizada");
+        assert_eq!(t.len(), 0, "triagem com linha: confira se a carta ainda diverge");
+        let com = Triagens::de_texto("Lava Axe\tValid:Planeswalker\tforge-certo\t2026-10-12\tnota\n").unwrap();
+        assert!(matches!(com.de("LAVA AXE"), Some((VereditoTriagem::ForgeCerto, _))), "busca normalizada");
     }
 }

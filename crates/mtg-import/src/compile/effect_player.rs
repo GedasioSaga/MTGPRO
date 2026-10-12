@@ -114,6 +114,14 @@ enum Clause<'a> {
     NewSubject(&'a str),
 }
 
+/// A oração abre com verbo de jogador na TERCEIRA pessoa ("loses 2 life",
+/// "draws a card"): sinal de que o sujeito foi dito antes e ficou calado.
+/// Imperativo nunca termina em "s", então quem corta uma frase por " and "
+/// sem checar isto trata a oração como "você" e erra o jogador.
+pub(super) fn inherits_player_subject(clause: &str) -> bool {
+    CLAUSE_VERBS.iter().any(|v| v.ends_with("s ") && clause.starts_with(v))
+}
+
 /// `None` quando o texto não abre nem com verbo de continuação nem com sujeito
 /// novo — ou seja, não é fronteira de cláusula nenhuma, e quem chamou deve
 /// tratar a frase inteira como uma coisa só.

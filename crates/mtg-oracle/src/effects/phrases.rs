@@ -71,11 +71,12 @@ pub(super) fn player_phrase(ctx: &mut Ctx, phrase: &str) -> Option<PlayerRef> {
     Some(who)
 }
 
-/// "any target" — criatura, planeswalker ou jogador (CR 115.4).
+/// "any target" — criatura, planeswalker, batalha ou jogador (CR 115.4).
 pub(super) fn any_target(ctx: &mut Ctx) -> Option<ObjRef> {
     let objects = Selector::battlefield(Filter::Or(vec![
         Filter::HasType(CardType::Creature),
         Filter::HasType(CardType::Planeswalker),
+        Filter::HasType(CardType::Battle),
     ]));
     ctx.object_or_player(objects, PlayerRef::Each, "any target")
 }

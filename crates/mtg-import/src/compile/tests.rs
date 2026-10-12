@@ -6183,15 +6183,14 @@ fn contador_multiplicado_por_for_each_preso_no_alvo() {
             // resolveriam diferente (ver `amount::characteristic_of`).
             target: ObjRef::TriggerObject,
             kind: CounterKind::PlusOnePlusOne,
-            // "other" só se prendeu à primeira alternativa ("other Squirrel"),
-            // não à disjunção inteira — comportamento PRÉ-EXISTENTE de
-            // `selector.rs::parse_disjunction`, fora desta costura; o teste
-            // documenta o que a carta compila hoje, não o ideal.
+            // "other" da primeira alternativa vale para a lista inteira
+            // (`selector.rs::distribute_other`, 12/10/2026): antes ele só se
+            // prendia a "Squirrel" e a fonte contava como "Food" de si mesma.
             count: Value::Count(Selector {
                 zone: ZoneScope::Battlefield,
                 filter: Filter::Or(vec![
                     Filter::And(vec![Filter::IsOther, Filter::HasSubtype("Squirrel".to_string())]),
-                    Filter::HasSubtype("Food".to_string()),
+                    Filter::And(vec![Filter::IsOther, Filter::HasSubtype("Food".to_string())]),
                 ]),
                 owner_scope: Some(PlayerRef::You),
                 max: None,

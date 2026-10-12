@@ -583,18 +583,25 @@ fn inherits_subject(clause: &str) -> bool {
 /// sintagma sem verbo nunca compila via [`parse_sentence`], então as duas
 /// leituras erradas se descartam pelo mesmo motivo, sem duas regras.
 ///
-/// **Não tem o teste de terceira pessoa que [`then_sequence`] tem.** Lá a
-/// oração seguinte RETOMA o sujeito calado ("target player draws two cards,
-/// then discards two cards"); aqui ela quase sempre retoma por PRONOME ("it",
-/// "that creature") em vez de omitir — é [`super::selector::resolve_anaphora`]
-/// (via `parse_object_phrase`/`parse_player_phrase`) quem decide se o pronome
-/// tem antecedente, não a forma do verbo.
+/// **Não usa o teste de terceira pessoa de [`then_sequence`], que é amplo
+/// demais aqui:** a oração seguinte costuma retomar por PRONOME ("it", "that
+/// creature", "its controller"), e esses começam com palavra terminada em "s"
+/// sem serem verbo — é [`super::selector::resolve_anaphora`] (via
+/// `parse_object_phrase`/`parse_player_phrase`) quem decide se o pronome tem
+/// antecedente. A exceção é o verbo de jogador na terceira pessoa ("target
+/// player draws two cards and loses 2 life", Blood Pact): sujeito calado,
+/// herdado da primeira oração. Cortada aqui, a segunda oração virava
+/// imperativo e a perda de vida ia para QUEM CONJURA; a frase inteira é do
+/// despachante de jogador, que sabe repetir o sujeito. (12/10/2026)
 pub(super) fn and_sequence(s: &str, t: &mut Targets) -> Parsed<Option<Effect>> {
     if !s.contains(" and ") {
         return Ok(None);
     }
     let clauses: Vec<&str> = s.split(" and ").map(str::trim).collect();
     if clauses.len() < 2 {
+        return Ok(None);
+    }
+    if clauses.iter().skip(1).any(|c| super::effect_player::inherits_player_subject(c)) {
         return Ok(None);
     }
     // A frase toda ou nada: alvo empurrado por uma oração que compilou antes de

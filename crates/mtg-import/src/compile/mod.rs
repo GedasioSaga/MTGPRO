@@ -63,6 +63,8 @@ mod trigger;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_fidelidade;
 
 use mtg_core::card::{Ability, CardDef, FaceSet, ManaAbility, ManaProduction};
 use mtg_core::ids::CardDefId;
