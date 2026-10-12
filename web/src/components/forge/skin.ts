@@ -1,7 +1,17 @@
 /**
- * O skin `default` do Forge desktop, em valores MEDIDOS.
+ * O skin `default` do Forge desktop, em valores MEDIDOS — e, no fim do
+ * arquivo, a geometria da pele moderna (`MESA`) que a mesa usa desde o
+ * redesign de 11/10/2026.
  *
- * Nada aqui foi escolhido por gosto. O Forge não guarda a paleta num arquivo de
+ * A mesa NÃO pinta mais com `SKIN`: as cores dela vêm dos tokens `--mod-*`
+ * (`design/moderno/moderno.css`) e das variáveis `--mesa-*` de `forge.css`.
+ * `SKIN` continua aqui, intacto, porque três leitores ainda dependem dele: o
+ * portão `tools/gauntlet/medirTela.cjs` (via `dev/applyFixture.ts`, confere
+ * que a paleta medida não derivou), o lobby (`hud/MatchSetup.tsx`, tom dos
+ * assentos) e a seta de alvo (`TARGETING_ARROW_FALLBACK`). É a referência do
+ * original, não a tinta da tela.
+ *
+ * Nada no bloco medido abaixo foi escolhido por gosto. O Forge não guarda a paleta num arquivo de
  * cor: ele lê pixels de coordenadas fixas de `forge-gui/res/skins/default/
  * sprite_icons.png` (`FSkin.Colors.updateColor` chama `bimPreferredSprite
  * .getRGB(x0, y0)` — `forge/toolbox/FSkin.java:472`), e as coordenadas vivem no
@@ -243,3 +253,25 @@ export const FIELD = {
   /** `PlayerDetailsPanel.java:117-124` — 7 linhas de altura igual. */
   DETAIL_ROWS: 7,
 } as const
+
+/**
+ * Geometria da pele moderna — a ÚNICA parte deste arquivo que não veio do
+ * Forge (redesign aprovado em 11/10/2026, `docs/design/redesign-moderno.md`).
+ *
+ * As células do `match.xml` continuam contíguas e do mesmo tamanho: o
+ * `[data-cell-id]` que o portão mede não muda um pixel. O que muda é o que se
+ * desenha DENTRO de cada uma: o painel recua `FRESTA` de cada lado (dois
+ * vizinhos ficam a `2 * FRESTA` de distância, a fresta escura entre cartões do
+ * mock) e a fileira de abas ganha `CABECA_RESPIRO` em cima e embaixo para a
+ * aba virar pílula sem encostar na borda do painel. A aba em si continua com
+ * `DOCK.HEAD_H` de altura.
+ */
+export const MESA = {
+  /** Recuo do painel em cada lado da célula, em px. */
+  FRESTA: 4,
+  /** Respiro acima e abaixo da fileira de abas, em px. */
+  CABECA_RESPIRO: 4,
+} as const
+
+/** Altura total da cabeça de uma célula: a aba do Forge mais o respiro. */
+export const CABECA_H = DOCK.HEAD_H + 2 * MESA.CABECA_RESPIRO

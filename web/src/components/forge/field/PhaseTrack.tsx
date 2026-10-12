@@ -2,10 +2,11 @@
  * A trilha vertical de 12 fases, à direita do avatar/painel de detalhes —
  * `toolbox/special/PhaseIndicator.java:22-33`.
  *
- * Quatro estados, não dois: a cor diz se o degrau é a fase de AGORA
- * (`view.step`, igual para os dois lados da mesa) e o tom diz se ESTE
+ * Quatro estados, não dois: o preenchimento diz se o degrau é a fase de
+ * AGORA (`view.step`, igual para os dois lados da mesa) e a tinta diz se ESTE
  * assento armou parada nela — duas perguntas independentes, por isso quatro
- * cores em `SKIN.PHASE_*` (`skin.ts`) e não duas.
+ * visuais em `field.css` (`.forge-phase-chip--*`) e não dois. Na pele moderna
+ * a fase de agora é a pílula ciano cheia, e as demais ficam discretas.
  *
  * Não inverte com `mirror`: o campo do oponente espelha avatar e painel de
  * detalhes, mas a trilha lê sempre de cima para baixo na mesma ordem — é o
@@ -15,12 +16,11 @@
 
 import { useId } from 'react'
 import clsx from 'clsx'
-import { motion, useReducedMotion } from 'motion/react'
-import { SKIN } from '../skin'
+import { motion } from 'motion/react'
+import { useMovimentoReduzido } from '../../../design/moderno'
 import { PHASE_TRACK } from '../types'
 import type { PhaseChipState } from '../types'
 import type { Step } from '../../../types/protocol'
-import { cssVars } from '../../board/boardVisuals'
 import './field.css'
 
 /** Cruza "é a fase de agora?" com "tem parada armada?" nos quatro estados de `PhaseChipState`. */
@@ -36,12 +36,12 @@ function chipState(atual: boolean, armed: boolean): PhaseChipState {
   return armed ? 'inactive-enabled' : 'inactive-disabled'
 }
 
-const PHASE_VARS = cssVars({
-  '--forge-phase-active-enabled': SKIN.PHASE_ACTIVE_ENABLED.css,
-  '--forge-phase-active-disabled': SKIN.PHASE_ACTIVE_DISABLED.css,
-  '--forge-phase-inactive-enabled': SKIN.PHASE_INACTIVE_ENABLED.css,
-  '--forge-phase-inactive-disabled': SKIN.PHASE_INACTIVE_DISABLED.css,
-})
+/**
+ * Mola do deslize da pílula de um degrau ao vizinho: quase crítica, sem
+ * quique, assentada em ~150 ms — dentro do teto da mesa. Constante de módulo
+ * para o motion não receber um objeto novo a cada render.
+ */
+const MOLA_DO_DEGRAU = { type: 'spring', stiffness: 500, damping: 40, mass: 0.7 } as const
 
 export interface PhaseTrackProps {
   /** `GameView.step` — a mesma fase para os dois lados da mesa. */
@@ -83,13 +83,13 @@ export function PhaseTrack({
   onToggleStop,
   className,
 }: PhaseTrackProps) {
-  const reduced = useReducedMotion() === true
+  const reduced = useMovimentoReduzido()
   // Base estável por instância: cada Field (jogador local, cada oponente) tem sua própria
   // trilha, e o realce deslizante não pode migrar de uma trilha para a outra.
   const instanceId = useId()
 
   return (
-    <div className={clsx('forge-phase-track', className)} style={PHASE_VARS}>
+    <div className={clsx('forge-phase-track', className)}>
       {PHASE_TRACK.map((step) => {
         const armed = armedStops?.has(step.key) ?? false
         // `currentStep` só conta para quem está na vez; para os demais assentos
@@ -105,12 +105,17 @@ export function PhaseTrack({
             aria-pressed={armed}
             aria-label={`Fase ${step.label}${isActive ? ', atual' : ''}${armed ? ', parada armada' : ''}`}
           >
-            {isActive && !reduced && (
+            {/* A pílula ciano É o realce: existe sempre no degrau atual (sem
+                ela a fase de agora ficaria sem cor). Com movimento, o mesmo
+                `layoutId` a faz DESLIZAR do degrau anterior até este — só
+                `transform`. Com movimento reduzido, sem `layoutId`, ela só
+                aparece no lugar novo. */}
+            {isActive && (
               <motion.span
                 className="forge-phase-chip__glow"
                 aria-hidden="true"
-                layoutId={`forge-phase-glow-${instanceId}`}
-                transition={{ type: 'spring', stiffness: 500, damping: 40, mass: 0.7 }}
+                layoutId={reduced ? undefined : `forge-phase-glow-${instanceId}`}
+                transition={MOLA_DO_DEGRAU}
               />
             )}
             <span className="forge-phase-chip__label">{step.label}</span>

@@ -11,8 +11,8 @@
 import clsx from 'clsx'
 import { memo } from 'react'
 import type { ReactNode } from 'react'
-import { useReducedMotion } from 'motion/react'
-import { CRITICAL, FIELD, FORGE_FONT_STACK, SKIN } from '../skin'
+import { useMovimentoReduzido } from '../../../design/moderno'
+import { CRITICAL, FIELD } from '../skin'
 import type { Seat } from '../types'
 import type { Step } from '../../../types/protocol'
 import { status } from '../../../design/tokens'
@@ -24,34 +24,14 @@ import type { FieldZoneKey } from './PlayerDetailsPanel'
 import { PhaseTrack } from './PhaseTrack'
 import './field.css'
 
-/** Vermelho de vida crítica e verde-água de ganho — as duas únicas cores do pulso, reaproveitadas de `design/tokens.status` em vez de inventadas aqui. */
+/**
+ * A cor do veneno — a única do campo que não tem token na base moderna
+ * (`--mod-*` não modela veneno), então vem de `design/tokens.status`. As
+ * demais (vez, prioridade, vida crítica, pulso de ganho/perda) saem de
+ * `--mod-*`/`--mesa-*` direto no `field.css`.
+ */
 const LIFE_VARS = cssVars({
-  '--forge-life-gain': status.success,
-  '--forge-life-loss': status.life,
   '--forge-poison': status.poison,
-})
-
-/** Fonte e cores do skin do Forge, como CSS custom properties — `field.css` é
- *  CSS puro e não importa TypeScript, então `SKIN`/`FORGE_FONT_STACK`
- *  (`skin.ts`) chegam à folha de estilo por aqui, uma vez, na raiz.
- *
- *  `--forge-active-turn`/`--forge-priority` também moram aqui, e não em
- *  `PhaseTrack.tsx`, porque precisam alcançar `.forge-field__side` — um
- *  IRMÃO da trilha, fora da subárvore onde `PHASE_VARS` (`PhaseTrack.tsx`)
- *  está declarada. Custom property só desce para descendente, nunca para o
- *  lado. Reaproveitam as MESMAS cores que a trilha já usa (nenhuma paleta
- *  nova): amarelo de `PHASE_ACTIVE_ENABLED` para "é a vez dele" — o mesmo
- *  "amarelo que salta na tela" que já significa isso na trilha — e o `ACTIVE`
- *  de aba (teal) para "está com a prioridade", porque as duas perguntas são
- *  independentes (ver `Seat.isActive`/`Seat.hasPriority`) e não podiam
- *  competir pela mesma cor. */
-const FIELD_VARS = cssVars({
-  '--forge-font': FORGE_FONT_STACK,
-  '--forge-theme': SKIN.THEME.css,
-  '--forge-borders': SKIN.BORDERS.css,
-  '--forge-text': SKIN.TEXT.css,
-  '--forge-active-turn': SKIN.PHASE_ACTIVE_ENABLED.css,
-  '--forge-priority': SKIN.ACTIVE.css,
 })
 
 export interface FieldProps {
@@ -106,7 +86,7 @@ export const Field = memo(function Field({
   children,
   className,
 }: FieldProps) {
-  const reduced = useReducedMotion() === true
+  const reduced = useMovimentoReduzido()
   const life = useAnimatedLife(seat.life, reduced)
   const flash = useLifeFlash(seat.life, reduced)
   const portrait = portraitFor(seat.name)
@@ -123,10 +103,11 @@ export const Field = memo(function Field({
         // A faixa INTEIRA do assento acende, não só o degrau da trilha —
         // "sou eu ou inimigo?" (defeito 6) não pode depender de achar o
         // único chip colorido entre 24 quase-idênticos numa coluna de 54px.
+        // O contorno dourado que esta classe acende é do painel inteiro e
+        // mora em `dock.css` (`:has`), não aqui.
         seat.isActive && 'forge-field--active-turn',
         className,
       )}
-      style={FIELD_VARS}
     >
       <div
         className={clsx('forge-field__side', mirror && 'forge-field__side--mirror')}
@@ -191,7 +172,7 @@ export const Field = memo(function Field({
               className="forge-field__turn-badge forge-caps"
               title={`É a vez de ${seat.name}`}
             >
-              Vez
+              {seat.isLocal ? 'Sua vez' : 'Vez'}
             </span>
           )}
           <div

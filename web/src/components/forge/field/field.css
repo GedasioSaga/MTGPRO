@@ -1,14 +1,11 @@
 /*
- * O VField do Forge desktop: coluna de identidade (retrato + painel de
- * detalhes) e trilha de fases.
+ * O VField do Forge desktop — coluna de identidade (retrato + painel de
+ * detalhes) e trilha de fases — na pele moderna (redesign de 11/10/2026).
  *
- * As cores e a fonte vêm de `skin.ts` (`FSkin.Colors`/`FORGE_FONT_STACK`) via
- * custom property, aplicadas pelos componentes TSX na raiz de cada árvore
- * (`Field.tsx`, `PlayerDetailsPanel.tsx`, `PhaseTrack.tsx`) — esta folha é CSS
- * puro e não importa TypeScript, então skin.ts chega até aqui só assim. Todo
- * `var()` abaixo tem um valor de reserva igual ao hex de `skin.ts`, para que
- * cada peça continue legível se for montada isolada (teste, storybook) sem
- * passar pela raiz que define a variável.
+ * As PROPORÇÕES continuam as do Forge (`FIELD.*` em `skin.ts`, aplicadas por
+ * `style` inline em `Field.tsx`). Cores vêm dos tokens `--mod-*` e das
+ * variáveis `--mesa-*` de `forge.css`. Toda animação aqui é de `transform` ou
+ * `opacity` e cabe em `--mod-dur-mesa`: na partida, ritmo vem antes de enfeite.
  */
 
 .forge-field {
@@ -16,40 +13,22 @@
   flex-direction: row;
   width: 100%;
   height: 100%;
-  font-family: var(--forge-font, 'Jost', system-ui, sans-serif);
-  color: var(--forge-text, #fff);
-  /* Preenchido só quando a vez é deste assento (`--active-turn`, sempre) — em
-     repouso é `inset 0 0 0 0`, então a transição anima o contorno CRESCENDO
-     em vez de aparecer/sumir de repente (defeito 6: virar de fase precisa
-     ser visível com o olho na mesa, não só no instante em que se olha para
-     o canto certo). */
-  box-shadow: inset 0 0 0 0 transparent;
-  transition: box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  font-family: var(--mod-fonte);
+  color: var(--mod-texto);
 }
 
-/* Toda a faixa do assento da vez acende — não só o degrau da trilha. É a
-   resposta direta a "sou eu ou inimigo?": olhando a tela por meio segundo, o
-   contorno amarelo já diz qual metade da mesa é a vez, sem procurar o chip
-   certo entre 24 quase-idênticos. Mesma cor que `PHASE_ACTIVE_ENABLED` na
-   trilha — um só "amarelo = agora" na tela inteira, não dois. */
-.forge-field--active-turn {
-  box-shadow: inset 0 0 0 3px var(--forge-active-turn, #ffdd4a);
-}
+/*
+ * `--active-turn`: a vez é deste assento. O contorno dourado é do PAINEL
+ * inteiro, cabeça incluída, e por isso mora em `dock.css`
+ * (`.dock-cell:has(.forge-field--active-turn)::after`). A classe continua
+ * aqui, no campo, porque é ele quem sabe de quem é a vez.
+ */
 
-@media (prefers-reduced-motion: reduce) {
-  .forge-field {
-    transition: none;
-  }
-}
-
-/* Assento que perdeu esmaece — CSS transition simples: é um estado binário e
-   raro, não precisa da camada `motion`. */
+/* Assento que perdeu esmaece. Só a opacidade transita; o cinza entra seco. */
 .forge-field--lost {
   opacity: 0.45;
   filter: grayscale(0.6);
-  transition:
-    opacity 260ms ease,
-    filter 260ms ease;
+  transition: opacity var(--mod-dur-mesa) ease;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -61,7 +40,6 @@
   flex-direction: column;
   flex: 0 0 auto;
   height: 100%;
-  background: var(--forge-theme, rgb(26 26 26 / 0.878));
 }
 
 /* Campo do oponente: espelhado, o retrato desce para o meio da tela — os
@@ -70,90 +48,130 @@
   flex-direction: column-reverse;
 }
 
+/*
+ * O avatar é UM cartão: retrato em gradiente com a vida embaixo, no mesmo
+ * canto arredondado. As alturas (`FIELD.AVATAR_H`, `FIELD.LIFE_BAR_H`)
+ * continuam as do Forge; o recuo de 6 px ao redor é o respiro do painel.
+ */
 .forge-field__avatar {
   position: relative;
   display: flex;
   flex-direction: column;
   flex: 0 0 auto;
-  overflow: hidden;
+  padding: 6px 4px 4px 6px;
 }
 
-/* `VField.java:130-135` — retrato em `100%-6px` de largura. A altura sai do
-   espaço que sobra depois da faixa de vida (`FIELD.LIFE_BAR_H`), não do
-   `100%-23px` literal do Java: aqui a faixa de vida tem altura FIXA em px
-   dentro de uma coluna de altura FLUIDA (`%`), e descontar exatamente a
-   altura da faixa é o que faz as duas somarem 100% sem sobra nem buraco. */
+.forge-field__side--mirror .forge-field__avatar {
+  padding: 4px 4px 6px 6px;
+}
+
 .forge-field__portrait {
   flex: 1 1 auto;
-  width: calc(100% - 6px);
-  margin: 0 auto;
-  border-radius: 3px;
+  width: 100%;
+  min-height: 0;
+  border-radius: 10px 10px 0 0;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px var(--forge-borders, rgb(255 255 255 / 0.388));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22);
   /* Referência para `4cqw` das iniciais logo abaixo — sem isso o `cqw`
      resolveria contra o container ancestral mais próximo que declarar
      `container-type` (fora deste diretório, imprevisível daqui). */
   container-type: inline-size;
 }
 
-/* Selo de prioridade: anel PULSANTE no canto do retrato — forma e cor
-   diferentes do contorno de `--active-turn` de propósito, porque as duas
-   perguntas divergem na prática (seu turno, prioridade na mão do oponente
-   depois que você conjura algo e passa). Teal, não amarelo: um só "amarelo"
-   na tela e ele significa só uma coisa. */
-.forge-field__priority-badge {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 12px;
-  height: 12px;
-  border-radius: 999px;
-  background: var(--forge-priority, #437991);
-  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.55);
-  z-index: 2;
-  animation: forge-priority-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes forge-priority-pulse {
-  0%,
-  100% {
-    box-shadow:
-      0 0 0 2px rgb(0 0 0 / 0.55),
-      0 0 0 0 rgb(67 121 145 / 0.6);
-  }
-  50% {
-    box-shadow:
-      0 0 0 2px rgb(0 0 0 / 0.55),
-      0 0 0 5px rgb(67 121 145 / 0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .forge-field__priority-badge {
-    animation: none;
-  }
-}
-
 .forge-field__initials {
   font-weight: 700;
-  font-size: clamp(20px, 4cqw, 42px);
-  letter-spacing: 0.04em;
-  text-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
+  font-size: clamp(18px, 26cqw, 40px);
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
   user-select: none;
 }
 
-/* `FIELD.LIFE_BAR_H = 20px` — faixa fixa, largura total, logo abaixo do retrato. */
+/*
+ * Selo de prioridade: ponto ciano no canto do retrato, com um anel que
+ * respira. O anel é uma camada própria e só `transform`/`opacity` animam —
+ * antes era uma sombra pulsando, que repinta a cada quadro.
+ *
+ * Forma e cor diferentes do contorno de `--active-turn` de propósito: as
+ * duas perguntas divergem na prática (seu turno, prioridade com o oponente
+ * depois que você conjura algo e passa).
+ */
+.forge-field__priority-badge {
+  position: absolute;
+  /* Abaixo da pílula de vez (que monta na borda de cima, centrada): as duas
+     coexistem toda vez que é o seu turno e a prioridade é sua. */
+  top: 18px;
+  right: 9px;
+  z-index: 2;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--mesa-prioridade);
+  box-shadow: 0 0 0 2px rgb(8 8 13 / 0.7);
+}
+
+.forge-field__priority-badge::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  border: 1.5px solid var(--mesa-prioridade);
+  opacity: 0;
+  animation: forge-priority-respira 1.6s var(--mod-ease-out) infinite;
+}
+
+@keyframes forge-priority-respira {
+  0% {
+    opacity: 0.8;
+    transform: scale(0.7);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+
+/*
+ * "SUA VEZ" / "VEZ" — de quem é o turno, escrito, no canto do avatar.
+ *
+ * Dourado, o mesmo do contorno do painel: quem aprendeu o contorno reconhece
+ * a pílula. Monta na borda de cima do retrato, centrada, como no desenho
+ * aprovado; o selo de prioridade fica abaixo dela. `pointer-events: none`
+ * porque o avatar VIRA BOTÃO durante o modo de alvo, e um selo capturando o
+ * clique roubaria a escolha do jogador.
+ */
+.forge-field__turn-badge {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--mesa-vez);
+  color: #1d1606;
+  font-size: 8.5px;
+  line-height: 1.3;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+}
+
+/* `FIELD.LIFE_BAR_H` — faixa fixa logo abaixo do retrato, no mesmo cartão. */
 .forge-field__life-bar {
+  position: relative;
   flex: 0 0 auto;
   width: 100%;
   display: flex;
   align-items: stretch;
   justify-content: center;
-  background: rgb(0 0 0 / 0.55);
-  position: relative;
+  overflow: hidden;
+  border-radius: 0 0 10px 10px;
+  background: rgb(0 0 0 / 0.42);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
 }
 
 .forge-field__life-value {
@@ -161,18 +179,18 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
+  font-weight: 600;
   font-size: 15px;
   line-height: 1;
-  color: #fff;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-forte);
 }
 
-/* Veneno/energia/experiência > 0: a vida encolhe para 50% e divide a linha —
-   `VField.java:250,269,288,307,326`. Só veneno existe no protocolo hoje (ver
-   nota de desvio em `Field.tsx`). */
+/* Veneno > 0: a vida encolhe para 50% e divide a linha —
+   `VField.java:250,269,288,307,326`. */
 .forge-field__life-value--split {
   flex: 1 1 50%;
-  border-right: 1px solid var(--forge-borders, rgb(255 255 255 / 0.388));
+  border-right: 1px solid rgb(255 255 255 / 0.12);
 }
 
 .forge-field__poison-value {
@@ -180,60 +198,72 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
+  font-weight: 600;
   font-size: 15px;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
   color: var(--forge-poison, #8bc34a);
 }
 
-/* `CRITICAL.LIFE`/`CRITICAL.POISON` (`skin.ts`) — abaixo/igual do limite, vermelho. */
+/* `CRITICAL.LIFE`/`CRITICAL.POISON` (`skin.ts`) — no limite ou abaixo, vermelho. */
 .forge-field__life-bar--critical .forge-field__life-value {
-  color: var(--forge-life-loss, #e0574f);
+  color: var(--mod-derrota-texto);
 }
 
 .forge-field__poison-value--critical {
-  color: var(--forge-life-loss, #e0574f) !important;
+  color: var(--mod-derrota-texto) !important;
 }
 
-/* Pulso curto ao mudar de vida — vermelho ao perder, verde-água ao ganhar.
-   `--forge-flash` muda por modificador; o keyframe é um só. */
+/*
+ * Pulso curto ao mudar de vida — vermelho ao perder, verde ao ganhar. Uma
+ * camada colorida por cima da faixa que só pisca a OPACIDADE; o keyframe é um
+ * só e a cor muda por modificador.
+ */
+.forge-field__life-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--forge-flash, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
 @keyframes forge-life-flash {
   0% {
-    box-shadow: inset 0 0 0 0 transparent;
+    opacity: 0;
   }
   35% {
-    box-shadow: inset 0 0 0 3px var(--forge-flash, transparent);
+    opacity: 0.55;
   }
   100% {
-    box-shadow: inset 0 0 0 0 transparent;
+    opacity: 0;
   }
 }
 
 .forge-field__life-bar--gain {
-  --forge-flash: var(--forge-life-gain, #3ecf8e);
-  animation: forge-life-flash 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  --forge-flash: var(--mod-sucesso);
 }
 
 .forge-field__life-bar--loss {
-  --forge-flash: var(--forge-life-loss, #e0574f);
-  animation: forge-life-flash 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  --forge-flash: var(--mod-derrota);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .forge-field__life-bar--gain,
-  .forge-field__life-bar--loss {
-    animation: none;
-  }
+.forge-field__life-bar--gain::after,
+.forge-field__life-bar--loss::after {
+  animation: forge-life-flash 200ms var(--mod-ease-out);
 }
 
-/* `PlayerDetailsPanel.java:117-124` — 1px de gap à esquerda, citado na
-   especificação; o resto da altura (`FIELD.DETAILS_H`) chega por `style`
-   inline em `Field.tsx`, junto de `FIELD.AVATAR_H` no retrato acima. */
+/* `PlayerDetailsPanel.java:117-124` — o resto da altura (`FIELD.DETAILS_H`)
+   chega por `style` inline em `Field.tsx`, junto de `FIELD.AVATAR_H`. */
 .forge-field__details {
   flex: 0 0 auto;
   width: 100%;
-  margin-left: 1px;
+  padding: 0 2px 4px 4px;
   overflow: hidden;
+}
+
+.forge-field__side--mirror .forge-field__details {
+  padding: 4px 2px 0 4px;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -248,104 +278,88 @@
 .forge-phase-track {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   width: 100%;
   height: 100%;
+  padding: 6px 3px 6px 2px;
 }
 
+/*
+ * Um degrau: pílula discreta. Os quatro estados de `PhaseChipState` cruzam
+ * duas perguntas — é a fase de AGORA? tem parada armada? — então são quatro
+ * visuais, não dois.
+ */
 .forge-phase-chip {
   position: relative;
   flex: 1 1 0;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
+  border-radius: 6px;
   margin: 0;
   padding: 0;
-  font-family: inherit;
-  font-weight: 700;
-  /* 12px, não 11: é o próprio padrão do Forge (`FSkin.java:1134`,
-     `FONT_SIZE.default` em `skin.ts`) — o 11px anterior nem era fiel ao
-     original, era só menor sem motivo. `field.css` é CSS puro e não importa
-     `skin.ts`, por isso o número vem literal e não da constante. */
-  font-size: 12px;
-  letter-spacing: 0.02em;
+  font-family: var(--mod-fonte);
+  font-weight: 600;
+  font-size: 10px;
+  letter-spacing: 0.06em;
   cursor: pointer;
-  background: var(--forge-phase-inactive-disabled, #504c49);
-  color: #f2f2f2;
+  background: rgb(255 255 255 / 0.04);
+  color: var(--mod-texto-apoio);
   transition:
-    background-color 160ms cubic-bezier(0.65, 0, 0.35, 1),
-    color 160ms cubic-bezier(0.65, 0, 0.35, 1),
-    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.forge-phase-chip:not(:first-child) {
-  border-top: 1px solid var(--forge-borders, rgb(255 255 255 / 0.388));
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
 .forge-phase-chip:active {
-  transform: scale(0.97);
+  transform: scale(0.95);
 }
 
-/* As quatro cores de `SKIN.PHASE_*` — duas perguntas independentes (fase de
-   agora? parada armada?) cruzadas em quatro estados, não dois. Texto escuro
-   sobre os três claros, claro só sobre o cinza-castanho `inactive-disabled`. */
-/* O degrau da fase de agora pulsa — sem isso ele é só UM chip diferente
-   entre 24 quase-idênticos numa coluna de 54px, e "achar o diferente numa
-   fileira de iguais" é exatamente o que o olho NÃO faz bem em meio segundo.
-   Movimento é o que o olho pega primeiro, antes até da cor. */
-.forge-phase-chip--active-enabled,
-.forge-phase-chip--active-disabled {
-  color: #1a1a1a;
-  animation: forge-phase-active-pulse 1.8s ease-in-out infinite;
-}
-
-.forge-phase-chip--active-enabled {
-  background: var(--forge-phase-active-enabled, #ffdd4a);
-}
-
-.forge-phase-chip--active-disabled {
-  background: var(--forge-phase-active-disabled, #ffdc97);
-}
-
-@keyframes forge-phase-active-pulse {
-  0%,
-  100% {
-    box-shadow: inset 0 0 0 0 rgb(255 255 255 / 0);
-  }
-  50% {
-    box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.7);
+@media (hover: hover) and (pointer: fine) {
+  .forge-phase-chip--inactive-disabled:hover {
+    color: var(--mod-texto);
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .forge-phase-chip--active-enabled,
-  .forge-phase-chip--active-disabled {
-    animation: none;
-  }
-}
-
+/* Parada armada fora da fase atual: tinta ciano, sem o preenchimento cheio. */
 .forge-phase-chip--inactive-enabled {
-  background: var(--forge-phase-inactive-enabled, #3cabc7);
-  color: #0a1a1e;
+  background: var(--mod-ciano-fundo);
+  color: var(--mod-ciano-texto);
+  box-shadow: inset 0 0 0 1px rgb(63 201 239 / 0.35);
 }
 
 .forge-phase-chip--inactive-disabled {
-  background: var(--forge-phase-inactive-disabled, #504c49);
-  color: #f2f2f2;
+  color: var(--mod-texto-apoio);
 }
 
-/* Realce deslizante: em vez da cor saltar de um degrau para o outro, este
-   selo (presente só no degrau ativo) tem o MESMO `layoutId` em toda
-   renderização — o `motion` anima o FLIP entre a posição antiga e a nova. */
+/*
+ * A fase de agora: a pílula ciano cheia. Quem a pinta é `__glow` (abaixo),
+ * que desliza de um degrau ao outro — o degrau em si não pinta fundo, senão
+ * o deslize sumiria debaixo dele. Texto escuro: branco no ciano não passa
+ * contraste (`--mod-tinta-sobre-ciano`, `moderno.css`).
+ */
+.forge-phase-chip--active-enabled,
+.forge-phase-chip--active-disabled {
+  color: var(--mod-tinta-sobre-ciano);
+}
+
 .forge-phase-chip__glow {
   position: absolute;
-  inset: 2px;
-  border-radius: 3px;
-  background: var(--forge-phase-active-enabled, #ffdd4a);
-  opacity: 0.55;
-  mix-blend-mode: screen;
-  box-shadow: 0 0 10px 1px var(--forge-phase-active-enabled, #ffdd4a);
+  inset: 0;
+  border-radius: inherit;
+  background-color: var(--mod-ciano-2);
+  background-image: var(--mod-ciano);
+  box-shadow: 0 4px 14px -4px rgb(28 167 220 / 0.8);
   pointer-events: none;
+}
+
+/* Fase atual COM parada armada: um fio claro por dentro diz "e você também
+   pediu para parar aqui". */
+.forge-phase-chip--active-enabled .forge-phase-chip__glow {
+  box-shadow:
+    0 4px 14px -4px rgb(28 167 220 / 0.8),
+    inset 0 0 0 1.5px rgb(255 255 255 / 0.75);
 }
 
 .forge-phase-chip__label {
@@ -372,23 +386,29 @@
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background: var(--forge-theme, rgb(26 26 26 / 0.878));
+  overflow: hidden;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 0.18);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
 }
 
 .forge-details__row {
   flex: 1 1 0;
+  min-height: 0;
   display: flex;
   justify-content: space-between;
 }
 
-/* Linha alternada — `SKIN.ZEBRA`, visível no recorte de referência nas
-   linhas 2, 4 e 6 (cemitério/exílio, extra/sideboard, preto/vermelho). */
+/* Linha alternada — a zebra do Forge, quase apagada: separa as linhas sem
+   desenhar grade. */
 .forge-details__row:nth-child(even) {
-  background: var(--forge-zebra, #213d49);
+  background: rgb(255 255 255 / 0.03);
 }
 
-.forge-details__row:not(:first-child) {
-  border-top: 1px solid var(--forge-borders, rgb(255 255 255 / 0.388));
+/* As quatro linhas de zona e as três de mana são grupos diferentes: um fio
+   separa as duas metades. */
+.forge-details__row:nth-child(5) {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
 }
 
 /* Cada célula é 50% menos 4px — `PlayerDetailsPanel.java:117-124`. */
@@ -400,94 +420,93 @@
   justify-content: flex-end;
   /* `padding-left` maior que a largura do icone: e o que garante que o numero
      nunca comeca antes de o icone terminar, com qualquer quantidade de digitos. */
-  padding: 0 6px 0 26px;
+  padding: 0 6px 0 24px;
   overflow: hidden;
   border: none;
+  border-radius: 6px;
   background: transparent;
   font-family: inherit;
-  color: var(--forge-text, #fff);
+  color: var(--mod-texto);
   text-align: right;
   cursor: default;
   transition:
-    background-color 160ms ease-out,
-    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+    background-color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
 .forge-detail-cell--clickable {
   cursor: pointer;
 }
 
-.forge-detail-cell--clickable:hover {
-  background: rgb(255 255 255 / 0.07);
+@media (hover: hover) and (pointer: fine) {
+  .forge-detail-cell--clickable:hover {
+    background: var(--mod-vidro-hover);
+  }
 }
 
 .forge-detail-cell--clickable:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 /* Ícone como FUNDO da célula — `iconInBackground()`, `PlayerDetailsPanel.java:187-191`. */
 .forge-detail-cell__icon {
   position: absolute;
-  /* Encostado a ESQUERDA, nao centralizado.
-     Centralizado, o icone ocupava o meio da celula e o numero — alinhado a
-     direita — entrava por cima dele assim que passava de um digito: "51" saia
-     escrito DENTRO do desenho do baralho. Na referencia do Forge o par se le
-     `[icone] 3  [icone] 51`, com o icone a esquerda e o numero a direita, sem
-     sobreposicao nenhuma. O `right` reserva a faixa onde o numero mora. */
-  inset: 0 auto 0 0;
-  width: 22px;
+  /* Encostado a ESQUERDA, nao centralizado: centralizado, o numero alinhado a
+     direita entrava por cima dele assim que passava de um digito ("51" saia
+     escrito DENTRO do desenho do baralho). Na referencia do Forge o par se le
+     `[icone] 3  [icone] 51`. */
+  inset: 0 auto 0 4px;
+  width: 18px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  opacity: 0.55;
+  opacity: 0.5;
   pointer-events: none;
   /* Base quadrada para o disco de mana (`ManaSymbol size="1em"`): `em` vale o
      mesmo em largura e altura, ao contrário de `%`, que distorceria o
-     círculo porque a célula não é quadrada. Cabe nos 22px da faixa reservada
-     acima — maior que isso e o ícone vaza para dentro do número de novo. */
-  font-size: 20px;
+     círculo porque a célula não é quadrada. */
+  font-size: 16px;
 }
 
 .forge-detail-cell__icon svg {
-  width: 68%;
-  height: 68%;
+  width: 80%;
+  height: 80%;
 }
 
-/* Número por cima do ícone, alinhado à direita — `fontAlign(RIGHT)`,
-   `FONT_SIZE.detailLabel = 14` (`skin.ts`). */
+/* Número por cima do ícone, alinhado à direita — `fontAlign(RIGHT)`. */
 .forge-detail-cell__count {
   position: relative;
   z-index: 1;
-  font-weight: 700;
-  font-size: 14px;
+  font-weight: 600;
+  font-size: 13px;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 /*
  * Avatar aceso como alvo de mágica (defeito 7).
  *
- * NÃO reusa a regra `.forgePlayable::after` de hand.css/play.css de propósito:
- * aquela calcula tudo em cima de `--cw` (a largura da carta), variável que só
- * `.forgeCardFace` declara. Aplicada aqui, `calc(var(--cw) * ...)` resolve para
- * inválido e o realce simplesmente não aparece — falha silenciosa, do tipo que
- * passa em type-check e em teste de DOM.
+ * NÃO reusa `.forgePlayable::after` de hand.css/play.css de propósito: aquela
+ * calcula tudo em cima de `--cw` (a largura da carta), variável que só
+ * `.forgeCardFace` declara. Aplicada aqui, o `calc` resolveria para inválido e
+ * o realce simplesmente não apareceria — falha silenciosa.
  *
- * A cor é a mesma (#6be36b) porque a mensagem é a mesma: "dá para clicar aqui".
+ * Mesma cor (`--mesa-jogavel`) porque a mensagem é a mesma: "dá para clicar
+ * aqui". Só a opacidade respira.
  */
 .forge-field__avatar.forgePlayable {
-  position: relative;
   cursor: pointer;
 }
 
 .forge-field__avatar.forgePlayable::after {
   content: '';
   position: absolute;
-  inset: -3px;
-  border-radius: 6px;
+  inset: 3px 1px 1px 3px;
+  border-radius: 12px;
   pointer-events: none;
   box-shadow:
-    0 0 0 2px #6be36b,
-    0 0 18px rgba(107, 227, 107, 0.55);
+    0 0 0 2px var(--mesa-jogavel),
+    0 0 18px var(--mesa-jogavel-brilho);
   animation: forgeAvatarAlvoPulse 1.4s ease-in-out infinite;
 }
 
@@ -501,29 +520,96 @@
   }
 }
 
-/*
- * "VEZ" — de quem é o turno, escrito, no canto do avatar.
- *
- * Fica em CIMA à esquerda, oposto ao selo de prioridade (que é teal, redondo,
- * no canto superior direito): duas perguntas diferentes, dois cantos, duas
- * cores, uma delas com palavra. Amarelo é a mesma `--forge-active-turn` do
- * contorno da faixa, então quem já aprendeu o anel reconhece o mesmo código.
- *
- * `pointer-events: none` porque o avatar VIRA BOTÃO durante o modo de alvo, e
- * um selo capturando o clique roubaria a escolha do jogador.
- */
-.forge-field__turn-badge {
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  z-index: 2;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--forge-active-turn, #ffdd4a);
-  color: #1a1a1a;
-  font-size: 8px;
-  line-height: 1.4;
-  font-weight: 700;
-  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.55);
-  pointer-events: none;
+/* ---------------------------------------------------------------------- */
+/* Modal de zona (`ZoneModal.tsx`) — cemitério, exílio, comando, mão        */
+/* ---------------------------------------------------------------------- */
+
+/* Vive num portal no `body`, fora de `.mod-tela`: fonte e anel de foco são
+   declarados aqui. Véu sem desfoque (regra da mesa). */
+.forge-zona {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: rgb(6 6 9 / 0.8);
+  font-family: var(--mod-fonte);
+  color: var(--mod-texto);
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.forge-zona :focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: 2px;
+}
+
+.forge-zona__painel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 1100px;
+  max-height: 100%;
+  overflow: hidden;
+  padding: 24px 28px 28px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-painel);
+  background-color: rgb(20 21 28 / 0.98);
+  box-shadow: var(--mod-sombra-painel), var(--mod-luz-topo);
+  outline: none;
+  transition:
+    opacity 180ms var(--mod-ease-out),
+    transform 180ms var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.forge-zona__topo {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.forge-zona__titulo {
+  margin: 0;
+  font-family: var(--mod-fonte);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--mod-texto-forte);
+}
+
+.forge-zona__fechar {
+  margin-left: auto;
+}
+
+.forge-zona__corpo {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+.forge-zona__aviso {
+  margin: 0;
+  max-width: 60ch;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--mod-texto-suave);
+}
+
+/* 150 px por carta: bem abaixo dos 488 px nativos da imagem `normal`. */
+.forge-zona__grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 150px));
+  justify-content: start;
+  gap: 24px 20px;
 }

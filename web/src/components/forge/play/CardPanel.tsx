@@ -18,11 +18,13 @@
  */
 
 import clsx from 'clsx'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import { createPortal } from 'react-dom'
+import { useMovimentoReduzido } from '../../../design/moderno'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
+import { DURACAO_MESA_S, EASE_MESA, transformDaVaga } from '../movimentoMesa'
 import { CardFace } from './CardFace'
 import { posicaoDoMenu } from './posicaoDoMenu'
 import type { PlacedCard } from '../types'
@@ -56,11 +58,16 @@ export interface CardPanelProps {
   onFocus?: (card: CardView | null) => void
 }
 
-// emil-kowalski-ui-craft: entrada em ease-out pronunciado (elemento aparecendo
-// na tela), reposicionamento em ease-in-out (elemento se movendo na tela) —
-// as duas dentro do teto de 300ms da skill e do teto de 260ms pedido na tarefa.
-const ENTER_EASE = [0.16, 1, 0.3, 1] as const
-const MOVE_EASE = [0.4, 0, 0.2, 1] as const
+/**
+ * Movimento da vaga, no ritmo da mesa (`movimentoMesa.ts`): posição e escala
+ * numa string `transform` só — acelerada no compositor — com a curva e o
+ * teto da mesa. A opacidade chega um pouco antes do movimento terminar.
+ */
+const TRANSICAO_VAGA = {
+  opacity: { duration: 0.15, ease: EASE_MESA },
+  transform: { duration: DURACAO_MESA_S, ease: EASE_MESA },
+} as const
+const SEM_TRANSICAO = { duration: 0 } as const
 
 function CardPanelComponent({
   placed,
@@ -69,7 +76,8 @@ function CardPanelComponent({
   onCardChoice,
   onFocus,
 }: CardPanelProps): ReactElement {
-  const reduceMotion = useReducedMotion()
+  // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
+  const reduceMotion = useMovimentoReduzido()
   const { card, rect, stackIndex, stackSize, hidden } = placed
 
   // `--cw-nominal` é o gancho que `card.css` já expõe para escalar a carta
@@ -169,25 +177,19 @@ function CardPanelComponent({
       // Chega com escala reduzida e uma leve subida a partir da PRÓPRIA vaga
       // final (rect.y + 8), não de um ponto fixo da tela — senão uma carta
       // que nasce no fundo da mesa "voaria" de cima até lá.
-      initial={reduceMotion ? false : { opacity: 0, scale: 0.92, x: rect.x, y: rect.y + 8 }}
-      animate={{ opacity: 1, scale: 1, x: rect.x, y: rect.y }}
-      exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: rect.y + 10, scale: 0.94 }}
-      transition={
+      initial={reduceMotion ? false : { opacity: 0, transform: transformDaVaga(rect.x, rect.y + 8, 0.92) }}
+      animate={{ opacity: 1, transform: transformDaVaga(rect.x, rect.y, 1) }}
+      exit={
         reduceMotion
-          ? { duration: 0 }
-          : {
-              opacity: { duration: 0.18, ease: ENTER_EASE },
-              scale: { duration: 0.18, ease: ENTER_EASE },
-              // Reposicionamento (repacking): a MESMA transição serve tanto
-              // para a entrada quanto para quando outra carta força um novo
-              // `cardWidth` e este `x`/`y` muda entre renders — é o motion
-              // detectando a mudança de valor-alvo e interpolando sozinho,
-              // sem precisar de `layout` (que é para mudança de layout CSS,
-              // não para as coordenadas absolutas que já calculamos).
-              x: { duration: 0.2, ease: MOVE_EASE },
-              y: { duration: 0.2, ease: MOVE_EASE },
-            }
+          ? { opacity: 0 }
+          : { opacity: 0, transform: transformDaVaga(rect.x, rect.y + 10, 0.94) }
       }
+      // Reposicionamento (repacking): a MESMA transição serve tanto para a
+      // entrada quanto para quando outra carta força um novo `cardWidth` e
+      // este `rect` muda entre renders — é o motion detectando a mudança de
+      // valor-alvo e interpolando sozinho, sem `layout` (que é para mudança
+      // de layout CSS, não para as coordenadas absolutas que já calculamos).
+      transition={reduceMotion ? SEM_TRANSICAO : TRANSICAO_VAGA}
       // Cartas escondidas atrás do teto de `maxStackDepth` continuam no DOM
       // (o distintivo de contagem abaixo precisa do total certo) mas ficam
       // ocultas de leitor de tela — visualmente já ficam encobertas pela
