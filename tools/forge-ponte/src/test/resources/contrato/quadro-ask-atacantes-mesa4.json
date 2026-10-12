@@ -1,0 +1,118 @@
+{
+  "type": "ask",
+  "seq": 14,
+  "player": 1,
+  "prompt": "Declarar atacantes",
+  "kind": "attack",
+  "options": [
+    {
+      "index": 0,
+      "label": "Não atacar",
+      "objects": [],
+      "players": []
+    },
+    {
+      "index": 1,
+      "label": "Atacar Forge 3 com tudo",
+      "objects": [
+        212,
+        230
+      ],
+      "players": [
+        2
+      ]
+    },
+    {
+      "index": 2,
+      "label": "Atacar Forge 4 com tudo",
+      "objects": [
+        212,
+        230
+      ],
+      "players": [
+        3
+      ]
+    },
+    {
+      "index": 3,
+      "label": "Atacar Forge 1 com tudo",
+      "objects": [
+        212,
+        230
+      ],
+      "players": [
+        0
+      ]
+    },
+    {
+      "index": 4,
+      "label": "Atacar Forge 3 com Aether Adept",
+      "objects": [
+        212
+      ],
+      "players": [
+        2
+      ]
+    },
+    {
+      "index": 5,
+      "label": "Atacar Forge 4 com Aether Adept",
+      "objects": [
+        212
+      ],
+      "players": [
+        3
+      ]
+    },
+    {
+      "index": 6,
+      "label": "Atacar Forge 1 com Aether Adept",
+      "objects": [
+        212
+      ],
+      "players": [
+        0
+      ]
+    },
+    {
+      "index": 7,
+      "label": "Atacar Forge 3 com Adeliz, the Cinder Wind",
+      "objects": [
+        230
+      ],
+      "players": [
+        2
+      ]
+    },
+    {
+      "index": 8,
+      "label": "Atacar Forge 4 com Adeliz, the Cinder Wind",
+      "objects": [
+        230
+      ],
+      "players": [
+        3
+      ]
+    },
+    {
+      "index": 9,
+      "label": "Atacar Forge 1 com Adeliz, the Cinder Wind",
+      "objects": [
+        230
+      ],
+      "players": [
+        0
+      ]
+    },
+    {
+      "index": 10,
+      "label": "Atacar Chandra, Torch of Defiance com Adeliz, the Cinder Wind",
+      "objects": [
+        230
+      ],
+      "players": []
+    }
+  ],
+  "timeoutMs": 600000,
+  "defaultIndex": 0
+}

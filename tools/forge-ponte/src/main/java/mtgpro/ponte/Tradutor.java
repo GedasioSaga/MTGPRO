@@ -74,6 +74,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.IntFunction;
 
 /**
  * Traduz o estado e os eventos do Forge para o nosso {@code GameView}/{@code MatchEvent}
@@ -95,20 +96,34 @@ public final class Tradutor {
     public static final int CAUDA_DO_LOG = 30;
     /** {@code max_lands_per_turn} e u8 do lado Rust: "sem limite" vira o teto. */
     public static final int TETO_U8 = 255;
+    /** CR 903.8: {2} generico por vez que o comandante ja foi lancado da zona de comando. */
+    public static final int IMPOSTO_POR_LANCAMENTO = 2;
 
     private static final Set<ZoneType> ZONAS_PUBLICAS = EnumSet.of(ZoneType.Battlefield, ZoneType.Graveyard,
             ZoneType.Exile, ZoneType.Stack, ZoneType.Command, ZoneType.Ante, ZoneType.Flashback, ZoneType.Junkyard);
 
     private final Assentos assentos;
     private final Observador observador;
+    /**
+     * Por que o assento perdeu ({@code null} = nao sei). O {@code PlayerView} so diz QUE perdeu;
+     * o motivo mora no {@code PlayerOutcome} do modelo, e quem tem o {@code Game} e a {@link Partida}.
+     */
+    private final IntFunction<GameLossReason> motivoDe;
     /** Assento com prioridade agora, pelo ultimo {@code GameEventPlayerPriority}. */
     private Integer prioridade;
     /** Ids de {@code SpellAbilityView} que resolveram e ainda nao sairam da pilha. */
     private final Set<Integer> resolvidas = new HashSet<>();
+    /** Assentos cujo {@code PlayerLost} ja saiu: numa mesa de 3-4 a derrota sai na hora, nao so no fim. */
+    private final Set<Integer> eliminados = new HashSet<>();
 
     public Tradutor(Assentos assentos, Observador observador) {
+        this(assentos, observador, a -> null);
+    }
+
+    public Tradutor(Assentos assentos, Observador observador, IntFunction<GameLossReason> motivoDe) {
         this.assentos = assentos;
         this.observador = observador;
+        this.motivoDe = motivoDe;
     }
 
     public Integer prioridade() {
@@ -332,7 +347,9 @@ public final class Tradutor {
         v.blocking.addAll(combate.bloqueando.getOrDefault((long) c.getId(), List.of()));
         v.blockedBy.addAll(combate.bloqueadoPor.getOrDefault((long) c.getId(), List.of()));
         if (c.isCommander() && c.getOwner() != null) {
-            v.commanderTax = c.getOwner().getCommanderCast(c);
+            // O nosso commanderTax e a MANA a mais (commander::cast_tax: {2} por lancamento
+            // anterior, CR 903.8); o Forge guarda quantas vezes foi lancado da zona de comando.
+            v.commanderTax = IMPOSTO_POR_LANCAMENTO * c.getOwner().getCommanderCast(c);
         }
 
         if (e != null && mostraNumeros) {
@@ -505,8 +522,44 @@ public final class Tradutor {
     // Eventos: GameEvent do Forge -> MatchEvent
     // -----------------------------------------------------------------------
 
-    /** Zero ou mais eventos nossos para um evento do Forge. {@code gv} so e lido no fim da partida. */
+    /**
+     * Zero ou mais eventos nossos para um evento do Forge. {@code gv} e lido no fim da partida
+     * e para achar quem acabou de ser eliminado ({@link #eliminacoes}); pode ser {@code null}.
+     */
     public List<Evento> traduzir(GameEvent ev, GameView gv) {
+        final List<Evento> saida = traduzirSo(ev, gv);
+        if (!(ev instanceof GameEventGameOutcome)) {
+            eliminacoes(gv, saida);
+        }
+        return saida;
+    }
+
+    /**
+     * {@code PlayerLost} de quem perdeu desde o ultimo evento. O Forge nao tem evento de
+     * "jogador saiu": {@code Game.onPlayerLost} marca {@code hasLost} e tira as cartas dele do
+     * jogo (CR 800.4a) com eventos comuns de zona. Numa mesa de 3-4 a partida segue, e o nosso
+     * motor emite {@code PlayerLost} na hora ({@code turn::lose_game}); a mesa risca o assento
+     * por ele. Por isso a ponte olha o {@code hasLost} a cada evento traduzido.
+     */
+    private void eliminacoes(GameView gv, List<Evento> saida) {
+        if (gv != null && gv.getPlayers() != null) {
+            saida.addAll(novasEliminacoes(gv.getPlayers()));
+        }
+    }
+
+    /** Um {@code PlayerLost} por assento que perdeu e ainda nao foi avisado, na ordem dos assentos. */
+    List<Evento> novasEliminacoes(Iterable<PlayerView> jogadores) {
+        final List<Evento> out = new ArrayList<>();
+        for (PlayerView p : assentos.ordenar(jogadores)) {
+            final int a = assentos.de(p);
+            if (p.getHasLost() && eliminados.add(a)) {
+                out.add(new Evento.PlayerLost(a, motivoDaDerrota(motivoDe.apply(a))));
+            }
+        }
+        return out;
+    }
+
+    private List<Evento> traduzirSo(GameEvent ev, GameView gv) {
         final List<Evento> saida = new ArrayList<>();
         if (ev instanceof GameEventTurnBegan e) {
             saida.add(new Evento.TurnStart(Math.max(e.turnNumber(), 0), assento(e.turnOwner())));
@@ -717,7 +770,10 @@ public final class Tradutor {
         return Defensor.jogador(0);
     }
 
-    /** {@code PlayerLost} para cada perdedor (na ordem dos assentos) e {@code GameOver}. */
+    /**
+     * {@code PlayerLost} para cada perdedor (na ordem dos assentos) que ainda nao saiu no meio
+     * da partida ({@link #eliminacoes}), e {@code GameOver}.
+     */
     private void fimDeJogo(GameView gv, List<Evento> saida) {
         if (gv == null) {
             return;
@@ -728,11 +784,14 @@ public final class Tradutor {
             for (Entry<RegisteredPlayer, PlayerStatistics> e : o) {
                 final PlayerOutcome po = e.getValue() == null ? null : e.getValue().getOutcome();
                 final int a = assentos.de(e.getKey());
-                if (po != null && a >= 0 && !po.hasWon() && po.lossState != null) {
+                if (po != null && a >= 0 && !po.hasWon() && po.lossState != null && !eliminados.contains(a)) {
                     perdedores.put(a, motivoDaDerrota(po.lossState));
                 }
             }
-            perdedores.forEach((a, motivo) -> saida.add(new Evento.PlayerLost(a, motivo)));
+            perdedores.forEach((a, motivo) -> {
+                eliminados.add(a);
+                saida.add(new Evento.PlayerLost(a, motivo));
+            });
         }
         saida.add(new Evento.GameOver(resultado(gv)));
     }

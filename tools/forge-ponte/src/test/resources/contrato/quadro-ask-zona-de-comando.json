@@ -1,0 +1,23 @@
+{
+  "type": "ask",
+  "seq": 29,
+  "player": 1,
+  "prompt": "Adeliz, the Cinder Wind foi para o cemitério ou o exílio: devolver à zona de comando?",
+  "kind": "confirm",
+  "options": [
+    {
+      "index": 0,
+      "label": "Sim",
+      "objects": [],
+      "players": []
+    },
+    {
+      "index": 1,
+      "label": "Não",
+      "objects": [],
+      "players": []
+    }
+  ],
+  "timeoutMs": 600000,
+  "defaultIndex": 0
+}

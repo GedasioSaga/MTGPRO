@@ -18,7 +18,9 @@
         58,
         57
       ],
-      "players": []
+      "players": [
+        1
+      ]
     },
     {
       "index": 2,
@@ -26,7 +28,9 @@
       "objects": [
         58
       ],
-      "players": []
+      "players": [
+        1
+      ]
     },
     {
       "index": 3,
@@ -34,7 +38,9 @@
       "objects": [
         57
       ],
-      "players": []
+      "players": [
+        1
+      ]
     }
   ],
   "timeoutMs": 600000,

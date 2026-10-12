@@ -13,7 +13,9 @@ import forge.game.player.PlayerView;
 import forge.game.phase.PhaseType;
 import forge.game.spellability.SpellAbilityView;
 import forge.gamemodes.match.AbstractGuiGame;
+import forge.game.undo.UndoManager;
 import forge.gamemodes.match.input.Input;
+import forge.gamemodes.match.input.InputPassPriority;
 import forge.gui.FThreads;
 import forge.item.PaperCard;
 import forge.localinstance.skin.FSkinProp;
@@ -93,6 +95,7 @@ public final class GuiPonte extends AbstractGuiGame {
      * perguntava duas vezes a mesma coisa.
      */
     private String cenaDoUltimoPasse;
+    private boolean avisouDesfazer;
 
     GuiPonte(PlayerControllerHuman controlador, Game jogo, Player humano, Assentos assentos,
              Perguntas perguntas, Runnable antesDePerguntar, Cobertura cobertura, Paradas paradas) {
@@ -158,6 +161,9 @@ public final class GuiPonte extends AbstractGuiGame {
                 return;
             }
             final Input aberto = inputAberto();
+            if (aberto instanceof InputPassPriority) {
+                semDesfazer();
+            }
             final Cardapio c = entradas.montar(aberto);
             if (c == null || c.vazio()) {
                 feito.await(SEM_PERGUNTA_MS, TimeUnit.MILLISECONDS);
@@ -175,6 +181,26 @@ public final class GuiPonte extends AbstractGuiGame {
             final int escolhida = perguntarEAplicar(c, feito);
             // So o passe e lembrado: qualquer outra escolha muda o jogo (human.rs, Cena).
             cenaDoUltimoPasse = cena != null && escolhida == c.padrao ? cena : null;
+        }
+    }
+
+    /**
+     * Desliga o desfazer do Forge, que a mesa nao oferece (D7). Antes de TODA prioridade do
+     * humano o {@code PlayerControllerHuman} chama {@code UndoManager.checkpoint}, que copia o
+     * grafo inteiro do jogo ({@code GameMemento}) e guarda as duas ultimas copias. Medido numa mesa
+     * de Commander de 4 (12/10/2026, roteiro de 102 turnos, -Xmx768m): o histograma do heap no meio
+     * da partida trazia 726 mil {@code GameMemento$Node} e 622 mil {@code SeqSnap}; o vivo no fim era
+     * 383 MB e o pico de RSS 1.027 MB. Sem a copia, a MESMA partida (mesmos eventos): 295 MB e 738 MB,
+     * e 9% mais rapida. Aqui: {@code barrier} solta as copias guardadas, e {@code justRestored} faz o
+     * PROXIMO {@code checkpoint} voltar sem copiar (o mesmo atalho que o Forge usa logo depois de
+     * um desfazer). Se o Forge renomear o campo, a ponte so perde a economia.
+     */
+    private void semDesfazer() {
+        final UndoManager u = jogo.getUndoManager();
+        u.barrier("a mesa do MTGPRO não tem desfazer");
+        if (!Campos.escrever(u, "justRestored", true) && !avisouDesfazer) {
+            avisouDesfazer = true;
+            System.err.println("[ponte] nao consegui desligar o desfazer do Forge; segue com o custo de memoria");
         }
     }
 
@@ -642,21 +668,35 @@ public final class GuiPonte extends AbstractGuiGame {
         if (cobertura.naoTraduziu("atribuir dano de combate")) {
             avisar("o Forge pediu a distribuicao de dano de combate, que a ponte ainda nao traduz; usei a padrao");
         }
+        return danoPadrao(attacker, blockers, damage, defender);
+    }
+
+    /**
+     * A distribuicao padrao do Forge (a que o {@code VAssignCombatDamage} da tela propoe ao
+     * abrir): dano letal a cada bloqueador na ordem — 1 basta com toque mortal (CR 702.2c) —, e a
+     * sobra vai ao defensor com atropelar (CR 702.19c) ou ao ultimo bloqueador sem ele.
+     * Bloqueador ja com dano letal marcado leva 0: o dano dele nao muda nada.
+     */
+    static Map<CardView, Integer> danoPadrao(CardView attacker, List<CardView> blockers, int damage,
+                                             GameEntityView defender) {
         final Map<CardView, Integer> out = new LinkedHashMap<>();
-        int resta = damage;
+        final CardView.CardStateView estado = attacker == null ? null : attacker.getCurrentState();
+        // getKeywords() e null numa view que nunca recebeu palavra-chave (hasDeathtouch daria NPE).
+        final boolean comPalavras = estado != null && estado.getKeywords() != null;
+        final boolean toqueMortal = comPalavras && estado.hasDeathtouch();
+        final boolean atropelar = comPalavras && estado.hasTrample();
+        int resta = Math.max(damage, 0);
         for (CardView b : blockers) {
-            final int letal = Math.max(0, b.getCurrentState().getToughness() - b.getDamage());
-            final int d = Math.min(resta, Math.max(letal, resta > 0 ? 1 : 0));
+            final int letal = toqueMortal ? 1 : Math.max(0, b.getLethalDamage());
+            final int d = Math.min(resta, letal);
             out.put(b, d);
             resta -= d;
         }
         if (resta > 0) {
-            if (defender != null && attacker.getCurrentState().hasTrample()) {
+            if (blockers.isEmpty() || (defender != null && atropelar)) {
                 out.put(null, resta);
-            } else if (!blockers.isEmpty()) {
-                out.merge(blockers.get(blockers.size() - 1), resta, Integer::sum);
             } else {
-                out.put(null, resta);
+                out.merge(blockers.get(blockers.size() - 1), resta, Integer::sum);
             }
         }
         return out;

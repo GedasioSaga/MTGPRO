@@ -243,21 +243,37 @@ final class Entradas {
         if (aptas.isEmpty()) {
             return c;
         }
-        c.add("Atacar com tudo", ids(aptas), List.of(), () -> {
-            recolherAtacantes(inp, combate);
-            inp.selectButtonCancel(); // sem atacante declarado, o Cancel do Forge e o "Alpha Strike"
-            inp.selectButtonOK();
-            return true;
-        });
+        // Mesa de 3-4: todo rotulo diz CONTRA QUEM (o achado de human.rs::rotular, "Atacar com X"
+        // sem defensor numa mesa de quatro). Duelo: o oponente fica implicito, como antes.
+        final List<Player> jogadores = new ArrayList<>();
+        for (GameEntity d : defensores) {
+            if (d instanceof Player p) {
+                jogadores.add(p);
+            }
+        }
+        final boolean variosOponentes = jogadores.size() > 1;
+        for (Player alvo : variosOponentes ? jogadores : jogadores.subList(0, Math.min(1, jogadores.size()))) {
+            final String rotulo = variosOponentes ? "Atacar " + nomeDe(alvo) + " com tudo" : "Atacar com tudo";
+            c.add(rotulo, ids(aptas), List.of(assento(alvo)), () -> {
+                recolherAtacantes(inp, combate);
+                escolherDefensor(inp, alvo);
+                inp.selectButtonCancel(); // sem atacante declarado, o Cancel do Forge e o "Alpha Strike"
+                inp.selectButtonOK();
+                return true;
+            });
+        }
         final GameEntity primeiro = defensores.isEmpty() ? null : defensores.get(0);
         for (GameEntity d : defensores) {
             for (Card cr : aptas) {
                 if (!CombatUtil.canAttack(cr, d)) {
                     continue;
                 }
-                final String rotulo = d == primeiro ? "Atacar com " + nome(cr)
+                final String rotulo = d == primeiro && !variosOponentes ? "Atacar com " + nome(cr)
                         : "Atacar " + nomeDe(d) + " com " + nome(cr);
-                c.add(rotulo, List.of((long) cr.getId()), List.of(), () -> {
+                // Defensor jogador vai em players (o assento); planeswalker/batalha nao entra em
+                // objects, porque a mesa trata a uniao dos objects como "quem pode atacar".
+                final List<Integer> quem = d instanceof Player p ? List.of(assento(p)) : List.of();
+                c.add(rotulo, List.of((long) cr.getId()), quem, () -> {
                     recolherAtacantes(inp, combate);
                     escolherDefensor(inp, d);
                     final boolean ok = inp.selectCard(cr, null, null);
@@ -491,6 +507,12 @@ final class Entradas {
         final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt()), "confirm");
         final GuiPonte.Botoes b = gui.botoes();
         botoes(c, inp, Textos.botao(b.rotulo1()), Textos.botao(b.rotulo2()));
+        // Comandante indo para cemiterio/exilio (CR 903.9a, acao de estado) ou mao/grimorio
+        // (903.9b, substituicao): o padrao seguro e DEVOLVER a zona de comando. O "Nao" de sempre
+        // perderia o comandante a um prazo estourado — e e o que a IA do Forge escolhe.
+        if (Textos.perguntaDeZonaDeComando(gui.ultimoPrompt()) && b.habilitado1()) {
+            c.padrao = 0;
+        }
         return c;
     }
 

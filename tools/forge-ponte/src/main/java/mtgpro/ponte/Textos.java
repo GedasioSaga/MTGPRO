@@ -38,6 +38,20 @@ final class Textos {
             regra("^(.+), you have won the coin toss\\.$", "$1, você ganhou no cara ou coroa."),
             regra("^(.+), you have lost the coin toss\\.$", "$1, você perdeu no cara ou coroa."),
             regra("^Would you like to play or draw\\?$", "Você quer jogar primeiro ou comprar?"),
+            // lblWhoWouldYouLiketoStartthisGame (mesa de 3-4: quem ganhou o sorteio escolhe quem comeca)
+            regra("^Who would you like to start this game\\?$", "Quem começa a partida?"),
+            // Commander: CR 903.9a (acao de estado, GameAction.stateBasedAction_Commander) e 903.9b
+            // (substituicao do "Commander Effect", Player.createCommanderEffect)
+            regra("^(.+): If a commander is in a graveyard or in exile and that card was put into that zone "
+                    + "since the last time state-based actions were checked, its owner may put it into the command zone\\.$",
+                    "$1 foi para o cemitério ou o exílio: devolver à zona de comando?"),
+            regra("^If a commander would be put into its owner's hand or library from anywhere, its owner may put it "
+                    + "into the command zone instead\\.$",
+                    "Um comandante que iria para a mão ou o grimório do dono pode ir para a zona de comando no lugar."),
+            // lblApplyCardReplacementEffectToCardConfirm / lblApplyReplacementEffectOfCardConfirm
+            regra("^Apply replacement effect of Commander Effect to (.+)\\?$", "Mandar $1 para a zona de comando?"),
+            regra("^Apply replacement effect of (.+) to (.+)\\?$", "Aplicar o efeito de substituição de $1 a $2?"),
+            regra("^Apply replacement effect of (.+)\\?$", "Aplicar o efeito de substituição de $1?"),
             // lblDoyouWantShuffleTheLibrary / lblPutCardOnTopOrBottomLibrary
             regra("^Do you want to shuffle the library\\?$", "Quer embaralhar o grimório?"),
             regra("^Put (.+) on the top or bottom of your library\\?$", "Colocar $1 no topo ou no fundo do grimório?"),
@@ -132,6 +146,18 @@ final class Textos {
             }
         }
         return l;
+    }
+
+    /**
+     * A pergunta e "mandar o comandante para a zona de comando?" (CR 903.9a/b), no texto original
+     * do Forge (en-US). Nela o padrao seguro e o Sim: o Nao perde o comandante.
+     */
+    static boolean perguntaDeZonaDeComando(String promptDoForge) {
+        if (promptDoForge == null) {
+            return false;
+        }
+        return promptDoForge.contains("may put it into the command zone")
+                || promptDoForge.contains("Apply replacement effect of Commander Effect");
     }
 
     /** Rotulo de botao do Forge; desconhecido volta igual. */

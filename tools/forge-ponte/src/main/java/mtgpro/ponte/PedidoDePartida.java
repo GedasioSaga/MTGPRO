@@ -32,8 +32,8 @@ public record PedidoDePartida(String formato, long semente, long prazoRespostaMs
     public static final String CONSTRUIDO = "constructed";
     public static final String COMANDANTE = "commander";
     static final int MIN_ASSENTOS = 2;
-    /** Fase 2: duelo. A mesa de 3-4 com o Forge e a Fase 4. */
-    static final int MAX_ASSENTOS = 2;
+    /** Fase 4: mesa de ate 4, em construido ou Commander (o mesmo teto do motor MTGPRO). */
+    static final int MAX_ASSENTOS = 4;
 
     public record Linha(String nome, int quantidade) { }
 
@@ -107,7 +107,7 @@ public record PedidoDePartida(String formato, long semente, long prazoRespostaMs
             p.add("format desconhecido: " + formato + " (use constructed ou commander)");
         }
         if (assentos.size() < MIN_ASSENTOS || assentos.size() > MAX_ASSENTOS) {
-            p.add("a Fase 2 joga duelo: seats precisa ter " + MIN_ASSENTOS + " assentos, veio " + assentos.size());
+            p.add("seats precisa ter de " + MIN_ASSENTOS + " a " + MAX_ASSENTOS + " assentos, veio " + assentos.size());
         }
         if (humanos().size() > 1) {
             p.add("no maximo 1 assento humano por partida");

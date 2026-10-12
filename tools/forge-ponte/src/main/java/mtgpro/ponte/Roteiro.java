@@ -257,25 +257,43 @@ final class Roteiro {
         }
     }
 
-    /** Ataque: toda criatura que o cardapio oferece contra o defensor principal. Bloqueio: um par por bloqueador. */
+    /**
+     * Ataque: toda criatura que o cardapio oferece contra um jogador, espalhadas pelos oponentes
+     * em rodizio (mesa de 3-4: cada criatura num defensor diferente, o caso que so o par a par
+     * expressa). Bloqueio: um par por bloqueador.
+     */
     private String pares(Quadro.Ask a) {
         final JsonArray pares = new JsonArray();
-        final int oponente = a.player() == 0 ? 1 : 0;
         if ("attack".equals(a.kind())) {
+            // criatura -> oponentes que ela pode atacar, na ordem do cardapio
+            final Map<Long, List<Integer>> alvos = new LinkedHashMap<>();
+            final Set<Integer> oponentes = new java.util.TreeSet<>();
             for (Opcao o : a.options()) {
-                if (o.label().startsWith("Atacar com ") && !o.label().equals("Atacar com tudo") && o.objects().size() == 1) {
-                    final JsonArray par = new JsonArray();
-                    par.add(o.objects().get(0));
-                    final JsonObject d = new JsonObject();
-                    d.addProperty("Player", oponente);
-                    par.add(d);
-                    pares.add(par);
+                if (o.label().startsWith("Atacar ") && !o.label().endsWith(" com tudo") && o.objects().size() == 1
+                        && o.players().size() == 1) {
+                    alvos.computeIfAbsent(o.objects().get(0), k -> new ArrayList<>()).add(o.players().get(0));
+                    oponentes.add(o.players().get(0));
                 }
+            }
+            final List<Integer> rodizio = new ArrayList<>(oponentes);
+            int i = 0;
+            for (Map.Entry<Long, List<Integer>> e : alvos.entrySet()) {
+                final int preferido = rodizio.get(i++ % rodizio.size());
+                final int defensor = e.getValue().contains(preferido) ? preferido : e.getValue().get(0);
+                final JsonArray par = new JsonArray();
+                par.add(e.getKey());
+                final JsonObject d = new JsonObject();
+                d.addProperty("Player", defensor);
+                par.add(d);
+                pares.add(par);
             }
             if (pares.isEmpty()) {
                 return null;
             }
             exercitar("atacar");
+            if (oponentes.size() > 1 && alvos.size() > 1) {
+                exercitar("atacarVarios");
+            }
             return "{\"type\":\"attack\",\"seq\":" + a.seq() + ",\"assignments\":" + pares + "}";
         }
         if ("block".equals(a.kind())) {

@@ -1,0 +1,9 @@
+{
+  "type": "attack",
+  "seq": 14,
+  "assignments": [
+    [212, {"Player": 2}],
+    [230, {"Planeswalker": 311}],
+    [231, {"Player": 3}]
+  ]
+}

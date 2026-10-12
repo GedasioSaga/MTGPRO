@@ -72,11 +72,30 @@ public class ContratoPerguntasTest {
                     o(0, "Devolver Shock ao fundo (1 de 1)", List.of(23L), List.of()),
                     o(1, "Devolver Mountain ao fundo (1 de 1)", List.of(41L), List.of()),
                     o(2, "Escolher automaticamente")), PRAZO, 2)},
+            // Duelo: o oponente fica implicito no rotulo, mas vai em players (Fase 4).
             {"quadro-ask-atacantes.json", new Quadro.Ask(18, 0, "Declarar atacantes", "attack", List.of(
                     o(0, "Não atacar"),
-                    o(1, "Atacar com tudo", List.of(58L, 57L), List.of()),
-                    o(2, "Atacar com Raging Goblin", List.of(58L), List.of()),
-                    o(3, "Atacar com Raging Goblin", List.of(57L), List.of())), PRAZO, 0)},
+                    o(1, "Atacar com tudo", List.of(58L, 57L), List.of(1)),
+                    o(2, "Atacar com Raging Goblin", List.of(58L), List.of(1)),
+                    o(3, "Atacar com Raging Goblin", List.of(57L), List.of(1))), PRAZO, 0)},
+            // Mesa de 4 (Fase 4): todo rotulo diz contra quem; jogador em players, planeswalker so no rotulo
+            // (fora de objects: a mesa trata a uniao dos objects como "quem pode atacar").
+            {"quadro-ask-atacantes-mesa4.json", new Quadro.Ask(14, 1, "Declarar atacantes", "attack", List.of(
+                    o(0, "Não atacar"),
+                    o(1, "Atacar Forge 3 com tudo", List.of(212L, 230L), List.of(2)),
+                    o(2, "Atacar Forge 4 com tudo", List.of(212L, 230L), List.of(3)),
+                    o(3, "Atacar Forge 1 com tudo", List.of(212L, 230L), List.of(0)),
+                    o(4, "Atacar Forge 3 com Aether Adept", List.of(212L), List.of(2)),
+                    o(5, "Atacar Forge 4 com Aether Adept", List.of(212L), List.of(3)),
+                    o(6, "Atacar Forge 1 com Aether Adept", List.of(212L), List.of(0)),
+                    o(7, "Atacar Forge 3 com Adeliz, the Cinder Wind", List.of(230L), List.of(2)),
+                    o(8, "Atacar Forge 4 com Adeliz, the Cinder Wind", List.of(230L), List.of(3)),
+                    o(9, "Atacar Forge 1 com Adeliz, the Cinder Wind", List.of(230L), List.of(0)),
+                    o(10, "Atacar Chandra, Torch of Defiance com Adeliz, the Cinder Wind", List.of(230L), List.of())),
+                    PRAZO, 0)},
+            {"quadro-ask-zona-de-comando.json", new Quadro.Ask(29, 1,
+                    "Adeliz, the Cinder Wind foi para o cemitério ou o exílio: devolver à zona de comando?", "confirm",
+                    List.of(o(0, "Sim"), o(1, "Não")), PRAZO, 0)},
             {"quadro-ask-bloqueadores.json", new Quadro.Ask(22, 0, "Declarar bloqueadores", "block", List.of(
                     o(0, "Não bloquear"),
                     o(1, "Bloquear Llanowar Elves com Goblin Piker", List.of(13L, 82L), List.of()),
@@ -154,6 +173,10 @@ public class ContratoPerguntasTest {
                 List.of(Par.de(58L, Defensor.jogador(1)), Par.de(57L, Defensor.jogador(1)))));
         assertEquals(ler("quadro-answer-bloqueio.json"), new Comando.Bloqueio(22, List.of(Par.de(13L, 82L))));
         assertEquals(ler("quadro-answer-conceder.json"), new Comando.Conceder());
+        // Mesa de 4: cada criatura num defensor (jogador do assento 2 e 3, planeswalker por id).
+        assertEquals(ler("quadro-answer-ataque-mesa4.json"), new Comando.Ataque(14, List.of(
+                Par.de(212L, Defensor.jogador(2)), Par.de(230L, Defensor.planeswalker(311)),
+                Par.de(231L, Defensor.jogador(3)))));
         final Comando s = ler("quadro-start.json");
         assertTrue(s instanceof Comando.Start, String.valueOf(s));
         final PedidoDePartida p = ((Comando.Start) s).pedido();
@@ -171,7 +194,7 @@ public class ContratoPerguntasTest {
 
     @Test
     public void trechosReaisDosRoteiros() throws IOException {
-        for (String arquivo : List.of("roteiro-humano-asks.jsonl", "roteiro-dialogos-asks.jsonl")) {
+        for (String arquivo : List.of("roteiro-humano-asks.jsonl", "roteiro-dialogos-asks.jsonl", "roteiro-commander-asks.jsonl")) {
             final List<String> linhas = Files.readAllLines(PASTA.resolve(arquivo), StandardCharsets.UTF_8);
             final Set<String> tipos = new HashSet<>();
             long seqAnterior = 0;
