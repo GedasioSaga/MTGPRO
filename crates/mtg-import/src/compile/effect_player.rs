@@ -13,7 +13,7 @@ use mtg_core::ir::{
     ZoneScope,
 };
 
-use crate::parse::{parse_mana_cost, Parsed};
+use crate::parse::{parse_mana_cost, Parsed, Unsupported};
 
 use super::amount::{parse_amount, parse_card_count, parse_card_filter, split_count};
 use super::effect;
@@ -23,6 +23,7 @@ use super::selector::{
     parse_filter_phrase, parse_player_phrase, parse_selector_phrase, push_player_count_antecedent,
 };
 use super::targets::Targets;
+use super::text::trim_for_reason;
 
 /// Sujeitos de jogador reconhecidos na ABERTURA de uma frase.
 ///
@@ -657,6 +658,18 @@ pub(super) fn surveil(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed
 pub(super) fn sacrifice(player: PlayerRef, rest: &str, _t: &mut Targets) -> Parsed<Option<Effect>> {
     for verb in ["sacrifices ", "sacrifice "] {
         if let Some(rest) = rest.strip_prefix(verb) {
+            // "sacrifice all creatures you control" (Death Pit Offering, Yukora):
+            // TODAS, não uma. Sem o ramo, "all" caía em `split_count` como
+            // quantidade ausente e a carta sacrificava uma criatura só. O
+            // conjunto é o dos permanentes que "você controla" — por isso só
+            // vale com sujeito "você" e com o dono dito na frase.
+            if let Some(phrase) = rest.strip_prefix("all ") {
+                let selector = parse_selector_phrase(phrase)?;
+                if player != PlayerRef::You || selector.owner_scope != Some(PlayerRef::You) {
+                    return Err(Unsupported::new(format!("sacrificar todos '{}'", trim_for_reason(phrase))));
+                }
+                return Ok(Some(Effect::SacrificeObject { target: ObjRef::All(selector) }));
+            }
             let (count, phrase) = split_sacrifice_count(rest);
             let filter = parse_filter_phrase(phrase)?;
             return Ok(Some(Effect::Sacrifice { player, count, filter: filter.filter }));

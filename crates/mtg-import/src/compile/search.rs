@@ -94,7 +94,7 @@ use crate::parse::{Parsed, Unsupported};
 
 use super::amount::{parse_amount, split_count};
 use super::effect::parse_sentence;
-use super::selector::parse_filter_phrase;
+use super::selector::{is_permanent_card_head, parse_filter_phrase, permanent_card_filter};
 use super::targets::Targets;
 use super::text::trim_for_reason;
 
@@ -582,6 +582,12 @@ pub(super) fn search_noun_phrase(rest: &str) -> Parsed<Filter> {
     };
     if parsed.owner.is_some() {
         return Err(Unsupported::new(format!("busca por '{}'", trim_for_reason(rest))));
+    }
+    // "permanent" vira `Any` no léxico (no campo todo objeto é permanente), mas
+    // na biblioteca "a Mercenary permanent card" (Rathi Assassin) NÃO pode
+    // devolver instantâneo nem feitiço.
+    if is_permanent_card_head(head) {
+        return Ok(Filter::And(vec![parsed.filter, permanent_card_filter()]));
     }
     Ok(parsed.filter)
 }

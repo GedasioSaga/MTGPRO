@@ -1188,10 +1188,15 @@ fn lander_token_searches_a_basic_land_onto_the_battlefield_tapped() {
     };
     match spec.abilities.as_slice() {
         [Ability::Activated(a)] => match &a.effect {
-            Effect::SearchLibrary { dest, .. } => {
-                assert_eq!(*dest, SearchDest::Battlefield { tapped: true });
-            }
-            other => panic!("esperava busca, veio {other:?}"),
+            // "then shuffle" faz parte da ficha: busca e depois embaralha.
+            Effect::Sequence(passos) => match passos.as_slice() {
+                [Effect::SearchLibrary { dest, .. }, Effect::ShuffleLibrary { player }] => {
+                    assert_eq!(*dest, SearchDest::Battlefield { tapped: true });
+                    assert_eq!(*player, PlayerRef::You);
+                }
+                other => panic!("esperava busca e embaralhar, veio {other:?}"),
+            },
+            other => panic!("esperava sequência, veio {other:?}"),
         },
         other => panic!("esperava uma ativada, veio {other:?}"),
     }

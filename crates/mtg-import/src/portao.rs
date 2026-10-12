@@ -557,7 +557,7 @@ pub fn markdown(res: &Resultado, commit: &str, segundos: f64) -> String {
 }
 
 fn corta(s: &str) -> String {
-    const LIMITE: usize = 900;
+    const LIMITE: usize = 3000;
     match s.char_indices().nth(LIMITE) {
         Some((i, _)) => format!("{}…", s.get(..i).unwrap_or_default()),
         None => s.to_string(),
@@ -773,27 +773,23 @@ mod tests {
         // linha nova sem dono reprova até alguém olhar a carta e pô-la num
         // lote com nota. Por veredito, porque cada um pede uma ação diferente:
         // - `forge-certo` é achado do compilador de oráculo que ninguém
-        //   consertou ainda (a preocupação da F3). Os de F1/F4/F2/F5 são
-        //   conhecidos e esperam o conserto no compilador, que nenhuma família
-        //   podia tocar; consertado um, a linha sai e o número aqui desce.
+        //   consertou ainda. Todos os das famílias F1/F4/F2/F5 foram
+        //   consertados no compilador (lote 2 da triagem) e as linhas saíram;
+        //   achado novo entra aqui com o conserto pendente, e o número sobe.
         // - `tradutor-errado` é o script do Forge que erra; não há o que
         //   consertar do nosso lado, a linha fica e conta contra a regra.
         // - `ambos-errados`: nenhum por ora.
         //
-        // F1: 4 forge-certo (Harsh Sustenance, Minions' Murmurs, Toil to
-        //     Renown no compilador; Duress na Lua) e 3 tradutor-errado
-        //     (Letter of Acceptance, Orzhov Locket, Psychic Symbiont).
-        // F4: 24 forge-certo, fichas "artifact/enchantment/land creature" que o
-        //     compilador grava com o tipo como subtipo.
-        // F2: 1 forge-certo (Rathi Assassin, "permanent card" fora do campo) e
-        //     5 tradutor-errado (Dune Mover, Myr Kinsmith, Prayer of Binding,
+        // F1: 3 tradutor-errado (Letter of Acceptance, Orzhov Locket, Psychic
+        //     Symbiont).
+        // F2: 5 tradutor-errado (Dune Mover, Myr Kinsmith, Prayer of Binding,
         //     Rend Spirit, 70,000 Light-Years from Home).
-        // F5: 1 forge-certo (Caltrops) e 1 tradutor-errado (Radiant Essence).
+        // F5: 1 tradutor-errado (Radiant Essence).
         // F3: 2 tradutor-errado (Evasive Maneuvers, Rage-Scarred Berserker:
         //     alvo sem o controlador que o oráculo pede).
-        const FICHAS_F4: usize = 24;
+        // Lote 2: 1 tradutor-errado (Bloodhall Ooze: script sem o "you may").
         // (lote, forge-certo, tradutor-errado)
-        const LOTES: &[(&str, usize, usize)] = &[("F1", 4, 3), ("F4", FICHAS_F4, 0), ("F2", 1, 5), ("F5", 1, 1), ("F3", 0, 2)];
+        const LOTES: &[(&str, usize, usize)] = &[("F1", 0, 3), ("F2", 0, 5), ("F5", 0, 1), ("F3", 0, 2), ("2", 0, 1)];
         let forge_certo_esperado: usize = LOTES.iter().map(|l| l.1).sum();
         let tradutor_errado_esperado: usize = LOTES.iter().map(|l| l.2).sum();
         let t = Triagens::embutida().unwrap();
@@ -805,13 +801,7 @@ mod tests {
         );
         assert_eq!(com_veredito(&VereditoTriagem::TradutorErrado), tradutor_errado_esperado, "tradutor-errado fora dos lotes");
         assert_eq!(t.len(), forge_certo_esperado + tradutor_errado_esperado, "triagem com linha fora dos lotes");
-        let linhas = mapa::ler_triagem(mapa::TRIAGEM).unwrap();
-        let do_lote_f4 = linhas
-            .iter()
-            .filter(|l| l.peca == "API:Token" && l.veredito == VereditoTriagem::ForgeCerto && l.nota.contains("com subtipo"))
-            .count();
-        assert_eq!(do_lote_f4, FICHAS_F4, "o lote F4 mudou: confira se o compilador já conserta o tipo da ficha");
-        for nome in ["Rathi Assassin", "Caltrops", "Radiant Essence", "Evasive Maneuvers", "Rage-Scarred Berserker"] {
+        for nome in ["Radiant Essence", "Evasive Maneuvers", "Rage-Scarred Berserker"] {
             assert!(t.de(nome).is_some(), "lote embutido sem {nome} (busca por nome normalizado)");
         }
         let com = Triagens::de_texto("Lava Axe\tValid:Planeswalker\tforge-certo\t2026-10-12\tnota\n").unwrap();

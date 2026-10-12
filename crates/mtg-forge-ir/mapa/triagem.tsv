@@ -7,51 +7,20 @@
 # Lote 1 (12/10/2026): as 14 divergências da Fase 1 eram bugs do compilador de oráculo (Blood Pact, Harrowing Journey, Painful Lesson,
 # Kiss of the Amesha, Vault Plunderer, Broken Wings, Return to the Earth, Make Your Move, Lava Axe, Acolyte of Aclazotz, Ahriman,
 # Thraxodemon, Slagdrill Scrapper, Ice Cream Kitty). Foram consertados no compilador e as linhas saíram daqui: as cartas passaram a ser IGUAIS no N1.
+# Lote 2 (12/10/2026): os achados do compilador das famílias F1/F2/F4/F5 também foram consertados (ficha "artifact creature" com o tipo como subtipo,
+# X de "where X is" lido como X pago, "sacrifice all", "permanent card" fora do campo, "tapped" em lista, Caltrops, Duress na Lua) e as linhas saíram.
+Bloodhall Ooze	API:PutCounter	tradutor-errado	2026-10-12	script do Forge sem OptionalDecider nos dois gatilhos de upkeep: o oráculo diz "you may put a +1/+1 counter", a tradução põe o marcador sempre
 # Lote F1 (12/10/2026, família dano/vida/descarte/mana na Fase 3):
-Harsh Sustenance	Cnt:Valid	forge-certo	2026-10-12	compilador lê o X do dano como X pago; o oráculo define X como o número de criaturas que você controla (o ganho de vida ele acerta)
-Minions' Murmurs	Cnt:Valid	forge-certo	2026-10-12	compilador lê o X da compra como X pago; o oráculo define X como o número de criaturas que você controla (a perda de vida ele acerta)
-Toil to Renown	Cnt:Valid	forge-certo	2026-10-12	compilador aplica "tapped" só ao artefato; o oráculo diz "tapped artifact, creature, and land" (as três vezes)
 Letter of Acceptance	API:Mana	tradutor-errado	2026-10-12	script do Forge omite o {T} no custo de "{2}, {T}, Sacrifice: Draw a card"; tradução fiel ao script, script errado
 Orzhov Locket	API:Mana	tradutor-errado	2026-10-12	script do Forge omite o {T} no custo de "{W/B}x4, {T}, Sacrifice: Draw two cards"; tradução fiel ao script, script errado
 Psychic Symbiont	API:Discard	tradutor-errado	2026-10-12	script do Forge compra antes do descarte do oponente; o oráculo descarta primeiro (sem efeito em jogo, mas a ordem impressa é outra)
-Duress	API:Discard	forge-certo	2026-10-12	a Lua curada faz o OPONENTE escolher a carta (Discard com filtro); o oráculo manda revelar a mão e VOCÊ escolher
-# Lote F4 (12/10/2026): ficha "<subtipo> artifact/enchantment/land creature". O compilador (create_token, compile/effect_object.rs)
-# guarda o tipo de carta como SUBTIPO ("Thopter Artifact", types [Creature]): a ficha não é artefato/encantamento/terreno na mesa.
-# O Forge diz o tipo certo. Conferido carta a carta: corrigido só esse campo na referência, as duas formas ficam iguais.
-# Achado para o compilador; quando ele for consertado, estas linhas saem (o portão as lista em "triagem sem uso").
-Aspiring Aeronaut	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
-Aviation Pioneer	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
-Chatterstorm and Awaken the Woods	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Forest Dryad terreno como Creature com subtipo Land
-Cogworker's Puzzleknot	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Servo artefato como Creature com subtipo Artifact
-Envoy of Okinec Ahau	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Gnome artefato como Creature com subtipo Artifact
-Experimental Aviator	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
-Flamewright	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Construct artefato como Creature com subtipo Artifact
-Ghirapur Gearcrafter	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
-Glimmerburst	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Glimmer encantamento como Creature com subtipo Enchantment
-Legion Extruder	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Golem artefato como Creature com subtipo Artifact (não serve de sacrifício de artefato)
-Mass Production	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Soldier artefato como Creature com subtipo Artifact
-Master's Call	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Myr artefato como Creature com subtipo Artifact
-Mechanized Ninja Cavalry	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Robot artefato como Creature com subtipo Artifact
-Nimble Thopterist	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
-Nuisance Engine	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Pest artefato como Creature com subtipo Artifact
-Oltec Cloud Guard	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Gnome artefato como Creature com subtipo Artifact
-Pia and Kiran Nalaar	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact (não serve de sacrifício de artefato)
-Renowned Weaver	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Spider encantamento como Creature com subtipo Enchantment
-Spawning Pit	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Spawn artefato como Creature com subtipo Artifact
-Servo Exhibition	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Servo artefato como Creature com subtipo Artifact
-Thopter Foundry	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
-Tinker's Tote	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Gnome artefato como Creature com subtipo Artifact
-Tunnel Surveyor	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Glimmer encantamento como Creature com subtipo Enchantment
-Whirlermaker	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
 # Lote F2 (família zona, 12/10/2026).
-Rathi Assassin	Valid:Permanent[carta]	forge-certo	2026-10-12	"Mercenary permanent card": o compilador lê "permanent card" fora do campo como Any (aceitaria instantâneo/feitiço); a tradução exclui os dois. No N2 a diferença aparece só pela ordem das habilidades (Forge lista a busca primeiro)
 Dune Mover	API:ChangeZone[Library>Library]	tradutor-errado	2026-10-12	"you may search" sem OptionalDecider no script: a tradução procura podendo não achar e embaralha sempre; o compilador faz o gatilho opcional (recusar não embaralha), que é a regra
 Myr Kinsmith	API:ChangeZone[Library>Hand]	tradutor-errado	2026-10-12	mesmo caso de Dune Mover: "you may search" sem OptionalDecider, a tradução embaralha mesmo quando o jogador não quer procurar
 Prayer of Binding	Duration:UntilHostLeavesPlay	tradutor-errado	2026-10-12	o oráculo atual diz "up to one target"; o script ainda pede exatamente um alvo (sem TargetMin 0), e a tradução segue o script
 Rend Spirit	Prop:<subtipo>	tradutor-errado	2026-10-12	"target Spirit" é qualquer permanente com o subtipo (CR 205.3); o script restringe a criatura. Só difere com permanente tribal não-criatura
 70,000 Light-Years from Home	API:ChangeZone[Library>Battlefield]	tradutor-errado	2026-10-12	o oráculo põe o terreno na MÃO; o script põe no campo virado (forma de Path to Exile). A tradução segue o script
 # Lote F5 (família gatilhos/estáticas/substituições, 12/10/2026).
-Caltrops	T:Attacks	forge-certo	2026-10-12	o compilador causa o dano na propria Caltrops (SelfObject); o oraculo manda causar no atacante (it = a criatura que ataca), como o Forge
 Radiant Essence	Cond:IsPresent	tradutor-errado	2026-10-12	o script do Forge pede criatura preta do oponente (Creature.OppCtrl+Black); o oraculo diz permanente preto
 # Lote F3 (12/10/2026): script do Forge sem o controlador no alvo; o oráculo diz "you control". A tradução é fiel ao script, o script é que erra.
 Evasive Maneuvers	API:Pump	tradutor-errado	2026-10-12	ValidTgts$ do Forge é Creature.blocking sem YouCtrl; o oráculo pede criatura bloqueadora que VOCÊ controla

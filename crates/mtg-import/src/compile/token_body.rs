@@ -236,15 +236,20 @@ pub(super) fn predefined(name: &str) -> Option<TokenSpec> {
                     Cost::Tap,
                     Cost::Sacrifice(1, Filter::IsSelf),
                 ]),
-                Effect::SearchLibrary {
-                    count: Value::c(1),
-                    filter: Filter::And(vec![
-                        Filter::HasSupertype(Supertype::Basic),
-                        Filter::HasType(CardType::Land),
-                    ]),
-                    player: PlayerRef::You,
-                    dest: SearchDest::Battlefield { tapped: true },
-                },
+                // O "then shuffle" do texto é parte do efeito: sem ele a ficha
+                // buscava e deixava a biblioteca na ordem (o Forge embaralha).
+                Effect::Sequence(vec![
+                    Effect::SearchLibrary {
+                        count: Value::c(1),
+                        filter: Filter::And(vec![
+                            Filter::HasSupertype(Supertype::Basic),
+                            Filter::HasType(CardType::Land),
+                        ]),
+                        player: PlayerRef::You,
+                        dest: SearchDest::Battlefield { tapped: true },
+                    },
+                    Effect::ShuffleLibrary { player: PlayerRef::You },
+                ]),
                 "{2}, {T}, Sacrifice this artifact: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.",
             )],
         ),

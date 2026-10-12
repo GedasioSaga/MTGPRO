@@ -2,3 +2,15 @@
 # O sync recusa a carta pelo Forge mesmo com todas as regras liberadas, com o motivo escrito aqui.
 # Formato: nome<TAB>motivo<TAB>AAAA-MM-DD. Linha com # é comentário; linha malformada é erro.
 # Só nome de carta e motivo escrito por nós: nada do Forge.
+Letter of Acceptance	script do Forge omite o {T} no custo da habilidade de comprar carta (triagem.tsv)	2026-10-12
+Orzhov Locket	script do Forge omite o {T} no custo da habilidade de comprar duas cartas (triagem.tsv)	2026-10-12
+Psychic Symbiont	script do Forge compra antes do descarte do oponente; o oráculo descarta primeiro (triagem.tsv)	2026-10-12
+Dune Mover	script do Forge sem OptionalDecider: a busca não é opcional como no oráculo (triagem.tsv)	2026-10-12
+Myr Kinsmith	script do Forge sem OptionalDecider: a busca não é opcional como no oráculo (triagem.tsv)	2026-10-12
+Bloodhall Ooze	script do Forge sem OptionalDecider: o marcador entra sempre, o oráculo diz you may (triagem.tsv)	2026-10-12
+Prayer of Binding	script do Forge pede exatamente um alvo; o oráculo atual diz up to one target (triagem.tsv)	2026-10-12
+Rend Spirit	script do Forge restringe o alvo a criatura; o oráculo diz qualquer permanente com o subtipo (triagem.tsv)	2026-10-12
+70,000 Light-Years from Home	script do Forge põe o terreno no campo virado; o oráculo põe na mão (triagem.tsv)	2026-10-12
+Radiant Essence	script do Forge pede criatura preta do oponente; o oráculo diz permanente preto (triagem.tsv)	2026-10-12
+Evasive Maneuvers	script do Forge sem o controlador no alvo; o oráculo pede criatura que você controla (triagem.tsv)	2026-10-12
+Rage-Scarred Berserker	script do Forge sem o controlador no alvo; o oráculo pede criatura que você controla (triagem.tsv)	2026-10-12

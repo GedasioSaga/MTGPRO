@@ -7,7 +7,7 @@
 //! Palavra-chave nova = uma função aqui + uma linha em `KEYWORD_RULES`. Se ela
 //! for exata e sem parâmetro, o lugar é o `match` de [`simple`].
 
-use mtg_core::ir::{Cost, Keyword};
+use mtg_core::ir::{Cost, Filter, Keyword, PlayerRef};
 
 use crate::parse::{parse_mana_cost, parse_word_number};
 
@@ -177,7 +177,21 @@ pub(super) fn cost_parametric(s: &str) -> Option<Keyword> {
 /// "enchant creature"
 pub(super) fn enchant(s: &str) -> Option<Keyword> {
     let what = s.strip_prefix("enchant ")?;
-    parse_filter_phrase(what).ok().map(|f| Keyword::Enchant(Box::new(f.filter)))
+    let parsed = parse_filter_phrase(what).ok()?;
+    // "enchant creature you control" (Inferno Fist, Dying Wish): o dono dito na
+    // frase é parte do que a aura aceita encantar. Jogá-lo fora deixava a aura
+    // presa à criatura do oponente (e "an opponent controls", Betrayal, à sua).
+    // `ControlledBy` é avaliado contra o controlador da aura
+    // (`sba::aura_attachment_legal`); outro dono não tem forma no filtro e a
+    // carta fica de fora.
+    let filter = match parsed.owner {
+        None => parsed.filter,
+        Some(owner @ (PlayerRef::You | PlayerRef::Opponents)) => {
+            Filter::And(vec![parsed.filter, Filter::ControlledBy(owner)])
+        }
+        Some(_) => return None,
+    };
+    Some(Keyword::Enchant(Box::new(filter)))
 }
 
 /// "annihilator 2"

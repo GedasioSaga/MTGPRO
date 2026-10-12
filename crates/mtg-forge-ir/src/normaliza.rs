@@ -30,6 +30,9 @@
 //!    `Or[And[C,Atk], And[C,Blk]]` num e `And[C, Or[Atk,Blk]]` no outro (medido:
 //!    11 das 25 divergências da primeira rodada do portão). Acima de
 //!    [`LIMITE_DNF`] termos a expansão não é feita (fica a forma da regra 3).
+//! 7. `art_key` (imagem da ficha) vira `null`: só o cliente a lê.
+//! 8. Listas de palavras-chave (`keywords`, `GrantKeywords`) em ordem canônica:
+//!    é um conjunto, e o oráculo e o script citam as mesmas em ordens diferentes.
 use mtg_core::card::Ability;
 use mtg_core::ir::{Effect, TargetSpec};
 use serde_json::{Map, Value};
@@ -56,10 +59,11 @@ pub fn canonica(abilities: &[Ability], spell_effect: Option<&Effect>, spell_targ
     Value::Object(raiz).to_string()
 }
 
-/// Só a regra 1 (campos de exibição zerados), sem mexer em estrutura. É o que
-/// a bancada do N2 usa: ela roda o IR DE VERDADE no motor, então não pode
-/// achatar nem reordenar nada — só tirar o texto, que viraria diferença de
-/// log sem ser diferença de jogo.
+/// As regras 1 e 7 (campos de exibição zerados, lista de palavras-chave em
+/// ordem canônica), sem mexer em estrutura. É o que a bancada do N2 usa: ela
+/// roda o IR DE VERDADE no motor, então não pode achatar nem reordenar efeito
+/// — só tirar o texto e a imagem, que viram diferença de estado sem ser
+/// diferença de jogo, e igualar a ordem de um conjunto.
 pub fn zerar_exibicao(v: Value) -> Value {
     match v {
         Value::Array(itens) => Value::Array(itens.into_iter().map(zerar_exibicao).collect()),
@@ -69,11 +73,30 @@ pub fn zerar_exibicao(v: Value) -> Value {
                 .map(|(k, v)| {
                     let v = zerar_exibicao(v);
                     let v = if EXIBICAO.contains(&k.as_str()) && v.is_string() { Value::String(String::new()) } else { v };
+                    let v = exibicao_e_conjuntos(&k, v);
                     (k, v)
                 })
                 .collect(),
         ),
         outro => outro,
+    }
+}
+
+/// Regras 7 e 8 para um campo já normalizado por dentro.
+///
+/// 7. `art_key` (imagem da ficha) vira `null`: só o cliente a lê, e a ficha
+///    curada em Lua a traz enquanto a do Forge não tem de onde tirá-la.
+/// 8. Lista de palavras-chave concedidas em ordem canônica: o conjunto é o que
+///    vale ("has hexproof and haste" × `K:Haste | K:Hexproof`); a ordem em que
+///    o texto as cita não muda o jogo.
+fn exibicao_e_conjuntos(chave: &str, v: Value) -> Value {
+    match (chave, v) {
+        ("art_key", _) => Value::Null,
+        ("keywords" | "GrantKeywords", Value::Array(mut itens)) => {
+            itens.sort_by_cached_key(|x| x.to_string());
+            Value::Array(itens)
+        }
+        (_, v) => v,
     }
 }
 
@@ -92,6 +115,7 @@ fn normalizar_objeto(campos: Map<String, Value>) -> Value {
         let v = normalizar(v);
         let v = match k.as_str() {
             c if EXIBICAO.contains(&c) && v.is_string() => Value::String(String::new()),
+            "art_key" | "keywords" | "GrantKeywords" => exibicao_e_conjuntos(&k, v),
             "Sequence" => return sequencia(v),
             "And" => return conjunto(v, "And"),
             "Or" => return conjunto(v, "Or"),
@@ -284,6 +308,30 @@ mod tests {
         assert_eq!(zerada, ativada(Effect::Sequence(vec![Effect::Sequence(vec![compra(1)]), Effect::Nothing]), ""));
         // Par diferente continua diferente.
         assert_ne!(zerar_exibicao(json(&ativada(compra(1), "a"))), zerar_exibicao(json(&ativada(compra(2), "a"))));
+    }
+
+    #[test]
+    fn regras_7_e_8_imagem_some_e_palavras_chave_sao_conjunto() {
+        use mtg_core::ir::{Duration, TokenSpec};
+        let ficha = |art: Option<&str>, k: Vec<Keyword>| Effect::CreateToken {
+            spec: TokenSpec { name: "Servo".into(), keywords: k, art_key: art.map(str::to_string), ..Default::default() },
+            count: V::Const(1),
+            controller: PlayerRef::You,
+        };
+        let voa_e_vigia = vec![Keyword::Flying, Keyword::Vigilance];
+        let vigia_e_voa = vec![Keyword::Vigilance, Keyword::Flying];
+        assert_eq!(
+            so_efeito(&ficha(Some("Servo"), voa_e_vigia.clone())),
+            so_efeito(&ficha(None, vigia_e_voa.clone()))
+        );
+        let conceder = |k: Vec<Keyword>| Effect::GrantKeywords {
+            target: ObjRef::SelfObject,
+            keywords: k,
+            duration: Duration::EndOfTurn,
+        };
+        assert_eq!(so_efeito(&conceder(voa_e_vigia.clone())), so_efeito(&conceder(vigia_e_voa)));
+        // Conjunto diferente (uma palavra a menos) continua diferente.
+        assert_ne!(so_efeito(&conceder(voa_e_vigia)), so_efeito(&conceder(vec![Keyword::Flying])));
     }
 
     #[test]
