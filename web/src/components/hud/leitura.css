@@ -1,0 +1,305 @@
+/*
+ * A aba "Leitura" na pele moderna (12/10/2026). Ver `StatsPanel.tsx`.
+ *
+ * O vidro é da célula do dock (`dock.css`); aqui só forma e hierarquia.
+ * Hierarquia por opacidade do branco (`--mod-texto-*`). A cor de assento
+ * (`seatAccent`, via `seatColor`) vai SÓ nas marcas — linha, coluna, segmento,
+ * chave —, nunca no texto: amarelo e turquesa como texto não passam contraste.
+ * Nada anima: os números mudam dezenas de vezes por partida, e a mesa
+ * prioriza ritmo — o valor novo aparece na hora.
+ */
+
+.leitura {
+  container: leitura / inline-size;
+}
+
+.leitura__corpo {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 14px 12px;
+}
+
+.leitura__bloco {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.leitura__bloco--grafico {
+  flex: 1 1 auto;
+  gap: 10px;
+}
+
+.leitura__cabeca {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.leitura__rotulo {
+  margin: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--mod-texto-apoio);
+}
+
+.leitura__turno {
+  font-size: 11px;
+  color: var(--mod-texto-apoio);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Com a mira no gráfico, o cabeçalho diz qual turno a legenda está lendo. */
+.leitura__turno--mira {
+  font-weight: 600;
+  color: var(--mod-ciano-texto);
+}
+
+/* --------------------------------------------------------------------- */
+/* Gráfico                                                                */
+/* --------------------------------------------------------------------- */
+
+/*
+ * A altura sai do espaço livre (base 0, cresce), nunca do conteúdo: o SVG é
+ * absoluto e desenhado com a medida desta caixa. Com o SVG no fluxo, a caixa
+ * mediria o SVG que mediu a caixa, e só pararia no teto.
+ */
+.leitura__grafico {
+  position: relative;
+  flex: 1 1 0;
+  /* 140: na célula de 1280x720 (~385 px úteis) gráfico, legenda e as quatro
+     medidas cabem sem rolar numa mesa de 2. */
+  min-height: 140px;
+  max-height: 320px;
+  border-radius: 8px;
+  /* Arrastar sobre o gráfico mira turnos; não seleciona os rótulos. */
+  user-select: none;
+}
+
+.leitura__grafico:focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: 3px;
+}
+
+.leitura__svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+}
+
+.leitura__grade {
+  stroke: var(--mod-borda);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.leitura__base {
+  stroke: var(--mod-borda-forte);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.leitura__mira {
+  stroke: var(--mod-texto-desligado);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.leitura__eixo {
+  fill: var(--mod-texto-apoio);
+  font-family: var(--mod-fonte);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.leitura__eixo--banda {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.leitura__linha {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Ponto de 8 px com anel da cor da superfície: legível onde cruza outra linha. */
+.leitura__ponto {
+  stroke: var(--mesa-popover);
+  stroke-width: 2;
+}
+
+/* --------------------------------------------------------------------- */
+/* Chaves e legenda                                                       */
+/* --------------------------------------------------------------------- */
+
+/* A chave imita a marca: traço para linha, quadradinho para barra. */
+.leitura__chave {
+  flex: none;
+  display: inline-block;
+}
+
+.leitura__chave--linha {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.leitura__chave--bloco {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+/* Uma coluna no painel estreito: nome de baralho é longo, e dois nomes
+   cortados em "Conclave of E…" ficavam iguais. Duas colunas quando cabe. */
+.leitura__legenda {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 7px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.leitura__legendaItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.leitura__legendaItem--fora {
+  opacity: 0.55;
+}
+
+.leitura__legendaNome {
+  flex: 1 1 auto;
+  display: flex;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--mod-texto-suave);
+  white-space: nowrap;
+}
+
+/* O corte com reticências fica só na base; o "#2" do desempate não some. */
+.leitura__nomeBase {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.leitura__nomeSufixo {
+  flex: none;
+  padding-left: 0.25em;
+}
+
+/* "fora" (saiu da partida) e "causou 3" (na mira): apoio, nunca a cor do assento. */
+.leitura__nota {
+  flex: none;
+  font-size: 11px;
+  color: var(--mod-texto-apoio);
+  white-space: nowrap;
+}
+
+.leitura__legendaVida {
+  flex: none;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--mod-texto-forte);
+}
+
+/* --------------------------------------------------------------------- */
+/* Comparação                                                             */
+/* --------------------------------------------------------------------- */
+
+.leitura__tabela {
+  display: grid;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 4px;
+}
+
+.leitura__colunaAssento {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  padding-bottom: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--mod-texto-apoio);
+  white-space: nowrap;
+}
+
+.leitura__medida {
+  padding-top: 5px;
+  font-size: 12px;
+  color: var(--mod-texto-suave);
+  white-space: nowrap;
+}
+
+.leitura__valor {
+  padding-top: 5px;
+  text-align: right;
+  font-size: 13px;
+  color: var(--mod-texto-suave);
+  font-variant-numeric: tabular-nums;
+}
+
+/* O maior da linha: a vantagem se lê sem comparar número com número. */
+.leitura__valor--lider {
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+/* Proporção: segmentos separados por 2 px de superfície, não por contorno. */
+.leitura__proporcao {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 2px;
+  height: 5px;
+  overflow: hidden;
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mod-poco);
+}
+
+.leitura__proporcao > span {
+  min-width: 2px;
+}
+
+/* Painel largo: a comparação vai para o lado e o gráfico ganha a altura. */
+@container leitura (width >= 540px) {
+  .leitura__corpo {
+    flex-direction: row;
+    gap: 28px;
+  }
+
+  .leitura__bloco--grafico {
+    flex: 1.6 1 0;
+  }
+
+  .leitura__grafico {
+    max-height: none;
+  }
+
+  .leitura__bloco--comparacao {
+    flex: 1 1 0;
+    max-width: 360px;
+    padding-top: 22px;
+  }
+}

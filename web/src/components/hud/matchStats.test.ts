@@ -3,9 +3,11 @@ import { test } from 'node:test'
 import type { CardView, GameView, PlayerView } from '../../types/protocol.ts'
 import {
   currentLives,
+  damageInTurn,
   damageTotals,
   EMPTY_STATS,
   handCounts,
+  lifeByTurn,
   permanentCounts,
   playerNames,
   reduceStats,
@@ -208,4 +210,50 @@ test('seatColor: os 4 assentos de uma mesa de Commander têm cores distintas (re
 test('seatColor é determinística e chaveada só pelo índice do assento', () => {
   assert.deepEqual(seatColor(2), seatColor(2))
   assert.notDeepEqual(seatColor(0), seatColor(1))
+})
+
+test('lifeByTurn dá um ponto por turno, com a vida do fim do turno', () => {
+  const samples = [
+    { turn: 1, life: [20, 20] },
+    { turn: 3, life: [20, 17] },
+    { turn: 3, life: [20, 15] },
+    { turn: 5, life: [18, 15] },
+  ]
+  const serie = lifeByTurn(samples, 2, 6)
+  assert.deepEqual(serie.turns, [1, 2, 3, 4, 5, 6])
+  // O turno 3 termina em 15, não em 17: vale o último valor do turno.
+  assert.deepEqual(serie.lives, [
+    [20, 20, 20, 20, 18, 18],
+    [20, 20, 15, 15, 15, 15],
+  ])
+})
+
+test('lifeByTurn sem amostra não inventa ponto; mesa de 4 tem quatro séries', () => {
+  assert.deepEqual(lifeByTurn([], 4, 3), { turns: [], lives: [[], [], [], []] })
+  const serie = lifeByTurn([{ turn: 2, life: [40, 40, 40, 40] }], 4, 2)
+  assert.deepEqual(serie.turns, [2])
+  assert.equal(serie.lives.length, 4)
+})
+
+test('lifeByTurn: a vida da mesa manda no ponto do turno corrente', () => {
+  const samples = [
+    { turn: 1, life: [20, 20] },
+    { turn: 2, life: [20, 15] },
+  ]
+  // O evento já disse 15; a visão (o que a mesa mostra) ainda diz 18.
+  assert.deepEqual(lifeByTurn(samples, 2, 2, [20, 18]).lives, [
+    [20, 20],
+    [20, 18],
+  ])
+  // Turno passado não é reescrito.
+  assert.deepEqual(lifeByTurn(samples, 2, 3, [20, 18]).lives, [
+    [20, 20, 20],
+    [20, 15, 18],
+  ])
+})
+
+test('damageInTurn devolve zeros no turno sem dano', () => {
+  const damage = [{ turn: 4, dealt: [3, 0, 2] }]
+  assert.deepEqual(damageInTurn(damage, 4, 3), [3, 0, 2])
+  assert.deepEqual(damageInTurn(damage, 5, 3), [0, 0, 0])
 })
