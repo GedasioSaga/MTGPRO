@@ -705,6 +705,9 @@ impl Agent for HumanAgent {
             prompt: perguntar(request),
             options: opcoes,
             timeout_ms: self.limite.as_millis() as u64,
+            // O alvo aqui vem dentro da opção de conjurar (`objetos_de`), não
+            // numa pergunta própria: a mesa não precisa do tipo.
+            kind: None,
         };
         if self.saida.blocking_send(quadro).is_err() {
             warn!("humano desconectado antes da pergunta; jogada neutra no lugar dele");

@@ -419,7 +419,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     fn assento(human: bool) -> SeatRequest {
-        SeatRequest { deck: Some("x".to_string()), deck_list: None, bot: None, commander: None, human }
+        SeatRequest { deck: Some("x".to_string()), deck_list: None, bot: None, commander: None, deck_name: None, human }
     }
 
     fn linha(nome: &str, n: u32) -> LinhaPonte {

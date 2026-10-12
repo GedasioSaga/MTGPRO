@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as UrlPath, Query, State};
@@ -874,6 +874,9 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     send_error(&out_tx, "partida já em andamento nesta conexão").await;
                     continue;
                 }
+                // O relógio de parede da partida, para o `Done` do Forge
+                // (`com_duracao_de_parede`): conta deste `start`.
+                let inicio_da_partida = Instant::now();
                 let observer = perspective.observer();
                 let db = state.db.clone();
                 let (sim_tx, sim_rx) = mpsc::channel::<ServerFrame>(64);
@@ -978,12 +981,16 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 let out_for_playback = out_tx.clone();
                 let speed = velocidade_de_reproducao(speed);
                 let ritmo_no_servidor = assento_humano.is_none();
+                // Só o Forge: o motor MTGPRO já mede a partida no ritmo da
+                // reprodução (ver `com_duracao_de_parede`).
+                let inicio_de_parede = (engine == Engine::Forge).then_some(inicio_da_partida);
                 playback = Some(tokio::spawn(playback_loop(
                     sim_rx,
                     out_for_playback,
                     control_for_playback,
                     speed,
                     ritmo_no_servidor,
+                    inicio_de_parede,
                 )));
             }
             Ok(ClientMessage::Pause) => {
@@ -1099,14 +1106,20 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
 /// somados a 4,4 s de animação entre o fim do turno do oponente e a sua vez.
 /// Sem humano a simulação não para para ninguém, e é este sono que impede a
 /// partida inteira de chegar de uma vez.
+///
+/// `inicio_de_parede`, quando vem, troca a duração do `Done` pelo tempo de
+/// PAREDE desde o `start` até este `Done` sair para o cliente — ver
+/// [`com_duracao_de_parede`].
 async fn playback_loop(
     mut rx: mpsc::Receiver<ServerFrame>,
     out: mpsc::Sender<Message>,
     control: Arc<PlaybackControl>,
     speed: f64,
     ritmo_no_servidor: bool,
+    inicio_de_parede: Option<Instant>,
 ) {
     while let Some(frame) = rx.recv().await {
+        let frame = com_duracao_de_parede(frame, inicio_de_parede);
         let is_final = matches!(frame, ServerFrame::Done { .. } | ServerFrame::Error { .. });
 
         if let ServerFrame::Events { ref events, .. } = frame {
@@ -1132,6 +1145,31 @@ async fn playback_loop(
         message: "a partida foi interrompida no servidor antes de terminar".to_string(),
     };
     send_frame(&out, &aviso).await;
+}
+
+/// O `Done` com a duração de parede, do `start` até agora.
+///
+/// Existe pelo motor do Forge: a duração que a ponte manda é a do motor, e
+/// numa partida entre bots a JVM termina a partida inteira em segundos
+/// enquanto a mesa a reproduz no ritmo da animação — medido em 12/10/2026, o
+/// fim dizia 0:06 numa partida assistida por ~1 min. No motor MTGPRO isso não
+/// acontece porque o canal de 64 frames segura a simulação no ritmo da
+/// reprodução (um `events` por decisão); a ponte manda poucos `events`
+/// grandes, a partida cabe inteira no canal e nada a segura. Chamado logo
+/// antes do `Done` sair, depois do sono dos `events` que o antecedem, é o
+/// tempo que o jogador de fato viu passar.
+///
+/// `None` deixa o frame como veio (o motor MTGPRO continua com a dele), e
+/// qualquer frame que não seja `Done` passa igual.
+fn com_duracao_de_parede(frame: ServerFrame, inicio: Option<Instant>) -> ServerFrame {
+    match (frame, inicio) {
+        (ServerFrame::Done { outcome, turns, .. }, Some(inicio)) => ServerFrame::Done {
+            outcome,
+            turns,
+            duration_ms: u64::try_from(inicio.elapsed().as_millis()).unwrap_or(u64::MAX),
+        },
+        (frame, _) => frame,
+    }
 }
 
 /// Faixa aceita de `speed` no `start`. Abaixo de 0,1 cada lote dormiria mais
@@ -1226,6 +1264,7 @@ fn build_table(
                 position,
                 entries,
                 request.commander.clone(),
+                request.deck_name.as_deref(),
                 format,
                 &mut problems,
             ),
@@ -1313,29 +1352,38 @@ fn montar_partida_forge(
         humano: bool,
         deck: Option<&'a str>,
         deck_list: Option<&'a [EmbeddedCard]>,
+        deck_name: Option<&'a str>,
     }
 
     PedidoForge::validar_mesa(seats, deck_a.is_some() && deck_b.is_some(), format)?;
     // A forma antiga (`deckA`/`deckB`) vira dois assentos de bot do catálogo.
     let pedidos: Vec<Pedido> = if seats.is_empty() {
-        [deck_a, deck_b].into_iter().map(|deck| Pedido { humano: false, deck, deck_list: None }).collect()
+        [deck_a, deck_b]
+            .into_iter()
+            .map(|deck| Pedido { humano: false, deck, deck_list: None, deck_name: None })
+            .collect()
     } else {
         seats
             .iter()
-            .map(|s| Pedido { humano: s.human, deck: s.deck.as_deref(), deck_list: s.deck_list.as_deref() })
+            .map(|s| Pedido {
+                humano: s.human,
+                deck: s.deck.as_deref(),
+                deck_list: s.deck_list.as_deref(),
+                deck_name: s.deck_name.as_deref(),
+            })
             .collect()
     };
 
     let mut problems: Vec<String> = Vec::new();
     let mut assentos: Vec<AssentoForge> = Vec::new();
     let mut taken: Vec<String> = Vec::new();
-    for (index, Pedido { humano, deck, deck_list }) in pedidos.into_iter().enumerate() {
+    for (index, Pedido { humano, deck, deck_list, deck_name }) in pedidos.into_iter().enumerate() {
         let position = index + 1;
         let resolvido = match (deck, deck_list) {
             (Some(_), Some(_)) => Err(vec![format!("Assento {position}: manda deck OU deckList, nunca os dois")]),
             (None, None) => Err(vec![format!("Assento {position}: sem deck nem deckList")]),
             (Some(id), None) => baralho_do_catalogo_por_nome(state, position, id),
-            (None, Some(entries)) => baralho_embutido_por_nome(position, entries),
+            (None, Some(entries)) => baralho_embutido_por_nome(position, entries, deck_name),
         };
         match resolvido {
             Ok((nome, cartas)) => {
@@ -1382,7 +1430,11 @@ fn baralho_do_catalogo_por_nome(
 
 /// Um baralho embutido (`deckList`) por nome de carta, com os mesmos tetos
 /// hostis do motor MTGPRO e nenhuma consulta ao nosso catálogo.
-fn baralho_embutido_por_nome(position: usize, entries: &[EmbeddedCard]) -> Result<(String, Vec<LinhaPonte>), Vec<String>> {
+fn baralho_embutido_por_nome(
+    position: usize,
+    entries: &[EmbeddedCard],
+    deck_name: Option<&str>,
+) -> Result<(String, Vec<LinhaPonte>), Vec<String>> {
     let (linhas, mut problems) = somar_baralho_embutido(position, entries, |_| None)?;
     let mut cartas: Vec<LinhaPonte> = Vec::with_capacity(linhas.len());
     for (name, soma) in linhas {
@@ -1395,7 +1447,8 @@ fn baralho_embutido_por_nome(position: usize, entries: &[EmbeddedCard]) -> Resul
     if !problems.is_empty() {
         return Err(problems);
     }
-    Ok(("Baralho personalizado".to_string(), cartas))
+    // Commander é Fase 4 no Forge: o comandante não entra no nome aqui.
+    Ok((nome_do_baralho_embutido(deck_name, None), cartas))
 }
 
 /// Resolve um assento do caminho ANTIGO: deck do catálogo por id.
@@ -1575,6 +1628,7 @@ fn resolve_embedded_deck(
     format: Format,
     entries: &[EmbeddedCard],
     commander: Option<String>,
+    deck_name: Option<&str>,
 ) -> Result<DeckList, Vec<String>> {
     let (linhas, mut problems) =
         somar_baralho_embutido(position, entries, |name| unknown_card_reason(state, name))?;
@@ -1613,7 +1667,7 @@ fn resolve_embedded_deck(
         return Err(problems);
     }
 
-    let nome_assento = commander.clone().unwrap_or_else(|| "Baralho personalizado".to_string());
+    let nome_assento = nome_do_baralho_embutido(deck_name, commander.as_deref());
     Ok(DeckList {
         name: nome_assento,
         description: String::new(),
@@ -1636,10 +1690,11 @@ fn resolve_embedded_seat(
     position: usize,
     entries: &[EmbeddedCard],
     commander: Option<String>,
+    deck_name: Option<&str>,
     format: Format,
     problems: &mut Vec<String>,
 ) -> Option<(String, Vec<CardDefId>, Option<CardDefId>)> {
-    let list = match resolve_embedded_deck(state, position, format, entries, commander) {
+    let list = match resolve_embedded_deck(state, position, format, entries, commander, deck_name) {
         Ok(list) => list,
         Err(msgs) => {
             problems.extend(msgs);
@@ -1659,6 +1714,39 @@ fn resolve_embedded_seat(
     };
     let commander_id = list.commander.as_deref().and_then(|_| list.commander_id(&state.db));
     Some((list.name.clone(), cards, commander_id))
+}
+
+/// O nome do assento de um baralho embutido (`deckList`), nos dois motores.
+///
+/// O nome que o jogador deu no Editor (`SeatRequest::deck_name`) vence; sem
+/// ele, o comandante (como sempre foi); sem os dois, "Baralho personalizado".
+/// Antes deste campo a mesa e o fim de partida chamavam todo baralho do
+/// Editor de "Baralho personalizado" (achado jogando em 12/10/2026).
+///
+/// Entrada do cliente é hostil: caractere de controle sai, e o nome é
+/// cortado em `MAX_NAME_BYTES` na fronteira de caractere — nome comprido não
+/// recusa a partida (é só rótulo), mas também não vira uma etiqueta do
+/// tamanho da tela. Vazio ou só espaço conta como ausente.
+fn nome_do_baralho_embutido(deck_name: Option<&str>, commander: Option<&str>) -> String {
+    let limpo: String = deck_name
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string();
+    if !limpo.is_empty() {
+        let mut fim = limpo.len().min(MAX_NAME_BYTES);
+        // Termina antes de passar de 0: o índice 0 é sempre fronteira.
+        while !limpo.is_char_boundary(fim) {
+            fim -= 1;
+        }
+        return limpo[..fim].trim_end().to_string();
+    }
+    match commander {
+        Some(c) => c.to_string(),
+        None => "Baralho personalizado".to_string(),
+    }
 }
 
 /// Nome de assento único. Dois assentos com o mesmo deck teriam o mesmo nome, e
@@ -2116,6 +2204,7 @@ mod tests {
             deck_list: None,
             bot: None,
             commander: None,
+            deck_name: None,
             human: false,
         }
     }
@@ -2131,6 +2220,7 @@ mod tests {
             ),
             bot: None,
             commander: commander.map(str::to_string),
+            deck_name: None,
             human: false,
         }
     }
@@ -2858,7 +2948,7 @@ mod tests {
                 sim_tx.send(aviso).await.expect("canal da simulação vivo");
             }
             drop(sim_tx);
-            playback_loop(sim_rx, out_tx, Arc::new(PlaybackControl::new()), 1.0, true).await;
+            playback_loop(sim_rx, out_tx, Arc::new(PlaybackControl::new()), 1.0, true, None).await;
 
             let mut textos = Vec::new();
             while let Some(Message::Text(t)) = out_rx.recv().await {
@@ -2879,7 +2969,7 @@ mod tests {
         };
         sim_tx.send(fim).await.expect("canal da simulação vivo");
         drop(sim_tx);
-        playback_loop(sim_rx, out_tx, Arc::new(PlaybackControl::new()), 1.0, true).await;
+        playback_loop(sim_rx, out_tx, Arc::new(PlaybackControl::new()), 1.0, true, None).await;
         let mut textos = Vec::new();
         while let Some(Message::Text(t)) = out_rx.recv().await {
             textos.push(t.to_string());
@@ -3056,6 +3146,75 @@ mod tests {
             ]
         );
         assert_eq!(pedido.start.seats[0].name, "Baralho personalizado");
+    }
+
+    /// Defeito 6 (jogando em 12/10/2026): o baralho do Editor aparecia como
+    /// "Baralho personalizado" no Forge. Com `deckName`, o assento leva o
+    /// nome que o jogador deu.
+    #[test]
+    fn forge_usa_o_nome_do_baralho_do_editor() {
+        let state = table_state();
+        let mut embutido = humano(seat_embutido(vec![("Mountain", 24), ("Shock", 36)], None));
+        embutido.deck_name = Some("  Goblins do Gedásio ".to_string());
+        let pedido = montar_partida_forge(&state, &[embutido, seat("azorius-control")], None, None, None, Perspective::Player0, 1)
+            .unwrap_or_else(|e| panic!("embutido devia montar: {e}"));
+        assert_eq!(pedido.start.seats[0].name, "Goblins do Gedásio");
+    }
+
+    /// O mesmo nome no motor MTGPRO, que também chamava todo baralho do
+    /// Editor de "Baralho personalizado".
+    #[test]
+    fn mtgpro_usa_o_nome_do_baralho_do_editor() {
+        let state = table_state();
+        let sessenta = state.deck("goblin-onslaught").expect("deck de 60 tem de existir");
+        let cartas: Vec<(&str, u8)> = sessenta.list.cards.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+        let mut embutido = seat_embutido(cartas.clone(), None);
+        embutido.deck_name = Some("Vermelho do Editor".to_string());
+        let (req, _) = build_table(&state, &[embutido, seat("azorius-control")], Some("casual"), Observer::Spectator, 1)
+            .unwrap_or_else(|e| panic!("embutido devia montar: {e}"));
+        assert_eq!(req.player_names()[0], "Vermelho do Editor");
+        // Sem o nome (cliente antigo), o de sempre.
+        let (req, _) = build_table(&state, &[seat_embutido(cartas, None), seat("azorius-control")], Some("casual"), Observer::Spectator, 1)
+            .unwrap_or_else(|e| panic!("embutido devia montar: {e}"));
+        assert_eq!(req.player_names()[0], "Baralho personalizado");
+    }
+
+    #[test]
+    fn nome_do_baralho_embutido_limpa_entrada_hostil() {
+        assert_eq!(nome_do_baralho_embutido(Some("Elfos"), Some("Ezuri")), "Elfos", "o nome do Editor vence");
+        assert_eq!(nome_do_baralho_embutido(None, Some("Ezuri")), "Ezuri", "sem nome, o comandante");
+        assert_eq!(nome_do_baralho_embutido(None, None), "Baralho personalizado");
+        // Bordas: vazio, só espaço e só controle contam como ausente.
+        assert_eq!(nome_do_baralho_embutido(Some(""), None), "Baralho personalizado");
+        assert_eq!(nome_do_baralho_embutido(Some("   "), None), "Baralho personalizado");
+        assert_eq!(nome_do_baralho_embutido(Some("\n\t\u{7}"), None), "Baralho personalizado");
+        assert_eq!(nome_do_baralho_embutido(Some("A\u{0}B\nC"), None), "ABC");
+        // Comprido: cortado no teto, na fronteira de caractere (é é 2 bytes).
+        let longo = "é".repeat(MAX_NAME_BYTES);
+        let cortado = nome_do_baralho_embutido(Some(&longo), None);
+        assert!(cortado.len() <= MAX_NAME_BYTES && !cortado.is_empty(), "{}", cortado.len());
+        assert!(cortado.chars().all(|c| c == 'é'));
+    }
+
+    /// Defeito 7: o fim do Forge mostrava o tempo do motor (0:06) numa partida
+    /// assistida por ~1 min. Com `inicio`, o `Done` leva o tempo de parede.
+    #[test]
+    fn done_do_forge_leva_a_duracao_de_parede() {
+        let done = ServerFrame::Done { outcome: mtg_core::state::GameOutcome::Draw, turns: 7, duration_ms: 6_000 };
+        let inicio = Instant::now().checked_sub(Duration::from_secs(60)).expect("relógio com folga de 60 s");
+        let ServerFrame::Done { duration_ms, turns, .. } = com_duracao_de_parede(done.clone(), Some(inicio)) else {
+            panic!("Done tem de continuar Done");
+        };
+        assert!(duration_ms >= 60_000, "duração de parede: {duration_ms} ms");
+        assert_eq!(turns, 7);
+        // Sem início (motor MTGPRO), a duração do motor fica como veio.
+        let ServerFrame::Done { duration_ms, .. } = com_duracao_de_parede(done, None) else {
+            panic!("Done tem de continuar Done");
+        };
+        assert_eq!(duration_ms, 6_000);
+        // Outro frame passa igual.
+        let erro = com_duracao_de_parede(ServerFrame::Error { message: "x".to_string() }, Some(inicio));
+        assert!(matches!(erro, ServerFrame::Error { ref message } if message == "x"));
     }
 
     /// Entrada hostil no baralho embutido: os mesmos tetos do motor MTGPRO.

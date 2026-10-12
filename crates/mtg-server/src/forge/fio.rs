@@ -66,8 +66,8 @@ pub struct PerguntaPonte {
     pub seq: u64,
     pub player: usize,
     pub prompt: String,
-    /// `priority`, `targets`, `attack`... A mesa ainda decide o modo pelo
-    /// texto do `prompt` (Fase 3 troca por isto); aqui só vai para o log.
+    /// `priority`, `targets`, `attack`... Vai à mesa no `Choice`: é por ele
+    /// que a pergunta de alvo do Forge abre o modo de alvo sozinha.
     #[serde(default)]
     pub kind: Option<String>,
     pub options: Vec<ChoiceOption>,
@@ -131,14 +131,16 @@ impl QuadroPonte {
             QuadroPonte::Ready(_) => None,
             QuadroPonte::Init { players, view } => Some(ServerFrame::Init { view, players, seed }),
             QuadroPonte::Events { events, view } => Some(ServerFrame::Events { events, view }),
-            // `kind` e `defaultIndex` ficam no servidor: o `Choice` da mesa é
-            // o mesmo do motor MTGPRO, e o `PromptPanel` da web não muda.
+            // `defaultIndex` fica no servidor (só log). `kind` vai: a escolha
+            // de alvo do Forge é uma pergunta própria, e a mesa abre o modo de
+            // alvo por ele (ver `ServerFrame::Choice::kind`).
             QuadroPonte::Ask(p) => Some(ServerFrame::Choice {
                 seq: p.seq,
                 player: p.player,
                 prompt: p.prompt,
                 options: p.options,
                 timeout_ms: p.timeout_ms,
+                kind: p.kind,
             }),
             QuadroPonte::Rejected { seq, message } => Some(ServerFrame::Rejected { seq, message }),
             QuadroPonte::Notice { player, message } => Some(ServerFrame::Notice { player, message }),
@@ -441,11 +443,12 @@ mod tests {
             assert!(!p.options.is_empty(), "{nome}: sem opções");
             kinds.insert(p.kind.clone().unwrap());
             let default_index = p.default_index;
-            let Some(ServerFrame::Choice { seq, player, prompt, options, timeout_ms }) =
+            let Some(ServerFrame::Choice { seq, player, prompt, options, timeout_ms, kind }) =
                 QuadroPonte::Ask(p).para_frame(0)
             else {
                 panic!("{nome}: Ask não virou Choice");
             };
+            assert_eq!(serde_json::json!(kind), bruto["kind"], "{nome}: o tipo vai à mesa");
             assert_eq!(serde_json::json!(seq), bruto["seq"], "{nome}");
             assert_eq!(serde_json::json!(player), bruto["player"], "{nome}");
             assert_eq!(serde_json::json!(prompt), bruto["prompt"], "{nome}");
@@ -473,6 +476,62 @@ mod tests {
             };
             assert_eq!(prompt, esperado);
         }
+    }
+
+    /// Defeitos achados jogando contra a IA do Forge (12/10/2026), na forma do
+    /// fio: o `PromptPanel` tira dos botões toda opção com `objects`, e o
+    /// botão grande (o Enter) é a primeira que sobra.
+    ///
+    /// - Mulligan: "Ficar com a mão" vinha com as 7 cartas em `objects` e o
+    ///   botão grande virava "Mulligan". No motor MTGPRO as duas vêm vazias.
+    /// - Alvo: "Alvo: você" vinha com `objects` vazio e virava o botão grande
+    ///   (Enter = dano em você). No MTGPRO a opção de alvo começa pela FONTE
+    ///   em `objects` e o jogador vai em `players`; só o cancelar fica sem
+    ///   nada, e o `kind` "targets" chega à mesa para ela abrir o modo de alvo.
+    #[test]
+    fn mulligan_e_alvo_chegam_no_formato_do_mtgpro() {
+        let Some(ServerFrame::Choice { options, .. }) =
+            QuadroPonte::ler(contrato!("quadro-ask-mulligan.json")).unwrap().para_frame(0)
+        else {
+            panic!("mulligan não virou Choice");
+        };
+        assert_eq!(options.len(), 2);
+        for o in &options {
+            assert!(o.objects.is_empty() && o.players.is_empty(), "mulligan com carta/jogador: {o:?}");
+        }
+        assert_eq!(options[0].label, "Ficar com a mão", "a primeira opção sem carta é a de ficar");
+
+        let Some(ServerFrame::Choice { options, kind, prompt, .. }) =
+            QuadroPonte::ler(contrato!("quadro-ask-alvos.json")).unwrap().para_frame(0)
+        else {
+            panic!("alvos não virou Choice");
+        };
+        assert_eq!(kind.as_deref(), Some("targets"));
+        assert!(!prompt.contains("Select"), "a instrução vem em português: {prompt}");
+        let fonte = options[0].objects.first().copied().expect("a opção de alvo começa pela fonte");
+        let (alvos, botoes): (Vec<_>, Vec<_>) = options.iter().partition(|o| o.label.starts_with("Alvo"));
+        assert!(alvos.len() >= 2, "{options:?}");
+        for o in &alvos {
+            assert_eq!(o.objects.first(), Some(&fonte), "fonte primeiro: {o:?}");
+            assert!(o.objects.len() > 1 || !o.players.is_empty(), "alvo sem alvo: {o:?}");
+        }
+        assert!(alvos.iter().any(|o| !o.players.is_empty()), "há alvo de jogador na fixture");
+        assert_eq!(botoes.len(), 1, "só o cancelar fica fora dos alvos: {botoes:?}");
+        assert!(botoes[0].objects.is_empty() && botoes[0].players.is_empty());
+    }
+
+    /// Defeito 4: duas Mountains na mão, uma opção "Jogar Mountain" com as
+    /// duas em `objects` (a dobra de `human.rs::dobrar_opcoes`).
+    #[test]
+    fn cartas_iguais_na_mao_dobram_com_todos_os_objetos() {
+        let Some(ServerFrame::Choice { options, .. }) =
+            QuadroPonte::ler(contrato!("quadro-ask-prioridade.json")).unwrap().para_frame(0)
+        else {
+            panic!("prioridade não virou Choice");
+        };
+        let montanhas: Vec<_> = options.iter().filter(|o| o.label == "Jogar Mountain").collect();
+        assert_eq!(montanhas.len(), 1, "uma opção só por rótulo");
+        assert!(montanhas[0].objects.len() >= 2, "as Mountains da mão acendem todas: {:?}", montanhas[0]);
     }
 
     /// As perguntas de duas partidas reais (humano roteirizado x IA): todas

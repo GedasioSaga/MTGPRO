@@ -56,6 +56,12 @@ pub struct SeatRequest {
     pub bot: Option<String>,
     #[serde(default)]
     pub commander: Option<String>,
+    /// O nome do baralho do Editor, para a mesa e o fim de partida chamarem o
+    /// assento pelo nome que o jogador deu. Só faz sentido com `deckList`: o
+    /// baralho do catálogo já tem nome no servidor. Ausente (cliente antigo),
+    /// vazio ou só espaço, o assento continua "Baralho personalizado".
+    #[serde(default)]
+    pub deck_name: Option<String>,
     /// Quem senta aqui é o usuário, não um bot. Só UM assento pode pedir isto
     /// numa partida: a conexão é uma só, e dois assentos humanos na mesma
     /// conexão não teriam como distinguir de quem é a resposta que chega.
@@ -286,6 +292,15 @@ pub enum ServerFrame {
         /// Milissegundos até o servidor decidir sozinho por um bot. O cliente
         /// usa para desenhar o relógio; quem manda é o servidor.
         timeout_ms: u64,
+        /// O tipo da pergunta (`priority`, `targets`, `attack`...), quando o
+        /// motor sabe dizer. Hoje só o motor do Forge manda (o `kind` do `ask`
+        /// da ponte): lá a escolha de alvo é uma pergunta PRÓPRIA, depois de
+        /// conjurar, e a mesa precisa saber que é de alvo para abrir o modo de
+        /// alvo sozinha — pelo formato das opções não dá (ordenar bloqueadores
+        /// tem a mesma cara). No motor MTGPRO o alvo vem dentro da opção de
+        /// conjurar e o campo fica ausente; cliente antigo não o lê.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
     },
     /// Um `ClientMessage::DeclareAttack`/`DeclareBlock` foi recusado pela
     /// validação do motor — id inventado, criatura de outro jogador, criatura
