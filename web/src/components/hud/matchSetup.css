@@ -1,758 +1,835 @@
 /*
- * A tela de montagem do duelo (`MatchSetup.tsx`), no idioma visual do Forge
- * desktop.
+ * Lobby de duelo (`MatchSetup.tsx`) no redesign moderno aprovado em
+ * 11/10/2026 (`docs/design/redesign-moderno.md`, mock "Duelo (lobby)").
  *
- * Paleta inteira vem de `../forge/skin.ts` — os mesmos valores medidos do
- * sprite do Forge que `forge.css`, `dock.css` e `matchBooting.css` já usam.
- * Escrita aqui como literal porque CSS não lê TypeScript, na mesma convenção
- * de `matchBooting.css`:
- *   THEME    #1A1A1A a 224/255 — fundo de painel, não opaco de propósito
- *   BORDERS  branco a 99/255   — fio de luz, não linha cheia
- *   ACTIVE   #437991           — aba/linha selecionada, o azul que já é "o"
- *                                 acento do Forge nesta base (forge.css usa
- *                                 o mesmo tom na barra de rolagem)
- *   HOVER    #4E626A           — realce de passagem do mouse
- *   INACTIVE #383838           — superfície neutra, controles não selecionados
- *   ZEBRA    #213D49           — linha alternada / poço de campo
- *   TEXT     #FFFFFF
+ * Tudo sai dos tokens `--mod-*` de `design/moderno/moderno.css`; nenhuma cor,
+ * sombra ou curva solta. As classes da base (`mod-vidro`, `mod-pilula`,
+ * `mod-botao`...) moram em `@layer components`, e este arquivo NÃO tem camada:
+ * qualquer propriedade escrita aqui vence a da base — inclusive o hover e o
+ * realce dela. Por isso as regras abaixo só mexem em layout nos elementos que
+ * carregam classe da base, e quando mexem em fundo ou borda escrevem o próprio
+ * hover.
  *
- * O tom quente dourado da tela antiga (`--color-seat-0` em `design/theme.css`,
- * `#f0b23f`) e a serifa `--font-display` (Cinzel) NÃO aparecem aqui — não são
- * vocabulário do Forge, são da tela que esta substitui.
- *
- * A cor de cada assento (numeral, aba, seleção de baralho) também não é
- * inventada: `SEAT_TINT` em `MatchSetup.tsx` usa `SKIN.ACTIVE` mais as três
- * cores de fallback de seta de alvo (`TARGETING_ARROW_FALLBACK` — combat
- * laranja, normal ciano, planeswalker roxo), medidas do mesmo screenshot de
- * referência. Chega como custom property `--seat-tint` porque varia por
- * assento (JS), e as regras abaixo só a consomem.
+ * Movimento: entrada em cascata (`mod-entrada`, 50 ms entre blocos), realce de
+ * formato que desliza, selo "escolhido" revelado por `clip-path`, troca de
+ * baralho no assento com subida curta, miniatura que se inclina no hover e o
+ * dado que gira no sorteio. Nada passa de 260 ms e nada anima quando a ação
+ * veio do teclado (`[data-teclado]` no formulário).
  */
 
 .matchSetup {
   position: fixed;
   inset: 0;
   z-index: 200;
-  display: grid;
-  place-items: center;
-  overflow-y: auto;
-  padding: 24px;
-  font-family: 'Jost', 'Century Gothic', 'URW Gothic', 'Questrial', system-ui, sans-serif;
-}
-
-.matchSetup__backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-}
-
-.matchSetup__backdropGlow {
-  position: absolute;
-  inset: 0;
-  background-image:
-    radial-gradient(120% 90% at 50% -10%, rgba(67, 121, 145, 0.16), transparent 58%),
-    radial-gradient(110% 80% at 50% 110%, rgba(33, 61, 73, 0.22), transparent 58%),
-    radial-gradient(130% 105% at 50% 45%, transparent 38%, rgba(0, 0, 0, 0.72) 100%);
+  /* `select` e barra de rolagem nativos no tema escuro. */
+  color-scheme: dark;
 }
 
 /* ---------------------------------------------------------------------- */
-/* A casca de três colunas.                                               */
+/* Casca: topo e corpo de três colunas.                                    */
 /* ---------------------------------------------------------------------- */
 
-.matchSetup__shell {
-  position: relative;
-  z-index: 1;
+.matchSetup__casca {
   display: grid;
-  grid-template-areas: 'nav center sub';
-  grid-template-columns: 208px minmax(0, 1fr) 232px;
-  /* A LINHA PRECISA SER DECLARADA, e isto não é redundância.
-     Sem `grid-template-rows`, a linha implícita é `auto`: ela cresce com o
-     conteúdo e o `max-height` abaixo passa a só RECORTAR, não a limitar. O
-     efeito, medido numa janela de 774px em 28/08/2026: o rodapé começava em
-     773px e terminava em 861 — inteiramente fora da tela — e o `overflow:
-     hidden` o apagava. O jogador ficava sem "Iniciar duelo" E sem "Voltar ao
-     menu", sem rolagem nenhuma para alcançá-los.
-     `minmax(0, 1fr)` prende a linha à altura da casca, e o `min-height: 0`
-     que já existe em `__center` e em `__seatPanel` faz a lista de baralhos
-     encolher e rolar em vez de empurrar o rodapé para fora. */
+  /* A linha do corpo PRECISA ser `minmax(0, 1fr)`: `auto` cresce com o
+     conteúdo e empurra "Iniciar duelo" para fora da janela (medido em
+     28/08/2026 na tela antiga: rodapé começando em 773 px numa janela de 774). */
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 28px;
+  height: 100%;
+  width: min(1440px, 100%);
+  margin-inline: auto;
+  padding: 32px 56px 28px;
+}
+
+.matchSetup__corpo {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 264px;
   grid-template-rows: minmax(0, 1fr);
-  width: min(1180px, 100%);
-  max-height: min(860px, 92vh);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 4px;
-  overflow: hidden;
-  background-color: rgb(26 26 26 / 0.9);
-  box-shadow: 0 24px 64px rgb(0 0 0 / 0.6);
-}
-
-@media (max-width: 860px) {
-  .matchSetup__shell {
-    grid-template-areas: 'nav' 'center' 'sub';
-    grid-template-columns: 1fr;
-    /* Empilhado, só o MIOLO encolhe: os dois trilhos são curtos e cabem
-       inteiros, e espremê-los junto esconderia o formato e a semente. */
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    max-height: 92vh;
-  }
-
-  .matchSetup__railNav,
-  .matchSetup__railSub {
-    border: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  }
-}
-
-.matchSetup__scroll {
-  scrollbar-width: thin;
-  scrollbar-color: #437991 transparent;
-}
-
-.matchSetup__scroll::-webkit-scrollbar {
-  width: 8px;
-}
-
-.matchSetup__scroll::-webkit-scrollbar-thumb {
-  background: #437991;
-  border-radius: 4px;
-}
-
-.matchSetup__scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-/* ---------------------------------------------------------------------- */
-/* Trilho de navegação (esquerda) — o formato é o que decide a mesa       */
-/* inteira, então é ele que ocupa o nav primário, como o menu de modo do  */
-/* Forge decide o resto da tela.                                         */
-/* ---------------------------------------------------------------------- */
-
-.matchSetup__railNav {
-  grid-area: nav;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  column-gap: 28px;
   min-height: 0;
-  padding: 18px 12px;
-  border-right: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgb(0 0 0 / 0.32);
-  overflow-y: auto;
 }
 
-.matchSetup__brand {
-  margin: 0 4px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: rgb(255 255 255 / 0.42);
+.matchSetup__rolagem {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
 }
 
-.matchSetup__navLabel {
-  margin: 0 4px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: rgb(255 255 255 / 0.42);
-}
-
-.matchSetup__navList {
+/*
+ * O miolo rola sozinho; topo, formatos e o botão de iniciar ficam no lugar.
+ * O respiro de 4-6 px (desfeito pela margem negativa) é o espaço do anel de
+ * foco, que `overflow` cortaria rente à borda.
+ */
+.matchSetup__centro {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 22px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 6px 24px;
+  margin: -4px -6px 0;
 }
 
-.matchSetup__navItem {
+.matchSetup__vazio {
+  margin: auto;
+  max-width: 42ch;
+  padding: 2rem 0;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--mod-texto-suave);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Formatos (esquerda).                                                    */
+/* ---------------------------------------------------------------------- */
+
+.matchSetup__formatos {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+  margin: -4px;
+}
+
+.matchSetup__formatosRotulo {
+  margin: 0 0 0 14px;
+}
+
+/* O vão de 4 px e a altura de 44 px de cada item são `VAO_ITEM_FORMATO` e
+   `ALTURA_ITEM_FORMATO` em `lobby.ts`: o realce desce por essa conta. */
+.matchSetup__formatoLista {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.matchSetup__formatoRealce {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background-color: var(--mod-vidro-forte);
+  box-shadow: var(--mod-luz-topo);
+  pointer-events: none;
+}
+
+/* Movimento na tela: ease-in-out. Só depois de um clique do ponteiro. */
+.matchSetup__formatoRealce[data-animar] {
+  transition: transform 220ms var(--mod-ease-in-out);
+}
+
+.matchSetup__formato {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 9px 10px;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  color: rgb(255 255 255 / 0.68);
+  gap: 10px;
+  height: 44px;
+  padding: 0 10px 0 14px;
+  border: 0;
+  border-radius: var(--mod-raio-item);
+  background-color: transparent;
+  color: var(--mod-texto-suave);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 16px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, transform 80ms ease;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color var(--mod-dur-hover) ease,
+    background-color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
-.matchSetup__navItem:hover {
-  background: rgb(78 98 106 / 0.35);
-  color: #fff;
-}
-
-.matchSetup__navItem:active {
-  transform: scale(0.97);
-}
-
-.matchSetup__navItem--selected {
-  background: #437991;
-  color: #fff;
-}
-
-.matchSetup__navItem--selected:hover {
-  background: #437991;
-}
-
-.matchSetup__navCount {
-  font-size: 10.5px;
-  color: rgb(255 255 255 / 0.5);
-}
-
-.matchSetup__navItem--selected .matchSetup__navCount {
-  color: rgb(255 255 255 / 0.85);
-}
-
-.matchSetup__backSlot {
-  margin-top: auto;
-  padding-top: 8px;
-}
-
-/* Sobrescreve só o essencial de `VoltarAoMenu` — o botão continua trazendo a
-   própria borda/hover neutra (nunca dourada: sem `confirmacao`, ele nunca
-   entra no ramo "armado" que usa `--accent`). Aqui só ajusta a largura. */
-.matchSetup__backBtn {
-  width: 100%;
-  justify-content: center;
-  padding-top: 9px;
-  padding-bottom: 9px;
-  font-size: 11.5px;
-}
-
-/* ---------------------------------------------------------------------- */
-/* Centro — a linha grande por escolha.                                   */
-/* ---------------------------------------------------------------------- */
-
-.matchSetup__center {
-  grid-area: center;
-  display: flex;
-  flex-direction: column;
+.matchSetup__formatoNome {
   min-width: 0;
-  min-height: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.matchSetup__header {
-  padding: 20px 26px 14px;
-  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+/* Formato sem baralho legal continua escolhível: só fala mais baixo. */
+.matchSetup__formato--vazio {
+  color: var(--mod-texto-apoio);
 }
 
-.matchSetup__title {
-  margin: 0;
-  font-size: 19px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: #fff;
+.matchSetup__formato--escolhido {
+  color: var(--mod-texto-forte);
 }
 
-.matchSetup__subtitle {
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: rgb(255 255 255 / 0.55);
+.matchSetup__contagem {
+  justify-content: center;
+  min-width: 24px;
+  min-height: 22px;
+  padding: 0 7px;
+  font-size: 12px;
 }
 
-.matchSetup__engineBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: rgb(255 255 255 / 0.4);
+@media (hover: hover) and (pointer: fine) {
+  .matchSetup__formato:hover:not(.matchSetup__formato--escolhido) {
+    background-color: var(--mod-vidro);
+    color: var(--mod-texto-forte);
+  }
 }
 
-.matchSetup__engineDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 0.3);
-}
+/* ---------------------------------------------------------------------- */
+/* Alertas: recusa do motor e legalidade.                                  */
+/* ---------------------------------------------------------------------- */
 
-.matchSetup__engineBadge--live .matchSetup__engineDot {
-  background: #3cabc7;
-}
-
-.matchSetup__banner {
-  margin: 14px 26px 0;
-  padding: 10px 14px;
-  border: 1px solid rgb(240 82 77 / 0.45);
-  border-radius: 3px;
-  background: rgb(240 82 77 / 0.12);
-  color: #fff;
-  font-size: 12.5px;
+.matchSetup__alerta {
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--mod-derrota) 45%, transparent);
+  border-radius: var(--mod-raio-item);
+  background-color: var(--mod-derrota-fundo);
+  color: var(--mod-texto);
+  font-size: 13.5px;
   line-height: 1.5;
 }
 
-.matchSetup__bannerTitle {
-  margin: 0 0 4px;
-  font-size: 10.5px;
+.matchSetup__alertaTitulo {
+  margin: 0 0 6px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #f0524d;
+  color: var(--mod-derrota-texto);
 }
 
-.matchSetup__bannerList {
+.matchSetup__alertaGrupos {
+  display: grid;
+  gap: 8px;
+}
+
+.matchSetup__alertaLista {
   margin: 0;
   padding-left: 18px;
+  overflow-wrap: anywhere;
 }
 
-.matchSetup__seatTabs {
-  display: flex;
-  gap: 4px;
-  padding: 14px 26px 0;
-}
-
-.matchSetup__seatTab {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 3px 3px 0 0;
-  background: transparent;
-  color: rgb(255 255 255 / 0.55);
+.matchSetup__alertaAssento {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mod-texto-forte);
   font: inherit;
-  font-size: 12px;
   font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--mod-texto-forte) 35%, transparent);
+  text-underline-offset: 3px;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
-.matchSetup__seatTab:hover {
-  color: #fff;
-}
+/* ---------------------------------------------------------------------- */
+/* Assentos: lado a lado com 2, grade 2x2 com 3 ou 4.                      */
+/* ---------------------------------------------------------------------- */
 
-.matchSetup__seatTab--selected {
-  color: #fff;
-  background: rgb(255 255 255 / 0.06);
-  border-bottom-color: var(--seat-tint);
-}
-
-.matchSetup__seatTabNumeral {
+.matchSetup__assentos {
   display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--seat-tint);
-  color: #0a0d15;
-  font-size: 10px;
-  font-weight: 700;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
 
-.matchSetup__seatTabHuman {
-  font-size: 9px;
-}
-
-.matchSetup__seatPanel {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 16px 26px 4px;
+.matchSetup__assento {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  padding: 18px;
+  /* Trocar de assento ativo acende o contorno ciano; a cor desliza. */
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease;
 }
 
-.matchSetup__seatHead {
-  display: flex;
-  flex-wrap: wrap;
+.matchSetup__assentoTopo {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  column-gap: 12px;
 }
 
-.matchSetup__seatWho {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.matchSetup__numeral {
+.matchSetup__avatar {
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: var(--seat-tint);
-  color: #0a0d15;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.matchSetup__seatName {
-  font-size: 10.5px;
+  box-shadow: var(--mod-luz-topo);
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: rgb(255 255 255 / 0.5);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
-.matchSetup__humanToggle {
-  padding: 7px 14px;
-  border: 1px solid rgb(255 255 255 / 0.2);
-  border-radius: 3px;
-  background: transparent;
-  color: rgb(255 255 255 / 0.68);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 80ms ease;
+/* Uma cor por assento, das cores da base. Texto escuro onde o fundo é claro
+   (ciano, vermelho, verde: 5,4 a 9,5:1); branco no roxo (5,3:1). */
+.matchSetup__avatar--0 {
+  background-image: var(--mod-ciano);
+  background-color: var(--mod-ciano-2);
+  color: var(--mod-tinta-sobre-ciano);
 }
 
-.matchSetup__humanToggle:hover {
-  border-color: rgb(255 255 255 / 0.4);
-  color: #fff;
+.matchSetup__avatar--1 {
+  background-color: var(--mod-mana-b);
+  color: var(--mod-texto-forte);
 }
 
-.matchSetup__humanToggle:active {
-  transform: scale(0.97);
+.matchSetup__avatar--2 {
+  background-color: var(--mod-mana-r);
+  color: var(--mod-tinta-sobre-ciano);
 }
 
-.matchSetup__humanToggle--on {
-  background: var(--seat-tint);
-  border-color: var(--seat-tint);
-  color: #0a0d15;
+.matchSetup__avatar--3 {
+  background-color: var(--mod-mana-g);
+  color: var(--mod-tinta-sobre-ciano);
 }
 
-.matchSetup__field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.matchSetup__assentoQuem {
+  min-width: 0;
 }
 
-.matchSetup__fieldLabel {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: rgb(255 255 255 / 0.45);
-}
-
-.matchSetup__select {
-  padding: 8px 10px;
-  border: 1px solid rgb(255 255 255 / 0.14);
-  border-radius: 3px;
-  background: #232323;
-  color: #fff;
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.matchSetup__segRow {
-  display: flex;
-  gap: 4px;
-}
-
-.matchSetup__seg {
-  flex: 1;
-  padding: 8px 6px;
-  border: 1px solid rgb(255 255 255 / 0.14);
-  border-radius: 3px;
-  background: #232323;
-  color: rgb(255 255 255 / 0.62);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 80ms ease;
-}
-
-.matchSetup__seg:hover:not(:disabled) {
-  border-color: rgb(255 255 255 / 0.3);
-  color: #fff;
-}
-
-.matchSetup__seg:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.matchSetup__seg--selected {
-  background: #437991;
-  border-color: #437991;
-  color: #fff;
-}
-
-.matchSetup__seg:disabled {
-  cursor: not-allowed;
-  opacity: 0.4;
-}
-
-.matchSetup__botHint {
+.matchSetup__assentoNome {
   margin: 0;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: rgb(255 255 255 / 0.42);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--mod-texto-forte);
 }
 
-.matchSetup__deckList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-bottom: 6px;
+.matchSetup__assentoSub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.matchSetup__deckRow {
+/* "Eu jogo aqui": pílula apertável. O `::after` estica a área de toque a 44 px
+   sem mudar o desenho. */
+.matchSetup__humano {
+  position: relative;
+  min-height: 30px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.matchSetup__humano::after {
+  content: '';
+  position: absolute;
+  inset: -7px -4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .matchSetup__humano:hover:not([aria-pressed='true']) {
+    background-color: var(--mod-vidro-hover);
+    border-color: var(--mod-borda-forte);
+    color: var(--mod-texto-forte);
+  }
+
+  .matchSetup__humano[aria-pressed='true']:hover {
+    background-color: color-mix(in srgb, var(--mod-ciano-1) 18%, transparent);
+  }
+}
+
+/* O baralho escolhido: o bloco inteiro é o botão "Trocar". Poço escuro dentro
+   do cartão, como no mock; o hover clareia para o vidro. */
+.matchSetup__escolhido {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 9px 12px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: rgb(255 255 255 / 0.03);
+  min-width: 0;
+  padding: 10px;
+  background-color: var(--mod-poco);
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 80ms ease;
 }
 
-.matchSetup__deckRow:hover {
-  background: rgb(78 98 106 / 0.22);
-}
-
-.matchSetup__deckRow:active {
-  transform: scale(0.99);
-}
-
-.matchSetup__deckRow--selected {
-  background: rgb(67 121 145 / 0.18);
-  border-color: var(--seat-tint);
-}
-
-.matchSetup__deckRow--illegal {
-  opacity: 0.55;
-}
-
-.matchSetup__deckThumb {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  border-radius: 4px;
-  background: #2d2d2d;
-  color: rgb(255 255 255 / 0.75);
-  font-size: 17px;
-  font-weight: 700;
-}
-
-.matchSetup__deckRow--selected .matchSetup__deckThumb {
-  background: rgb(67 121 145 / 0.4);
-  color: #fff;
-}
-
-.matchSetup__deckColors {
-  position: absolute;
-  right: 2px;
-  bottom: 2px;
-  font-size: 7.5px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  color: rgb(255 255 255 / 0.55);
-}
-
-.matchSetup__deckMeta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.matchSetup__deckNameRow {
+.matchSetup__escolhidoMiolo {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
+  flex: 1;
   min-width: 0;
+  animation: matchSetup-trocar 200ms var(--mod-ease-out) both;
 }
 
-.matchSetup__deckName {
-  min-width: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #fff;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.matchSetup__casca[data-teclado] .matchSetup__escolhidoMiolo {
+  animation: none;
 }
 
-/* Etiqueta de origem — só o baralho do Editor a leva (requisito 1). Cor fixa,
-   independente de `--seat-tint`: a origem é do baralho, não do assento. */
-.matchSetup__deckOriginTag {
-  flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgb(67 121 145 / 0.3);
-  color: rgb(255 255 255 / 0.85);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.matchSetup__deckSub {
-  font-size: 11px;
-  color: rgb(255 255 255 / 0.45);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.matchSetup__deckSub--illegal {
-  color: #f0524d;
-}
-
-.matchSetup__deckRadio {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  border: 1.5px solid rgb(255 255 255 / 0.32);
-  border-radius: 50%;
-  position: relative;
-}
-
-.matchSetup__deckRow--selected .matchSetup__deckRadio {
-  border-color: var(--seat-tint);
-}
-
-.matchSetup__deckRow--selected .matchSetup__deckRadio::after {
-  content: '';
-  position: absolute;
-  inset: 3px;
-  border-radius: 50%;
-  background: var(--seat-tint);
-}
-
-.matchSetup__footer {
-  padding: 16px 26px 22px;
-  border-top: 1px solid rgb(255 255 255 / 0.1);
-  display: flex;
-  justify-content: center;
-}
-
-.matchSetup__start {
-  min-width: 280px;
-  padding: 13px 32px;
-  border: 1px solid rgb(255 255 255 / 0.22);
-  border-radius: 4px;
-  background: linear-gradient(180deg, #4f8aa5, #386c84);
-  color: #fff;
-  font: inherit;
-  font-size: 14.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  cursor: pointer;
-  box-shadow: 0 10px 26px rgb(67 121 145 / 0.4);
-  transition: filter 140ms ease, transform 80ms ease;
-}
-
-.matchSetup__start:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-
-.matchSetup__start:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.matchSetup__start:disabled {
-  cursor: not-allowed;
-  background: #383838;
-  color: rgb(255 255 255 / 0.4);
-  box-shadow: none;
-}
-
-/* ---------------------------------------------------------------------- */
-/* Submenu (direita).                                                     */
-/* ---------------------------------------------------------------------- */
-
-.matchSetup__railSub {
-  grid-area: sub;
+.matchSetup__escolhidoTextos {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  min-height: 0;
-  padding: 20px 16px;
-  border-left: 1px solid rgb(255 255 255 / 0.12);
-  background: rgb(0 0 0 / 0.24);
-  overflow-y: auto;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
 }
 
-.matchSetup__seedRow {
+.matchSetup__escolhidoNome {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--mod-texto-forte);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.matchSetup__escolhidoLinha {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.matchSetup__seedInput {
-  flex: 1;
   min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid rgb(255 255 255 / 0.14);
-  border-radius: 3px;
-  background: #232323;
-  color: #fff;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  font-size: 12.5px;
 }
 
-.matchSetup__explore {
-  padding: 9px 12px;
-  border: 1px solid rgb(255 255 255 / 0.18);
-  border-radius: 3px;
-  background: transparent;
-  color: rgb(255 255 255 / 0.72);
-  font: inherit;
-  font-size: 12px;
+.matchSetup__escolhidoResumo {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.matchSetup__escolhidoResumo--ilegal {
+  color: var(--mod-derrota-texto);
+}
+
+.matchSetup__trocar {
+  flex: none;
+  padding: 7px 10px;
+  border-radius: var(--mod-raio-seletor-item);
+  color: var(--mod-ciano-texto);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: background-color var(--mod-dur-hover) ease;
+}
+
+/* A miniatura: carta inteira a 44 px, quina de carta, inicial por baixo. */
+.matchSetup__mini {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-carta);
+  background-color: var(--mod-vidro-forte);
+  box-shadow: var(--mod-sombra-carta);
+  transition: transform 220ms var(--mod-ease-out);
+}
+
+.matchSetup__miniInicial {
+  font-size: 18px;
   font-weight: 600;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, transform 80ms ease;
+  color: var(--mod-texto-apoio);
 }
 
-.matchSetup__explore:hover {
-  background: rgb(78 98 106 / 0.3);
-  color: #fff;
+.matchSetup__miniImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 200ms var(--mod-ease-out);
+  user-select: none;
 }
 
-.matchSetup__explore:active {
-  transform: scale(0.97);
+.matchSetup__miniImg[data-carregada] {
+  opacity: 1;
 }
 
-/* Movimento reduzido: a troca de assento no centro perde o deslize, mas
-   continua contando a mudança pela cor da aba — a informação real não
-   depende de animação nenhuma. */
-@media (prefers-reduced-motion: reduce) {
-  .matchSetup__navItem,
-  .matchSetup__deckRow,
-  .matchSetup__seg,
-  .matchSetup__humanToggle,
-  .matchSetup__explore,
-  .matchSetup__start {
-    transition: none;
+@media (hover: hover) and (pointer: fine) {
+  .matchSetup__escolhido:hover {
+    background-color: var(--mod-vidro);
+    border-color: var(--mod-borda-forte);
+  }
+
+  .matchSetup__escolhido:hover .matchSetup__trocar {
+    background-color: var(--mod-ciano-fundo);
+  }
+
+  /* A carta levanta um fio e vira de leve: o bloco é apertável. */
+  .matchSetup__escolhido:hover .matchSetup__mini {
+    transform: translate3d(0, -2px, 0) rotate(-3deg);
   }
 }
 
-/* Miolo sem assento — só aparece se um formato vier do servidor com
-   `maxPlayers <= 0`. Existe para a tela não sumir inteira nesse caso, levando
-   junto o "Voltar ao menu". Ver o comentário de `seat` em `MatchSetup.tsx`. */
-.matchSetup__empty {
-  margin: auto;
-  max-width: 42ch;
-  padding: 2rem 0;
-  text-align: center;
+.matchSetup__campo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.matchSetup__rotuloCampo {
   font-size: 13px;
-  line-height: 1.6;
-  color: rgb(255 255 255 / 0.55);
+  color: var(--mod-texto-suave);
+}
+
+.matchSetup__select {
+  width: 100%;
+  min-height: 40px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.matchSetup__nivel {
+  max-width: 100%;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Grade de baralhos.                                                       */
+/* ---------------------------------------------------------------------- */
+
+.matchSetup__baralhos {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.matchSetup__baralhosTopo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.matchSetup__baralhosTitulo {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.matchSetup__baralhosRegra {
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+.matchSetup__aviso {
+  margin: 0;
+  max-width: 65ch;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--mod-texto-suave);
+}
+
+.matchSetup__grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
+  gap: 10px;
+}
+
+.matchSetup__gradeItem {
+  display: flex;
+  min-width: 0;
+}
+
+.matchSetup__baralho {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  min-height: 88px;
+  padding: 14px 16px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.matchSetup__baralhoTopo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+}
+
+.matchSetup__baralhoNome {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--mod-texto-forte);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.matchSetup__baralhoSub {
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.matchSetup__baralhoSub--ilegal {
+  color: var(--mod-derrota-texto);
+}
+
+/* Ilegal continua escolhível (o painel de legalidade explica): fala mais
+   baixo sem apagar o vermelho do motivo. */
+.matchSetup__baralho--ilegal .matchSetup__baralhoNome {
+  color: var(--mod-texto-suave);
+}
+
+.matchSetup__baralho--ilegal .mod-mana {
+  opacity: 0.5;
+}
+
+.matchSetup__origem {
+  padding: 2px 8px;
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mod-ciano-fundo);
+  color: var(--mod-ciano-texto);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/*
+ * O selo "escolhido" se revela da esquerda para a direita (`clip-path`, sem
+ * layout) e some mais rápido do que entra. Pelo teclado, aparece na hora.
+ */
+.matchSetup__marca {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--mod-ciano-texto);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  clip-path: inset(0 100% 0 0);
+  transition:
+    clip-path 120ms var(--mod-ease-out),
+    opacity 120ms var(--mod-ease-out);
+}
+
+.matchSetup__baralho[aria-checked='true'] .matchSetup__marca {
+  opacity: 1;
+  clip-path: inset(0 0 0 0);
+  transition:
+    clip-path 220ms var(--mod-ease-out),
+    opacity 160ms var(--mod-ease-out);
+}
+
+.matchSetup__casca[data-teclado] .matchSetup__marca {
+  transition: none;
+}
+
+.matchSetup__marcaIcone {
+  width: 13px;
+  height: 13px;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Coluna direita: ajustes e início.                                        */
+/* ---------------------------------------------------------------------- */
+
+.matchSetup__lateral {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+  margin: -4px;
+}
+
+.matchSetup__ajustes {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px 18px;
+}
+
+.matchSetup__nota {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--mod-texto-apoio);
+}
+
+.matchSetup__semente {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.matchSetup__sementeCampo {
+  flex: 1;
+  min-width: 0;
+}
+
+.matchSetup__dado {
+  flex: none;
+  width: 44px;
+  padding: 0;
+}
+
+/* Meia volta por sorteio: ease-out forte, chega rápido e assenta. */
+.matchSetup__dadoIcone {
+  width: 20px;
+  height: 20px;
+  transition: transform 260ms var(--mod-ease-out);
+}
+
+.matchSetup__explorar {
+  width: 100%;
+}
+
+.matchSetup__iniciar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.matchSetup__iniciarBotao {
+  width: 100%;
+}
+
+.matchSetup__dica {
+  margin: 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.matchSetup__dica--bloqueada {
+  color: var(--mod-derrota-texto);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Larguras menores.                                                        */
+/* ---------------------------------------------------------------------- */
+
+@media (max-width: 1180px) {
+  .matchSetup__casca {
+    padding: 28px 32px 24px;
+  }
+
+  .matchSetup__corpo {
+    grid-template-columns: 176px minmax(0, 1fr) 240px;
+    column-gap: 22px;
+  }
+}
+
+/* Abaixo disto as três colunas viram uma só, e o corpo inteiro rola. */
+@media (max-width: 1000px) {
+  .matchSetup__corpo {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    overflow-y: auto;
+    padding: 4px;
+    margin: -4px;
+  }
+
+  .matchSetup__formatos,
+  .matchSetup__centro,
+  .matchSetup__lateral {
+    min-height: auto;
+    overflow: visible;
+    padding: 0;
+    margin: 0;
+  }
+
+  .matchSetup__iniciar {
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .matchSetup__casca {
+    row-gap: 20px;
+    padding: 20px 16px;
+  }
+
+  .matchSetup__assentos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .matchSetup .mod-topo {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 12px;
+  }
+
+  .matchSetup .mod-topo__direita {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .matchSetup .mod-titulo-tela {
+    font-size: 28px;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Movimento reduzido (sistema ou preferência): sem deslocamento.           */
+/* ---------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .matchSetup__escolhido:hover .matchSetup__mini {
+    transform: none;
+  }
+}
+
+html[data-movimento='reduzido'] .matchSetup__escolhido:hover .matchSetup__mini {
+  transform: none;
+}
+
+/*
+ * A troca de baralho no assento vira fade curto em vez de corte seco. Precisa
+ * de `!important` DENTRO de camada: é o único que vence o "zera tudo" sem
+ * camada de `theme.css`/`config.css` (mesma técnica de `moderno.css`).
+ */
+@layer components {
+  @media (prefers-reduced-motion: reduce) {
+    .matchSetup__escolhidoMiolo {
+      animation: mod-aparecer 160ms ease-out both !important;
+    }
+  }
+
+  html[data-movimento='reduzido'] .matchSetup__escolhidoMiolo {
+    animation: mod-aparecer 160ms ease-out both !important;
+  }
+}
+
+@keyframes matchSetup-trocar {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
