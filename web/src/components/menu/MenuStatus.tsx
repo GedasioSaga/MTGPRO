@@ -54,13 +54,13 @@ export function MenuStatus(): ReactElement {
   }, [])
 
   if (fase.tipo === 'consultando') {
-    return <span className="menu-foot__status">consultando o motor…</span>
+    return <span className="menu-rodape__status">consultando o motor…</span>
   }
 
   if (fase.tipo === 'fora') {
     return (
-      <span className="menu-foot__status" data-fora="true">
-        <span className="menu-foot__dot" data-fora="true" aria-hidden="true" />
+      <span className="menu-rodape__status" data-fora="true">
+        <span className="menu-rodape__ponto" data-fora="true" aria-hidden="true" />
         motor fora do ar — inicie <code>mtg-server</code> para duelar
       </span>
     )
@@ -70,10 +70,10 @@ export function MenuStatus(): ReactElement {
   const pct = cartas > 0 ? Math.round((jogaveis / cartas) * 100) : 0
 
   return (
-    <span className="menu-foot__status">
-      <span className="menu-foot__dot" aria-hidden="true" />
+    <span className="menu-rodape__status">
+      <span className="menu-rodape__ponto" aria-hidden="true" />
       <Dado valor={cartas.toLocaleString('pt-BR')} rotulo="cartas" />
-      <Dado valor={`${jogaveis.toLocaleString('pt-BR')} (${pct}%)`} rotulo="jogáveis" />
+      <Dado valor={jogaveis.toLocaleString('pt-BR')} rotulo={`jogáveis (${pct}%)`} />
       <Dado valor={String(baralhos)} rotulo={baralhos === 1 ? 'baralho' : 'baralhos'} />
       <Dado valor={String(formatos)} rotulo={formatos === 1 ? 'formato' : 'formatos'} />
     </span>
@@ -82,8 +82,8 @@ export function MenuStatus(): ReactElement {
 
 function Dado({ valor, rotulo }: { valor: string; rotulo: string }): ReactElement {
   return (
-    <span className="menu-foot__dado">
-      <strong>{valor}</strong> {rotulo}
+    <span className="menu-rodape__dado">
+      <strong className="mod-numero">{valor}</strong> {rotulo}
     </span>
   )
 }
