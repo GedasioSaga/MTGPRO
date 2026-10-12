@@ -35,7 +35,12 @@ export function PerfilVazio({ onVoltar, focar = false }: PerfilVazioProps): Reac
   }, [focar])
 
   return (
-    <PainelVidro elemento="section" className="perfil-vazio" aria-labelledby="perfil-vazio-titulo">
+    <PainelVidro
+      elemento="section"
+      className="perfil-vazio mod-entrada"
+      style={estiloCascata(1)}
+      aria-labelledby="perfil-vazio-titulo"
+    >
       <span className="perfil-vazio__roda mod-entrada" style={estiloCascata(1)} aria-hidden="true">
         {RODA.map((cor, k) => (
           <span
