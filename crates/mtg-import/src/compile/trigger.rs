@@ -1423,6 +1423,14 @@ type EventBuild = fn(Selector) -> TriggerCondition;
 /// "blocks a creature" é o mesmo evento que "blocks", porque todo atacante é
 /// criatura.
 const EVENT_TAILS: &[(&str, EventBuild, bool)] = &[
+    // Dois eventos de um sujeito só ("enchanted creature attacks or blocks"):
+    // antes das formas simples, porque `find` acha " blocks, " DENTRO de "attacks
+    // or blocks, " e cortaria o sujeito em "enchanted creature attacks or" —
+    // que a leitura frouxa de "enchanted ..." engolia, e o gatilho disparava
+    // só no bloqueio (Contaminated Bond, Primal Cocoon).
+    (" attacks or blocks, ", attacks_or_blocks, false),
+    (" blocks or becomes blocked, ", blocks_or_becomes_blocked, false),
+    (" becomes tapped or is dealt damage, ", taps_or_dealt_damage, false),
     (" attacks alone, ", TriggerCondition::AttacksAlone, false),
     (" attacks, ", TriggerCondition::Attacks, false),
     (" blocks a creature, ", TriggerCondition::Blocks, false),
@@ -1474,6 +1482,18 @@ const EVENT_TAILS: &[(&str, EventBuild, bool)] = &[
     (" is put into a graveyard from the battlefield, ", TriggerCondition::Dies, true),
     (" leaves the battlefield, ", TriggerCondition::LeavesBattlefield, true),
 ];
+
+fn attacks_or_blocks(sel: Selector) -> TriggerCondition {
+    TriggerCondition::Any(vec![TriggerCondition::Attacks(sel.clone()), TriggerCondition::Blocks(sel)])
+}
+
+fn blocks_or_becomes_blocked(sel: Selector) -> TriggerCondition {
+    TriggerCondition::Any(vec![TriggerCondition::Blocks(sel.clone()), TriggerCondition::BecomesBlocked(sel)])
+}
+
+fn taps_or_dealt_damage(sel: Selector) -> TriggerCondition {
+    TriggerCondition::Any(vec![TriggerCondition::Taps(sel.clone()), TriggerCondition::DealtDamage(sel)])
+}
 
 /// "Deals combat damage" sem dizer a quem: soma os dois eventos de dano de
 /// combate que o motor distingue por TIPO de alvo, não por texto de carta —

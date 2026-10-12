@@ -511,6 +511,18 @@ pub(super) fn resolve_trigger_anaphora(phrase: &str) -> Option<ObjRef> {
     })
 }
 
+/// "enchanted"/"equipped" + um ou dois substantivos, e mais nada: o que a aura
+/// ou o equipamento tem preso, sem oração relativa nem conjunção grudada.
+fn is_attached_noun_phrase(phrase: &str) -> bool {
+    const NAO_E_SUBSTANTIVO: [&str; 10] = ["and", "or", "you", "can", "is", "are", "has", "have", "gets", "get"];
+    let Some(rest) = phrase.strip_prefix("enchanted ").or_else(|| phrase.strip_prefix("equipped ")) else {
+        return false;
+    };
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    (1..=2).contains(&words.len())
+        && words.iter().all(|w| w.chars().all(|c| c.is_ascii_alphabetic()) && !NAO_E_SUBSTANTIVO.contains(w))
+}
+
 /// Sintagma na posição de sujeito de habilidade estática ou de gatilho:
 /// "creatures you control", "another creature you control".
 pub(super) fn parse_selector_phrase(phrase: &str) -> Parsed<Selector> {
@@ -526,9 +538,12 @@ pub(super) fn parse_selector_phrase(phrase: &str) -> Parsed<Selector> {
     //
     // "enchanted player" fica de fora de propósito: jogador não é objeto, e
     // quem o reconhece é `parse_player_phrase`.
-    if phrase != "enchanted player"
-        && (phrase.starts_with("enchanted ") || phrase.starts_with("equipped "))
-    {
+    //
+    // Só o sintagma CURTO ("enchanted creature", "equipped creature", "enchanted
+    // artifact creature"): descartar o resto sem olhar apagava o que o texto
+    // dizia do sujeito — "equipped creature can't be blocked and" (Whispersilk
+    // Cloak) virava "equipped creature" e a carta perdia o "can't be blocked".
+    if phrase != "enchanted player" && is_attached_noun_phrase(phrase) {
         return Ok(Selector::battlefield(Filter::AttachedHost));
     }
     let parsed = parse_filter_phrase(phrase)?;

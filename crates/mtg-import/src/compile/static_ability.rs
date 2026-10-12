@@ -294,6 +294,13 @@ pub(super) fn pt_bonus_com_restricao_de_combate(lower: &str, original: &str) -> 
 pub(super) fn grant_keywords(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
     for connector in [" have ", " has "] {
         if let Some((subject, granted)) = lower.split_once(connector) {
+            // "X gets +1/+0 for each Y and has Z": o que vem antes do "has" é um
+            // bônus com sujeito, não um sujeito. As regras de bônus (que leem a
+            // conjunção inteira) é que decidem; ler "equipped creature gets
+            // +1/+0 for each Gate you control and" como sujeito jogava fora o bônus.
+            if subject.contains(" gets ") || subject.contains(" get ") {
+                continue;
+            }
             if let Some(kws) = parse_keyword_line(granted.trim()) {
                 let affects = parse_selector_phrase(subject)?;
                 return Ok(vec![build(affects, StaticMod::GrantKeywords(kws), original)]);
@@ -1210,6 +1217,7 @@ fn during_turn(lower: &str, original: &str) -> Vec<Ability> {
 /// genérico, sem mudar o comportamento de nenhuma carta que já compilava.
 fn pt_bonus_per_counter(lower: &str, original: &str) -> Vec<Ability> {
     let Some((subject, tail)) = lower.split_once(" gets ") else { return Vec::new() };
+    let Ok((tail, granted)) = split_granted_keywords(tail) else { return Vec::new() };
     let Some((bonus, rest)) = tail.split_once(" for each ") else { return Vec::new() };
     let Some((p, t)) = parse_whole_pt_bonus(bonus) else { return Vec::new() };
     let Some((subject_obj, _)) = condition_subject(subject) else { return Vec::new() };
@@ -1227,7 +1235,7 @@ fn pt_bonus_per_counter(lower: &str, original: &str) -> Vec<Ability> {
         pt_times_count(p, count.clone()),
         pt_times_count(t, count),
     );
-    vec![build(affects, modification, original)]
+    with_granted_keywords(affects, modification, granted, original)
 }
 
 /// `p * CountersOn(...)`, mas sem multiplicar por 1: `Value::Const(0)` faria
@@ -1276,6 +1284,7 @@ fn pt_times_count(per_counter: i32, count: Value) -> Value {
 pub(super) fn pt_bonus_per_selector(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
     for verb in [" gets ", " get "] {
         let Some((subject, tail)) = lower.split_once(verb) else { continue };
+        let Ok((tail, granted)) = split_granted_keywords(tail) else { continue };
         let Some((bonus, noun)) = tail.split_once(" for each ") else { continue };
         let Some((p, t)) = parse_whole_pt_bonus(bonus) else { continue };
         // Mão de jogador (28/08/2026) antes de campo de batalha/cemitério: as
@@ -1291,9 +1300,39 @@ pub(super) fn pt_bonus_per_selector(lower: &str, original: &str) -> Parsed<Vec<A
         let Ok(affects) = parse_selector_phrase(subject) else { continue };
         let modification =
             StaticMod::ModifyPT(pt_times_count(p, count.clone()), pt_times_count(t, count));
-        return Ok(vec![build(affects, modification, original)]);
+        return Ok(with_granted_keywords(affects, modification, granted, original));
     }
     Ok(Vec::new())
+}
+
+/// Corta o " and has/have <palavras-chave>" do fim de um bônus ("+1/+0 for each
+/// Gate you control and has vigilance and menace"). `Err` quando o conector
+/// aparece mas o que vem depois não é lista de palavras-chave: devolver só o
+/// bônus imprimiria uma carta sem o que o texto também concede, que é como
+/// essa família fingia compilar (o sujeito frouxo engolia a cláusula).
+fn split_granted_keywords(tail: &str) -> Result<(&str, Option<Vec<Keyword>>), ()> {
+    for conector in [" and has ", " and have "] {
+        if let Some((bonus, granted)) = tail.split_once(conector) {
+            let kws = parse_keyword_line(granted.trim()).ok_or(())?;
+            return Ok((bonus, Some(kws)));
+        }
+    }
+    Ok((tail, None))
+}
+
+/// A estática do bônus e, se houve, a que concede as palavras-chave (camadas 7c
+/// e 6, aplicadas em separado pelo motor; ordem do texto impresso).
+fn with_granted_keywords(
+    affects: Selector,
+    modification: StaticMod,
+    granted: Option<Vec<Keyword>>,
+    original: &str,
+) -> Vec<Ability> {
+    let mut abilities = vec![build(affects.clone(), modification, original)];
+    if let Some(kws) = granted {
+        abilities.push(build(affects, StaticMod::GrantKeywords(kws), original));
+    }
+    abilities
 }
 
 /// "~ gets +1/+1 for each card in your hand." / "... in your opponent's

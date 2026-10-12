@@ -446,6 +446,69 @@ fn tapped_numa_lista_vale_para_todos_os_tipos() {
     assert_eq!(ir.matches("\"Tapped\"").count(), 3, "{ir}");
 }
 
+/// "can't be blocked and has shroud": as DUAS concessões ao equipado, não só a
+/// última (Whispersilk Cloak).
+#[test]
+fn equipado_nao_pode_ser_bloqueado_e_tem_shroud() {
+    let out = compile_card(
+        &carta(
+            "Whispersilk Cloak",
+            "Artifact \u{2014} Equipment",
+            "{3}",
+            "Equipped creature can't be blocked and has shroud.\nEquip {2}",
+        ),
+        0,
+    );
+    if !out.playable {
+        return;
+    }
+    let ir = serde_json::to_string(&out.def.abilities).unwrap();
+    assert!(ir.contains("CantBeBlocked") && ir.contains("Shroud"), "{ir}");
+}
+
+/// "gets +1/+0 for each Gate you control and has vigilance and menace": o bônus
+/// por contagem E as palavras-chave (Glaive of the Guildpact). O sujeito frouxo
+/// jogava o bônus fora e a carta só dava vigilância e ameaça.
+#[test]
+fn bonus_por_contagem_e_palavras_chave_vem_juntos() {
+    let out = compile_card(
+        &carta(
+            "Glaive of the Guildpact",
+            "Artifact \u{2014} Equipment",
+            "{3}",
+            "Equipped creature gets +1/+0 for each Gate you control and has vigilance and menace.\nEquip {3}",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let ir = serde_json::to_string(&out.def.abilities).unwrap();
+    assert!(ir.contains("ModifyPT") && ir.contains("Gate") && ir.contains("GrantKeywords"), "{ir}");
+    assert!(ir.contains("Vigilance") && ir.contains("Menace"), "{ir}");
+}
+
+/// "enchanted creature attacks or blocks": os DOIS eventos (Contaminated Bond).
+/// O sujeito frouxo cortava em "blocks" e o gatilho não disparava no ataque.
+#[test]
+fn gatilho_da_encantada_ataca_ou_bloqueia_cobre_os_dois_eventos() {
+    use mtg_core::card::TriggerCondition;
+    let out = compile_card(
+        &carta(
+            "Contaminated Bond",
+            "Enchantment \u{2014} Aura",
+            "{1}{B}",
+            "Enchant creature\nWhenever enchanted creature attacks or blocks, its controller loses 3 life.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.get(1) else { panic!("esperava gatilho") };
+    let host = Selector::battlefield(Filter::AttachedHost);
+    assert_eq!(
+        t.trigger,
+        TriggerCondition::Any(vec![TriggerCondition::Attacks(host.clone()), TriggerCondition::Blocks(host)])
+    );
+}
+
 /// Subtipo com hífen leva maiúscula nos dois lados (Urza's Factory).
 #[test]
 fn ficha_assembly_worker_tem_o_subtipo_com_hifen_certo() {
