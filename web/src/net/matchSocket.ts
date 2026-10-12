@@ -1,5 +1,7 @@
-import { MATCH_SOCKET_URL } from './api'
-import { isGameOver, isServerFrame } from '../types/protocol'
+// Sem `./api` aqui (quem cria passa a `url`) e com `.ts` no import de valor:
+// é o que deixa o `node --test` carregar este módulo sem o bundler — `api.ts`
+// lê `import.meta.env`, que só existe dentro do Vite.
+import { isGameOver, isServerFrame } from '../types/protocol.ts'
 import type {
   ClientFrame,
   DoneFrame,
@@ -17,7 +19,8 @@ export type MatchSocketStatus =
   | { kind: 'error'; message: string }
 
 export interface MatchSocketOptions {
-  url?: string
+  /** `MATCH_SOCKET_URL` (`net/api.ts`) no app; um endereço qualquer no teste. */
+  url: string
   /** Tentativas de conexão antes de cair para o replay local. */
   maxAttempts?: number
   onFrame: (frame: ServerFrame) => void
@@ -47,7 +50,7 @@ export class MatchSocket {
   private startFrame: StartFrame | null = null
 
   constructor(options: MatchSocketOptions) {
-    this.url = options.url ?? MATCH_SOCKET_URL
+    this.url = options.url
     this.maxAttempts = options.maxAttempts ?? 3
     this.onFrame = options.onFrame
     this.onStatus = options.onStatus
