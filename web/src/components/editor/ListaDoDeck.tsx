@@ -184,7 +184,9 @@ export const ListaDoDeck = memo(function ListaDoDeck({
       ) : (
         <motion.div layoutScroll className="editor-rolagem editor-vista" key="lista">
           <AnimatePresence initial={false}>
-            {exigeComandante ? (
+            {/* Também fora do Commander quando há comandante: a carta conta no
+                total, e esconder o grupo deixava um número sem explicação. */}
+            {exigeComandante || baralho.comandante !== null ? (
               <Grupo
                 key="comandante"
                 titulo="Comandante"

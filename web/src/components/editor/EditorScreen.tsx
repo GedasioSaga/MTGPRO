@@ -14,7 +14,7 @@ import { PreviaDaCarta } from './PreviaDaCarta'
 import { TextoDoDeck } from './TextoDoDeck'
 import type { RelatorioDeImportacao } from './TextoDoDeck'
 import { TrocaDeArte } from './TrocaDeArte'
-import { buscarCartasPorNome, buscarUmaCarta, cartaDoResumo } from './deckApi'
+import { buscarUmaCarta, cartaDoResumo, dependenciasDeResolucao } from './deckApi'
 import type { Baralho, CartaCatalogo, EntradaDeck, Zona } from './deckModel'
 import {
   adicionar,
@@ -29,7 +29,8 @@ import {
   trocarFormato,
 } from './deckModel'
 import { salvarBaralho } from './deckStorage'
-import type { LinhaDeDeck } from './deckText'
+import type { TextoAnalisado } from './deckText'
+import { aplicarImportacao, resolverLinhas } from './resolverImportacao'
 import { regrasDoFormato, validarBaralho } from './deckValidation'
 import {
   GRAVACAO_EM_DIA,
@@ -103,6 +104,11 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
    * cópia adicionada repetiria a mesma consulta ao servidor.
    */
   const cacheDeCartas = useRef(new Map<string, CartaCatalogo>())
+  /** O baralho do último render, para quem roda depois de um `await`. */
+  const baralhoRef = useRef(baralho)
+  useEffect(() => {
+    baralhoRef.current = baralho
+  }, [baralho])
 
   useEffect(() => {
     const controle = new AbortController()
@@ -194,34 +200,38 @@ export function EditorScreen({ onBack }: EditorScreenProps): ReactElement {
   )
 
   const importar = useCallback(
-    async (linhas: readonly LinhaDeDeck[]): Promise<RelatorioDeImportacao> => {
-      if (linhas.length === 0) return { ausentes: [], erros: [], adicionadas: 0 }
-
-      const nomes = [...new Set(linhas.map((l) => l.nome))]
-      const { cartas, ausentes } = await buscarCartasPorNome(nomes)
-      const porNome = new Map<string, CartaCatalogo>()
-      for (const carta of cartas) {
-        porNome.set(carta.nome.toLowerCase(), carta)
-        cacheDeCartas.current.set(carta.chave, carta)
+    async (analisado: TextoAnalisado): Promise<RelatorioDeImportacao> => {
+      const vazio: RelatorioDeImportacao = {
+        naoAchadas: [],
+        erros: analisado.erros,
+        avisos: [],
+        adicionadas: 0,
+        artes: 0,
+        ignoradas: analisado.ignoradas,
       }
+      if (analisado.linhas.length === 0) return vazio
 
-      const reconhecidas = linhas.filter((l) => porNome.has(l.nome.toLowerCase()))
-      // A conta sai FORA do atualizador de estado: em modo estrito o React roda
-      // o atualizador duas vezes, e um contador incrementado lá dentro relataria
-      // o dobro das cartas que entraram.
-      const adicionadas = reconhecidas.reduce((total, l) => total + l.quantidade, 0)
+      const { resolvidas, naoAchadas } = await resolverLinhas(analisado.linhas, dependenciasDeResolucao)
+      for (const r of resolvidas) cacheDeCartas.current.set(r.carta.chave, r.carta)
 
-      alterar((atual) =>
-        reconhecidas.reduce((proximo, linha) => {
-          const carta = porNome.get(linha.nome.toLowerCase())
-          return carta === undefined
-            ? proximo
-            : adicionar(proximo, linha.zona, carta, linha.quantidade)
-        }, atual),
-      )
-      return { ausentes, erros: [], adicionadas }
+      const opcoes = {
+        exigeComandante: regras.exigeComandante,
+        formatoComComandante: formatos.find((f) => f.requiresCommander)?.slug ?? null,
+      }
+      // O relatório sai de uma aplicação FORA do atualizador de estado: em modo
+      // estrito o React roda o atualizador duas vezes, e o que se conta lá
+      // dentro sairia em dobro. A função é pura, então as duas dão o mesmo.
+      const previa = aplicarImportacao(baralhoRef.current, resolvidas, opcoes)
+      alterar((atual) => aplicarImportacao(atual, resolvidas, opcoes).baralho)
+      return {
+        ...vazio,
+        naoAchadas,
+        avisos: previa.avisos,
+        adicionadas: previa.adicionadas,
+        artes: previa.artes,
+      }
     },
-    [alterar],
+    [alterar, formatos, regras.exigeComandante],
   )
 
   // As duas listas alimentam a MESMA carta em foco; a mais recente vence.

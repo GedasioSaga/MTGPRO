@@ -1712,8 +1712,73 @@ html[data-movimento='reduzido'] .editor-grade-casca {
 }
 
 .editor-texto-erros {
-  max-height: 160px;
+  max-height: 180px;
   overflow-y: auto;
+}
+
+.editor-texto-erros__titulo {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.editor-texto-erros__titulo:not(:first-child) {
+  margin-top: 10px;
+}
+
+.editor-texto-avisos {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--editor-aviso);
+}
+
+/* A caixa de texto também é o alvo de soltar arquivo: o contorno tracejado só
+   aparece com um arquivo por cima, e a dica fica no meio dela. */
+.editor-texto-soltar {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: 12px;
+}
+
+.editor-texto-soltar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px dashed var(--mod-ciano-borda);
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--mod-dur-hover) var(--mod-ease-out);
+}
+
+.editor-texto-soltar__dica {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background-color: var(--mod-poco);
+  color: var(--mod-texto-forte);
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.97);
+  transition:
+    opacity var(--mod-dur-hover) var(--mod-ease-out),
+    transform var(--mod-dur-hover) var(--mod-ease-out);
+}
+
+.editor-texto-soltar--ativo::after,
+.editor-texto-soltar--ativo .editor-texto-soltar__dica {
+  opacity: 1;
+}
+
+.editor-texto-soltar--ativo .editor-texto-soltar__dica {
+  transform: translate(-50%, -50%);
 }
 
 /* Meus baralhos ------------------------------------------------------------- */

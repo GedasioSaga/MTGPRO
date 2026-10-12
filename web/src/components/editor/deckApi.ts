@@ -7,10 +7,48 @@
  * dizer se o deck é legal nem qual é a identidade do comandante. Pedir carta a
  * carta funcionaria e custaria uma requisição por linha de decklist.
  */
-import { API_BASE } from '../../net/api'
+import { API_BASE, fetchCardPage, fetchPrintings } from '../../net/api'
 import type { CardSummary } from '../../net/api'
 import type { CartaCatalogo } from './deckModel'
 import { chaveDaCarta } from './deckModel'
+import type { DependenciasDeResolucao, ImpressaoEscolhida } from './resolverImportacao'
+
+/** Teto de candidatas da busca larga da importação — é o `MAX_PAGE_LIMIT` da rota. */
+const CANDIDATAS_DA_BUSCA = 200
+
+/**
+ * As três consultas que a importação faz, ligadas às rotas de verdade. Ficam
+ * aqui, e não em `resolverImportacao.ts`, para aquele módulo continuar puro e
+ * testável sem servidor.
+ */
+export const dependenciasDeResolucao: DependenciasDeResolucao = {
+  buscarPorNomes: (nomes) => buscarCartasPorNome(nomes),
+  async buscarPorTexto(texto) {
+    const pagina = await fetchCardPage({ text: texto, limit: CANDIDATAS_DA_BUSCA, offset: 0 })
+    return pagina.items.map((c) => c.name)
+  },
+  buscarImpressao,
+}
+
+/**
+ * A impressão de `(SET) 123`. Com número, só a impressão com aquele número —
+ * outra arte da mesma coleção seria escolha nossa, não do jogador; sem número
+ * (o `.dck` do Forge só diz a coleção), a primeira da coleção.
+ */
+async function buscarImpressao(
+  carta: CartaCatalogo,
+  colecao: string,
+  coletor: string | null,
+): Promise<ImpressaoEscolhida | null> {
+  const pagina = await fetchPrintings({ oracleId: carta.oracleId, name: carta.nome, setCode: colecao })
+  const alvo = coletor?.toLowerCase() ?? null
+  const impressao =
+    alvo === null
+      ? pagina.items[0]
+      : pagina.items.find((p) => p.collectorNum.toLowerCase() === alvo)
+  if (impressao === undefined) return null
+  return { printingId: impressao.printingId, imagem: impressao.imageNormal }
+}
 
 export interface ResultadoDeBusca {
   /** As cartas que o catálogo conhece, na ordem alfabética que o banco devolve. */
