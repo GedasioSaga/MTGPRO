@@ -8,9 +8,14 @@
  *
  * "Ver a mesa" esconde o painel para olhar como o jogo terminou, e uma pílula
  * no rodapé traz o painel de volta.
+ *
+ * Usa a base moderna (`design/moderno`): botões, tipografia e a entrada em
+ * cascata. Não é a hora da batalha — é o fim dela, uma vez por partida — então
+ * pode ter a cascata de 50 ms entre as linhas que a mesa não tem.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
+import { Botao, estiloCascata } from '../../design/moderno'
 import { useMatchStore } from '../../state/matchStore'
 import { resumoDoFim } from './resumoDoFim'
 import './fimDePartida.css'
@@ -73,7 +78,7 @@ export function FimDePartida({ onVoltarAoMenu }: FimDePartidaProps): ReactElemen
 
   if (vendoMesa) {
     return (
-      <button type="button" className="fimPartida__pilula" onClick={() => setVendoMesa(false)}>
+      <button type="button" className="fimPartida__pilula mod-pressionavel mod-foco" onClick={() => setVendoMesa(false)}>
         Partida encerrada · <strong>Mostrar resultado</strong>
       </button>
     )
@@ -93,48 +98,53 @@ export function FimDePartida({ onVoltarAoMenu }: FimDePartidaProps): ReactElemen
     duracaoMs,
   })
 
+  // A ordem da cascata segue a leitura: rótulo, resultado, frase, números,
+  // ações, rodapé. `estiloCascata` põe o `--i`; a classe `mod-entrada` (base)
+  // faz o resto e, com movimento reduzido, vira só um fade curto.
+  const numerosAntes = 3
+
   return (
-    <div className="fimPartida">
+    <div className="fimPartida mod-tela">
       <section className={`fimPartida__painel fimPartida__painel--${r.tom}`} role="dialog" aria-modal="true" aria-labelledby={tituloId}>
-        <p className="fimPartida__sobre">Fim de partida · {r.rotuloFormato}</p>
-        <h2 id={tituloId} className="fimPartida__titulo">
+        <p className="fimPartida__sobre mod-rotulo mod-entrada" style={estiloCascata(0)}>
+          Fim de partida · {r.rotuloFormato}
+        </p>
+        <h2 id={tituloId} className="fimPartida__titulo mod-entrada" style={estiloCascata(1)}>
           {r.titulo}
         </h2>
-        <p className="fimPartida__frase">{r.frase}</p>
+        <p className="fimPartida__frase mod-entrada" style={estiloCascata(2)}>
+          {r.frase}
+        </p>
 
         <dl className="fimPartida__numeros">
-          {r.numeros.map((n) => (
-            <div key={n.rotulo} className="fimPartida__numero">
+          {r.numeros.map((n, i) => (
+            <div key={n.rotulo} className="fimPartida__numero mod-entrada" style={estiloCascata(numerosAntes + i)}>
               <dt>{n.rotulo}</dt>
-              <dd>{n.valor}</dd>
+              <dd className="mod-numero">{n.valor}</dd>
             </div>
           ))}
         </dl>
 
-        <div className="fimPartida__acoes">
-          <button
+        <div className="fimPartida__acoes mod-entrada" style={estiloCascata(numerosAntes + r.numeros.length)}>
+          <Botao
             ref={jogarRef}
-            type="button"
-            className="fimPartida__botao fimPartida__botao--primario"
+            variante="primario"
+            className="fimPartida__jogar"
             onClick={jogarDeNovo}
             disabled={setup === null}
           >
             Jogar de novo
-          </button>
+          </Botao>
           <div className="fimPartida__linha">
-            <button type="button" className="fimPartida__botao" onClick={trocarBaralho}>
-              Trocar baralho
-            </button>
-            <button type="button" className="fimPartida__botao" onClick={onVoltarAoMenu}>
-              Menu
-            </button>
+            <Botao onClick={trocarBaralho}>Trocar baralho</Botao>
+            <Botao onClick={onVoltarAoMenu}>Menu</Botao>
           </div>
         </div>
 
-        <div className="fimPartida__rodape">
-          <button type="button" className="fimPartida__link" onClick={() => setVendoMesa(true)}>
+        <div className="fimPartida__rodape mod-entrada" style={estiloCascata(numerosAntes + r.numeros.length + 1)}>
+          <Botao variante="fantasma" tamanho="compacto" className="fimPartida__verMesa" onClick={() => setVendoMesa(true)}>
             Ver a mesa
-          </button>
+          </Botao>
           <span className="fimPartida__atalhos">Enter joga de novo · Esc vai ao menu</span>
         </div>
       </section>

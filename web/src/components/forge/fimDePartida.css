@@ -1,20 +1,26 @@
 /*
- * Tela de fim de partida — valores do desenho aprovado no Figma
- * ("MTGPRO — Fim de partida"). Entrada só em transform/opacity, ease-out
- * forte e abaixo de 300 ms (emil-design-eng): o painel aparece uma vez por
- * partida, então anima, mas não demora.
+ * Tela de fim de partida — desenho aprovado no Figma ("MTGPRO — Fim de
+ * partida"), na base moderna (`design/moderno`): tokens `--mod-*`, `Botao`,
+ * `.mod-rotulo`, `.mod-numero` e a entrada em cascata `.mod-entrada`.
+ *
+ * Entrada do painel só em transform/opacity, saída forte e abaixo de 300 ms
+ * (emil-design-eng): aparece uma vez por partida, então anima, mas não
+ * demora. O conteúdo entra em cascata de 50 ms por cima disso.
  */
 
 .fimPartida {
+  /* Superfície quase opaca: o painel fica por cima da mesa esmaecida, e as
+     cartas atrás não podem atravessar o texto. Valor do desenho aprovado. */
+  --fim-superficie: rgb(23 21 29 / 0.98);
+
   position: fixed;
   inset: 0;
   z-index: 290;
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgba(6, 6, 9, 0.74);
-  font-family: 'Jost', 'Century Gothic', 'URW Gothic', system-ui, sans-serif;
-  transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  background: rgb(6 6 9 / 0.74);
+  transition: opacity 200ms var(--mod-ease-out);
 
   @starting-style {
     opacity: 0;
@@ -22,19 +28,17 @@
 }
 
 .fimPartida__painel {
-  --cor-titulo: #ffffff;
+  --cor-titulo: var(--mod-texto-forte);
   width: min(460px, 100%);
-  box-sizing: border-box;
-  padding: 32px 32px 24px;
-  border-radius: 18px;
-  background: rgba(23, 21, 29, 0.98);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 24px 60px rgba(0, 0, 0, 0.55);
-  color: #fff;
+  padding: 32px 32px 22px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-painel);
+  background: var(--fim-superficie);
+  box-shadow: var(--mod-sombra-painel), var(--mod-luz-topo);
+  color: var(--mod-texto);
   transition:
-    opacity 240ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 240ms cubic-bezier(0.23, 1, 0.32, 1);
+    opacity 240ms var(--mod-ease-out),
+    transform 240ms var(--mod-ease-out);
 
   @starting-style {
     opacity: 0;
@@ -43,27 +47,22 @@
 }
 
 .fimPartida__painel--vitoria {
-  --cor-titulo: #f2d27a;
+  --cor-titulo: var(--mod-vitoria);
 }
 
 .fimPartida__painel--derrota {
-  --cor-titulo: #e8604f;
+  --cor-titulo: var(--mod-derrota);
 }
 
 .fimPartida__sobre {
-  margin: 0 0 6px;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.5);
+  margin: 0 0 8px;
 }
 
-/* `font-family: inherit` porque `design/theme.css` dá Cinzel a todo h2 do app;
-   o desenho aprovado usa a Jost da mesa. */
+/* `font-family` explícita porque `design/theme.css` dá Cinzel a todo h2 do
+   app; o desenho aprovado usa Jost. */
 .fimPartida__titulo {
   margin: 0 0 6px;
-  font-family: inherit;
+  font-family: var(--mod-fonte);
   font-size: 48px;
   font-weight: 700;
   line-height: 1.1;
@@ -74,7 +73,8 @@
 .fimPartida__frase {
   margin: 0;
   font-size: 15px;
-  color: rgba(255, 255, 255, 0.78);
+  line-height: 1.45;
+  color: var(--mod-texto);
 }
 
 .fimPartida__numeros {
@@ -91,25 +91,29 @@
   flex-direction: column-reverse;
   gap: 2px;
   padding: 12px 14px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
+  border-radius: var(--mod-raio-botao);
+  background: var(--mod-vidro);
+  box-shadow: var(--mod-luz-topo);
 }
 
 .fimPartida__numero dt {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--mod-texto-apoio);
 }
 
 .fimPartida__numero dd {
   margin: 0;
   font-size: 22px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
 .fimPartida__acoes {
   display: grid;
   gap: 8px;
+}
+
+.fimPartida__jogar {
+  width: 100%;
+  font-size: 16px;
 }
 
 .fimPartida__linha {
@@ -118,120 +122,64 @@
   gap: 8px;
 }
 
-.fimPartida__botao {
-  padding: 12px 20px;
-  border: 0;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.9);
-  font: inherit;
-  font-size: 15px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
-    background-color 160ms ease;
-}
-
-.fimPartida__botao--primario {
-  background: linear-gradient(180deg, #3fc9ef 0%, #1ca7dc 100%);
-  box-shadow: none;
-  color: #fff;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.fimPartida__botao:active {
-  transform: scale(0.97);
-}
-
-.fimPartida__botao:disabled {
-  cursor: default;
-  opacity: 0.5;
-  transform: none;
-}
-
-.fimPartida__botao:focus-visible,
-.fimPartida__link:focus-visible,
-.fimPartida__pilula:focus-visible {
-  outline: 2px solid #3fc9ef;
-  outline-offset: 2px;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .fimPartida__botao:not(.fimPartida__botao--primario):hover {
-    background: rgba(255, 255, 255, 0.12);
-  }
-
-  .fimPartida__botao--primario:hover {
-    filter: brightness(1.06);
-  }
-}
-
 .fimPartida__rodape {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 18px;
+  margin-top: 14px;
 }
 
-.fimPartida__link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: #3fc9ef;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
+/* "Ver a mesa": botão fantasma alinhado à borda do texto, não à caixa dele. */
+.fimPartida__verMesa {
+  margin-left: -10px;
 }
 
 .fimPartida__atalhos {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--mod-texto-apoio);
 }
 
-/* Painel escondido para ver a mesa: a pílula traz ele de volta. */
+/*
+ * Painel escondido para ver a mesa: a pílula traz ele de volta.
+ *
+ * Centrada pela propriedade `translate`, não por `transform`: a pressão da
+ * base (`.mod-pressionavel:active`) escreve `transform: scale(0.97)`, e as
+ * duas no mesmo `transform` se apagariam — a pílula pularia meio corpo para o
+ * lado a cada clique.
+ */
 .fimPartida__pilula {
   position: fixed;
   z-index: 290;
   bottom: 20px;
   left: 50%;
+  translate: -50% 0;
   padding: 10px 18px;
-  border: 0;
-  border-radius: 999px;
-  background: rgba(23, 21, 29, 0.96);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
-    0 8px 24px rgba(0, 0, 0, 0.5);
-  color: rgba(255, 255, 255, 0.78);
-  font-family: 'Jost', 'Century Gothic', 'URW Gothic', system-ui, sans-serif;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: var(--mod-raio-pilula);
+  background: rgb(23 21 29 / 0.96);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+  color: var(--mod-texto-suave);
+  font-family: var(--mod-fonte);
   font-size: 14px;
   cursor: pointer;
-  transform: translateX(-50%);
   transition:
-    opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+    opacity 200ms var(--mod-ease-out),
+    translate 200ms var(--mod-ease-out),
+    transform var(--mod-dur-press) var(--mod-ease-out);
 
   @starting-style {
     opacity: 0;
-    transform: translate(-50%, 8px);
+    translate: -50% 8px;
   }
 }
 
 .fimPartida__pilula strong {
-  color: #3fc9ef;
+  color: var(--mod-ciano-texto);
   font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fimPartida__painel,
-  .fimPartida__pilula {
-    transition: opacity 200ms ease;
-  }
-
   .fimPartida__painel {
     @starting-style {
       transform: none;
@@ -240,7 +188,7 @@
 
   .fimPartida__pilula {
     @starting-style {
-      transform: translateX(-50%);
+      translate: -50% 0;
     }
   }
 }

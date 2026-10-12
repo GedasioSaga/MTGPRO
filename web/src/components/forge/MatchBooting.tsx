@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
 import clsx from 'clsx'
+import { Botao, FundoAurora, PainelVidro, estiloCascata } from '../../design/moderno'
 import type { ConnectionState } from '../../state/matchStore'
 import './matchBooting.css'
 
@@ -18,7 +19,16 @@ import './matchBooting.css'
  * barra que anda sozinha seria a interface mentindo sobre uma informação que
  * ela não tem. O que existe de verdade é o ESTADO DA CONEXÃO, e é isso que
  * esta tela mostra — cada degrau acende quando o estado o alcança.
+ *
+ * Na base moderna (11/10/2026): painel de vidro sobre a aurora, em
+ * intensidade de tela de trabalho. A aurora é proibida NA MESA (repintaria
+ * atrás de oito painéis durante a partida); aqui a mesa ainda não existe, e
+ * a aurora é a ponte visual entre o lobby e a partida. Ela desmonta junto com
+ * esta tela no instante em que o primeiro `init` chega.
  */
+
+/** Intensidade da aurora no embarque: a de tela de trabalho, não a do menu. */
+const INTENSIDADE_AURORA = 0.55
 
 /** Os degraus, na ordem em que o motor os cumpre. */
 const DEGRAUS = [
@@ -76,24 +86,37 @@ export function MatchBooting({
   const falhou = error !== null
   const concluidos = degrausConcluidos(connection)
 
+  // Ordem da cascata de entrada: rótulo, título, depois cada linha do miolo.
+  const ANTES_DO_MIOLO = 2
+
   return (
-    <div className="matchBooting" role="status" aria-live="polite">
-      <div className="matchBooting__panel">
-        <p className="matchBooting__eyebrow forge-caps">Magic: the Gathering</p>
-        <h2 className="matchBooting__title">
+    <div className="matchBooting mod-tela" role="status" aria-live="polite">
+      <FundoAurora intensidade={INTENSIDADE_AURORA} />
+      <PainelVidro forte className="matchBooting__panel">
+        <p className="matchBooting__eyebrow mod-rotulo mod-entrada" style={estiloCascata(0)}>
+          Magic: the Gathering
+        </p>
+        <h2 className="matchBooting__title mod-entrada" style={estiloCascata(1)}>
           {falhou ? 'O motor não respondeu' : 'Preparando o duelo'}
         </h2>
 
         {falhou ? (
           <>
-            <p className="matchBooting__error">{error}</p>
-            <p className="matchBooting__hint">
+            <p className="matchBooting__error mod-entrada" style={estiloCascata(ANTES_DO_MIOLO)}>
+              {error}
+            </p>
+            <p className="matchBooting__hint mod-entrada" style={estiloCascata(ANTES_DO_MIOLO + 1)}>
               O servidor escuta em <code>127.0.0.1:8787</code>. Suba com{' '}
               <code>cargo run --release -p mtg-server</code> e tente de novo.
             </p>
-            <button type="button" className="matchBooting__back" onClick={onVoltarAoMenu}>
+            <Botao
+              variante="primario"
+              className="matchBooting__back mod-entrada"
+              style={estiloCascata(ANTES_DO_MIOLO + 2)}
+              onClick={onVoltarAoMenu}
+            >
               Voltar ao menu
-            </button>
+            </Botao>
           </>
         ) : (
           <>
@@ -103,7 +126,8 @@ export function MatchBooting({
                 return (
                   <li
                     key={degrau.id}
-                    className={clsx('matchBooting__step', `matchBooting__step--${estado}`)}
+                    className={clsx('matchBooting__step', `matchBooting__step--${estado}`, 'mod-entrada')}
+                    style={estiloCascata(ANTES_DO_MIOLO + indice)}
                   >
                     <span className="matchBooting__dot" aria-hidden="true" />
                     <span className="matchBooting__label">{degrau.rotulo}</span>
@@ -111,17 +135,19 @@ export function MatchBooting({
                 )
               })}
             </ol>
-            <div className="matchBooting__bar" aria-hidden="true">
+            <div
+              className="matchBooting__bar mod-entrada"
+              style={estiloCascata(ANTES_DO_MIOLO + DEGRAUS.length)}
+              aria-hidden="true"
+            >
               <span className="matchBooting__barFill" />
             </div>
             {offline ? (
-              <p className="matchBooting__hint">
-                Servidor fora do ar — o replay de demonstração vai assumir.
-              </p>
+              <p className="matchBooting__hint">Servidor fora do ar — o replay de demonstração vai assumir.</p>
             ) : null}
           </>
         )}
-      </div>
+      </PainelVidro>
     </div>
   )
 }
