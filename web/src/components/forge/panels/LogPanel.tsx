@@ -21,6 +21,7 @@ import { clsx } from 'clsx'
 import { motion } from 'motion/react'
 import { useMovimentoReduzido } from '../../../design/moderno'
 import { EASE } from '../../../fx/fxMotion'
+import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import { CardFace } from '../play/CardFace'
 import type { PanelProps } from '../types'
 import './panels.css'
@@ -119,7 +120,10 @@ function LogRow({
           <CardFace card={card} size="micro" fill />
         </div>
       ) : null}
-      <span className="forgeLog__text">{line}</span>
+      <span className="forgeLog__text">
+        {/* Sem itálico: no log, "(123)" é o id do objeto, não lembrete. */}
+        <TextoComSimbolos texto={line} lembretes={false} />
+      </span>
     </div>
   )
 

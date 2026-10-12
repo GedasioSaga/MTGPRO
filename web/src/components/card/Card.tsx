@@ -6,8 +6,9 @@ import { CardArt } from './CardArt'
 import { CardBack } from './CardBack'
 import { CardDetail } from './CardDetail'
 import { KeywordBadges } from './KeywordBadges'
-import { ColorPips, ManaCost, ManaSymbol } from './ManaCost'
-import type { CardSize, PtDisplay, TextRun } from './cardVisuals'
+import { ColorPips, ManaCost } from './ManaCost'
+import { TrechosComSimbolos } from './TextoComSimbolos'
+import type { CardSize, PtDisplay } from './cardVisuals'
 import {
   CARD_SIZES,
   cardCssVars,
@@ -296,19 +297,11 @@ function RulesText({ text }: { text: string }): ReactElement {
     <div className="mtgc__rules">
       {lines.map((runs, lineIndex) => (
         <p className="mtgc__rulesLine" key={lineIndex}>
-          {runs.map((run, runIndex) => (
-            <Run key={runIndex} run={run} />
-          ))}
+          <TrechosComSimbolos runs={runs} classeDoLembrete="mtgc__reminder" />
         </p>
       ))}
     </div>
   )
-}
-
-function Run({ run }: { run: TextRun }): ReactElement {
-  if (run.kind === 'symbol') return <ManaSymbol token={run.token} />
-  if (run.kind === 'reminder') return <em className="mtgc__reminder">{run.text}</em>
-  return <>{run.text}</>
 }
 
 function StateBadges({

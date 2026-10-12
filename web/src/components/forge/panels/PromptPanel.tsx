@@ -35,6 +35,7 @@ import type { ChoiceFrame, ChoiceOption, ObjectId } from '../../../types/protoco
 // primeira mudança de rótulo.
 import { opcoesDoPainel, opcoesSemCartaClicavel } from '../../../state/matchStore'
 import type { PanelProps, MatchState } from '../types'
+import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import { fracaoDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
 import './panels.css'
 
@@ -439,10 +440,16 @@ export function PromptPanel({
             Recusado: {rejeitado}
           </p>
         ) : null}
+        {/* Símbolo no lugar de "{2}{R}", mas sem itálico: aqui parêntese é
+            anotação do servidor ("(mana: verde)", "(123)"), não lembrete. */}
         {choice !== null ? (
-          <p className={classeDaPergunta}>{choice.prompt}</p>
+          <p className={classeDaPergunta}>
+            <TextoComSimbolos texto={choice.prompt} lembretes={false} />
+          </p>
         ) : view.prompt !== null ? (
-          <p className={classeDaPergunta}>{view.prompt}</p>
+          <p className={classeDaPergunta}>
+            <TextoComSimbolos texto={view.prompt} lembretes={false} />
+          </p>
         ) : null}
         {/* Nome em negrito e colorido — MESMAS cores do campo (dourado = de
             quem é a vez, o contorno do painel; ciano = quem tem a prioridade,
@@ -511,7 +518,7 @@ export function PromptPanel({
               <span className="forgePrompt__optionNum">
                 {choice !== null ? choice.options.indexOf(option) + 1 : ''}
               </span>
-              {option.label}
+              <TextoComSimbolos texto={option.label} lembretes={false} />
             </button>
           ))}
         </div>
@@ -568,7 +575,8 @@ function PromptButton({
       disabled={disabled}
       title={disabled ? 'Nenhuma decisão pendente' : undefined}
     >
-      {label}
+      {/* O rótulo pode ser o de uma opção do servidor ("Pagar {2}{R}"). */}
+      <TextoComSimbolos texto={label} lembretes={false} />
     </Botao>
   )
 }

@@ -1168,6 +1168,49 @@
   white-space: nowrap;
 }
 
+/* Texto de regras fora da carta desenhada (`TextoComSimbolos`): ficha,
+   prévia do editor, painéis da mesa. O lembrete só ganha o itálico; a cor é
+   de quem está em volta. */
+.mtgc-texto__lembrete {
+  font-style: italic;
+}
+
+/* No texto corrido não há o `gap` de `.mtgc-cost`: sem margem, "{1}{B}{R}"
+   vira três discos encostados. O `!important` vence o de `.ms.mtgc-ms`. */
+.mtgc-texto .ms.mtgc-ms {
+  margin: 0 0.08em !important;
+}
+
+/*
+ * Escudo de lealdade ("+1:", "−2:", "0:") no começo da linha. Acompanha
+ * --sym, para crescer junto com os discos de mana da mesma linha; o número
+ * dentro dele é metade disso, e abaixo de ~1.6em do texto ele não se lê.
+ *
+ * O pacote pinta o escudo de preto (#111) com número branco, que é o papel.
+ * No vidro escuro do app o preto some: o escudo segue a cor do texto e o
+ * número fica com a tinta oposta. Na caixa de pergaminho da carta desenhada
+ * o texto é escuro, e o resultado volta a ser o impresso.
+ */
+.ms.mtgc-lealdade {
+  --mtgc-lealdade-numero: #111;
+  font-size: calc(var(--sym, 1.3em) * 1.45);
+  color: currentColor;
+  margin-inline-end: 0.04em;
+}
+
+.mtgc__text .ms.mtgc-lealdade {
+  --mtgc-lealdade-numero: #fff;
+}
+
+/* O número vem num `::after` com uma família entre aspas que não existe
+   ("MPlantin, Garamond, ..." como nome único): cai na serifa padrão do
+   navegador. Aqui, a mesma família dos números do disco de texto. */
+.ms.mtgc-lealdade::after {
+  color: var(--mtgc-lealdade-numero);
+  font-family: var(--display, Georgia, 'Times New Roman', serif);
+  font-weight: 700;
+}
+
 /*
  * A Mana font publica só eot/woff/ttf/svg no @font-face, e sem font-display.
  * Esta declaração vem depois da do pacote e, por ter os mesmos descritores,

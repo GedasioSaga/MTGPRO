@@ -10,6 +10,7 @@ import { SetaDireita, SetaEsquerda } from '../editor/icones'
 import { GaleriaDeImpressoes } from './GaleriaDeImpressoes'
 import { Card } from './Card'
 import { ManaCost } from './ManaCost'
+import { TextoComSimbolos } from './TextoComSimbolos'
 import type { CardView } from '../../types/protocol'
 import './cardModal.css'
 
@@ -225,7 +226,9 @@ export function CardModal({
             </header>
 
             {summary.oracleText.length > 0 ? (
-              <p className="ficha__oraculo">{summary.oracleText}</p>
+              <p className="ficha__oraculo">
+                <TextoComSimbolos texto={summary.oracleText} />
+              </p>
             ) : null}
 
             {summary.playable ? (
@@ -293,6 +296,7 @@ export function CardModal({
                 oracleId={oracleId}
                 nome={nome}
                 selecionadaId={arte?.printingId ?? null}
+                imagemExibida={summary.imageNormal}
                 onEscolher={(p) => {
                   setArte(p)
                   setArtFalhou(false)

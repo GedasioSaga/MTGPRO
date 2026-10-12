@@ -15,6 +15,7 @@ import type { ReactElement } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useMovimentoReduzido } from '../../../design/moderno'
 import { EASE } from '../../../fx/fxMotion'
+import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import { CardFace } from '../play/CardFace'
 import type { CardView, StackItemView } from '../../../types/protocol'
 import type { PanelProps } from '../types'
@@ -99,7 +100,9 @@ function StackRow({
           <div className="forgeThumb--placeholder">{item.name}</div>
         )}
       </div>
-      <p className="forgeStack__text">{item.text}</p>
+      <p className="forgeStack__text">
+        <TextoComSimbolos texto={item.text} />
+      </p>
     </motion.div>
   )
 }

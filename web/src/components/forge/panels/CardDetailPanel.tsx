@@ -29,6 +29,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useMovimentoReduzido } from '../../../design/moderno'
 import { EASE } from '../../../fx/fxMotion'
 import { ManaCost } from '../../card/ManaCost'
+import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import type { CardView } from '../../../types/protocol'
 import { useFocusStore } from '../focusStore'
 import { defaultFocus } from '../matchState'
@@ -91,7 +92,9 @@ export function CardDetailPanel({ match, onFlip }: CardDetailPanelProps): ReactE
 
             <div className="forgeDetail__text">
               {oracleParagraphs(card.oracleText).map((paragraph, index) => (
-                <p key={index}>{paragraph}</p>
+                <p key={index}>
+                  <TextoComSimbolos texto={paragraph} />
+                </p>
               ))}
             </div>
           </motion.div>

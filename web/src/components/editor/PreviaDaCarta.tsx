@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import { CartaVitrine } from '../../design/moderno'
 import { ManaCost } from '../card/ManaCost'
+import { TextoComSimbolos } from '../card/TextoComSimbolos'
 import type { CartaDaPrevia } from './editorVisual'
 import { larguraDaCartaEmFoco } from './editorVisual'
 
@@ -100,7 +101,9 @@ export function PreviaDaCarta({ carta, className, style }: PreviaDaCartaProps): 
 
           <div className="editor-foco__texto">
             {carta.oracleText.trim().length > 0 ? (
-              <p className="editor-foco__oraculo">{carta.oracleText}</p>
+              <p className="editor-foco__oraculo">
+                <TextoComSimbolos texto={carta.oracleText} />
+              </p>
             ) : null}
             {carta.playable ? null : (
               <p className="editor-foco__aviso">

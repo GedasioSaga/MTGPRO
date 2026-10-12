@@ -356,33 +356,96 @@ export function parseManaCost(cost: string | null): ManaToken[] {
 // Texto de regras
 // ---------------------------------------------------------------------------
 
-export type TextRun =
+/** Trecho de texto corrido: palavra solta ou símbolo entre chaves. */
+export type InlineRun =
   | { kind: 'plain'; text: string }
-  | { kind: 'reminder'; text: string }
   | { kind: 'symbol'; token: ManaToken }
+
+/** Direção do custo de lealdade: o escudo com seta para cima, para baixo ou reto. */
+export type LoyaltySign = 'up' | 'down' | 'zero'
+
+/** Custo de lealdade no começo da linha de um planeswalker ("+1", "−2", "0"). */
+export interface LoyaltyRun {
+  kind: 'loyalty'
+  sign: LoyaltySign
+  /** Só o número, ou `X`: "+1" dá `1`, "−X" dá `X`. */
+  amount: string
+  /** O trecho como veio, sem os dois-pontos: é o que aparece quando a fonte
+   *  não tem o escudo daquele número. */
+  text: string
+}
+
+export type TextRun =
+  | InlineRun
+  /** Lembrete entre parênteses. Os parênteses fazem parte dos trechos, e os
+   *  símbolos de dentro também ("{G/W/P} can be paid with either {G}…"). */
+  | { kind: 'reminder'; runs: InlineRun[] }
+  | LoyaltyRun
+
+/** `{X}` vira símbolo; o resto, texto. Não olha parênteses. */
+export function parseInlineRuns(text: string): InlineRun[] {
+  const runs: InlineRun[] = []
+  const pattern = /\{([^}]*)\}/g
+  let cursor = 0
+  let match = pattern.exec(text)
+  while (match !== null) {
+    if (match.index > cursor) runs.push({ kind: 'plain', text: text.slice(cursor, match.index) })
+    runs.push({ kind: 'symbol', token: parseManaSymbol(match[1]) })
+    cursor = match.index + match[0].length
+    match = pattern.exec(text)
+  }
+  if (cursor < text.length) runs.push({ kind: 'plain', text: text.slice(cursor) })
+  return runs
+}
+
+/**
+ * "+1:", "−2:" (o Scryfall usa o sinal de menos U+2212; o Forge e quem digita
+ * usam hífen ou travessão curto), "0:" e "−X:". Só no começo da linha: no meio
+ * de uma frase, "+1:" não é custo de habilidade. "+1/+1" não casa porque o
+ * número tem de vir colado aos dois-pontos.
+ */
+const LOYALTY_PREFIX = /^([+−–-]?)(\d+|X):/
+
+function parseLoyaltyPrefix(line: string): LoyaltyRun | null {
+  const match = LOYALTY_PREFIX.exec(line)
+  if (match === null) return null
+  const [, signText, amount] = match
+  const text = `${signText}${amount}`
+  if (signText === '+') return { kind: 'loyalty', sign: 'up', amount, text }
+  if (signText !== '') return { kind: 'loyalty', sign: 'down', amount, text }
+  // Sem sinal, só o zero é custo de lealdade; "3:" solto não é nada impresso.
+  return amount === '0' ? { kind: 'loyalty', sign: 'zero', amount, text } : null
+}
+
+function parseRulesLine(line: string): TextRun[] {
+  const runs: TextRun[] = []
+  const loyalty = parseLoyaltyPrefix(line)
+  if (loyalty !== null) runs.push(loyalty)
+  const start = loyalty === null ? 0 : loyalty.text.length
+
+  const pattern = /\{([^}]*)\}|\(([^)]*)\)/g
+  pattern.lastIndex = start
+  let cursor = start
+  let match = pattern.exec(line)
+  while (match !== null) {
+    if (match.index > cursor) {
+      runs.push({ kind: 'plain', text: line.slice(cursor, match.index) })
+    }
+    if (match[1] !== undefined) {
+      runs.push({ kind: 'symbol', token: parseManaSymbol(match[1]) })
+    } else {
+      runs.push({ kind: 'reminder', runs: parseInlineRuns(`(${match[2]})`) })
+    }
+    cursor = match.index + match[0].length
+    match = pattern.exec(line)
+  }
+  if (cursor < line.length) runs.push({ kind: 'plain', text: line.slice(cursor) })
+  return runs
+}
 
 /** Quebra o oracle text em linhas, e cada linha em trechos com símbolos. */
 export function parseRulesText(text: string): TextRun[][] {
-  return text.split('\n').map((line) => {
-    const runs: TextRun[] = []
-    const pattern = /\{([^}]*)\}|\(([^)]*)\)/g
-    let cursor = 0
-    let match = pattern.exec(line)
-    while (match !== null) {
-      if (match.index > cursor) {
-        runs.push({ kind: 'plain', text: line.slice(cursor, match.index) })
-      }
-      if (match[1] !== undefined) {
-        runs.push({ kind: 'symbol', token: parseManaSymbol(match[1]) })
-      } else {
-        runs.push({ kind: 'reminder', text: `(${match[2]})` })
-      }
-      cursor = match.index + match[0].length
-      match = pattern.exec(line)
-    }
-    if (cursor < line.length) runs.push({ kind: 'plain', text: line.slice(cursor) })
-    return runs
-  })
+  return text.split('\n').map(parseRulesLine)
 }
 
 // ---------------------------------------------------------------------------

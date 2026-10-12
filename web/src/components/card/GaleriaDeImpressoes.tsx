@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { fetchPrintings } from '../../net/api'
 import type { Printing, PrintingSet } from '../../net/api'
+import { impressaoEmDestaque } from './impressaoEmDestaque'
 import './galeriaDeImpressoes.css'
 
 /** Acima disso a lista de coleções deixa de ser lida e passa a ser vasculhada:
@@ -40,6 +41,9 @@ export interface GaleriaDeImpressoesProps {
   /** A impressão em destaque, pelo id. É id e não objeto porque quem guarda a
    *  escolha num deck salvo só tem o id — e a galeria já tem os objetos. */
   selecionadaId: string | null
+  /** A imagem (`imageNormal`) que a carta está mostrando. Sem escolha e sem
+   *  `opcaoPadrao`, é a impressão dela que fica em destaque. */
+  imagemExibida?: string | null
   onEscolher: (impressao: Printing) => void
   opcaoPadrao?: OpcaoPadrao
   variante?: VarianteDaGaleria
@@ -71,6 +75,7 @@ export function GaleriaDeImpressoes({
   oracleId,
   nome,
   selecionadaId,
+  imagemExibida = null,
   onEscolher,
   opcaoPadrao,
   variante = 'coluna',
@@ -153,13 +158,15 @@ export function GaleriaDeImpressoes({
 
   const totalGeral = colecoes.reduce((soma, c) => soma + c.count, 0)
   const selecionada = colecoes.find((c) => c.setCode === colecao) ?? null
-  const noRecorte = impressoes.find((p) => p.printingId === selecionadaId) ?? null
-  const atual =
-    noRecorte ??
-    (lembrada !== null && lembrada.printingId === selecionadaId ? lembrada : null) ??
-    // Sem ladrilho de padrão não existe "nenhuma escolhida": a primeira do
-    // recorte é a que a carta está mostrando, e é dela que a linha fala.
-    (selecionadaId === null && opcaoPadrao === undefined ? (impressoes[0] ?? null) : null)
+  // Sem ladrilho de padrão não existe "nenhuma escolhida": a destacada é a que
+  // a carta está mostrando, e é dela que a linha de metadados fala.
+  const atual = impressaoEmDestaque({
+    impressoes,
+    selecionadaId,
+    lembrada,
+    imagemExibida,
+    temOpcaoPadrao: opcaoPadrao !== undefined,
+  })
   const busca = filtro.trim().toLowerCase()
   const visiveis =
     busca.length === 0
