@@ -187,8 +187,10 @@ card {
   name = "Lava Axe", cost = "{4}{R}", type = "Sorcery",
   rarity = "Common", set = "M10",
   text = "Lava Axe deals 5 damage to target player or planeswalker.",
-  targets = { t_player() },
-  effect = damage_player(5, target_player(1)),
+  -- O texto diz "player OR planeswalker": só jogador deixava o planeswalker
+  -- fora da escolha. Mesma forma que o compilador gera para Lava Spike.
+  targets = { { kind = { ObjectOrPlayer = { sel { filter = PLANESWALKER }, "Each" } }, description = "target player or planeswalker" } },
+  effect = deal_damage(5, target(1)),
 }
 
 card {
