@@ -17,9 +17,9 @@ export type MatchSocketStatus =
   /** O servidor não respondeu; o replay de demonstração assumiu a partida. */
   | { kind: 'offline' }
   /**
-   * A conexão caiu DEPOIS do primeiro `init`: a partida existia e morreu com
-   * ela (o servidor amarra a mesa ao socket). Não há reconexão nem demo
-   * depois disso — ver `onclose`.
+   * A conexão caiu DEPOIS de a partida começar (primeiro frame que não seja
+   * `error`): ela existia e morreu com o socket (o servidor amarra a mesa a
+   * ele). Não há reconexão nem demo depois disso — ver `onclose`.
    */
   | { kind: 'lost' }
   | { kind: 'closed' }
@@ -56,11 +56,19 @@ const MAX_RETRY_MS = 4000
  * não subir, troca para o replay de demonstração — a mesa nunca fica vazia,
  * que é o pior estado possível para um simulador que se assiste.
  *
- * As duas coisas valem só ANTES do primeiro `init`. Depois dele há uma
- * partida de verdade amarrada a este socket no servidor: reconectar
- * reenviava o `start` e o servidor abria uma partida NOVA, que se misturava
- * com a anterior na mesa (achado R1); cair para a demo trocava a partida real
- * por um replay sem aviso. Depois do `init`, queda é `lost` e ponto.
+ * As duas coisas valem só ANTES de a partida começar. Depois há uma partida
+ * de verdade amarrada a este socket no servidor: reconectar reenviava o
+ * `start` e o servidor abria uma partida NOVA, que se misturava com a
+ * anterior na mesa (achado R1); cair para a demo trocava a partida real por
+ * um replay sem aviso. Depois disso, queda é `lost` e ponto.
+ *
+ * "Começou" é o PRIMEIRO frame do servidor que não seja `error`, e não o
+ * `init`: o MTGPRO roda o mulligan dentro de `Game::new` e transmite os
+ * eventos e a pergunta do mulligan antes do `Init` (`sim.rs`, "o Init pode
+ * não ser o primeiro frame"). Medido no navegador em 12/10/2026: com o
+ * `init` como marco, derrubar o socket no mulligan mandava um segundo
+ * `start`. `error` fica de fora porque é o servidor recusando o pedido —
+ * nenhuma partida nasceu.
  */
 export class MatchSocket {
   private readonly url: string
@@ -75,8 +83,8 @@ export class MatchSocket {
   private disposed = false
   private offline = false
   private finished = false
-  /** O primeiro `init` desta partida já chegou: a partida existe no servidor. */
-  private recebeuInit = false
+  /** O servidor já mandou frame desta partida: ela existe lá (ver a classe). */
+  private partidaComecou = false
   private startFrame: StartFrame | null = null
 
   constructor(options: MatchSocketOptions) {
@@ -93,7 +101,7 @@ export class MatchSocket {
     this.attempt = 0
     this.finished = false
     this.offline = false
-    this.recebeuInit = false
+    this.partidaComecou = false
     this.teardownSocket()
     this.open()
   }
@@ -137,10 +145,10 @@ export class MatchSocket {
       if (this.disposed) return
       this.attempt = 0
       this.onStatus({ kind: 'live' })
-      // Só antes do primeiro `init`. Hoje `onclose` já não reconecta depois
-      // dele, então esta guarda não deveria disparar; ela fica porque o custo
-      // de errar aqui é uma segunda partida misturada na mesa.
-      if (this.startFrame !== null && !this.recebeuInit) {
+      // Só antes de a partida começar. Hoje `onclose` já não reconecta
+      // depois disso, então esta guarda não deveria disparar; ela fica porque
+      // o custo de errar aqui é uma segunda partida misturada na mesa.
+      if (this.startFrame !== null && !this.partidaComecou) {
         socket.send(JSON.stringify(this.startFrame))
       }
     }
@@ -149,7 +157,7 @@ export class MatchSocket {
       if (this.disposed) return
       const frame = parseFrame(message.data)
       if (frame === null) return
-      if (frame.type === 'init') this.recebeuInit = true
+      if (frame.type !== 'error') this.partidaComecou = true
       if (frame.type === 'done') this.finished = true
       this.onFrame(frame)
     }
@@ -165,7 +173,7 @@ export class MatchSocket {
         this.onStatus({ kind: 'closed' })
         return
       }
-      if (this.recebeuInit) {
+      if (this.partidaComecou) {
         // A partida morreu junto com o socket. Reconectar pediria outra.
         this.onStatus({ kind: 'lost' })
         return
@@ -190,7 +198,7 @@ export class MatchSocket {
 
   private async fallbackToDemo(): Promise<void> {
     // Demo só no lugar de uma partida que nunca começou.
-    if (this.disposed || this.offline || this.recebeuInit) return
+    if (this.disposed || this.offline || this.partidaComecou) return
     this.offline = true
     try {
       const demoMatch = await this.carregarDemo()

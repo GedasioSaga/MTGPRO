@@ -170,6 +170,44 @@ test('queda depois do init nao cai para a demo no meio da partida real', async (
   assert.ok(!rodada.status.some((s) => s.kind === 'offline'), 'não vira "offline"')
 })
 
+test('queda no mulligan do MTGPRO, antes do init, tambem nao reconecta', async () => {
+  // O MTGPRO roda o mulligan dentro de `Game::new` e transmite os eventos e
+  // a pergunta ANTES do `Init` (`sim.rs`: "o Init pode não ser o primeiro
+  // frame"). Medido no navegador em 12/10/2026: derrubar o socket durante o
+  // mulligan reabria a conexão e mandava um segundo `start`.
+  const rodada = abrirConexao()
+  const primeiro = ultimo(SocketFalso.criados[0])
+  primeiro.abrir()
+  primeiro.receber({ type: 'events', events: [], view: view(0) })
+  primeiro.receber({
+    type: 'choice',
+    seq: 1,
+    player: 0,
+    prompt: 'Ficar com esta mão?',
+    options: [{ index: 0, label: 'Ficar com a mão', objects: [], players: [] }],
+    timeoutMs: 600_000,
+  })
+  primeiro.cair()
+  mock.timers.tick(60_000)
+  await Promise.resolve()
+
+  assert.equal(SocketFalso.criados.length, 1, 'a partida já existia no servidor')
+  assert.equal(startsEnviados(), 1)
+  assert.deepEqual(rodada.status.at(-1), { kind: 'lost' })
+})
+
+test('recusa do servidor antes de qualquer frame nao conta como partida', () => {
+  // `error` é o servidor dizendo NÃO ao pedido — nenhuma partida nasceu, e a
+  // store volta ao lobby com a mensagem (`partida.ts`, frame `error`).
+  abrirConexao()
+  const primeiro = ultimo(SocketFalso.criados[0])
+  primeiro.abrir()
+  primeiro.receber({ type: 'error', message: 'deck ilegal' })
+  primeiro.cair()
+  mock.timers.tick(60_000)
+  assert.equal(SocketFalso.criados.length, 2, 'sem partida, a reconexão continua valendo')
+})
+
 test('queda antes do init reconecta e pede a partida de novo', () => {
   abrirConexao()
   const primeiro = ultimo(SocketFalso.criados[0])

@@ -20,7 +20,8 @@ import type {
 } from '../types/protocol'
 
 /**
- * `lost` = a conexão caiu depois do primeiro `init`. A partida morreu junto
+ * `lost` = a conexão caiu depois de a partida começar (primeiro frame do
+ * servidor, que no MTGPRO vem antes do `init`). A partida morreu junto
  * (o servidor amarra a mesa ao socket) e não há reconexão: a mesa mostra
  * "conexão perdida" e oferece voltar ao menu (`MatchSocket`, achado R1).
  */

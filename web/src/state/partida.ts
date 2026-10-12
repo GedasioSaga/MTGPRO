@@ -179,10 +179,16 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
     function handleFrame(frame: ServerFrame): void {
       switch (frame.type) {
         case 'init':
-          // `init` é o começo de UMA partida. Tudo que o transporte guardava
-          // era de antes dela e morre aqui: com a reconexão que reenviava o
-          // `start` (achado R1), a fila e a pergunta da partida A sobreviviam
-          // ao `init` da B, e a view velha sobrescrevia a nova ao drenar.
+          // `init` traz a mesa inteira, e o que o transporte guardava antes
+          // dele morre aqui: com a reconexão que reenviava o `start` (achado
+          // R1), a fila e a pergunta da partida A sobreviviam ao `init` da B,
+          // e a view velha sobrescrevia a nova ao drenar.
+          //
+          // No MTGPRO o `init` chega DEPOIS do mulligan (`sim.rs`: ele roda
+          // dentro de `Game::new`), e zerar continua seguro: a fila só tem a
+          // animação do mulligan, que a view do `init` já resume, e pergunta
+          // aberta não há — o servidor só passa do mulligan depois da
+          // resposta, e só então manda o `init`.
           zerarTransporte()
           set({
             playerNames: frame.players,

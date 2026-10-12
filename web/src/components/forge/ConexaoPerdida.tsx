@@ -3,9 +3,9 @@
  *
  * Antes não havia esta tela: o socket reconectava sozinho, reenviava o
  * `start`, e o servidor abria uma partida NOVA que se misturava com a
- * anterior na mesa (achado R1). Agora a queda depois do `init` é final — o
- * servidor encerra a mesa sem o socket — e a única saída honesta é dizer isso
- * e oferecer o menu.
+ * anterior na mesa (achado R1). Agora a queda depois de a partida começar é
+ * final — o servidor encerra a mesa sem o socket — e a única saída honesta é
+ * dizer isso e oferecer o menu.
  *
  * Mesma família visual do fim de partida (`fimDePartida.css`): painel sobre a
  * mesa esmaecida, entrada em transform/opacity abaixo de 300 ms. É raro, então
