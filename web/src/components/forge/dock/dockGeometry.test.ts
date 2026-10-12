@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DockLayout, DocId } from '../layout.ts'
 import { DEFAULT_MATCH_LAYOUT, layoutIsSound } from '../layout.ts'
-import { dropTab } from './dockGeometry.ts'
+import { dropTab, findSeam, resizeSeam } from './dockGeometry.ts'
 
 /** Área grande o bastante para nenhum `W_MIN`/`H_MIN` entrar em jogo. */
 const AREA = { w: 1200, h: 1000 }
@@ -154,4 +154,76 @@ test('célula que virou solo por uma divisão continua sendo alvo válido de sol
   assert.ok(recebeOutra, 'célula solo deveria continuar aceitando solte')
   assert.deepEqual(cellDocs(recebeOutra, 'c-log-solo'), new Set(['REPORT_LOG', 'DEV_MODE']))
   assert.equal(layoutIsSound(recebeOutra), true)
+})
+
+// ---------------------------------------------------------------------------
+// Divisores de altura por coluna (relato de 12/10/2026)
+// ---------------------------------------------------------------------------
+
+function rectOf(layout: DockLayout, cellId: string) {
+  const cell = layout.find((c) => c.id === cellId)
+  assert.ok(cell, `célula ${cellId} deveria existir`)
+  return cell.rect
+}
+
+test('subir o topo do Prompt não mexe na mão: cada coluna tem os seus divisores de altura', () => {
+  // A borda de baixo do Dock É o topo do Prompt (0.732), e cai na mesma altura
+  // do topo da mão — as duas células só se encostam no canto x = 0.2.
+  const seam = findSeam(DEFAULT_MATCH_LAYOUT, 'c-dock', 'bottom')
+  assert.ok(seam)
+  assert.deepEqual([...seam.before].sort(), ['c-dock'])
+  assert.deepEqual([...seam.after].sort(), ['c-message'])
+
+  // -0.06: o Dock tem 0.115 de altura e não pode ficar abaixo de `H_MIN`.
+  const depois = resizeSeam(DEFAULT_MATCH_LAYOUT, seam, -0.06, AREA)
+  assert.ok(depois)
+  assert.ok(Math.abs(rectOf(depois, 'c-message').h - 0.328) < 1e-9, 'o Prompt cresceu 0.06')
+  assert.deepEqual(rectOf(depois, 'c-hand'), rectOf(DEFAULT_MATCH_LAYOUT, 'c-hand'), 'a mão ficou onde estava')
+  assert.deepEqual(rectOf(depois, 'c-field-bottom'), rectOf(DEFAULT_MATCH_LAYOUT, 'c-field-bottom'))
+  assert.equal(layoutIsSound(depois), true)
+})
+
+test('subir o topo da mão não mexe no Prompt', () => {
+  const seam = findSeam(DEFAULT_MATCH_LAYOUT, 'c-field-bottom', 'bottom')
+  assert.ok(seam)
+  assert.deepEqual([...seam.before].sort(), ['c-field-bottom'])
+  assert.deepEqual([...seam.after].sort(), ['c-hand'])
+
+  const depois = resizeSeam(DEFAULT_MATCH_LAYOUT, seam, -0.05, AREA)
+  assert.ok(depois)
+  assert.deepEqual(rectOf(depois, 'c-message'), rectOf(DEFAULT_MATCH_LAYOUT, 'c-message'), 'o Prompt ficou onde estava')
+  assert.deepEqual(rectOf(depois, 'c-dock'), rectOf(DEFAULT_MATCH_LAYOUT, 'c-dock'))
+  assert.equal(layoutIsSound(depois), true)
+})
+
+test('a largura continua sendo da coluna inteira: alargar a Pilha alarga Dock e Prompt junto', () => {
+  const seam = findSeam(DEFAULT_MATCH_LAYOUT, 'c-reports', 'right')
+  assert.ok(seam)
+  assert.deepEqual([...seam.before].sort(), ['c-dock', 'c-message', 'c-reports'])
+  assert.deepEqual([...seam.after].sort(), ['c-field-bottom', 'c-field-top', 'c-hand'])
+
+  const depois = resizeSeam(DEFAULT_MATCH_LAYOUT, seam, 0.05, AREA)
+  assert.ok(depois)
+  for (const id of ['c-reports', 'c-dock', 'c-message']) {
+    assert.ok(Math.abs(rectOf(depois, id).w - 0.25) < 1e-9, `${id} alargou junto`)
+  }
+  assert.equal(layoutIsSound(depois), true)
+})
+
+test('depois de alinhar de novo as duas colunas, elas continuam independentes', () => {
+  const prompt = findSeam(DEFAULT_MATCH_LAYOUT, 'c-dock', 'bottom')
+  assert.ok(prompt)
+  const desalinhado = resizeSeam(DEFAULT_MATCH_LAYOUT, prompt, -0.06, AREA)
+  assert.ok(desalinhado)
+
+  // O Prompt subiu para 0.672; agora a mão sobe até a MESMA altura. Ficar
+  // alinhado de novo não pode "colar" as duas colunas.
+  const mao = findSeam(desalinhado, 'c-field-bottom', 'bottom')
+  assert.ok(mao)
+  const alinhado = resizeSeam(desalinhado, mao, -0.06, AREA)
+  assert.ok(alinhado)
+  const maoDeNovo = findSeam(alinhado, 'c-field-bottom', 'bottom')
+  assert.ok(maoDeNovo)
+  assert.deepEqual([...maoDeNovo.after].sort(), ['c-hand'], 'a mão segue sozinha mesmo alinhada com o Prompt')
+  assert.equal(layoutIsSound(alinhado), true)
 })

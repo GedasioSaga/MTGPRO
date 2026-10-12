@@ -92,10 +92,24 @@ function edgeValue(cell: DockCell, axis: SeamAxis, side: 'before' | 'after'): nu
  * Fecho transitivo das células que tocam a aresta `pos`.
  *
  * Parte do intervalo (no eixo perpendicular) da célula que o usuário pegou e
- * cresce enquanto achar célula nova que toque a mesma aresta dentro do
- * intervalo já coberto. É assim que uma coluna feita de três células
- * empilhadas (como `c-reports`/`c-dock`/`c-message` no layout padrão) se move
- * inteira quando se arrasta a borda de só uma delas.
+ * cresce enquanto achar célula nova que entre na mesma aresta. O critério de
+ * "entrar" é diferente nos dois eixos, e é a diferença que importa aqui:
+ *
+ * - **Aresta vertical (`x`, muda LARGURA): basta TOCAR.** Uma coluna feita de
+ *   três células empilhadas (`c-reports`/`c-dock`/`c-message` no layout
+ *   padrão) se move inteira quando se arrasta a borda de só uma delas — a
+ *   coluna é uma coisa só, e o Forge também a trata assim.
+ * - **Aresta horizontal (`y`, muda ALTURA): precisa SOBREPOR.** Cada coluna
+ *   tem os seus divisores. No layout padrão o topo do Prompt (coluna da
+ *   esquerda) e o topo da mão (coluna do meio) caem na MESMA altura, 0.732, e
+ *   as duas células só se encostam no canto `x = 0.2`. Com "tocar" valendo
+ *   também aqui, arrastar uma levava a outra junto — o relato de 12/10/2026:
+ *   "se eu aumento o Prompt, a mão também aumenta". Com sobreposição, o fecho
+ *   para no canto, e o que cresce é só a coluna onde o usuário pegou.
+ *
+ * O resultado continua sendo uma aresta íntegra: o fecho só para quando as
+ * células dos dois lados cobrem exatamente o mesmo intervalo (célula que
+ * atravessasse a ponta dele sobreporia o intervalo e entraria no fecho).
  */
 function collectSeam(
   layout: DockLayout,
@@ -103,6 +117,7 @@ function collectSeam(
   pos: number,
   seedRange: [number, number],
 ): { before: DockCell[]; after: DockCell[] } {
+  const bastaTocar = axis === 'x'
   let range = seedRange
   const before: DockCell[] = []
   const after: DockCell[] = []
@@ -111,14 +126,14 @@ function collectSeam(
     grown = false
     for (const cell of layout) {
       const [lo, hi] = otherAxisRange(cell, axis)
-      // TOCAR conta, não só sobrepor: células vizinhas empilhadas (como
-      // `c-reports`/`c-dock`/`c-message`, cada uma ocupando sua própria
-      // fatia de `y`) são contíguas por definição num layout íntegro — a
-      // fatia de uma começa exatamente onde a da outra termina, então elas
-      // NUNCA se sobrepõem em área. Exigir sobreposição estrita aqui faria
-      // o fecho nunca crescer além da célula que o usuário pegou.
-      const touches = lo <= range[1] + EPS && hi >= range[0] - EPS
-      if (!touches) continue
+      // TOCAR, na largura: células empilhadas de uma coluna são contíguas por
+      // definição num layout íntegro — a fatia de uma começa exatamente onde
+      // a da outra termina, então elas NUNCA se sobrepõem em área. Exigir
+      // sobreposição ali faria o fecho nunca crescer além da célula pega.
+      const entra = bastaTocar
+        ? lo <= range[1] + EPS && hi >= range[0] - EPS
+        : lo < range[1] - EPS && hi > range[0] + EPS
+      if (!entra) continue
       if (closeTo(edgeValue(cell, axis, 'before'), pos) && !before.includes(cell)) {
         before.push(cell)
         grown = true

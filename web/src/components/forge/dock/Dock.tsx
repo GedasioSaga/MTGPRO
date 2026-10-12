@@ -2,7 +2,8 @@
  * O dock arrastável e redimensionável do Forge desktop.
  *
  * Célula = retângulo com uma ou mais abas (`DocId`). Arrasta a borda de uma
- * célula e todas as que compartilham aquela aresta se movem juntas; arrasta
+ * célula e as que compartilham aquela aresta se movem juntas — a coluna
+ * inteira na largura, só a própria coluna na altura (`collectSeam`); arrasta
  * uma aba (ou a alça do cabeçalho, que arrasta a célula inteira) até perto da
  * borda de outra célula e ela DIVIDE; solta no meio e ela FUNDE como aba nova.
  * Esvaziar uma célula fecha o buraco expandindo um vizinho.
