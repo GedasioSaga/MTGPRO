@@ -7,3 +7,6 @@
 # Lote 1 (12/10/2026): as 14 divergências da Fase 1 eram bugs do compilador de oráculo (Blood Pact, Harrowing Journey, Painful Lesson,
 # Kiss of the Amesha, Vault Plunderer, Broken Wings, Return to the Earth, Make Your Move, Lava Axe, Acolyte of Aclazotz, Ahriman,
 # Thraxodemon, Slagdrill Scrapper, Ice Cream Kitty). Foram consertados no compilador e as linhas saíram daqui: as cartas passaram a ser IGUAIS no N1.
+# F3 (12/10/2026): script do Forge sem o controlador no alvo; o oráculo diz "you control". A tradução é fiel ao script, o script é que erra.
+Evasive Maneuvers	API:Pump	tradutor-errado	2026-10-12	ValidTgts$ do Forge é Creature.blocking sem YouCtrl; o oráculo pede criatura bloqueadora que VOCÊ controla
+Rage-Scarred Berserker	API:Pump	tradutor-errado	2026-10-12	ValidTgts$ do Forge é Creature sem YouCtrl; o oráculo pede criatura que VOCÊ controla

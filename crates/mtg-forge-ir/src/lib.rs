@@ -86,8 +86,8 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
     for linha in &face.linhas {
         match linha.tipo {
             script::TipoLinha::K => {
-                let kw = keyword::traduzir_linha(&linha.valor, &mut col).map_err(|r| r.na_linha(linha.numero))?;
-                out.abilities.extend(kw.map(Ability::Keyword));
+                let ab = keyword::traduzir_linha(&linha.valor, &mut col).map_err(|r| r.na_linha(linha.numero))?;
+                out.abilities.extend(ab);
             }
             script::TipoLinha::A => habilidade(&linha.valor, linha.numero, e_magica, &mut col, &mut out)?,
             script::TipoLinha::T => {

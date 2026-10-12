@@ -30,8 +30,15 @@ const NAO_DESVIRA: &str = "This card doesn't untap during your next untap step."
 /// "CARDNAME can't attack or block." como palavra-chave oculta de `Pump`.
 const NAO_ATACA_NEM_BLOQUEIA: &str = "CARDNAME can't attack or block.";
 
+/// Peça do `Pump` que só escolhe alvo: medida à parte de `API:Pump`, porque é
+/// outro uso do mesmo nome.
+pub const PECA_SO_ALVO: &str = "API:Pump[só alvo]";
+
 /// `Pump`: bônus de P/T e/ou palavra-chave num objeto, até o fim do turno.
 pub fn pump<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    if p.tomar("KW").is_none() && p.tomar("NumAtt").is_none() && p.tomar("NumDef").is_none() {
+        return so_escolher_alvo(p, col);
+    }
     let alvo = objeto_do_efeito(p, col)?;
     let kw = p.tomar("KW");
     if let Some(oculta) = kw.and_then(|k| k.strip_prefix("HIDDEN ")) {
@@ -80,6 +87,26 @@ pub fn protection<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effec
     }
     let duration = duracao(p, col)?;
     Ok(Effect::GrantKeywords { target: alvo, keywords, duration })
+}
+
+/// `Pump` sem bônus nem palavra-chave: o Forge o usa como suporte de um elo
+/// seguinte — escolhe o alvo (objeto OU jogador) que o `SubAbility$` lê por
+/// `Defined$ Targeted`, ou só pendura o elo seguinte num custo. O Forge não
+/// faz nada nele (`applyPump` sem bônus e sem palavra-chave não muda a
+/// carta), então o efeito é `Nothing` e o alvo continua na lista da
+/// habilidade. Sem elo seguinte não há o que suportar: recusa.
+fn so_escolher_alvo<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    if p.tomar("SubAbility").is_none() {
+        return Err(p.recusa("NumAtt", "sem bônus de P/T nem palavra-chave, e sem elo seguinte"));
+    }
+    if let Some(v) = p.tomar("ValidTgts") {
+        let e = valid::alvo(v, p.tomar("TgtPrompt"), col)?;
+        col.novo_alvo(e.kind, e.descricao)?;
+    }
+    // `Defined$` sem efeito fica sem consumir e recusa no despacho: não há
+    // uso conhecido que precise dele.
+    col.peca(PECA_SO_ALVO);
+    Ok(Effect::Nothing)
 }
 
 /// O objeto do efeito: alvo (`ValidTgts$`), `Defined$`, ou a própria carta.
@@ -139,7 +166,7 @@ fn bonus_e_palavras<'s>(
         efeitos.push(Effect::GrantKeywords { target: alvo, keywords, duration });
     }
     match efeitos.len() {
-        0 => Err(p.recusa("NumAtt", "sem bônus de P/T nem palavra-chave (alvo só para o elo seguinte)")),
+        0 => Err(p.recusa("NumAtt", "sem bônus de P/T nem palavra-chave")),
         1 => Ok(efeitos.pop().unwrap_or(Effect::Nothing)),
         _ => Ok(Effect::Sequence(efeitos)),
     }
@@ -220,7 +247,15 @@ mod tests {
 
     /// Traduz um elo isolado e devolve o efeito, os alvos e as peças.
     fn elo(corpo: &str) -> Result<(Effect, usize, Vec<String>), crate::recusa::Recusa> {
-        let svars = BTreeMap::new();
+        elo_com(corpo, &[])
+    }
+
+    /// Como [`elo`], com SVars (`nome`, corpo) para a cadeia de `SubAbility$`.
+    fn elo_com(corpo: &str, svs: &[(&str, &str)]) -> Result<(Effect, usize, Vec<String>), crate::recusa::Recusa> {
+        let svars: BTreeMap<String, crate::script::Svar> = svs
+            .iter()
+            .map(|(n, v)| (n.to_string(), crate::script::Svar { valor: v.to_string(), numero: 2 }))
+            .collect();
         let mut col = Coletor::new("Teste", &svars);
         let ps = pares(corpo).unwrap();
         let ((_, api), resto) = ps.split_first().map(|(a, b)| (*a, b)).unwrap();
@@ -318,10 +353,32 @@ mod tests {
     }
 
     #[test]
+    fn pump_vazio_so_escolhe_o_alvo_do_elo_seguinte() {
+        let svs = [("DBPerde", "DB$ LoseLife | Defined$ Targeted | LifeAmount$ 2")];
+        let (e, alvos, pecas) = elo_com("SP$ Pump | ValidTgts$ Player | SubAbility$ DBPerde", &svs).unwrap();
+        assert_eq!(e, Effect::LoseLife { amount: Value::Const(2), player: PlayerRef::Target(0) });
+        assert_eq!(alvos, 1, "o alvo escolhido pelo Pump continua na habilidade");
+        assert!(pecas.contains(&PECA_SO_ALVO.to_string()));
+        let svs = [("DBDestroi", "DB$ Destroy | Defined$ Targeted")];
+        let (e, alvos, _) = elo_com("SP$ Pump | ValidTgts$ Creature | SubAbility$ DBDestroi", &svs).unwrap();
+        assert_eq!(e, Effect::Destroy { target: ObjRef::Target(0), no_regeneration: false });
+        assert_eq!(alvos, 1);
+        // Sem alvo nenhum: só pendura o elo seguinte no custo.
+        let svs = [("DBCompra", "DB$ Draw")];
+        let (e, alvos, _) = elo_com("AB$ Pump | SubAbility$ DBCompra", &svs).unwrap();
+        assert_eq!(e, Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You });
+        assert_eq!(alvos, 0);
+        // `Defined$` num Pump vazio não tem uso conhecido: fica sem consumir.
+        assert_eq!(elo_com("AB$ Pump | Defined$ Self | SubAbility$ DBCompra", &svs).unwrap_err().peca, "API:Pump/Defined");
+    }
+
+    #[test]
     fn o_que_nao_e_pump_fiel_recusa() {
-        // Truque de alvo (Donate): sem bônus e alvo de jogador.
-        assert_eq!(elo("SP$ Pump | ValidTgts$ Player").unwrap_err().peca, "API:Pump/ValidTgts");
+        // Pump vazio sem elo seguinte não suporta nada.
+        assert_eq!(elo("SP$ Pump | ValidTgts$ Player").unwrap_err().peca, "API:Pump/NumAtt");
         assert_eq!(elo("SP$ Pump | ValidTgts$ Creature").unwrap_err().peca, "API:Pump/NumAtt");
+        // Com efeito, o alvo tem de ser objeto.
+        assert_eq!(elo("SP$ Pump | ValidTgts$ Player | NumAtt$ +1").unwrap_err().peca, "API:Pump/ValidTgts");
         assert_eq!(elo("SP$ Pump | ValidTgts$ Creature | NumAtt$ +1 | TargetMax$ 2").unwrap_err().peca, "API:Pump/TargetMax");
         assert_eq!(elo("SP$ Pump | ValidTgts$ Creature | KW$ Flying & Banding").unwrap_err().peca, "K:Banding");
         assert_eq!(elo("SP$ PumpAll | ValidCards$ Creature | NumAtt$ +1 | ValidTgts$ Player").unwrap_err().peca, "API:PumpAll/ValidTgts");

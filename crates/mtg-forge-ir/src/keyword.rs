@@ -10,10 +10,13 @@
 //!
 //! O mesmo vocabulário serve o `KW$` de `Pump`/`PumpAll` ([`lista`]): é a
 //! mesma grafia do Forge, então é a mesma peça.
-use mtg_core::ir::{Cost, Keyword};
+use mtg_core::card::{Ability, ReplacementAbility, ReplacementEvent};
+use mtg_core::ir::{Cost, Effect, Keyword};
 use mtg_core::mana::Color;
+use mtg_core::types::CounterKind;
 
 use crate::coletor::Coletor;
+use crate::expr::count;
 use crate::moldura;
 use crate::recusa::Recusa;
 
@@ -30,17 +33,64 @@ pub fn traduzir(valor: &str, col: &mut Coletor) -> Result<Keyword, Recusa> {
     Ok(kw)
 }
 
-/// Linha `K:` inteira. `None` é palavra-chave cujo efeito já vive em OUTRO
-/// campo do `CardDef` e que por isso não vira habilidade: `Devoid` diz "esta
-/// carta não tem cor", e a cor já chega do Scryfall (o compilador faz o mesmo,
-/// `compile/text.rs::sem_efeito_residual`). A moldura do script ainda é
-/// conferida contra a do Scryfall por quem chama.
-pub fn traduzir_linha(valor: &str, col: &mut Coletor) -> Result<Option<Keyword>, Recusa> {
-    if valor.trim() == "Devoid" {
+/// Linha `K:` inteira.
+///
+/// - `None` é palavra-chave cujo efeito já vive em OUTRO campo do `CardDef` e
+///   que por isso não vira habilidade: `Devoid` diz "esta carta não tem cor",
+///   e a cor já chega do Scryfall (o compilador faz o mesmo,
+///   `compile/text.rs::sem_efeito_residual`). A moldura do script ainda é
+///   conferida contra a do Scryfall por quem chama.
+/// - `etbCounter` ("~ enters with N +1/+1 counters") não é palavra-chave no
+///   IR: é a substituição `EntersWithCounters`, como o compilador escreve.
+pub fn traduzir_linha(valor: &str, col: &mut Coletor) -> Result<Option<Ability>, Recusa> {
+    let valor = valor.trim();
+    if valor == "Devoid" {
         col.peca("K:Devoid");
         return Ok(None);
     }
-    traduzir(valor, col).map(Some)
+    if let Some(param) = valor.strip_prefix("etbCounter:") {
+        return entra_com_marcadores(param, col).map(|r| Some(Ability::Replacement(r)));
+    }
+    traduzir(valor, col).map(|k| Some(Ability::Keyword(k)))
+}
+
+/// `etbCounter:P1P1:2`, `etbCounter:M1M1:X`, `etbCounter:CHARGE:3:no
+/// Condition:<texto>`. O terceiro campo é condição: só "no Condition" (ou
+/// ausente) tem forma aqui; `CheckSVar$ WasKicked` é "se foi reforçada", que
+/// recusa.
+fn entra_com_marcadores(param: &str, col: &mut Coletor) -> Result<ReplacementAbility, Recusa> {
+    let peca = "K:etbCounter";
+    let mut campos = param.splitn(4, ':');
+    let tipo = campos.next().unwrap_or_default();
+    let quantos = campos.next().unwrap_or_default();
+    let condicao = campos.next();
+    let texto = campos.next();
+    if !matches!(condicao, None | Some("no Condition")) {
+        return Err(Recusa::new(peca, format!("marcador ao entrar com condição '{}'", condicao.unwrap_or_default())));
+    }
+    let Some(kind) = marcador(tipo) else {
+        return Err(Recusa::new(peca, format!("marcador '{tipo}' sem forma no IR")));
+    };
+    let amount = count::quantidade(quantos, col)?;
+    col.peca(peca);
+    let text = match texto {
+        Some(t) => col.texto(Some(t)),
+        None => format!("{} enters with {quantos} {tipo} counters on it", col.nome),
+    };
+    Ok(ReplacementAbility { event: ReplacementEvent::EntersWithCounters(kind, amount), replacement: Effect::Nothing, text })
+}
+
+/// Marcador do Forge → `CounterKind`. Só os que o compilador também escreve
+/// com variante própria (`compile/counters.rs::counter_kind`). Marcador de
+/// escudo e os de P/T parcial (`P1P0`, `M0M1`) ficam de fora: o compilador não
+/// os lê, e um nome solto viraria `Named` sem o efeito que a regra dá.
+fn marcador(tipo: &str) -> Option<CounterKind> {
+    match tipo {
+        "P1P1" => Some(CounterKind::PlusOnePlusOne),
+        "M1M1" => Some(CounterKind::MinusOneMinusOne),
+        "CHARGE" => Some(CounterKind::Charge),
+        _ => None,
+    }
 }
 
 /// `KW$ Flying & First Strike` (de `Pump`/`PumpAll`) e `Keywords$` (de
@@ -206,12 +256,37 @@ mod tests {
     }
 
     #[test]
+    fn marcador_ao_entrar_e_substituicao() {
+        use mtg_core::ir::Value;
+        let svars = BTreeMap::new();
+        let mut c = Coletor::new("Espantalho", &svars);
+        let Some(Ability::Replacement(r)) = traduzir_linha("etbCounter:M1M1:2", &mut c).unwrap() else {
+            panic!("esperava substituição")
+        };
+        assert_eq!(r.event, ReplacementEvent::EntersWithCounters(CounterKind::MinusOneMinusOne, Value::Const(2)));
+        assert_eq!(r.replacement, Effect::Nothing);
+        assert!(c.pecas().contains("K:etbCounter"));
+        let Some(Ability::Replacement(r)) =
+            traduzir_linha("etbCounter:P1P1:1:no Condition:CARDNAME enters with a +1/+1 counter on it.", &mut c).unwrap()
+        else {
+            panic!("esperava substituição")
+        };
+        assert_eq!(r.event, ReplacementEvent::EntersWithCounters(CounterKind::PlusOnePlusOne, Value::Const(1)));
+        assert_eq!(r.text, "Espantalho enters with a +1/+1 counter on it.");
+        // Condição (reforço), marcador sem forma e quantidade calculada recusam.
+        assert_eq!(traduzir_linha("etbCounter:P1P1:2:CheckSVar$ WasKicked:x", &mut c).unwrap_err().peca, "K:etbCounter");
+        assert_eq!(traduzir_linha("etbCounter:SHIELD:1", &mut c).unwrap_err().peca, "K:etbCounter");
+        assert_eq!(traduzir_linha("etbCounter:P1P1:X", &mut c).unwrap_err().peca, "Cnt:X");
+        assert!(traduzir_linha("etbCounter:", &mut c).is_err());
+    }
+
+    #[test]
     fn devoid_nao_vira_habilidade_e_lista_separa_por_e_comercial() {
         let svars = BTreeMap::new();
         let mut c = Coletor::new("X", &svars);
         assert_eq!(traduzir_linha("Devoid", &mut c).unwrap(), None);
         assert!(c.pecas().contains("K:Devoid"));
-        assert_eq!(traduzir_linha("Flying", &mut c).unwrap(), Some(Keyword::Flying));
+        assert_eq!(traduzir_linha("Flying", &mut c).unwrap(), Some(Ability::Keyword(Keyword::Flying)));
         assert_eq!(lista("Flying & First Strike", &mut c).unwrap(), vec![Keyword::Flying, Keyword::FirstStrike]);
         assert_eq!(lista("Flying & Banding", &mut c).unwrap_err().peca, "K:Banding");
         // Devoid só existe como linha K:, não como palavra concedida.

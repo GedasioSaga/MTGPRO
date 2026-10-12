@@ -759,12 +759,17 @@ mod tests {
     }
 
     #[test]
-    fn triagem_embutida_e_legivel_e_esta_vazia_depois_do_lote_da_fase_1() {
+    fn triagem_embutida_e_legivel_e_sem_achado_pendente_do_compilador() {
         // As 14 divergências do lote 1 eram bugs do compilador e foram
-        // consertadas (12/10/2026): a triagem versionada só guarda o comentário.
-        // Linha nova aqui é divergência nova que ninguém consertou ainda.
+        // consertadas (12/10/2026). Linha `forge-certo` aqui é achado do
+        // compilador que ninguém consertou ainda. `tradutor-errado` é o script
+        // do Forge que erra (F3, 12/10/2026: alvo sem o controlador que o
+        // oráculo pede): não há o que consertar do nosso lado, a linha fica e
+        // conta contra a regra, como o plano manda.
         let t = Triagens::embutida().unwrap();
-        assert_eq!(t.len(), 0, "triagem com linha: confira se a carta ainda diverge");
+        let pendentes: Vec<&String> =
+            t.nomes().filter(|n| matches!(t.de(n), Some((VereditoTriagem::ForgeCerto, _)))).collect();
+        assert!(pendentes.is_empty(), "achado do compilador pendente: {pendentes:?}");
         let com = Triagens::de_texto("Lava Axe\tValid:Planeswalker\tforge-certo\t2026-10-12\tnota\n").unwrap();
         assert!(matches!(com.de("LAVA AXE"), Some((VereditoTriagem::ForgeCerto, _))), "busca normalizada");
     }
