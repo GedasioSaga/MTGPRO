@@ -26,8 +26,8 @@ import static org.testng.Assert.assertTrue;
  * Fixtures de contrato da Fase 2 ({@code src/test/resources/contrato/}), para o lado Rust reusar:
  *
  * <ul>
- *   <li>Java para Rust: {@code quadro-ask-*.json} (uma por tipo de pergunta, rotulos reais do
- *   {@code --roteiro}), {@code quadro-rejected.json}, {@code quadro-notice.json},
+ *   <li>Java para Rust: {@code quadro-ask-*.json} (uma por tipo de pergunta, rotulos copiados
+ *   das corridas do {@code --roteiro}; a de prioridade ganhou uma "Ativar" de exemplo), {@code quadro-rejected.json}, {@code quadro-notice.json},
  *   {@code quadro-error-cartas.json}. Golden: regravar com
  *   {@code mvn test -Dtest=ContratoPerguntasTest -Dcontrato.regravar=true}.</li>
  *   <li>Rust para Java: {@code quadro-answer-*.json} e {@code quadro-start.json}, escritos a mao
