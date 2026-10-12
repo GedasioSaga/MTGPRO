@@ -18,7 +18,7 @@
  *
  * Durações derivam de `--duration-*`: a preferência "Ritmo da interface"
  * reescreve aquelas na raiz (`preferenciasStore.ts`), então ela vale aqui
- * também. Nos valores padrão: press 170, hover 170, entrada 260, cascata 50.
+ * também. Nos valores padrão: press 160, hover 170, entrada 260, cascata 50.
  */
 
 :root {
@@ -102,7 +102,7 @@
   /* Movimento -------------------------------------------------------------- */
   --mod-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --mod-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --mod-dur-press: var(--duration-fast);
+  --mod-dur-press: calc(var(--duration-fast) * 0.94);
   --mod-dur-hover: var(--duration-fast);
   --mod-dur-entrada: var(--duration-base);
   --mod-cascata: calc(var(--duration-base) * 0.1923);
@@ -591,9 +591,10 @@
     column-gap: 18px;
   }
 
-  /* A pílula se alinha à linha do título, não ao topo do bloco. */
+  /* A pílula (40 px) centra na primeira linha do título (34 px × 1,1), não no
+     bloco inteiro: o subtítulo fica embaixo do título, sozinho. */
   .mod-topo__voltar {
-    margin-top: 1px;
+    margin-top: -1px;
   }
 
   .mod-topo__textos {
