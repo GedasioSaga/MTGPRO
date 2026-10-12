@@ -61,14 +61,14 @@
 }
 
 /*
- * Coluna mínima de 196 px: a janela da arte fica com ~146 px, perto dos 150 que
- * a grade do Editor garante — abaixo disso o recorte vira borrão. O respiro de
+ * Coluna mínima de 178 px: quatro caixas por fileira no miolo de 1600 px e três
+ * no de 1280, com a janela da arte acima de 125 px de largura. O respiro de
  * 8/6 px (desfeito pela margem negativa) é o espaço do anel e do foco, que o
  * `overflow` do miolo cortaria rente à caixa.
  */
 .gradeDeBaralhos__grade {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
   gap: 26px 22px;
   padding: 8px 6px;
   margin: -8px -6px;
@@ -228,6 +228,13 @@
   color: var(--mod-derrota-texto);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+/* A janela do lobby é um pouco mais larga que alta (a do Editor é retrato): a
+   grade precisa caber mais caixas por tela, e o recorte do Scryfall, que é
+   paisagem (626 × 457), perde menos das laterais. `cover`: nunca estica. */
+.caixaLobby .caixa__janela {
+  aspect-ratio: 6 / 5;
 }
 
 /* Continua escolhível (o painel de legalidade explica), mas fala mais baixo. */

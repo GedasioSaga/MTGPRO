@@ -7,7 +7,15 @@ import { useCardArtUrl } from '../card/artLookup'
 import type { Baralho } from '../editor/deckModel'
 import { IconeEstrela } from '../editor/icones'
 import { CaixaDeDeck } from '../ui/CaixaDeDeck'
-import { capaDoDeck, metaDaCaixa, rotuloDaCaixa, rotuloDoMostrar, separarPorFormato } from './baralhosDoLobby'
+import {
+  capaDoDeck,
+  fixadosDaGrade,
+  metaDaCaixa,
+  rotuloDaCaixa,
+  rotuloDoMostrar,
+  separarPorFormato,
+} from './baralhosDoLobby'
+import type { Fixados } from './baralhosDoLobby'
 import { formatLabel, tamanhoExigido } from './lobby'
 import './gradeDeBaralhos.css'
 
@@ -62,7 +70,8 @@ export interface GradeDeBaralhosProps {
  *
  * Só aparece o que serve no formato escolhido; o resto fica atrás de "Mostrar
  * N fora do formato", desligado por padrão. O baralho que o assento já tem
- * escolhido nunca some (ver `separarPorFormato`).
+ * escolhido nunca some, e o que já estava à vista não sai debaixo do ponteiro
+ * no clique seguinte (ver `separarPorFormato` e `fixadosDaGrade`).
  */
 export function GradeDeBaralhos({
   decks,
@@ -78,7 +87,18 @@ export function GradeDeBaralhos({
   const tituloId = useId()
   const foraId = useId()
   const [mostrarFora, setMostrarFora] = useState(lerMostrarFora)
-  const grade = useMemo(() => separarPorFormato(decks, format.slug, escolhido), [decks, format.slug, escolhido])
+  // Quem fica na grade principal mesmo fora do formato (`fixadosDaGrade`).
+  // Ajustado durante o render, o padrão do React para estado que depende do
+  // render anterior: sem efeito, a grade nunca pinta um quadro com o fixado
+  // fora do lugar.
+  const contexto = `${format.slug}|${assento}|${mostrarFora ? 'mostrando' : 'ocultando'}`
+  const [fixados, setFixados] = useState<Fixados>(() => ({ contexto, ids: [escolhido] }))
+  const fixadosAgora = fixadosDaGrade(fixados, contexto, escolhido, mostrarFora)
+  if (fixadosAgora !== fixados) setFixados(fixadosAgora)
+  const grade = useMemo(
+    () => separarPorFormato(decks, format.slug, fixadosAgora.ids),
+    [decks, format.slug, fixadosAgora.ids],
+  )
   const nomeDoFormato = formatLabel(format)
 
   const alternarFora = (): void => {

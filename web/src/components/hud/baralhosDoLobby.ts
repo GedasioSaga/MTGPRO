@@ -28,8 +28,7 @@ import {
 export interface GradeDoFormato {
   /**
    * A grade principal, na ordem da lista: os que servem no formato e, mesmo
-   * fora dele, o baralho que o assento já tem escolhido (ver
-   * `separarPorFormato`).
+   * fora dele, os fixados (ver `separarPorFormato`).
    */
   principais: readonly DeckInfo[]
   /** Fora do formato e fora da grade principal: só aparecem com "Mostrar". */
@@ -43,9 +42,10 @@ export interface GradeDoFormato {
  * vermelha (`deckIsLegal`/`deckViolations`): quem não serve sai da grade
  * principal e só volta com "Mostrar N fora do formato".
  *
- * A exceção é o baralho que o assento JÁ tem escolhido: ele fica na grade
- * principal mesmo fora do formato, no lugar dele na lista, com o motivo em
- * vermelho. Trocar de formato já leva cada assento ao primeiro baralho legal
+ * A exceção são os `fixados` — o baralho que o assento JÁ tem escolhido, e o
+ * que estava fixado antes dele (`fixadosDaGrade`): ficam na grade principal
+ * mesmo fora do formato, no lugar deles na lista, com o motivo em vermelho.
+ * Trocar de formato já leva cada assento ao primeiro baralho legal
  * (`MatchSetup.chooseFormat`), então isto só acontece quando a escolha foi
  * deliberada (o "Jogar" do Editor com um baralho incompleto, ou um baralho
  * escolhido com "Mostrar" ligado) ou quando nenhum baralho serve. Nos dois
@@ -55,7 +55,7 @@ export interface GradeDoFormato {
 export function separarPorFormato(
   decks: readonly DeckInfo[],
   formatSlug: string,
-  escolhido: string | undefined,
+  fixados: readonly string[],
 ): GradeDoFormato {
   const principais: DeckInfo[] = []
   const foraDoFormato: DeckInfo[] = []
@@ -63,10 +63,44 @@ export function separarPorFormato(
   for (const deck of decks) {
     const legal = deckIsLegal(deck, formatSlug)
     if (legal) validos += 1
-    if (legal || deck.id === escolhido) principais.push(deck)
+    if (legal || fixados.includes(deck.id)) principais.push(deck)
     else foraDoFormato.push(deck)
   }
   return { principais, foraDoFormato, validos }
+}
+
+/** Quem a grade mantém fixado, e em que contexto (formato, assento, "Mostrar"). */
+export interface Fixados {
+  contexto: string
+  ids: readonly string[]
+}
+
+/**
+ * Quem fica fixado na grade principal: o escolhido de agora e, no mesmo
+ * contexto, todo baralho que já esteve fixado.
+ *
+ * Sem a memória, escolher um baralho válido no lugar de um fixado fora do
+ * formato tirava o fixado da grade NO MESMO clique: tudo deslizava uma casa e
+ * outra caixa parava sob o ponteiro — um segundo clique rápido escolhia o
+ * baralho errado. Ele só sai quando a grade muda de contexto (outro formato,
+ * outro assento, "Mostrar"/"Ocultar"), momento em que a grade já se refaz.
+ *
+ * Com os de fora à mostra (`mostrandoFora`) a lista congela: tudo já está
+ * visível, e acrescentar o escolhido puxaria a caixa clicada da seção "Fora
+ * do formato" para a grade principal — o mesmo salto, por outro caminho.
+ *
+ * Devolve o MESMO objeto quando nada muda, para quem guarda isto em estado
+ * saber que não precisa gravar de novo.
+ */
+export function fixadosDaGrade(
+  anterior: Fixados,
+  contexto: string,
+  escolhido: string,
+  mostrandoFora: boolean,
+): Fixados {
+  if (anterior.contexto !== contexto) return { contexto, ids: [escolhido] }
+  if (mostrandoFora || anterior.ids.includes(escolhido)) return anterior
+  return { contexto, ids: [...anterior.ids, escolhido] }
 }
 
 /** O texto do controle que revela os baralhos fora do formato. */

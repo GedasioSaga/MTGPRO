@@ -3,7 +3,15 @@ import { test } from 'node:test'
 
 import type { DeckInfo } from '../../net/api.ts'
 import type { Baralho, CartaCatalogo, EntradaDeck } from '../editor/deckModel.ts'
-import { capaDoDeck, metaDaCaixa, rotuloDaCaixa, rotuloDoMostrar, separarPorFormato } from './baralhosDoLobby.ts'
+import {
+  capaDoDeck,
+  fixadosDaGrade,
+  metaDaCaixa,
+  rotuloDaCaixa,
+  rotuloDoMostrar,
+  separarPorFormato,
+} from './baralhosDoLobby.ts'
+import type { Fixados } from './baralhosDoLobby.ts'
 
 function carta(nome: string, overrides: Partial<CartaCatalogo> = {}): CartaCatalogo {
   return {
@@ -78,7 +86,7 @@ const ADELIZ: DeckInfo = {
 const LISTA = [GOBLINS, AZORIUS, EMMARA, ADELIZ]
 
 test('separarPorFormato esconde quem não serve e conta os válidos, na ordem da lista', () => {
-  const grade = separarPorFormato(LISTA, 'commander', 'conclave-of-emmara')
+  const grade = separarPorFormato(LISTA, 'commander', ['conclave-of-emmara'])
   assert.deepEqual(
     grade.principais.map((d) => d.id),
     ['conclave-of-emmara', 'storm-of-adeliz'],
@@ -90,8 +98,8 @@ test('separarPorFormato esconde quem não serve e conta os válidos, na ordem da
   assert.equal(grade.validos, 2)
 })
 
-test('separarPorFormato mantém o escolhido na grade mesmo fora do formato, no lugar dele', () => {
-  const grade = separarPorFormato(LISTA, 'commander', 'azorius-control')
+test('separarPorFormato mantém o fixado na grade mesmo fora do formato, no lugar dele', () => {
+  const grade = separarPorFormato(LISTA, 'commander', ['azorius-control'])
   assert.deepEqual(
     grade.principais.map((d) => d.id),
     ['azorius-control', 'conclave-of-emmara', 'storm-of-adeliz'],
@@ -106,20 +114,49 @@ test('separarPorFormato mantém o escolhido na grade mesmo fora do formato, no l
 })
 
 test('separarPorFormato sem nenhum válido: só o escolhido fica, e validos é zero', () => {
-  const grade = separarPorFormato([GOBLINS, AZORIUS], 'commander', 'goblin-onslaught')
+  const grade = separarPorFormato([GOBLINS, AZORIUS], 'commander', ['goblin-onslaught'])
   assert.deepEqual(
     grade.principais.map((d) => d.id),
     ['goblin-onslaught'],
   )
   assert.equal(grade.validos, 0)
-  assert.equal(separarPorFormato([], 'commander', undefined).validos, 0)
+  assert.equal(separarPorFormato([], 'commander', []).validos, 0)
 })
 
 test('separarPorFormato confia no baralho sem veredito (lista embutida, servidor fora)', () => {
   const semVeredito: DeckInfo = { id: 'x', name: 'X' }
-  const grade = separarPorFormato([semVeredito], 'commander', undefined)
+  const grade = separarPorFormato([semVeredito], 'commander', [])
   assert.equal(grade.principais.length, 1)
   assert.equal(grade.validos, 1)
+})
+
+test('fixadosDaGrade: o fixado fora do formato não sai debaixo do ponteiro ao escolher outro', () => {
+  const inicio: Fixados = { contexto: 'commander|0|ocultando', ids: ['azorius-control'] }
+  // Escolher um válido: o Azorius continua fixado, a grade não desliza.
+  const depois = fixadosDaGrade(inicio, 'commander|0|ocultando', 'conclave-of-emmara', false)
+  assert.deepEqual(depois.ids, ['azorius-control', 'conclave-of-emmara'])
+  // Nada mudou: o mesmo objeto, para o estado não regravar à toa.
+  assert.equal(fixadosDaGrade(depois, 'commander|0|ocultando', 'conclave-of-emmara', false), depois)
+})
+
+test('fixadosDaGrade recomeça do escolhido quando a grade muda de contexto', () => {
+  const inicio: Fixados = { contexto: 'commander|0|ocultando', ids: ['azorius-control', 'conclave-of-emmara'] }
+  assert.deepEqual(fixadosDaGrade(inicio, 'modern|0|ocultando', 'goblin-onslaught', false), {
+    contexto: 'modern|0|ocultando',
+    ids: ['goblin-onslaught'],
+  })
+  assert.deepEqual(fixadosDaGrade(inicio, 'commander|1|ocultando', 'storm-of-adeliz', false).ids, [
+    'storm-of-adeliz',
+  ])
+})
+
+test('fixadosDaGrade congela com os de fora à mostra: a caixa clicada não pula de seção', () => {
+  const inicio: Fixados = { contexto: 'commander|0|mostrando', ids: ['conclave-of-emmara'] }
+  assert.equal(fixadosDaGrade(inicio, 'commander|0|mostrando', 'gruul-stampede', true), inicio)
+  // Ao ocultar de novo, o escolhido de agora é que fica fixado.
+  assert.deepEqual(fixadosDaGrade(inicio, 'commander|0|ocultando', 'gruul-stampede', false).ids, [
+    'gruul-stampede',
+  ])
 })
 
 test('rotuloDoMostrar diz o que o clique faz', () => {
