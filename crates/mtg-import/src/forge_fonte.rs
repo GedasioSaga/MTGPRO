@@ -161,6 +161,13 @@ impl ForgeIndice {
     }
 }
 
+/// O tradutor lê o corpo das fichas (`TokenScript$`) daqui.
+impl mtg_forge_ir::ficha::FonteFichas for ForgeIndice {
+    fn ficha(&self, nome: &str) -> Option<&str> {
+        ForgeIndice::ficha(self, nome)
+    }
+}
+
 /// Nomes das faces de um script (`Name:` de cada bloco entre `ALTERNATE`).
 fn nomes_das_faces(texto: &str) -> Vec<String> {
     let mut nomes = Vec::new();

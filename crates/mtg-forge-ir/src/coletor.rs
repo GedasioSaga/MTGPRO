@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mtg_core::ir::{target_slot_count, TargetKind, TargetSpec};
 
+use crate::ficha::FonteFichas;
 use crate::recusa::Recusa;
 use crate::script::Svar;
 
@@ -23,7 +24,6 @@ pub enum Alcance {
     ObjetoOuJogador,
 }
 
-#[derive(Debug)]
 pub struct Coletor<'s> {
     /// Nome da face, para trocar `CARDNAME` no texto exibido.
     pub nome: &'s str,
@@ -32,6 +32,24 @@ pub struct Coletor<'s> {
     svars_usadas: BTreeSet<String>,
     alvos: Vec<TargetSpec>,
     ultimo_alvo: Option<(u8, Alcance)>,
+    /// De onde vêm os tokenscripts (`crate::ficha`), e quantas fichas dentro
+    /// de fichas esta face já está: a ficha que cria ficha não pode recursar
+    /// sem fim.
+    fichas: Option<&'s dyn FonteFichas>,
+    profundidade_ficha: u8,
+}
+
+impl std::fmt::Debug for Coletor<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Coletor")
+            .field("nome", &self.nome)
+            .field("pecas", &self.pecas)
+            .field("alvos", &self.alvos)
+            .field("ultimo_alvo", &self.ultimo_alvo)
+            .field("fichas", &self.fichas.is_some())
+            .field("profundidade_ficha", &self.profundidade_ficha)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'s> Coletor<'s> {
@@ -43,7 +61,25 @@ impl<'s> Coletor<'s> {
             svars_usadas: BTreeSet::new(),
             alvos: Vec::new(),
             ultimo_alvo: None,
+            fichas: None,
+            profundidade_ficha: 0,
         }
+    }
+
+    /// Liga a fonte de tokenscripts. `profundidade` é quantas fichas acima
+    /// desta face estão sendo traduzidas (0 para a carta).
+    pub fn com_fichas(mut self, fichas: Option<&'s dyn FonteFichas>, profundidade: u8) -> Coletor<'s> {
+        self.fichas = fichas;
+        self.profundidade_ficha = profundidade;
+        self
+    }
+
+    pub fn fichas(&self) -> Option<&'s dyn FonteFichas> {
+        self.fichas
+    }
+
+    pub fn profundidade_ficha(&self) -> u8 {
+        self.profundidade_ficha
     }
 
     pub fn peca(&mut self, peca: impl Into<String>) {

@@ -23,7 +23,7 @@ use mtg_core::card::Ability;
 use mtg_core::ir::{target_slot_count, Effect, TargetSpec};
 use mtg_core::mana::{ColorSet, ManaCost};
 use mtg_core::types::TypeLine;
-use mtg_forge_ir::{liberacao, mapa, moldura, oraculo, parse_script, traduzir_face, Recusa};
+use mtg_forge_ir::{liberacao, mapa, moldura, oraculo, parse_script, traduzir_face_com, Recusa};
 
 use crate::forge_fonte::{normalizar_nome, ForgeIndice};
 
@@ -195,7 +195,7 @@ fn traduzir(indice: &ForgeIndice, m: &MolduraScryfall, modo: Modo) -> Result<Sai
     let [face] = script.faces.as_slice() else {
         return Err(Recusa::new("Layout:multiface", "script do Forge de mais de uma face (fica para a peça F6)"));
     };
-    let t = traduzir_face(face)?;
+    let t = traduzir_face_com(face, indice)?;
     conferir_moldura(face, m)?;
     let oraculo_forge = face
         .oraculo
