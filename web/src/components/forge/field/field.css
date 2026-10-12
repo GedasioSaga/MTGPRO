@@ -307,9 +307,8 @@
   cursor: pointer;
   background: rgb(255 255 255 / 0.04);
   color: var(--mod-texto-apoio);
-  transition:
-    color var(--mod-dur-hover) ease,
-    transform var(--mod-dur-press) var(--mod-ease-out);
+  /* Só a pressão anima; cor e fundo trocam secos (regra da mesa). */
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
 .forge-phase-chip:active {
@@ -429,9 +428,7 @@
   color: var(--mod-texto);
   text-align: right;
   cursor: default;
-  transition:
-    background-color var(--mod-dur-hover) ease,
-    transform var(--mod-dur-press) var(--mod-ease-out);
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
 .forge-detail-cell--clickable {

@@ -89,15 +89,12 @@
   padding: 0 14px 8px;
 }
 
-.forgePrompt__line {
-  margin: 0 0 8px;
-  line-height: 1.4;
-}
-
-/* A linha principal: o que fazer agora. */
+/* A linha principal: o que fazer agora. 14 px e não os 15-16 do desenho: a
+   célula do prompt tem ~250 px de largura em 1300 px de tela, e a instrução
+   de ataque inteira precisa caber sem rolar na maior parte das mesas. */
 .forgePrompt__instrucao {
   margin: 0 0 10px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 1.4;
   color: var(--mod-ciano-texto);
@@ -242,6 +239,9 @@
   white-space: normal;
   line-height: 1.15;
   text-align: center;
+  /* O `Botao` da base também transiciona fundo, cor e o brilho (sombra) do
+     hover. Na mesa só a pressão anima — o brilho do OK acende seco. */
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
 /* Lista rolável para quando sobra mais de uma opção fora dos dois botões
@@ -271,9 +271,7 @@
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
-  transition:
-    background-color var(--mod-dur-hover) ease,
-    transform var(--mod-dur-press) var(--mod-ease-out);
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
 .forgePrompt__optionBtn:hover,
@@ -321,11 +319,8 @@
   color: var(--mod-texto);
   cursor: pointer;
   font-family: inherit;
-  transition:
-    background-color var(--mod-dur-hover) ease,
-    border-color var(--mod-dur-hover) ease,
-    color var(--mod-dur-hover) ease,
-    transform var(--mod-dur-press) var(--mod-ease-out);
+  /* Só a pressão anima: hover e "ligado" trocam de cor secos (regra da mesa). */
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {

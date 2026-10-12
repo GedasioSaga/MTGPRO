@@ -36,6 +36,12 @@
   --mesa-popover: rgb(16 17 24 / 0.97);
 
   position: relative;
+  /* Acima da "luz de arena" de `App.css` (`.app-shell__table::after`,
+     `z-index: 0`): holofote claro e vinheta da mesa de feltro antiga, que
+     pintavam POR CIMA dos painéis (vem depois na árvore, mesmo nível) e
+     clareavam o centro da mesa em 16% — longe do escuro do desenho aprovado.
+     O menu (100), o lobby (200) e o fim de partida (290) continuam acima. */
+  z-index: 1;
   display: flex;
   flex-direction: column;
   width: 100%;

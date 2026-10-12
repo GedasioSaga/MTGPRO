@@ -178,13 +178,17 @@
   pointer-events: none;
 }
 
+/* Bloco, não flex: só assim um nome de baralho longo demais para a célula
+   termina em reticências em vez de ser cortado no meio de uma letra. A
+   altura fecha com a do Forge: 2 x `--dock-tab-inset-y` + 16 = `HEAD_H`. */
 .dock-tab {
   position: relative;
   z-index: 1;
   flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-right: var(--dock-tab-margin);
   padding: var(--dock-tab-inset-y) 9px;
   border: none;
@@ -194,10 +198,11 @@
   font-family: var(--mod-fonte);
   font-size: 12px;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 16px;
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--mod-dur-hover) ease;
+  /* Sem transição de cor: na mesa só transform/opacity animam, e a troca de
+     cor junto do recorte que desliza já é instantânea aos olhos. */
 }
 
 .dock-tab--active {
@@ -318,9 +323,6 @@
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
-  transition:
-    background-color var(--mod-dur-hover) ease,
-    color var(--mod-dur-hover) ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
