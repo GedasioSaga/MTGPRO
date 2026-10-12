@@ -6,6 +6,7 @@ import type {
   ClientFrame,
   DoneFrame,
   EventsFrame,
+  InitFrame,
   ServerFrame,
   StartFrame,
 } from '../types/protocol'
@@ -15,6 +16,12 @@ export type MatchSocketStatus =
   | { kind: 'live' }
   /** O servidor não respondeu; o replay de demonstração assumiu a partida. */
   | { kind: 'offline' }
+  /**
+   * A conexão caiu DEPOIS do primeiro `init`: a partida existia e morreu com
+   * ela (o servidor amarra a mesa ao socket). Não há reconexão nem demo
+   * depois disso — ver `onclose`.
+   */
+  | { kind: 'lost' }
   | { kind: 'closed' }
   | { kind: 'error'; message: string }
 
@@ -25,6 +32,20 @@ export interface MatchSocketOptions {
   maxAttempts?: number
   onFrame: (frame: ServerFrame) => void
   onStatus: (status: MatchSocketStatus) => void
+  /** O replay que assume sem servidor. Injetável para o teste não depender
+   *  do módulo da demo (que o `node --test` não carrega). */
+  carregarDemo?: () => Promise<ReplayDeDemonstracao>
+}
+
+/** O que a demo guarda: `init` + `events`; o `done` é derivado do último. */
+export interface ReplayDeDemonstracao {
+  init: InitFrame
+  frames: readonly EventsFrame[]
+}
+
+async function carregarDemoDoBundle(): Promise<ReplayDeDemonstracao> {
+  const { demoMatch } = await import('../mock/demoMatch')
+  return demoMatch
 }
 
 const BASE_RETRY_MS = 400
@@ -34,12 +55,19 @@ const MAX_RETRY_MS = 4000
  * Cliente do `/ws/match`. Reconecta com backoff exponencial e, se o servidor
  * não subir, troca para o replay de demonstração — a mesa nunca fica vazia,
  * que é o pior estado possível para um simulador que se assiste.
+ *
+ * As duas coisas valem só ANTES do primeiro `init`. Depois dele há uma
+ * partida de verdade amarrada a este socket no servidor: reconectar
+ * reenviava o `start` e o servidor abria uma partida NOVA, que se misturava
+ * com a anterior na mesa (achado R1); cair para a demo trocava a partida real
+ * por um replay sem aviso. Depois do `init`, queda é `lost` e ponto.
  */
 export class MatchSocket {
   private readonly url: string
   private readonly maxAttempts: number
   private readonly onFrame: (frame: ServerFrame) => void
   private readonly onStatus: (status: MatchSocketStatus) => void
+  private readonly carregarDemo: () => Promise<ReplayDeDemonstracao>
 
   private socket: WebSocket | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -47,6 +75,8 @@ export class MatchSocket {
   private disposed = false
   private offline = false
   private finished = false
+  /** O primeiro `init` desta partida já chegou: a partida existe no servidor. */
+  private recebeuInit = false
   private startFrame: StartFrame | null = null
 
   constructor(options: MatchSocketOptions) {
@@ -54,6 +84,7 @@ export class MatchSocket {
     this.maxAttempts = options.maxAttempts ?? 3
     this.onFrame = options.onFrame
     this.onStatus = options.onStatus
+    this.carregarDemo = options.carregarDemo ?? carregarDemoDoBundle
   }
 
   /** Abre a conexão e pede a partida. Reentrante: reinicia o que estiver ativo. */
@@ -62,16 +93,24 @@ export class MatchSocket {
     this.attempt = 0
     this.finished = false
     this.offline = false
+    this.recebeuInit = false
     this.teardownSocket()
     this.open()
   }
 
-  send(frame: ClientFrame): void {
-    // No modo offline o ritmo é local: a store pausa/avança sozinha.
-    if (this.offline) return
-    if (this.socket?.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify(frame))
-    }
+  /**
+   * Manda o frame se o socket estiver aberto. `false` quando não saiu — quem
+   * chama decide o que isso significa (a store mostra "conexão perdida" em vez
+   * de fechar a pergunta como se a resposta tivesse chegado).
+   *
+   * No modo offline também é `false`, e de propósito: lá não há para quem
+   * mandar (o ritmo é local, a store pausa e avança sozinha).
+   */
+  send(frame: ClientFrame): boolean {
+    if (this.offline) return false
+    if (this.socket?.readyState !== WebSocket.OPEN) return false
+    this.socket.send(JSON.stringify(frame))
+    return true
   }
 
   close(): void {
@@ -98,7 +137,10 @@ export class MatchSocket {
       if (this.disposed) return
       this.attempt = 0
       this.onStatus({ kind: 'live' })
-      if (this.startFrame !== null) {
+      // Só antes do primeiro `init`. Hoje `onclose` já não reconecta depois
+      // dele, então esta guarda não deveria disparar; ela fica porque o custo
+      // de errar aqui é uma segunda partida misturada na mesa.
+      if (this.startFrame !== null && !this.recebeuInit) {
         socket.send(JSON.stringify(this.startFrame))
       }
     }
@@ -107,6 +149,7 @@ export class MatchSocket {
       if (this.disposed) return
       const frame = parseFrame(message.data)
       if (frame === null) return
+      if (frame.type === 'init') this.recebeuInit = true
       if (frame.type === 'done') this.finished = true
       this.onFrame(frame)
     }
@@ -120,6 +163,11 @@ export class MatchSocket {
       this.socket = null
       if (this.finished) {
         this.onStatus({ kind: 'closed' })
+        return
+      }
+      if (this.recebeuInit) {
+        // A partida morreu junto com o socket. Reconectar pediria outra.
+        this.onStatus({ kind: 'lost' })
         return
       }
       this.scheduleRetry()
@@ -141,10 +189,11 @@ export class MatchSocket {
   }
 
   private async fallbackToDemo(): Promise<void> {
-    if (this.disposed || this.offline) return
+    // Demo só no lugar de uma partida que nunca começou.
+    if (this.disposed || this.offline || this.recebeuInit) return
     this.offline = true
     try {
-      const { demoMatch } = await import('../mock/demoMatch')
+      const demoMatch = await this.carregarDemo()
       if (this.disposed) return
       this.onStatus({ kind: 'offline' })
       this.onFrame(demoMatch.init)
