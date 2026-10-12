@@ -80,7 +80,7 @@ fn jogar(
     let t0 = Instant::now();
     let partida = std::thread::spawn(move || {
         let fila = pedido.humano.map(|_| resp_rx);
-        run_partida_com_config(&cfg_da_thread, &pedido, &tx, fila.as_ref());
+        run_partida_com_config(&cfg_da_thread, &pedido, &tx, fila);
     });
 
     let mut frames = Vec::new();

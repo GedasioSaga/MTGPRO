@@ -593,9 +593,14 @@ impl ProcessoForge {
         let Some(stdin) = self.stdin.as_mut() else {
             return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stdin da JVM já fechado"));
         };
-        stdin.write_all(linha.as_bytes())?;
-        stdin.write_all(b"\n")?;
-        stdin.flush()
+        escrever_linha(stdin, linha)
+    }
+
+    /// Tira o stdin para outra thread escrever (as respostas do humano). Daí
+    /// em diante [`ProcessoForge::escrever`] devolve erro, e o EOF que encerra
+    /// a ponte é quem tirou soltar o que tirou.
+    pub fn tomar_stdin(&mut self) -> Option<ChildStdin> {
+        self.stdin.take()
     }
 
     /// O fim do stderr, pronto para anexar a uma mensagem de erro.
@@ -682,6 +687,13 @@ impl Drop for ProcessoForge {
     fn drop(&mut self) {
         self.matar();
     }
+}
+
+/// Uma linha do fio no stdin da JVM: o texto, o `'\n'` e o descarregamento.
+pub fn escrever_linha(destino: &mut impl Write, linha: &str) -> std::io::Result<()> {
+    destino.write_all(linha.as_bytes())?;
+    destino.write_all(b"\n")?;
+    destino.flush()
 }
 
 /// Thread do stdout: uma linha, um quadro. Para no EOF, no primeiro erro

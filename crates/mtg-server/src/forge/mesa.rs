@@ -14,7 +14,9 @@
 //!
 //! O Forge é a única fonte de verdade da regra: o servidor não confere índice
 //! nem par de combate, só repassa. Resposta ilegal volta como `rejected`.
-use std::sync::mpsc::Receiver;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::Sender;
@@ -22,7 +24,7 @@ use tracing::{debug, info, warn};
 
 use super::fio::{AssentoPonte, ComandoPonte, LinhaPonte, QuadroPonte, StartPonte};
 use super::processo::{
-    commit_do_clone, ConfigForge, ErroForge, Leitura, ProcessoForge, PRAZO_READY,
+    commit_do_clone, escrever_linha, ConfigForge, ErroForge, Leitura, ProcessoForge, PRAZO_READY,
 };
 use crate::human::{Resposta, LIMITE_PADRAO};
 use crate::protocol::{EngineStatus, Perspective, SeatRequest, ServerFrame};
@@ -45,10 +47,14 @@ const PRAZO_PARTIDA_HUMANO_S: u32 = 3_600;
 /// cresce pelo prazo da pergunta ([`silencio_tolerado`]).
 const PRAZO_SILENCIO: Duration = Duration::from_secs(120);
 
-/// De quanto em quanto tempo a espera por linha acorda para repassar as
-/// respostas do humano e ver se o cliente ainda está lá. É a latência máxima
-/// entre o clique e a resposta chegar à JVM.
-const TIQUE: Duration = Duration::from_millis(50);
+/// De quanto em quanto tempo a espera por linha acorda para ver se o cliente
+/// ainda está lá. Não atrasa resposta nenhuma: quem escreve no stdin é a
+/// thread de [`escrever_respostas`].
+const TIQUE: Duration = Duration::from_millis(500);
+
+/// De quanto em quanto tempo o escritor do stdin acorda para ver se a
+/// partida acabou. É o teto da espera pelo escritor no fim da partida.
+const TIQUE_ESCRITOR: Duration = Duration::from_millis(100);
 
 /// Depois do `done`, quanto a JVM tem para sair sozinha antes de ser morta.
 const CARENCIA_FIM: Duration = Duration::from_secs(5);
@@ -169,7 +175,7 @@ fn semente_java(seed: u64) -> i64 {
 /// `respostas` é a fila do assento humano (`None` sem humano na mesa).
 pub fn run_partida_forge(pedido: PedidoForge, tx: Sender<ServerFrame>, respostas: Option<Receiver<Resposta>>) {
     match ConfigForge::do_ambiente() {
-        Ok(cfg) => run_partida_com_config(&cfg, &pedido, &tx, respostas.as_ref()),
+        Ok(cfg) => run_partida_com_config(&cfg, &pedido, &tx, respostas),
         Err(motivo) => avisar_erro(&tx, &ErroForge::Indisponivel(motivo)),
     }
 }
@@ -180,7 +186,7 @@ pub fn run_partida_com_config(
     cfg: &ConfigForge,
     pedido: &PedidoForge,
     tx: &Sender<ServerFrame>,
-    respostas: Option<&Receiver<Resposta>>,
+    respostas: Option<Receiver<Resposta>>,
 ) {
     let resultado =
         ProcessoForge::iniciar(cfg, &[]).and_then(|jvm| transmitir(jvm, pedido, tx, PRAZO_READY, respostas));
@@ -211,18 +217,27 @@ fn silencio_tolerado(quadro: &QuadroPonte, atual: Duration) -> Duration {
     }
 }
 
-/// Repassa ao stdin da JVM tudo o que o humano respondeu desde a última
-/// volta. Sem validar nada: quem sabe se o `seq` está aberto e se o índice
-/// ou o par vale é a ponte (ela devolve `rejected` ou ignora o seq velho).
+/// Thread do stdin: escreve na JVM cada resposta do humano no instante em
+/// que ela sai da fila. Sem validar nada: quem sabe se o `seq` está aberto e
+/// se o índice ou o par vale é a ponte (ela devolve `rejected` ou ignora o
+/// seq velho).
 ///
-/// Falha de escrita quase sempre é a JVM ter saído; o motivo de verdade vem
-/// na leitura seguinte (o `done` que já estava no pipe, ou o fim do stdout),
-/// então aqui só se marca o stdin como morto e se descarta o resto da fila.
-fn repassar_respostas(jvm: &mut ProcessoForge, respostas: &Receiver<Resposta>, stdin_vivo: &mut bool) {
-    while let Ok(resposta) = respostas.try_recv() {
-        if !*stdin_vivo {
-            continue;
-        }
+/// Thread própria, e não a mesma que lê, porque a leitura espera linha com
+/// prazo ([`TIQUE`]) e a JVM fica muda enquanto o humano pensa: na mesma
+/// thread, toda resposta esperava o tique acabar — medido em 12/10/2026, 52 a
+/// 66 ms entre a pergunta e a resposta chegar à JVM com o cliente
+/// respondendo na hora.
+///
+/// Sai quando `parar` acende, a fila fecha (o socket foi embora) ou a escrita
+/// falha (a JVM saiu; o motivo de verdade aparece na leitura). Soltar `stdin`
+/// na saída é o EOF que encerra a ponte.
+fn escrever_respostas(mut stdin: impl Write, respostas: Receiver<Resposta>, parar: &AtomicBool) {
+    while !parar.load(Ordering::Relaxed) {
+        let resposta = match respostas.recv_timeout(TIQUE_ESCRITOR) {
+            Ok(resposta) => resposta,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         let linha = match ComandoPonte::from(resposta).linha() {
             Ok(linha) => linha,
             Err(err) => {
@@ -231,11 +246,20 @@ fn repassar_respostas(jvm: &mut ProcessoForge, respostas: &Receiver<Resposta>, s
             }
         };
         debug!(linha, "resposta do humano para a ponte");
-        if let Err(err) = jvm.escrever(&linha) {
+        if let Err(err) = escrever_linha(&mut stdin, &linha) {
             warn!(%err, "não consegui escrever no stdin da JVM do Forge");
-            *stdin_vivo = false;
+            return;
         }
     }
+}
+
+/// Como o laço de quadros terminou.
+#[derive(Debug, PartialEq, Eq)]
+enum Saida {
+    /// `done` ou `error` da ponte: a JVM está sã e sai sozinha no EOF.
+    Terminou,
+    /// O cliente fechou o socket.
+    ClienteSaiu,
 }
 
 /// Manda o `start` a uma JVM já iniciada e repassa os quadros até o `done`.
@@ -247,7 +271,7 @@ pub(crate) fn transmitir(
     pedido: &PedidoForge,
     tx: &Sender<ServerFrame>,
     prazo_ready: Duration,
-    respostas: Option<&Receiver<Resposta>>,
+    respostas: Option<Receiver<Resposta>>,
 ) -> Result<(), ErroForge> {
     let inicio = Instant::now();
     let Some(info) = jvm.esperar_ready(prazo_ready, || tx.is_closed())? else {
@@ -266,7 +290,7 @@ pub(crate) fn transmitir(
     let enviado_em = Instant::now();
     // Falha aqui é a JVM ter morrido logo depois do `ready`: a leitura abaixo
     // vê o fim do stdout e devolve `Caiu` com o stderr, que diz o porquê.
-    let mut stdin_vivo = match jvm.escrever(&start) {
+    let stdin_vivo = match jvm.escrever(&start) {
         Ok(()) => true,
         Err(err) => {
             warn!(%err, "não consegui mandar o start à JVM do Forge");
@@ -274,18 +298,54 @@ pub(crate) fn transmitir(
         }
     };
 
+    let parar = AtomicBool::new(false);
+    let saida = std::thread::scope(|escopo| {
+        // Com humano, o stdin passa para a thread que escreve as respostas;
+        // sem humano, fica no processo e `encerrar` o fecha no fim.
+        if let (Some(fila), true) = (respostas, stdin_vivo) {
+            if let Some(stdin) = jvm.tomar_stdin() {
+                let parar = &parar;
+                std::thread::Builder::new()
+                    .name("forge-stdin".into())
+                    .spawn_scoped(escopo, move || escrever_respostas(stdin, fila, parar))
+                    .map_err(|err| ErroForge::Escrita(format!("thread do stdin: {err}")))?;
+            }
+        }
+        let saida = repassar_quadros(&mut jvm, pedido.seed, tx, inicio, enviado_em);
+        parar.store(true, Ordering::Relaxed);
+        // Fora do fim limpo, a JVM morre AQUI, antes do escopo esperar o
+        // escritor: uma JVM travada que parou de ler o stdin seguraria o
+        // escritor num `write` para sempre, e o escopo junto.
+        if !matches!(saida, Ok(Saida::Terminou)) {
+            jvm.encerrar(Duration::ZERO);
+        }
+        saida
+    })?;
+    if saida == Saida::Terminou {
+        // O escritor já saiu e soltou o stdin (EOF); com humano ou sem, a
+        // ponte sai sozinha dentro da carência.
+        jvm.encerrar(CARENCIA_FIM);
+    }
+    Ok(())
+}
+
+/// Repassa os quadros da JVM ao cliente até o `done`, o erro ou o cliente sair.
+fn repassar_quadros(
+    jvm: &mut ProcessoForge,
+    seed: u64,
+    tx: &Sender<ServerFrame>,
+    inicio: Instant,
+    enviado_em: Instant,
+) -> Result<Saida, ErroForge> {
     let mut ultima_linha = Instant::now();
     let mut tolerancia = PRAZO_SILENCIO;
     let mut perguntou = false;
     loop {
-        if let Some(fila) = respostas {
-            repassar_respostas(&mut jvm, fila, &mut stdin_vivo);
-        }
         let quadro = match jvm.ler(TIQUE)? {
             Leitura::Quadro(quadro) => *quadro,
             Leitura::Nada => {
                 if tx.is_closed() {
-                    return Ok(());
+                    return Ok(Saida::ClienteSaiu);
                 }
                 if ultima_linha.elapsed() >= tolerancia {
                     return Err(ErroForge::Silencio { segundos: tolerancia.as_secs() });
@@ -328,14 +388,13 @@ pub(crate) fn transmitir(
             QuadroPonte::Rejected { seq, ref message } => debug!(seq, message, "a ponte recusou a resposta"),
             QuadroPonte::Init { .. } | QuadroPonte::Events { .. } | QuadroPonte::Notice { .. } => {}
         }
-        if let Some(frame) = quadro.para_frame(pedido.seed) {
+        if let Some(frame) = quadro.para_frame(seed) {
             if tx.blocking_send(frame).is_err() {
-                return Ok(()); // cliente foi embora
+                return Ok(Saida::ClienteSaiu);
             }
         }
         if terminou {
-            jvm.encerrar(CARENCIA_FIM);
-            return Ok(());
+            return Ok(Saida::Terminou);
         }
     }
 }
@@ -453,6 +512,40 @@ mod tests {
         )
         .unwrap();
         assert!(silencio_tolerado(&gigante, PRAZO_SILENCIO) >= PRAZO_SILENCIO);
+    }
+
+    /// O escritor põe uma linha por resposta, na ordem, e sai quando a fila
+    /// fecha — o socket que foi embora não deixa thread pendurada.
+    #[test]
+    fn escritor_escreve_uma_linha_por_resposta_e_sai_com_a_fila() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        tx.send(Resposta::Escolha { seq: 3, index: 0 }).unwrap();
+        tx.send(Resposta::ArmarParada { passo: mtg_core::event::Step::Upkeep, armar: false }).unwrap();
+        tx.send(Resposta::Conceder).unwrap();
+        drop(tx);
+        let mut saida: Vec<u8> = Vec::new();
+        escrever_respostas(&mut saida, rx, &AtomicBool::new(false));
+        assert_eq!(
+            String::from_utf8(saida).unwrap(),
+            "{\"type\":\"answer\",\"seq\":3,\"index\":0}\n\
+             {\"type\":\"armStop\",\"step\":\"Upkeep\",\"armed\":false}\n\
+             {\"type\":\"concede\"}\n"
+        );
+    }
+
+    /// Com a fila ainda aberta (o cliente segue conectado depois do `done`),
+    /// o escritor sai pelo `parar` dentro de um tique, sem resposta nenhuma.
+    #[test]
+    fn escritor_sai_pelo_parar_com_a_fila_aberta() {
+        let (_tx, rx) = std::sync::mpsc::sync_channel::<Resposta>(1);
+        let parar = AtomicBool::new(false);
+        let t0 = Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| escrever_respostas(std::io::sink(), rx, &parar));
+            std::thread::sleep(Duration::from_millis(50));
+            parar.store(true, Ordering::Relaxed);
+        });
+        assert!(t0.elapsed() < TIQUE_ESCRITOR * 5, "o escritor demorou {:?} para sair", t0.elapsed());
     }
 
     // -----------------------------------------------------------------
@@ -710,7 +803,7 @@ $o.WriteLine('{"type":"done","outcome":{"Winner":1},"turns":1,"durationMs":5}');
         let (tx, mut rx) = mpsc::channel(64);
         let (resp_tx, resp_rx) = std::sync::mpsc::sync_channel::<Resposta>(8);
         let partida = std::thread::spawn(move || {
-            transmitir(jvm, &pedido, &tx, Duration::from_secs(30), Some(&resp_rx))
+            transmitir(jvm, &pedido, &tx, Duration::from_secs(30), Some(resp_rx))
         });
 
         let mut frames = Vec::new();
