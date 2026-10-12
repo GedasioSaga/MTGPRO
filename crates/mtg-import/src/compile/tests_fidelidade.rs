@@ -6,7 +6,7 @@
 //! erro era nosso. Cada teste usa o oráculo real da carta e a porta da frente.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use mtg_core::card::Ability;
-use mtg_core::ir::{Cost, Effect, Filter, Keyword, ObjRef, PlayerRef, TargetKind, Value};
+use mtg_core::ir::{Cost, Effect, Filter, Keyword, ObjRef, PlayerRef, Selector, TargetKind, Value, ZoneScope};
 use mtg_core::types::CardType;
 
 use super::compile_card;
@@ -359,6 +359,33 @@ fn x_compartilhado_em_bonus_de_pt_reprova() {
         0,
     );
     assert!(!out.playable, "compilou com X pago: {:?}", out.def.abilities);
+}
+
+/// "sacrifice all creatures you control": TODAS, não uma (Death Pit Offering).
+#[test]
+fn sacrificar_todas_as_criaturas_nao_sacrifica_uma() {
+    let out = compile_card(
+        &carta(
+            "Death Pit Offering",
+            "Enchantment",
+            "{3}{B}{B}",
+            "When this enchantment enters, sacrifice all creatures you control.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Triggered(t)) = out.def.abilities.first() else { panic!("esperava gatilho") };
+    assert_eq!(
+        t.effect,
+        Effect::SacrificeObject {
+            target: ObjRef::All(Selector {
+                zone: ZoneScope::Battlefield,
+                filter: Filter::HasType(CardType::Creature),
+                owner_scope: Some(PlayerRef::You),
+                max: None,
+            })
+        }
+    );
 }
 
 /// Subtipo com hífen leva maiúscula nos dois lados (Urza's Factory).
