@@ -163,6 +163,10 @@ export function ConfigScreen({ onBack }: ConfigScreenProps): ReactElement {
                 existir, o volume entra aqui — até lá, um cursor de volume seria um botão que não
                 faz nada.
               </p>
+              <p className="mod-apoio config-lateral__creditos">
+                Símbolos: Mana e Keyrune, de Andrew Gioia. Símbolos de mana e de coleção são marcas
+                da Wizards of the Coast; projeto pessoal, sem vínculo com a Wizards.
+              </p>
             </div>
 
             <PainelVidro

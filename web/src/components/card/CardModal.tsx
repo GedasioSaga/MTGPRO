@@ -10,6 +10,7 @@ import { SetaDireita, SetaEsquerda } from '../editor/icones'
 import { GaleriaDeImpressoes } from './GaleriaDeImpressoes'
 import { Card } from './Card'
 import { ManaCost } from './ManaCost'
+import { SimboloDeColecao } from './SimboloDeColecao'
 import { TextoComSimbolos } from './TextoComSimbolos'
 import type { CardView } from '../../types/protocol'
 import './cardModal.css'
@@ -190,6 +191,7 @@ export function CardModal({
                 </div>
                 <p className="ficha__tipo">{summary.typeLine}</p>
                 <p className="mod-rotulo ficha__meta">
+                  <SimboloDeColecao setCode={summary.setCode} raridade={summary.rarity} decorativo />
                   {summary.setCode.toUpperCase()} · {summary.rarity}
                   {temPT ? ` · ${summary.power}/${summary.toughness}` : ''}
                 </p>
@@ -362,6 +364,7 @@ function TiraDeResultados({
             >
               <span className="ficha__resultado-nome">{item.name}</span>
               <span className="ficha__resultado-meta">
+                <SimboloDeColecao setCode={item.setCode} raridade={item.rarity} decorativo />
                 {item.setCode.toUpperCase()}
                 <ManaCost cost={item.manaCost} size="12px" />
               </span>

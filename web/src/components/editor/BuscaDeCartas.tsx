@@ -12,10 +12,11 @@ import { COLOR_CHIPS, toCardView } from '../hud/CardBrowser'
 import { Card } from '../card/Card'
 import { CardModal } from '../card/CardModal'
 import { ManaCost } from '../card/ManaCost'
+import { SimboloDeColecao } from '../card/SimboloDeColecao'
+import { classeDoTipo } from '../card/simbolos'
 import { chaveDaCarta } from './deckModel'
 import { TIPO_DECK, aceitaTipo, cargaAtual, encerrarArraste, iniciarArraste } from './arrastarCarta'
 import type { Zona } from './deckModel'
-import { tintaDaLetraDeMana } from './editorVisual'
 import { Chevron, IconeBusca, IconeFiltros, IconeMais, SetaDireita, SetaEsquerda } from './icones'
 import {
   LARGURA_MINIMA_DA_CARTA,
@@ -421,15 +422,15 @@ export function BuscaDeCartas({
                   key={chip.letter}
                   type="button"
                   aria-pressed={ligado}
+                  aria-label={chip.label}
                   title={chip.label}
                   onClick={() => alternarCor(chip.letter)}
-                  className={clsx(
-                    'editor-cor mod-pressionavel',
-                    `editor-cor--${chip.letter.toLowerCase()}`,
-                    `editor-cor--tinta-${tintaDaLetraDeMana(chip.letter)}`,
-                  )}
+                  className={clsx('editor-cor mod-pressionavel', `editor-cor--${chip.letter.toLowerCase()}`)}
                 >
-                  {chip.letter}
+                  <i
+                    className={`ms ms-${chip.letter.toLowerCase()} ms-cost editor-cor__simbolo`}
+                    aria-hidden="true"
+                  />
                 </button>
               )
             })}
@@ -504,6 +505,7 @@ export function BuscaDeCartas({
                           onClick={() => alternarTipo(t.valor)}
                           className="editor-chip mod-pressionavel"
                         >
+                          <i className={clsx('ms', classeDoTipo(t.valor), 'editor-chip__icone')} aria-hidden="true" />
                           {t.rotulo}
                         </button>
                       )
@@ -702,7 +704,10 @@ export function BuscaDeCartas({
                       <span className="truncate" title={carta.typeLine}>
                         {carta.typeLine}
                       </span>
-                      <span className="shrink-0">· {carta.setCode.toUpperCase()}</span>
+                      <span className="shrink-0">
+                        · <SimboloDeColecao setCode={carta.setCode} raridade={carta.rarity} decorativo />
+                        {carta.setCode.toUpperCase()}
+                      </span>
                       {carta.playable ? null : (
                         <span
                           className="editor-linha-busca__sem-regras"

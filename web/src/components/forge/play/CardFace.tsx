@@ -31,6 +31,7 @@ import clsx from 'clsx'
 import type { CardView } from '../../../types/protocol'
 import { Card } from '../../card/Card'
 import { CardDetail } from '../../card/CardDetail'
+import { MarcaDoMarcador } from '../../card/MarcaDoMarcador'
 import { useCardImageUrl } from '../../card/cardImage'
 import { counterBadges, ptDisplay } from '../../card/cardVisuals'
 import type { CardSize, PtDisplay } from '../../card/cardVisuals'
@@ -221,10 +222,10 @@ export const CardFace = memo(function CardFace({
         <div className="forgeCardFace__counters" aria-hidden="true">
           {counters.map((badge) => (
             <span
-              key={`${badge.label}-${badge.tone}`}
+              key={badge.kind}
               className={`forgeCardFace__counter forgeCardFace__counter--${badge.tone}`}
             >
-              {badge.label} {badge.count}
+              <MarcaDoMarcador badge={badge} className="forgeCardFace__counterIcon" /> {badge.count}
             </span>
           ))}
         </div>

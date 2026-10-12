@@ -175,7 +175,7 @@ export function PainelDeAnalise({
           {identidade.length === 0 ? (
             <span className="editor-analise__nota">incolor</span>
           ) : (
-            <PontosDeMana cores={identidade} tamanho={18} comLetra />
+            <PontosDeMana cores={identidade} tamanho={18} />
           )}
           {regras.identidadeDeCor && baralho.comandante !== null ? (
             <span className="editor-analise__nota">

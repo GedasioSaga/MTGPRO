@@ -41,29 +41,14 @@ interface IconProps {
   className?: string
 }
 
-// Ícones locais: flashback, extra e sideboard não têm equivalente em
+// Ícones locais: extra e sideboard não têm equivalente em
 // `board/BoardIcons.tsx` (que só cobre as quatro zonas de carta). O resto do
 // painel REUSA aquele arquivo, como pedido — command zone usa `CrownIcon`,
-// já existente lá, em vez de redesenhar uma coroa.
+// já existente lá, em vez de redesenhar uma coroa. Flashback e a coroa são
+// os glifos oficiais da Mana font (`ms-flashback`, `ms-commander`).
 
-function FlashbackIcon({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-      <path
-        d="M6 8a6.3 6.3 0 1 1 -1.4 6.6"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-      <path
-        d="M3.4 9.6 4.5 5.8 8.2 6.9"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
+function FlashbackIcon() {
+  return <i className="ms ms-flashback" aria-hidden="true" />
 }
 
 function ExtraIcon({ className }: IconProps) {

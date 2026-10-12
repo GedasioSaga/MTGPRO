@@ -65,18 +65,13 @@ export function PoisonIcon({ className }: IconProps) {
   )
 }
 
+/**
+ * Zona de comando: o glifo oficial de comandante (`ms-commander`, Mana font),
+ * não um desenho nosso. Herda `currentColor` e mede 1em, como os outros.
+ */
 export function CrownIcon({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-      <path
-        d="M4.5 9.5 7.6 12l3.4-5.4L12.5 9l1.5-2.4L17.4 12l3.1-2.5-1.3 9H5.8L4.5 9.5Z"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <path d="M6.4 20.5h11.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  )
+  const classe = className === undefined ? 'ms ms-commander' : `ms ms-commander ${className}`
+  return <i className={classe} aria-hidden="true" />
 }
 
 export function TapIcon({ className }: IconProps) {

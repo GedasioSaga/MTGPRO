@@ -209,7 +209,15 @@
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.55);
 }
 
-/* Selo do set: o disco de raridade que a carta impressa traz na linha de tipo. */
+/* Símbolo da coleção na linha de tipo, onde a carta impressa o traz. Só a
+   coleção que o Keyrune não conhece cai no selo de texto logo abaixo. Três
+   classes para ganhar do tamanho de texto corrido de `.ss.mtgc-colecao`. */
+.ss.mtgc-colecao.mtgc__setSymbol {
+  flex: 0 0 auto;
+  font-size: calc(var(--cw) * 0.068);
+}
+
+/* Selo do set: o disco de raridade com a sigla, para a coleção sem símbolo. */
 .mtgc__stamp {
   flex: 0 0 auto;
   display: grid;
@@ -541,23 +549,49 @@
     0 calc(var(--cw) * 0.014) calc(var(--cw) * 0.03) rgba(0, 0, 0, 0.7);
 }
 
-/* Lealdade de planeswalker: escudo no lugar do quadro de P/T. */
+/*
+ * Lealdade de planeswalker no lugar do quadro de P/T: o escudo oficial
+ * (`ms-loyalty-start`, Mana font) com o número escrito pelo app por cima.
+ * O pacote também escreve o número, mas só de 0 a 20, 25 e X, e numa família
+ * que não existe; escrito aqui, 21 tem a mesma letra que 20.
+ *
+ * O escudo é preto como o impresso. Numa moldura preta ele sumiria: o
+ * contorno claro (traço por baixo do preenchimento) é o filete da carta real.
+ */
 .mtgc__loyalty {
   position: absolute;
   z-index: 7;
-  right: calc(var(--cw) * 0.055);
-  bottom: calc(var(--cw) * 0.012);
-  width: calc(var(--cw) * 0.2);
-  height: calc(var(--cw) * 0.22);
+  right: calc(var(--cw) * 0.045);
+  bottom: calc(var(--cw) * 0.006);
   display: grid;
   place-items: center;
+  font-size: calc(var(--cw) * 0.21);
+  line-height: 1;
+}
+
+.mtgc__loyalty > * {
+  grid-area: 1 / 1;
+}
+
+/* Dois seletores para ganhar de `.ms-loyalty-start`, que dobra a fonte. */
+.ms.mtgc__loyaltyShield {
+  font-size: 1em;
+  color: #16121c;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.045em rgba(244, 239, 230, 0.9);
+  filter: drop-shadow(0 calc(var(--cw) * 0.008) calc(var(--cw) * 0.012) rgba(0, 0, 0, 0.75));
+}
+
+.mtgc__loyaltyValue {
+  position: relative;
+  /* O centro visual do escudo fica acima do centro da caixa: a ponta de
+     baixo é estreita. */
+  top: -0.04em;
   font-family: var(--display);
   font-weight: 700;
-  font-size: calc(var(--cw) * 0.082);
+  font-size: 0.4em;
+  font-variant-numeric: lining-nums;
   color: #f4efe6;
-  background: linear-gradient(180deg, #4a4550, #16121c);
-  clip-path: polygon(50% 0%, 100% 22%, 100% 66%, 50% 100%, 0% 66%, 0% 22%);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
 }
 
 /* --------------------------------------------------------------------- */
@@ -614,6 +648,12 @@
   opacity: 0.9;
 }
 
+/* Ícone oficial do marcador (`ms-counter-*`) no lugar da sigla; herda a
+   tinta do selo, então segue o tom de cada um. */
+.ms.mtgc__counterIcon {
+  font-size: 1.2em;
+}
+
 /* --------------------------------------------------------------------- */
 /* Badges de estado sobre a arte                                         */
 /* --------------------------------------------------------------------- */
@@ -651,6 +691,12 @@
   display: block;
 }
 
+/* Coroa de comandante: o glifo oficial (`ms-commander`) no mesmo disco. */
+.mtgc__badge .ms {
+  font-size: calc(var(--cw) * 0.082);
+  line-height: 1;
+}
+
 .mtgc__badge--attack {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.25),
@@ -682,9 +728,10 @@
 /* --------------------------------------------------------------------- */
 
 /*
- * Voar, pressa, atropelar e companhia como circulo escuro com glifo branco,
- * empilhados na aresta esquerda. Mora FORA de `__tilt` pelo mesmo motivo do
- * quadro de P/T: a carta virada gira 90 graus e um glifo deitado nao se le.
+ * Voar, pressa, atropelar e companhia como circulo escuro com o glifo oficial
+ * (`ms-ability-*`, Mana font) em branco, empilhados na aresta esquerda. Mora
+ * FORA de `__tilt` pelo mesmo motivo do quadro de P/T: a carta virada gira 90
+ * graus e um glifo deitado nao se le.
  */
 .mtgc__kws {
   position: absolute;
@@ -719,10 +766,9 @@
     0 calc(var(--cw) * 0.012) calc(var(--cw) * 0.026) rgba(0, 0, 0, 0.7);
 }
 
-.mtgc__kw svg {
-  width: 62%;
-  height: 62%;
-  display: block;
+.mtgc__kw .ms {
+  font-size: calc(var(--cw) * 0.1);
+  line-height: 1;
 }
 
 .mtgc__kw--more {
@@ -1227,6 +1273,43 @@
 }
 
 /* --------------------------------------------------------------------- */
+/* Símbolo de coleção (Keyrune)                                          */
+/* --------------------------------------------------------------------- */
+
+/* Mesmo arranjo da Mana font: o `@font-face` do pacote sai no build
+   (`vite.config.ts`) e este, só com woff2 (141 KB), fica no lugar. */
+@font-face {
+  font-family: 'Keyrune';
+  src: url('../../../node_modules/keyrune/fonts/keyrune.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+  font-display: block;
+}
+
+/* `SimboloDeColecao` no meio de texto: um pouco acima da altura da letra, e
+   largura fixa para a linha não andar quando a fonte termina de carregar. */
+.ss.mtgc-colecao {
+  font-size: 1.2em;
+  width: 1.15em;
+  text-align: center;
+  flex: 0 0 auto;
+}
+
+/*
+ * Halo no lugar do filete da carta impressa. O `ss-border` do pacote não
+ * combina com o degradê (o traço preto cobre o símbolo), então o contorno é
+ * uma sombra sem deslocamento: clara na comum, que é quase preta e sumiria
+ * no vidro escuro; escura nas outras, para se lerem em moldura clara.
+ */
+.ss.mtgc-colecao.ss-grad {
+  filter: drop-shadow(0 0 0.04em rgba(0, 0, 0, 0.95));
+}
+
+.ss.mtgc-colecao.ss-grad.ss-common {
+  filter: drop-shadow(0 0 0.04em rgba(255, 255, 255, 0.9));
+}
+
+/* --------------------------------------------------------------------- */
 /* Verso da carta                                                        */
 /* --------------------------------------------------------------------- */
 
@@ -1314,6 +1397,9 @@
 }
 
 .mtgc-detail__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 3px 8px;
   border-radius: 999px;
   font-size: 11px;

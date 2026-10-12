@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { fetchPrintings } from '../../net/api'
 import type { Printing, PrintingSet } from '../../net/api'
+import { SimboloDeColecao } from './SimboloDeColecao'
 import { impressaoEmDestaque } from './impressaoEmDestaque'
 import './galeriaDeImpressoes.css'
 
@@ -218,6 +219,7 @@ export function GaleriaDeImpressoes({
             {visiveis.map((c) => (
               <ChipDeColecao
                 key={c.setCode}
+                setCode={c.setCode}
                 rotulo={c.setCode.toUpperCase()}
                 titulo={c.setName}
                 ano={c.releasedAt?.slice(0, 4) ?? null}
@@ -295,8 +297,13 @@ export function GaleriaDeImpressoes({
   )
 }
 
-/** Uma coleção no índice da galeria: código, ano e quantas artes tem lá. */
+/**
+ * Uma coleção no índice da galeria: símbolo, código, ano e quantas artes tem
+ * lá. O símbolo vai sem cor de raridade (a coleção não tem uma só) e acende
+ * em ciano junto com a sigla quando o chip está marcado.
+ */
 function ChipDeColecao({
+  setCode,
   rotulo,
   titulo,
   ano,
@@ -304,6 +311,8 @@ function ChipDeColecao({
   ativo,
   onClick,
 }: {
+  /** Ausente no chip "Todas". */
+  setCode?: string
   rotulo: string
   titulo?: string
   ano: string | null
@@ -322,6 +331,7 @@ function ChipDeColecao({
         ativo && 'mod-pilula--ciano',
       )}
     >
+      <SimboloDeColecao setCode={setCode} decorativo />
       <span className="galeria__colecao-codigo">{rotulo}</span>
       {ano !== null ? <span className="galeria__colecao-extra">{ano}</span> : null}
       <span className="galeria__colecao-extra">· {contagem}</span>

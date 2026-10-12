@@ -305,7 +305,12 @@
   gap: 10px;
 }
 
-/* Cores WUBRG em disco. Desligada: anel na cor; ligada: disco cheio. */
+/*
+ * Cores WUBRG com o símbolo oficial (Mana font). Desligada: só o glifo, na
+ * tinta do texto, dentro do anel da cor; ligada: o disco oficial (`ms-cost`)
+ * enche o botão, com o anel por fora. O glifo distingue a cor sem depender
+ * dela, então quem não separa vermelho de verde lê o filtro igual.
+ */
 .editor-cores {
   display: flex;
   gap: 6px;
@@ -318,14 +323,12 @@
   place-items: center;
   width: 30px;
   height: 30px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
   background-color: var(--mod-vidro-forte);
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cor) 60%, transparent);
   color: var(--mod-texto-suave);
-  font-family: var(--mod-fonte);
-  font-size: 12px;
-  font-weight: 600;
   line-height: 1;
   cursor: pointer;
   transition:
@@ -342,18 +345,23 @@
 .editor-cor--g { --cor: var(--mod-mana-g); }
 
 .editor-cor[aria-pressed='true'] {
-  background-color: var(--cor);
   box-shadow:
     0 0 0 2px var(--editor-painel),
     0 0 0 3.5px color-mix(in srgb, var(--cor) 85%, transparent);
 }
 
-.editor-cor--tinta-escura[aria-pressed='true'] {
-  color: var(--mod-fundo);
+/* O disco do pacote mede 1.3em: a fonte em 30 / 1.3 faz ele encher o botão.
+   Dois seletores para ganhar de `.ms-cost`, que redefine o tamanho. */
+.ms.editor-cor__simbolo {
+  font-size: calc(30px / 1.3);
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease;
 }
 
-.editor-cor--tinta-clara[aria-pressed='true'] {
-  color: var(--mod-texto-forte);
+.editor-cor[aria-pressed='false'] .ms.editor-cor__simbolo {
+  background-color: transparent;
+  color: inherit;
 }
 
 /* Filtros: abrem empurrando a lista (a casca anima a altura, 220 ms). */
@@ -413,6 +421,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   min-height: 30px;
   padding: 0 12px;
   border: 1px solid var(--mod-borda);
@@ -428,6 +437,11 @@
     border-color var(--mod-dur-hover) ease,
     color var(--mod-dur-hover) ease,
     transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+/* Glifo oficial do tipo (`ms-creature`, `ms-instant`…) antes do nome. */
+.ms.editor-chip__icone {
+  font-size: 14px;
 }
 
 .editor-chip--numero {

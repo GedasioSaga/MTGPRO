@@ -101,3 +101,39 @@ vitrine (imagem nativa + inclinação 3D no hover), gancho de parallax.
   ciano, contorno dourado em quem tem a vez, botões em ciano, Jost.
   Animação só simples e fluida. A tela de fim de partida e a de embarque
   passam a usar os componentes da base.
+
+## Ícones e símbolos (12/10/2026)
+
+Símbolo que existe impresso na carta usa o oficial, das fontes de Andrew
+Gioia, servidas de `web/node_modules` (nenhum arquivo de símbolo entra no
+git). Crédito na tela de Configurações.
+
+| O quê | Fonte | Onde |
+|---|---|---|
+| Custo de mana, texto de regras, reserva de mana | Mana font (`ms-w`, `ms-2w`, `ms-tap`…) | `card/ManaCost.tsx`, `card/TextoComSimbolos.tsx` |
+| Identidade de cor (pontos de mana, filtros de cor, roda do perfil vazio) | Mana font, disco `ms-cost` | `design/moderno/PontosDeMana.tsx`, `hud/CardBrowser.tsx`, `editor/BuscaDeCartas.tsx` |
+| Palavras-chave na borda da carta | `ms-ability-*` | `card/KeywordBadges.tsx` |
+| Marcadores | `ms-counter-*`; veneno e marcador raro seguem em sigla | `card/MarcaDoMarcador.tsx` |
+| Lealdade | escudo `ms-loyalty-start`, número escrito pelo app | `card/Card.tsx` |
+| Comandante, flashback | `ms-commander`, `ms-flashback` | carta, painel do jogador |
+| Tipos no filtro do editor | `ms-creature`, `ms-instant`… | `editor/BuscaDeCartas.tsx` |
+| Coleção | Keyrune (`ss-ltr ss-mythic ss-grad`, com halo); coleção desconhecida fica em sigla | `card/SimboloDeColecao.tsx` |
+
+**Continuam nossos** (decisão do usuário): atacando, bloqueando, enjoo de
+invocação, morre no combate, zonas (mão, biblioteca, cemitério, exílio),
+dado do lobby e os ícones genéricos de interface.
+
+Regras de uso:
+
+- **Fonte:** o `@font-face` dos pacotes sai no build (`web/vite.config.ts`);
+  o app declara só o woff2, com `font-display: block`, em `card/card.css`.
+- **Classe conferida:** toda classe `ms-*`/`ss-*` usada tem teste contra o
+  CSS instalado (`simbolos.test.ts`). A lista de coleções do Keyrune é gerada
+  por `web/scripts/gerar-colecoes-keyrune.mjs`; rode de novo ao atualizar o
+  pacote.
+- **Tailwind:** `ms-0`..`ms-20` também são margem do Tailwind; o símbolo
+  zera a margem (`.ms.mtgc-ms`).
+- **Fundo escuro:** glifo que o pacote pinta de preto (escudo de lealdade,
+  coleção comum) leva contorno claro ou segue a cor do texto. Não use
+  `ss-border` com `ss-grad`: o traço cobre o símbolo inteiro.
+- **Movimento:** nenhum; os símbolos não animam.

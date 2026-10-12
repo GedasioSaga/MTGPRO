@@ -496,6 +496,12 @@ export function ptDisplay(card: CardView): PtDisplay | null {
 export type CounterTone = 'plus' | 'minus' | 'loyalty' | 'neutral'
 
 export interface CounterBadge {
+  /**
+   * Chave canônica do marcador (`plusoneplusone`, `loyalty`, `time`…), a
+   * mesma venha ele do motor próprio ou do Forge. `classeDoMarcador`
+   * (`simbolos.ts`) a traduz no ícone oficial.
+   */
+  kind: string
   label: string
   tone: CounterTone
   count: number
@@ -511,14 +517,34 @@ const COUNTER_LABELS: Record<string, { label: string; tone: CounterTone }> = {
   shield: { label: 'SHLD', tone: 'plus' },
 }
 
-export function counterBadges(card: CardView): CounterBadge[] {
+/**
+ * O mesmo marcador tem nome diferente em cada motor: o próprio manda
+ * `PlusOnePlusOne`; o Forge (`CounterEnumType.getName()`, lido no bytecode do
+ * forge-game 2.0.16) manda `+1/+1` e `-1/-1`, e nos outros o nome do enum
+ * capitalizado (`Loyalty`, `Shield`, `Time`). A chave guarda `+` e `-` porque,
+ * sem sinal, `+1/+1` e `-1/-1` viravam a mesma coisa (`11`) e caíam no
+ * marcador genérico.
+ */
+const COUNTER_ALIASES: Record<string, string> = {
+  '+1+1': 'plusoneplusone',
+  '-1-1': 'minusoneminusone',
+}
+
+/** Chave canônica do marcador; o que não é conhecido passa normalizado. */
+export function counterKind(rawKind: string): string {
+  const key = rawKind.toLowerCase().replace(/[^a-z0-9+-]/g, '')
+  return Object.hasOwn(COUNTER_ALIASES, key) ? COUNTER_ALIASES[key] : key
+}
+
+export function counterBadges(card: Pick<CardView, 'counters'>): CounterBadge[] {
   return card.counters
     .filter(([, count]) => count !== 0)
     .map(([rawKind, count]) => {
-      const key = rawKind.toLowerCase().replace(/[^a-z0-9]/g, '')
-      const known = COUNTER_LABELS[key]
-      if (known) return { label: known.label, tone: known.tone, count }
+      const kind = counterKind(rawKind)
+      const known = Object.hasOwn(COUNTER_LABELS, kind) ? COUNTER_LABELS[kind] : undefined
+      if (known) return { kind, label: known.label, tone: known.tone, count }
       return {
+        kind,
         label: humanizeIdentifier(rawKind).slice(0, 5).toUpperCase(),
         tone: 'neutral' as const,
         count,

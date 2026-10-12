@@ -470,6 +470,12 @@
   height: 80%;
 }
 
+/* Glifo da Mana font (flashback, coroa de comandante): o mesmo tamanho
+   ótico dos desenhos de traço das zonas vizinhas. */
+.forge-detail-cell__icon .ms:not(.ms-cost) {
+  font-size: 14px;
+}
+
 /* Número por cima do ícone, alinhado à direita — `fontAlign(RIGHT)`. */
 .forge-detail-cell__count {
   position: relative;

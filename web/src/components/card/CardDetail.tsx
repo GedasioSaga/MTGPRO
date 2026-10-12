@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { CSSProperties, ReactElement } from 'react'
 import type { CardView } from '../../types/protocol'
 import { Card } from './Card'
+import { SimboloDeColecao } from './SimboloDeColecao'
 import {
   combatRole,
   counterBadges,
@@ -77,7 +78,12 @@ export function CardDetail({ card, anchor }: CardDetailProps): ReactElement | nu
           <span className="mtgc-detail__chip">{card.zone}</span>
           <span className="mtgc-detail__chip">VM {card.manaValue}</span>
           {card.rarity ? <span className="mtgc-detail__chip">{card.rarity}</span> : null}
-          {card.setCode ? <span className="mtgc-detail__chip">{card.setCode}</span> : null}
+          {card.setCode ? (
+            <span className="mtgc-detail__chip">
+              <SimboloDeColecao setCode={card.setCode} raridade={card.rarity} decorativo />
+              {card.setCode}
+            </span>
+          ) : null}
           {card.isToken ? <span className="mtgc-detail__chip">Ficha</span> : null}
           {card.isCommander ? (
             <span className="mtgc-detail__chip mtgc-detail__chip--accent">Comandante</span>

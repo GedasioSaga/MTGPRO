@@ -7,6 +7,8 @@ import { CardBack } from './CardBack'
 import { CardDetail } from './CardDetail'
 import { KeywordBadges } from './KeywordBadges'
 import { ColorPips, ManaCost } from './ManaCost'
+import { MarcaDoMarcador } from './MarcaDoMarcador'
+import { SimboloDeColecao } from './SimboloDeColecao'
 import { TrechosComSimbolos } from './TextoComSimbolos'
 import type { CardSize, PtDisplay } from './cardVisuals'
 import {
@@ -19,6 +21,7 @@ import {
   ptDisplay,
   setStamp,
 } from './cardVisuals'
+import { classeDaColecao } from './simbolos'
 import './card.css'
 
 export interface CardProps {
@@ -160,7 +163,15 @@ export function Card({
                 <div className="mtgc__bar mtgc__type">
                   <span className="mtgc__typeText">{card.typeLine ?? ''}</span>
                   {card.isToken ? <span className="mtgc__tokenTag">FICHA</span> : null}
-                  <span className="mtgc__stamp">{setStamp(card)}</span>
+                  {classeDaColecao(card.setCode) !== null ? (
+                    <SimboloDeColecao
+                      setCode={card.setCode}
+                      raridade={card.rarity}
+                      className="mtgc__setSymbol"
+                    />
+                  ) : (
+                    <span className="mtgc__stamp">{setStamp(card)}</span>
+                  )}
                 </div>
 
                 <div className="mtgc__text">
@@ -194,10 +205,11 @@ export function Card({
             <div className="mtgc__counters">
               {counters.map((badge) => (
                 <span
-                  key={`${badge.label}-${badge.tone}`}
+                  key={badge.kind}
                   className={`mtgc__counter mtgc__counter--${badge.tone}`}
+                  title={`Marcador ${badge.label}`}
                 >
-                  {badge.label}
+                  <MarcaDoMarcador badge={badge} className="mtgc__counterIcon" />
                   <span className="mtgc__counterCount">{badge.count}</span>
                 </span>
               ))}
@@ -232,9 +244,7 @@ export function Card({
       ) : null}
       {showKeywords ? <KeywordBadges keywords={card.keywords} /> : null}
       {pt !== null ? <PtBox pt={pt} incoming={incoming} doomed={doomed} /> : null}
-      {pt === null && card.loyalty !== null ? (
-        <div className="mtgc__loyalty">{card.loyalty}</div>
-      ) : null}
+      {pt === null && card.loyalty !== null ? <EscudoDeLealdade valor={card.loyalty} /> : null}
       {doomed ? (
         <span className="mtgc__doomMark" title="Morre neste combate">
           <SkullIcon />
@@ -291,6 +301,20 @@ function PtBox({
   )
 }
 
+/**
+ * Lealdade atual do planeswalker: o escudo oficial (`ms-loyalty-start`) com o
+ * número escrito por cima pelo app, para qualquer valor (a fonte só escreve
+ * de 0 a 20, 25 e X). A carta inteira já tem nome acessível; o escudo é mudo.
+ */
+function EscudoDeLealdade({ valor }: { valor: number }): ReactElement {
+  return (
+    <div className="mtgc__loyalty" aria-hidden="true">
+      <i className="ms ms-loyalty-start mtgc__loyaltyShield" />
+      <span className="mtgc__loyaltyValue">{valor}</span>
+    </div>
+  )
+}
+
 function RulesText({ text }: { text: string }): ReactElement {
   const lines = parseRulesText(text)
   return (
@@ -321,7 +345,7 @@ function StateBadges({
     <div className="mtgc__badges">
       {commander ? (
         <span className="mtgc__badge mtgc__badge--commander" title="Comandante">
-          <CrownIcon />
+          <i className="ms ms-commander" aria-hidden="true" />
         </span>
       ) : null}
       {attacking ? (
@@ -355,14 +379,6 @@ function ShieldIcon(): ReactElement {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
       <path d="M12 2.2 4.2 5v6.4c0 4.7 3.2 8.6 7.8 10.4 4.6-1.8 7.8-5.7 7.8-10.4V5L12 2.2Zm0 2.3 5.6 2v4.9c0 3.5-2.2 6.5-5.6 8.1V4.5Z" />
-    </svg>
-  )
-}
-
-function CrownIcon(): ReactElement {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-      <path d="M3.6 8.4 7 11l3.4-5.4L12 8.2l1.6-2.6L17 11l3.4-2.6-1.3 9.8H4.9L3.6 8.4Zm1.5 11.4h13.8v1.8H5.1v-1.8Z" />
     </svg>
   )
 }
@@ -440,6 +456,8 @@ function describe(card: CardView, pt: PtDisplay | null): string {
   if (pt !== null) {
     parts.push(`${pt.power}/${pt.toughness}`)
     if (pt.damage > 0) parts.push(`${pt.damage} de dano marcado`)
+  } else if (card.loyalty !== null) {
+    parts.push(`lealdade ${card.loyalty}`)
   }
   if (card.tapped) parts.push('virada')
   if (card.summoningSick) parts.push('com enjoo de invocação')

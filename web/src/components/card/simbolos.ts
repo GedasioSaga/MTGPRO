@@ -1,10 +1,12 @@
 /**
- * Ponte pura entre o `ManaToken` do parser e a Mana font de Andrew Gioia
- * (`mana-font`, importada uma vez em `main.tsx`). Sem JSX: quem desenha é
- * `ManaSymbol`, em `ManaCost.tsx`; aqui só se decide QUAL símbolo oficial
- * representa o token, e devolve `null` quando a fonte não tem um.
+ * Ponte pura entre o que o app sabe de uma carta e os símbolos oficiais de
+ * Andrew Gioia: a Mana font (`mana-font`) e o Keyrune (`keyrune`), importados
+ * uma vez em `main.tsx`. Sem JSX: quem desenha é `ManaSymbol`, em
+ * `ManaCost.tsx`, e os componentes da carta; aqui só se decide QUAL símbolo
+ * oficial representa cada coisa, e devolve `null` quando a fonte não tem um.
  */
-import type { LoyaltyRun, ManaColor, ManaToken } from './cardVisuals'
+import type { KeywordIcon, LoyaltyRun, ManaColor, ManaToken } from './cardVisuals'
+import { COLECOES_DO_KEYRUNE } from './colecoesKeyrune.ts'
 
 /** Maior custo genérico com glifo próprio na fonte (`ms-0` .. `ms-20`). */
 const MAIOR_GENERICO_COM_GLIFO = 20
@@ -190,4 +192,122 @@ export function rotuloDoSimbolo(token: ManaToken): string {
     case 'text':
       return token.text
   }
+}
+
+// ---------------------------------------------------------------------------
+// Palavras-chave, marcadores e tipos (Mana font)
+// ---------------------------------------------------------------------------
+
+/** Cada badge de palavra-chave da carta e o glifo oficial dele. */
+const CLASSE_DA_PALAVRA_CHAVE: Readonly<Record<KeywordIcon, string>> = {
+  flying: 'ms-ability-flying',
+  haste: 'ms-ability-haste',
+  vigilance: 'ms-ability-vigilance',
+  trample: 'ms-ability-trample',
+  deathtouch: 'ms-ability-deathtouch',
+  lifelink: 'ms-ability-lifelink',
+  firstStrike: 'ms-ability-first-strike',
+  doubleStrike: 'ms-ability-double-strike',
+  menace: 'ms-ability-menace',
+  defender: 'ms-ability-defender',
+}
+
+export function classeDaPalavraChave(icone: KeywordIcon): string {
+  return CLASSE_DA_PALAVRA_CHAVE[icone]
+}
+
+/**
+ * Marcador (pela chave canônica de `counterBadges`) e o ícone oficial dele.
+ * Veneno fica de fora: a fonte não tem esse ícone, e ele continua em texto.
+ */
+const CLASSE_DO_MARCADOR: ReadonlyMap<string, string> = new Map([
+  ['plusoneplusone', 'ms-counter-plus'],
+  ['minusoneminusone', 'ms-counter-minus'],
+  ['loyalty', 'ms-counter-loyalty'],
+  ['charge', 'ms-counter-charge'],
+  ['stun', 'ms-counter-stun'],
+  ['shield', 'ms-counter-shield'],
+  ['time', 'ms-counter-time'],
+  ['lore', 'ms-counter-lore'],
+  ['doom', 'ms-counter-doom'],
+  ['fungus', 'ms-counter-fungus'],
+  ['ki', 'ms-counter-ki'],
+  ['verse', 'ms-counter-verse'],
+  ['flood', 'ms-counter-flood'],
+  ['arrow', 'ms-counter-arrow'],
+  ['brick', 'ms-counter-brick'],
+  ['devotion', 'ms-counter-devotion'],
+  ['echo', 'ms-counter-echo'],
+  ['flame', 'ms-counter-flame'],
+  ['gold', 'ms-counter-gold'],
+  ['mining', 'ms-counter-mining'],
+  ['muster', 'ms-counter-muster'],
+  ['pin', 'ms-counter-pin'],
+  ['slime', 'ms-counter-slime'],
+  ['vortex', 'ms-counter-vortex'],
+])
+
+/** Classe `ms-counter-*`, ou `null`: quem chama mostra a sigla em texto. */
+export function classeDoMarcador(tipo: string): string | null {
+  return CLASSE_DO_MARCADOR.get(tipo) ?? null
+}
+
+/** Os tipos de carta que o filtro do editor oferece e o glifo de cada um. */
+const TIPOS_COM_GLIFO: ReadonlySet<string> = new Set([
+  'creature',
+  'instant',
+  'sorcery',
+  'artifact',
+  'enchantment',
+  'planeswalker',
+  'land',
+  'battle',
+])
+
+/** `"creature"` → `"ms-creature"`; tipo sem glifo → `null`. */
+export function classeDoTipo(tipo: string): string | null {
+  const chave = tipo.toLowerCase()
+  return TIPOS_COM_GLIFO.has(chave) ? `ms-${chave}` : null
+}
+
+// ---------------------------------------------------------------------------
+// Coleção e raridade (Keyrune)
+// ---------------------------------------------------------------------------
+
+/**
+ * `"LTR"` → `"ss-ltr"`, ou `null` quando o Keyrune não desenha a coleção:
+ * quem chama mantém a sigla em texto. A lista sai do CSS instalado
+ * (`colecoesKeyrune.ts`), porque classe inventada não falha: desenha o glifo
+ * genérico da fonte, um símbolo errado com cara de certo.
+ */
+export function classeDaColecao(setCode: string | null | undefined): string | null {
+  if (setCode === null || setCode === undefined) return null
+  const codigo = setCode.trim().toLowerCase()
+  return COLECOES_DO_KEYRUNE.has(codigo) ? `ss-${codigo}` : null
+}
+
+/**
+ * Raridade do Scryfall (`"mythic"`) ou do motor (`"Mythic"`) e a cor do
+ * símbolo. `special` e `bonus` são as folhas especiais: o roxo do Keyrune.
+ */
+const RARIDADES: ReadonlyMap<string, { classe: string; nome: string }> = new Map([
+  ['common', { classe: 'ss-common', nome: 'comum' }],
+  ['uncommon', { classe: 'ss-uncommon', nome: 'incomum' }],
+  ['rare', { classe: 'ss-rare', nome: 'rara' }],
+  ['mythic', { classe: 'ss-mythic', nome: 'mítica' }],
+  ['special', { classe: 'ss-timeshifted', nome: 'especial' }],
+  ['bonus', { classe: 'ss-timeshifted', nome: 'bônus' }],
+])
+
+/** `ss-common`..`ss-mythic`, ou `null` sem raridade conhecida (herda a cor do texto). */
+export function classeDaRaridade(raridade: string | null | undefined): string | null {
+  if (raridade === null || raridade === undefined) return null
+  return RARIDADES.get(raridade.trim().toLowerCase())?.classe ?? null
+}
+
+/** "coleção LTR, mítica": o que o leitor de tela diz no lugar do símbolo. */
+export function rotuloDaColecao(setCode: string, raridade?: string | null): string {
+  const nome = raridade ? RARIDADES.get(raridade.trim().toLowerCase())?.nome : undefined
+  const codigo = setCode.trim().toUpperCase()
+  return nome === undefined ? `coleção ${codigo}` : `coleção ${codigo}, ${nome}`
 }

@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import { Botao, PainelVidro, estiloCascata } from '../../design/moderno'
+import { ManaSymbol } from '../card/ManaCost'
+import type { ManaColor } from '../card/cardVisuals'
 
 /**
  * O estado vazio.
@@ -10,11 +12,15 @@ import { Botao, PainelVidro, estiloCascata } from '../../design/moderno'
  * vazio honesto diz o que falta e o caminho exato para preencher.
  *
  * A roda das cinco cores é o único enfeite, e é do assunto: é o que a mesa vai
- * ter depois que a primeira partida terminar.
+ * ter depois que a primeira partida terminar. Cada cor é o símbolo oficial de
+ * mana (Mana font), como no resto do app.
  */
 
 /** WUBRG, no sentido da roda de cores do Magic. */
-const RODA = ['w', 'u', 'b', 'r', 'g'] as const
+const RODA: readonly ManaColor[] = ['W', 'U', 'B', 'R', 'G']
+
+/** Em px; o mesmo de `.perfil-vazio__cor` em `profile.css`. */
+const DIAMETRO_DO_SIMBOLO = 18
 
 export interface PerfilVazioProps {
   /** O caminho para o menu, onde está o Duelo. */
@@ -46,8 +52,10 @@ export function PerfilVazio({ onVoltar, focar = false }: PerfilVazioProps): Reac
           <span
             key={cor}
             className="perfil-vazio__cor"
-            style={{ '--cor': `var(--mod-mana-${cor})`, '--k': String(k) } as CSSProperties}
-          />
+            style={{ '--cor': `var(--mod-mana-${cor.toLowerCase()})`, '--k': String(k) } as CSSProperties}
+          >
+            <ManaSymbol token={{ kind: 'color', color: cor }} size={`${DIAMETRO_DO_SIMBOLO}px`} />
+          </span>
         ))}
       </span>
 

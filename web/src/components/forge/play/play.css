@@ -218,6 +218,13 @@
     0 1px 3px rgb(0 0 0 / 0.5);
 }
 
+/* Ícone oficial do marcador (`ms-counter-*`) no lugar da sigla, na tinta do
+   tom do selo. */
+.ms.forgeCardFace__counterIcon {
+  font-size: 1.1em;
+  vertical-align: -0.12em;
+}
+
 .forgeCardFace__counter--plus {
   color: var(--mod-sucesso-texto);
 }

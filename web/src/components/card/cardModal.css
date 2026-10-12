@@ -175,7 +175,11 @@
   color: var(--mod-texto);
 }
 
+/* Símbolo da coleção (Keyrune) antes da sigla. */
 .ficha__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
 }
 

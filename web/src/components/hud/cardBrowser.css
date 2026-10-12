@@ -97,9 +97,9 @@
 }
 
 /*
- * Bolinha de cor: apagada é vidro com a letra; ligada pinta na cor de mana com
- * letra escura (5,3 a 15:1) — no preto, letra clara (5,3:1). 36 px de desenho,
- * área de toque esticada a 44 px pelo `::after`.
+ * Bolinha de cor com o símbolo oficial (Mana font): apagada é vidro com o
+ * glifo na tinta do texto; ligada, o disco oficial (`ms-cost`) enche o botão.
+ * 36 px de desenho, área de toque esticada a 44 px pelo `::after`.
  */
 .catalogo__cor {
   position: relative;
@@ -132,28 +132,20 @@
 
 .catalogo__cor[aria-pressed='true'] {
   border-color: var(--mod-ciano-texto);
-  color: var(--mod-tinta-sobre-ciano);
 }
 
-.catalogo__cor--w[aria-pressed='true'] {
-  background-color: var(--mod-mana-w);
+/* O disco do pacote mede 1.3em: com a fonte em 34 / 1.3 ele enche a bolinha
+   por dentro da borda. Dois seletores para ganhar de `.ms-cost`. */
+.ms.catalogo__simbolo {
+  font-size: calc(34px / 1.3);
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease;
 }
 
-.catalogo__cor--u[aria-pressed='true'] {
-  background-color: var(--mod-mana-u);
-}
-
-.catalogo__cor--b[aria-pressed='true'] {
-  background-color: var(--mod-mana-b);
-  color: var(--mod-texto-forte);
-}
-
-.catalogo__cor--r[aria-pressed='true'] {
-  background-color: var(--mod-mana-r);
-}
-
-.catalogo__cor--g[aria-pressed='true'] {
-  background-color: var(--mod-mana-g);
+.catalogo__cor[aria-pressed='false'] .ms.catalogo__simbolo {
+  background-color: transparent;
+  color: inherit;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -251,6 +243,9 @@
 }
 
 .catalogo__edicao {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 12px;
   color: var(--mod-texto-apoio);
 }

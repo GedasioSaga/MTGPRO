@@ -519,19 +519,20 @@
   border-radius: 50%;
 }
 
+/* Cada vértice é o símbolo oficial da cor; o brilho atrás dele é da cor do
+   token. O último `rotate` desfaz o giro, para o glifo ficar de pé. */
 .perfil-vazio__cor {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
   border-radius: 50%;
-  background-color: var(--cor);
-  box-shadow:
-    0 0 0 1px rgb(0 0 0 / 0.35),
-    0 0 16px color-mix(in srgb, var(--cor) 55%, transparent);
-  transform: rotate(calc(var(--k) * 72deg)) translateY(-28px);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--cor) 55%, transparent);
+  transform: rotate(calc(var(--k) * 72deg)) translateY(-28px) rotate(calc(var(--k) * -72deg));
 }
 
 .perfil-vazio__titulo {

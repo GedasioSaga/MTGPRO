@@ -1,6 +1,9 @@
 import { clsx } from 'clsx'
-import type { CSSProperties, ReactElement } from 'react'
+import type { ReactElement } from 'react'
+import { ManaSymbol } from '../../components/card/ManaCost'
+import type { ManaToken } from '../../components/card/cardVisuals'
 import { descreverCores, normalizarCores } from './contas'
+import type { CorDeMana } from './contas'
 
 export interface PontosDeManaProps {
   /** `"RG"`, `["G", "R"]` ou a saída de `colorsFromMask`. Ordem e repetição não importam. */
@@ -9,39 +12,31 @@ export interface PontosDeManaProps {
   tamanho?: number
   /** Texto para leitor de tela. Padrão: "Cores: vermelho e verde". */
   rotulo?: string
-  /**
-   * Escreve a letra (W, U, B, R, G, C) dentro de cada bolinha, para quem não
-   * distingue as cores. Pede `tamanho` de 14 px ou mais. Padrão `false`.
-   */
-  comLetra?: boolean
   className?: string
 }
 
+function tokenDaCor(cor: CorDeMana): ManaToken {
+  return cor === 'C' ? { kind: 'colorless' } : { kind: 'color', color: cor }
+}
+
 /**
- * Identidade de cor em bolinhas, na ordem WUBRG. Sem cor nenhuma não desenha
- * nada; só incolor desenha uma bolinha cinza.
+ * Identidade de cor com os símbolos oficiais de mana (Mana font), na ordem
+ * WUBRG. Sem cor nenhuma não desenha nada; só incolor desenha o símbolo de
+ * incolor. O glifo distingue a cor sem depender dela, por isso não há mais
+ * a variante com letra.
  */
 export function PontosDeMana({
   cores,
   tamanho = 10,
   rotulo,
-  comLetra = false,
   className,
 }: PontosDeManaProps): ReactElement | null {
   const lista = normalizarCores(cores)
   if (lista.length === 0) return null
-  const estilo = { '--mod-mana-tam': `${tamanho}px` } as CSSProperties
   return (
-    <span
-      role="img"
-      aria-label={rotulo ?? descreverCores(lista)}
-      className={clsx('mod-mana', comLetra && 'mod-mana--letra', className)}
-      style={estilo}
-    >
+    <span role="img" aria-label={rotulo ?? descreverCores(lista)} className={clsx('mod-mana', className)}>
       {lista.map((cor) => (
-        <span key={cor} className={`mod-mana__ponto mod-mana__ponto--${cor.toLowerCase()}`}>
-          {comLetra ? cor : null}
-        </span>
+        <ManaSymbol key={cor} token={tokenDaCor(cor)} size={`${tamanho}px`} />
       ))}
     </span>
   )

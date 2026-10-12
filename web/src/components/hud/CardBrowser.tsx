@@ -7,6 +7,7 @@ import type { CardSummary, CatalogStats } from '../../net/api'
 import type { CardView, ColorSet } from '../../types/protocol'
 import { Card } from '../card/Card'
 import { CardModal } from '../card/CardModal'
+import { SimboloDeColecao } from '../card/SimboloDeColecao'
 import './cardBrowser.css'
 
 /** Cartas por página. Três fileiras cheias a 1920px. */
@@ -268,9 +269,12 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
                   aria-label={`${chip.label} (${chip.letter})`}
                   title={chip.label}
                   onClick={() => toggleColor(chip.letter)}
-                  className={`catalogo__cor catalogo__cor--${chip.letter.toLowerCase()} mod-pressionavel`}
+                  className="catalogo__cor mod-pressionavel"
                 >
-                  {chip.letter}
+                  <i
+                    className={`ms ms-${chip.letter.toLowerCase()} ms-cost catalogo__simbolo`}
+                    aria-hidden="true"
+                  />
                 </button>
               )
             })}
@@ -321,6 +325,7 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
                       {source.name}
                     </span>
                     <span className="catalogo__edicao">
+                      <SimboloDeColecao setCode={source.setCode} raridade={source.rarity} decorativo />
                       {source.setCode.toUpperCase()} · {source.rarity}
                     </span>
                     {source.playable ? (
