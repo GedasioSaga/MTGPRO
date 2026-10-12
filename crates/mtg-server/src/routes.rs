@@ -34,7 +34,7 @@ use mtg_cards::{DeckList, Format};
 use mtg_format::{validate_with, CatalogLegality, LegalitySource, ScryfallLegality, Violation};
 
 use crate::catalog::DeckInfo;
-use crate::forge::{self, PedidoForge};
+use crate::forge::{self, AssentoForge, LinhaPonte, PedidoForge};
 use crate::human::{LigacaoHumana, Resposta};
 use crate::protocol::{
     ClientMessage, DeckLegality, DeckSummary, EmbeddedCard, Engine, EngineStatus, EnginesResponse,
@@ -882,12 +882,16 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 // partida inteira numa chamada só e não pode compartilhar a
                 // runtime async — e a JVM do Forge é lida por pipe bloqueante.
                 if engine == Engine::Forge {
-                    // Fase 1 da ponte: só bots, só duelo, baralhos da própria
-                    // ponte (ver `forge/mesa.rs`). O que esta fase não faz é
-                    // recusado aqui, antes de gastar uma JVM.
-                    let pedido = match PedidoForge::do_start(
+                    // Fase 2 da ponte: duelo construído, com ou sem humano,
+                    // com os baralhos do lobby por nome de carta (ver
+                    // `forge/mesa.rs`). O que esta fase não faz é recusado
+                    // aqui, antes de gastar uma JVM.
+                    let pedido = match montar_partida_forge(
+                        &state,
                         &seats,
-                        deck_a.is_some() && deck_b.is_some(),
+                        deck_a.as_deref(),
+                        deck_b.as_deref(),
+                        format.as_deref(),
                         perspective,
                         seed,
                     ) {
@@ -897,12 +901,21 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                             continue;
                         }
                     };
-                    if format.is_some() || seats.iter().any(|s| s.deck.is_some() || s.deck_list.is_some()) {
-                        warn!("motor do Forge, fase 1: baralhos e formato do start ignorados; a ponte joga os dela");
+                    // Mesma fila e mesmo teto do assento humano do motor
+                    // MTGPRO: `choice`/`declareAttack`/`declareBlock`/
+                    // `concede`/`armStop` chegam pelos mesmos braços abaixo, e
+                    // a partida do Forge os escreve no stdin da JVM.
+                    let ligacao = pedido.humano.map(|_| {
+                        let (tx, rx) =
+                            std::sync::mpsc::sync_channel::<Resposta>(crate::human::MAX_RESPOSTAS_NA_FILA);
+                        respostas = Some(tx);
+                        rx
+                    });
+                    if ligacao.is_none() {
+                        respostas = None;
                     }
-                    tokio::task::spawn_blocking(move || forge::run_partida_forge(pedido, sim_tx));
-                    respostas = None;
-                    assento_humano = None;
+                    assento_humano = pedido.humano;
+                    tokio::task::spawn_blocking(move || forge::run_partida_forge(pedido, sim_tx, ligacao));
                 } else if seats.is_empty() {
                     // Forma antiga do frame `start`: duelo por `deckA`/`deckB`.
                     let (Some(deck_a), Some(deck_b)) = (deck_a, deck_b) else {
@@ -1242,12 +1255,7 @@ fn build_table(
     }
 
     if !problems.is_empty() {
-        let extra = problems.len().saturating_sub(MAX_PROBLEMS_REPORTED);
-        problems.truncate(MAX_PROBLEMS_REPORTED);
-        if extra > 0 {
-            problems.push(format!("\u{2026} e mais {extra} problema(s)"));
-        }
-        return Err(problems.join("\n"));
+        return Err(relatar_problemas(problems));
     }
 
     // Com humano na mesa, a transmissão é DELE, não a que o frame pediu.
@@ -1265,6 +1273,129 @@ fn build_table(
     // dá a mensagem antes de gastar uma thread bloqueante.
     table.validate().map_err(|err| err.to_string())?;
     Ok((table, humano))
+}
+
+/// Os problemas de uma mesa numa mensagem só, com teto de linhas
+/// ([`MAX_PROBLEMS_REPORTED`]) para a caixa da tela continuar legível.
+fn relatar_problemas(mut problems: Vec<String>) -> String {
+    let extra = problems.len().saturating_sub(MAX_PROBLEMS_REPORTED);
+    problems.truncate(MAX_PROBLEMS_REPORTED);
+    if extra > 0 {
+        problems.push(format!("\u{2026} e mais {extra} problema(s)"));
+    }
+    problems.join("\n")
+}
+
+/// Monta a partida do motor do Forge (Fase 2 da ponte) a partir do `start`.
+///
+/// Mesmos assentos e mesmas duas origens de baralho do motor MTGPRO, mas os
+/// baralhos seguem por NOME de carta (o Forge não sabe o que é `CardDefId`) e
+/// sem exigir que a carta exista no nosso catálogo jogável — esse é o ponto
+/// do motor do Forge. A forma do baralho embutido passa pelos mesmos tetos
+/// hostis (`somar_baralho_embutido`); quem diz se a carta existe é a própria
+/// ponte, que devolve `error` com `unknownCards`.
+///
+/// O que fica de fora nesta fase: legalidade de formato (banimento, cópias,
+/// tamanho). `validate_with` (mtg-format) recusa toda carta fora do nosso
+/// catálogo (`UnknownCard`), o que anularia o motor; validar legalidade sem
+/// exigir a carta no catálogo fica para uma fase seguinte.
+fn montar_partida_forge(
+    state: &AppState,
+    seats: &[SeatRequest],
+    deck_a: Option<&str>,
+    deck_b: Option<&str>,
+    format: Option<&str>,
+    perspective: Perspective,
+    seed: u64,
+) -> Result<PedidoForge, String> {
+    /// Um assento como o `start` o pediu, nas duas formas do frame.
+    struct Pedido<'a> {
+        humano: bool,
+        deck: Option<&'a str>,
+        deck_list: Option<&'a [EmbeddedCard]>,
+    }
+
+    PedidoForge::validar_mesa(seats, deck_a.is_some() && deck_b.is_some(), format)?;
+    // A forma antiga (`deckA`/`deckB`) vira dois assentos de bot do catálogo.
+    let pedidos: Vec<Pedido> = if seats.is_empty() {
+        [deck_a, deck_b].into_iter().map(|deck| Pedido { humano: false, deck, deck_list: None }).collect()
+    } else {
+        seats
+            .iter()
+            .map(|s| Pedido { humano: s.human, deck: s.deck.as_deref(), deck_list: s.deck_list.as_deref() })
+            .collect()
+    };
+
+    let mut problems: Vec<String> = Vec::new();
+    let mut assentos: Vec<AssentoForge> = Vec::new();
+    let mut taken: Vec<String> = Vec::new();
+    for (index, Pedido { humano, deck, deck_list }) in pedidos.into_iter().enumerate() {
+        let position = index + 1;
+        let resolvido = match (deck, deck_list) {
+            (Some(_), Some(_)) => Err(vec![format!("Assento {position}: manda deck OU deckList, nunca os dois")]),
+            (None, None) => Err(vec![format!("Assento {position}: sem deck nem deckList")]),
+            (Some(id), None) => baralho_do_catalogo_por_nome(state, position, id),
+            (None, Some(entries)) => baralho_embutido_por_nome(position, entries),
+        };
+        match resolvido {
+            Ok((nome, cartas)) => {
+                assentos.push(AssentoForge { nome: unique_name(&nome, &mut taken), humano, cartas });
+            }
+            Err(msgs) => problems.extend(msgs),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(relatar_problemas(problems));
+    }
+    Ok(PedidoForge::montar(assentos, perspective, seed))
+}
+
+/// Um baralho do catálogo (`deck` id) por nome de carta: cada `CardDefId` da
+/// biblioteca vira o nome canônico do `db`, somado por nome na ordem da
+/// primeira aparição. O comandante não entra (Commander é Fase 4).
+fn baralho_do_catalogo_por_nome(
+    state: &AppState,
+    position: usize,
+    id: &str,
+) -> Result<(String, Vec<LinhaPonte>), Vec<String>> {
+    let Some(deck) = state.deck(id) else {
+        return Err(vec![format!("Assento {position}: deck desconhecido: {id}")]);
+    };
+    let mut linhas: Vec<LinhaPonte> = Vec::new();
+    for card_id in &deck.cards {
+        // `DeckInfo::cards` sai de `DeckList::expand` contra este mesmo `db`;
+        // um id sem carta é bug de carga, não entrada do cliente.
+        let Some(def) = state.db.get(*card_id) else {
+            return Err(vec![format!("Assento {position} ({}): carta interna sem nome no catálogo", deck.name)]);
+        };
+        match linhas.iter_mut().find(|l| l.name == def.name) {
+            Some(linha) => {
+                linha.count = linha.count.checked_add(1).ok_or_else(|| {
+                    vec![format!("Assento {position} ({}): cópias demais de {}", deck.name, def.name)]
+                })?;
+            }
+            None => linhas.push(LinhaPonte { name: def.name.clone(), count: 1 }),
+        }
+    }
+    Ok((deck.name.clone(), linhas))
+}
+
+/// Um baralho embutido (`deckList`) por nome de carta, com os mesmos tetos
+/// hostis do motor MTGPRO e nenhuma consulta ao nosso catálogo.
+fn baralho_embutido_por_nome(position: usize, entries: &[EmbeddedCard]) -> Result<(String, Vec<LinhaPonte>), Vec<String>> {
+    let (linhas, mut problems) = somar_baralho_embutido(position, entries, |_| None)?;
+    let mut cartas: Vec<LinhaPonte> = Vec::with_capacity(linhas.len());
+    for (name, soma) in linhas {
+        // A soma inteira do baralho já passou por `MAX_EMBEDDED_LIBRARY`.
+        match u32::try_from(soma) {
+            Ok(count) => cartas.push(LinhaPonte { name, count }),
+            Err(_) => problems.push(format!("Assento {position}: {name}: {soma} cópias somadas")),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    Ok(("Baralho personalizado".to_string(), cartas))
 }
 
 /// Resolve um assento do caminho ANTIGO: deck do catálogo por id.
@@ -1342,30 +1473,24 @@ fn unknown_card_reason(state: &AppState, name: &str) -> Option<&'static str> {
     }
 }
 
-/// Resolve o baralho embutido de um assento (`SeatRequest::deck_list`) numa
-/// `DeckList`, pronta para `AppState::violations` — a MESMA checagem de CR
-/// 100.2/903 que um deck do catálogo recebe (requisito duro 1: nenhum
-/// caminho paralelo mais frouxo para o baralho embutido).
+/// Linhas de um baralho embutido somadas por nome: `(nome como a primeira
+/// linha escreveu, soma)`, na ordem da primeira aparição.
+type LinhasSomadas = Vec<(String, u64)>;
+
+/// A forma hostil de um baralho embutido, comum aos dois motores: lista
+/// vazia, linhas demais, nome vazio ou gigante, quantidade zero e soma da
+/// biblioteca. Linhas do MESMO nome (sem diferenciar caixa) viram uma só,
+/// com a soma — ver `resolve_embedded_deck` para o porquê.
 ///
-/// Confere forma hostil primeiro (lista vazia, contagem de linhas, nome
-/// vazio ou gigante, quantidade zero, soma da biblioteca) e SÓ DEPOIS resolve
-/// cada nome contra o catálogo — na ordem inversa, um corpo com dez mil
-/// linhas forçaria dez mil buscas lineares antes de sermos recusados por
-/// simplesmente ter dez mil linhas.
-///
-/// Antes de virar `DeckList::cards`, linhas do MESMO nome (comparação
-/// insensível a caixa, igual `CardDatabase::by_name`) são somadas numa linha
-/// só. Sem isto, `validate_with` (mtg-format) checa singleton/teto de cópias
-/// POR LINHA (`*count > 1`), e um corpo hostil que espalha a mesma carta em
-/// N linhas de contagem 1 nunca dispararia a violação — CR 903.5b furado em
-/// silêncio, com a validação devolvendo `Ok`.
-fn resolve_embedded_deck(
-    state: &AppState,
+/// `Err` só nos dois casos que nem deixam começar (vazio, linhas demais); o
+/// resto vai na lista de problemas ao lado das linhas. `motivo_do_nome` é
+/// chamado uma vez por nome novo: o motor MTGPRO confere ali se sabe jogar a
+/// carta; o do Forge não confere nada (quem sabe é a JVM).
+fn somar_baralho_embutido(
     position: usize,
-    format: Format,
     entries: &[EmbeddedCard],
-    commander: Option<String>,
-) -> Result<DeckList, Vec<String>> {
+    motivo_do_nome: impl Fn(&str) -> Option<&'static str>,
+) -> Result<(LinhasSomadas, Vec<String>), Vec<String>> {
     if entries.is_empty() {
         return Err(vec![format!("Assento {position}: baralho embutido sem cartas")]);
     }
@@ -1380,8 +1505,8 @@ fn resolve_embedded_deck(
     // Chave = nome em minúsculas; valor = (nome como a primeira linha
     // escreveu, soma corrente). A soma é `u64` — `entries.len()` linhas de
     // até `u8::MAX` cada uma passam de `u8` fácil antes mesmo de chegar no
-    // teto da biblioteca — para o estouro virar erro nomeado (abaixo) em vez
-    // de truncar em silêncio num `as u8`.
+    // teto da biblioteca — para o estouro virar erro nomeado em quem chama em
+    // vez de truncar em silêncio num `as u8`.
     let mut somas: HashMap<String, (String, u64)> = HashMap::new();
     let mut ordem: Vec<String> = Vec::with_capacity(entries.len());
     let mut total: u64 = 0;
@@ -1415,7 +1540,7 @@ fn resolve_embedded_deck(
             Entry::Vacant(linha) => {
                 // Checado só na primeira linha de cada nome: repetir por
                 // linha duplicaria a mesma mensagem uma vez por cópia hostil.
-                if let Some(motivo) = unknown_card_reason(state, name) {
+                if let Some(motivo) = motivo_do_nome(name) {
                     problems.push(format!("Assento {position}: {name}: {motivo}"));
                 }
                 ordem.push(chave);
@@ -1423,6 +1548,36 @@ fn resolve_embedded_deck(
             }
         }
     }
+    let linhas = ordem.iter().filter_map(|chave| somas.remove(chave)).collect();
+    Ok((linhas, problems))
+}
+
+/// Resolve o baralho embutido de um assento (`SeatRequest::deck_list`) numa
+/// `DeckList`, pronta para `AppState::violations` — a MESMA checagem de CR
+/// 100.2/903 que um deck do catálogo recebe (requisito duro 1: nenhum
+/// caminho paralelo mais frouxo para o baralho embutido).
+///
+/// Confere forma hostil primeiro (lista vazia, contagem de linhas, nome
+/// vazio ou gigante, quantidade zero, soma da biblioteca) e SÓ DEPOIS resolve
+/// cada nome contra o catálogo — na ordem inversa, um corpo com dez mil
+/// linhas forçaria dez mil buscas lineares antes de sermos recusados por
+/// simplesmente ter dez mil linhas.
+///
+/// Antes de virar `DeckList::cards`, linhas do MESMO nome (comparação
+/// insensível a caixa, igual `CardDatabase::by_name`) são somadas numa linha
+/// só. Sem isto, `validate_with` (mtg-format) checa singleton/teto de cópias
+/// POR LINHA (`*count > 1`), e um corpo hostil que espalha a mesma carta em
+/// N linhas de contagem 1 nunca dispararia a violação — CR 903.5b furado em
+/// silêncio, com a validação devolvendo `Ok`.
+fn resolve_embedded_deck(
+    state: &AppState,
+    position: usize,
+    format: Format,
+    entries: &[EmbeddedCard],
+    commander: Option<String>,
+) -> Result<DeckList, Vec<String>> {
+    let (linhas, mut problems) =
+        somar_baralho_embutido(position, entries, |name| unknown_card_reason(state, name))?;
 
     // Uma linha só por nome agora, com a soma de todas as ocorrências —
     // é isto que fecha o furo do singleton (ver doc da função). Estourar
@@ -1430,15 +1585,13 @@ fn resolve_embedded_deck(
     // nunca produzem isto), mas para um baralho embutido é entrada hostil
     // plausível (muitas linhas pequenas da mesma carta) e vira problema
     // nomeado, nunca `as u8` truncando a contagem real.
-    let mut cards: Vec<(String, u8)> = Vec::with_capacity(ordem.len());
-    for chave in &ordem {
-        if let Some((nome_original, soma)) = somas.get(chave) {
-            match u8::try_from(*soma) {
-                Ok(count) => cards.push((nome_original.clone(), count)),
-                Err(_) => problems.push(format!(
-                    "Assento {position}: {nome_original}: {soma} cópias somadas, não cabem numa carta (teto 255)"
-                )),
-            }
+    let mut cards: Vec<(String, u8)> = Vec::with_capacity(linhas.len());
+    for (nome_original, soma) in linhas {
+        match u8::try_from(soma) {
+            Ok(count) => cards.push((nome_original, count)),
+            Err(_) => problems.push(format!(
+                "Assento {position}: {nome_original}: {soma} cópias somadas, não cabem numa carta (teto 255)"
+            )),
         }
     }
 
@@ -2846,5 +2999,129 @@ mod tests {
              ({} bytes de volta): {texto}",
             resto.len()
         );
+    }
+
+    // -----------------------------------------------------------------
+    // Motor do Forge (Fase 2): baralhos por nome, humano liberado
+    // -----------------------------------------------------------------
+
+    fn humano(mut s: SeatRequest) -> SeatRequest {
+        s.human = true;
+        s
+    }
+
+    /// Deck do catálogo vira nomes canônicos do `db`, somados por nome, com a
+    /// biblioteca inteira; o humano é o assento 0 e a transmissão é dele.
+    #[test]
+    fn forge_resolve_deck_do_catalogo_por_nome_com_humano() {
+        let state = table_state();
+        let seats = vec![humano(seat("goblin-onslaught")), seat("azorius-control")];
+        let pedido = montar_partida_forge(&state, &seats, None, None, Some("casual"), Perspective::Player1, 3)
+            .unwrap_or_else(|e| panic!("duelo com humano devia montar: {e}"));
+        assert_eq!(pedido.humano, Some(0));
+        assert_eq!(pedido.start.observer.as_deref(), Some("0"));
+        let goblins = state.deck("goblin-onslaught").unwrap();
+        let assento = &pedido.start.seats[0];
+        assert!(assento.human && assento.ai_profile.is_none());
+        assert_eq!(assento.name, goblins.name);
+        let total: u64 = assento.cards.iter().map(|l| u64::from(l.count)).sum();
+        assert_eq!(total, u64::try_from(goblins.cards.len()).unwrap(), "a biblioteca inteira, sem perder cópia");
+        let nomes: HashSet<&str> = assento.cards.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(nomes.len(), assento.cards.len(), "uma linha por nome");
+        for linha in &assento.cards {
+            assert!(state.db.by_name(&linha.name).is_some_and(|c| c.name == linha.name), "nome canônico: {}", linha.name);
+        }
+        assert_eq!(pedido.start.seats[1].ai_profile.as_deref(), Some("Default"));
+    }
+
+    /// O baralho embutido segue por nome SEM consultar o nosso catálogo —
+    /// carta que o motor MTGPRO não sabe jogar é justamente o caso do Forge —
+    /// e linhas repetidas viram uma só.
+    #[test]
+    fn forge_aceita_carta_fora_do_catalogo_e_soma_linhas_repetidas() {
+        let state = table_state();
+        let embutido = humano(seat_embutido(
+            vec![("Mountain", 20), ("Carta Que O MTGPRO Nao Conhece", 4), ("mountain", 4), ("Shock", 32)],
+            None,
+        ));
+        let pedido = montar_partida_forge(&state, &[embutido, seat("azorius-control")], None, None, None, Perspective::Player0, 1)
+            .unwrap_or_else(|e| panic!("embutido devia montar: {e}"));
+        let cartas = &pedido.start.seats[0].cards;
+        assert_eq!(
+            cartas,
+            &vec![
+                LinhaPonte { name: "Mountain".to_string(), count: 24 },
+                LinhaPonte { name: "Carta Que O MTGPRO Nao Conhece".to_string(), count: 4 },
+                LinhaPonte { name: "Shock".to_string(), count: 32 },
+            ]
+        );
+        assert_eq!(pedido.start.seats[0].name, "Baralho personalizado");
+    }
+
+    /// Entrada hostil no baralho embutido: os mesmos tetos do motor MTGPRO.
+    #[test]
+    fn forge_recusa_baralho_embutido_hostil_com_os_mesmos_tetos() {
+        let state = table_state();
+        let bot = seat("azorius-control");
+        let recusa = |cartas: Vec<(&str, u8)>| {
+            montar_partida_forge(&state, &[humano(seat_embutido(cartas, None)), bot.clone()], None, None, None, Perspective::Player0, 1)
+                .unwrap_err()
+        };
+        assert!(recusa(vec![]).contains("sem cartas"));
+        assert!(recusa(vec![("", 4)]).contains("nome de carta vazio"));
+        assert!(recusa(vec![("Shock", 0)]).contains("quantidade zero"));
+        let longo = "x".repeat(MAX_NAME_BYTES + 1);
+        assert!(recusa(vec![(longo.as_str(), 1)]).contains("longo demais"));
+        let muitas: Vec<(&str, u8)> = (0..5).map(|_| ("Shock", 255u8)).collect();
+        assert!(recusa(muitas).contains("passa de 1000"));
+        let nomes: Vec<String> = (0..=MAX_EMBEDDED_ENTRIES).map(|i| format!("Carta {i}")).collect();
+        let distintas: Vec<(&str, u8)> = nomes.iter().map(|n| (n.as_str(), 1u8)).collect();
+        assert!(recusa(distintas).contains("teto"));
+    }
+
+    /// O que é de outra fase é recusado ANTES de gastar uma JVM, com a frase
+    /// pronta para a tela.
+    #[test]
+    fn forge_recusa_commander_mesa_de_tres_e_deck_inexistente() {
+        let state = table_state();
+        let duelo = vec![humano(seat("conclave-of-emmara")), seat("conclave-of-emmara")];
+        let commander = montar_partida_forge(&state, &duelo, None, None, Some("commander"), Perspective::Player0, 1);
+        assert!(commander.unwrap_err().contains("em breve"));
+        let tres: Vec<SeatRequest> = (0..3).map(|_| seat("goblin-onslaught")).collect();
+        let mesa = montar_partida_forge(&state, &tres, None, None, None, Perspective::Player0, 1);
+        assert!(mesa.unwrap_err().contains("Mesa de 3 e 4: em breve"));
+        let sumido = montar_partida_forge(
+            &state,
+            &[seat("goblin-onslaught"), seat("deck-que-nao-existe")],
+            None,
+            None,
+            None,
+            Perspective::Player0,
+            1,
+        );
+        assert!(sumido.unwrap_err().contains("Assento 2: deck desconhecido: deck-que-nao-existe"));
+        let dois = vec![humano(seat("goblin-onslaught")), humano(seat("azorius-control"))];
+        let dois = montar_partida_forge(&state, &dois, None, None, None, Perspective::Player0, 1);
+        assert!(dois.unwrap_err().contains("só um assento"));
+    }
+
+    /// A forma antiga (`deckA`/`deckB`) continua montando, como dois bots.
+    #[test]
+    fn forge_forma_antiga_vira_dois_bots_do_catalogo() {
+        let state = table_state();
+        let pedido = montar_partida_forge(
+            &state,
+            &[],
+            Some("goblin-onslaught"),
+            Some("goblin-onslaught"),
+            None,
+            Perspective::Spectator,
+            4,
+        )
+        .unwrap();
+        assert_eq!(pedido.humano, None);
+        assert_eq!(pedido.start.observer.as_deref(), Some("espectador"));
+        assert_ne!(pedido.start.seats[0].name, pedido.start.seats[1].name, "nomes únicos na mesa");
+        assert!(pedido.start.seats.iter().all(|s| !s.human));
     }
 }
