@@ -47,7 +47,15 @@ import { ZoneModal } from './field/ZoneModal'
 import type { FieldZoneKey } from './field/PlayerDetailsPanel'
 import { useFocusStore, zerarFoco } from './focusStore'
 import { conteudoDaZona } from './field/conteudoDaZona'
-import { abrir, alvosCandidatos, cartasAcesas, escolher, opcoesComoFonte } from './input/modoAlvo'
+import {
+  abrir,
+  alvosCandidatos,
+  botoesDaPerguntaDeAlvo,
+  cartasAcesas,
+  escolher,
+  modoAlvoDaPergunta,
+  opcoesComoFonte,
+} from './input/modoAlvo'
 import type { Efeito, ModoAlvo } from './input/modoAlvo'
 import {
   abrirAtaque,
@@ -658,8 +666,19 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // por componente não conseguiria atravessar essa distância.
   const [modoAlvo, setModoAlvo] = useState<ModoAlvo | null>(null)
   // Pergunta nova (ou respondida): um modo pendente não pode sobreviver, senão
-  // o próximo clique responderia a pergunta errada.
-  useEffect(() => setModoAlvo(null), [choice])
+  // o próximo clique responderia a pergunta errada. A pergunta de ALVO do
+  // motor do Forge já chega com o modo aberto (`modoAlvoDaPergunta`): lá o
+  // clique na mágica foi a pergunta anterior, e pedir outro seria o mesmo
+  // gesto duas vezes — sem o modo, "Alvo: você" virava o botão grande.
+  useEffect(() => setModoAlvo(modoAlvoDaPergunta(choice)), [choice])
+  // "Concluir"/"Cancelar" da pergunta de alvo do Forge: os botões do prompt
+  // durante o modo. Fora dela, os dois são `null` e nada muda.
+  const botoesDoAlvo = useMemo(() => botoesDaPerguntaDeAlvo(choice), [choice])
+  /** Sai do modo de alvo — e, na pergunta de alvo do Forge, desiste da mágica. */
+  const cancelarAlvo = useCallback(() => {
+    setModoAlvo(null)
+    if (botoesDoAlvo.cancelar !== null) handleAnswer(botoesDoAlvo.cancelar.index)
+  }, [botoesDoAlvo, handleAnswer])
 
   // O modo de combate (defeito 9): ataque OU bloqueio, nunca os dois — os
   // dois só existem durante `DeclareAttackers`/`DeclareBlockers`, que são
@@ -896,11 +915,11 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   useEffect(() => {
     if (modoAlvo === null) return
     const aoTeclar = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setModoAlvo(null)
+      if (e.key === 'Escape') cancelarAlvo()
     }
     window.addEventListener('keydown', aoTeclar)
     return () => window.removeEventListener('keydown', aoTeclar)
-  }, [modoAlvo])
+  }, [modoAlvo, cancelarAlvo])
 
   /**
    * O que a mesa acende AGORA.
@@ -1433,7 +1452,8 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             endTurnArmed={endTurnArmed}
             skipMode={skipMode}
             alvoDe={nomeDaFonteEmAlvo}
-            onCancelarAlvo={() => setModoAlvo(null)}
+            onCancelarAlvo={cancelarAlvo}
+            okDoAlvo={botoesDoAlvo.confirmar}
             onRequestEndTurn={handleEndTurnRequest}
             emCombate={emCombate}
             onConfirmarCombate={handleConfirmarCombate}

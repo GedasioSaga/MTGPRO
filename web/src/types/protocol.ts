@@ -579,6 +579,14 @@ export interface ChoiceFrame {
   prompt: string
   options: ChoiceOption[]
   timeoutMs: number
+  /**
+   * O tipo da pergunta (`priority`, `targets`, `attack`...), quando o motor
+   * diz — hoje só o do Forge (`protocol.rs::ServerFrame::Choice::kind`). Lá a
+   * escolha de alvo é uma pergunta própria, depois de conjurar, e `targets`
+   * abre o modo de alvo sozinho (`modoAlvoDaPergunta`). No motor MTGPRO o alvo
+   * vem dentro da opção de conjurar e o campo não vem.
+   */
+  kind?: string
 }
 
 /**
@@ -636,6 +644,12 @@ export interface SeatFrame {
    * `EmbeddedCard` em `protocol.rs`).
    */
   deckList?: { name: string; count: number }[]
+  /**
+   * O nome que o jogador deu ao baralho no Editor — só com `deckList`. Sem ele
+   * a mesa e o fim de partida chamavam o assento de "Baralho personalizado"
+   * (`routes.rs::nome_do_baralho_embutido`).
+   */
+  deckName?: string
   bot: string
   /**
    * CR 903.3 — só em Commander. Com `deck`, ausente usa o comandante que a

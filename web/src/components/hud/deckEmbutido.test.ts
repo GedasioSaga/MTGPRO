@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import type { FormatInfo } from '../../net/api.ts'
 import type { Baralho, CartaCatalogo, EntradaDeck } from '../editor/deckModel.ts'
 import {
+  assentoDoEditor,
   avisoForaDoMotor,
   baralhoComoDeckInfo,
   cartasForaDoMotor,
@@ -206,6 +207,32 @@ test('cartas fora do motor: nomes sem repetir, comandante incluído, frase com o
   // saída que existe hoje, não uma "próxima fase".
   assert.doesNotMatch(aviso, /próxima fase/)
   assert.equal(avisoForaDoMotor(baralho({ principal: [entrada('Lightning Bolt', 4)] })), null)
+})
+
+// Defeito 6 (jogando contra o Forge em 12/10/2026): o baralho do Editor
+// aparecia como "Baralho personalizado" porque o nome nao ia no fio.
+test('assento do Editor leva o nome do baralho, o comandante e o humano', () => {
+  const b = baralho({
+    nome: 'Goblins do Editor',
+    principal: [entrada('Mountain', 24), entrada('Goblin Guide', 36)],
+    comandante: entrada('Krenko, Mob Boss', 1),
+  })
+  const assento = assentoDoEditor(b, 'greedy', true, '')
+  assert.equal(assento.deckName, 'Goblins do Editor')
+  assert.deepEqual(assento.deckList, [
+    { name: 'Mountain', count: 24 },
+    { name: 'Goblin Guide', count: 36 },
+  ])
+  assert.equal(assento.commander, 'Krenko, Mob Boss', 'sem escolha no assento, o do baralho')
+  assert.equal(assento.human, true)
+  assert.equal(assento.deck, undefined, 'deck e deckList nunca juntos')
+
+  // Borda: bot, sem comandante no baralho e escolha do assento vencendo.
+  const bot = assentoDoEditor(baralho({ nome: 'Sem Comandante' }), 'random', false, '')
+  assert.equal('human' in bot, false, 'human so vai no fio quando e verdade')
+  assert.equal('commander' in bot, false)
+  assert.deepEqual(bot.deckList, [])
+  assert.equal(assentoDoEditor(b, 'greedy', false, 'Ezuri, Renegade Leader').commander, 'Ezuri, Renegade Leader')
 })
 
 test('aviso cita quatro nomes e resume o resto', () => {

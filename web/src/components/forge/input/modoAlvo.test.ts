@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { abrir, alvosCandidatos, cartasAcesas, escolher, estaAceso, opcoesComoFonte } from './modoAlvo.ts'
+import {
+  abrir,
+  alvosCandidatos,
+  botoesDaPerguntaDeAlvo,
+  cartasAcesas,
+  escolher,
+  estaAceso,
+  modoAlvoDaPergunta,
+  opcoesComoFonte,
+} from './modoAlvo.ts'
 import type { ModoAlvo } from './modoAlvo.ts'
-import type { ChoiceOption } from '../../../types/protocol.ts'
+import type { ChoiceFrame, ChoiceOption } from '../../../types/protocol.ts'
 
 /** Uma opção como o servidor manda: fonte primeiro em `objects`, alvos depois. */
 function opcao(
@@ -234,4 +243,74 @@ test('sem opcao sem alvo, clicar na fonte continua sendo ignorado', () => {
 
   const efeito = escolher(inicio.modo, { tipo: 'carta', id: RAIO })
   assert.equal(efeito.tipo, 'segue', 'clique em carta que nao e alvo e ignorado')
+})
+
+// ---------------------------------------------------------------------------
+// Pergunta de alvo do motor do Forge (defeito 2, jogando em 12/10/2026): o
+// alvo e uma pergunta propria, depois de conjurar. Antes, "Alvo: voce" virava
+// o botao grande e o Enter causava dano em voce.
+// ---------------------------------------------------------------------------
+
+const SHOCK = 24
+
+/** A pergunta de alvo como a ponte manda (`quadro-ask-alvos.json`). */
+function perguntaDeAlvo(kind: string | null = 'targets'): ChoiceFrame {
+  return {
+    type: 'choice',
+    seq: 7,
+    player: 0,
+    prompt: 'Escolha qualquer alvo para Shock',
+    // `null` = sem o campo, como o motor MTGPRO manda.
+    ...(kind === null ? {} : { kind }),
+    timeoutMs: 600_000,
+    options: [
+      opcao(0, 'Alvo: Você', [SHOCK], [0]),
+      opcao(1, 'Alvo: Forge IA', [SHOCK], [1]),
+      opcao(2, 'Alvo: Llanowar Elves', [SHOCK, 81]),
+      opcao(3, 'Cancelar', []),
+    ],
+  }
+}
+
+test('pergunta de alvo do Forge abre o modo sozinha, com os alvos acesos', () => {
+  const modo = modoAlvoDaPergunta(perguntaDeAlvo())
+  assert.ok(modo !== null, 'o modo abre sem clique na magica')
+  assert.equal(modo.fonte, SHOCK)
+  assert.equal(modo.opcoes.length, 3, 'o Cancelar nao e alvo')
+  assert.deepEqual(
+    [...alvosCandidatos(modo)].sort((a, b) => a.tipo.localeCompare(b.tipo) || a.id - b.id),
+    [
+      { tipo: 'carta', id: 81 },
+      { tipo: 'jogador', id: 0 },
+      { tipo: 'jogador', id: 1 },
+    ],
+  )
+  // O clique no oponente responde o indice dele — nunca o da primeira opcao.
+  const efeito = escolher(modo, { tipo: 'jogador', id: 1 })
+  assert.deepEqual(efeito, { tipo: 'responde', index: 1 })
+})
+
+test('sem o kind de alvo, ou sem alvo para acender, nada abre sozinho', () => {
+  // Motor MTGPRO: o alvo vem dentro de "Conjurar X em Y" e o modo abre no clique.
+  assert.equal(modoAlvoDaPergunta(perguntaDeAlvo(null)), null)
+  assert.equal(modoAlvoDaPergunta(perguntaDeAlvo('priority')), null)
+  assert.equal(modoAlvoDaPergunta(null), null)
+  // Borda: pergunta de alvo so com botoes (nenhuma opcao toca carta).
+  const soBotoes: ChoiceFrame = { ...perguntaDeAlvo(), options: [opcao(0, 'Cancelar', [])] }
+  assert.equal(modoAlvoDaPergunta(soBotoes), null)
+})
+
+test('botoes da pergunta de alvo: o Cancelar sai, o Concluir confirma', () => {
+  assert.deepEqual(botoesDaPerguntaDeAlvo(perguntaDeAlvo()), { confirmar: null, cancelar: opcao(3, 'Cancelar', []) })
+  const comConcluir: ChoiceFrame = {
+    ...perguntaDeAlvo(),
+    options: [opcao(0, 'Remover alvo: Llanowar Elves', [SHOCK, 81]), opcao(1, 'Concluir', []), opcao(2, 'Cancelar', [])],
+  }
+  const b = botoesDaPerguntaDeAlvo(comConcluir)
+  assert.equal(b.confirmar?.index, 1)
+  assert.equal(b.cancelar?.index, 2)
+  // Borda: so o Concluir, e pergunta que nao e de alvo.
+  const soConcluir: ChoiceFrame = { ...perguntaDeAlvo(), options: [opcao(0, 'Alvo: X', [SHOCK, 5]), opcao(1, 'Concluir', [])] }
+  assert.deepEqual(botoesDaPerguntaDeAlvo(soConcluir), { confirmar: opcao(1, 'Concluir', []), cancelar: null })
+  assert.deepEqual(botoesDaPerguntaDeAlvo(perguntaDeAlvo('priority')), { confirmar: null, cancelar: null })
 })

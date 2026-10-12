@@ -72,6 +72,13 @@ export interface PromptPanelProps extends PanelProps {
   alvoDe?: string | null
   /** Sai do modo de alvo sem escolher nada. */
   onCancelarAlvo?: () => void
+  /**
+   * O "Concluir" da pergunta de alvo do motor do Forge (alvos opcionais já
+   * marcados), ou `null`. Durante o modo de alvo é a ÚNICA coisa que o botão
+   * grande faz: antes ele ficava com a primeira opção sem carta, que era
+   * "Alvo: você", e o Enter causava dano em você (achado em 12/10/2026).
+   */
+  okDoAlvo?: ChoiceOption | null
   /** Pede o fim do turno. Quem arma, confirma e liga o modo é `ForgeMatch` —
    *  uma fonte de verdade para este botão e para o do dock. */
   onRequestEndTurn?: () => void
@@ -141,6 +148,7 @@ export function PromptPanel({
   skipMode = false,
   alvoDe = null,
   onCancelarAlvo,
+  okDoAlvo = null,
   onRequestEndTurn,
   emCombate = null,
   onConfirmarCombate,
@@ -249,9 +257,11 @@ export function PromptPanel({
       : emCombate.contagem === 0
         ? 'Não bloquear'
         : `Confirmar bloqueio (${emCombate.contagem})`
-    : okEhPassar
-      ? 'OK'
-      : (okOption?.label ?? 'OK')
+    : escolhendoAlvo
+      ? (okDoAlvo?.label ?? 'OK')
+      : okEhPassar
+        ? 'OK'
+        : (okOption?.label ?? 'OK')
   // A opção de passar usa o rótulo Forge (End Turn/Cancel) que `ForgeMatch`
   // decide; qualquer outra decisão binária usa o texto que o servidor mandou
   // para ELA, que é mais específico que um "Cancel" genérico.
@@ -281,7 +291,9 @@ export function PromptPanel({
 
   // Combate: OK sempre disponível — "declarar zero" é resposta legítima
   // (CR 508.1d), não um estado incompleto como o alvo sem escolha ainda.
-  const okDisabled = emCombateAtivo ? false : okOption === null || escolhendoAlvo
+  // Escolhendo alvo, só o "Concluir" do Forge (`okDoAlvo`) é OK: a resposta é
+  // o clique no alvo, e a primeira opção da lista seria um alvo não escolhido.
+  const okDisabled = emCombateAtivo ? false : escolhendoAlvo ? okDoAlvo === null : okOption === null
   // Combate: nenhum botão de saída — a pergunta só fecha respondida (ou pelo
   // cardápio de texto que continua na lista abaixo, ou por "Confirmar").
   const cancelDisabled = emCombateAtivo ? true : !escolhendoAlvo && cancelOption === null && !mostraEndTurn
@@ -293,8 +305,12 @@ export function PromptPanel({
     }
     // Durante o modo de alvo, OK não responde nada: a resposta é o clique no
     // alvo. Deixá-lo ativo lançaria a mágica na primeira opção da lista, que é
-    // um alvo que o jogador não escolheu.
-    if (escolhendoAlvo) return
+    // um alvo que o jogador não escolheu. A exceção é o "Concluir" da pergunta
+    // de alvo do Forge, que fecha a escolha com os alvos já marcados.
+    if (escolhendoAlvo) {
+      if (okDoAlvo !== null) onAnswer(okDoAlvo.index)
+      return
+    }
     if (okOption !== null) onAnswer(okOption.index)
   }
 

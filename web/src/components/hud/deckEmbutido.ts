@@ -11,6 +11,7 @@
  * o Editor já mostra.
  */
 import type { DeckInfo, DeckLegality, FormatInfo } from '../../net/api'
+import type { SeatFrame } from '../../types/protocol.ts'
 import type { Baralho } from '../editor/deckModel.ts'
 // Extensão explícita nos dois imports de VALOR abaixo (e só neles — os
 // `import type` acima são apagados pelo `--experimental-strip-types` antes de
@@ -151,6 +152,28 @@ export function paraCartasEmbutidas(baralho: Baralho): CartaEmbutida[] {
     name: entrada.carta.nome,
     count: entrada.quantidade,
   }))
+}
+
+/**
+ * O assento do `start` para um baralho do Editor: as cartas embutidas, o NOME
+ * que o jogador deu e o comandante.
+ *
+ * O nome vai junto porque, sem ele, o servidor chamava todo baralho do Editor
+ * de "Baralho personalizado" — na mesa e no fim de partida, nos dois motores
+ * (achado jogando contra o Forge em 12/10/2026). O comandante escolhido no
+ * assento vence; sem ele, vale o que o próprio baralho tem (`SeatRequest::
+ * commander`). `human` só vai no fio quando é verdade.
+ */
+export function assentoDoEditor(baralho: Baralho, bot: string, humano: boolean, comandanteEscolhido: string): SeatFrame {
+  const frame: SeatFrame = {
+    deckList: paraCartasEmbutidas(baralho),
+    deckName: baralho.nome,
+    bot,
+    ...(humano ? { human: true as const } : {}),
+  }
+  const comandante = comandanteEscolhido.length > 0 ? comandanteEscolhido : baralho.comandante?.carta.nome
+  if (comandante !== undefined && comandante.length > 0) frame.commander = comandante
+  return frame
 }
 
 /**
