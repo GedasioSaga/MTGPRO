@@ -23,7 +23,7 @@ use mtg_core::view::{GameView, MatchEvent};
 use serde::{Deserialize, Serialize};
 
 use crate::human::Resposta;
-use crate::protocol::{ChoiceOption, ServerFrame};
+use crate::protocol::{ChoiceOption, DetalheDaPergunta, ServerFrame};
 
 /// Quantos nomes de carta desconhecida entram na mensagem da tela. O resto
 /// vira "e mais N": um baralho inteiro de nomes errados não pode virar uma
@@ -75,6 +75,10 @@ pub struct PerguntaPonte {
     /// O que a ponte escolhe sozinha quando o prazo acaba. Só log.
     #[serde(default)]
     pub default_index: Option<usize>,
+    /// Fase 3: `divide`, `order` ou `mana`, quando a pergunta tem painel
+    /// próprio na mesa. Vai ao `Choice` como veio.
+    #[serde(flatten)]
+    pub detalhe: DetalheDaPergunta,
 }
 
 /// O que a ponte informa ao ficar pronta. Tudo opcional menos o que o
@@ -141,6 +145,7 @@ impl QuadroPonte {
                 options: p.options,
                 timeout_ms: p.timeout_ms,
                 kind: p.kind,
+                detalhe: p.detalhe,
             }),
             QuadroPonte::Rejected { seq, message } => Some(ServerFrame::Rejected { seq, message }),
             QuadroPonte::Notice { player, message } => Some(ServerFrame::Notice { player, message }),
@@ -193,6 +198,10 @@ pub enum ComandoPonte {
     Concede,
     /// Parada por passo. A ponte aceita e guarda; o efeito é da Fase 3.
     ArmStop { step: Step, armed: bool },
+    /// Fase 3: a divisão da mesa, uma quantia por alvo de `divide.targets`.
+    Divide { seq: u64, amounts: Vec<u32> },
+    /// Fase 3: a ordem da mesa, índices de `order.items` por grupo.
+    Order { seq: u64, top: Vec<usize>, bottom: Vec<usize> },
 }
 
 impl From<Resposta> for ComandoPonte {
@@ -203,6 +212,8 @@ impl From<Resposta> for ComandoPonte {
             Resposta::Bloqueio { seq, assignments } => ComandoPonte::Block { seq, assignments },
             Resposta::Conceder => ComandoPonte::Concede,
             Resposta::ArmarParada { passo, armar } => ComandoPonte::ArmStop { step: passo, armed: armar },
+            Resposta::Divisao { seq, quantias } => ComandoPonte::Divide { seq, amounts: quantias },
+            Resposta::Ordem { seq, topo, fundo } => ComandoPonte::Order { seq, top: topo, bottom: fundo },
         }
     }
 }
@@ -443,11 +454,12 @@ mod tests {
             assert!(!p.options.is_empty(), "{nome}: sem opções");
             kinds.insert(p.kind.clone().unwrap());
             let default_index = p.default_index;
-            let Some(ServerFrame::Choice { seq, player, prompt, options, timeout_ms, kind }) =
+            let Some(ServerFrame::Choice { seq, player, prompt, options, timeout_ms, kind, detalhe }) =
                 QuadroPonte::Ask(p).para_frame(0)
             else {
                 panic!("{nome}: Ask não virou Choice");
             };
+            assert!(detalhe.e_vazio(), "{nome}: pergunta de sempre não ganha detalhe");
             assert_eq!(serde_json::json!(kind), bruto["kind"], "{nome}: o tipo vai à mesa");
             assert_eq!(serde_json::json!(seq), bruto["seq"], "{nome}");
             assert_eq!(serde_json::json!(player), bruto["player"], "{nome}");
