@@ -58,16 +58,25 @@
   mix-blend-mode: var(--foil-mistura, color-dodge);
   opacity: var(--foil-brilho-repouso, 0.32);
   transform-origin: var(--foil-pivo, 50% 50%);
-  animation: var(--foil-movimento, foil-deriva) var(--foil-ritmo, 3.6s) var(--mod-ease-in-out) infinite;
+  /* Ida e volta usa ease-in-out (a luz desacelera nas pontas, como uma carta
+     inclinada que para); giro contínuo troca a curva por `linear`. */
+  animation: var(--foil-movimento, foil-deriva) var(--foil-ritmo, 3.6s) var(--foil-curva, var(--mod-ease-in-out))
+    infinite;
   animation-play-state: paused;
   transition: opacity var(--mod-dur-hover) ease;
 }
 
+/* O cintilar de cada tipo vem por variável (`--foil-cintila-a/-b`), nunca por
+   regra própria do tipo: uma regra `.foil[data-foil=…] .foil__textura` tem a
+   mesma especificidade do hover e, vindo depois, deixava a pausa vencer — as
+   estrelas do galaxy nunca cintilavam. Pausa e soltura moram só aqui. */
 .foil__textura {
   inset: 0;
   background: var(--foil-textura, none);
   mix-blend-mode: var(--foil-mistura-textura, overlay);
   opacity: var(--foil-textura-repouso, 0.45);
+  animation: var(--foil-cintila-a, none);
+  animation-play-state: paused;
   transition: opacity var(--mod-dur-hover) ease;
 }
 
@@ -77,6 +86,8 @@
   position: absolute;
   inset: 0;
   background: var(--foil-textura-b, none);
+  animation: var(--foil-cintila-b, none);
+  animation-play-state: paused;
   content: '';
 }
 
@@ -109,6 +120,13 @@
 .foil-gatilho:focus-visible .foil__textura,
 .foil-gatilho:focus-within .foil__textura {
   opacity: var(--foil-textura-ativa, 0.7);
+}
+
+.foil-gatilho:focus-visible .foil__textura,
+.foil-gatilho:focus-visible .foil__textura::after,
+.foil-gatilho:focus-within .foil__textura,
+.foil-gatilho:focus-within .foil__textura::after {
+  animation-play-state: running;
 }
 
 /* Na vitrine quem move a luz é o ponteiro (`CartaVitrine`), com mola: a
@@ -262,20 +280,12 @@
     radial-gradient(circle at 90% 90%, #fff 0 0.7px, transparent 1.4px) 0 0 / 17px 31px;
   --foil-textura-repouso: 0.75;
   --foil-textura-ativa: 1;
+  --foil-cintila-a: foil-cintila-a 1.9s var(--mod-ease-in-out) infinite;
+  --foil-cintila-b: foil-cintila-b 2.6s var(--mod-ease-in-out) infinite;
   --foil-amostra:
     radial-gradient(circle at 30% 35%, #fff 0 0.6px, transparent 1.3px) 0 0 / 6px 7px,
     radial-gradient(circle at 70% 70%, hsl(300 100% 90%) 0 0.5px, transparent 1.2px) 0 0 / 5px 6px,
     linear-gradient(135deg, #2a1650, #1b2f6b 50%, #4a1a5a);
-}
-
-.foil[data-foil='galaxy'] .foil__textura {
-  animation: foil-cintila-a 1.9s var(--mod-ease-in-out) infinite;
-  animation-play-state: paused;
-}
-
-.foil[data-foil='galaxy'] .foil__textura::after {
-  animation: foil-cintila-b 2.6s var(--mod-ease-in-out) infinite;
-  animation-play-state: paused;
 }
 
 /* Surge: faixas de arco-íris curvas, em ondas que atravessam a carta. */
@@ -334,6 +344,7 @@
   --foil-pivo: 50% 42%;
   --foil-movimento: foil-giro;
   --foil-ritmo: 9s;
+  --foil-curva: linear;
   --foil-brilho: conic-gradient(
     from 0deg at 50% 42%,
     hsl(0 95% 66% / 0.95),
@@ -381,21 +392,13 @@
     radial-gradient(ellipse 2.2px 1.6px at 40% 10%, hsl(20 95% 66%) 55%, transparent 100%) 0 0 / 53px 43px;
   --foil-textura-repouso: 0.55;
   --foil-textura-ativa: 0.95;
+  --foil-cintila-a: foil-cintila-a 1.6s var(--mod-ease-in-out) infinite;
+  --foil-cintila-b: foil-cintila-b 2.1s var(--mod-ease-in-out) infinite;
   --foil-amostra:
     radial-gradient(ellipse 1.4px 0.8px at 30% 30%, hsl(330 95% 72%) 60%, transparent 100%) 0 0 / 5px 6px,
     radial-gradient(ellipse 0.8px 1.4px at 70% 70%, hsl(50 95% 66%) 60%, transparent 100%) 0 0 / 6px 5px,
     radial-gradient(ellipse 1px 1px at 50% 50%, hsl(180 90% 66%) 60%, transparent 100%) 0 0 / 4px 7px,
     #2b2438;
-}
-
-.foil[data-foil='confetti'] .foil__textura {
-  animation: foil-cintila-a 1.6s var(--mod-ease-in-out) infinite;
-  animation-play-state: paused;
-}
-
-.foil[data-foil='confetti'] .foil__textura::after {
-  animation: foil-cintila-b 2.1s var(--mod-ease-in-out) infinite;
-  animation-play-state: paused;
 }
 
 /* Double rainbow: duas faixas de arco-íris que se cruzam. */
@@ -436,6 +439,7 @@
   --foil-pivo: 40% 60%;
   --foil-movimento: foil-giro;
   --foil-ritmo: 14s;
+  --foil-curva: linear;
   --foil-brilho: conic-gradient(
     from 210deg at 40% 60%,
     hsl(170 90% 52% / 0.8),
@@ -567,13 +571,13 @@
 @media (hover: hover) and (pointer: fine) {
   .foil-gatilho:hover .foil-amostra::after {
     transform: translateX(110%);
-    transition-duration: 520ms;
+    transition-duration: 360ms;
   }
 }
 
 .foil-gatilho:focus-visible .foil-amostra::after {
   transform: translateX(110%);
-  transition-duration: 520ms;
+  transition-duration: 360ms;
 }
 
 /* --------------------------------------------------------------------------
