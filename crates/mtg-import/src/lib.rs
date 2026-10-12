@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub mod compile;
+pub mod forge_fonte;
 pub mod parse;
 pub mod report;
 pub mod scryfall;

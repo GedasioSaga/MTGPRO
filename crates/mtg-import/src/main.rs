@@ -17,6 +17,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use mtg_import::compile::compile_card;
+use mtg_import::forge_fonte::{self, ForgeIndice, Origem};
 use mtg_import::report::{self, CoverageHeader, CoverageReport};
 use mtg_oracle::coverage::{self, PoolMask};
 use mtg_import::scryfall::{self, reject_reason, PaperOracles, PRINTINGS_BULK};
@@ -61,6 +62,7 @@ fn run() -> Result<(), ImportError> {
         Some("sync") => sync(parse_sync_args(&args[1..])?),
         Some("printings") => printings(parse_sync_args(&args[1..])?),
         Some("catalog") => catalog(),
+        Some("forge-indice") => forge_indice(&args[1..]),
         _ => {
             eprintln!("uso:");
             eprintln!("  mtg-import sync [--cache <dir>] [--db <arquivo.db>] [--bulk oracle_cards]");
@@ -68,6 +70,8 @@ fn run() -> Result<(), ImportError> {
             eprintln!("  mtg-import printings [--cache <dir>] [--db <arquivo.db>] [--limit N] [--offline]");
             eprintln!("      Carrega as ARTES (bulk default_cards, ~74 MB). Não toca em regra.");
             eprintln!("  mtg-import catalog");
+            eprintln!("  mtg-import forge-indice [--forge-dir <clone>] [--indice <arquivo>] [--db <arquivo.db>]");
+            eprintln!("      Gera/lê o índice único dos scripts do Forge e mede quantas cartas têm script.");
             eprintln!();
             eprintln!("  --db  arquivo SQLite do catálogo. É o MESMO que o mtg-server lê.");
             eprintln!("        Padrão: ${{{env}}} se definida, senão {default}.",
@@ -145,6 +149,65 @@ fn parse_sync_args(args: &[String]) -> Result<SyncArgs, ImportError> {
         }
     }
     Ok(out)
+}
+
+/// Variável que aponta o clone do Forge quando `--forge-dir` não vem.
+const FORGE_DIR_ENV: &str = "MTG_FORGE_DIR";
+const FORGE_DIR_PADRAO: &str = "data/forge";
+
+/// Clone do Forge: `--forge-dir`, senão `MTG_FORGE_DIR`, senão `data/forge`.
+fn forge_dir_escolhido(flag: Option<PathBuf>) -> PathBuf {
+    flag.or_else(|| std::env::var_os(FORGE_DIR_ENV).map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from(FORGE_DIR_PADRAO))
+}
+
+/// Carrega o índice do Forge imprimindo o que o usuário precisa ver.
+fn carregar_forge(dir: &Path, indice: Option<PathBuf>) -> Result<ForgeIndice, ImportError> {
+    let cache = indice.or_else(forge_fonte::caminho_cache_padrao);
+    let carga = ForgeIndice::carregar(dir, cache.as_deref(), |m| println!("{m}"))?;
+    let origem = match &carga.origem {
+        Origem::Cache => "lido do índice único".to_string(),
+        Origem::Gerado { motivo } => format!("GERADO agora ({motivo})"),
+        Origem::SemCache { motivo } => format!("lido do clone, sem índice ({motivo})"),
+    };
+    println!("fonte Forge ........... {} (commit {})", dir.display(), carga.indice.commit);
+    println!("    índice ............ {origem} em {:.1}s", carga.segundos);
+    println!(
+        "    scripts ........... {} cartas, {} fichas",
+        carga.indice.total_cartas(),
+        carga.indice.total_fichas()
+    );
+    Ok(carga.indice)
+}
+
+/// `mtg-import forge-indice` — gera ou lê o índice e mede a paridade de nomes.
+fn forge_indice(args: &[String]) -> Result<(), ImportError> {
+    let mut forge_dir = None;
+    let mut indice = None;
+    let mut db = None;
+    let mut i = 0;
+    while i < args.len() {
+        let valor = || args.get(i + 1).cloned().ok_or_else(|| ImportError::Api(format!("faltou o valor de {}", args[i])));
+        match args[i].as_str() {
+            "--forge-dir" => forge_dir = Some(PathBuf::from(valor()?)),
+            "--indice" => indice = Some(PathBuf::from(valor()?)),
+            "--db" => db = Some(PathBuf::from(valor()?)),
+            outra => return Err(ImportError::Api(format!("opção desconhecida: {outra}"))),
+        }
+        i += 2;
+    }
+    let dir = forge_dir_escolhido(forge_dir);
+    if !dir.is_dir() {
+        return Err(ImportError::Api(format!("fonte Forge ausente: {}", dir.display())));
+    }
+    let idx = carregar_forge(&dir, indice)?;
+    if let Some(db) = db {
+        let store = mtg_db::CardStore::open(&db)?;
+        let nomes = store.nomes()?;
+        let com = nomes.iter().filter(|n| idx.script(n).is_some()).count();
+        println!("catálogo com script ... {com} de {} cartas ({})", nomes.len(), db.display());
+    }
+    Ok(())
 }
 
 fn catalog() -> Result<(), ImportError> {

@@ -1038,6 +1038,18 @@ impl CardStore {
         Ok(value)
     }
 
+    /// Nome de toda carta do catálogo, em ordem — para medir quantas têm
+    /// script do Forge (paridade com a Fase 0) sem pagar o parse do IR.
+    pub fn nomes(&self) -> Result<Vec<String>, DbError> {
+        let mut stmt = self.conn.prepare("SELECT name FROM cards ORDER BY name")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     /// Totais do catálogo e recorte por coleção, para a tela de cobertura.
     pub fn stats(&self) -> Result<CatalogStats, DbError> {
         let (total, playable): (i64, i64) = self.conn.query_row(
