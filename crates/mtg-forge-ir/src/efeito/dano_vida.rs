@@ -62,6 +62,7 @@ pub fn deal_damage<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effe
     let bruto = p.exigir("NumDmg")?;
     let amount = count::quantidade(bruto, col)?;
     fonte_propria(p)?;
+    mapa_de_dano(p)?;
     let faixa = faixa_de_alvos(p)?;
     let dividido = p.tomar("DividedAsYouChoose");
     match (p.tomar("ValidTgts"), p.tomar("Defined")) {
@@ -138,6 +139,27 @@ pub fn damage_all<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effec
         return Err(p.recusa("ValidCards", "dano em massa sem ValidCards$ nem ValidPlayers$"));
     }
     Ok(achatar(passos))
+}
+
+/// `DamageResolve`: o fim do "mapa de dano" do Forge (abaixo). No IR o dano de
+/// cada elo já foi causado quando o elo resolveu, então fechar o mapa não
+/// tem o que fazer — vira `Nothing`, que o encadeamento tira da `Sequence`.
+pub fn damage_resolve<'s>(_p: &mut Params<'s>, _col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    Ok(Effect::Nothing)
+}
+
+/// `DamageMap$ True`: o Forge junta o dano dos elos seguintes num lote só e o
+/// causa no `DamageResolve` ("deals 4 damage to any target and 2 damage to
+/// you", Char). O compilador e a Lua escrevem a mesma frase como `Sequence`
+/// de um `DealDamage` por vítima (Char, Chandra's Outrage, Brothers of Fire no
+/// gabarito) — a aproximação que `compile/effect.rs` já documenta para
+/// "each creature and each player". Imitar a forma deles é o que mantém o
+/// motor nos caminhos provados.
+fn mapa_de_dano(p: &mut Params) -> Result<(), Recusa> {
+    match p.tomar("DamageMap") {
+        None | Some("True") => Ok(()),
+        Some(v) => Err(p.recusa("DamageMap", format!("valor '{v}'"))),
+    }
 }
 
 /// `DamageSource$`: o IR não guarda fonte de dano — quem causa é sempre a

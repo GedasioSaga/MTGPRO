@@ -11,11 +11,11 @@
 //! liga `random`; "discard your hand" é `Discard{CardsInHandOf(You), You, Any,
 //! false}` (`compile/amount.rs`); "mill N", "scry N" e "surveil N" são o efeito
 //! de mesmo nome com `count` e `player`.
-use mtg_core::ir::{Effect, Filter, PlayerRef, Value};
+use mtg_core::ir::{Effect, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
 
 use super::dano_vida::jogador_do_efeito;
 use crate::coletor::Coletor;
-use crate::expr::count;
+use crate::expr::{count, valid};
 use crate::params::Params;
 use crate::recusa::Recusa;
 
@@ -36,6 +36,7 @@ pub fn discard<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, 
         "TgtChoose" => false,
         "Random" => true,
         "Hand" => return descartar_a_mao(p, col),
+        "RevealYouChoose" => return revelar_e_voce_escolhe(p, col),
         outro => return Err(p.recusa("Mode", format!("modo de descarte '{outro}' sem regra no tradutor ainda"))),
     };
     let count = quantidade_ou_um(p, "NumCards", col)?;
@@ -60,6 +61,90 @@ fn descartar_a_mao<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effe
         return Err(p.recusa("Mode", format!("descartar a mão de '{player:?}': só jogador único tem forma provada")));
     }
     Ok(Effect::Discard { count: Value::CardsInHandOf(player.clone()), player, filter: Filter::Any, random: false })
+}
+
+/// "Target opponent reveals their hand. You choose a [nonland] card from it.
+/// That player discards that card." (Duress, Coercion, Brainbite).
+///
+/// A forma do compilador (`compile/effect_player.rs`, família Thoughtseize):
+/// `Reveal` da mão do jogador, `ChooseFromZone` (quem controla escolhe, e a
+/// escolha vai para `ctx.remembered`) e `DiscardObject{Remembered(0)}`.
+///
+/// Só um jogador-ALVO: com `Each`/`Opponents` o `ChooseFromZone` escolheria UMA
+/// carta entre todas as mãos, não uma por jogador. Só uma carta (`NumCards$`
+/// ausente ou 1): "choose two cards" seria outra forma. O índice 0 de
+/// `Remembered` só vale se nada antes, na mesma resolução, lembrar algo — quem
+/// garante é [`conferir_lembranca`], chamado sobre a face inteira.
+fn revelar_e_voce_escolhe<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    match p.tomar("NumCards") {
+        None | Some("1") => {}
+        Some(v) => return Err(p.recusa("NumCards", format!("escolher '{v}' cartas da mão revelada: sem forma no IR"))),
+    }
+    let filtro = match p.tomar("DiscardValid") {
+        None => Filter::Any,
+        Some(v) => valid::filtro_de_carta(v, col).map_err(|r| r.na_linha(p.linha()))?,
+    };
+    let player = jogador_do_efeito(p, col)?;
+    if !matches!(player, PlayerRef::Target(_)) {
+        return Err(p.recusa("Mode", format!("revelar a mão de '{player:?}': só jogador-alvo tem forma provada")));
+    }
+    let mao = |filter| Selector { zone: ZoneScope::Hand, filter, owner_scope: Some(player.clone()), max: None };
+    Ok(Effect::Sequence(vec![
+        Effect::Reveal { source: mao(Filter::Any) },
+        Effect::ChooseFromZone { source: mao(filtro), chooser: PlayerRef::You },
+        Effect::DiscardObject { target: ObjRef::Remembered(0) },
+    ]))
+}
+
+/// Efeitos que mexem em `ctx.remembered` (`engine/resolve.rs`): empilham
+/// (`CreateToken`, `CreateTokenCopy`, `ChooseFromZone`, `RevealTopOfLibrary`,
+/// `RevealUntil`) ou consomem (`SortRevealed`, `SortLastRevealed`).
+const MEXEM_NA_LEMBRANCA: &[&str] = &[
+    "CreateToken",
+    "CreateTokenCopy",
+    "ChooseFromZone",
+    "RevealTopOfLibrary",
+    "RevealUntil",
+    "SortRevealed",
+    "SortLastRevealed",
+];
+
+/// `DiscardObject{Remembered(0)}` só aponta para a carta escolhida se o
+/// `ChooseFromZone` dela for o ÚNICO efeito da habilidade que mexe em
+/// `ctx.remembered`. Uma ficha criada antes ("create a token, then ...")
+/// ocuparia a posição 0, e o descarte cairia na ficha — que não está na mão —
+/// sem erro nenhum. Conservador de propósito: qualquer outro efeito da lista em
+/// qualquer lugar da habilidade (antes, depois, dentro de `May`/`Conditional`)
+/// recusa a face.
+pub fn conferir_lembranca(efeito: &Effect) -> Result<(), Recusa> {
+    let json = serde_json::to_value(efeito)
+        .map_err(|e| Recusa::new("Tradutor:lembrança", format!("efeito não serializa: {e}")))?;
+    let mut contagem = std::collections::BTreeMap::<&str, usize>::new();
+    contar_chaves(&json, &mut contagem);
+    if contagem.get("DiscardObject").copied().unwrap_or(0) == 0 {
+        return Ok(());
+    }
+    let mexem: usize = MEXEM_NA_LEMBRANCA.iter().map(|k| contagem.get(k).copied().unwrap_or(0)).sum();
+    if mexem != 1 || contagem.get("DiscardObject").copied().unwrap_or(0) != 1 {
+        return Err(Recusa::new(
+            "API:Discard/Mode",
+            "descarte da carta escolhida junto de outro efeito que lembra cartas: Remembered(0) ambíguo",
+        ));
+    }
+    Ok(())
+}
+
+fn contar_chaves<'j>(v: &'j serde_json::Value, contagem: &mut std::collections::BTreeMap<&'j str, usize>) {
+    match v {
+        serde_json::Value::Object(m) => {
+            for (k, filho) in m {
+                *contagem.entry(k.as_str()).or_insert(0) += 1;
+                contar_chaves(filho, contagem);
+            }
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|filho| contar_chaves(filho, contagem)),
+        _ => {}
+    }
 }
 
 pub fn mill<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {

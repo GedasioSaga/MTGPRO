@@ -112,6 +112,17 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
                 .na_linha(svar.numero));
         }
     }
+    // Família F1: o descarte da carta escolhida aponta para `Remembered(0)`, e
+    // isso só vale com um único efeito de lembrança por habilidade.
+    let efeitos_das_habilidades = out.abilities.iter().filter_map(|a| match a {
+        Ability::Activated(x) => Some(&x.effect),
+        Ability::Triggered(x) => Some(&x.effect),
+        Ability::Mana(x) => x.rider.as_ref(),
+        _ => None,
+    });
+    for e in out.spell_effect.iter().chain(efeitos_das_habilidades) {
+        efeito::cartas::conferir_lembranca(e)?;
+    }
     out.pecas = col.into_pecas();
     Ok(out)
 }

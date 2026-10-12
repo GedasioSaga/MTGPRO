@@ -28,6 +28,7 @@ pub const API_REGRAS: &[(&str, Regra)] = &[
     ("Scry", cartas::scry),
     ("Surveil", cartas::surveil),
     ("Mana", mana::efeito),
+    ("DamageResolve", dano_vida::damage_resolve),
 ];
 
 pub fn regra(api: &str) -> Option<Regra> {
