@@ -14,13 +14,13 @@
 //!
 //! Ler o stdout numa thread à parte, e não direto na thread da partida, é o
 //! que permite um prazo: `read` num pipe não tem timeout, `recv_timeout` tem.
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -108,7 +108,17 @@ impl ConfigForge {
     /// a mesma convenção de `MTG_WEB_DIST` (`routes.rs`): o servidor roda da
     /// raiz do repositório.
     pub fn do_ambiente() -> Result<ConfigForge, String> {
-        ConfigForge::resolver(|chave| std::env::var_os(chave), Path::new("."))
+        ConfigForge::do_ambiente_em(Path::new("."))
+    }
+
+    /// Como [`ConfigForge::do_ambiente`], com os caminhos padrão relativos a
+    /// `raiz`, e com o Java trocado pelo executável de verdade por trás de
+    /// um lançador ([`java_de_verdade`]). Roda o Java uma vez (~0,2 s) na
+    /// primeira chamada; as seguintes saem do cache.
+    pub fn do_ambiente_em(raiz: &Path) -> Result<ConfigForge, String> {
+        let mut cfg = ConfigForge::resolver(|chave| std::env::var_os(chave), raiz)?;
+        cfg.java = java_de_verdade(&cfg.java)?;
+        Ok(cfg)
     }
 
     /// Resolve Java, jar e assets. `env` é injetável para teste; `raiz` é de
@@ -178,6 +188,66 @@ fn localizar_java(env: &impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, St
         .ok_or_else(|| {
             format!("Java não encontrado: instale o JDK 17, ou defina {ENV_JAVA} ou JAVA_HOME")
         })
+}
+
+/// Já resolvidos nesta execução do servidor: lançador -> java de verdade.
+/// Só sucesso entra: um Java que não rodou pode ser instalado com o servidor
+/// no ar, e o erro guardado diria "indisponível" até reiniciar.
+static JAVA_REAL: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+
+/// O `java.exe` de verdade por trás de `java`.
+///
+/// O `java.exe` que o `PATH` acha no Windows costuma ser o lançador da Oracle
+/// (`...\Common Files\Oracle\Java\javapath\java.exe`): ele sobe o `java.exe`
+/// do JDK como OUTRO processo e fica esperando. `Child::kill` mata só o
+/// lançador e a JVM continua viva, órfã, segurando os pipes — medido em
+/// 12/10/2026 fechando o socket logo depois do `init`: o lançador (9,7 MB)
+/// sumiu e a JVM (676 MB) seguiu rodando. Perguntar à própria JVM onde ela
+/// mora (`java.home`) e usar o executável de lá tira o lançador do caminho.
+///
+/// Também é a prova de que o Java roda: `Err` vira o motivo no
+/// `/api/engines`, em vez de a falha só aparecer no `start`.
+pub fn java_de_verdade(java: &Path) -> Result<PathBuf, String> {
+    let cache = JAVA_REAL.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(real) = cache.lock().ok().and_then(|c| c.get(java).cloned()) {
+        return Ok(real);
+    }
+    let mut cmd = Command::new(java);
+    cmd.args(["-XshowSettings:properties", "-version"]).stdin(Stdio::null());
+    sem_janela(&mut cmd);
+    let saida = cmd.output().map_err(|err| format!("o Java em {} não roda: {err}", java.display()))?;
+    let texto = String::from_utf8_lossy(&saida.stderr);
+    if !saida.status.success() {
+        let primeira = texto.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        return Err(format!("o Java em {} falhou ({}): {primeira}", java.display(), saida.status));
+    }
+    let real = java_home_da_saida(&texto)
+        .map(|home| home.join("bin").join(nome_do_java()))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| java.to_path_buf());
+    if let Ok(mut c) = cache.lock() {
+        c.insert(java.to_path_buf(), real.clone());
+    }
+    Ok(real)
+}
+
+/// `java.home` na saída de `-XshowSettings:properties` (vai para o stderr).
+fn java_home_da_saida(texto: &str) -> Option<PathBuf> {
+    texto
+        .lines()
+        .find_map(|linha| linha.trim().strip_prefix("java.home = "))
+        .map(|valor| PathBuf::from(valor.trim()))
+}
+
+/// Sem janela de console para os processos que o servidor sobe.
+fn sem_janela(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
 }
 
 fn localizar_jar(env: &impl Fn(&str) -> Option<OsString>, raiz: &Path) -> Result<PathBuf, String> {
@@ -310,11 +380,7 @@ impl ProcessoForge {
     /// para o teste trocar a JVM por um processo que só imprime uma fixture.
     pub fn de_comando(mut cmd: Command) -> Result<ProcessoForge, ErroForge> {
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
+        sem_janela(&mut cmd);
         let programa = cmd.get_program().to_string_lossy().into_owned();
         let mut filho = cmd.spawn().map_err(|fonte| ErroForge::Spawn { programa: programa.clone(), fonte })?;
         let stdout = filho.stdout.take();
@@ -425,15 +491,44 @@ impl ProcessoForge {
         }
     }
 
-    /// Mata e recolhe. Erro de `kill` é ignorado de propósito: o caso comum é
-    /// a JVM já ter saído, e aí não há nada a matar; o `wait` recolhe do mesmo
-    /// jeito (e devolve o status guardado se já tiver recolhido antes).
+    /// Mata (com a árvore, ver [`matar_arvore`]) e recolhe. Erro de `kill` é
+    /// ignorado de propósito: o caso comum é a JVM já ter saído, e aí não há
+    /// nada a matar; o `wait` recolhe do mesmo jeito (e devolve o status
+    /// guardado se já tiver recolhido antes).
     fn matar(&mut self) {
         self.stdin = None;
-        let _ = self.filho.kill();
+        if matches!(self.filho.try_wait(), Ok(None)) {
+            matar_arvore(self.filho.id());
+            let _ = self.filho.kill();
+        }
         let _ = self.filho.wait();
     }
 }
+
+/// Segunda trava contra JVM órfã, para o que [`java_de_verdade`] não pega
+/// (um `.cmd` ou outro lançador em `MTG_JAVA` cujo `java.home` não resolve):
+/// no Windows `Child::kill` mata só o filho direto, e `taskkill /T` derruba
+/// a árvore inteira. O PID ainda é do filho: ele não foi recolhido (`try_wait`
+/// acabou de dizer que está vivo), e o Windows não reusa PID com handle aberto.
+#[cfg(windows)]
+fn matar_arvore(pid: u32) {
+    let taskkill = std::env::var_os("SystemRoot")
+        .map(|raiz| PathBuf::from(raiz).join("System32").join("taskkill.exe"))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("taskkill"));
+    let mut cmd = Command::new(taskkill);
+    cmd.args(["/F", "/T", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    sem_janela(&mut cmd);
+    let _ = cmd.status();
+}
+
+/// Fora do Windows o lançador do `PATH` é link simbólico (`exec`, mesmo
+/// processo): `Child::kill` já alcança a JVM.
+#[cfg(not(windows))]
+fn matar_arvore(_pid: u32) {}
 
 impl Drop for ProcessoForge {
     fn drop(&mut self) {
@@ -659,6 +754,48 @@ mod tests {
 
         t.arquivo(".git/HEAD", "0123abcd\n");
         assert_eq!(commit_do_clone(&assets).as_deref(), Some("0123abcd"));
+    }
+
+    #[test]
+    fn java_home_sai_da_saida_do_show_settings() {
+        let saida = "Property settings:\r\n    file.encoding = Cp1252\r\n    java.home = C:\\Program Files\\Java\\jdk-17\r\n    java.vendor = Oracle\r\n";
+        assert_eq!(java_home_da_saida(saida), Some(PathBuf::from("C:\\Program Files\\Java\\jdk-17")));
+        assert_eq!(java_home_da_saida("java version \"17\"\n"), None);
+    }
+
+    /// Um "java" que não é executável: o motivo diz que o Java não roda, e o
+    /// erro não entra no cache (instalar o Java depois tem de funcionar).
+    #[test]
+    fn java_que_nao_roda_vira_motivo() {
+        let t = Temp::nova("java-quebrado");
+        let falso = t.arquivo(&format!("bin/{}", nome_do_java()), "isto não é um executável");
+        let motivo = java_de_verdade(&falso).unwrap_err();
+        assert!(motivo.contains("não roda") || motivo.contains("falhou"), "{motivo}");
+        let em_cache = JAVA_REAL.get().and_then(|c| c.lock().ok().map(|c| c.contains_key(&falso)));
+        assert_ne!(em_cache, Some(true), "erro não pode ficar guardado");
+    }
+
+    /// O defeito do lançador `javapath`, reproduzido sem Java: `cmd` sobe um
+    /// `powershell` (o neto) que herda o stdout e dorme. Só quando o NETO
+    /// morre o pipe fecha e a leitura vê `Fim`; com `Child::kill` sozinho,
+    /// o neto seguraria o pipe pelos 30 s inteiros.
+    #[cfg(windows)]
+    #[test]
+    fn matar_derruba_a_arvore_e_nao_so_o_filho() {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "powershell", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"]);
+        let mut p = ProcessoForge::de_comando(cmd).unwrap();
+        thread::sleep(Duration::from_millis(1500)); // deixa o neto nascer
+        let t0 = Instant::now();
+        p.matar();
+        let viu_o_fim = loop {
+            match p.ler(Duration::from_millis(200)).unwrap() {
+                Leitura::Fim => break true,
+                Leitura::Nada if t0.elapsed() < Duration::from_secs(10) => continue,
+                _ => break false,
+            }
+        };
+        assert!(viu_o_fim, "o neto continuou vivo segurando o stdout ({:?})", t0.elapsed());
     }
 
     fn ler_tudo(bytes: Vec<u8>) -> Vec<LinhaLida> {

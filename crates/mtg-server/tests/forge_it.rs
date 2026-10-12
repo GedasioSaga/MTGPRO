@@ -42,7 +42,7 @@ const EVENTOS_EXIGIDOS: [&str; 8] = [
 
 #[test]
 fn forge_ia_x_ia() {
-    let cfg = ConfigForge::resolver(|k| std::env::var_os(k), &raiz_do_repo())
+    let cfg = ConfigForge::do_ambiente_em(&raiz_do_repo())
         .unwrap_or_else(|motivo| panic!("motor do Forge indisponível nesta máquina: {motivo}"));
     eprintln!("java={} jar={} assets={}", cfg.java.display(), cfg.jar.display(), cfg.assets.display());
 
