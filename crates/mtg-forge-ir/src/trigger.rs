@@ -50,7 +50,28 @@ struct Disparo {
     pecas: Vec<String>,
 }
 
+/// Gatilho de UMA linha `T:`, com o que a junção de "X ou Y" precisa saber.
+#[derive(Debug)]
+pub struct Gatilho {
+    pub habilidade: TriggeredAbility,
+    /// Nome da SVar do `Execute$`: as duas metades de "X ou Y" apontam para a
+    /// mesma.
+    pub execute: String,
+    /// `Secondary$ True`: metade que só existe junto da principal.
+    pub secundario: bool,
+}
+
+/// Gatilho solto (habilidade concedida por estática): sem metade secundária,
+/// porque não há outra linha com quem juntar.
 pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Result<TriggeredAbility, Recusa> {
+    let g = traduzir_linha(valor, linha, col)?;
+    if g.secundario {
+        return Err(Recusa::new("T:Secondary", "metade secundária fora de uma face").na_linha(linha));
+    }
+    Ok(g.habilidade)
+}
+
+pub fn traduzir_linha<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Result<Gatilho, Recusa> {
     let ps = pares(valor).map_err(|p| Recusa::new("Script:T", format!("corpo malformado '{p}'")).na_linha(linha))?;
     let Some((("Mode", modo), resto)) = ps.split_first().map(|(a, b)| (*a, b)) else {
         return Err(Recusa::new("Script:T", "gatilho sem Mode$").na_linha(linha));
@@ -75,12 +96,7 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
         Some("1") => true,
         Some(n) => return Err(p.recusa("ActivationLimit", format!("limite {n} por turno"))),
     };
-    if p.tomar("Secondary").is_some() {
-        // A metade secundária de "quando entra OU ataca": o compilador junta as
-        // duas metades num `TriggerCondition::Any` só, e duas habilidades
-        // separadas disparariam duas vezes no mesmo evento duplo.
-        return Err(p.recusa("Secondary", "gatilho secundário (metade de \"X ou Y\") sem junção ainda"));
-    }
+    let secundario = bandeira(&mut p, "Secondary")?;
     let presente = se_presente(&mut p, col)?;
     let execute = p.exigir("Execute")?;
     let descricao = p.tomar("TriggerDescription");
@@ -103,7 +119,7 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
     for peca in disparo.pecas {
         col.peca(peca);
     }
-    Ok(TriggeredAbility {
+    let habilidade = TriggeredAbility {
         trigger: disparo.condicao,
         intervening_if: Condition::Always,
         targets: col.fechar_habilidade(),
@@ -112,7 +128,46 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
         once_per_turn: limite || primeira_vez,
         triggers_from_graveyard: disparo.do_cemiterio,
         text: col.texto(descricao),
-    })
+    };
+    Ok(Gatilho { habilidade, execute: execute.to_string(), secundario })
+}
+
+/// "When ~ enters or attacks": no Forge, duas linhas `T:` com o mesmo
+/// `Execute$`, a segunda marcada `Secondary$`; no compilador, UM gatilho com
+/// `TriggerCondition::Any([principal, secundária])`. Duas habilidades
+/// separadas dariam o mesmo jogo na maioria dos eventos, mas não em todos (um
+/// evento que satisfaça as duas metades dispararia duas vezes), então a junção
+/// só acontece quando as duas metades fazem EXATAMENTE a mesma coisa; senão,
+/// recusa.
+pub fn juntar(gatilhos: Vec<Gatilho>, col: &mut Coletor) -> Result<Vec<TriggeredAbility>, Recusa> {
+    let (secundarios, mut principais): (Vec<Gatilho>, Vec<Gatilho>) = gatilhos.into_iter().partition(|g| g.secundario);
+    for s in secundarios {
+        let Some(alvo) = principais.iter_mut().find(|g| g.execute == s.execute) else {
+            return Err(Recusa::new("T:Secondary", "metade secundária sem principal com o mesmo Execute$"));
+        };
+        let (a, b) = (&mut alvo.habilidade, s.habilidade);
+        let iguais = a.effect == b.effect
+            && a.targets == b.targets
+            && a.optional == b.optional
+            && a.once_per_turn == b.once_per_turn
+            && a.intervening_if == b.intervening_if;
+        if !iguais {
+            return Err(Recusa::new("T:Secondary", "as duas metades de \"X ou Y\" fazem coisas diferentes"));
+        }
+        let principal = std::mem::replace(&mut a.trigger, TriggerCondition::Any(Vec::new()));
+        a.trigger = match principal {
+            TriggerCondition::Any(mut v) => {
+                v.push(b.trigger);
+                TriggerCondition::Any(v)
+            }
+            outra => TriggerCondition::Any(vec![outra, b.trigger]),
+        };
+        // Se uma das metades olha para trás (morre, sai), o gatilho junto
+        // também dispara com a carta já fora do campo — como o compilador.
+        a.triggers_from_graveyard |= b.triggers_from_graveyard;
+        col.peca("T:Secondary");
+    }
+    Ok(principais.into_iter().map(|g| g.habilidade).collect())
 }
 
 /// Despacho dos modos que só leem o evento (o resto é comum, em [`traduzir`]).
@@ -705,7 +760,7 @@ mod tests {
     #[test]
     fn modo_secundario_e_condicao_extra_recusam() {
         let r = gatilho("Mode$ Attacks | ValidCard$ Card.Self | Secondary$ True | Execute$ TrigX", "DB$ Draw");
-        assert_eq!(r.unwrap_err().peca, "T:Attacks/Secondary");
+        assert_eq!(r.unwrap_err().peca, "T:Secondary", "metade secundária solta não tem com quem juntar");
         let r = gatilho(
             "Mode$ Attacks | ValidCard$ Card.Self | IsPresent$ Elf.YouCtrl | PresentCompare$ GE2 | Execute$ TrigX",
             "DB$ Draw",

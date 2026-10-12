@@ -87,6 +87,9 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
         col.peca(liberacao::PECA_LEALDADE);
     }
     let mut out = Traducao::default();
+    // Gatilhos ficam à parte até o fim da face: a metade secundária de "X ou
+    // Y" só se junta à principal depois que as duas foram lidas.
+    let mut gatilhos = Vec::new();
     for linha in &face.linhas {
         match linha.tipo {
             script::TipoLinha::K => {
@@ -98,8 +101,7 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
                 if e_magica {
                     return Err(Recusa::new("T:em mágica", "gatilho em instantâneo/feitiço").na_linha(linha.numero));
                 }
-                let t = trigger::traduzir(&linha.valor, linha.numero, &mut col)?;
-                out.abilities.push(Ability::Triggered(t));
+                gatilhos.push(trigger::traduzir_linha(&linha.valor, linha.numero, &mut col)?);
             }
             script::TipoLinha::S => {
                 if e_magica {
@@ -112,6 +114,7 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
             }
         }
     }
+    out.abilities.extend(trigger::juntar(gatilhos, &mut col)?.into_iter().map(Ability::Triggered));
     if e_magica && out.spell_effect.is_none() {
         return Err(Recusa::new("Script:SP$", "instantâneo/feitiço sem SP$"));
     }

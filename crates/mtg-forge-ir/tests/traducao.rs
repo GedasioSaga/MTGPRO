@@ -66,6 +66,35 @@ fn etb_com_alvo_e_opcional() {
 }
 
 #[test]
+fn entra_ou_ataca_vira_um_gatilho_so_com_any() {
+    let (_, t) = traduzir_script(
+        "Name:Titã Inventado\nManaCost:4 R R\nTypes:Creature Giant\nPT:6/6\n\
+         T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDano | TriggerDescription$ x\n\
+         T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigDano | Secondary$ True | TriggerDescription$ x\n\
+         SVar:TrigDano:DB$ DealDamage | ValidTgts$ Any | NumDmg$ 3\n\
+         Oracle:Whenever this creature enters or attacks, it deals 3 damage to any target.\n",
+    )
+    .unwrap();
+    let [Ability::Triggered(g)] = t.abilities.as_slice() else { panic!("esperava UM gatilho: {:?}", t.abilities) };
+    assert_eq!(
+        g.trigger,
+        TriggerCondition::Any(vec![
+            TriggerCondition::EntersBattlefield(Selector::battlefield(Filter::IsSelf)),
+            TriggerCondition::Attacks(Selector::battlefield(Filter::IsSelf)),
+        ])
+    );
+    assert!(t.pecas.contains("T:Secondary") && t.pecas.contains("T:Attacks"), "{:?}", t.pecas);
+    // Metades que fazem coisas diferentes não se juntam: recusa.
+    let p = recusa(
+        "Name:B\nManaCost:R\nTypes:Creature Giant\nPT:1/1\n\
+         T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigA\n\
+         T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigB | Secondary$ True\n\
+         SVar:TrigA:DB$ Draw\nSVar:TrigB:DB$ Draw | NumCards$ 2\nOracle:x\n",
+    );
+    assert_eq!(p, "T:Secondary");
+}
+
+#[test]
 fn ativada_com_custo_composto() {
     let (_, t) = traduzir_script(
         "Name:Tomo Inventado\nManaCost:3\nTypes:Artifact\n\

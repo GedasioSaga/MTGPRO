@@ -31,9 +31,16 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, e_magica: bool, col: &mut Cole
     };
     let mut p = Params::new(format!("R:{evento}"), resto.to_vec(), linha)?;
     let habilidade = match (evento, e_magica) {
-        ("Counter", _) => nao_pode_ser_anulada(&mut p)?,
+        ("Counter", _) => {
+            col.peca("R:Counter");
+            nao_pode_ser_anulada(&mut p)?
+        }
+        // A peça de `Moved` sai da SVar (entra virado / a menos que).
         ("Moved", false) => Ability::Replacement(entra(&mut p, col)?),
-        ("Untap", false) => nao_desvira(&mut p)?,
+        ("Untap", false) => {
+            col.peca("R:Untap");
+            nao_desvira(&mut p)?
+        }
         (_, true) => {
             return Err(Recusa::new(format!("R:{evento}[em mágica]"), "substituição em instantâneo/feitiço sem regra ainda")
                 .na_linha(linha))
