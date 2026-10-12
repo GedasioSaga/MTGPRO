@@ -202,7 +202,7 @@ struct Roteiro {
     /// O seq em que o par a par foi mandado: `rejected` nele cai no índice.
     par_a_par_pendente: Option<u64>,
     recusas: Vec<String>,
-    avisos: usize,
+    avisos: Vec<String>,
 }
 
 impl Roteiro {
@@ -217,14 +217,14 @@ impl Roteiro {
             bloqueios_par_a_par: 0,
             par_a_par_pendente: None,
             recusas: Vec::new(),
-            avisos: 0,
+            avisos: Vec::new(),
         }
     }
 
     fn reagir(&mut self, frame: &ServerFrame, fila: &SyncSender<Resposta>) {
         match frame {
             ServerFrame::Events { .. } => self.ultima_prioridade = None,
-            ServerFrame::Notice { .. } => self.avisos += 1,
+            ServerFrame::Notice { message, .. } => self.avisos.push(message.clone()),
             ServerFrame::Rejected { seq, message } => {
                 self.recusas.push(message.clone());
                 // O par a par não pegou: a mesma pergunta continua aberta, e
@@ -353,7 +353,7 @@ fn forge_humano_roteirizado() {
             total_par_a_par.1 += roteiro.bloqueios_par_a_par;
             eprintln!(
                 "{nome} seed {seed}: {outcome:?} em {turns} turnos | total={total:?} 1a_pergunta={primeira:?} | \
-                 {} perguntas, par a par atk={} blk={}, {} recusas {:?}, {} avisos | {:?}",
+                 {} perguntas, par a par atk={} blk={}, {} recusas {:?}, avisos {:?} | {:?}",
                 roteiro.perguntas,
                 roteiro.ataques_par_a_par,
                 roteiro.bloqueios_par_a_par,
