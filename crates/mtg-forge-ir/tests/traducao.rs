@@ -146,8 +146,16 @@ fn api_sem_regra_recusa_com_a_peca() {
 #[test]
 fn estatica_substituicao_e_chave_estranha_recusam() {
     assert_eq!(
-        recusa("Name:A\nManaCost:G\nTypes:Creature Elf\nPT:1/1\nS:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ 1\nOracle:x\n"),
-        "S:Continuous"
+        recusa("Name:A\nManaCost:G\nTypes:Creature Elf\nPT:1/1\nS:Mode$ Panharmonicon | ValidMode$ ChangesZone\nOracle:x\n"),
+        "S:Panharmonicon"
+    );
+    assert_eq!(
+        recusa("Name:A\nManaCost:G\nTypes:Creature Elf\nPT:1/1\nR:Event$ Draw | ValidPlayer$ You | ReplaceWith$ X\nOracle:x\n"),
+        "R:Draw"
+    );
+    assert_eq!(
+        recusa("Name:A\nManaCost:G\nTypes:Instant\nA:SP$ Draw\nS:Mode$ ReduceCost | ValidCard$ Card.Self | Type$ Spell | Amount$ 1\nOracle:x\n"),
+        "S:ReduceCost[em mágica]"
     );
     assert_eq!(recusa("Name:A\nManaCost:G\nTypes:Creature Elf\nPT:1/1\nText:fora do script\nOracle:x\n"), "Script:chave Text");
 }

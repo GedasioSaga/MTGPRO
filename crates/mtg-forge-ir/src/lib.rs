@@ -18,6 +18,8 @@
 //! | `K:` | [`keyword`] |
 //! | `Cost$` | [`cost`] |
 //! | `T:` | [`trigger`] |
+//! | `S:` | [`static_`] |
+//! | `R:` | [`replacement`] |
 //! | `API$` | [`efeito`] |
 //! | `ValidTgts$`, `Defined$`, quantidade | [`expr`] |
 //! | forma canônica do portão | [`normaliza`] |
@@ -38,7 +40,9 @@ pub mod normaliza;
 pub mod oraculo;
 pub mod params;
 pub mod recusa;
+pub mod replacement;
 pub mod script;
+pub mod static_;
 pub mod trigger;
 
 use std::collections::BTreeSet;
@@ -97,8 +101,19 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
                 let t = trigger::traduzir(&linha.valor, linha.numero, &mut col)?;
                 out.abilities.push(Ability::Triggered(t));
             }
-            script::TipoLinha::S => return Err(cabeca("S", "Mode", &linha.valor).na_linha(linha.numero)),
-            script::TipoLinha::R => return Err(cabeca("R", "Event", &linha.valor).na_linha(linha.numero)),
+            script::TipoLinha::S => {
+                if e_magica {
+                    return Err(em_magica(cabeca("S", "Mode", &linha.valor)).na_linha(linha.numero));
+                }
+                out.abilities.extend(static_::traduzir(&linha.valor, linha.numero, &mut col)?);
+            }
+            script::TipoLinha::R => {
+                if e_magica {
+                    return Err(em_magica(cabeca("R", "Event", &linha.valor)).na_linha(linha.numero));
+                }
+                let r = replacement::traduzir(&linha.valor, linha.numero, &mut col)?;
+                out.abilities.push(Ability::Replacement(r));
+            }
         }
     }
     if e_magica && out.spell_effect.is_none() {
@@ -116,13 +131,20 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
     Ok(out)
 }
 
-/// Peça de uma linha `S:`/`R:` que esta fase não traduz: `S:<Mode>`/`R:<Event>`.
+/// Peça de uma linha `S:`/`R:` em instantâneo/feitiço (custo reduzido da
+/// própria mágica, efeito que vale da mão): `S:<Mode>`/`R:<Event>`, sem regra.
 fn cabeca(prefixo: &str, chave: &str, valor: &str) -> Recusa {
     let modo = script::pares(valor)
         .ok()
         .and_then(|ps| ps.into_iter().find(|(k, _)| *k == chave).map(|(_, v)| v.to_string()))
         .unwrap_or_else(|| "?".to_string());
     Recusa::sem_regra(format!("{prefixo}:{modo}"))
+}
+
+/// Estática/substituição que vale enquanto a mágica está na mão ou na pilha:
+/// o IR só tem as que valem com a carta no campo.
+fn em_magica(r: Recusa) -> Recusa {
+    Recusa::new(format!("{}[em mágica]", r.peca), "estática/substituição em instantâneo/feitiço sem regra ainda")
 }
 
 /// `A:` — `SP$` é o efeito da mágica, `AB$` é habilidade ativada.

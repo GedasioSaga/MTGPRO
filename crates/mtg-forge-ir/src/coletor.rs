@@ -10,7 +10,7 @@
 //!   Forge resolve. [`Coletor::fechar_habilidade`] entrega a lista e zera.
 use std::collections::{BTreeMap, BTreeSet};
 
-use mtg_core::ir::{target_slot_count, TargetKind, TargetSpec};
+use mtg_core::ir::{target_slot_count, ObjRef, PlayerRef, TargetKind, TargetSpec};
 
 use crate::recusa::Recusa;
 use crate::script::Svar;
@@ -23,6 +23,13 @@ pub enum Alcance {
     ObjetoOuJogador,
 }
 
+/// O que um `Defined$ Triggered...` nomeia dentro do corpo de um gatilho.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefGatilho {
+    Jogador(PlayerRef),
+    Objeto(ObjRef),
+}
+
 #[derive(Debug)]
 pub struct Coletor<'s> {
     /// Nome da face, para trocar `CARDNAME` no texto exibido.
@@ -32,6 +39,9 @@ pub struct Coletor<'s> {
     svars_usadas: BTreeSet<String>,
     alvos: Vec<TargetSpec>,
     ultimo_alvo: Option<(u8, Alcance)>,
+    /// `Defined$ Triggered...` que o gatilho sendo traduzido sabe resolver.
+    /// Vazio fora de corpo de gatilho: ali não há evento de onde ler.
+    refs_gatilho: Vec<(&'static str, RefGatilho)>,
 }
 
 impl<'s> Coletor<'s> {
@@ -43,7 +53,37 @@ impl<'s> Coletor<'s> {
             svars_usadas: BTreeSet::new(),
             alvos: Vec::new(),
             ultimo_alvo: None,
+            refs_gatilho: Vec::new(),
         }
+    }
+
+    /// Entra no corpo de um gatilho: estes `Defined$ Triggered...` passam a
+    /// ter referente. [`Coletor::sair_do_gatilho`] os apaga.
+    pub fn entrar_no_gatilho(&mut self, refs: Vec<(&'static str, RefGatilho)>) {
+        self.refs_gatilho = refs;
+    }
+
+    pub fn sair_do_gatilho(&mut self) {
+        self.refs_gatilho.clear();
+    }
+
+    /// Referente de um `Defined$ Triggered...`, marcando a peça `Def:<nome>`.
+    /// Fora de gatilho, ou num gatilho cujo evento não tem esse referente,
+    /// recusa com a mesma peça.
+    pub fn ref_do_gatilho(&mut self, nome: &str) -> Result<RefGatilho, Recusa> {
+        let r = self
+            .refs_gatilho
+            .iter()
+            .find(|(n, _)| *n == nome)
+            .map(|(_, r)| r.clone())
+            .ok_or_else(|| Recusa::sem_regra(format!("Def:{nome}")))?;
+        self.peca(format!("Def:{nome}"));
+        Ok(r)
+    }
+
+    /// Só classifica (sem marcar peça): o `Defined$` é de jogador ou objeto?
+    pub fn lado_do_gatilho(&self, nome: &str) -> Option<&RefGatilho> {
+        self.refs_gatilho.iter().find(|(n, _)| *n == nome).map(|(_, r)| r)
     }
 
     pub fn peca(&mut self, peca: impl Into<String>) {

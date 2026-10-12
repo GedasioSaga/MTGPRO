@@ -131,13 +131,13 @@ pub fn filtro_de_objeto(expr: &str, col: &mut Coletor) -> Result<(Filter, Option
     Ok((filtro, dono))
 }
 
-enum Prop {
+pub(crate) enum Prop {
     Filtro(Filter),
     Dono(PlayerRef),
 }
 
 /// Nome da peça no vocabulário do mapeamento: comparações viram `<cmp>N`.
-fn nome_da_peca(prop: &str) -> String {
+pub(crate) fn nome_da_peca(prop: &str) -> String {
     for campo in ["power", "toughness", "cmc"] {
         if let Some(resto) = prop.strip_prefix(campo) {
             if comparacao(resto).is_some() {
@@ -148,7 +148,7 @@ fn nome_da_peca(prop: &str) -> String {
     format!("Prop:{prop}")
 }
 
-fn propriedade(prop: &str) -> Result<Prop, Recusa> {
+pub(crate) fn propriedade(prop: &str) -> Result<Prop, Recusa> {
     let f = match prop {
         "YouCtrl" => return Ok(Prop::Dono(PlayerRef::You)),
         "OppCtrl" | "YouDontCtrl" => return Ok(Prop::Dono(PlayerRef::Opponents)),
@@ -271,7 +271,7 @@ pub(crate) fn tipo_de_carta(nome: &str) -> Option<CardType> {
 }
 
 /// Palavras-chave sem parâmetro que aparecem em `with<X>`/`without<X>`.
-fn palavra_chave(nome: &str) -> Option<Keyword> {
+pub(crate) fn palavra_chave(nome: &str) -> Option<Keyword> {
     let k = match nome {
         "Flying" => Keyword::Flying,
         "Reach" => Keyword::Reach,
