@@ -11,6 +11,7 @@ pub mod dano_vida;
 pub mod ficha_marcador;
 pub mod fluxo;
 pub mod mana;
+pub mod pt_keyword;
 pub mod registro;
 pub mod zona;
 

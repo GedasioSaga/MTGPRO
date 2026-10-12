@@ -53,3 +53,6 @@ Rend Spirit	Prop:<subtipo>	tradutor-errado	2026-10-12	"target Spirit" é qualque
 # Lote F5 (família gatilhos/estáticas/substituições, 12/10/2026).
 Caltrops	T:Attacks	forge-certo	2026-10-12	o compilador causa o dano na propria Caltrops (SelfObject); o oraculo manda causar no atacante (it = a criatura que ataca), como o Forge
 Radiant Essence	Cond:IsPresent	tradutor-errado	2026-10-12	o script do Forge pede criatura preta do oponente (Creature.OppCtrl+Black); o oraculo diz permanente preto
+# Lote F3 (12/10/2026): script do Forge sem o controlador no alvo; o oráculo diz "you control". A tradução é fiel ao script, o script é que erra.
+Evasive Maneuvers	API:Pump	tradutor-errado	2026-10-12	ValidTgts$ do Forge é Creature.blocking sem YouCtrl; o oráculo pede criatura bloqueadora que VOCÊ controla
+Rage-Scarred Berserker	API:Pump	tradutor-errado	2026-10-12	ValidTgts$ do Forge é Creature sem YouCtrl; o oráculo pede criatura que VOCÊ controla

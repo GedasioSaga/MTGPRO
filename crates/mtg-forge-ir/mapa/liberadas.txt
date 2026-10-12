@@ -1,9 +1,10 @@
 # Regras do tradutor liberadas pelo portão (mtg-import forge-portao --escrever-liberadas).
 # Escrito SÓ pelo portão; não editar à mão. Vazio = nenhuma carta entra pelo Forge.
 # commit 3a025afacf8f1c522ea528ff9bdeaf6e8324abfe
-# ARQUIVO GERADO: esta é a UNIÃO das regras medidas por família (F1+F4+F2+F5) feita nos merges da Fase 3, não uma medida
-# do portão sobre o tradutor fundido; será regerado com forge-portao --escrever-liberadas no fim da Fase 4.
+# ARQUIVO GERADO: esta é a UNIÃO das regras medidas por família (F1+F4+F2+F5+F3) feita nos merges da Fase 3, não uma
+# medida do portão sobre o tradutor fundido; será regerado com forge-portao --escrever-liberadas no fim da Fase 4.
 # critério: n >= 30 aceitas (sem forge-certo), >= 98% iguais+equivalentes, 0 panic; trava global >= 97%
+AB:ActivationLimit
 API:ChangeZone
 API:ChangeZone[Battlefield>Hand]
 API:ChangeZone[Graveyard>Hand]
@@ -20,6 +21,8 @@ API:GainLife
 API:LoseLife
 API:Mana
 API:Mill
+API:Pump
+API:PumpAll
 API:PutCounter
 API:Sacrifice
 API:Scry
@@ -39,8 +42,10 @@ Def:Self
 Def:TriggeredCardController
 Def:You
 K:Convoke
+K:Cycling
 K:Deathtouch
 K:Defender
+K:Double Strike
 K:First Strike
 K:Flash
 K:Flying

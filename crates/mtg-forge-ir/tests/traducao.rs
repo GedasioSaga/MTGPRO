@@ -109,6 +109,49 @@ fn ativada_com_custo_composto() {
 }
 
 #[test]
+fn pump_ativado_com_limite_por_turno() {
+    let (_, t) = traduzir_script(
+        "Name:Carnical Inventado\nManaCost:1 B\nTypes:Creature Zombie\nPT:2/2\n\
+         A:AB$ Pump | Cost$ Sac<1/Creature.Other/another creature> | NumAtt$ +2 | NumDef$ +2 | ActivationLimit$ 1 | SpellDescription$ CARDNAME gets +2/+2 until end of turn. Activate only once each turn.\n\
+         Oracle:Sacrifice another creature: Carnical Inventado gets +2/+2 until end of turn. Activate only once each turn.\n",
+    )
+    .unwrap();
+    let Ability::Activated(a) = &t.abilities[0] else { panic!("esperava ativada") };
+    assert_eq!(a.uses_per_turn, Some(1));
+    assert_eq!(
+        a.effect,
+        Effect::ModifyPT {
+            target: ObjRef::SelfObject,
+            power: Value::Const(2),
+            toughness: Value::Const(2),
+            duration: mtg_core::ir::Duration::EndOfTurn
+        }
+    );
+    for p in ["API:Pump", "Def:Self", "AB:ActivationLimit"] {
+        assert!(t.pecas.contains(p), "faltou a peça {p}: {:?}", t.pecas);
+    }
+    let r = traduzir_script(
+        "Name:A\nManaCost:B\nTypes:Creature Zombie\nPT:1/1\nA:AB$ Pump | Cost$ B | NumAtt$ +1 | ActivationLimit$ X\nOracle:x\n",
+    )
+    .unwrap_err();
+    assert_eq!(r.peca, "API:Pump/ActivationLimit");
+}
+
+#[test]
+fn aura_conjura_pelo_enchant_sem_sp() {
+    let (_, t) = traduzir_script(
+        "Name:Bencao Inventada\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Creature\n\
+         T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigCompra | TriggerDescription$ When CARDNAME enters, draw a card.\n\
+         SVar:TrigCompra:DB$ Draw\n\
+         Oracle:Enchant creature\\nWhen Bencao Inventada enters, draw a card.\n",
+    )
+    .unwrap();
+    assert_eq!(t.abilities[0], Ability::Keyword(Keyword::Enchant(Box::new(Filter::HasType(CardType::Creature)))));
+    assert!(t.spell_effect.is_none(), "Aura não tem SP$: é permanente");
+    assert!(t.pecas.contains("K:Enchant"));
+}
+
+#[test]
 fn cleanup_some_da_sequencia() {
     let (e, _) = efeito_da_magica(
         "Name:Limpo Inventado\nManaCost:W\nTypes:Instant\n\
@@ -218,8 +261,11 @@ fn magica_sem_sp_e_permanente_com_sp_recusam() {
         recusa("Name:A\nManaCost:R\nTypes:Instant\nA:SP$ Draw\nA:AB$ Draw | Cost$ 1\nOracle:x\n"),
         "API:Draw[AB$ em mágica]"
     );
-    assert!(recusa("Name:A\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Creature\nA:SP$ Attach | ValidTgts$ Creature\nOracle:x\n")
-        .starts_with("K:Enchant"));
+    assert_eq!(
+        recusa("Name:A\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Creature\nA:SP$ Attach | ValidTgts$ Creature\nOracle:x\n"),
+        "API:Attach[SP$ em permanente]",
+        "a Aura conjura pelo Enchant; SP$ Attach é outra regra"
+    );
 }
 
 #[test]

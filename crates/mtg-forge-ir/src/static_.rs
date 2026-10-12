@@ -510,7 +510,9 @@ mod tests {
         assert_eq!(r.unwrap_err().peca, "S:Continuous/AddAbility");
         let r = estaticas("Mode$ Continuous | Affected$ Card.YouCtrl | AffectedZone$ Graveyard | AddKeyword$ Flying");
         assert_eq!(r.unwrap_err().peca, "S:Continuous/AffectedZone");
-        let r = estaticas("Mode$ Continuous | Affected$ Creature | AddKeyword$ Ward:1");
+        // Merge F3+F5: `Ward:1` (custo só de mana) ganhou regra na F3; a
+        // palavra-chave sem regra continua sendo a de custo de outra espécie.
+        let r = estaticas("Mode$ Continuous | Affected$ Creature | AddKeyword$ Ward:PayLife<2>");
         assert_eq!(r.unwrap_err().peca, "K:Ward");
         let r = estaticas("Mode$ Panharmonicon | ValidMode$ ChangesZone");
         assert_eq!(r.unwrap_err().peca, "S:Panharmonicon");

@@ -762,49 +762,58 @@ mod tests {
     fn triagem_embutida_e_legivel_e_so_tem_os_lotes_conhecidos() {
         // As 14 divergências do lote 1 eram bugs do compilador e foram
         // consertadas (12/10/2026) e retiradas. A partir da Fase 3 a triagem
-        // guarda o que o tradutor NÃO conserta (script do Forge desatualizado,
-        // achado do compilador): toda linha tem veredito válido (`embutida`
-        // falha se não), e linha que deixou de divergir aparece em
+        // guarda o que o tradutor NÃO conserta: toda linha tem veredito válido
+        // (`embutida` falha se não), e linha que deixou de divergir aparece em
         // `triagem_sem_uso` no relatório do portão.
-        // Lote F1 (12/10/2026, Fase 3): 7 linhas — 4 forge-certo (Harsh
-        // Sustenance, Minions' Murmurs, Toil to Renown no compilador; Duress na
-        // Lua) e 3 tradutor-errado (Letter of Acceptance, Orzhov Locket e
-        // Psychic Symbiont: script do Forge diferente do oráculo).
-        // Lote F4: 24 fichas "artifact/enchantment/land creature" que o
-        // compilador grava com o tipo como subtipo; espera o conserto do
-        // compilador, que a família F4 não podia tocar.
-        // Lote F2 (zona): 6 linhas — 1 forge-certo (Rathi Assassin: "permanent
-        // card" fora do campo) e 5 tradutor-errado (Dune Mover, Myr Kinsmith,
-        // Prayer of Binding, Rend Spirit, 70,000 Light-Years from Home).
-        // Lote F5 (gatilhos e estáticas): 2 linhas — Caltrops (forge-certo:
-        // bug do compilador de oráculo, que a F5 não pode tocar) e Radiant
-        // Essence (tradutor-errado: script do Forge errado).
-        // Merges F2/F5: a contagem EXATA fica (somando os lotes) em vez de só
-        // conferir que toda linha é válida, porque é ela que reprova linha nova
-        // sem dono: fora dos lotes, linha nova aqui é divergência nova que
-        // ninguém consertou ainda, e tem de entrar num lote com nota. A lista
-        // de nomes da F5 virou conferência por nome, como a do lote F2: listar
-        // as 39 cartas aqui duplicaria o triagem.tsv sem pegar nada a mais.
-        const LOTE_F1: usize = 7;
-        const LOTE_F4: usize = 24;
-        const LOTE_F2: usize = 6;
-        const LOTE_F5: usize = 2;
+        //
+        // Regra única (merges F1, F4, F2, F5 e F3): a triagem tem EXATAMENTE
+        // os lotes abaixo, contados por veredito. As famílias tinham três
+        // versões deste teste — contagem total (F1/F4/F2), lista de nomes
+        // (F5) e "nenhum forge-certo" (F3) — e a intenção comum é a mesma:
+        // linha nova sem dono reprova até alguém olhar a carta e pô-la num
+        // lote com nota. Por veredito, porque cada um pede uma ação diferente:
+        // - `forge-certo` é achado do compilador de oráculo que ninguém
+        //   consertou ainda (a preocupação da F3). Os de F1/F4/F2/F5 são
+        //   conhecidos e esperam o conserto no compilador, que nenhuma família
+        //   podia tocar; consertado um, a linha sai e o número aqui desce.
+        // - `tradutor-errado` é o script do Forge que erra; não há o que
+        //   consertar do nosso lado, a linha fica e conta contra a regra.
+        // - `ambos-errados`: nenhum por ora.
+        //
+        // F1: 4 forge-certo (Harsh Sustenance, Minions' Murmurs, Toil to
+        //     Renown no compilador; Duress na Lua) e 3 tradutor-errado
+        //     (Letter of Acceptance, Orzhov Locket, Psychic Symbiont).
+        // F4: 24 forge-certo, fichas "artifact/enchantment/land creature" que o
+        //     compilador grava com o tipo como subtipo.
+        // F2: 1 forge-certo (Rathi Assassin, "permanent card" fora do campo) e
+        //     5 tradutor-errado (Dune Mover, Myr Kinsmith, Prayer of Binding,
+        //     Rend Spirit, 70,000 Light-Years from Home).
+        // F5: 1 forge-certo (Caltrops) e 1 tradutor-errado (Radiant Essence).
+        // F3: 2 tradutor-errado (Evasive Maneuvers, Rage-Scarred Berserker:
+        //     alvo sem o controlador que o oráculo pede).
+        const FICHAS_F4: usize = 24;
+        // (lote, forge-certo, tradutor-errado)
+        const LOTES: &[(&str, usize, usize)] = &[("F1", 4, 3), ("F4", FICHAS_F4, 0), ("F2", 1, 5), ("F5", 1, 1), ("F3", 0, 2)];
+        let forge_certo_esperado: usize = LOTES.iter().map(|l| l.1).sum();
+        let tradutor_errado_esperado: usize = LOTES.iter().map(|l| l.2).sum();
         let t = Triagens::embutida().unwrap();
+        let com_veredito = |v: &VereditoTriagem| t.nomes().filter(|n| t.de(n).is_some_and(|(x, _)| x == v)).count();
+        assert_eq!(
+            com_veredito(&VereditoTriagem::ForgeCerto),
+            forge_certo_esperado,
+            "achado do compilador fora dos lotes (ou consertado): confira a carta e ajuste o lote"
+        );
+        assert_eq!(com_veredito(&VereditoTriagem::TradutorErrado), tradutor_errado_esperado, "tradutor-errado fora dos lotes");
+        assert_eq!(t.len(), forge_certo_esperado + tradutor_errado_esperado, "triagem com linha fora dos lotes");
         let linhas = mapa::ler_triagem(mapa::TRIAGEM).unwrap();
         let do_lote_f4 = linhas
             .iter()
             .filter(|l| l.peca == "API:Token" && l.veredito == VereditoTriagem::ForgeCerto && l.nota.contains("com subtipo"))
             .count();
-        assert_eq!(do_lote_f4, LOTE_F4, "o lote F4 mudou: confira se o compilador já conserta o tipo da ficha");
-        assert!(t.de("Rathi Assassin").is_some(), "lote F2 embutido (busca por nome normalizado)");
-        for nome in ["Caltrops", "Radiant Essence"] {
-            assert!(t.de(nome).is_some(), "lote F5 embutido: falta {nome}");
+        assert_eq!(do_lote_f4, FICHAS_F4, "o lote F4 mudou: confira se o compilador já conserta o tipo da ficha");
+        for nome in ["Rathi Assassin", "Caltrops", "Radiant Essence", "Evasive Maneuvers", "Rage-Scarred Berserker"] {
+            assert!(t.de(nome).is_some(), "lote embutido sem {nome} (busca por nome normalizado)");
         }
-        assert_eq!(
-            t.len(),
-            LOTE_F1 + LOTE_F4 + LOTE_F2 + LOTE_F5,
-            "triagem com linha fora dos lotes F1, F4, F2 e F5: confira se a carta ainda diverge"
-        );
         let com = Triagens::de_texto("Lava Axe\tValid:Planeswalker\tforge-certo\t2026-10-12\tnota\n").unwrap();
         assert!(matches!(com.de("LAVA AXE"), Some((VereditoTriagem::ForgeCerto, _))), "busca normalizada");
     }
