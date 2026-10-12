@@ -1,0 +1,12 @@
+{"type":"start","format":"constructed","seed":11,"timeoutMs":60000,"matchTimeoutS":900,"seats":[{"name":"Você (Vermelho)","human":true,"cards":[{"name":"Mountain","count":24},{"name":"Raging Goblin","count":4},{"name":"Goblin Piker","count":4},{"name":"Gray Ogre","count":4},{"name":"Hill Giant","count":4},{"name":"Canyon Minotaur","count":4},{"name":"Fire Elemental","count":4},{"name":"Lightning Bolt","count":4},{"name":"Shock","count":4},{"name":"Lava Axe","count":4}],"sideboard":[],"commanders":[]},{"name":"Forge IA (Verde)","human":false,"aiProfile":"Default","cards":[{"name":"Forest","count":24},{"name":"Llanowar Elves","count":4},{"name":"Grizzly Bears","count":4},{"name":"Runeclaw Bear","count":4},{"name":"Centaur Courser","count":4},{"name":"Trained Armodon","count":4},{"name":"Giant Spider","count":4},{"name":"Craw Wurm","count":4},{"name":"Giant Growth","count":4},{"name":"Rabid Bite","count":4}]}]}
+{"kind":"mulligan","prefer":["Mulligan"],"times":1}
+{"kind":"mulligan","prefer":["Ficar com a mão"]}
+{"kind":"pickMany","prefer":["Devolver "]}
+{"kind":"priority","prefer":["Jogar ","Conjurar Shock","Conjurar Lightning Bolt","Conjurar ","Passar"]}
+{"kind":"targets","prefer":["@alvoOponente","Alvo:","Concluir"]}
+{"kind":"payMana","prefer":["Pagar automaticamente"]}
+{"kind":"attack","prefer":["@pares"],"times":1}
+{"kind":"attack","prefer":["Atacar com tudo"]}
+{"kind":"block","prefer":["@pares"],"times":1}
+{"kind":"block","prefer":["Bloquear "]}
+{"kind":"*","prefer":["@padrao"]}

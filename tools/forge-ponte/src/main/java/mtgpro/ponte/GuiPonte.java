@@ -544,6 +544,14 @@ public final class GuiPonte extends AbstractGuiGame {
     @Override
     public SpellAbilityView getAbilityToPlay(final CardView hostCard, final List<SpellAbilityView> abilities,
                                              final ITriggerEvent triggerEvent) {
+        // Igual ao CMatchUI do desktop: uma habilidade so nao e escolha (o Forge passa por aqui
+        // em todo conjurar, para os custos adicionais alternativos).
+        if (abilities == null || abilities.isEmpty()) {
+            return null;
+        }
+        if (abilities.size() == 1) {
+            return abilities.get(0);
+        }
         final int i = escolherUm("Qual habilidade de " + rotuloDe(hostCard) + "?", abilities, null, true, 0);
         return i < 0 ? null : abilities.get(i);
     }
