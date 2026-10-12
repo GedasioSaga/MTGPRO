@@ -33,7 +33,7 @@ import type { ChoiceFrame, ChoiceOption, ObjectId } from '../../../types/protoco
 // Uma definição só de "qual das opções é a oferta de empate", compartilhada
 // com o botão do dock (`ForgeMatch`) — duas definições divergiriam na
 // primeira mudança de rótulo.
-import { opcoesDoPainel, opcoesSemCartaClicavel } from '../../../state/matchStore'
+import { opcoesDoPainel, opcoesSemCartaClicavel, orfasDuranteOModoDeAlvo } from '../../../state/matchStore'
 import type { PanelProps, MatchState } from '../types'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
@@ -199,7 +199,9 @@ export function PromptPanel({
    * aperta Enter esperando seguir em frente e faz outra coisa — aqui, lançaria
    * o comandante sem querer. O botão de avançar tem que continuar avançando.
    */
-  const orfas: ChoiceOption[] = opcoesSemCartaClicavel(choice, passOption, zonaDaCarta)
+  // No modo de alvo, alvo de jogador já é o retrato aceso — não vira botão de novo.
+  const todasAsOrfas: ChoiceOption[] = opcoesSemCartaClicavel(choice, passOption, zonaDaCarta)
+  const orfas: ChoiceOption[] = alvoDe !== null ? orfasDuranteOModoDeAlvo(todasAsOrfas) : todasAsOrfas
 
   // Binário puro: exatamente duas opções, nenhuma delas "passar" — cabem
   // inteiras nos dois botões principais (ex.: mulligan "Ficar"/"Mulligar").

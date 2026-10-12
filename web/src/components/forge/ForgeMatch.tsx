@@ -28,6 +28,7 @@ import {
   findOfferDrawOption,
   findPassOption,
   opcaoPeloIndice,
+  participantesDoBloqueio,
   useMatchStore,
 } from '../../state/matchStore'
 import type { CombatDraft } from '../board/TargetArrows'
@@ -665,6 +666,14 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // (a mão) e o alvo em outro (o campo, ou o avatar de um jogador). Um modo
   // por componente não conseguiria atravessar essa distância.
   const [modoAlvo, setModoAlvo] = useState<ModoAlvo | null>(null)
+  // O último nome visto de cada carta. No motor do Forge a mágica sai da mão
+  // ao ser conjurada e só entra na pilha depois de alvo e custo: no meio disso
+  // ela não está no `view`, e o modo de alvo dizia "Escolha o alvo de esta
+  // carta" (12/10/2026). Ref, não estado: só serve de reserva para o nome.
+  const nomesVistos = useRef(new Map<ObjectId, string>())
+  useEffect(() => {
+    for (const c of view?.cards ?? []) if (c.name) nomesVistos.current.set(c.id, c.name)
+  }, [view])
   // Pergunta nova (ou respondida): um modo pendente não pode sobreviver, senão
   // o próximo clique responderia a pergunta errada. A pergunta de ALVO do
   // motor do Forge já chega com o modo aberto (`modoAlvoDaPergunta`): lá o
@@ -780,12 +789,17 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       // função e TypeScript não carrega o estreitamento de um callback para o
       // outro. Um `for` só, com o `if` e o uso na MESMA função, estreita
       // `c.attacking` de `Defender | null` para `Defender` sem cast nenhum.
+      // `isLegalTarget` só vem do motor MTGPRO; o cardápio de bloqueio vale
+      // nos dois (`participantesDoBloqueio`) — sem ele, no Forge nada acendia.
+      const doCardapio = participantesDoBloqueio(choice, passOption)
       const atacantesInfo: AtacanteEmCombate[] = []
       for (const c of view.cards) {
-        if (c.isLegalTarget && c.attacking !== null) atacantesInfo.push({ id: c.id, atacando: c.attacking })
+        if (c.attacking !== null && (c.isLegalTarget || doCardapio.atacantes.includes(c.id))) {
+          atacantesInfo.push({ id: c.id, atacando: c.attacking })
+        }
       }
       const bloqueadoresElegiveis = view.cards
-        .filter((c) => c.isLegalTarget && c.attacking === null)
+        .filter((c) => c.attacking === null && (c.isLegalTarget || doCardapio.bloqueadores.includes(c.id)))
         .map((c) => c.id)
       const relevantes = atacantesRelevantes(LOCAL_SEAT, atacantesInfo, planeswalkers)
       setModoCombate({ tipo: 'bloqueio', modo: abrirBloqueio(LOCAL_SEAT, relevantes, bloqueadoresElegiveis) })
@@ -1000,7 +1014,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
    */
   const nomeDaFonteEmAlvo = useMemo(() => {
     if (modoAlvo === null || view === null) return null
-    return view.cards.find((c) => c.id === modoAlvo.fonte)?.name ?? 'esta carta'
+    return (
+      view.cards.find((c) => c.id === modoAlvo.fonte)?.name ?? nomesVistos.current.get(modoAlvo.fonte) ?? 'esta carta'
+    )
   }, [modoAlvo, view])
 
   /** Assentos acesos como alvo — o `choiceLinks` do avatar. */

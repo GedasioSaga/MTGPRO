@@ -10,6 +10,8 @@ import {
   opcaoPeloIndice,
   opcoesDoPainel,
   opcoesSemCartaClicavel,
+  orfasDuranteOModoDeAlvo,
+  participantesDoBloqueio,
   temJogadaReal,
 } from './cardapioDoPrompt.ts'
 import type { ChoiceFrame, ChoiceOption } from '../types/protocol.ts'
@@ -301,6 +303,49 @@ test('opcao que toca carta na zona de comando volta para o painel', () => {
     ['Conjurar Ezuri, Renegade Leader'],
     'sem isto o comandante nao tem gesto nenhum na tela',
   )
+})
+
+// Jogando contra o Forge (12/10/2026): o modo de bloqueio so acendia o que o
+// view marcava com isLegalTarget, que o Forge nao marca — bloquear era
+// impossivel pela mesa. Os pares [bloqueador, atacante] das opcoes dizem quem.
+test('participantes do bloqueio saem dos pares das opcoes, nos dois motores', () => {
+  const naoBloquear = opcao(0, 'Não bloquear')
+  const forge = pergunta([
+    naoBloquear,
+    opcao(1, 'Bloquear Centaur Courser com Goblin Brigand', [78, 60]),
+    opcao(2, 'Bloquear Centaur Courser com Gray Ogre', [48, 60]),
+    opcao(3, 'Bloquear Llanowar Elves com Gray Ogre', [48, 81]),
+  ])
+  const p = participantesDoBloqueio(forge, null)
+  assert.deepEqual([...p.bloqueadores].sort(), [48, 78])
+  assert.deepEqual([...p.atacantes].sort(), [60, 81])
+  // MTGPRO: plano com dois pares numa opcao so (flat_map de (b, a)).
+  const mtgpro = pergunta([naoBloquear, opcao(1, 'X bloqueia A; Y bloqueia B', [10, 20, 11, 21])])
+  assert.deepEqual(participantesDoBloqueio(mtgpro, null), { bloqueadores: [10, 11], atacantes: [20, 21] })
+  // Bordas: sem pergunta, e so "Nao bloquear".
+  assert.deepEqual(participantesDoBloqueio(null, null), { bloqueadores: [], atacantes: [] })
+  assert.deepEqual(participantesDoBloqueio(pergunta([naoBloquear]), null), { bloqueadores: [], atacantes: [] })
+})
+
+// Jogando contra o Forge (12/10/2026): a magica sai da mao ao ser conjurada,
+// e o alvo de jogador virava orfa — botao repetido ao lado do retrato aceso.
+test('no modo de alvo, alvo de jogador nao vira botao; alvo de carta inalcancavel continua', () => {
+  const SHOCK = 53
+  const c: ChoiceFrame = {
+    ...pergunta([
+      { index: 0, label: 'Alvo: Goblins do Teste', objects: [SHOCK], players: [0] },
+      { index: 1, label: 'Alvo: Selesnya Valor', objects: [SHOCK], players: [1] },
+      { index: 2, label: 'Alvo: carta no cemiterio', objects: [SHOCK, 90], players: [] },
+      opcao(3, 'Cancelar'),
+    ]),
+    kind: 'targets',
+  }
+  const orfas = opcoesSemCartaClicavel(c, null, zonas({ 90: 'Graveyard' }))
+  assert.deepEqual(orfas.map((o) => o.index), [0, 1, 2], 'a magica sumiu do view: as tres sao orfas')
+  assert.deepEqual(orfasDuranteOModoDeAlvo(orfas).map((o) => o.index), [2])
+  // Borda: lista vazia e opcao sem o campo players (cliente antigo).
+  assert.deepEqual(orfasDuranteOModoDeAlvo([]), [])
+  assert.deepEqual(orfasDuranteOModoDeAlvo([{ index: 4, label: 'X', objects: [1] }]).length, 1)
 })
 
 test('opcao que toca carta na mao NAO volta: o realce mora na carta', () => {
