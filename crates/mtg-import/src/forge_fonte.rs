@@ -142,6 +142,23 @@ impl ForgeIndice {
     pub fn total_fichas(&self) -> usize {
         self.fichas.len()
     }
+
+    /// Nome de cada face e de cada carta inteira ("A // B") dos scripts de
+    /// carta (fichas fora) — o vocabulário da varredura do Java.
+    pub fn nomes_de_scripts(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (rel, texto) in &self.arquivos {
+            if rel.starts_with(TOKENSCRIPTS) {
+                continue;
+            }
+            let nomes: Vec<String> = nomes_das_faces(texto).into_iter().filter(|n| !n.is_empty()).collect();
+            if nomes.len() > 1 {
+                out.push(nomes.join(" // "));
+            }
+            out.extend(nomes);
+        }
+        out
+    }
 }
 
 /// Nomes das faces de um script (`Name:` de cada bloco entre `ALTERNATE`).
@@ -389,7 +406,24 @@ mod tests {
         assert!(i.script("Carta Que Não Existe").is_none());
         assert!(i.ficha("w_1_1_inventado").is_some());
         assert!(matches!(carga.origem, Origem::SemCache { .. }), "sem caminho de cache não grava");
+        let nomes = i.nomes_de_scripts();
+        for n in ["Árvore Inventada", "Fogo Inventado // Gelo Inventado", "Fogo Inventado", "Gelo Inventado"] {
+            assert!(nomes.iter().any(|x| x == n), "faltou {n}: {nomes:?}");
+        }
+        assert!(!nomes.iter().any(|x| x == "Soldado"), "ficha não é nome de carta");
         fs::remove_dir_all(&raiz).unwrap();
+    }
+
+    #[test]
+    fn clone_ausente_falha_com_mensagem_e_nao_entra_em_panico() {
+        let base = pasta_temporaria("ausente");
+        let raiz = base.join("nao-existe");
+        let Err(e) = ForgeIndice::carregar(&raiz, Some(&base.join("indice.txt")), |_| {}) else {
+            panic!("pasta que não existe não é clone")
+        };
+        assert!(e.to_string().contains("não é um clone do Forge"), "{e}");
+        assert!(!base.join("indice.txt").exists(), "clone ausente não grava índice");
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

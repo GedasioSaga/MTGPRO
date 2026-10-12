@@ -16,8 +16,11 @@
 //! continua no catálogo (buscável, navegável) mas não entra em deck.
 #![forbid(unsafe_code)]
 
+pub mod amostra;
+pub mod bancada;
 pub mod compile;
 pub mod forge_fonte;
+pub mod forge_java;
 pub mod parse;
 pub mod portao;
 pub mod report;

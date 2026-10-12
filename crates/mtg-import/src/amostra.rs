@@ -1,0 +1,158 @@
+//! Amostra para a auditoria CEGA das cartas que jogam pelo Forge (plano
+//! §6.4 item 6): N cartas sorteadas com semente fixa, cada uma com o oráculo
+//! do Scryfall e o IR traduzido legível — e nada mais. Sem veredito do
+//! portão, sem peça, sem dizer de onde o IR veio: o auditor só tem o texto e
+//! o que o motor vai rodar, e diz se é fiel.
+//!
+//! Os campos de exibição do IR (`text`, `description`, `prompt`, `label`)
+//! saem zerados: vêm da descrição do script e se parecem com o oráculo, o
+//! que faria o auditor ler o texto em vez da estrutura.
+use mtg_core::card::CardDef;
+use mtg_db::LinhaGabarito;
+use mtg_forge_ir::normaliza::zerar_exibicao;
+
+/// Semente padrão da primeira auditoria (data em que foi fixada).
+// Agrupamento AAAA_MM_DD (data), não por magnitude.
+#[allow(clippy::inconsistent_digit_grouping)]
+pub const SEMENTE_PADRAO: u64 = 2026_10_12;
+
+/// SplitMix64 — o mesmo gerador de `examples/fidelity_sample.rs`.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+/// Índices sorteados (sem repetição, em ordem crescente) de `0..total`.
+pub fn sortear(total: usize, n: usize, semente: u64) -> Vec<usize> {
+    let alvo = n.min(total);
+    let mut rng = Rng(semente);
+    let mut escolhidos: Vec<usize> = Vec::with_capacity(alvo);
+    while escolhidos.len() < alvo {
+        // `total` é tamanho de vetor (cabe em u64) e o resto é menor que ele:
+        // volta para usize sem truncar.
+        let i = (rng.next() % total as u64) as usize;
+        if !escolhidos.contains(&i) {
+            escolhidos.push(i);
+        }
+    }
+    escolhidos.sort_unstable();
+    escolhidos
+}
+
+fn legivel<T: serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug>(v: &T) -> String {
+    let sem_texto: Option<T> = serde_json::to_value(v).ok().map(zerar_exibicao).and_then(|j| serde_json::from_value(j).ok());
+    match sem_texto {
+        Some(t) => format!("{t:#?}"),
+        None => format!("{v:#?}"),
+    }
+}
+
+/// Markdown da amostra. `linhas` em ordem de nome (a ordem faz parte do
+/// sorteio reproduzível). Linha cujo `definition` não desserializa entra com
+/// o aviso no lugar do IR — some da amostra só o que não existe.
+pub fn markdown(linhas: &[LinhaGabarito], n: usize, semente: u64, origem: &str) -> String {
+    let escolhidos = sortear(linhas.len(), n, semente);
+    let mut md = String::new();
+    md.push_str(&format!("# Auditoria cega: {} cartas\n\n", escolhidos.len()));
+    md.push_str("Para cada carta abaixo há duas coisas: o texto de oráculo (Scryfall) e o comportamento que o motor\n");
+    md.push_str("do jogo vai executar (o IR traduzido, com os campos de texto de exibição apagados).\n\n");
+    md.push_str("**Pergunta, carta a carta:** o IR faz exatamente o que o texto diz, nem mais nem menos?\n");
+    md.push_str("Responda `FIEL` ou `ERRO: <a diferença>`. Custo, tipo e P/T vêm do Scryfall e estão aqui só\n");
+    md.push_str("como contexto; julgue o comportamento.\n\n");
+    md.push_str(&format!(
+        "Sorteio: semente `{semente}`, {} de {} cartas em ordem de nome ({origem}).\n\n",
+        escolhidos.len(),
+        linhas.len()
+    ));
+    for (k, i) in escolhidos.iter().enumerate() {
+        let Some(l) = linhas.get(*i) else { continue };
+        md.push_str(&format!("## {}. {}\n\n", k + 1, l.name));
+        match serde_json::from_str::<CardDef>(&l.definition) {
+            Ok(d) => {
+                md.push_str(&format!(
+                    "- Tipo: `{:?}`\n- Custo: `{:?}`\n- P/T: `{:?}/{:?}`\n\n",
+                    d.type_line, d.mana_cost.symbols, d.power, d.toughness
+                ));
+                md.push_str("Oráculo:\n\n");
+                for linha in l.oracle_text.lines() {
+                    md.push_str(&format!("> {linha}\n"));
+                }
+                md.push_str("\nIR:\n\n```text\n");
+                md.push_str(&format!("abilities = {}\n", legivel(&d.abilities)));
+                md.push_str(&format!("spell_effect = {}\n", legivel(&d.spell_effect)));
+                md.push_str(&format!("spell_targets = {}\n", legivel(&d.spell_targets)));
+                md.push_str("```\n\n");
+            }
+            Err(e) => md.push_str(&format!("IR ilegível no banco: {e}\n\n")),
+        }
+    }
+    md
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn sorteio_e_reproduzivel_sem_repeticao_e_cabe_no_total() {
+        let a = sortear(500, 40, SEMENTE_PADRAO);
+        assert_eq!(a, sortear(500, 40, SEMENTE_PADRAO), "mesma semente, mesma amostra");
+        assert_eq!(a.len(), 40);
+        assert!(a.windows(2).all(|w| w[0] < w[1]), "ordenado e sem repetição");
+        assert_ne!(a, sortear(500, 40, SEMENTE_PADRAO + 1));
+        assert_eq!(sortear(3, 40, 1), vec![0, 1, 2], "pool menor que n: todas");
+        assert!(sortear(0, 40, 1).is_empty(), "pool vazio não trava");
+    }
+
+    #[test]
+    fn markdown_tem_oraculo_e_ir_sem_texto_de_exibicao() {
+        use mtg_core::ids::CardDefId;
+        use mtg_core::ir::{Effect, PlayerRef, TargetKind, TargetSpec, Value};
+        use mtg_core::mana::{Color, ManaCost, ManaSymbol};
+        use mtg_core::types::{CardType, Rarity, TypeLine};
+        let def = CardDef {
+            id: CardDefId(0),
+            name: "Faisca Inventada".into(),
+            mana_cost: ManaCost { symbols: vec![ManaSymbol::Colored(Color::Red)] },
+            type_line: TypeLine { types: vec![CardType::Instant], ..TypeLine::default() },
+            color_override: None,
+            power: None,
+            toughness: None,
+            loyalty: None,
+            abilities: vec![],
+            spell_effect: Some(Effect::DealDamageToPlayer { amount: Value::Const(3), player: PlayerRef::Target(0) }),
+            spell_targets: vec![TargetSpec::single(TargetKind::Player(PlayerRef::Each), "TEXTO QUE NAO PODE APARECER")],
+            oracle_text: "x".into(),
+            flavor_text: None,
+            rarity: Rarity::Common,
+            set_code: "tst".into(),
+            collector_number: "1".into(),
+            artist: None,
+            art_key: None,
+        };
+        let linha = LinhaGabarito {
+            name: "Faisca Inventada".into(),
+            oracle_text: "Faisca Inventada deals 3 damage to target player.".into(),
+            behavior_source: "forge".into(),
+            definition: serde_json::to_string(&def).unwrap(),
+            faces: false,
+        };
+        let md = markdown(std::slice::from_ref(&linha), 40, 7, "teste");
+        assert!(md.contains("## 1. Faisca Inventada"));
+        assert!(md.contains("> Faisca Inventada deals 3 damage to target player."));
+        assert!(md.contains("DealDamageToPlayer"));
+        assert!(!md.contains("TEXTO QUE NAO PODE APARECER"), "{md}");
+        assert!(!md.to_lowercase().contains("forge"), "a fonte não vaza para o auditor cego");
+        let mut ruim = linha;
+        ruim.definition = "{".into();
+        assert!(markdown(&[ruim], 1, 7, "teste").contains("IR ilegível"));
+    }
+}
