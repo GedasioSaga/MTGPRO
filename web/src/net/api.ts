@@ -465,6 +465,24 @@ export interface Printing {
   imageArtCrop: string | null
   imageNormal: string | null
   artist: string | null
+  /**
+   * `nonfoil`, `foil`, `etched`: os acabamentos em que esta impressão existe.
+   * `null` quando o catálogo foi carregado antes da coluna — "não sei", que a
+   * interface não pode confundir com "não tem". Ver `card/acabamento.ts`.
+   */
+  finishes: readonly string[] | null
+  /** `promo_types` do Scryfall; é aqui que mora o foil especial (`galaxyfoil`…). */
+  promoTypes: readonly string[]
+}
+
+/** A lista separada por vírgula que `printings` guarda; vazia ou ausente é `null`. */
+function listaPorVirgula(value: unknown): string[] | null {
+  if (typeof value !== 'string') return null
+  const itens = value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+  return itens.length === 0 ? null : itens
 }
 
 function normalizePrinting(value: unknown): Printing | null {
@@ -484,6 +502,8 @@ function normalizePrinting(value: unknown): Printing | null {
     imageArtCrop: asNullableString(r.image_art_crop),
     imageNormal: asNullableString(r.image_normal),
     artist: asNullableString(r.artist),
+    finishes: listaPorVirgula(r.finishes),
+    promoTypes: listaPorVirgula(r.promo_types) ?? [],
   }
 }
 

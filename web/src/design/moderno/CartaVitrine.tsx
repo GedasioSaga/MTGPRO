@@ -1,8 +1,8 @@
 import { clsx } from 'clsx'
 import { motion, useSpring, useTransform } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { PointerEvent, ReactElement, SyntheticEvent } from 'react'
-import type { SpringOptions } from 'motion/react'
+import type { PointerEvent, ReactElement, ReactNode, SyntheticEvent } from 'react'
+import type { MotionValue, SpringOptions } from 'motion/react'
 import {
   ALTURA_NATIVA_CARTA,
   LARGURA_NATIVA_CARTA,
@@ -17,6 +17,12 @@ import { useMovimentoReduzido } from './useMovimentoReduzido'
 const PERSPECTIVA = 1000
 /** Quanto o reflexo anda dentro da carta, em % do próprio tamanho. */
 const CURSO_REFLEXO = 22
+/**
+ * Quanto anda a luz de uma camada encaixada (`renderCamada`), em % do próprio
+ * tamanho. Menor que o do reflexo porque a camada é 180% da carta, não 200%:
+ * 12% dela são ~22% da carta, o mesmo curso que o olho vê no reflexo.
+ */
+const CURSO_CAMADA = 12
 
 /**
  * Amortecimento crítico (24 ≈ 2·√(200·0,7)): a carta segue o ponteiro com um
@@ -42,6 +48,13 @@ export interface CartaVitrineProps {
   /** `eager` para a carta que aparece na abertura. Padrão `lazy`. */
   carregamento?: 'lazy' | 'eager'
   className?: string
+  /**
+   * Camada desenhada por cima da imagem, dentro da carta inclinada — o brilho
+   * de uma carta foil, por exemplo. Recebe o `transform` de uma luz que segue
+   * o ponteiro com a mesma mola do reflexo (parado no centro sem ponteiro ou
+   * com movimento reduzido). A vitrine não sabe o que é a camada.
+   */
+  renderCamada?: (transformDaLuz: MotionValue<string>) => ReactNode
 }
 
 interface Natural {
@@ -73,6 +86,7 @@ export function CartaVitrine({
   grausMax = 8,
   carregamento = 'lazy',
   className,
+  renderCamada,
 }: CartaVitrineProps): ReactElement {
   const reduzido = useMovimentoReduzido()
   const interativa = inclinar && !reduzido
@@ -112,6 +126,11 @@ export function CartaVitrine({
   })
   const transformReflexo = useTransform(
     () => `translate3d(${brilhoX.get() * CURSO_REFLEXO}%, ${brilhoY.get() * CURSO_REFLEXO}%, 0)`,
+  )
+  // A luz da camada anda no sentido OPOSTO ao do reflexo: o reflexo é a luz
+  // que bate, o brilho do foil é o que a superfície devolve ao inclinar.
+  const transformCamada = useTransform(
+    () => `translate3d(${-brilhoX.get() * CURSO_CAMADA}%, ${-brilhoY.get() * CURSO_CAMADA}%, 0)`,
   )
 
   // Movimento reduzido ligado no meio do hover: a carta volta reta na hora.
@@ -175,6 +194,7 @@ export function CartaVitrine({
           onError={() => setFalhou(src)}
         />
       )}
+      {renderCamada !== undefined && !quebrada ? renderCamada(transformCamada) : null}
       {interativa && !quebrada ? (
         <span className="mod-carta__reflexo" aria-hidden="true">
           <motion.span

@@ -95,10 +95,30 @@
   min-height: 0;
 }
 
+/* Coluna: a carta em cima (cede altura em janela baixa) e, quando a impressão
+   tem mais de um acabamento, os chips para ver cada um logo embaixo. */
 .ficha__arte {
   display: flex;
+  flex-direction: column;
   flex-shrink: 0;
   align-items: flex-start;
+  gap: 14px;
+}
+
+/* A casca da imagem existe para o brilho do foil cobrir EXATAMENTE a carta:
+   `position: relative` dá a caixa à camada, e o raio é o da imagem. */
+.ficha__carta {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  border-radius: var(--mod-raio-carta);
+}
+
+.ficha__acabamento {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 340px;
 }
 
 /* 340 px de largura, abaixo do nativo de 488 (`normal` do Scryfall): a arte

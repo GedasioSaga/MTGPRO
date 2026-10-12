@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { fetchPrintings } from '../../net/api'
 import type { Printing, PrintingSet } from '../../net/api'
+import { AmostraDeFoil } from './CamadaFoil'
 import { SimboloDeColecao } from './SimboloDeColecao'
+import { acabamentoQueDestaca, opcoesDeAcabamento } from './acabamento'
 import { impressaoEmDestaque } from './impressaoEmDestaque'
 import './galeriaDeImpressoes.css'
 
@@ -48,6 +50,12 @@ export interface GaleriaDeImpressoesProps {
   onEscolher: (impressao: Printing) => void
   opcaoPadrao?: OpcaoPadrao
   variante?: VarianteDaGaleria
+  /**
+   * A impressão em destaque mudou (ou deixou de existir no recorte). É como
+   * quem monta a galeria fica sabendo o OBJETO da impressão — e com ele os
+   * acabamentos dela — quando só tem o id guardado. Passe uma função estável.
+   */
+  onDestaque?: (impressao: Printing | null) => void
 }
 
 /**
@@ -80,6 +88,7 @@ export function GaleriaDeImpressoes({
   onEscolher,
   opcaoPadrao,
   variante = 'coluna',
+  onDestaque,
 }: GaleriaDeImpressoesProps): ReactElement {
   const [impressoes, setImpressoes] = useState<readonly Printing[]>([])
   const [colecoes, setColecoes] = useState<readonly PrintingSet[]>([])
@@ -121,6 +130,22 @@ export function GaleriaDeImpressoes({
 
   const painel = variante === 'painel'
 
+  // Sem ladrilho de padrão não existe "nenhuma escolhida": a destacada é a que
+  // a carta está mostrando, e é dela que a linha de metadados fala. Calculada
+  // antes dos estados de carregando e erro porque quem ouve `onDestaque`
+  // precisa saber também quando ela deixou de existir.
+  const atual = impressaoEmDestaque({
+    impressoes,
+    selecionadaId,
+    lembrada,
+    imagemExibida,
+    temOpcaoPadrao: opcaoPadrao !== undefined,
+  })
+
+  useEffect(() => {
+    onDestaque?.(atual)
+  }, [atual, onDestaque])
+
   if (estado === 'falhou') {
     return (
       <p className="galeria__estado galeria__estado--erro">
@@ -159,15 +184,6 @@ export function GaleriaDeImpressoes({
 
   const totalGeral = colecoes.reduce((soma, c) => soma + c.count, 0)
   const selecionada = colecoes.find((c) => c.setCode === colecao) ?? null
-  // Sem ladrilho de padrão não existe "nenhuma escolhida": a destacada é a que
-  // a carta está mostrando, e é dela que a linha de metadados fala.
-  const atual = impressaoEmDestaque({
-    impressoes,
-    selecionadaId,
-    lembrada,
-    imagemExibida,
-    temOpcaoPadrao: opcaoPadrao !== undefined,
-  })
   const busca = filtro.trim().toLowerCase()
   const visiveis =
     busca.length === 0
@@ -264,6 +280,10 @@ export function GaleriaDeImpressoes({
         ) : null}
         {impressoes.map((p) => {
           const ativa = atual !== null && p.printingId === atual.printingId
+          // Foil especial ou etched marcam o ladrilho: é o que deixa achar o
+          // galaxy de uma carta sem abrir impressão por impressão.
+          const destaque = acabamentoQueDestaca(opcoesDeAcabamento(p.finishes, p.promoTypes))
+          const sufixo = destaque === null ? '' : ` · ${destaque.rotulo}`
           return (
             <button
               key={p.printingId}
@@ -272,14 +292,14 @@ export function GaleriaDeImpressoes({
                 setLembrada(p)
                 onEscolher(p)
               }}
-              title={`${p.setName || p.setCode}${p.artist !== null ? ` — ${p.artist}` : ''}`}
+              title={`${p.setName || p.setCode}${p.artist !== null ? ` — ${p.artist}` : ''}${sufixo}`}
               aria-pressed={ativa}
-              className={CLASSE_DO_LADRILHO}
+              className={clsx(CLASSE_DO_LADRILHO, destaque !== null && 'foil-gatilho')}
             >
               {p.imageArtCrop !== null ? (
                 <img
                   src={p.imageArtCrop}
-                  alt={`${p.name} — ${p.setName || p.setCode}`}
+                  alt={`${p.name} — ${p.setName || p.setCode}${sufixo}`}
                   loading="lazy"
                   decoding="async"
                   draggable={false}
@@ -288,7 +308,10 @@ export function GaleriaDeImpressoes({
               ) : (
                 <span className="galeria__arte-vazia">sem arte</span>
               )}
-              <span className="galeria__arte-legenda">{p.setCode}</span>
+              <span className="galeria__arte-legenda">
+                {p.setCode}
+                {destaque !== null ? <AmostraDeFoil acabamento={destaque.id} /> : null}
+              </span>
             </button>
           )
         })}

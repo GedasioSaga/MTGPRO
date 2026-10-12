@@ -69,6 +69,56 @@ test('JSON ilegível vai para o resgate antes de ser substituído', () => {
   assert.equal(m.dados[CHAVE_DE_RESGATE], '{isto não é json')
 })
 
+/** Uma entrada como o editor grava, com o mínimo que a leitura exige. */
+function entradaCrua(nome: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    carta: { chave: nome.toLowerCase(), nome },
+    quantidade: 1,
+    printingId: null,
+    imagemEscolhida: null,
+    ...extra,
+  }
+}
+
+test('acabamento escolhido volta da leitura; id desconhecido vira normal', () => {
+  const cru = {
+    a: {
+      id: 'a',
+      nome: 'a',
+      formato: 'modern',
+      principal: [
+        entradaCrua('Sol Ring', { printingId: 'p1', acabamento: 'galaxyfoil' }),
+        entradaCrua('Dark Ritual', { acabamento: 'foil-de-mentira' }),
+      ],
+      reserva: [],
+      comandante: null,
+      atualizadoEm: '2026-10-12T00:00:00Z',
+    },
+  }
+  const m = memoria({ [CHAVE]: JSON.stringify(cru) })
+  const [lido] = listarBaralhos(m)
+  assert.equal(lido.principal[0].acabamento, 'galaxyfoil')
+  assert.equal(lido.principal[1].acabamento, null)
+})
+
+test('baralho salvo antes do acabamento continua abrindo, sem brilho', () => {
+  const cru = {
+    velho: {
+      id: 'velho',
+      nome: 'velho',
+      formato: 'modern',
+      principal: [entradaCrua('Lightning Bolt')],
+      reserva: [],
+      comandante: null,
+      atualizadoEm: '2026-01-01T00:00:00Z',
+    },
+  }
+  const m = memoria({ [CHAVE]: JSON.stringify(cru) })
+  const [lido] = listarBaralhos(m)
+  assert.equal(lido.principal.length, 1)
+  assert.equal(lido.principal[0].acabamento, null)
+})
+
 test('sem armazenamento, gravar devolve erro em vez de lançar', () => {
   const resultado = salvarBaralho(baralho('a', '2026-01-01T00:00:00Z'), null)
   assert.equal(resultado.ok, false)

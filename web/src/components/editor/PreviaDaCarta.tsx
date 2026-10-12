@@ -2,8 +2,10 @@ import { clsx } from 'clsx'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement, RefObject } from 'react'
 import { CartaVitrine, Pilula } from '../../design/moderno'
+import { AmostraDeFoil, CamadaFoil } from '../card/CamadaFoil'
 import { Card } from '../card/Card'
 import { ManaCost } from '../card/ManaCost'
+import { opcaoDoAcabamento } from '../card/acabamento'
 import { TextoComSimbolos } from '../card/TextoComSimbolos'
 import { toCardView } from '../hud/CardBrowser'
 import type { CartaDaPrevia, GeometriaDaPrevia } from './editorVisual'
@@ -143,6 +145,10 @@ function ImagemDaCarta({ carta, geometria }: ImagemDaCartaProps): ReactElement {
           largura={geometria.largura}
           carregamento="eager"
           grausMax={7}
+          className={(carta.acabamento ?? null) !== null ? 'foil-gatilho' : undefined}
+          renderCamada={(luz) => (
+            <CamadaFoil acabamento={carta.acabamento} contexto="ponteiro" transformDaLuz={luz} />
+          )}
         />
       )}
     </div>
@@ -204,6 +210,7 @@ function CartaDesenhada({ carta, geometria }: ImagemDaCartaProps): ReactElement 
 function TextoDaCarta({ carta }: { carta: CartaDaPrevia }): ReactElement {
   const apoio = linhaDeApoioDaPrevia(carta)
   const pt = poderEResistencia(carta)
+  const acabamento = opcaoDoAcabamento(carta.acabamento ?? null)
   const temRegras = carta.oracleText.trim().length > 0
 
   return (
@@ -233,6 +240,12 @@ function TextoDaCarta({ carta }: { carta: CartaDaPrevia }): ReactElement {
           ) : (
             <Pilula ponto>Sem regras</Pilula>
           )}
+          {acabamento.estilo !== null ? (
+            <Pilula className="foil-gatilho editor-previa__acabamento">
+              <AmostraDeFoil acabamento={carta.acabamento} />
+              {acabamento.rotulo}
+            </Pilula>
+          ) : null}
           {pt !== null ? (
             <span className="mod-numero editor-previa__pt" aria-label={`Poder e resistência ${pt}`}>
               {pt}

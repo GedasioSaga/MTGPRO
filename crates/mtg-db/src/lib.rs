@@ -231,6 +231,18 @@ pub struct Printing {
     pub image_art_crop: Option<String>,
     pub image_normal: Option<String>,
     pub artist: Option<String>,
+    /// Acabamentos em que esta impressão EXISTE no papel, na ordem do Scryfall:
+    /// `nonfoil`, `foil`, `etched`, separados por vírgula. É o que a interface
+    /// oferece na troca de arte — oferecer um foil que a impressão nunca teve
+    /// seria inventar carta. `None` em banco carregado antes desta coluna (a
+    /// interface trata como "não sei", não como "não tem").
+    pub finishes: Option<String>,
+    /// `promo_types` do Scryfall, separados por vírgula. Além de promo de
+    /// evento, é AQUI que o Scryfall diz qual é o foil especial da impressão
+    /// (`galaxyfoil`, `surgefoil`, `textured`…): o `foil` de `finishes` de uma
+    /// impressão `galaxyfoil` É o galaxy foil. Vai cru porque o mapa de tipo
+    /// para estilo é decisão visual do cliente, não do catálogo.
+    pub promo_types: Option<String>,
 }
 
 /// Uma coleção onde a carta saiu, e quantas impressões ela tem lá.
@@ -395,6 +407,7 @@ impl CardStore {
             "#,
         )?;
         self.add_import_columns()?;
+        self.add_printing_columns()?;
         // Índices criados depois das colunas — `oracle_id` e `playable` só
         // existem a partir de `add_import_columns`.
         self.conn.execute_batch(
@@ -467,6 +480,26 @@ impl CardStore {
             // externa — não há caminho de injeção aqui, e DDL do SQLite não
             // aceita placeholder para identificador.
             self.conn.execute_batch(&format!("ALTER TABLE cards ADD COLUMN {name} {decl}"))?;
+        }
+        Ok(())
+    }
+
+    /// Colunas acrescentadas a `printings` depois da primeira carga.
+    ///
+    /// Mesmo cuidado de `add_import_columns`: filtra pelo que `PRAGMA
+    /// table_info` já reporta, porque `ADD COLUMN` repetido é erro no SQLite.
+    /// Linhas antigas ficam com `NULL` até a próxima `mtg-import printings`, e
+    /// `NULL` aqui quer dizer "o catálogo não sabe", nunca "não existe".
+    fn add_printing_columns(&self) -> Result<(), DbError> {
+        const COLUMNS: [(&str, &str); 2] = [("finishes", "TEXT"), ("promo_types", "TEXT")];
+        let existing = self.column_names("printings")?;
+        for (name, decl) in COLUMNS {
+            if existing.iter().any(|c| c == name) {
+                continue;
+            }
+            // Literais desta constante, nunca entrada externa (ver
+            // `add_import_columns`).
+            self.conn.execute_batch(&format!("ALTER TABLE printings ADD COLUMN {name} {decl}"))?;
         }
         Ok(())
     }
@@ -867,8 +900,9 @@ impl CardStore {
             let mut stmt = tx.prepare(
                 "INSERT OR REPLACE INTO printings
                  (printing_id, oracle_id, name, set_code, set_name, collector_num,
-                  released_at, frame_effects, promo, image_art_crop, image_normal, artist)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                  released_at, frame_effects, promo, image_art_crop, image_normal, artist,
+                  finishes, promo_types)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             )?;
             for p in printings {
                 stmt.execute(params![
@@ -884,6 +918,8 @@ impl CardStore {
                     p.image_art_crop,
                     p.image_normal,
                     p.artist,
+                    p.finishes,
+                    p.promo_types,
                 ])?;
                 gravados += 1;
             }
@@ -922,7 +958,8 @@ impl CardStore {
     ) -> Result<PrintingPage, DbError> {
         const COLUNAS: &str =
             "printing_id, oracle_id, name, set_code, set_name, collector_num, \
-             released_at, frame_effects, promo, image_art_crop, image_normal, artist";
+             released_at, frame_effects, promo, image_art_crop, image_normal, artist, \
+             finishes, promo_types";
         // `?3` é o recorte por coleção e `NULL` desliga o recorte, então a mesma
         // consulta serve à galeria inteira e a uma coleção só. `NOCASE` porque
         // o código chega por URL: o Scryfall escreve `lea`, o banco guarda
@@ -955,6 +992,8 @@ impl CardStore {
                 image_art_crop: row.get(9)?,
                 image_normal: row.get(10)?,
                 artist: row.get(11)?,
+                finishes: row.get(12)?,
+                promo_types: row.get(13)?,
             })
         };
 
@@ -2219,7 +2258,59 @@ mod tests {
             image_art_crop: Some(format!("https://exemplo/{id}.jpg")),
             image_normal: Some(format!("https://exemplo/{id}-n.jpg")),
             artist: Some("Artista".to_string()),
+            finishes: None,
+            promo_types: None,
         }
+    }
+
+    #[test]
+    fn acabamentos_e_tipos_de_promo_voltam_como_foram_gravados() {
+        // É o par que diz que foil a impressão tem de verdade: sem `promo_types`
+        // o `foil` de uma galaxy foil seria só "foil".
+        let mut store = CardStore::open_in_memory().expect("abrir banco em memória");
+        let mut galaxy = impressao("g1", Some("orc-1"), "Scavenger Grounds", "EOS", "2025-08-01");
+        galaxy.finishes = Some("foil".to_string());
+        galaxy.promo_types = Some("boosterfun,galaxyfoil".to_string());
+        let comum = impressao("c1", Some("orc-1"), "Scavenger Grounds", "HOU", "2017-07-14");
+        store.import_printings(&[galaxy, comum]).expect("gravar");
+
+        let achadas = store.printings_for(Some("orc-1"), "Scavenger Grounds", None, 10).expect("consultar").items;
+        let g = achadas.iter().find(|p| p.printing_id == "g1").expect("galaxy volta");
+        assert_eq!(g.finishes.as_deref(), Some("foil"));
+        assert_eq!(g.promo_types.as_deref(), Some("boosterfun,galaxyfoil"));
+        let c = achadas.iter().find(|p| p.printing_id == "c1").expect("comum volta");
+        assert_eq!(c.finishes, None, "sem dado é None, não string vazia");
+        assert_eq!(c.promo_types, None);
+    }
+
+    #[test]
+    fn banco_antigo_sem_colunas_de_acabamento_migra_sem_perder_impressao() {
+        // Banco de antes desta coluna: `printings` sem `finishes`/`promo_types`.
+        // A migração acrescenta as duas, a linha antiga sobrevive com NULL, e
+        // migrar de novo não tenta acrescentar coluna duplicada.
+        let conn = Connection::open_in_memory().expect("abrir");
+        conn.execute_batch(
+            "CREATE TABLE printings (
+                printing_id TEXT PRIMARY KEY, oracle_id TEXT, name TEXT NOT NULL,
+                set_code TEXT NOT NULL, set_name TEXT NOT NULL, collector_num TEXT NOT NULL,
+                released_at TEXT, frame_effects TEXT, promo INTEGER NOT NULL DEFAULT 0,
+                image_art_crop TEXT, image_normal TEXT, artist TEXT
+             );
+             INSERT INTO printings (printing_id, oracle_id, name, set_code, set_name, collector_num)
+             VALUES ('velha', 'orc-1', 'Dark Ritual', 'LEA', 'Alpha', '1');",
+        )
+        .expect("banco antigo");
+        let store = CardStore { conn };
+        store.init_connection().expect("conexão");
+        store.migrate().expect("primeira migração");
+        store.migrate().expect("segunda migração é idempotente");
+
+        let colunas = store.column_names("printings").expect("colunas");
+        assert!(colunas.iter().any(|c| c == "finishes"));
+        assert!(colunas.iter().any(|c| c == "promo_types"));
+        let achadas = store.printings_for(Some("orc-1"), "Dark Ritual", None, 10).expect("consultar").items;
+        assert_eq!(achadas.len(), 1, "a impressão antiga sobreviveu");
+        assert_eq!(achadas[0].finishes, None);
     }
 
     #[test]

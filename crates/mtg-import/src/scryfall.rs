@@ -441,6 +441,12 @@ pub struct ScryfallCard {
     pub frame_effects: Option<Vec<String>>,
     #[serde(default)]
     pub promo: Option<bool>,
+    /// `nonfoil`, `foil`, `etched`: os acabamentos em que a impressão existe.
+    #[serde(default)]
+    pub finishes: Option<Vec<String>>,
+    /// Tipos de promo — inclusive o foil especial (`galaxyfoil`, `surgefoil`…).
+    #[serde(default)]
+    pub promo_types: Option<Vec<String>>,
     #[serde(default)]
     pub mana_cost: Option<String>,
     #[serde(default)]
@@ -876,6 +882,29 @@ mod tests {
 
         let paper: PaperOracles = ["tundra-oid".to_string()].into_iter().collect();
         assert_eq!(reject_reason(&tundra, Some(&paper)), None);
+    }
+
+    /// Recorte real do `default_cards` (Scavenger Grounds, EOS): o foil desta
+    /// impressão é galaxy foil, e só `promo_types` diz isso — `finishes` diz
+    /// apenas "foil".
+    #[test]
+    fn finishes_and_promo_types_are_read_from_the_bulk() {
+        let galaxy: ScryfallCard = serde_json::from_str(
+            r#"{"id":"g1","name":"Scavenger Grounds","finishes":["foil"],
+                "promo_types":["boosterfun","galaxyfoil"]}"#,
+        )
+        .expect("desserializar");
+        assert_eq!(galaxy.finishes.as_deref(), Some(&["foil".to_string()][..]));
+        assert_eq!(
+            galaxy.promo_types.as_deref(),
+            Some(&["boosterfun".to_string(), "galaxyfoil".to_string()][..])
+        );
+
+        // Linha sem os campos (ficha antiga, bulk de outro formato) não pode
+        // derrubar a carga: os dois ficam `None`.
+        let antiga: ScryfallCard = serde_json::from_str(r#"{"id":"x","name":"X"}"#).expect("desserializar");
+        assert_eq!(antiga.finishes, None);
+        assert_eq!(antiga.promo_types, None);
     }
 
     /// A outra metade: o conjunto não pode virar um "aceita tudo". Alchemy só

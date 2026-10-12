@@ -22,6 +22,7 @@ import {
   baralhoVazio,
   chaveDaCarta,
   copiasNoBaralho,
+  escolherAcabamento,
   escolherImpressao,
   mover,
   remover,
@@ -244,8 +245,10 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
   const focarDaBusca = useCallback((carta: CardSummary | null) => {
     setFoco((atual) => proximaCartaEmFoco(atual, carta === null ? null : deResumo(carta)))
   }, [])
-  const focarDoBaralho = useCallback((carta: CartaCatalogo | null) => {
-    setFoco((atual) => proximaCartaEmFoco(atual, carta === null ? null : deCatalogo(carta)))
+  // Do baralho a prévia leva a arte e o acabamento escolhidos — é a carta como
+  // ela vai para a mesa, não a do catálogo.
+  const focarDoBaralho = useCallback((carta: CartaCatalogo | null, entrada?: EntradaDeck) => {
+    setFoco((atual) => proximaCartaEmFoco(atual, carta === null ? null : deCatalogo(carta, entrada)))
   }, [])
 
   const fecharSobreposicao = useCallback(() => setSobreposicao({ tipo: 'nenhuma' }), [])
@@ -463,12 +466,16 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
           <TrocaDeArte
             key="arte"
             entrada={arte.entrada}
-            onEscolher={(printingId, imagem) => {
+            // Os dois gravam e nenhum fecha: o acabamento só pode ser escolhido
+            // depois da impressão, então o modal fica até o "Fechar" ou o Esc.
+            onEscolher={(printingId, imagem, acabamento) =>
               alterar((atual) =>
-                escolherImpressao(atual, arte.zona, arte.entrada.carta.chave, printingId, imagem),
+                escolherImpressao(atual, arte.zona, arte.entrada.carta.chave, printingId, imagem, acabamento),
               )
-              fecharSobreposicao()
-            }}
+            }
+            onEscolherAcabamento={(acabamento) =>
+              alterar((atual) => escolherAcabamento(atual, arte.zona, arte.entrada.carta.chave, acabamento))
+            }
             onFechar={fecharSobreposicao}
           />
         ) : null}

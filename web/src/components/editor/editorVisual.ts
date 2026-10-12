@@ -8,7 +8,8 @@
  */
 
 import type { CardSummary } from '../../net/api'
-import type { CartaCatalogo, TipoContado } from './deckModel'
+import type { Acabamento } from '../card/acabamento'
+import type { CartaCatalogo, EntradaDeck, TipoContado } from './deckModel'
 import {
   ALTURA_NATIVA_CARTA,
   LARGURA_NATIVA_CARTA,
@@ -47,6 +48,8 @@ export interface CartaDaPrevia {
   imageNormal: string | null
   playable: boolean
   unsupportedReason: string | null
+  /** Acabamento escolhido no baralho; ausente para carta da busca (catálogo). */
+  acabamento?: Acabamento | null
 }
 
 export function deResumo(c: CardSummary): CartaDaPrevia {
@@ -69,7 +72,12 @@ export function deResumo(c: CardSummary): CartaDaPrevia {
   }
 }
 
-export function deCatalogo(c: CartaCatalogo): CartaDaPrevia {
+/**
+ * A carta do baralho na prévia. Com a `entrada`, a arte escolhida vence a do
+ * catálogo e o acabamento vem junto: quem trocou a arte quer VER a arte que
+ * escolheu, e a prévia é o único lugar grande o bastante para ver o brilho.
+ */
+export function deCatalogo(c: CartaCatalogo, entrada?: Pick<EntradaDeck, 'imagemEscolhida' | 'acabamento'>): CartaDaPrevia {
   return {
     oracleId: c.oracleId,
     nome: c.nome,
@@ -85,9 +93,12 @@ export function deCatalogo(c: CartaCatalogo): CartaDaPrevia {
     power: c.power ?? null,
     toughness: c.toughness ?? null,
     imageArtCrop: c.imageArtCrop,
-    imageNormal: c.imageNormal,
+    imageNormal: entrada?.imagemEscolhida ?? c.imageNormal,
     playable: c.playable,
     unsupportedReason: c.unsupportedReason,
+    // Sem a entrada o campo nem existe: ausente já é "sem acabamento", e a
+    // carta do baralho fica igual à da busca campo a campo.
+    ...(entrada === undefined ? {} : { acabamento: entrada.acabamento ?? null }),
   }
 }
 

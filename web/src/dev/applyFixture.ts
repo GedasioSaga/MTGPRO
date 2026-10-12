@@ -16,6 +16,13 @@ import { useMatchStore } from '../state/matchStore'
 import { fixtureFromLocation } from './fixtureMatch'
 import { indexCards } from '../components/forge/matchState'
 import { SKIN } from '../components/forge/skin'
+import { normalizarAcabamento } from '../components/card/acabamento'
+import { definirVisualDeFixture } from '../components/card/useVisualDaCarta'
+import { chaveDoNome, visualDaCarta } from '../components/card/visualNaMesa'
+import type { VisualDaCarta } from '../components/card/visualNaMesa'
+
+/** O assento do jogador local nas fixtures (`LOCAL` em `fixtureMatch.ts`). */
+const ASSENTO_LOCAL = 0
 
 /** A fixture pedida nesta sessão, ou `null`. Lida uma vez. */
 export const FIXTURE = typeof window === 'undefined'
@@ -30,18 +37,60 @@ if (FIXTURE !== null) {
   // fica atrás do `?fixture=`, então nunca aparece para quem joga.
   ;(window as unknown as { __FORGE_SKIN__: typeof SKIN }).__FORGE_SKIN__ = SKIN
 
-  useMatchStore.setState({
-    view: FIXTURE,
-    cards: indexCards(FIXTURE.cards),
-    playerNames: FIXTURE.players.map((p) => p.name),
-    // `connection: 'live'` e `playing: false` juntos: a mesa está em cena
-    // (senão a tela de abertura cobriria tudo, porque ela aparece com
-    // `connection === 'idle'`) e parada (senão a animação andaria e cada
-    // captura pegaria um quadro diferente).
-    connection: 'live',
-    playing: false,
-    offline: true,
-    outcome: FIXTURE.outcome,
-    turnsPlayed: FIXTURE.turn,
+  const mesa = FIXTURE
+  const aplicar = (): void =>
+    useMatchStore.setState({
+      view: mesa,
+      cards: indexCards(mesa.cards),
+      playerNames: mesa.players.map((p) => p.name),
+      // `connection: 'live'` e `playing: false` juntos: a mesa está em cena
+      // (senão a tela de abertura cobriria tudo, porque ela aparece com
+      // `connection === 'idle'`) e parada (senão a animação andaria e cada
+      // captura pegaria um quadro diferente).
+      connection: 'live',
+      playing: false,
+      offline: true,
+      outcome: mesa.outcome,
+      turnsPlayed: mesa.turn,
+    })
+  aplicar()
+
+  // Em desenvolvimento o `StrictMode` monta, desmonta e remonta cada efeito, e
+  // a desmontagem do `MatchScreen` chama `teardown` — que zera a store e
+  // apagava a mesa congelada antes do primeiro quadro (a URL caía no lobby).
+  // Reaplica UMA vez e para de ouvir: sair da mesa depois disso continua
+  // levando ao menu, como sempre.
+  const pararDeOuvir = useMatchStore.subscribe((estado) => {
+    if (estado.view !== null) return
+    pararDeOuvir()
+    aplicar()
   })
+
+  // `&foil=galaxyfoil` (ou qualquer acabamento de `card/acabamento.ts`): todas
+  // as cartas do jogador local ficam com esse acabamento. A mesa congelada não
+  // tem baralho do Editor de onde tirar a escolha, e medir a fluidez da mesa
+  // com foil (mão de 7, campo cheio) precisa de uma mesa que não mude.
+  //
+  // `&foilEstresse=1` passa por cima da regra e põe o acabamento em TODA carta
+  // visível, de todo jogador, fichas inclusive: é a mesa mais cara possível,
+  // muito além da mão de 7 e do campo de 10 que o jogador de fato terá.
+  const parametros = new URLSearchParams(window.location.search)
+  const foil = normalizarAcabamento(parametros.get('foil'))
+  if (foil !== null) {
+    const estresse = parametros.get('foilEstresse') === '1'
+    const porNome = new Map<string, VisualDaCarta>()
+    for (const carta of FIXTURE.cards) {
+      if (carta.owner === ASSENTO_LOCAL && carta.name !== null) {
+        porNome.set(chaveDoNome(carta.name), { imagem: null, acabamento: foil })
+      }
+    }
+    const regra = { dono: ASSENTO_LOCAL, porNome }
+    definirVisualDeFixture((carta) =>
+      estresse
+        ? carta.name === null || carta.faceDown
+          ? null
+          : { imagem: null, acabamento: foil }
+        : visualDaCarta(regra, carta),
+    )
+  }
 }

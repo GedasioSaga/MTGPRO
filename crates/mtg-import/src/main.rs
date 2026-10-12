@@ -667,6 +667,13 @@ fn imagem_https(url: Option<&str>) -> Option<String> {
     url.filter(|u| u.starts_with("https://")).map(str::to_string)
 }
 
+/// Lista do Scryfall na forma que `printings` guarda: separada por vírgula, e
+/// `None` quando vem vazia ou ausente — lista vazia gravada como `""` faria a
+/// interface ler "existe, mas sem acabamento nenhum", que é outra afirmação.
+fn lista_em_texto(lista: Option<&[String]>) -> Option<String> {
+    lista.filter(|v| !v.is_empty()).map(|v| v.join(","))
+}
+
 /// `mtg-import printings` — carrega as artes e edições.
 ///
 /// Separado de `sync` de propósito, e a separação é a decisão inteira: `sync`
@@ -768,11 +775,13 @@ fn printings(mut args: SyncArgs) -> Result<(), ImportError> {
             set_name: card.set_name.clone().unwrap_or_default(),
             collector_num: card.collector_number.clone().unwrap_or_default(),
             released_at: card.released_at.clone(),
-            frame_effects: card.frame_effects.as_ref().filter(|v| !v.is_empty()).map(|v| v.join(",")),
+            frame_effects: lista_em_texto(card.frame_effects.as_deref()),
             promo: card.promo.unwrap_or(false),
             image_art_crop: art_crop,
             image_normal: normal,
             artist: card.effective_artist().map(str::to_string),
+            finishes: lista_em_texto(card.finishes.as_deref()),
+            promo_types: lista_em_texto(card.promo_types.as_deref()),
         })?;
     }
     store.flush_printings()?;
