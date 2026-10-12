@@ -7,3 +7,5 @@
 # Lote 1 (12/10/2026): as 14 divergências da Fase 1 eram bugs do compilador de oráculo (Blood Pact, Harrowing Journey, Painful Lesson,
 # Kiss of the Amesha, Vault Plunderer, Broken Wings, Return to the Earth, Make Your Move, Lava Axe, Acolyte of Aclazotz, Ahriman,
 # Thraxodemon, Slagdrill Scrapper, Ice Cream Kitty). Foram consertados no compilador e as linhas saíram daqui: as cartas passaram a ser IGUAIS no N1.
+Caltrops	T:Attacks	forge-certo	2026-10-12	o compilador causa o dano na propria Caltrops (SelfObject); o oraculo manda causar no atacante (it = a criatura que ataca), como o Forge
+Radiant Essence	Cond:IsPresent	tradutor-errado	2026-10-12	o script do Forge pede criatura preta do oponente (Creature.OppCtrl+Black); o oraculo diz permanente preto

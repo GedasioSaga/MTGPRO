@@ -5,7 +5,8 @@
 //! |---|---|
 //! | `Moved` + `DB$ Tap ETB$ True` | `Replacement(EntersTapped)`, efeito `Nothing` |
 //! | idem + `ConditionPresent$ X ConditionCompare$ EQ0` | `Replacement(EntersTappedUnless(existe X))` |
-//! | `Untap` da própria no seu passo de desvirar | `Static(IsSelf, DoesNotUntap)` |
+//! | `Untap` no passo de desvirar do controlador | `Static(sel, DoesNotUntap)` |
+//! | `DamageDone` com `Prevent$ True` | `Static(sel, PreventAllDamage/Combat/Noncombat)` |
 //! | `Counter` da própria mágica, `Layer$ CantHappen` | `Keyword(CantBeCountered)` |
 //!
 //! "~ enters tapped" (CR 614.1c) é `R:Event$ Moved | ValidCard$ Card.Self |
@@ -14,13 +15,14 @@
 //! últimas linhas da tabela são substituições no Forge e estática/palavra-chave
 //! no compilador — o que o motor lê é a forma do compilador.
 use mtg_core::card::{Ability, ReplacementAbility, ReplacementEvent, StaticAbility, StaticMod};
-use mtg_core::ir::{Cmp, Condition, Effect, Filter, Keyword, Selector, Value, ZoneScope};
+use mtg_core::ir::{Cmp, Condition, Effect, Keyword, Selector, Value, ZoneScope};
 
 use crate::coletor::Coletor;
 use crate::expr::carta::{self, Lugar};
 use crate::params::Params;
 use crate::recusa::Recusa;
 use crate::script::pares;
+use crate::static_;
 
 /// `e_magica`: a face é instantâneo/feitiço. Ali só "não pode ser
 /// anulada" faz sentido (vale na pilha); o resto recusa.
@@ -33,14 +35,19 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, e_magica: bool, col: &mut Cole
     let habilidade = match (evento, e_magica) {
         ("Counter", _) => {
             col.peca("R:Counter");
+            col.peca("Prop:Self");
             nao_pode_ser_anulada(&mut p)?
         }
         // A peça de `Moved` sai da SVar (entra virado / a menos que).
-        ("Moved", false) => Ability::Replacement(entra(&mut p, col)?),
+        ("Moved", false) => {
+            col.peca("Prop:Self");
+            Ability::Replacement(entra(&mut p, col)?)
+        }
         ("Untap", false) => {
             col.peca("R:Untap");
-            nao_desvira(&mut p)?
+            nao_desvira(&mut p, col)?
         }
+        ("DamageDone", false) => previne(&mut p, col)?,
         (_, true) => {
             return Err(Recusa::new(format!("R:{evento}[em mágica]"), "substituição em instantâneo/feitiço sem regra ainda")
                 .na_linha(linha))
@@ -48,8 +55,21 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, e_magica: bool, col: &mut Cole
         _ => return Err(Recusa::sem_regra(format!("R:{evento}")).na_linha(linha)),
     };
     p.exigir_tudo_consumido()?;
-    col.peca("Prop:Self");
     Ok(habilidade)
+}
+
+/// `ActiveZones$ Battlefield` é onde a substituição de um permanente vale de
+/// qualquer jeito; outra zona (cemitério, comando) recusa.
+fn zona_ativa(p: &mut Params) -> Result<(), Recusa> {
+    match p.tomar("ActiveZones") {
+        None | Some("Battlefield") => Ok(()),
+        Some(z) => Err(p.recusa("ActiveZones", format!("substituição ativa em '{z}'"))),
+    }
+}
+
+fn estatica(affects: Selector, modification: StaticMod, p: &mut Params) -> Ability {
+    let text = p.tomar("Description").unwrap_or_default().to_string();
+    Ability::Static(StaticAbility { condition: Condition::Always, affects, modification, text })
 }
 
 /// "This spell can't be countered."
@@ -62,20 +82,37 @@ fn nao_pode_ser_anulada(p: &mut Params) -> Result<Ability, Recusa> {
     Ok(Ability::Keyword(Keyword::CantBeCountered))
 }
 
-/// "~ doesn't untap during your untap step."
-fn nao_desvira(p: &mut Params) -> Result<Ability, Recusa> {
+/// "~ doesn't untap during your untap step." / "Enchanted creature doesn't
+/// untap during its controller's untap step." (`ValidStepTurnToController$
+/// You` = no passo de desvirar do controlador do objeto).
+fn nao_desvira(p: &mut Params, col: &mut Coletor) -> Result<Ability, Recusa> {
+    zona_ativa(p)?;
     let valida = p.exigir("ValidCard")?;
-    let passo = p.tomar("ValidStepTurnToController");
-    if !carta::e_a_propria(valida) || passo != Some("You") || p.tomar("Layer") != Some("CantHappen") {
-        return Err(p.recusa("ValidCard", "desvirar de outro objeto ou fora do passo de desvirar"));
+    if p.tomar("ValidStepTurnToController") != Some("You") || p.tomar("Layer") != Some("CantHappen") {
+        return Err(p.recusa("ValidStepTurnToController", "fora do passo de desvirar do próprio controlador"));
     }
-    let text = p.tomar("Description").unwrap_or_default().to_string();
-    Ok(Ability::Static(StaticAbility {
-        condition: Condition::Always,
-        affects: Selector::battlefield(Filter::IsSelf),
-        modification: StaticMod::DoesNotUntap,
-        text,
-    }))
+    let affects = static_::seletor_do_campo(valida, col)?;
+    Ok(estatica(affects, StaticMod::DoesNotUntap, p))
+}
+
+/// "Prevent all [combat|noncombat] damage that would be dealt to X." O
+/// compilador escreve como estática de prevenção (CR 615), não como
+/// substituição.
+fn previne(p: &mut Params, col: &mut Coletor) -> Result<Ability, Recusa> {
+    if p.tomar("Prevent") != Some("True") {
+        // Substituição de dano de verdade (`ReplaceWith$`): sem regra ainda.
+        return Err(Recusa::sem_regra("R:DamageDone").na_linha(p.linha()));
+    }
+    zona_ativa(p)?;
+    let affects = static_::seletor_do_campo(p.exigir("ValidTarget")?, col)?;
+    let m = match p.tomar("IsCombat") {
+        None => StaticMod::PreventAllDamage,
+        Some("True") => StaticMod::PreventCombatDamage,
+        Some("False") => StaticMod::PreventNoncombatDamage,
+        Some(v) => return Err(p.recusa("IsCombat", format!("valor '{v}'"))),
+    };
+    col.peca("R:DamageDone[Prevent]");
+    Ok(estatica(affects, m, p))
 }
 
 fn entra<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<ReplacementAbility, Recusa> {
@@ -138,6 +175,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::script::Svar;
+    use mtg_core::ir::Filter;
     use mtg_core::types::{CardType, Supertype};
     use std::collections::BTreeMap;
 
@@ -199,7 +237,37 @@ mod tests {
         assert_eq!(habilidade(anular, "", false).unwrap(), Ability::Keyword(Keyword::CantBeCountered));
         // Desvirar no passo de OUTRO jogador não é a mesma regra.
         let r = habilidade("Event$ Untap | ValidCard$ Card.Self | Layer$ CantHappen", "", false);
-        assert_eq!(r.unwrap_err().peca, "R:Untap/ValidCard");
+        assert_eq!(r.unwrap_err().peca, "R:Untap/ValidStepTurnToController");
+        let h = habilidade(
+            "Event$ Untap | ActiveZones$ Battlefield | ValidCard$ Creature.EnchantedBy | ValidStepTurnToController$ You | Layer$ CantHappen",
+            "",
+            false,
+        )
+        .unwrap();
+        let Ability::Static(s) = h else { panic!("{h:?}") };
+        assert_eq!(s.affects, Selector::battlefield(Filter::AttachedHost));
+    }
+
+    #[test]
+    fn prevencao_vira_estatica_por_tipo_de_dano() {
+        let previne = |linha: &str| match habilidade(linha, "", false).unwrap() {
+            Ability::Static(s) => (s.affects, s.modification),
+            outra => panic!("{outra:?}"),
+        };
+        let (sel, m) = previne("Event$ DamageDone | ActiveZones$ Battlefield | Prevent$ True | ValidTarget$ Card.Self");
+        assert_eq!((sel, m), (Selector::battlefield(Filter::IsSelf), StaticMod::PreventAllDamage));
+        let (sel, m) = previne(
+            "Event$ DamageDone | ActiveZones$ Battlefield | Prevent$ True | ValidTarget$ Creature.YouCtrl | IsCombat$ True",
+        );
+        assert_eq!(sel, Selector::battlefield(Filter::HasType(CardType::Creature)).yours());
+        assert_eq!(m, StaticMod::PreventCombatDamage);
+        let (_, m) = previne("Event$ DamageDone | Prevent$ True | ValidTarget$ Creature | IsCombat$ False");
+        assert_eq!(m, StaticMod::PreventNoncombatDamage);
+        // Jogador como alvo da prevenção não é objeto no campo.
+        let r = habilidade("Event$ DamageDone | Prevent$ True | ValidTarget$ You", "", false);
+        assert_eq!(r.unwrap_err().peca, "Valid:You");
+        let r = habilidade("Event$ DamageDone | ValidTarget$ Card.Self | ReplaceWith$ X", "", false);
+        assert_eq!(r.unwrap_err().peca, "R:DamageDone");
     }
 
     #[test]

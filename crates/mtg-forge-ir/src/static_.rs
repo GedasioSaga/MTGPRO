@@ -199,7 +199,7 @@ fn afetados(p: &mut Params, col: &mut Coletor) -> Result<Selector, Recusa> {
 }
 
 /// Objeto no campo: `Card.Self` é a própria, o hospede perde o tipo.
-fn seletor_do_campo(valid: &str, col: &mut Coletor) -> Result<Selector, Recusa> {
+pub(crate) fn seletor_do_campo(valid: &str, col: &mut Coletor) -> Result<Selector, Recusa> {
     if carta::e_a_propria(valid) {
         col.peca("Prop:Self");
         return Ok(Selector::battlefield(Filter::IsSelf));
