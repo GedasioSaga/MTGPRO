@@ -16,7 +16,7 @@
 //! que permite um prazo: `read` num pipe não tem timeout, `recv_timeout` tem.
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -87,6 +87,14 @@ pub enum ErroForge {
     FioQuebrado { erro: String, trecho: String },
     #[error("o motor do Forge ficou {segundos} s sem mandar nada")]
     Silencio { segundos: u64 },
+    /// O `start` citou carta que o Forge não tem. Diferente dos outros, os
+    /// nomes VÃO para a tela: vieram do baralho do próprio jogador, e sem
+    /// eles não há o que corrigir.
+    #[error("o motor do Forge não conhece {} carta(s): {}", .cartas.len(), .cartas.join(", "))]
+    CartasDesconhecidas { cartas: Vec<String> },
+    /// Não deu para escrever o `start` no stdin da JVM.
+    #[error("não consegui mandar o pedido de partida ao motor do Forge: {0}")]
+    Escrita(String),
 }
 
 impl ErroForge {
@@ -109,6 +117,8 @@ impl ErroForge {
             ErroForge::Silencio { segundos } => {
                 format!("o motor do Forge ficou {segundos} s sem responder")
             }
+            ErroForge::CartasDesconhecidas { cartas } => super::fio::tela_de_cartas_desconhecidas(cartas),
+            ErroForge::Escrita(_) => "não consegui mandar o pedido de partida ao motor do Forge".to_string(),
         }
     }
 }
@@ -541,7 +551,7 @@ impl ProcessoForge {
         match lida {
             Ok(LinhaLida::Quadro(quadro)) => match *quadro {
                 QuadroPonte::Ready(info) => Ok(info),
-                QuadroPonte::Error { message } => {
+                QuadroPonte::Error { message, .. } => {
                     // A ponte sai logo depois de um `error`; esperar um pouco
                     // deixa o stderr dela chegar à cauda.
                     self.esperar_saida(Duration::from_secs(2));
@@ -572,6 +582,20 @@ impl ProcessoForge {
             Err(RecvTimeoutError::Timeout) => Ok(Leitura::Nada),
             Err(RecvTimeoutError::Disconnected) => Ok(Leitura::Fim),
         }
+    }
+
+    /// Escreve uma linha no stdin da JVM (o `'\n'` é posto aqui) e descarrega.
+    ///
+    /// Erro aqui quase sempre é a JVM ter saído (pipe fechado). Quem chama
+    /// decide o que fazer: o motivo de verdade aparece na leitura seguinte,
+    /// que vê o `done` que já estava no pipe ou o fim do stdout.
+    pub fn escrever(&mut self, linha: &str) -> std::io::Result<()> {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stdin da JVM já fechado"));
+        };
+        stdin.write_all(linha.as_bytes())?;
+        stdin.write_all(b"\n")?;
+        stdin.flush()
     }
 
     /// O fim do stderr, pronto para anexar a uma mensagem de erro.
@@ -997,7 +1021,7 @@ mod tests {
             .into_iter()
             .map(|l| match l {
                 LinhaLida::Quadro(q) => match *q {
-                    QuadroPonte::Error { message } => message,
+                    QuadroPonte::Error { message, .. } => message,
                     outro => panic!("esperava error, veio {outro:?}"),
                 },
                 LinhaLida::Quebrada { erro, .. } => panic!("linha quebrada: {erro}"),

@@ -1,85 +1,95 @@
 //! Uma partida no motor do Forge, do `start` do cliente ao `done`.
 //!
-//! Fase 1 do plano (`data/ponte-forge/plano-motor-forge.md`, seção 9): só
-//! IA x IA. A ponte ainda não aceita `start` pelo stdin, então a JVM sobe com
-//! `--selftest`, que joga uma partida entre DOIS baralhos fixos da própria
-//! ponte (`AutoTeste.java`: "Vermelho Ágil" x "Verde Robusto"). O baralho, o
-//! formato e o bot que o cliente pediu não chegam ao Forge nesta fase — só a
-//! semente e a perspectiva de quem assiste.
+//! Fase 2 do plano (`data/ponte-forge/plano-motor-forge.md`, seção 9): duelo
+//! construído, com ou sem humano. A JVM sobe sem `--selftest`, emite `ready`,
+//! e o servidor manda o `start` pelo stdin com os baralhos REAIS dos assentos,
+//! por nome de carta (`fase0-ponte.md`, seção 7). Daí em diante:
 //!
-//! Os quadros da ponte viram os mesmos `ServerFrame` do motor MTGPRO e saem
-//! pelo mesmo canal, então `playback_loop` (`routes.rs`), o ritmo e a pausa
-//! valem do mesmo jeito.
+//! - cada linha da ponte vira o mesmo `ServerFrame` do motor MTGPRO — `ask`
+//!   vira `Choice`, `rejected` vira `Rejected`, `notice` vira `Notice` — e sai
+//!   pelo mesmo canal, então `playback_loop` (`routes.rs`) e o `PromptPanel` da
+//!   web valem do mesmo jeito;
+//! - cada resposta do humano (`Resposta`, a mesma fila do `HumanAgent`) vira
+//!   uma linha no stdin: `answer`, `attack`, `block`, `concede`, `armStop`.
+//!
+//! O Forge é a única fonte de verdade da regra: o servidor não confere índice
+//! nem par de combate, só repassa. Resposta ilegal volta como `rejected`.
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::Sender;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
-use super::fio::QuadroPonte;
+use super::fio::{AssentoPonte, ComandoPonte, LinhaPonte, QuadroPonte, StartPonte};
 use super::processo::{
     commit_do_clone, ConfigForge, ErroForge, Leitura, ProcessoForge, PRAZO_READY,
 };
+use crate::human::{Resposta, LIMITE_PADRAO};
 use crate::protocol::{EngineStatus, Perspective, SeatRequest, ServerFrame};
 
-/// Teto da partida inteira, passado à ponte (`--prazo`). Estourou: a ponte
-/// declara empate e emite `done` com `status: "prazo"`. É o padrão dela.
-const PRAZO_PARTIDA_S: u32 = 600;
+/// Teto da partida entre bots, passado à ponte (`matchTimeoutS`). Estourou:
+/// a ponte declara empate e emite `done` com `status: "prazo"`. A partida
+/// mais longa medida na Fase 0 levou 7 s; dez minutos é JVM perdida.
+const PRAZO_PARTIDA_BOTS_S: u32 = 600;
+
+/// Teto da partida com humano. Uma hora é o padrão da ponte
+/// (`PedidoDePartida.PRAZO_PARTIDA_PADRAO_S`): duelo pensado com calma cabe,
+/// e uma mesa que ninguém fecha não segura a JVM para sempre.
+const PRAZO_PARTIDA_HUMANO_S: u32 = 3_600;
 
 /// Quanto tempo sem linha nenhuma o servidor tolera antes de desistir da
-/// JVM. A IA do Forge pensa no máximo `MATCH_AI_TIMEOUT` (5 s) por decisão
-/// e a ponte emite um quadro a cada troca de prioridade; dois minutos mudo é
-/// JVM travada, não partida lenta.
+/// JVM, FORA de pergunta aberta. A IA do Forge pensa no máximo
+/// `MATCH_AI_TIMEOUT` (5 s) por decisão e a ponte emite um quadro a cada
+/// troca de prioridade; dois minutos mudo é JVM travada, não partida lenta.
+/// Com pergunta aberta a ponte fica muda esperando o humano, e a tolerância
+/// cresce pelo prazo da pergunta ([`silencio_tolerado`]).
 const PRAZO_SILENCIO: Duration = Duration::from_secs(120);
 
-/// De quanto em quanto tempo a espera por linha acorda para ver se o
-/// cliente ainda está lá.
-const TIQUE: Duration = Duration::from_millis(500);
+/// De quanto em quanto tempo a espera por linha acorda para repassar as
+/// respostas do humano e ver se o cliente ainda está lá. É a latência máxima
+/// entre o clique e a resposta chegar à JVM.
+const TIQUE: Duration = Duration::from_millis(50);
 
 /// Depois do `done`, quanto a JVM tem para sair sozinha antes de ser morta.
 const CARENCIA_FIM: Duration = Duration::from_secs(5);
 
-/// O que o servidor pede à ponte nesta fase.
+/// Perfil da IA do Forge nos assentos de bot (decisão D2 do plano: `Default`;
+/// escolha por assento no lobby só na Fase 4).
+const PERFIL_IA: &str = "Default";
+
+/// Um assento já resolvido para o Forge: nome na mesa e baralho por nome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssentoForge {
+    pub nome: String,
+    pub humano: bool,
+    pub cartas: Vec<LinhaPonte>,
+}
+
+/// O que o servidor pede à ponte: o `start` pronto e de quem é o humano.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PedidoForge {
-    /// A semente do `start`, devolvida no `init` como no motor MTGPRO.
+    /// A semente do `start` do cliente, devolvida no `init` como no motor
+    /// MTGPRO (no `start` da ponte ela vai como `long`, ver [`semente_java`]).
     pub seed: u64,
-    /// `--observador` da ponte: `espectador`, `onisciente` ou `0`/`1`.
-    pub observador: String,
+    pub start: StartPonte,
+    /// Índice do assento humano, se há.
+    pub humano: Option<usize>,
 }
 
 impl PedidoForge {
-    /// Partida entre bots vista de `perspectiva`.
-    ///
-    /// O selftest é sempre duelo, então assento 3 e 4 caem em espectador — o
-    /// erro seguro, como `Perspective::for_seat` fora da faixa: nunca mão
-    /// aberta de quem não é o observador.
-    pub fn ia_x_ia(seed: u64, perspectiva: Perspective) -> PedidoForge {
-        let observador = match perspectiva {
-            Perspective::Player0 => "0",
-            Perspective::Player1 => "1",
-            Perspective::Omniscient => "onisciente",
-            Perspective::Player2 | Perspective::Player3 | Perspective::Spectator => "espectador",
-        };
-        PedidoForge { seed, observador: observador.to_string() }
-    }
-
-    /// Valida a forma de um `start` com `engine: "forge"`.
-    ///
-    /// Recusa o que esta fase não faz, com a mensagem pronta para a tela:
-    /// humano na mesa (Fase 2) e mesa de mais de dois (Fase 4). Baralho,
-    /// formato e bot passam sem validação de legalidade de propósito — a
-    /// ponte ainda joga com os baralhos dela, e recusar um baralho que não
-    /// vai ser usado seria recusar à toa.
-    pub fn do_start(
-        seats: &[SeatRequest],
-        tem_deck_a_e_b: bool,
-        perspectiva: Perspective,
-        seed: u64,
-    ) -> Result<PedidoForge, String> {
-        if seats.iter().any(|s| s.human) {
-            return Err("Jogar contra o motor do Forge: em breve. Nesta versão o Forge só joga \
-                        partidas entre bots — tire o humano da mesa ou escolha o motor MTGPRO."
-                .to_string());
+    /// Confere o que esta fase joga ANTES de resolver baralho nenhum, com a
+    /// mensagem pronta para a tela: duelo (2 assentos), no máximo 1 humano,
+    /// formato construído. Commander e mesa de 3-4 são a Fase 4.
+    pub fn validar_mesa(seats: &[SeatRequest], tem_deck_a_e_b: bool, formato: Option<&str>) -> Result<(), String> {
+        if let Some(slug) = formato {
+            let Some(f) = mtg_cards::Format::from_slug(slug) else {
+                return Err(format!("formato desconhecido: {slug}"));
+            };
+            if f.requires_commander() {
+                return Err("Commander no motor do Forge: em breve. Nesta versão o Forge joga \
+                            duelo construído — escolha outro formato ou o motor MTGPRO."
+                    .to_string());
+            }
         }
         if seats.is_empty() && !tem_deck_a_e_b {
             return Err("start precisa de seats[] ou de deckA e deckB".to_string());
@@ -91,45 +101,89 @@ impl PedidoForge {
                 seats.len()
             ));
         }
-        Ok(PedidoForge::ia_x_ia(seed, perspectiva))
+        if seats.iter().filter(|s| s.human).count() > 1 {
+            return Err("só um assento pode ser humano: a conexão é uma só e não haveria \
+                        como saber de quem é a resposta que chega"
+                .to_string());
+        }
+        Ok(())
     }
 
-    /// Argumentos da ponte depois de `--assets`.
-    pub fn argumentos(&self) -> Vec<String> {
-        vec![
-            "--selftest".to_string(),
-            "--seed".to_string(),
-            semente_java(self.seed).to_string(),
-            "--observador".to_string(),
-            self.observador.clone(),
-            "--prazo".to_string(),
-            PRAZO_PARTIDA_S.to_string(),
-        ]
+    /// Monta o `start` da ponte a partir dos assentos resolvidos.
+    ///
+    /// Com humano na mesa, a transmissão é DELE (`observer` = o assento),
+    /// como em `build_table`: a perspectiva decide qual mão vem aberta no
+    /// `view`, e o jogador precisa ver a própria. Sem humano vale a do frame.
+    pub fn montar(assentos: Vec<AssentoForge>, perspectiva: Perspective, seed: u64) -> PedidoForge {
+        let humano = assentos.iter().position(|a| a.humano);
+        let observer = match humano {
+            Some(assento) => assento.to_string(),
+            None => observador_da_perspectiva(perspectiva).to_string(),
+        };
+        let seats = assentos
+            .into_iter()
+            .map(|a| AssentoPonte {
+                ai_profile: (!a.humano).then(|| PERFIL_IA.to_string()),
+                name: a.nome,
+                human: a.humano,
+                cards: a.cartas,
+                sideboard: Vec::new(),
+                commanders: Vec::new(),
+            })
+            .collect();
+        let start = StartPonte {
+            format: "constructed".to_string(),
+            seed: semente_java(seed),
+            timeout_ms: u64::try_from(LIMITE_PADRAO.as_millis()).unwrap_or(u64::MAX),
+            match_timeout_s: if humano.is_some() { PRAZO_PARTIDA_HUMANO_S } else { PRAZO_PARTIDA_BOTS_S },
+            observer: Some(observer),
+            seats,
+        };
+        PedidoForge { seed, start, humano }
     }
 }
 
-/// A semente é `u64` no nosso protocolo e `long` (com sinal) na ponte, que
-/// usa `Long.parseLong`. Reinterpretar os bits mantém o que importa — mesma
-/// semente, mesma partida, e sementes diferentes continuam diferentes —
-/// sem recusar a metade de cima da faixa nem truncar nada.
+/// O `observer` da ponte para uma perspectiva sem humano. Duelo: assento 3 e
+/// 4 caem em espectador — o erro seguro, como `Perspective::for_seat` fora da
+/// faixa: nunca mão aberta de quem não é o observador.
+fn observador_da_perspectiva(perspectiva: Perspective) -> &'static str {
+    match perspectiva {
+        Perspective::Player0 => "0",
+        Perspective::Player1 => "1",
+        Perspective::Omniscient => "onisciente",
+        Perspective::Player2 | Perspective::Player3 | Perspective::Spectator => "espectador",
+    }
+}
+
+/// A semente é `u64` no nosso protocolo e `long` (com sinal) na ponte.
+/// Reinterpretar os bits mantém o que importa — mesma semente, mesma
+/// partida, e sementes diferentes continuam diferentes — sem recusar a
+/// metade de cima da faixa nem truncar nada.
 fn semente_java(seed: u64) -> i64 {
     i64::from_ne_bytes(seed.to_ne_bytes())
 }
 
 /// Roda a partida com Java/jar/assets das variáveis de ambiente. Chamar de
 /// `spawn_blocking`: bloqueia até o `done`, o erro ou o cliente sair.
-pub fn run_partida_forge(pedido: PedidoForge, tx: Sender<ServerFrame>) {
+///
+/// `respostas` é a fila do assento humano (`None` sem humano na mesa).
+pub fn run_partida_forge(pedido: PedidoForge, tx: Sender<ServerFrame>, respostas: Option<Receiver<Resposta>>) {
     match ConfigForge::do_ambiente() {
-        Ok(cfg) => run_partida_com_config(&cfg, &pedido, &tx),
+        Ok(cfg) => run_partida_com_config(&cfg, &pedido, &tx, respostas.as_ref()),
         Err(motivo) => avisar_erro(&tx, &ErroForge::Indisponivel(motivo)),
     }
 }
 
 /// Como [`run_partida_forge`], com a configuração dada (o teste de
 /// integração resolve os caminhos a partir da raiz do repositório).
-pub fn run_partida_com_config(cfg: &ConfigForge, pedido: &PedidoForge, tx: &Sender<ServerFrame>) {
-    let resultado = ProcessoForge::iniciar(cfg, &pedido.argumentos())
-        .and_then(|jvm| transmitir(jvm, pedido.seed, tx, PRAZO_READY));
+pub fn run_partida_com_config(
+    cfg: &ConfigForge,
+    pedido: &PedidoForge,
+    tx: &Sender<ServerFrame>,
+    respostas: Option<&Receiver<Resposta>>,
+) {
+    let resultado =
+        ProcessoForge::iniciar(cfg, &[]).and_then(|jvm| transmitir(jvm, pedido, tx, PRAZO_READY, respostas));
     if let Err(erro) = resultado {
         avisar_erro(tx, &erro);
     }
@@ -142,15 +196,58 @@ fn avisar_erro(tx: &Sender<ServerFrame>, erro: &ErroForge) {
     let _ = tx.blocking_send(ServerFrame::Error { message: erro.para_tela() });
 }
 
-/// Repassa os quadros de uma JVM já iniciada até o `done`.
+/// Quanto silêncio da JVM é aceitável depois deste quadro.
+///
+/// Pergunta aberta: a ponte fica muda até a resposta ou até o prazo DELA
+/// (contado uma vez, na abertura); depois disso ela mesma escolhe e fala. A
+/// tolerância é esse prazo mais a folga normal. `rejected` e `notice` não
+/// fecham a pergunta, então não mexem na tolerância; qualquer outro quadro
+/// quer dizer que a partida andou.
+fn silencio_tolerado(quadro: &QuadroPonte, atual: Duration) -> Duration {
+    match quadro {
+        QuadroPonte::Ask(p) => PRAZO_SILENCIO.saturating_add(Duration::from_millis(p.timeout_ms)),
+        QuadroPonte::Rejected { .. } | QuadroPonte::Notice { .. } => atual,
+        _ => PRAZO_SILENCIO,
+    }
+}
+
+/// Repassa ao stdin da JVM tudo o que o humano respondeu desde a última
+/// volta. Sem validar nada: quem sabe se o `seq` está aberto e se o índice
+/// ou o par vale é a ponte (ela devolve `rejected` ou ignora o seq velho).
+///
+/// Falha de escrita quase sempre é a JVM ter saído; o motivo de verdade vem
+/// na leitura seguinte (o `done` que já estava no pipe, ou o fim do stdout),
+/// então aqui só se marca o stdin como morto e se descarta o resto da fila.
+fn repassar_respostas(jvm: &mut ProcessoForge, respostas: &Receiver<Resposta>, stdin_vivo: &mut bool) {
+    while let Ok(resposta) = respostas.try_recv() {
+        if !*stdin_vivo {
+            continue;
+        }
+        let linha = match ComandoPonte::from(resposta).linha() {
+            Ok(linha) => linha,
+            Err(err) => {
+                warn!(%err, "resposta do humano não serializou; descartada");
+                continue;
+            }
+        };
+        debug!(linha, "resposta do humano para a ponte");
+        if let Err(err) = jvm.escrever(&linha) {
+            warn!(%err, "não consegui escrever no stdin da JVM do Forge");
+            *stdin_vivo = false;
+        }
+    }
+}
+
+/// Manda o `start` a uma JVM já iniciada e repassa os quadros até o `done`.
 ///
 /// `Ok(())` também quando o cliente vai embora no meio: não é erro de
 /// ninguém, e o `Drop` de `jvm` mata o Java na saída desta função.
 pub(crate) fn transmitir(
     mut jvm: ProcessoForge,
-    seed: u64,
+    pedido: &PedidoForge,
     tx: &Sender<ServerFrame>,
     prazo_ready: Duration,
+    respostas: Option<&Receiver<Resposta>>,
 ) -> Result<(), ErroForge> {
     let inicio = Instant::now();
     let Some(info) = jvm.esperar_ready(prazo_ready, || tx.is_closed())? else {
@@ -165,26 +262,50 @@ pub(crate) fn transmitir(
         "motor do Forge pronto"
     );
 
+    let start = ComandoPonte::Start(pedido.start.clone()).linha().map_err(|err| ErroForge::Escrita(err.to_string()))?;
+    let enviado_em = Instant::now();
+    // Falha aqui é a JVM ter morrido logo depois do `ready`: a leitura abaixo
+    // vê o fim do stdout e devolve `Caiu` com o stderr, que diz o porquê.
+    let mut stdin_vivo = match jvm.escrever(&start) {
+        Ok(()) => true,
+        Err(err) => {
+            warn!(%err, "não consegui mandar o start à JVM do Forge");
+            false
+        }
+    };
+
     let mut ultima_linha = Instant::now();
+    let mut tolerancia = PRAZO_SILENCIO;
+    let mut perguntou = false;
     loop {
+        if let Some(fila) = respostas {
+            repassar_respostas(&mut jvm, fila, &mut stdin_vivo);
+        }
         let quadro = match jvm.ler(TIQUE)? {
             Leitura::Quadro(quadro) => *quadro,
             Leitura::Nada => {
                 if tx.is_closed() {
                     return Ok(());
                 }
-                if ultima_linha.elapsed() >= PRAZO_SILENCIO {
-                    return Err(ErroForge::Silencio { segundos: PRAZO_SILENCIO.as_secs() });
+                if ultima_linha.elapsed() >= tolerancia {
+                    return Err(ErroForge::Silencio { segundos: tolerancia.as_secs() });
                 }
                 continue;
             }
             Leitura::Fim => return Err(ErroForge::Caiu { cauda: jvm.cauda_formatada() }),
         };
         ultima_linha = Instant::now();
+        tolerancia = silencio_tolerado(&quadro, tolerancia);
 
         let terminou = matches!(quadro, QuadroPonte::Done(_) | QuadroPonte::Error { .. });
-        match &quadro {
-            QuadroPonte::Done(fim) => info!(
+        match quadro {
+            // Baralho com carta que o Forge não tem: a JVM continua lendo,
+            // mas esta conexão não tem mais o que pedir a ela. O erro leva a
+            // lista à tela; o `Drop` mata a JVM.
+            QuadroPonte::Error { unknown_cards: Some(cartas), .. } if !cartas.is_empty() => {
+                return Err(ErroForge::CartasDesconhecidas { cartas });
+            }
+            QuadroPonte::Done(ref fim) => info!(
                 status = fim.status.as_deref().unwrap_or("?"),
                 vencedor = fim.winner.as_deref().unwrap_or("-"),
                 turnos = fim.turns,
@@ -192,11 +313,22 @@ pub(crate) fn transmitir(
                 total_ms = u64::try_from(inicio.elapsed().as_millis()).unwrap_or(u64::MAX),
                 "partida no motor do Forge terminou"
             ),
-            QuadroPonte::Error { message } => warn!(message, "a ponte do Forge mandou error no meio da partida"),
+            QuadroPonte::Error { ref message, .. } => warn!(message, "a ponte do Forge mandou error no meio da partida"),
             QuadroPonte::Ready(_) => warn!("ready repetido no meio da partida; ignorado"),
-            QuadroPonte::Init { .. } | QuadroPonte::Events { .. } => {}
+            QuadroPonte::Ask(ref p) => {
+                if !perguntou {
+                    perguntou = true;
+                    info!(
+                        ms = u64::try_from(enviado_em.elapsed().as_millis()).unwrap_or(u64::MAX),
+                        "primeira pergunta do Forge ao humano"
+                    );
+                }
+                debug!(seq = p.seq, kind = p.kind.as_deref().unwrap_or("?"), opcoes = p.options.len(), "pergunta ao humano");
+            }
+            QuadroPonte::Rejected { seq, ref message } => debug!(seq, message, "a ponte recusou a resposta"),
+            QuadroPonte::Init { .. } | QuadroPonte::Events { .. } | QuadroPonte::Notice { .. } => {}
         }
-        if let Some(frame) = quadro.para_frame(seed) {
+        if let Some(frame) = quadro.para_frame(pedido.seed) {
             if tx.blocking_send(frame).is_err() {
                 return Ok(()); // cliente foi embora
             }
@@ -231,30 +363,63 @@ mod tests {
         SeatRequest { deck: Some("x".to_string()), deck_list: None, bot: None, commander: None, human }
     }
 
-    #[test]
-    fn start_do_forge_recusa_humano_e_mesa_maior_que_duelo() {
-        let humano = PedidoForge::do_start(&[assento(true), assento(false)], false, Perspective::Player0, 1);
-        assert!(humano.unwrap_err().contains("em breve"));
+    fn linha(nome: &str, n: u32) -> LinhaPonte {
+        LinhaPonte { name: nome.to_string(), count: n }
+    }
 
-        let tres = PedidoForge::do_start(&[assento(false), assento(false), assento(false)], false, Perspective::Player0, 1);
-        assert!(tres.unwrap_err().contains("vieram 3"));
-
-        let nada = PedidoForge::do_start(&[], false, Perspective::Player0, 1);
-        assert!(nada.unwrap_err().contains("deckA e deckB"));
-
-        let duelo = PedidoForge::do_start(&[assento(false), assento(false)], false, Perspective::Player1, 9).unwrap();
-        assert_eq!(duelo, PedidoForge { seed: 9, observador: "1".to_string() });
-
-        let antigo = PedidoForge::do_start(&[], true, Perspective::Spectator, 2).unwrap();
-        assert_eq!(antigo.observador, "espectador");
+    fn duelo(humano: Option<usize>) -> Vec<AssentoForge> {
+        (0..2)
+            .map(|i| AssentoForge {
+                nome: format!("Assento {i}"),
+                humano: humano == Some(i),
+                cartas: vec![linha("Mountain", 24), linha("Shock", 36)],
+            })
+            .collect()
     }
 
     #[test]
-    fn perspectiva_fora_do_duelo_cai_em_espectador() {
-        assert_eq!(PedidoForge::ia_x_ia(0, Perspective::Player3).observador, "espectador");
-        assert_eq!(PedidoForge::ia_x_ia(0, Perspective::Player2).observador, "espectador");
-        assert_eq!(PedidoForge::ia_x_ia(0, Perspective::Omniscient).observador, "onisciente");
-        assert_eq!(PedidoForge::ia_x_ia(0, Perspective::Player0).observador, "0");
+    fn validar_mesa_libera_humano_e_recusa_o_que_e_de_outra_fase() {
+        assert!(PedidoForge::validar_mesa(&[assento(true), assento(false)], false, Some("casual")).is_ok());
+        assert!(PedidoForge::validar_mesa(&[assento(false), assento(false)], false, None).is_ok());
+        assert!(PedidoForge::validar_mesa(&[], true, None).is_ok(), "forma antiga deckA/deckB");
+
+        let tres = PedidoForge::validar_mesa(&[assento(false), assento(false), assento(false)], false, None);
+        assert!(tres.unwrap_err().contains("vieram 3"));
+        let um = PedidoForge::validar_mesa(&[assento(true)], false, None);
+        assert!(um.unwrap_err().contains("vieram 1"));
+        let nada = PedidoForge::validar_mesa(&[], false, None);
+        assert!(nada.unwrap_err().contains("deckA e deckB"));
+        let dois_humanos = PedidoForge::validar_mesa(&[assento(true), assento(true)], false, None);
+        assert!(dois_humanos.unwrap_err().contains("só um assento"));
+        let commander = PedidoForge::validar_mesa(&[assento(true), assento(false)], false, Some("commander"));
+        assert!(commander.unwrap_err().contains("Commander no motor do Forge: em breve"));
+        let inventado = PedidoForge::validar_mesa(&[assento(true), assento(false)], false, Some("vintage-x"));
+        assert!(inventado.unwrap_err().contains("formato desconhecido"));
+    }
+
+    #[test]
+    fn montar_com_humano_observa_o_humano_e_da_perfil_so_ao_bot() {
+        let p = PedidoForge::montar(duelo(Some(1)), Perspective::Player0, 9);
+        assert_eq!(p.humano, Some(1));
+        assert_eq!(p.start.observer.as_deref(), Some("1"), "o humano vê a própria mão, não a do frame");
+        assert_eq!(p.start.match_timeout_s, PRAZO_PARTIDA_HUMANO_S);
+        assert_eq!(p.start.timeout_ms, 600_000);
+        assert_eq!(p.start.format, "constructed");
+        assert!(p.start.seats[1].human && p.start.seats[1].ai_profile.is_none());
+        assert_eq!(p.start.seats[0].ai_profile.as_deref(), Some("Default"));
+        assert_eq!(p.start.seats[0].cards, vec![linha("Mountain", 24), linha("Shock", 36)]);
+    }
+
+    #[test]
+    fn montar_sem_humano_usa_a_perspectiva_do_frame() {
+        let p = PedidoForge::montar(duelo(None), Perspective::Spectator, 2);
+        assert_eq!(p.humano, None);
+        assert_eq!(p.start.observer.as_deref(), Some("espectador"));
+        assert_eq!(p.start.match_timeout_s, PRAZO_PARTIDA_BOTS_S);
+        assert_eq!(observador_da_perspectiva(Perspective::Player3), "espectador");
+        assert_eq!(observador_da_perspectiva(Perspective::Player2), "espectador");
+        assert_eq!(observador_da_perspectiva(Perspective::Omniscient), "onisciente");
+        assert_eq!(observador_da_perspectiva(Perspective::Player1), "1");
     }
 
     #[test]
@@ -263,11 +428,31 @@ mod tests {
         assert_eq!(semente_java(42), 42);
         assert_eq!(semente_java(u64::MAX), -1);
         assert_eq!(semente_java(1 << 63), i64::MIN);
-        let args = PedidoForge { seed: u64::MAX, observador: "0".to_string() }.argumentos();
-        assert_eq!(
-            args,
-            ["--selftest", "--seed", "-1", "--observador", "0", "--prazo", "600"]
-        );
+        let p = PedidoForge::montar(duelo(None), Perspective::Player0, u64::MAX);
+        assert_eq!((p.seed, p.start.seed), (u64::MAX, -1), "o init devolve o u64; a ponte recebe o long");
+    }
+
+    #[test]
+    fn tolerancia_de_silencio_cresce_so_com_pergunta_aberta() {
+        let ask = QuadroPonte::ler(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/forge-ponte/src/test/resources/contrato/quadro-ask-prioridade.json"
+        )))
+        .unwrap();
+        let aberta = silencio_tolerado(&ask, PRAZO_SILENCIO);
+        assert_eq!(aberta, PRAZO_SILENCIO + Duration::from_secs(600));
+        let notice = QuadroPonte::Notice { player: 0, message: "x".to_string() };
+        assert_eq!(silencio_tolerado(&notice, aberta), aberta, "notice não fecha a pergunta");
+        let rejected = QuadroPonte::Rejected { seq: 1, message: "x".to_string() };
+        assert_eq!(silencio_tolerado(&rejected, aberta), aberta, "rejected mantém a pergunta aberta");
+        let fim = QuadroPonte::ler(r#"{"type":"done","outcome":"Draw","turns":0,"durationMs":0}"#).unwrap();
+        assert_eq!(silencio_tolerado(&fim, aberta), PRAZO_SILENCIO);
+        // Borda: prazo absurdo vindo da JVM não estoura a soma.
+        let gigante = QuadroPonte::ler(
+            r#"{"type":"ask","seq":1,"player":0,"prompt":"p","options":[],"timeoutMs":18446744073709551615}"#,
+        )
+        .unwrap();
+        assert!(silencio_tolerado(&gigante, PRAZO_SILENCIO) >= PRAZO_SILENCIO);
     }
 
     // -----------------------------------------------------------------
@@ -282,10 +467,15 @@ mod tests {
         }
     }
 
-    fn arquivo(nome: &str, conteudo: &str) -> Arquivo {
-        let caminho = std::env::temp_dir().join(format!("mtgpro-forge-mesa-{nome}-{}.jsonl", std::process::id()));
+    fn arquivo_com_extensao(nome: &str, extensao: &str, conteudo: &str) -> Arquivo {
+        let caminho =
+            std::env::temp_dir().join(format!("mtgpro-forge-mesa-{nome}-{}.{extensao}", std::process::id()));
         std::fs::write(&caminho, conteudo).unwrap();
         Arquivo(caminho)
+    }
+
+    fn arquivo(nome: &str, conteudo: &str) -> Arquivo {
+        arquivo_com_extensao(nome, "jsonl", conteudo)
     }
 
     /// Um processo que imprime o arquivo no stdout e sai.
@@ -322,9 +512,13 @@ mod tests {
         ProcessoForge::de_comando(cmd).unwrap()
     }
 
+    fn pedido_de_teste(seed: u64) -> PedidoForge {
+        PedidoForge::montar(duelo(Some(0)), Perspective::Player0, seed)
+    }
+
     fn rodar(jvm: ProcessoForge, seed: u64, prazo: Duration) -> (Result<(), ErroForge>, Vec<ServerFrame>) {
         let (tx, mut rx) = mpsc::channel(256);
-        let resultado = transmitir(jvm, seed, &tx, prazo);
+        let resultado = transmitir(jvm, &pedido_de_teste(seed), &tx, prazo, None);
         drop(tx);
         let mut frames = Vec::new();
         while let Ok(f) = rx.try_recv() {
@@ -355,6 +549,52 @@ mod tests {
             "último frame tem de ser o done com o vencedor"
         );
         assert_eq!(frames.len(), 10, "ready não vai ao cliente");
+    }
+
+    /// As perguntas reais de uma partida humana passam inteiras, em ordem,
+    /// como `Choice` — e `rejected`/`notice` no meio delas também.
+    #[test]
+    fn perguntas_reais_viram_choice_pelo_pipe() {
+        // A fixture fecha com o `done` da partida; aqui ficam só as perguntas,
+        // e o `done` vem depois do `rejected`/`notice` montados abaixo.
+        let asks: String = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/forge-ponte/src/test/resources/contrato/roteiro-humano-asks.jsonl"
+        ))
+        .split('\n')
+        .filter(|l| l.contains(r#""type":"ask""#))
+        .collect::<Vec<_>>()
+        .join("\n");
+        assert!(asks.len() > 1000, "fixture de perguntas vazia");
+        let rejected = r#"{"type":"rejected","seq":40,"message":"não pode"}"#;
+        let notice = r#"{"type":"notice","player":0,"message":"aviso"}"#;
+        let done = r#"{"type":"done","outcome":{"Winner":1},"turns":19,"durationMs":3600}"#;
+        let arq = arquivo("asks", &format!("{READY}\n{asks}\n{rejected}\n{notice}\n{done}\n"));
+        let (resultado, frames) = rodar(imprime(&arq), 11, Duration::from_secs(20));
+        resultado.unwrap();
+        let escolhas = frames.iter().filter(|f| matches!(f, ServerFrame::Choice { .. })).count();
+        assert_eq!(escolhas, asks.split('\n').filter(|l| !l.trim().is_empty()).count());
+        assert!(frames.iter().any(|f| matches!(f, ServerFrame::Rejected { seq: 40, .. })));
+        assert!(frames.iter().any(|f| matches!(f, ServerFrame::Notice { player: 0, .. })));
+        assert!(matches!(frames.last(), Some(ServerFrame::Done { .. })));
+    }
+
+    /// Carta que o Forge não conhece: o erro chega com a lista, não com a
+    /// frase genérica de "recusou".
+    #[test]
+    fn cartas_desconhecidas_viram_erro_com_a_lista() {
+        let erro = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/forge-ponte/src/test/resources/contrato/quadro-error-cartas.json"
+        ))
+        .replace(['\r', '\n'], "");
+        let arq = arquivo("cartas", &format!("{READY}\n{erro}\n"));
+        let (resultado, frames) = rodar(imprime(&arq), 1, Duration::from_secs(20));
+        let erro = resultado.unwrap_err();
+        let ErroForge::CartasDesconhecidas { ref cartas } = erro else { panic!("esperava CartasDesconhecidas: {erro}") };
+        assert_eq!(cartas, &["Cartao Que Nao Existe", "Raio Falso"]);
+        assert!(erro.para_tela().contains("Cartao Que Nao Existe, Raio Falso"), "{}", erro.para_tela());
+        assert!(frames.is_empty(), "o frame de erro sai por avisar_erro, uma vez só");
     }
 
     #[test]
@@ -409,7 +649,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(1);
         drop(rx);
         let t0 = Instant::now();
-        let resultado = transmitir(mudo(), 1, &tx, Duration::from_secs(20));
+        let resultado = transmitir(mudo(), &pedido_de_teste(1), &tx, Duration::from_secs(20), None);
         let gasto = t0.elapsed();
         assert!(resultado.is_ok(), "cliente que sai não é erro: {resultado:?}");
         assert!(gasto < Duration::from_secs(5), "esperou o prazo do ready inteiro: {gasto:?}");
@@ -437,7 +677,69 @@ mod tests {
         let arq = arquivo("cliente-sai", PARTIDA_REAL);
         let (tx, rx) = mpsc::channel(1);
         drop(rx);
-        let resultado = transmitir(imprime(&arq), 1, &tx, Duration::from_secs(20));
+        let resultado = transmitir(imprime(&arq), &pedido_de_teste(1), &tx, Duration::from_secs(20), None);
         assert!(resultado.is_ok(), "{resultado:?}");
+    }
+
+    /// Ida e volta pelo stdin, sem Java: uma "ponte" de mentira em PowerShell
+    /// que lê o `start`, pergunta, lê a resposta e devolve cada linha lida
+    /// dentro de um `notice`. Prova que o `start` sai inteiro e numa linha só,
+    /// e que a resposta do humano chega à JVM como `answer` com o seq certo.
+    #[cfg(windows)]
+    #[test]
+    fn start_e_resposta_chegam_ao_stdin_da_ponte() {
+        const PONTE_FALSA: &str = r#"
+$o = [Console]::Out
+$o.WriteLine('{"type":"ready","cards":1,"initMs":1}'); $o.Flush()
+$start = [Console]::In.ReadLine()
+$o.WriteLine((ConvertTo-Json -Compress @{type='notice'; player=0; message=$start})); $o.Flush()
+$o.WriteLine('{"type":"ask","seq":7,"player":0,"prompt":"Sua vez de agir","kind":"priority","options":[{"index":0,"label":"Passar","objects":[],"players":[]},{"index":1,"label":"Jogar Mountain","objects":[48],"players":[]}],"timeoutMs":600000,"defaultIndex":0}'); $o.Flush()
+$resposta = [Console]::In.ReadLine()
+$o.WriteLine((ConvertTo-Json -Compress @{type='notice'; player=0; message=$resposta})); $o.Flush()
+$concede = [Console]::In.ReadLine()
+$o.WriteLine((ConvertTo-Json -Compress @{type='notice'; player=0; message=$concede})); $o.Flush()
+$o.WriteLine('{"type":"done","outcome":{"Winner":1},"turns":1,"durationMs":5}'); $o.Flush()
+"#;
+        let script = arquivo_com_extensao("ponte-falsa", "ps1", PONTE_FALSA);
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(&script.0);
+        let jvm = ProcessoForge::de_comando(cmd).unwrap();
+
+        let pedido = pedido_de_teste(5);
+        let esperado = pedido.start.clone();
+        let (tx, mut rx) = mpsc::channel(64);
+        let (resp_tx, resp_rx) = std::sync::mpsc::sync_channel::<Resposta>(8);
+        let partida = std::thread::spawn(move || {
+            transmitir(jvm, &pedido, &tx, Duration::from_secs(30), Some(&resp_rx))
+        });
+
+        let mut frames = Vec::new();
+        while let Some(frame) = rx.blocking_recv() {
+            if let ServerFrame::Choice { seq, .. } = &frame {
+                // A resposta e o concede, na ordem em que o cliente mandaria.
+                resp_tx.send(Resposta::Escolha { seq: *seq, index: 1 }).unwrap();
+                resp_tx.send(Resposta::Conceder).unwrap();
+            }
+            frames.push(frame);
+        }
+        partida.join().unwrap().unwrap();
+
+        let avisos: Vec<&String> = frames
+            .iter()
+            .filter_map(|f| match f {
+                ServerFrame::Notice { message, .. } => Some(message),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(avisos.len(), 3, "start, resposta e concede ecoados: {frames:?}");
+        let start: serde_json::Value = serde_json::from_str(avisos[0]).unwrap();
+        assert_eq!(start["type"], "start");
+        let start: StartPonte = serde_json::from_value(start).unwrap();
+        assert_eq!(start, esperado, "o start chega inteiro à ponte");
+        assert_eq!(avisos[1], r#"{"type":"answer","seq":7,"index":1}"#);
+        assert_eq!(avisos[2], r#"{"type":"concede"}"#);
+        assert!(matches!(frames.iter().find(|f| matches!(f, ServerFrame::Choice { .. })),
+            Some(ServerFrame::Choice { seq: 7, player: 0, options, timeout_ms: 600_000, .. }) if options.len() == 2));
+        assert!(matches!(frames.last(), Some(ServerFrame::Done { turns: 1, .. })));
     }
 }

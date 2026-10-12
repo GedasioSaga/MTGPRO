@@ -318,7 +318,10 @@ pub enum ServerFrame {
 /// só ali dá para resolver `ObjectId` para nome de carta com as camadas
 /// aplicadas — um Grizzly Bears encantado se chama outra coisa. O cliente
 /// desenha texto; ele não interpreta regra.
-#[derive(Debug, Clone, Serialize)]
+///
+/// `Deserialize` existe pelo motor do Forge: a ponte Java já manda as opções
+/// nesta mesma forma (`ask`, `forge/fio.rs`), e o servidor só as repassa.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceOption {
     pub index: usize,

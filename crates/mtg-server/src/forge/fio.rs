@@ -10,11 +10,25 @@
 //! quebrar o servidor. Tipo de linha desconhecido, ao contrário, é erro: o
 //! Rust não sabe o que fazer com ele, e engolir em silêncio esconderia uma
 //! pergunta ao jogador que nunca seria respondida.
+//!
+//! Na outra direção ([`ComandoPonte`], stdin da JVM) vão o `start` com os
+//! baralhos por nome e as respostas do humano (Fase 2, `fase0-ponte.md`
+//! seção 7). Os ids de carta e de jogador são os MESMOS nos dois sentidos: a
+//! ponte põe no `view` e nas opções o id do Forge e o índice do assento, e o
+//! cliente devolve exatamente esses números — não há tabela de tradução.
+use mtg_core::event::{Defender, Step};
+use mtg_core::ids::ObjectId;
 use mtg_core::state::GameOutcome;
 use mtg_core::view::{GameView, MatchEvent};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::protocol::ServerFrame;
+use crate::human::Resposta;
+use crate::protocol::{ChoiceOption, ServerFrame};
+
+/// Quantos nomes de carta desconhecida entram na mensagem da tela. O resto
+/// vira "e mais N": um baralho inteiro de nomes errados não pode virar uma
+/// caixa de erro do tamanho da tela.
+const MAX_CARTAS_NA_TELA: usize = 15;
 
 /// Uma linha que a ponte Java escreve no stdout.
 #[derive(Debug, Clone, Deserialize)]
@@ -26,10 +40,41 @@ pub enum QuadroPonte {
     Init { players: Vec<String>, view: GameView },
     /// Os eventos desde o último quadro, com o `view` completo depois deles.
     Events { events: Vec<MatchEvent>, view: GameView },
+    /// Uma pergunta ao humano. A partida no Forge fica parada até a resposta
+    /// (ou até o prazo, quando a ponte escolhe `defaultIndex` sozinha).
+    Ask(PerguntaPonte),
+    /// A resposta à pergunta `seq` não valeu; a pergunta continua aberta.
+    Rejected { seq: u64, message: String },
+    /// Aviso sem pergunta: prazo estourado, `reveal`, primitiva sem tradução.
+    Notice { player: usize, message: String },
     /// Fim da partida.
     Done(FimDaPartida),
     /// A ponte recusou o pedido ou caiu de um jeito que ela mesma percebeu.
-    Error { message: String },
+    /// `unknown_cards` vem quando o `start` cita carta que o Forge não tem.
+    Error {
+        message: String,
+        #[serde(default)]
+        unknown_cards: Option<Vec<String>>,
+    },
+}
+
+/// O `ask` da ponte. `options` é o `ChoiceOption` do nosso protocolo, já com
+/// rótulo, `objects` (ids do `view`) e `players` (assento).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerguntaPonte {
+    pub seq: u64,
+    pub player: usize,
+    pub prompt: String,
+    /// `priority`, `targets`, `attack`... A mesa ainda decide o modo pelo
+    /// texto do `prompt` (Fase 3 troca por isto); aqui só vai para o log.
+    #[serde(default)]
+    pub kind: Option<String>,
+    pub options: Vec<ChoiceOption>,
+    pub timeout_ms: u64,
+    /// O que a ponte escolhe sozinha quando o prazo acaba. Só log.
+    #[serde(default)]
+    pub default_index: Option<usize>,
 }
 
 /// O que a ponte informa ao ficar pronta. Tudo opcional menos o que o
@@ -86,16 +131,132 @@ impl QuadroPonte {
             QuadroPonte::Ready(_) => None,
             QuadroPonte::Init { players, view } => Some(ServerFrame::Init { view, players, seed }),
             QuadroPonte::Events { events, view } => Some(ServerFrame::Events { events, view }),
+            // `kind` e `defaultIndex` ficam no servidor: o `Choice` da mesa é
+            // o mesmo do motor MTGPRO, e o `PromptPanel` da web não muda.
+            QuadroPonte::Ask(p) => Some(ServerFrame::Choice {
+                seq: p.seq,
+                player: p.player,
+                prompt: p.prompt,
+                options: p.options,
+                timeout_ms: p.timeout_ms,
+            }),
+            QuadroPonte::Rejected { seq, message } => Some(ServerFrame::Rejected { seq, message }),
+            QuadroPonte::Notice { player, message } => Some(ServerFrame::Notice { player, message }),
             QuadroPonte::Done(fim) => Some(ServerFrame::Done {
                 outcome: fim.outcome,
                 turns: fim.turns,
                 duration_ms: fim.duration_ms,
             }),
-            QuadroPonte::Error { message } => {
+            QuadroPonte::Error { unknown_cards: Some(cartas), .. } if !cartas.is_empty() => {
+                Some(ServerFrame::Error { message: tela_de_cartas_desconhecidas(&cartas) })
+            }
+            QuadroPonte::Error { message, .. } => {
                 Some(ServerFrame::Error { message: format!("motor do Forge: {message}") })
             }
         }
     }
+}
+
+/// A mensagem da tela para um baralho com carta que o Forge não conhece:
+/// quantas são, os nomes (até [`MAX_CARTAS_NA_TELA`]) e o que fazer.
+pub fn tela_de_cartas_desconhecidas(cartas: &[String]) -> String {
+    let mostradas: Vec<&str> = cartas.iter().take(MAX_CARTAS_NA_TELA).map(String::as_str).collect();
+    let resto = cartas.len().saturating_sub(MAX_CARTAS_NA_TELA);
+    let cauda = if resto > 0 { format!(" e mais {resto}") } else { String::new() };
+    format!(
+        "O motor do Forge não conhece {} carta(s) deste baralho: {}{cauda}. \
+         Confira o nome (em inglês) ou jogue no motor MTGPRO.",
+        cartas.len(),
+        mostradas.join(", ")
+    )
+}
+
+// ---------------------------------------------------------------------------
+// stdin: o que o servidor manda à ponte
+// ---------------------------------------------------------------------------
+
+/// Uma linha que o servidor escreve no stdin da JVM.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ComandoPonte {
+    /// Sobe a partida. Uma JVM, uma partida: a ponte recusa um segundo.
+    Start(StartPonte),
+    /// Índice na lista `options` da pergunta `seq`.
+    Answer { seq: u64, index: usize },
+    /// Ataque par a par: `(atacante, defensor)`.
+    Attack { seq: u64, assignments: Vec<(ObjectId, Defender)> },
+    /// Bloqueio par a par: `(bloqueador, atacante)`.
+    Block { seq: u64, assignments: Vec<(ObjectId, ObjectId)> },
+    /// Desistência do humano, a qualquer momento.
+    Concede,
+    /// Parada por passo. A ponte aceita e guarda; o efeito é da Fase 3.
+    ArmStop { step: Step, armed: bool },
+}
+
+impl From<Resposta> for ComandoPonte {
+    fn from(resposta: Resposta) -> ComandoPonte {
+        match resposta {
+            Resposta::Escolha { seq, index } => ComandoPonte::Answer { seq, index },
+            Resposta::Ataque { seq, assignments } => ComandoPonte::Attack { seq, assignments },
+            Resposta::Bloqueio { seq, assignments } => ComandoPonte::Block { seq, assignments },
+            Resposta::Conceder => ComandoPonte::Concede,
+            Resposta::ArmarParada { passo, armar } => ComandoPonte::ArmStop { step: passo, armed: armar },
+        }
+    }
+}
+
+impl ComandoPonte {
+    /// A linha JSON, sem o `'\n'`.
+    pub fn linha(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+}
+
+/// O `start` da Fase 2 (`PedidoDePartida.java`).
+///
+/// `Deserialize` existe só para o teste ler a fixture `quadro-start.json` e
+/// provar que a forma é a mesma que o lado Java confere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartPonte {
+    /// `constructed` ou `commander` (este, só na Fase 4).
+    pub format: String,
+    /// `long` no Java; ver `mesa::semente_java`.
+    pub seed: i64,
+    /// Prazo de cada pergunta ao humano. Estourou: a ponte escolhe o padrão
+    /// seguro e manda `notice`.
+    pub timeout_ms: u64,
+    /// Teto da partida inteira; estourou, empate com `status: "prazo"`.
+    pub match_timeout_s: u32,
+    /// `0`/`1` (assento), `espectador` ou `onisciente`. Ausente = o assento
+    /// humano, ou espectador sem humano.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observer: Option<String>,
+    pub seats: Vec<AssentoPonte>,
+}
+
+/// Um assento do `start`. A ordem dos assentos é a ordem dos `PlayerId`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssentoPonte {
+    pub name: String,
+    pub human: bool,
+    /// Perfil da IA do Forge (`Default`, `Cautious`, `Reckless`,
+    /// `Experimental`). Só em assento de bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_profile: Option<String>,
+    pub cards: Vec<LinhaPonte>,
+    #[serde(default)]
+    pub sideboard: Vec<LinhaPonte>,
+    #[serde(default)]
+    pub commanders: Vec<String>,
+}
+
+/// Uma linha de baralho: nome em inglês, como o Forge e a arte esperam.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinhaPonte {
+    pub name: String,
+    pub count: u32,
 }
 
 #[cfg(test)]
@@ -231,9 +392,10 @@ mod tests {
 
     #[test]
     fn linha_fora_do_contrato_e_erro_e_nao_padrao() {
-        // `ask` é da Fase 2: até o Rust saber responder, ele não pode fingir
-        // que entendeu.
+        // `ask` sem opções nem prazo: o Rust não pode fingir que entendeu
+        // uma pergunta que não saberia mostrar.
         assert!(QuadroPonte::ler(r#"{"type":"ask","seq":1}"#).is_err());
+        assert!(QuadroPonte::ler(r#"{"type":"pergunta","seq":1}"#).is_err(), "tipo desconhecido");
         assert!(QuadroPonte::ler("").is_err());
         assert!(QuadroPonte::ler("\r\n").is_err());
         assert!(QuadroPonte::ler("Exception in thread \"main\"").is_err());
@@ -244,5 +406,202 @@ mod tests {
     fn ready_e_so_handshake() {
         let q = QuadroPonte::ler(r#"{"type":"ready","cards":1,"initMs":2,"forgeCommit":null}"#).unwrap();
         assert!(q.para_frame(0).is_none());
+    }
+
+    // -----------------------------------------------------------------
+    // Fase 2: perguntas, respostas e o `start`
+    // -----------------------------------------------------------------
+
+    const ASKS: [(&str, &str); 12] = [
+        ("alvos", contrato!("quadro-ask-alvos.json")),
+        ("atacantes", contrato!("quadro-ask-atacantes.json")),
+        ("bloqueadores", contrato!("quadro-ask-bloqueadores.json")),
+        ("confirmar", contrato!("quadro-ask-confirmar.json")),
+        ("escolher-um", contrato!("quadro-ask-escolher-um.json")),
+        ("escolher-varios", contrato!("quadro-ask-escolher-varios.json")),
+        ("londres", contrato!("quadro-ask-londres.json")),
+        ("mulligan", contrato!("quadro-ask-mulligan.json")),
+        ("numero", contrato!("quadro-ask-numero.json")),
+        ("ordenar", contrato!("quadro-ask-ordenar.json")),
+        ("pagar", contrato!("quadro-ask-pagar.json")),
+        ("prioridade", contrato!("quadro-ask-prioridade.json")),
+    ];
+
+    /// Cada `ask` vira o `Choice` da mesa com o MESMO seq, assento, prompt,
+    /// prazo e opções — reserializadas idênticas ao que a ponte escreveu, que
+    /// é o que garante que o `PromptPanel` da web não precisa mudar.
+    #[test]
+    fn as_doze_perguntas_viram_choice_sem_reinterpretar() {
+        let mut kinds = BTreeSet::new();
+        for (nome, texto) in ASKS {
+            let bruto: serde_json::Value = serde_json::from_str(texto).unwrap();
+            let QuadroPonte::Ask(p) = QuadroPonte::ler(texto).unwrap_or_else(|e| panic!("{nome}: {e}")) else {
+                panic!("{nome}: não virou Ask");
+            };
+            assert!(!p.options.is_empty(), "{nome}: sem opções");
+            kinds.insert(p.kind.clone().unwrap());
+            let default_index = p.default_index;
+            let Some(ServerFrame::Choice { seq, player, prompt, options, timeout_ms }) =
+                QuadroPonte::Ask(p).para_frame(0)
+            else {
+                panic!("{nome}: Ask não virou Choice");
+            };
+            assert_eq!(serde_json::json!(seq), bruto["seq"], "{nome}");
+            assert_eq!(serde_json::json!(player), bruto["player"], "{nome}");
+            assert_eq!(serde_json::json!(prompt), bruto["prompt"], "{nome}");
+            assert_eq!(serde_json::json!(timeout_ms), bruto["timeoutMs"], "{nome}");
+            assert_eq!(serde_json::to_value(&options).unwrap(), bruto["options"], "{nome}");
+            assert_eq!(serde_json::json!(default_index), bruto["defaultIndex"], "{nome}");
+            for (i, o) in options.iter().enumerate() {
+                assert_eq!(o.index, i, "{nome}: índices em ordem, a mesa responde pela posição");
+            }
+        }
+        // Os 11 kinds da tabela da seção 7 (Londres é `pickMany`).
+        assert_eq!(kinds.len(), 11, "kinds vistos: {kinds:?}");
+    }
+
+    /// Os prompts que ligam o modo de combate da mesa (`ForgeMatch.tsx`)
+    /// têm de chegar com o texto exato.
+    #[test]
+    fn prompts_de_combate_sao_os_que_a_mesa_reconhece() {
+        for (texto, esperado) in [
+            (contrato!("quadro-ask-atacantes.json"), "Declarar atacantes"),
+            (contrato!("quadro-ask-bloqueadores.json"), "Declarar bloqueadores"),
+        ] {
+            let Some(ServerFrame::Choice { prompt, .. }) = QuadroPonte::ler(texto).unwrap().para_frame(0) else {
+                panic!("não virou Choice");
+            };
+            assert_eq!(prompt, esperado);
+        }
+    }
+
+    /// As perguntas de duas partidas reais (humano roteirizado x IA): todas
+    /// desserializam, com seq crescente, e o arquivo fecha com o `done`.
+    #[test]
+    fn perguntas_reais_dos_roteiros_desserializam() {
+        for (nome, texto, minimo) in [
+            ("humano", contrato!("roteiro-humano-asks.jsonl"), 40usize),
+            ("dialogos", contrato!("roteiro-dialogos-asks.jsonl"), 49),
+        ] {
+            let quadros: Vec<QuadroPonte> = texto
+                .split('\n')
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| QuadroPonte::ler(l).unwrap_or_else(|e| panic!("{nome}: {e}: {l}")))
+                .collect();
+            let Some((QuadroPonte::Done(_), perguntas)) = quadros.split_last() else {
+                panic!("{nome}: a última linha não é done");
+            };
+            let mut anterior = 0u64;
+            for q in perguntas {
+                let QuadroPonte::Ask(p) = q else { panic!("{nome}: linha do meio não é ask: {q:?}") };
+                assert!(p.seq > anterior, "{nome}: seq {} depois de {anterior}", p.seq);
+                anterior = p.seq;
+            }
+            assert!(perguntas.len() >= minimo, "{nome}: só {} perguntas", perguntas.len());
+        }
+    }
+
+    #[test]
+    fn rejected_e_notice_viram_os_frames_da_mesa() {
+        let Some(ServerFrame::Rejected { seq, message }) =
+            QuadroPonte::ler(contrato!("quadro-rejected.json")).unwrap().para_frame(0)
+        else {
+            panic!("rejected não virou Rejected");
+        };
+        assert_eq!(seq, 18);
+        assert!(message.contains("não pode atacar"), "{message}");
+
+        let Some(ServerFrame::Notice { player, message }) =
+            QuadroPonte::ler(contrato!("quadro-notice.json")).unwrap().para_frame(0)
+        else {
+            panic!("notice não virou Notice");
+        };
+        assert_eq!(player, 0);
+        assert!(message.contains("prazo"), "{message}");
+    }
+
+    #[test]
+    fn error_com_cartas_desconhecidas_lista_as_cartas_na_tela() {
+        let quadro = QuadroPonte::ler(contrato!("quadro-error-cartas.json")).unwrap();
+        let QuadroPonte::Error { unknown_cards: Some(ref cartas), .. } = quadro else {
+            panic!("quadro-error-cartas.json sem unknownCards");
+        };
+        assert_eq!(cartas, &["Cartao Que Nao Existe", "Raio Falso"]);
+        let Some(ServerFrame::Error { message }) = quadro.para_frame(0) else {
+            panic!("não virou Error");
+        };
+        assert!(message.contains("2 carta(s)"), "{message}");
+        assert!(message.contains("Cartao Que Nao Existe, Raio Falso"), "{message}");
+    }
+
+    #[test]
+    fn lista_longa_de_cartas_desconhecidas_e_cortada() {
+        let cartas: Vec<String> = (0..40).map(|i| format!("Carta {i}")).collect();
+        let tela = tela_de_cartas_desconhecidas(&cartas);
+        assert!(tela.contains("40 carta(s)") && tela.contains("Carta 14") && !tela.contains("Carta 15,"), "{tela}");
+        assert!(tela.contains("e mais 25"), "{tela}");
+        // Borda: lista vazia não quebra (a ponte nunca manda, mas o tipo deixa).
+        assert!(tela_de_cartas_desconhecidas(&[]).contains("0 carta(s)"));
+        // `unknownCards: []` cai na mensagem genérica, não numa lista vazia.
+        let vazio = QuadroPonte::ler(r#"{"type":"error","message":"x","unknownCards":[]}"#).unwrap();
+        assert!(matches!(vazio.para_frame(0), Some(ServerFrame::Error { message }) if message == "motor do Forge: x"));
+    }
+
+    /// O que o servidor escreve no stdin é o MESMO JSON das fixtures que o
+    /// lado Java lê no `ContratoPerguntasTest`.
+    #[test]
+    fn respostas_saem_como_as_fixtures_de_answer() {
+        let casos = [
+            (Resposta::Escolha { seq: 6, index: 2 }, contrato!("quadro-answer-indice.json")),
+            (
+                Resposta::Ataque {
+                    seq: 18,
+                    assignments: vec![
+                        (ObjectId(58), Defender::Player(mtg_core::ids::PlayerId(1))),
+                        (ObjectId(57), Defender::Player(mtg_core::ids::PlayerId(1))),
+                    ],
+                },
+                contrato!("quadro-answer-ataque.json"),
+            ),
+            (
+                Resposta::Bloqueio { seq: 22, assignments: vec![(ObjectId(13), ObjectId(82))] },
+                contrato!("quadro-answer-bloqueio.json"),
+            ),
+            (Resposta::Conceder, contrato!("quadro-answer-conceder.json")),
+        ];
+        for (resposta, fixture) in casos {
+            let linha = ComandoPonte::from(resposta).linha().unwrap();
+            assert!(!linha.contains('\n'), "uma linha só: {linha}");
+            let escrito: serde_json::Value = serde_json::from_str(&linha).unwrap();
+            let esperado: serde_json::Value = serde_json::from_str(fixture).unwrap();
+            assert_eq!(escrito, esperado);
+        }
+        let parada = ComandoPonte::from(Resposta::ArmarParada { passo: Step::Upkeep, armar: true });
+        assert_eq!(parada.linha().unwrap(), r#"{"type":"armStop","step":"Upkeep","armed":true}"#);
+    }
+
+    /// O `start` da fixture desserializa no tipo Rust e volta ao mesmo JSON —
+    /// com a única diferença permitida: `sideboard`/`commanders` vazios saem
+    /// sempre, e a fixture omite no assento do bot.
+    #[test]
+    fn start_tem_a_forma_da_fixture() {
+        let bruto: serde_json::Value = serde_json::from_str(contrato!("quadro-start.json")).unwrap();
+        let start: StartPonte = serde_json::from_value(bruto.clone()).unwrap();
+        assert_eq!(start.format, "constructed");
+        assert_eq!(start.seats.len(), 2);
+        assert!(start.seats[0].human && start.seats[0].ai_profile.is_none());
+        assert_eq!(start.seats[1].ai_profile.as_deref(), Some("Default"));
+        let total: u32 = start.seats[0].cards.iter().map(|l| l.count).sum();
+        assert_eq!(total, 60);
+
+        let mut escrito: serde_json::Value =
+            serde_json::from_str(&ComandoPonte::Start(start).linha().unwrap()).unwrap();
+        let bot = &mut escrito["seats"][1];
+        assert_eq!(bot["sideboard"], serde_json::json!([]));
+        assert_eq!(bot["commanders"], serde_json::json!([]));
+        let obj = bot.as_object_mut().unwrap();
+        obj.remove("sideboard");
+        obj.remove("commanders");
+        assert_eq!(escrito, bruto);
     }
 }
