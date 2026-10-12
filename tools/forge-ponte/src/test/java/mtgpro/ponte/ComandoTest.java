@@ -90,12 +90,42 @@ public class ComandoTest {
                 + "{\"human\":true,\"cards\":[]},{\"cards\":[{\"name\":\"Forest\",\"count\":60}]}]}")).pedido();
         final String tudo = String.join(" | ", p.problemas());
         assertTrue(tudo.contains("format desconhecido"), tudo);
-        assertTrue(tudo.contains("duelo"), tudo);
+        assertFalse(tudo.contains("assentos, veio"), "mesa de 3 vale desde a Fase 4: " + tudo);
         assertTrue(tudo.contains("1 assento humano"), tudo);
         assertTrue(tudo.contains("positivos"), tudo);
         assertTrue(tudo.contains("assento 1 sem cartas"), tudo);
         assertTrue(tudo.contains("quantidade invalida"), tudo);
         assertTrue(Comando.ler("{\"type\":\"start\"}") instanceof Comando.Invalido, "start sem seats");
+    }
+
+    /** Fase 4: de 2 a 4 assentos; 1 e 5 continuam recusados, com a faixa na mensagem. */
+    @Test
+    public void mesaDeDoisAQuatroAssentos() {
+        final String forest = "{\"cards\":[{\"name\":\"Forest\",\"count\":60}]}";
+        for (int n = 1; n <= 5; n++) {
+            final PedidoDePartida p = ((Comando.Start) Comando.ler("{\"type\":\"start\",\"seats\":["
+                    + String.join(",", java.util.Collections.nCopies(n, forest)) + "]}")).pedido();
+            final String tudo = String.join(" | ", p.problemas());
+            if (n >= 2 && n <= 4) {
+                assertTrue(p.problemas().isEmpty(), n + " assentos: " + tudo);
+            } else {
+                assertTrue(tudo.contains("de 2 a 4 assentos, veio " + n), n + " assentos: " + tudo);
+            }
+        }
+    }
+
+    /** Commander de 4 com comandante em cada assento passa; um assento sem comandante e recusado. */
+    @Test
+    public void commanderDeQuatroExigeComandanteEmCadaAssento() {
+        final String comCmd = "{\"cards\":[{\"name\":\"Forest\",\"count\":99}],\"commanders\":[\"Titania, Protector of Argoth\"]}";
+        final String semCmd = "{\"cards\":[{\"name\":\"Forest\",\"count\":99}]}";
+        final PedidoDePartida ok = ((Comando.Start) Comando.ler("{\"type\":\"start\",\"format\":\"commander\",\"seats\":["
+                + String.join(",", comCmd, comCmd, comCmd, comCmd) + "]}")).pedido();
+        assertTrue(ok.comandante());
+        assertTrue(ok.problemas().isEmpty(), ok.problemas().toString());
+        final PedidoDePartida falta = ((Comando.Start) Comando.ler("{\"type\":\"start\",\"format\":\"commander\",\"seats\":["
+                + String.join(",", comCmd, comCmd, semCmd, comCmd) + "]}")).pedido();
+        assertEquals(falta.problemas(), List.of("assento 2 sem comandante num jogo commander"));
     }
 
     @Test

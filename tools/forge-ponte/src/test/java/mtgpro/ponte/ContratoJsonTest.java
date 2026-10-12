@@ -96,7 +96,8 @@ public class ContratoJsonTest {
         final Set<String> variantes = Arrays.stream(Evento.class.getPermittedSubclasses())
                 .map(c -> Character.toLowerCase(c.getSimpleName().charAt(0)) + c.getSimpleName().substring(1))
                 .collect(Collectors.toSet());
-        for (String arquivo : List.of("autoteste-seed1-espectador.jsonl", "autoteste-seed3-assento0.jsonl")) {
+        for (String arquivo : List.of("autoteste-seed1-espectador.jsonl", "autoteste-seed3-assento0.jsonl",
+                "commander-mesa4-trecho.jsonl")) {
             final List<String> linhas = Files.readAllLines(PASTA.resolve(arquivo), StandardCharsets.UTF_8);
             assertEquals(JsonParser.parseString(linhas.get(0)).getAsJsonObject().get("type").getAsString(), "ready");
             assertEquals(JsonParser.parseString(linhas.get(linhas.size() - 1)).getAsJsonObject().get("type").getAsString(), "done");
@@ -116,6 +117,57 @@ public class ContratoJsonTest {
                 }
             }
         }
+    }
+
+    /**
+     * Trecho real de Commander de 4 (Fase 4; humano no assento 1, roteiro
+     * {@code roteiros/commander-humano-x-3-ia.jsonl}): 4 jogadores no view do inicio ao fim, vida
+     * 40, o comandante de cada um na zona de comando, imposto em mana (par), {@code PlayerLost} no
+     * meio da partida com o assento riscado ({@code hasLost}) e redacao da mao alheia.
+     */
+    @Test
+    public void trechoRealDeCommanderDeQuatro() throws IOException {
+        final List<String> linhas = Files.readAllLines(PASTA.resolve("commander-mesa4-trecho.jsonl"), StandardCharsets.UTF_8);
+        boolean viuEliminado = false;
+        boolean viuImposto = false;
+        boolean viuVolta = false;
+        for (String l : linhas) {
+            final JsonObject q = JsonParser.parseString(l).getAsJsonObject();
+            if (!q.has("view")) {
+                continue;
+            }
+            final JsonObject v = q.getAsJsonObject("view");
+            assertEquals(v.getAsJsonArray("players").size(), 4, l.substring(0, 40));
+            assertEquals(v.getAsJsonArray("command").size(), 4);
+            for (var c : v.getAsJsonArray("cards")) {
+                final JsonObject carta = c.getAsJsonObject();
+                if ("Hand".equals(carta.get("zone").getAsString()) && carta.get("owner").getAsInt() != 1) {
+                    assertTrue(carta.get("name").isJsonNull(), "o humano (assento 1) viu a mao de outro: " + carta);
+                }
+                if (carta.get("isCommander").getAsBoolean()) {
+                    final int imposto = carta.get("commanderTax").getAsInt();
+                    assertEquals(imposto % 2, 0, "imposto e mana, {2} por lancamento: " + carta);
+                    viuImposto |= imposto > 0;
+                }
+            }
+            if (q.has("events")) {
+                for (var e : q.getAsJsonArray("events")) {
+                    final JsonObject ev = e.getAsJsonObject();
+                    viuVolta |= "cardMoved".equals(ev.get("type").getAsString()) && "Command".equals(ev.get("to").getAsString());
+                    if ("playerLost".equals(ev.get("type").getAsString())) {
+                        final int a = ev.get("player").getAsInt();
+                        assertTrue(v.getAsJsonArray("players").get(a).getAsJsonObject().get("hasLost").getAsBoolean());
+                        viuEliminado |= v.get("outcome").isJsonPrimitive(); // "InProgress": a partida segue
+                    }
+                }
+            }
+        }
+        final JsonObject init = JsonParser.parseString(linhas.get(1)).getAsJsonObject();
+        init.getAsJsonObject("view").getAsJsonArray("players")
+                .forEach(p -> assertEquals(p.getAsJsonObject().get("life").getAsInt(), 40));
+        assertTrue(viuEliminado, "sem PlayerLost no meio da partida");
+        assertTrue(viuImposto, "sem comandante com imposto");
+        assertTrue(viuVolta, "sem comandante voltando a zona de comando");
     }
 
     @Test

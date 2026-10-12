@@ -57,7 +57,7 @@ final class AutoTeste {
         final Game jogo = partida.createGame();
         jogo.setNoGUIUser();
         final Assentos assentos = Assentos.deJogo(jogo, ordem, nomes);
-        final Tradutor tradutor = new Tradutor(assentos, observador);
+        final Tradutor tradutor = new Tradutor(assentos, observador, Partida.motivosDaDerrota(jogo, assentos));
         final OuvinteDePartida ouvinte = new OuvinteDePartida(tradutor, fio, jogo.getView(), nomes);
         jogo.subscribeToEvents(ouvinte);
 

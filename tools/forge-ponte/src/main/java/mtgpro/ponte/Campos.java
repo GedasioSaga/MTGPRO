@@ -29,6 +29,28 @@ final class Campos {
         return null;
     }
 
+    /**
+     * Escreve um campo privado. So para desligar o que a ponte nao usa (o desfazer do Forge,
+     * D7); {@code false} quando o campo sumiu ou mudou de tipo — quem chamou segue sem o efeito.
+     */
+    static boolean escrever(Object alvo, String nome, Object valor) {
+        for (Class<?> c = alvo.getClass(); c != null; c = c.getSuperclass()) {
+            try {
+                final Field f = c.getDeclaredField(nome);
+                f.setAccessible(true);
+                f.set(alvo, valor);
+                return true;
+            } catch (NoSuchFieldException e) {
+                // sobe para a superclasse
+            } catch (IllegalAccessException | RuntimeException e) {
+                System.err.println("[ponte] nao consegui escrever " + alvo.getClass().getSimpleName() + "." + nome + ": " + e);
+                return false;
+            }
+        }
+        System.err.println("[ponte] campo " + nome + " nao existe em " + alvo.getClass().getName());
+        return false;
+    }
+
     static int inteiro(Object alvo, String nome, int padrao) {
         final Integer v = ler(alvo, nome, Integer.class);
         return v == null ? padrao : v;

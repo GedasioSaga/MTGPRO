@@ -44,6 +44,33 @@ e o EOF do stdin encerra a JVM. `--roteiro roteiros/humano-vermelho-x-ia-verde.j
 inteira com um humano simulado, sem o Rust (sai 0 se terminou e exercitou mulligan, terreno, conjurar,
 atacar, bloquear e alvo). Formatos, tipos de pergunta e medidas: `fase0-ponte.md`, seção 7.
 
+## Commander e mesa de 3-4 (Fase 4)
+
+`start` aceita de 2 a 4 assentos (no máximo 1 humano) em `constructed` ou `commander`. Em
+`commander` cada assento leva `commanders` (o nome do comandante; o Forge monta
+`GameType.Commander` com `RegisteredPlayer.forCommander`: vida 40 e o comandante na zona de
+comando). Identidade de cor, singleton e banidas são as do Forge (`DeckFormat.Commander`): baralho
+fora da regra joga assim mesmo e o humano recebe um `notice` dizendo o que o Forge achou.
+
+O que a ponte traduz a mais numa mesa de 4:
+
+- `PlayerLost` **na hora** em que alguém sai da mesa (o Forge não tem evento para isso; a ponte vê
+  o `hasLost` virar), com o motivo do modelo; os 4 assentos ficam no `view` até o fim.
+- `commanderTax` em mana (`{2}` por lançamento anterior, como o `commander::cast_tax` do motor
+  MTGPRO), `commanderDamage` por comandante, zona de comando por assento.
+- Ataque: todo rótulo diz contra quem ("Atacar Forge 3 com X"; no duelo segue "Atacar com X"), e o
+  defensor jogador vai em `players`; o `attack` par a par aceita `{"Player":n}` e
+  `{"Planeswalker":id}` por criatura.
+- "Devolver o comandante à zona de comando?" (CR 903.9a/b) chega como `confirm` em português, com
+  **Sim** como padrão do prazo.
+- Dano de combate com vários bloqueadores (`assignCombatDamage`) ainda vai no padrão — letal em
+  ordem (1 com toque mortal), sobra ao defensor com atropelar — com `notice` uma vez.
+- O desfazer do Forge fica desligado (D7): ele copiava o jogo inteiro antes de cada prioridade do
+  humano. Medido no roteiro de Commander abaixo: pico de RSS 1.027 → 738 MB, vivo no fim 383 → 295 MB.
+
+Roteiro: `--roteiro roteiros/commander-humano-x-3-ia.jsonl` (humano no assento 1 com Adeliz contra
+3 IAs; exige terreno, conjurar, alvo, atacar e ataque espalhado por mais de um oponente).
+
 ## O fio, stdin (Rust para Java)
 
 | `type` | Campos |
@@ -75,6 +102,9 @@ Tudo que o Forge imprime vai para o stderr.
 `src/test/resources/contrato/` tem o JSON exato de cada tipo de linha (`quadro-*.json`, inclusive
 um `quadro-ask-*.json` por tipo de pergunta), o que o Rust deve mandar (`quadro-answer-*.json`,
 `quadro-start.json`) e trechos reais do `--selftest` (`autoteste-*.jsonl`) e do `--roteiro`
-(`roteiro-*-asks.jsonl`). O lado Rust reusa esses arquivos para provar que desserializam nos tipos
+(`roteiro-*-asks.jsonl`). Fase 4: `quadro-ask-atacantes-mesa4.json`,
+`quadro-ask-zona-de-comando.json`, `quadro-answer-ataque-mesa4.json`, e da partida real de
+Commander de 4 `roteiro-commander-asks.jsonl` (todas as perguntas) e `commander-mesa4-trecho.jsonl`
+(init, comandantes na zona de comando, volta à zona, imposto, eliminação no meio e o fim). O lado Rust reusa esses arquivos para provar que desserializam nos tipos
 de `mtg_core::view`/`protocol.rs`. Depois de mudar o formato de propósito:
 `mvn test -Dtest=ContratoJsonTest+ContratoPerguntasTest -Dcontrato.regravar=true`.

@@ -3,6 +3,7 @@ package mtgpro.ponte;
 import com.google.common.eventbus.Subscribe;
 import forge.LobbyPlayer;
 import forge.deck.Deck;
+import forge.deck.DeckFormat;
 import forge.deck.DeckSection;
 import forge.game.Game;
 import forge.game.GameEndReason;
@@ -15,7 +16,9 @@ import forge.game.event.GameEventGameOutcome;
 import forge.game.event.GameEventTurnPhase;
 import forge.game.phase.PhaseType;
 import forge.localinstance.properties.ForgePreferences.FPref;
+import forge.game.player.GameLossReason;
 import forge.game.player.Player;
+import forge.game.player.PlayerOutcome;
 import forge.game.player.RegisteredPlayer;
 import forge.gui.FThreads;
 import forge.model.FModel;
@@ -36,6 +39,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.IntFunction;
 
 /**
  * Uma partida pedida por {@code start} (Fase 2): monta os {@code Deck} do Forge pelos nomes,
@@ -164,23 +168,34 @@ final class Partida {
 
         final List<String> nomes = new ArrayList<>();
         final List<RegisteredPlayer> ordem = new ArrayList<>();
+        final List<String> avisos = new ArrayList<>();
         for (int i = 0; i < pedido.assentos().size(); i++) {
             final Assento a = pedido.assentos().get(i);
             nomes.add(a.nome());
             final Deck d = baralho(a);
+            // Commander: vida 40 e o(s) comandante(s) da secao Commander do Deck na zona de
+            // comando; imposto, dano de comandante e a volta a zona de comando sao do Forge.
             final RegisteredPlayer rp = pedido.comandante() ? RegisteredPlayer.forCommander(d) : new RegisteredPlayer(d);
             rp.setPlayer(a.humano() ? jogadorHumano(a.nome()) : GamePlayerUtil.createAiPlayer(a.nome(), i, a.perfilIa()));
             ordem.add(rp);
+            final String problema = problemaDeCommander(d);
+            if (problema != null) {
+                avisos.add("O Forge diz que o baralho de " + a.nome() + " não segue as regras de Commander ("
+                        + problema + "); a partida segue mesmo assim.");
+            }
         }
         final Match partida = new Match(regras, ordem, "MTGPRO");
 
         final long t0 = System.currentTimeMillis();
         final Game jogo = partida.createGame();
         final Assentos assentos = Assentos.deJogo(jogo, ordem, nomes);
-        final Tradutor tradutor = new Tradutor(assentos, observador());
+        final Tradutor tradutor = new Tradutor(assentos, observador(), motivosDaDerrota(jogo, assentos));
         final OuvinteDePartida ouvinte = new OuvinteDePartida(tradutor, fio, jogo.getView(), nomes);
         jogo.subscribeToEvents(ouvinte);
-        ligarHumano(jogo, assentos, ouvinte);
+        for (String aviso : avisos) {
+            System.err.println("[ponte] " + aviso);
+        }
+        ligarHumano(jogo, assentos, ouvinte, avisos);
         jogo.subscribeToEvents(new FimDeJogo(this));
         jogo.subscribeToEvents(new ParadaPorPasso(this));
         jogoAtual = jogo;
@@ -225,6 +240,23 @@ final class Partida {
         return "ok".equals(status) ? 0 : 1;
     }
 
+    /**
+     * Assento -> motivo da derrota, lido do modelo ({@code PlayerOutcome.lossState}): o
+     * {@code PlayerView} so diz QUE o jogador perdeu. {@code getRegisteredPlayers} inclui quem
+     * ja saiu da mesa ({@code getPlayers} nao).
+     */
+    static IntFunction<GameLossReason> motivosDaDerrota(Game jogo, Assentos assentos) {
+        return a -> {
+            for (Player p : jogo.getRegisteredPlayers()) {
+                if (assentos.de(p.getView()) == a) {
+                    final PlayerOutcome o = p.getOutcome();
+                    return o == null ? null : o.lossState;
+                }
+            }
+            return null;
+        };
+    }
+
     /** O primeiro humano usa o {@code LobbyPlayer} "da tela" do Forge ({@code isGuiPlayer()}), como no desktop. */
     private static LobbyPlayer jogadorHumano(String nome) {
         final LobbyPlayer lp = GamePlayerUtil.getGuiPlayer();
@@ -240,11 +272,42 @@ final class Partida {
         return h.isEmpty() ? Observador.ESPECTADOR : Observador.jogador(h.get(0));
     }
 
-    /** O mesmo que o {@code HostedMatch.startGame} faz com a GUI de cada humano. */
-    private void ligarHumano(Game jogo, Assentos assentos, OuvinteDePartida ouvinte) {
+    /**
+     * A legalidade de Commander pelo proprio Forge ({@code DeckFormat.Commander}: 100 cartas,
+     * singleton, identidade de cor, comandante valido, banidas). {@code null} = sem problema, ou
+     * nao e Commander. So aviso: o lobby nao confere a lista no modo Forge (NOTA_DO_FORGE), e a
+     * regra que vale na mesa e a do motor.
+     */
+    private String problemaDeCommander(Deck d) {
+        if (!pedido.comandante()) {
+            return null;
+        }
+        try {
+            return DeckFormat.Commander.getDeckConformanceProblem(d);
+        } catch (RuntimeException e) {
+            return null; // conferir e cortesia; erro aqui nao derruba a partida
+        }
+    }
+
+    /**
+     * O mesmo que o {@code HostedMatch.startGame} faz com a GUI de cada humano. {@code avisos}
+     * saem para o humano uma vez, depois do {@code init} e antes da 1a pergunta.
+     */
+    private void ligarHumano(Game jogo, Assentos assentos, OuvinteDePartida ouvinte, List<String> avisos) {
         for (Player p : jogo.getPlayers()) {
             if (p.getController() instanceof PlayerControllerHuman h) {
-                final GuiPonte gui = new GuiPonte(h, jogo, p, assentos, perguntas, ouvinte::prepararPergunta, cobertura,
+                final int assento = assentos.de(p.getView());
+                final List<String> pendentes = new ArrayList<>(avisos);
+                final Runnable antes = () -> {
+                    ouvinte.prepararPergunta();
+                    synchronized (pendentes) {
+                        for (String aviso : pendentes) {
+                            perguntas.avisar(assento, aviso);
+                        }
+                        pendentes.clear();
+                    }
+                };
+                final GuiPonte gui = new GuiPonte(h, jogo, p, assentos, perguntas, antes, cobertura,
                         paradas);
                 h.setGui(gui);
                 gui.setGameView(null);

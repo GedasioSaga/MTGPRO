@@ -213,22 +213,6 @@
   overflow-wrap: anywhere;
 }
 
-/* "Em breve" do motor: âmbar das brasas, não o vermelho da legalidade. */
-.matchSetup__alerta--embreve {
-  display: grid;
-  gap: 8px;
-  border-color: color-mix(in srgb, var(--mod-brasa-ambar) 45%, transparent);
-  background-color: color-mix(in srgb, var(--mod-brasa-ambar) 10%, transparent);
-}
-
-/* Uma frase por motivo: sem marcador, lê como texto corrido. */
-.matchSetup__alertaLista--solta {
-  display: grid;
-  gap: 4px;
-  padding-left: 0;
-  list-style: none;
-}
-
 .matchSetup__alertaAssento {
   padding: 0;
   border: 0;

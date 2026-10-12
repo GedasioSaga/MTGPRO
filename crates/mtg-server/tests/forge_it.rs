@@ -11,6 +11,9 @@
 //!   mesma fila (`Resposta`), até o `done`. 5 sementes x 2 pares de baralho.
 //! - `forge_carta_desconhecida`: `start` com carta que o Forge não tem vira
 //!   `Error` com a lista.
+//! - `forge_commander_quatro_bots` e `forge_commander_humano_x_tres_ia`:
+//!   Fase 4 — Commander de 4 até o `done`, com eliminação no meio da partida;
+//!   o segundo com o humano no assento de índice 2, por roteiro.
 //!
 //! Exige Java 17, o jar (`mvn package` em `tools/forge-ponte`) e o clone do
 //! Forge, por isso fica atrás de feature:
@@ -32,6 +35,8 @@ use std::time::{Duration, Instant};
 use mtg_core::event::Defender;
 use mtg_core::ids::{ObjectId, PlayerId};
 use mtg_core::state::GameOutcome;
+use mtg_core::view::MatchEvent;
+use mtg_core::zone::ZoneKind;
 use mtg_server::forge::fio::StartPonte;
 use mtg_server::forge::{run_partida_com_config, AssentoForge, ConfigForge, LinhaPonte, PedidoForge};
 use mtg_server::human::{Resposta, MAX_RESPOSTAS_NA_FILA};
@@ -60,7 +65,32 @@ fn baralhos() -> (Vec<LinhaPonte>, Vec<LinhaPonte>) {
 }
 
 fn assento(nome: &str, humano: bool, cartas: Vec<LinhaPonte>) -> AssentoForge {
-    AssentoForge { nome: nome.to_string(), humano, cartas }
+    AssentoForge { nome: nome.to_string(), humano, cartas, comandantes: Vec::new() }
+}
+
+/// Os dois decks de Commander do catálogo (`mtg_cards::commander_decks`), por
+/// nome: (biblioteca de 99, comandante).
+fn decks_de_commander() -> Vec<(Vec<LinhaPonte>, String)> {
+    mtg_cards::commander_decks()
+        .into_iter()
+        .map(|d| {
+            let cartas = d.cards.iter().map(|(n, c)| LinhaPonte { name: n.clone(), count: u32::from(*c) }).collect();
+            (cartas, d.commander.expect("deck de Commander sem comandante"))
+        })
+        .collect()
+}
+
+/// Uma mesa de Commander de `n` assentos alternando os dois decks do
+/// catálogo; `humano` é o assento do humano, se houver.
+fn mesa_de_commander(n: usize, humano: Option<usize>) -> Vec<AssentoForge> {
+    let decks = decks_de_commander();
+    (0..n)
+        .map(|i| {
+            let (cartas, comandante) = decks[i % decks.len()].clone();
+            let nome = if humano == Some(i) { "Você".to_string() } else { format!("Forge {}", i + 1) };
+            AssentoForge { nome, humano: humano == Some(i), cartas, comandantes: vec![comandante] }
+        })
+        .collect()
 }
 
 /// Teto de parede por partida: uma partida de duelo leva segundos; isto só
@@ -137,6 +167,7 @@ fn forge_ia_x_ia() {
             vec![assento("Vermelho", false, vermelho.clone()), assento("Verde", false, verde.clone())],
             Perspective::Spectator,
             seed,
+            false,
         );
         let (frames, total, _) = jogar(&cfg, pedido, |_, _| {});
         let erros = erros(&frames);
@@ -188,10 +219,22 @@ fn forge_ia_x_ia() {
 /// bloqueio PAR A PAR (`declareAttack`/`declareBlock`), o caminho que a mesa
 /// usa ao clicar na carta — é o que prova que os ids do `view` voltam ao
 /// Forge sem tradução.
+///
+/// Numa mesa de 3-4 (`espalhar`), TODO ataque vai par a par, cada criatura
+/// num oponente diferente em rodízio (o caso que só o par a par expressa), e
+/// o comandante é conjurado antes de qualquer outra mágica.
 struct Roteiro {
     assento: usize,
     oponente: usize,
     perguntas: usize,
+    espalhar: bool,
+    /// "Conjurar <comandante>" vence os outros "Conjurar".
+    comandante: Option<String>,
+    /// Ataques par a par com criaturas em 2+ defensores diferentes.
+    ataques_espalhados: usize,
+    /// Quantas prioridades ofereceram "Conjurar <comandante>", e quantas o roteiro escolheu.
+    comandante_oferecido: usize,
+    comandante_escolhido: usize,
     por_prompt: BTreeMap<String, usize>,
     /// Último rótulo escolhido numa prioridade e quantas vezes seguidas,
     /// sem evento no meio. Conjurar que o Forge desfaz (alvo ou custo que
@@ -209,8 +252,14 @@ impl Roteiro {
     fn novo(assento: usize) -> Roteiro {
         Roteiro {
             assento,
-            oponente: 1 - assento,
+            // Duelo: o outro assento. Na mesa de 3-4 (`espalhar`) não é usado.
+            oponente: usize::from(assento == 0),
             perguntas: 0,
+            espalhar: false,
+            comandante: None,
+            ataques_espalhados: 0,
+            comandante_oferecido: 0,
+            comandante_escolhido: 0,
             por_prompt: BTreeMap::new(),
             ultima_prioridade: None,
             ataques_par_a_par: 0,
@@ -249,10 +298,53 @@ impl Roteiro {
         }
     }
 
+    /// Mesa de 3-4: o humano no `assento`, `comandante` conjurado primeiro.
+    fn na_mesa(assento: usize, comandante: &str) -> Roteiro {
+        Roteiro { espalhar: true, comandante: Some(comandante.to_string()), ..Roteiro::novo(assento) }
+    }
+
+    /// Cada criatura que o cardápio oferece contra um jogador, num oponente
+    /// diferente em rodízio. `None` sem criatura apta.
+    fn ataque_espalhado(&mut self, seq: u64, options: &[ChoiceOption]) -> Option<Resposta> {
+        let mut alvos: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for o in options {
+            if o.label.starts_with("Atacar ") && !o.label.ends_with(" com tudo") {
+                if let ([criatura], [defensor]) = (o.objects.as_slice(), o.players.as_slice()) {
+                    alvos.entry(*criatura).or_default().push(*defensor);
+                }
+            }
+        }
+        let rodizio: Vec<usize> = alvos.values().flatten().copied().collect::<BTreeSet<_>>().into_iter().collect();
+        let pares: Vec<(u32, usize)> = alvos
+            .iter()
+            .enumerate()
+            .map(|(i, (criatura, possiveis))| {
+                let preferido = rodizio[i % rodizio.len()];
+                (*criatura, if possiveis.contains(&preferido) { preferido } else { possiveis[0] })
+            })
+            .collect();
+        if pares.is_empty() {
+            return None;
+        }
+        if pares.iter().map(|(_, d)| *d).collect::<BTreeSet<_>>().len() >= 2 {
+            self.ataques_espalhados += 1;
+        }
+        let assignments: Vec<(ObjectId, Defender)> = pares
+            .into_iter()
+            .map(|(criatura, d)| (ObjectId(criatura), Defender::Player(PlayerId(u8::try_from(d).unwrap()))))
+            .collect();
+        self.ataques_par_a_par += 1;
+        self.par_a_par_pendente = Some(seq);
+        Some(Resposta::Ataque { seq, assignments })
+    }
+
     fn decidir(&mut self, seq: u64, prompt: &str, options: &[ChoiceOption]) -> Resposta {
         let rotulo = |prefixo: &str| options.iter().find(|o| o.label.starts_with(prefixo)).map(|o| o.index);
         let escolha = |index: usize| Resposta::Escolha { seq, index };
 
+        if prompt == "Declarar atacantes" && self.espalhar {
+            return self.ataque_espalhado(seq, options).unwrap_or(escolha(0));
+        }
         if prompt == "Declarar atacantes" {
             let um = options.iter().find(|o| o.label.starts_with("Atacar com ") && o.label != "Atacar com tudo");
             if let (Some(opcao), 0) = (um, self.ataques_par_a_par) {
@@ -275,7 +367,10 @@ impl Roteiro {
             return escolha(0);
         }
         if options[0].label == "Passar" {
-            let index = rotulo("Jogar ").or_else(|| rotulo("Conjurar ")).unwrap_or(0);
+            let do_comandante = self.comandante.as_ref().and_then(|c| rotulo(&format!("Conjurar {c}")));
+            self.comandante_oferecido += usize::from(do_comandante.is_some());
+            let index = rotulo("Jogar ").or(do_comandante).or_else(|| rotulo("Conjurar ")).unwrap_or(0);
+            self.comandante_escolhido += usize::from(do_comandante == Some(index));
             let label = options[index].label.clone();
             let vezes = match &self.ultima_prioridade {
                 Some((anterior, n)) if *anterior == label => n + 1,
@@ -287,7 +382,14 @@ impl Roteiro {
         if let Some(i) = rotulo("Concluir").or_else(|| rotulo("Pagar automaticamente")).or_else(|| rotulo("Ficar com a")) {
             return escolha(i);
         }
-        if let Some(o) = options.iter().find(|o| o.players.contains(&self.oponente)) {
+        let oponente = |o: &&ChoiceOption| {
+            if self.espalhar {
+                o.players.iter().any(|p| *p != self.assento)
+            } else {
+                o.players.contains(&self.oponente)
+            }
+        };
+        if let Some(o) = options.iter().find(oponente) {
             return escolha(o.index);
         }
         let seguro = options
@@ -318,11 +420,167 @@ fn conferir_redacao(frames: &[ServerFrame], humano: usize) -> Result<(), String>
     if minha.is_empty() || minha.iter().any(|id| nome(id).is_none()) {
         return Err(format!("mão do humano vazia ou oculta: {minha:?}"));
     }
-    let dele = &view.hands[1 - humano];
-    if dele.iter().any(|id| nome(id).is_some()) {
-        return Err("a mão do oponente veio aberta para o humano".to_string());
+    for (assento, mao) in view.hands.iter().enumerate().filter(|(a, _)| *a != humano) {
+        if mao.iter().any(|id| nome(id).is_some()) {
+            return Err(format!("a mão do assento {assento} veio aberta para o humano"));
+        }
     }
     Ok(())
+}
+
+/// Os `PlayerLost` de uma partida, com a partida ainda andando (`Ongoing`)
+/// ou não, na ordem em que saíram.
+fn eliminacoes(frames: &[ServerFrame]) -> Vec<(u8, bool)> {
+    frames
+        .iter()
+        .filter_map(|f| match f {
+            ServerFrame::Events { events, view } => Some((events, view)),
+            _ => None,
+        })
+        .flat_map(|(events, view)| {
+            events.iter().filter_map(move |e| match e {
+                MatchEvent::PlayerLost { player, .. } => Some((player.0, view.outcome == GameOutcome::Ongoing)),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// O que toda partida de Commander de N tem de mostrar: N assentos do `init`
+/// ao fim, vida 40, um comandante por zona de comando no começo, um
+/// vencedor, e cada perdedor com o seu `PlayerLost` (os de antes do último
+/// com a partida ainda andando: a mesa risca o assento na hora).
+fn conferir_commander(frames: &[ServerFrame], n: usize, rotulo: &str) -> (PlayerId, usize) {
+    let erros = erros(frames);
+    assert!(erros.is_empty(), "{rotulo}: erro: {erros:?}");
+    let Some(ServerFrame::Init { players, view, .. }) = frames.first() else { panic!("{rotulo}: o 1º frame não é init") };
+    assert_eq!((players.len(), view.players.len()), (n, n), "{rotulo}");
+    assert!(view.players.iter().all(|p| p.life == 40), "{rotulo}: Commander começa com 40");
+    let comecou = frames.iter().find_map(|f| match f {
+        ServerFrame::Events { view, .. } if view.command.iter().all(|z| z.len() == 1) => Some(view),
+        _ => None,
+    });
+    let comecou = comecou.unwrap_or_else(|| panic!("{rotulo}: nunca houve um comandante em cada zona de comando"));
+    assert!(comecou.cards.iter().filter(|c| c.is_commander).all(|c| c.commander_tax == Some(0)));
+    for f in frames {
+        if let ServerFrame::Events { view, .. } = f {
+            assert_eq!(view.players.len(), n, "{rotulo}: quem saiu continua no view");
+        }
+    }
+    let Some(ServerFrame::Done { outcome: GameOutcome::Winner(vencedor), .. }) = frames.last() else {
+        panic!("{rotulo}: o último frame não é done com vencedor: {:?}", frames.last());
+    };
+    let perdas = eliminacoes(frames);
+    let perdedores: BTreeSet<u8> = perdas.iter().map(|(p, _)| *p).collect();
+    let esperados: BTreeSet<u8> = (0..n).filter_map(|a| u8::try_from(a).ok()).filter(|a| *a != vencedor.0).collect();
+    assert_eq!(perdedores, esperados, "{rotulo}: um PlayerLost por perdedor ({perdas:?})");
+    assert_eq!(perdas.len(), n - 1, "{rotulo}: PlayerLost repetido: {perdas:?}");
+    let no_meio = perdas.iter().filter(|(_, andando)| *andando).count();
+    assert!(no_meio >= n.saturating_sub(2), "{rotulo}: só {no_meio} eliminação(ões) com a partida andando: {perdas:?}");
+    (*vencedor, no_meio)
+}
+
+/// Fase 4: Commander de 4 bots do Forge até o `done`, com os dois decks de
+/// Commander do catálogo.
+#[test]
+fn forge_commander_quatro_bots() {
+    let cfg = config();
+    for seed in [7u64, 8] {
+        let pedido = PedidoForge::montar(mesa_de_commander(4, None), Perspective::Spectator, seed, true);
+        assert_eq!(pedido.start.format, "commander");
+        let (frames, total, _) = jogar(&cfg, pedido, |_, _| {});
+        let (vencedor, no_meio) = conferir_commander(&frames, 4, &format!("4 bots seed {seed}"));
+        let Some(ServerFrame::Done { turns, duration_ms, .. }) = frames.last() else { unreachable!() };
+        let imposto = frames.iter().any(|f| {
+            matches!(f, ServerFrame::Events { view, .. } if view.cards.iter().any(|c| c.commander_tax.is_some_and(|t| t > 0)))
+        });
+        eprintln!(
+            "commander 4 bots seed {seed}: vencedor {vencedor:?} em {turns} turnos | partida_forge={duration_ms}ms \
+             total={total:?} | {} frames, {no_meio} eliminação(ões) no meio, imposto visto={imposto}",
+            frames.len()
+        );
+    }
+}
+
+/// Fase 4: você (assento 2 de 4, índice 2) contra 3 IAs do Forge, por roteiro:
+/// conjura o comandante, ataca espalhando as criaturas pelos oponentes (par a
+/// par), mira em oponente, e a partida vai até o `done`. Prova também que o
+/// humano só vê a própria mão numa mesa de 4.
+#[test]
+fn forge_commander_humano_x_tres_ia() {
+    let cfg = config();
+    let humano = 2usize;
+    let mesa = mesa_de_commander(4, Some(humano));
+    let comandante = mesa[humano].comandantes[0].clone();
+    let pedido = PedidoForge::montar(mesa, Perspective::Spectator, 11, true);
+    assert_eq!(pedido.humano, Some(humano));
+    assert_eq!(pedido.start.observer.as_deref(), Some("2"));
+
+    let mut roteiro = Roteiro::na_mesa(humano, &comandante);
+    let (frames, total, primeira) = jogar(&cfg, pedido, |f, fila| roteiro.reagir(f, fila));
+    let (vencedor, no_meio) = conferir_commander(&frames, 4, "humano x 3 IA");
+    conferir_redacao(&frames, humano).unwrap_or_else(|e| panic!("humano x 3 IA: {e}"));
+    assert!(roteiro.perguntas > 0, "nenhuma pergunta ao humano");
+    assert!(roteiro.ataques_espalhados > 0, "nenhum ataque espalhado por 2+ oponentes");
+
+    // O comandante do humano saiu da zona de comando (foi conjurado) ao menos
+    // uma vez. O id sai de qualquer `view` (na zona de comando ele está em
+    // todos); o `view` do frame do próprio `CardMoved` pode não tê-lo, porque
+    // a mágica sendo conjurada ainda não está na pilha do Forge.
+    let do_humano: BTreeSet<ObjectId> = frames
+        .iter()
+        .filter_map(|f| match f {
+            ServerFrame::Events { view, .. } => Some(view),
+            _ => None,
+        })
+        .flat_map(|v| v.cards.iter().filter(|c| c.is_commander && usize::from(c.owner.0) == humano).map(|c| c.id))
+        .collect();
+    assert_eq!(do_humano.len(), 1, "o humano tem um comandante: {do_humano:?}");
+    let lancou = frames.iter().any(|f| match f {
+        ServerFrame::Events { events, .. } => events
+            .iter()
+            .any(|e| matches!(e, MatchEvent::CardMoved { card, from: ZoneKind::Command, .. } if do_humano.contains(card))),
+        _ => false,
+    });
+    assert!(
+        lancou,
+        "o comandante do humano nunca saiu da zona de comando (oferecido {}x, escolhido {}x, recusas {:?}) | {:?}",
+        roteiro.comandante_oferecido,
+        roteiro.comandante_escolhido,
+        roteiro.recusas,
+        roteiro.por_prompt
+    );
+
+    // Relançado da zona de comando: o imposto aparece no `view` (em mana).
+    let imposto = frames
+        .iter()
+        .filter_map(|f| match f {
+            ServerFrame::Events { view, .. } => Some(view),
+            _ => None,
+        })
+        .flat_map(|v| v.cards.iter().filter(|c| do_humano.contains(&c.id)).filter_map(|c| c.commander_tax))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        roteiro.comandante_escolhido < 2 || imposto >= 2,
+        "conjurou o comandante {}x e o imposto nunca passou de {imposto}",
+        roteiro.comandante_escolhido
+    );
+
+    let Some(ServerFrame::Done { turns, duration_ms, .. }) = frames.last() else { unreachable!() };
+    eprintln!(
+        "commander humano x 3 IA: imposto máx do comandante {imposto} | vencedor {vencedor:?} em {turns} turnos | \
+         partida_forge={duration_ms}ms total={total:?} \
+         1a_pergunta={primeira:?} | {} perguntas, ataques par a par {} (espalhados {}), {} recusas {:?}, avisos {:?}, \
+         {no_meio} eliminação(ões) no meio | {:?}",
+        roteiro.perguntas,
+        roteiro.ataques_par_a_par,
+        roteiro.ataques_espalhados,
+        roteiro.recusas.len(),
+        roteiro.recusas,
+        roteiro.avisos,
+        roteiro.por_prompt
+    );
 }
 
 #[test]
@@ -336,7 +594,7 @@ fn forge_humano_roteirizado() {
             let humano = assento("Você", true, do_humano.clone());
             let ia = assento("Forge IA", false, da_ia.clone());
             let assentos = if assento_humano == 0 { vec![humano, ia] } else { vec![ia, humano] };
-            let pedido = PedidoForge::montar(assentos, Perspective::Spectator, seed);
+            let pedido = PedidoForge::montar(assentos, Perspective::Spectator, seed, false);
             assert_eq!(pedido.humano, Some(assento_humano));
 
             let mut roteiro = Roteiro::novo(assento_humano);
@@ -377,6 +635,7 @@ fn forge_carta_desconhecida() {
         vec![assento("Você", true, vermelho), assento("Forge IA", false, verde)],
         Perspective::Player0,
         1,
+        false,
     );
     let (frames, total, _) = jogar(&cfg, pedido, |_, _| {});
     let [ServerFrame::Error { message }] = frames.as_slice() else {

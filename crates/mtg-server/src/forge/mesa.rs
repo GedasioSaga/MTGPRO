@@ -1,7 +1,8 @@
 //! Uma partida no motor do Forge, do `start` do cliente ao `done`.
 //!
-//! Fase 2 do plano (`data/ponte-forge/plano-motor-forge.md`, seção 9): duelo
-//! construído, com ou sem humano. A JVM sobe sem `--selftest`, emite `ready`,
+//! Fases 2 e 4 do plano (`data/ponte-forge/plano-motor-forge.md`, seção 9):
+//! duelo construído ou Commander de 2 a 4, com ou sem humano (no máximo um).
+//! A JVM sobe sem `--selftest`, emite `ready`,
 //! e o servidor manda o `start` pelo stdin com os baralhos REAIS dos assentos,
 //! por nome de carta (`fase0-ponte.md`, seção 7). Daí em diante:
 //!
@@ -28,6 +29,7 @@ use super::processo::{
 };
 use crate::human::{Resposta, LIMITE_PADRAO};
 use crate::protocol::{EngineStatus, Perspective, SeatRequest, ServerFrame};
+use crate::sim;
 
 /// Teto da partida entre bots, passado à ponte (`matchTimeoutS`). Estourou:
 /// a ponte declara empate e emite `done` com `status: "prazo"`. A partida
@@ -38,6 +40,16 @@ const PRAZO_PARTIDA_BOTS_S: u32 = 600;
 /// (`PedidoDePartida.PRAZO_PARTIDA_PADRAO_S`): duelo pensado com calma cabe,
 /// e uma mesa que ninguém fecha não segura a JVM para sempre.
 const PRAZO_PARTIDA_HUMANO_S: u32 = 3_600;
+
+/// Commander de 4 entre bots: medido em 12/10/2026, 19 s para 40 turnos e
+/// 139 s para 102 (com um humano roteirizado). Meia hora é JVM perdida.
+const PRAZO_PARTIDA_BOTS_COMMANDER_S: u32 = 1_800;
+
+/// Commander com humano: uma mesa de quatro pensada com calma passa de uma
+/// hora fácil, e o prazo da partida inteira encerrava em empate no meio.
+/// Quatro horas ainda solta a JVM de uma mesa esquecida (que já anda sozinha
+/// pelo prazo de cada pergunta, `LIMITE_PADRAO`).
+const PRAZO_PARTIDA_HUMANO_COMMANDER_S: u32 = 14_400;
 
 /// Quanto tempo sem linha nenhuma o servidor tolera antes de desistir da
 /// JVM, FORA de pergunta aberta. A IA do Forge pensa no máximo
@@ -60,8 +72,12 @@ const TIQUE_ESCRITOR: Duration = Duration::from_millis(100);
 const CARENCIA_FIM: Duration = Duration::from_secs(5);
 
 /// Perfil da IA do Forge nos assentos de bot (decisão D2 do plano: `Default`;
-/// escolha por assento no lobby só na Fase 4).
+/// a escolha por assento no lobby ainda não existe).
 const PERFIL_IA: &str = "Default";
+
+/// Formatos que não são Commander jogam duelo, como no motor MTGPRO
+/// (`AppState::seat_range`).
+const ASSENTOS_DUELO: usize = sim::MIN_SEATS;
 
 /// Um assento já resolvido para o Forge: nome na mesa e baralho por nome.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +85,9 @@ pub struct AssentoForge {
     pub nome: String,
     pub humano: bool,
     pub cartas: Vec<LinhaPonte>,
+    /// O(s) comandante(s), por nome. Vazio fora de Commander: o comandante de
+    /// um baralho do editor numa mesa construída não vai à ponte.
+    pub comandantes: Vec<String>,
 }
 
 /// O que o servidor pede à ponte: o `start` pronto e de quem é o humano.
@@ -83,36 +102,37 @@ pub struct PedidoForge {
 }
 
 impl PedidoForge {
-    /// Confere o que esta fase joga ANTES de resolver baralho nenhum, com a
-    /// mensagem pronta para a tela: duelo (2 assentos), no máximo 1 humano,
-    /// formato construído. Commander e mesa de 3-4 são a Fase 4.
-    pub fn validar_mesa(seats: &[SeatRequest], tem_deck_a_e_b: bool, formato: Option<&str>) -> Result<(), String> {
-        if let Some(slug) = formato {
-            let Some(f) = mtg_cards::Format::from_slug(slug) else {
-                return Err(format!("formato desconhecido: {slug}"));
-            };
-            if f.requires_commander() {
-                return Err("Commander no motor do Forge: em breve. Nesta versão o Forge joga \
-                            duelo construído — escolha outro formato ou o motor MTGPRO."
-                    .to_string());
-            }
-        }
+    /// Confere a forma da mesa ANTES de resolver baralho nenhum, com a
+    /// mensagem pronta para a tela, e diz se a partida é de Commander.
+    ///
+    /// As mesmas regras do motor MTGPRO (`build_table`): Commander joga de 2 a
+    /// 4 assentos, os outros formatos jogam duelo; no máximo 1 humano.
+    /// Formato ausente é Casual, como lá.
+    pub fn validar_mesa(seats: &[SeatRequest], tem_deck_a_e_b: bool, formato: Option<&str>) -> Result<bool, String> {
+        let slug = formato.unwrap_or_else(|| mtg_cards::Format::Casual.slug());
+        let Some(f) = mtg_cards::Format::from_slug(slug) else {
+            return Err(format!("formato desconhecido: {slug}"));
+        };
+        let commander = f.requires_commander();
         if seats.is_empty() && !tem_deck_a_e_b {
             return Err("start precisa de seats[] ou de deckA e deckB".to_string());
         }
-        if !seats.is_empty() && seats.len() != 2 {
-            return Err(format!(
-                "O motor do Forge só joga duelo nesta versão: pede 2 assentos, e vieram {}. \
-                 Mesa de 3 e 4: em breve.",
-                seats.len()
-            ));
+        // A forma antiga (`deckA`/`deckB`) é sempre um duelo.
+        let quantos = if seats.is_empty() { ASSENTOS_DUELO } else { seats.len() };
+        let maximo = if commander { sim::MAX_SEATS } else { ASSENTOS_DUELO };
+        if !(sim::MIN_SEATS..=maximo).contains(&quantos) {
+            return Err(if commander {
+                format!("{f} aceita de {} a {maximo} jogadores, e vieram {quantos}", sim::MIN_SEATS)
+            } else {
+                format!("{f} é formato de duelo: pede {ASSENTOS_DUELO} jogadores, e vieram {quantos}")
+            });
         }
         if seats.iter().filter(|s| s.human).count() > 1 {
             return Err("só um assento pode ser humano: a conexão é uma só e não haveria \
                         como saber de quem é a resposta que chega"
                 .to_string());
         }
-        Ok(())
+        Ok(commander)
     }
 
     /// Monta o `start` da ponte a partir dos assentos resolvidos.
@@ -120,11 +140,15 @@ impl PedidoForge {
     /// Com humano na mesa, a transmissão é DELE (`observer` = o assento),
     /// como em `build_table`: a perspectiva decide qual mão vem aberta no
     /// `view`, e o jogador precisa ver a própria. Sem humano vale a do frame.
-    pub fn montar(assentos: Vec<AssentoForge>, perspectiva: Perspective, seed: u64) -> PedidoForge {
+    ///
+    /// `commander`: a ponte monta `GameType.Commander` (vida 40, comandante na
+    /// zona de comando); os comandantes vão por assento. Fora dele, nenhum
+    /// comandante vai à ponte, mesmo que o assento traga um.
+    pub fn montar(assentos: Vec<AssentoForge>, perspectiva: Perspective, seed: u64, commander: bool) -> PedidoForge {
         let humano = assentos.iter().position(|a| a.humano);
         let observer = match humano {
             Some(assento) => assento.to_string(),
-            None => observador_da_perspectiva(perspectiva).to_string(),
+            None => observador_da_perspectiva(perspectiva, assentos.len()),
         };
         let seats = assentos
             .into_iter()
@@ -134,14 +158,19 @@ impl PedidoForge {
                 human: a.humano,
                 cards: a.cartas,
                 sideboard: Vec::new(),
-                commanders: Vec::new(),
+                commanders: if commander { a.comandantes } else { Vec::new() },
             })
             .collect();
         let start = StartPonte {
-            format: "constructed".to_string(),
+            format: if commander { "commander" } else { "constructed" }.to_string(),
             seed: semente_java(seed),
             timeout_ms: u64::try_from(LIMITE_PADRAO.as_millis()).unwrap_or(u64::MAX),
-            match_timeout_s: if humano.is_some() { PRAZO_PARTIDA_HUMANO_S } else { PRAZO_PARTIDA_BOTS_S },
+            match_timeout_s: match (humano.is_some(), commander) {
+                (true, true) => PRAZO_PARTIDA_HUMANO_COMMANDER_S,
+                (true, false) => PRAZO_PARTIDA_HUMANO_S,
+                (false, true) => PRAZO_PARTIDA_BOTS_COMMANDER_S,
+                (false, false) => PRAZO_PARTIDA_BOTS_S,
+            },
             observer: Some(observer),
             seats,
         };
@@ -149,15 +178,23 @@ impl PedidoForge {
     }
 }
 
-/// O `observer` da ponte para uma perspectiva sem humano. Duelo: assento 3 e
-/// 4 caem em espectador — o erro seguro, como `Perspective::for_seat` fora da
-/// faixa: nunca mão aberta de quem não é o observador.
-fn observador_da_perspectiva(perspectiva: Perspective) -> &'static str {
-    match perspectiva {
-        Perspective::Player0 => "0",
-        Perspective::Player1 => "1",
-        Perspective::Omniscient => "onisciente",
-        Perspective::Player2 | Perspective::Player3 | Perspective::Spectator => "espectador",
+/// O `observer` da ponte para uma perspectiva sem humano. Assento que a mesa
+/// não tem (3 e 4 num duelo) cai em espectador — o erro seguro, como
+/// `Perspective::for_seat` fora da faixa: nunca mão aberta de quem não é o
+/// observador.
+fn observador_da_perspectiva(perspectiva: Perspective, assentos: usize) -> String {
+    let assento = match perspectiva {
+        Perspective::Player0 => 0,
+        Perspective::Player1 => 1,
+        Perspective::Player2 => 2,
+        Perspective::Player3 => 3,
+        Perspective::Omniscient => return "onisciente".to_string(),
+        Perspective::Spectator => return "espectador".to_string(),
+    };
+    if assento < assentos {
+        assento.to_string()
+    } else {
+        "espectador".to_string()
     }
 }
 
@@ -426,39 +463,71 @@ mod tests {
         LinhaPonte { name: nome.to_string(), count: n }
     }
 
-    fn duelo(humano: Option<usize>) -> Vec<AssentoForge> {
-        (0..2)
+    fn mesa(n: usize, humano: Option<usize>) -> Vec<AssentoForge> {
+        (0..n)
             .map(|i| AssentoForge {
                 nome: format!("Assento {i}"),
                 humano: humano == Some(i),
                 cartas: vec![linha("Mountain", 24), linha("Shock", 36)],
+                comandantes: vec![format!("Comandante {i}")],
             })
             .collect()
     }
 
+    fn duelo(humano: Option<usize>) -> Vec<AssentoForge> {
+        mesa(2, humano)
+    }
+
     #[test]
-    fn validar_mesa_libera_humano_e_recusa_o_que_e_de_outra_fase() {
-        assert!(PedidoForge::validar_mesa(&[assento(true), assento(false)], false, Some("casual")).is_ok());
-        assert!(PedidoForge::validar_mesa(&[assento(false), assento(false)], false, None).is_ok());
-        assert!(PedidoForge::validar_mesa(&[], true, None).is_ok(), "forma antiga deckA/deckB");
+    fn validar_mesa_libera_humano_commander_de_quatro_e_recusa_o_resto() {
+        assert_eq!(PedidoForge::validar_mesa(&[assento(true), assento(false)], false, Some("casual")), Ok(false));
+        assert_eq!(PedidoForge::validar_mesa(&[assento(false), assento(false)], false, None), Ok(false));
+        assert_eq!(PedidoForge::validar_mesa(&[], true, None), Ok(false), "forma antiga deckA/deckB");
+        for n in 2..=4 {
+            let mut seats: Vec<SeatRequest> = (0..n).map(|_| assento(false)).collect();
+            seats[n - 1].human = true;
+            assert_eq!(PedidoForge::validar_mesa(&seats, false, Some("commander")), Ok(true), "commander de {n}");
+        }
 
         let tres = PedidoForge::validar_mesa(&[assento(false), assento(false), assento(false)], false, None);
-        assert!(tres.unwrap_err().contains("vieram 3"));
-        let um = PedidoForge::validar_mesa(&[assento(true)], false, None);
+        assert!(tres.unwrap_err().contains("é formato de duelo: pede 2 jogadores, e vieram 3"));
+        let cinco: Vec<SeatRequest> = (0..5).map(|_| assento(false)).collect();
+        let cinco = PedidoForge::validar_mesa(&cinco, false, Some("commander"));
+        assert!(cinco.unwrap_err().contains("aceita de 2 a 4 jogadores, e vieram 5"));
+        let um = PedidoForge::validar_mesa(&[assento(true)], false, Some("commander"));
         assert!(um.unwrap_err().contains("vieram 1"));
         let nada = PedidoForge::validar_mesa(&[], false, None);
         assert!(nada.unwrap_err().contains("deckA e deckB"));
-        let dois_humanos = PedidoForge::validar_mesa(&[assento(true), assento(true)], false, None);
+        let dois_humanos = PedidoForge::validar_mesa(&[assento(true), assento(false), assento(true)], false, Some("commander"));
         assert!(dois_humanos.unwrap_err().contains("só um assento"));
-        let commander = PedidoForge::validar_mesa(&[assento(true), assento(false)], false, Some("commander"));
-        assert!(commander.unwrap_err().contains("Commander no motor do Forge: em breve"));
         let inventado = PedidoForge::validar_mesa(&[assento(true), assento(false)], false, Some("vintage-x"));
         assert!(inventado.unwrap_err().contains("formato desconhecido"));
     }
 
+    /// Commander: `format` e comandantes vão à ponte, com o prazo maior da
+    /// mesa de quatro. Fora dele, nenhum comandante vai, mesmo que o assento
+    /// traga um.
+    #[test]
+    fn montar_commander_leva_comandantes_e_prazo_de_mesa() {
+        let p = PedidoForge::montar(mesa(4, Some(2)), Perspective::Spectator, 3, true);
+        assert_eq!(p.start.format, "commander");
+        assert_eq!(p.start.observer.as_deref(), Some("2"));
+        assert_eq!(p.start.match_timeout_s, PRAZO_PARTIDA_HUMANO_COMMANDER_S);
+        let cmds: Vec<&[String]> = p.start.seats.iter().map(|s| s.commanders.as_slice()).collect();
+        assert_eq!(cmds, vec![&["Comandante 0".to_string()][..], &["Comandante 1".to_string()][..],
+            &["Comandante 2".to_string()][..], &["Comandante 3".to_string()][..]]);
+        let bots = PedidoForge::montar(mesa(4, None), Perspective::Player3, 3, true);
+        assert_eq!(bots.start.match_timeout_s, PRAZO_PARTIDA_BOTS_COMMANDER_S);
+        assert_eq!(bots.start.observer.as_deref(), Some("3"), "assento 4 existe numa mesa de 4");
+
+        let construido = PedidoForge::montar(duelo(Some(0)), Perspective::Player0, 3, false);
+        assert_eq!(construido.start.format, "constructed");
+        assert!(construido.start.seats.iter().all(|s| s.commanders.is_empty()));
+    }
+
     #[test]
     fn montar_com_humano_observa_o_humano_e_da_perfil_so_ao_bot() {
-        let p = PedidoForge::montar(duelo(Some(1)), Perspective::Player0, 9);
+        let p = PedidoForge::montar(duelo(Some(1)), Perspective::Player0, 9, false);
         assert_eq!(p.humano, Some(1));
         assert_eq!(p.start.observer.as_deref(), Some("1"), "o humano vê a própria mão, não a do frame");
         assert_eq!(p.start.match_timeout_s, PRAZO_PARTIDA_HUMANO_S);
@@ -471,14 +540,18 @@ mod tests {
 
     #[test]
     fn montar_sem_humano_usa_a_perspectiva_do_frame() {
-        let p = PedidoForge::montar(duelo(None), Perspective::Spectator, 2);
+        let p = PedidoForge::montar(duelo(None), Perspective::Spectator, 2, false);
         assert_eq!(p.humano, None);
         assert_eq!(p.start.observer.as_deref(), Some("espectador"));
         assert_eq!(p.start.match_timeout_s, PRAZO_PARTIDA_BOTS_S);
-        assert_eq!(observador_da_perspectiva(Perspective::Player3), "espectador");
-        assert_eq!(observador_da_perspectiva(Perspective::Player2), "espectador");
-        assert_eq!(observador_da_perspectiva(Perspective::Omniscient), "onisciente");
-        assert_eq!(observador_da_perspectiva(Perspective::Player1), "1");
+        // Assento que a mesa não tem cai em espectador; o que ela tem, abre.
+        assert_eq!(observador_da_perspectiva(Perspective::Player3, 2), "espectador");
+        assert_eq!(observador_da_perspectiva(Perspective::Player2, 2), "espectador");
+        assert_eq!(observador_da_perspectiva(Perspective::Player2, 3), "2");
+        assert_eq!(observador_da_perspectiva(Perspective::Player3, 4), "3");
+        assert_eq!(observador_da_perspectiva(Perspective::Omniscient, 2), "onisciente");
+        assert_eq!(observador_da_perspectiva(Perspective::Player1, 2), "1");
+        assert_eq!(observador_da_perspectiva(Perspective::Player0, 0), "espectador", "borda: mesa vazia");
     }
 
     #[test]
@@ -487,7 +560,7 @@ mod tests {
         assert_eq!(semente_java(42), 42);
         assert_eq!(semente_java(u64::MAX), -1);
         assert_eq!(semente_java(1 << 63), i64::MIN);
-        let p = PedidoForge::montar(duelo(None), Perspective::Player0, u64::MAX);
+        let p = PedidoForge::montar(duelo(None), Perspective::Player0, u64::MAX, false);
         assert_eq!((p.seed, p.start.seed), (u64::MAX, -1), "o init devolve o u64; a ponte recebe o long");
     }
 
@@ -606,7 +679,7 @@ mod tests {
     }
 
     fn pedido_de_teste(seed: u64) -> PedidoForge {
-        PedidoForge::montar(duelo(Some(0)), Perspective::Player0, seed)
+        PedidoForge::montar(duelo(Some(0)), Perspective::Player0, seed, false)
     }
 
     fn rodar(jvm: ProcessoForge, seed: u64, prazo: Duration) -> (Result<(), ErroForge>, Vec<ServerFrame>) {

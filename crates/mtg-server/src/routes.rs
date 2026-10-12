@@ -885,10 +885,10 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 // partida inteira numa chamada só e não pode compartilhar a
                 // runtime async — e a JVM do Forge é lida por pipe bloqueante.
                 if engine == Engine::Forge {
-                    // Fase 2 da ponte: duelo construído, com ou sem humano,
-                    // com os baralhos do lobby por nome de carta (ver
-                    // `forge/mesa.rs`). O que esta fase não faz é recusado
-                    // aqui, antes de gastar uma JVM.
+                    // Fases 2 e 4 da ponte: duelo construído ou Commander de
+                    // 2 a 4, com ou sem humano, com os baralhos do lobby por
+                    // nome de carta (ver `forge/mesa.rs`). Mesa fora disso é
+                    // recusada aqui, antes de gastar uma JVM.
                     let pedido = match montar_partida_forge(
                         &state,
                         &seats,
@@ -1325,19 +1325,24 @@ fn relatar_problemas(mut problems: Vec<String>) -> String {
     problems.join("\n")
 }
 
-/// Monta a partida do motor do Forge (Fase 2 da ponte) a partir do `start`.
+/// Monta a partida do motor do Forge (Fases 2 e 4 da ponte) a partir do `start`.
 ///
 /// Mesmos assentos e mesmas duas origens de baralho do motor MTGPRO, mas os
 /// baralhos seguem por NOME de carta (o Forge não sabe o que é `CardDefId`) e
 /// sem exigir que a carta exista no nosso catálogo jogável — esse é o ponto
 /// do motor do Forge. A forma do baralho embutido passa pelos mesmos tetos
 /// hostis (`somar_baralho_embutido`); quem diz se a carta existe é a própria
-/// ponte, que devolve `error` com `unknownCards`.
+/// ponte, que devolve `error` com `unknownCards` (comandante incluído).
 ///
-/// O que fica de fora nesta fase: legalidade de formato (banimento, cópias,
-/// tamanho). `validate_with` (mtg-format) recusa toda carta fora do nosso
-/// catálogo (`UnknownCard`), o que anularia o motor; validar legalidade sem
-/// exigir a carta no catálogo fica para uma fase seguinte.
+/// Commander (Fase 4): de 2 a 4 assentos, um comandante por assento — o do
+/// `start` (`SeatRequest::commander`) vence o declarado pelo deck do catálogo,
+/// como em `resolve_catalog_seat`; o baralho do editor só tem o do `start`.
+///
+/// O que fica de fora: legalidade de formato (banimento, cópias, tamanho,
+/// identidade de cor). `validate_with` (mtg-format) recusa toda carta fora do
+/// nosso catálogo (`UnknownCard`), o que anularia o motor; em Commander a
+/// ponte confere pelo próprio Forge (`DeckFormat.Commander`) e avisa o
+/// humano por `notice`, sem recusar.
 fn montar_partida_forge(
     state: &AppState,
     seats: &[SeatRequest],
@@ -1353,14 +1358,15 @@ fn montar_partida_forge(
         deck: Option<&'a str>,
         deck_list: Option<&'a [EmbeddedCard]>,
         deck_name: Option<&'a str>,
+        commander: Option<&'a str>,
     }
 
-    PedidoForge::validar_mesa(seats, deck_a.is_some() && deck_b.is_some(), format)?;
+    let commander = PedidoForge::validar_mesa(seats, deck_a.is_some() && deck_b.is_some(), format)?;
     // A forma antiga (`deckA`/`deckB`) vira dois assentos de bot do catálogo.
     let pedidos: Vec<Pedido> = if seats.is_empty() {
         [deck_a, deck_b]
             .into_iter()
-            .map(|deck| Pedido { humano: false, deck, deck_list: None, deck_name: None })
+            .map(|deck| Pedido { humano: false, deck, deck_list: None, deck_name: None, commander: None })
             .collect()
     } else {
         seats
@@ -1370,6 +1376,7 @@ fn montar_partida_forge(
                 deck: s.deck.as_deref(),
                 deck_list: s.deck_list.as_deref(),
                 deck_name: s.deck_name.as_deref(),
+                commander: s.commander.as_deref(),
             })
             .collect()
     };
@@ -1377,17 +1384,36 @@ fn montar_partida_forge(
     let mut problems: Vec<String> = Vec::new();
     let mut assentos: Vec<AssentoForge> = Vec::new();
     let mut taken: Vec<String> = Vec::new();
-    for (index, Pedido { humano, deck, deck_list, deck_name }) in pedidos.into_iter().enumerate() {
+    for (index, pedido) in pedidos.into_iter().enumerate() {
         let position = index + 1;
-        let resolvido = match (deck, deck_list) {
+        let pedido_cmd = match pedido.commander.map(|c| comandante_por_nome(position, c)).transpose() {
+            Ok(c) => c,
+            Err(msg) => {
+                problems.push(msg);
+                continue;
+            }
+        };
+        let resolvido = match (pedido.deck, pedido.deck_list) {
             (Some(_), Some(_)) => Err(vec![format!("Assento {position}: manda deck OU deckList, nunca os dois")]),
             (None, None) => Err(vec![format!("Assento {position}: sem deck nem deckList")]),
             (Some(id), None) => baralho_do_catalogo_por_nome(state, position, id),
-            (None, Some(entries)) => baralho_embutido_por_nome(position, entries, deck_name),
+            (None, Some(entries)) => {
+                baralho_embutido_por_nome(position, entries, pedido.deck_name, pedido_cmd.as_deref())
+            }
         };
         match resolvido {
-            Ok((nome, cartas)) => {
-                assentos.push(AssentoForge { nome: unique_name(&nome, &mut taken), humano, cartas });
+            Ok((nome, cartas, do_deck)) => {
+                let comandante = pedido_cmd.or(do_deck);
+                if commander && comandante.is_none() {
+                    problems.push(format!("Assento {position}: Commander precisa de um comandante por assento"));
+                    continue;
+                }
+                assentos.push(AssentoForge {
+                    nome: unique_name(&nome, &mut taken),
+                    humano: pedido.humano,
+                    cartas,
+                    comandantes: comandante.into_iter().collect(),
+                });
             }
             Err(msgs) => problems.extend(msgs),
         }
@@ -1395,17 +1421,35 @@ fn montar_partida_forge(
     if !problems.is_empty() {
         return Err(relatar_problemas(problems));
     }
-    Ok(PedidoForge::montar(assentos, perspective, seed))
+    Ok(PedidoForge::montar(assentos, perspective, seed, commander))
 }
+
+/// O nome de comandante que o cliente mandou, aparado e com os mesmos tetos
+/// de `resolve_embedded_deck` (vazio, longo demais). Se a carta existe quem
+/// diz é o Forge.
+fn comandante_por_nome(position: usize, bruto: &str) -> Result<String, String> {
+    let nome = bruto.trim();
+    if nome.is_empty() {
+        return Err(format!("Assento {position}: nome de comandante vazio"));
+    }
+    if nome.len() > MAX_NAME_BYTES {
+        return Err(format!(
+            "Assento {position}: nome de comandante longo demais ({} bytes, teto {MAX_NAME_BYTES})",
+            nome.len()
+        ));
+    }
+    Ok(nome.to_string())
+}
+
+/// Um baralho resolvido para o Forge: nome do assento, linhas por nome e o
+/// comandante que o próprio baralho declara (só o do catálogo declara).
+type BaralhoForge = (String, Vec<LinhaPonte>, Option<String>);
 
 /// Um baralho do catálogo (`deck` id) por nome de carta: cada `CardDefId` da
 /// biblioteca vira o nome canônico do `db`, somado por nome na ordem da
-/// primeira aparição. O comandante não entra (Commander é Fase 4).
-fn baralho_do_catalogo_por_nome(
-    state: &AppState,
-    position: usize,
-    id: &str,
-) -> Result<(String, Vec<LinhaPonte>), Vec<String>> {
+/// primeira aparição. O comandante declarado pela lista vem à parte (num deck
+/// de Commander a biblioteca tem 99: ele começa na zona de comando).
+fn baralho_do_catalogo_por_nome(state: &AppState, position: usize, id: &str) -> Result<BaralhoForge, Vec<String>> {
     let Some(deck) = state.deck(id) else {
         return Err(vec![format!("Assento {position}: deck desconhecido: {id}")]);
     };
@@ -1425,16 +1469,19 @@ fn baralho_do_catalogo_por_nome(
             None => linhas.push(LinhaPonte { name: def.name.clone(), count: 1 }),
         }
     }
-    Ok((deck.name.clone(), linhas))
+    Ok((deck.name.clone(), linhas, deck.commander.clone()))
 }
 
 /// Um baralho embutido (`deckList`) por nome de carta, com os mesmos tetos
-/// hostis do motor MTGPRO e nenhuma consulta ao nosso catálogo.
+/// hostis do motor MTGPRO e nenhuma consulta ao nosso catálogo. O comandante
+/// (já validado em `comandante_por_nome`) só dá nome ao assento quando o
+/// editor não deu um; quem o leva à ponte é `montar_partida_forge`.
 fn baralho_embutido_por_nome(
     position: usize,
     entries: &[EmbeddedCard],
     deck_name: Option<&str>,
-) -> Result<(String, Vec<LinhaPonte>), Vec<String>> {
+    commander: Option<&str>,
+) -> Result<BaralhoForge, Vec<String>> {
     let (linhas, mut problems) = somar_baralho_embutido(position, entries, |_| None)?;
     let mut cartas: Vec<LinhaPonte> = Vec::with_capacity(linhas.len());
     for (name, soma) in linhas {
@@ -1447,8 +1494,7 @@ fn baralho_embutido_por_nome(
     if !problems.is_empty() {
         return Err(problems);
     }
-    // Commander é Fase 4 no Forge: o comandante não entra no nome aqui.
-    Ok((nome_do_baralho_embutido(deck_name, None), cartas))
+    Ok((nome_do_baralho_embutido(deck_name, commander), cartas, None))
 }
 
 /// Resolve um assento do caminho ANTIGO: deck do catálogo por id.
@@ -3238,17 +3284,98 @@ mod tests {
         assert!(recusa(distintas).contains("teto"));
     }
 
-    /// O que é de outra fase é recusado ANTES de gastar uma JVM, com a frase
+    /// Fase 4: Commander de 2 a 4 no Forge, com o comandante do deck do
+    /// catálogo em cada assento, vida e zona de comando por conta da ponte.
+    #[test]
+    fn forge_monta_commander_de_quatro_com_o_comandante_do_catalogo() {
+        let state = table_state();
+        let quatro = vec![
+            seat("conclave-of-emmara"),
+            humano(seat("storm-of-adeliz")),
+            seat("conclave-of-emmara"),
+            seat("storm-of-adeliz"),
+        ];
+        let pedido = montar_partida_forge(&state, &quatro, None, None, Some("commander"), Perspective::Spectator, 9)
+            .unwrap_or_else(|e| panic!("commander de 4 devia montar: {e}"));
+        assert_eq!(pedido.start.format, "commander");
+        assert_eq!(pedido.humano, Some(1));
+        assert_eq!(pedido.start.observer.as_deref(), Some("1"), "a transmissão é do humano");
+        let comandantes: Vec<&[String]> = pedido.start.seats.iter().map(|s| s.commanders.as_slice()).collect();
+        assert_eq!(
+            comandantes,
+            vec![
+                &["Emmara, Soul of the Accord".to_string()][..],
+                &["Adeliz, the Cinder Wind".to_string()][..],
+                &["Emmara, Soul of the Accord".to_string()][..],
+                &["Adeliz, the Cinder Wind".to_string()][..],
+            ]
+        );
+        for s in &pedido.start.seats {
+            let total: u32 = s.cards.iter().map(|l| l.count).sum();
+            assert_eq!(total, 99, "{}: a biblioteca tem 99, o comandante vai à parte", s.name);
+            assert!(!s.cards.iter().any(|l| s.commanders.contains(&l.name)), "{}: comandante na biblioteca", s.name);
+        }
+        assert_ne!(pedido.start.seats[0].name, pedido.start.seats[2].name, "nomes únicos na mesa");
+
+        // Três assentos e dois também valem.
+        for n in [2, 3] {
+            let mesa = montar_partida_forge(&state, &quatro[..n], None, None, Some("commander"), Perspective::Spectator, 9);
+            assert_eq!(mesa.map(|p| p.start.seats.len()), Ok(n));
+        }
+    }
+
+    /// O comandante do `start` vence o do deck do catálogo; o baralho do
+    /// editor só tem o do `start`, e sem ele o Commander é recusado com a
+    /// frase pronta. Nome de comandante hostil cai nos tetos de sempre.
+    #[test]
+    fn forge_commander_usa_o_comandante_pedido_e_exige_um_por_assento() {
+        let state = table_state();
+        let mut trocado = seat("conclave-of-emmara");
+        trocado.commander = Some("  Titania, Protector of Argoth ".to_string());
+        let editor = humano(seat_embutido(vec![("Forest", 60), ("Carta Fora Do Catalogo", 39)], Some("Omnath, Locus of Mana")));
+        let pedido = montar_partida_forge(&state, &[trocado, editor], None, None, Some("commander"), Perspective::Player0, 1)
+            .unwrap_or_else(|e| panic!("devia montar: {e}"));
+        assert_eq!(pedido.start.seats[0].commanders, vec!["Titania, Protector of Argoth".to_string()]);
+        assert_eq!(pedido.start.seats[1].commanders, vec!["Omnath, Locus of Mana".to_string()]);
+        assert_eq!(pedido.start.seats[1].name, "Omnath, Locus of Mana", "sem deckName, o comandante dá nome");
+
+        let sem = humano(seat_embutido(vec![("Forest", 99)], None));
+        let erro = montar_partida_forge(&state, &[seat("conclave-of-emmara"), sem], None, None, Some("commander"), Perspective::Player0, 1)
+            .unwrap_err();
+        assert!(erro.contains("Assento 2: Commander precisa de um comandante por assento"), "{erro}");
+
+        let mut vazio = seat("conclave-of-emmara");
+        vazio.commander = Some("   ".to_string());
+        let erro = montar_partida_forge(&state, &[vazio, seat("storm-of-adeliz")], None, None, Some("commander"), Perspective::Player0, 1)
+            .unwrap_err();
+        assert!(erro.contains("Assento 1: nome de comandante vazio"), "{erro}");
+        let mut longo = seat("conclave-of-emmara");
+        longo.commander = Some("x".repeat(MAX_NAME_BYTES + 1));
+        let erro = montar_partida_forge(&state, &[longo, seat("storm-of-adeliz")], None, None, Some("commander"), Perspective::Player0, 1)
+            .unwrap_err();
+        assert!(erro.contains("longo demais"), "{erro}");
+
+        // Fora de Commander, o comandante do editor não vai à ponte (só dá nome).
+        let editor = humano(seat_embutido(vec![("Mountain", 24), ("Shock", 36)], Some("Krenko, Mob Boss")));
+        let pedido = montar_partida_forge(&state, &[editor, seat("azorius-control")], None, None, Some("casual"), Perspective::Player0, 1)
+            .unwrap_or_else(|e| panic!("devia montar: {e}"));
+        assert_eq!(pedido.start.format, "constructed");
+        assert!(pedido.start.seats.iter().all(|s| s.commanders.is_empty()));
+    }
+
+    /// O que a mesa não joga é recusado ANTES de gastar uma JVM, com a frase
     /// pronta para a tela.
     #[test]
-    fn forge_recusa_commander_mesa_de_tres_e_deck_inexistente() {
+    fn forge_recusa_mesa_fora_da_faixa_e_deck_inexistente() {
         let state = table_state();
-        let duelo = vec![humano(seat("conclave-of-emmara")), seat("conclave-of-emmara")];
-        let commander = montar_partida_forge(&state, &duelo, None, None, Some("commander"), Perspective::Player0, 1);
-        assert!(commander.unwrap_err().contains("em breve"));
+        let cinco: Vec<SeatRequest> = (0..5).map(|_| seat("conclave-of-emmara")).collect();
+        let commander = montar_partida_forge(&state, &cinco, None, None, Some("commander"), Perspective::Player0, 1);
+        assert!(commander.unwrap_err().contains("aceita de 2 a 4 jogadores, e vieram 5"));
+        let um = montar_partida_forge(&state, &cinco[..1], None, None, Some("commander"), Perspective::Player0, 1);
+        assert!(um.unwrap_err().contains("e vieram 1"));
         let tres: Vec<SeatRequest> = (0..3).map(|_| seat("goblin-onslaught")).collect();
         let mesa = montar_partida_forge(&state, &tres, None, None, None, Perspective::Player0, 1);
-        assert!(mesa.unwrap_err().contains("Mesa de 3 e 4: em breve"));
+        assert!(mesa.unwrap_err().contains("é formato de duelo: pede 2 jogadores, e vieram 3"));
         let sumido = montar_partida_forge(
             &state,
             &[seat("goblin-onslaught"), seat("deck-que-nao-existe")],
