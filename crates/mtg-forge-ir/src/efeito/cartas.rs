@@ -11,7 +11,7 @@
 //! liga `random`; "discard your hand" é `Discard{CardsInHandOf(You), You, Any,
 //! false}` (`compile/amount.rs`); "mill N", "scry N" e "surveil N" são o efeito
 //! de mesmo nome com `count` e `player`.
-use mtg_core::ir::{Effect, Filter, ObjRef, PlayerRef, Selector, Value, ZoneScope};
+use mtg_core::ir::{Effect, Filter, ObjRef, PlayerRef, Selector, TargetKind, TargetSpec, Value, ZoneScope};
 
 use super::dano_vida::jogador_do_efeito;
 use crate::coletor::Coletor;
@@ -129,6 +129,34 @@ pub fn conferir_lembranca(efeito: &Effect) -> Result<(), Recusa> {
         return Err(Recusa::new(
             "API:Discard/Mode",
             "descarte da carta escolhida junto de outro efeito que lembra cartas: Remembered(0) ambíguo",
+        ));
+    }
+    Ok(())
+}
+
+/// "Target player" no script, "target opponent" no oráculo: o Forge guarda
+/// scripts com a redação anterior à errata (Corpse Traders e Pilfering Imp
+/// dizem `ValidTgts$ Player` com `SpellDescription$ Target player ...`, e a
+/// linha `Oracle:` do próprio script já diz "target opponent"). A tradução
+/// seria fiel ao script e deixaria a carta mirar em você mesmo.
+///
+/// A regra é de leitura, não de heurística: um alvo `Player(Each)` só existe
+/// quando o texto diz "target player" (inclusive "up to one target player",
+/// "target players"); se o oráculo do script não diz, o script está mais largo
+/// que a carta. Sem linha `Oracle:` a conferência não roda — o sync recusa
+/// essa carta por outro caminho (`Conferência:oráculo`).
+pub fn conferir_jogador_alvo<'a>(
+    oraculo: Option<&str>,
+    alvos: impl IntoIterator<Item = &'a TargetSpec>,
+) -> Result<(), Recusa> {
+    let Some(texto) = oraculo else { return Ok(()) };
+    if texto.to_lowercase().contains("target player") {
+        return Ok(());
+    }
+    if alvos.into_iter().any(|a| a.kind == TargetKind::Player(PlayerRef::Each)) {
+        return Err(Recusa::new(
+            "Conferência:alvo de jogador",
+            "script mira 'target player' e o oráculo do script não diz 'target player'",
         ));
     }
     Ok(())

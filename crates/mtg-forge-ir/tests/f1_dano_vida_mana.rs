@@ -10,7 +10,11 @@ use mtg_core::types::CardType;
 use mtg_forge_ir::{traduzir_script, Recusa};
 
 fn magica(corpo: &str) -> Result<(Effect, Vec<mtg_core::ir::TargetSpec>), Recusa> {
-    let script = format!("Name:Teste Inventado\nManaCost:2 R\nTypes:Sorcery\n{corpo}\nOracle:x\n");
+    magica_com_oraculo(corpo, "Target player x.")
+}
+
+fn magica_com_oraculo(corpo: &str, oraculo: &str) -> Result<(Effect, Vec<mtg_core::ir::TargetSpec>), Recusa> {
+    let script = format!("Name:Teste Inventado\nManaCost:2 R\nTypes:Sorcery\n{corpo}\nOracle:{oraculo}\n");
     let (_, t) = traduzir_script(&script)?;
     Ok((t.spell_effect.unwrap(), t.spell_targets))
 }
@@ -217,6 +221,21 @@ fn revelar_e_escolher_fora_da_forma_provada_recusa() {
     .unwrap_err();
     assert_eq!(r.peca, "API:Discard/Mode");
     assert!(r.motivo.contains("Remembered(0)"), "{r}");
+}
+
+#[test]
+fn script_com_target_player_e_oraculo_com_target_opponent_recusa() {
+    // Corpse Traders no Forge: redação anterior à errata no script.
+    let corpo = "A:SP$ Discard | ValidTgts$ Player | Mode$ RevealYouChoose | NumCards$ 1";
+    let r = magica_com_oraculo(corpo, "Target opponent reveals their hand. You choose a card from it.").unwrap_err();
+    assert_eq!(r.peca, "Conferência:alvo de jogador");
+    // O mesmo script com o oráculo que de fato diz "target player" passa, e
+    // "target opponent" com `ValidTgts$ Opponent` também.
+    assert!(magica_com_oraculo(corpo, "Target player reveals their hand.").is_ok());
+    let corpo = "A:SP$ Discard | ValidTgts$ Opponent | Mode$ RevealYouChoose | NumCards$ 1";
+    assert!(magica_com_oraculo(corpo, "Target opponent reveals their hand.").is_ok());
+    // "Any target" não é "target player": jogador ou objeto, sem a frase.
+    assert!(magica_com_oraculo("A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2", "~ deals 2 damage to any target.").is_ok());
 }
 
 #[test]

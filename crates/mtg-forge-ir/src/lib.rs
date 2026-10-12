@@ -123,6 +123,14 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
     for e in out.spell_effect.iter().chain(efeitos_das_habilidades) {
         efeito::cartas::conferir_lembranca(e)?;
     }
+    // Família F1: script com "target player" onde a carta (errata) diz
+    // "target opponent" — a tradução fiel ao script miraria você mesmo.
+    let alvos_das_habilidades = out.abilities.iter().flat_map(|a| match a {
+        Ability::Activated(x) => x.targets.as_slice(),
+        Ability::Triggered(x) => x.targets.as_slice(),
+        _ => &[],
+    });
+    efeito::cartas::conferir_jogador_alvo(face.oraculo.as_deref(), out.spell_targets.iter().chain(alvos_das_habilidades))?;
     out.pecas = col.into_pecas();
     Ok(out)
 }

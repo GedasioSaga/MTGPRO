@@ -14,3 +14,4 @@ Toil to Renown	Cnt:Valid	forge-certo	2026-10-12	compilador aplica "tapped" só a
 Letter of Acceptance	API:Mana	tradutor-errado	2026-10-12	script do Forge omite o {T} no custo de "{2}, {T}, Sacrifice: Draw a card"; tradução fiel ao script, script errado
 Orzhov Locket	API:Mana	tradutor-errado	2026-10-12	script do Forge omite o {T} no custo de "{W/B}x4, {T}, Sacrifice: Draw two cards"; tradução fiel ao script, script errado
 Psychic Symbiont	API:Discard	tradutor-errado	2026-10-12	script do Forge compra antes do descarte do oponente; o oráculo descarta primeiro (sem efeito em jogo, mas a ordem impressa é outra)
+Duress	API:Discard	forge-certo	2026-10-12	a Lua curada faz o OPONENTE escolher a carta (Discard com filtro); o oráculo manda revelar a mão e VOCÊ escolher
