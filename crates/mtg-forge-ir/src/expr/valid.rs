@@ -5,7 +5,7 @@
 //! especiais `Any`, `Player`, `Opponent`.
 //!
 //! A forma de saída IMITA o compilador (medido no `definition` do gabarito):
-//! "any target" é `ObjectOrPlayer(Or[Creature, Planeswalker], Each)`; quem
+//! "any target" é `ObjectOrPlayer(Or[Creature, Planeswalker, Battle], Each)`; quem
 //! controla vai em `owner_scope` (`YouCtrl` → You; `OppCtrl` e `YouDontCtrl` →
 //! Opponents), não em `Filter::ControlledBy`. A ordem dentro de `And` não
 //! importa: o portão a normaliza (o próprio compilador não é consistente nela).
@@ -34,6 +34,7 @@ pub fn alvo(valid: &str, prompt: Option<&str>, col: &mut Coletor) -> Result<Esco
         let sel = Selector::battlefield(Filter::Or(vec![
             Filter::HasType(CardType::Creature),
             Filter::HasType(CardType::Planeswalker),
+            Filter::HasType(CardType::Battle),
         ]));
         let descricao = descricao(prompt, "any target");
         return Ok(Escolha { kind: TargetKind::ObjectOrPlayer(sel, PlayerRef::Each), descricao });
@@ -314,9 +315,14 @@ mod tests {
     fn any_target_imita_o_compilador() {
         let k = traduz("Any").unwrap();
         let TargetKind::ObjectOrPlayer(sel, PlayerRef::Each) = k else { panic!("forma errada: {k:?}") };
+        // "Any target" é criatura, planeswalker, batalha ou jogador (CR 115.4).
         assert_eq!(
             sel.filter,
-            Filter::Or(vec![Filter::HasType(CardType::Creature), Filter::HasType(CardType::Planeswalker)])
+            Filter::Or(vec![
+                Filter::HasType(CardType::Creature),
+                Filter::HasType(CardType::Planeswalker),
+                Filter::HasType(CardType::Battle),
+            ])
         );
         assert!(traduz("Any,Creature").is_err());
     }

@@ -139,6 +139,29 @@ fn comparacao_de_poder_final_vale_so_para_a_criatura() {
     );
 }
 
+/// "Any target" é criatura, planeswalker, batalha ou jogador (CR 115.4); o
+/// compilador esquecia a batalha, e o tradutor do Forge copiava o esquecimento.
+#[test]
+fn any_target_alcanca_batalha() {
+    let out = compile_card(
+        &carta("Lightning Bolt", "Instant", "{R}", "Lightning Bolt deals 3 damage to any target."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let TargetKind::ObjectOrPlayer(sel, who) = &out.def.spell_targets[0].kind else {
+        panic!("esperava objeto-ou-jogador: {:?}", out.def.spell_targets[0].kind)
+    };
+    assert_eq!(
+        sel.filter,
+        Filter::Or(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::HasType(CardType::Planeswalker),
+            Filter::HasType(CardType::Battle),
+        ])
+    );
+    assert_eq!(*who, PlayerRef::Each);
+}
+
 /// Filtro do custo de sacrifício da primeira habilidade ativada.
 fn filtro_do_sacrificio(out: &super::Compiled) -> Filter {
     let Some(Ability::Activated(a)) = out.def.abilities.iter().find(|a| matches!(a, Ability::Activated(_))) else {

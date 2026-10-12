@@ -104,9 +104,9 @@ function t_permanent(desc, filter)
   return { kind = { Object = sel { filter = filter or ANY } }, description = desc or "target permanent" }
 end
 
--- "any target": criatura, planeswalker ou jogador.
+-- "any target": criatura, planeswalker, batalha ou jogador (CR 115.4).
 function t_any(desc)
-  local objects = sel { filter = f_or(CREATURE, PLANESWALKER) }
+  local objects = sel { filter = f_or(CREATURE, PLANESWALKER, { HasType = "Battle" }) }
   return { kind = { ObjectOrPlayer = { objects, "Each" } }, description = desc or "any target" }
 end
 

@@ -41,6 +41,18 @@ fn grupo_sobrevive_a_frase_seguinte(selector: &Selector) -> bool {
     matches!(selector.owner_scope, None | Some(PlayerRef::You))
 }
 
+/// Os permanentes que "any target" alcança além dos jogadores: criatura,
+/// planeswalker e batalha (CR 115.4). Faltava a batalha, e o tradutor do Forge
+/// copiava a omissão de propósito — as duas fontes mudam juntas, senão o
+/// portão de fidelidade deixa de enxergar a diferença. (12/10/2026)
+fn any_target_objects() -> Selector {
+    Selector::battlefield(Filter::Or(vec![
+        Filter::HasType(CardType::Creature),
+        Filter::HasType(CardType::Planeswalker),
+        Filter::HasType(CardType::Battle),
+    ]))
+}
+
 /// Acumula os alvos exigidos por uma habilidade, na ordem em que aparecem no
 /// texto. O índice devolvido é o que o IR usa em `ObjRef::Target`.
 #[derive(Debug, Default)]
@@ -173,12 +185,12 @@ impl Targets {
         max: u8,
         description: &str,
     ) -> Parsed<Vec<ObjRef>> {
-        let objects = Selector::battlefield(Filter::Or(vec![
-            Filter::HasType(CardType::Creature),
-            Filter::HasType(CardType::Planeswalker),
-        ]));
-        let spec =
-            TargetSpec::count(min, max, TargetKind::ObjectOrPlayer(objects, PlayerRef::Each), description);
+        let spec = TargetSpec::count(
+            min,
+            max,
+            TargetKind::ObjectOrPlayer(any_target_objects(), PlayerRef::Each),
+            description,
+        );
         let slots = spec.slots();
         let base = self.push_spec(spec)?;
         (0..slots)
@@ -194,11 +206,7 @@ impl Targets {
         Ok(PlayerRef::Target(i))
     }
     pub(super) fn any_target(&mut self, description: &str) -> Parsed<ObjRef> {
-        let objects = Selector::battlefield(Filter::Or(vec![
-            Filter::HasType(CardType::Creature),
-            Filter::HasType(CardType::Planeswalker),
-        ]));
-        let i = self.push(TargetKind::ObjectOrPlayer(objects, PlayerRef::Each), description)?;
+        let i = self.push(TargetKind::ObjectOrPlayer(any_target_objects(), PlayerRef::Each), description)?;
         Ok(ObjRef::Target(i))
     }
     /// "target player or planeswalker" — a mesma escolha de "any target" sem a
