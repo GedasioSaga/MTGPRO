@@ -314,6 +314,15 @@ fn parse_triggered(body: &str, raw: &str) -> Option<TriggeredAbility> {
         rest = r;
     }
 
+    // "it" sem alvo anterior vira a própria fonte (`phrases::object_phrase`), o
+    // que só é verdade quando o gatilho fala da fonte. Em "Whenever a creature
+    // attacks, ~ deals 1 damage to it" (Caltrops) o "it" é a criatura que
+    // atacou, e o dano ia para a própria carta. Sem o objeto do evento no IR
+    // deste compilador, a frase fica de fora.
+    if !trigger_subject_is_source(head) && has_bare_it(rest) {
+        return None;
+    }
+
     let parsed = body_effect(rest)?;
     Some(TriggeredAbility {
         trigger,
@@ -328,6 +337,24 @@ fn parse_triggered(body: &str, raw: &str) -> Option<TriggeredAbility> {
         triggers_from_graveyard: false,
         text: raw.to_string(),
     })
+}
+
+/// O gatilho é sobre a própria fonte (ou sobre um passo do turno)? Então o "it"
+/// do corpo, sem alvo antes, só pode ser ela.
+fn trigger_subject_is_source(head: &str) -> bool {
+    if head.starts_with("at the beginning of ") {
+        return true;
+    }
+    head.strip_prefix("whenever ")
+        .or_else(|| head.strip_prefix("when "))
+        .is_some_and(|rest| self_trigger(rest).is_some())
+}
+
+/// "it" como palavra solta num corpo que não escolhe alvo: não tem a quem se
+/// referir além do objeto do evento.
+fn has_bare_it(body: &str) -> bool {
+    !body.contains("target ")
+        && body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '\'')).any(|w| w == "it")
 }
 
 fn trigger_condition(head: &str) -> Option<TriggerCondition> {
@@ -1285,6 +1312,30 @@ mod tests {
             trig.effect,
             Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You }
         );
+    }
+
+    /// "it" no corpo de gatilho de OUTRO objeto é o objeto do evento (Caltrops:
+    /// a criatura que atacou). O compilador não tem essa referência e lia como
+    /// a própria fonte, que apanhava o dano no lugar do atacante.
+    #[test]
+    fn it_em_gatilho_de_outro_objeto_nao_vira_a_propria_fonte() {
+        let c = OracleCard::new(
+            "Caltrops",
+            "{3}",
+            "Artifact",
+            "Whenever a creature attacks, this artifact deals 1 damage to it.",
+        );
+        rejected(&c);
+        // O mesmo corpo num gatilho da própria fonte continua valendo.
+        let def = playable(&creature(
+            "Gnome Bomb",
+            "{1}{R}",
+            "Creature — Gnome",
+            "Whenever Gnome Bomb attacks, Gnome Bomb deals 1 damage to it.",
+            "1",
+            "1",
+        ));
+        assert!(matches!(triggered_of(&def, 0).effect, Effect::DealDamage { target: ObjRef::SelfObject, .. }));
     }
 
     #[test]
