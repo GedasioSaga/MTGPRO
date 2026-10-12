@@ -862,9 +862,15 @@ fn creature_qualifier_on_last_alternative(head: &str, qualifier: &Filter) -> Opt
 /// enchantment") também: o artigo abre um sintagma novo, e a leitura de que o
 /// "another" o alcança é discutível — fica o que o compilador sempre fez.
 /// (12/10/2026, achado pelo portão do tradutor do Forge)
+///
+/// "tapped"/"untapped" seguem a mesma leitura: "for each tapped artifact,
+/// creature, and land you control" (Toil to Renown) conta os TRÊS tipos virados;
+/// com o adjetivo só no artefato, terreno e criatura desvirados também contavam.
 fn distribute_other(parts: Vec<&str>) -> Vec<String> {
-    const SEM_HERANCA: [&str; 5] = ["another ", "other ", "a ", "an ", "the "];
-    let lead = parts.first().and_then(|first| ["another ", "other "].into_iter().find(|w| first.starts_with(w)));
+    const SEM_HERANCA: [&str; 7] = ["another ", "other ", "tapped ", "untapped ", "a ", "an ", "the "];
+    let lead = parts
+        .first()
+        .and_then(|first| ["another ", "other ", "tapped ", "untapped "].into_iter().find(|w| first.starts_with(w)));
     parts
         .iter()
         .enumerate()

@@ -405,6 +405,24 @@ fn busca_por_carta_permanente_exclui_instantaneo_e_feitico() {
     assert!(!ir.contains("{\"HasType\":\"Instant\"}") && !ir.contains("{\"HasType\":\"Sorcery\"}"), "{ir}");
 }
 
+/// "tapped artifact, creature, and land": o adjetivo vale para os três (Toil
+/// to Renown).
+#[test]
+fn tapped_numa_lista_vale_para_todos_os_tipos() {
+    let out = compile_card(
+        &carta(
+            "Toil to Renown",
+            "Sorcery",
+            "{2}{W}",
+            "You gain 1 life for each tapped artifact, creature, and land you control.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let ir = serde_json::to_string(&out.def.spell_effect).unwrap();
+    assert_eq!(ir.matches("\"Tapped\"").count(), 3, "{ir}");
+}
+
 /// Subtipo com hífen leva maiúscula nos dois lados (Urza's Factory).
 #[test]
 fn ficha_assembly_worker_tem_o_subtipo_com_hifen_certo() {
