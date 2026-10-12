@@ -367,7 +367,12 @@ function collectArrows(view: GameView, plan: CombatPlan, draft?: CombatDraft): A
   }
 
   for (const item of view.stack) {
-    const source = anchorRect(`[data-stack-id="${item.id}"]`) ?? cardOrTabAnchor(view, item.sourceCard)
+    // A pilha também é uma aba: com outro relatório à frente, a seta sai da
+    // aba "Pilha", que é onde o jogador clica para ver o item.
+    const source =
+      anchorRect(`[data-stack-id="${item.id}"]`) ??
+      cardOrTabAnchor(view, item.sourceCard) ??
+      anchorRect('.dock-tab[data-doc-id="REPORT_STACK"]')
     if (source === null) continue
     for (const target of item.targets) {
       const to = cardOrTabAnchor(view, target)

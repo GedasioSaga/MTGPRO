@@ -90,7 +90,10 @@ function StackRow({
           exit={BRILHO_SAIDA}
         />
       )}
-      <div className="forgeThumb">
+      {/* `data-stack-id` é a âncora de onde sai a seta de alvo do item
+          (`board/TargetArrows.tsx`). Sem ela a seta de mágica não tinha
+          ponto de partida na mesa do Forge e nunca era desenhada. */}
+      <div className="forgeThumb" data-stack-id={item.id}>
         {source !== undefined ? (
           <CardFace card={source} size="micro" fill />
         ) : (
