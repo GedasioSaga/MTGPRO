@@ -154,6 +154,12 @@ fn habilidade<'s>(
             out.spell_effect = Some(efeito);
             out.spell_targets = col.fechar_habilidade();
         }
+        // Habilidade de mana não é ativada comum (CR 605.1a): outra variante
+        // de `Ability`, sem pilha. Família F1, `efeito/mana.rs`.
+        "AB" if api == "Mana" && !e_magica => {
+            let custo_bruto = p.exigir("Cost")?;
+            out.abilities.push(efeito::mana::habilidade(custo_bruto, p, col)?);
+        }
         "AB" => {
             if e_magica {
                 return Err(Recusa::new(format!("API:{api}[AB$ em mágica]"), "habilidade ativada em instantâneo/feitiço")
