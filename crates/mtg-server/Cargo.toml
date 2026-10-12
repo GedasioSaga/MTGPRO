@@ -22,3 +22,9 @@ tracing-subscriber.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
 futures-util.workspace = true
+
+[features]
+# Teste de integração com a JVM de verdade (`tests/forge_it.rs`): exige Java 17,
+# o jar da ponte (`tools/forge-ponte`, `mvn package`) e o clone do Forge.
+# Desligado por padrão para `cargo test` rodar em máquina sem nada disso.
+forge-it = []
