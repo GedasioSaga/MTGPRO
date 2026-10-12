@@ -7,3 +7,7 @@
 # Lote 1 (12/10/2026): as 14 divergências da Fase 1 eram bugs do compilador de oráculo (Blood Pact, Harrowing Journey, Painful Lesson,
 # Kiss of the Amesha, Vault Plunderer, Broken Wings, Return to the Earth, Make Your Move, Lava Axe, Acolyte of Aclazotz, Ahriman,
 # Thraxodemon, Slagdrill Scrapper, Ice Cream Kitty). Foram consertados no compilador e as linhas saíram daqui: as cartas passaram a ser IGUAIS no N1.
+# Lote F2 (família zona, 12/10/2026).
+Rathi Assassin	Valid:Permanent[carta]	forge-certo	2026-10-12	"Mercenary permanent card": o compilador lê "permanent card" fora do campo como Any (aceitaria instantâneo/feitiço); a tradução exclui os dois. No N2 a diferença aparece só pela ordem das habilidades (Forge lista a busca primeiro)
+Dune Mover	API:ChangeZone[Library>Library]	tradutor-errado	2026-10-12	"you may search" sem OptionalDecider no script: a tradução procura podendo não achar e embaralha sempre; o compilador faz o gatilho opcional (recusar não embaralha), que é a regra
+Myr Kinsmith	API:ChangeZone[Library>Hand]	tradutor-errado	2026-10-12	mesmo caso de Dune Mover: "you may search" sem OptionalDecider, a tradução embaralha mesmo quando o jogador não quer procurar

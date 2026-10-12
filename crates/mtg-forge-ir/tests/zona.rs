@@ -55,11 +55,44 @@ fn do_cemiterio_para_a_mao_e_carta_sua() {
             Some(PlayerRef::You)
         ))
     );
-    // "permanent card" no cemitério não é "qualquer carta": recusa.
+    // "permanent card" no cemitério não é "qualquer carta": é carta que não é
+    // instantâneo nem feitiço, com peça própria.
+    let t = magica("A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Permanent.YouCtrl");
+    let nao_magica =
+        Filter::Not(Box::new(Filter::Or(vec![Filter::HasType(CardType::Instant), Filter::HasType(CardType::Sorcery)])));
+    assert_eq!(t.spell_targets[0].kind, TargetKind::Object(sel(ZoneScope::Graveyard, nao_magica, Some(PlayerRef::You))));
+    assert!(t.pecas.contains("Valid:Permanent[carta]"), "{:?}", t.pecas);
+    assert!(!t.pecas.contains("Valid:Permanent"), "a peça do campo não pode medir a forma de fora dele");
+}
+
+#[test]
+fn subtipo_e_tipo_como_base_ou_propriedade_fora_do_campo() {
+    // Busca de "Goblin card" e de "Plains, Island ... card": a forma do compilador.
+    let t = magica("A:SP$ ChangeZone | Origin$ Library | Destination$ Hand | ChangeType$ Card.Goblin");
+    let Some(Effect::Sequence(passos)) = &t.spell_effect else { panic!("{:?}", t.spell_effect) };
+    let Effect::SearchLibrary { filter, .. } = &passos[0] else { panic!("{passos:?}") };
+    assert_eq!(*filter, Filter::HasSubtype("Goblin".into()));
+    assert!(t.pecas.contains("Prop:<subtipo>"));
+    let t = magica("A:SP$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Plains,Island | Tapped$ True");
+    let Some(Effect::Sequence(passos)) = &t.spell_effect else { panic!("{:?}", t.spell_effect) };
+    let Effect::SearchLibrary { filter, .. } = &passos[0] else { panic!("{passos:?}") };
+    assert_eq!(*filter, Filter::Or(vec![Filter::HasSubtype("Plains".into()), Filter::HasSubtype("Island".into())]));
+    assert!(t.pecas.contains("Valid:<subtipo>"));
+    // Tipo de carta como propriedade: "Card.Creature".
+    let t = magica("A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Card.Creature+YouOwn");
     assert_eq!(
-        recusa("A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Permanent.YouCtrl"),
-        "Valid:Permanent"
+        t.spell_targets[0].kind,
+        TargetKind::Object(sel(ZoneScope::Graveyard, Filter::HasType(CardType::Creature), Some(PlayerRef::You)))
     );
+    // Contramágica de "creature or Aura spell".
+    let t = magica("A:SP$ Counter | TargetType$ Spell | ValidTgts$ Creature,Aura");
+    assert_eq!(
+        t.spell_targets[0].kind,
+        TargetKind::SpellOnStack(Filter::Or(vec![Filter::HasType(CardType::Creature), Filter::HasSubtype("Aura".into())]))
+    );
+    // Palavra que não é tipo nem subtipo não vira subtipo por engano.
+    assert_eq!(recusa("A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ TargetedCard"), "Valid:TargetedCard");
+    assert_eq!(recusa("A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Card.Inventado"), "Prop:Inventado");
 }
 
 #[test]
@@ -96,10 +129,34 @@ fn exilar_com_ganho_de_vida_encadeado() {
             },
         ]))
     );
+    // "until ~ leaves the battlefield": a forma do compilador, com peça própria.
+    let t = magica("A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Exile | Duration$ UntilHostLeavesPlay");
+    assert_eq!(t.spell_effect, Some(Effect::Exile { target: ObjRef::Target(0), until_source_leaves: true }));
+    assert!(t.pecas.contains("Duration:UntilHostLeavesPlay"));
     assert_eq!(
-        recusa("A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Exile | Duration$ UntilHostLeavesPlay"),
+        recusa("A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Exile | Duration$ UntilEndOfTurn"),
         "API:ChangeZone/Duration"
     );
+    assert_eq!(
+        recusa("A:SP$ ChangeZone | ValidTgts$ Card | Origin$ Graveyard | Destination$ Exile | Duration$ UntilHostLeavesPlay"),
+        "API:ChangeZone/Duration",
+        "fora do campo não há 'até a fonte sair' no IR"
+    );
+}
+
+#[test]
+fn sem_alvo_nem_defined_e_a_propria_fonte() {
+    let (_, t) = traduzir_script(
+        "Name:Espirito Inventado\nManaCost:3 W\nTypes:Creature Spirit\nPT:2/2\n\
+         A:AB$ ChangeZone | Cost$ 0 | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return CARDNAME to its owner's hand.\nOracle:x\n",
+    )
+    .unwrap();
+    let Ability::Activated(a) = &t.abilities[0] else { panic!("esperava ativada") };
+    assert_eq!(a.effect, Effect::ReturnToHand { target: ObjRef::SelfObject });
+    assert!(a.targets.is_empty());
+    assert!(t.pecas.contains("Def:Self"));
+    // Fora do campo a fonte implícita não vale (a carta já mudou de zona).
+    assert_eq!(recusa("A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Hand"), "API:ChangeZone/ValidTgts");
 }
 
 #[test]
@@ -177,6 +234,9 @@ fn busca_que_o_motor_faria_diferente_recusa() {
     // Opcional que embaralha mesmo recusando é o que o motor faz.
     let t = magica(&format!("{base} | Optional$ True | ShuffleNonMandatory$ True"));
     assert!(matches!(t.spell_effect, Some(Effect::Sequence(_))));
+    // Sozinho (o "você pode" está no gatilho), não muda nada.
+    let t2 = magica(&format!("{base} | ShuffleNonMandatory$ True"));
+    assert_eq!(t2.spell_effect, t.spell_effect);
     // Escolha de zona conhecida sem alvo ("return a creature you control").
     assert_eq!(
         recusa("A:SP$ ChangeZone | Origin$ Battlefield | Destination$ Hand | Hidden$ True | ChangeType$ Creature.YouCtrl"),

@@ -352,33 +352,83 @@ pub fn filtro_de_magica(valid: &str, col: &mut Coletor) -> Result<Filter, Recusa
     })
 }
 
+/// Peça de `Permanent` fora do campo: separada da `Valid:Permanent` do campo
+/// porque a forma é outra (lá é "qualquer permanente", aqui é "carta de tipo
+/// de permanente") e o portão tem de medir as duas à parte.
+pub const PECA_PERMANENTE_CARTA: &str = "Valid:Permanent[carta]";
+/// Peça de subtipo usado como base (`Aura`, `Forest`) ou propriedade
+/// (`Card.Goblin`): uma peça para todos, senão cada subtipo seria uma regra
+/// com suporte pequeno demais para o portão medir.
+pub const PECA_SUBTIPO_BASE: &str = "Valid:<subtipo>";
+pub const PECA_SUBTIPO_PROP: &str = "Prop:<subtipo>";
+/// Peça de tipo de carta usado como propriedade (`Card.Creature`).
+pub const PECA_TIPO_PROP: &str = "Prop:<tipo>";
+
+/// Subtipos que não são de criatura e que o Forge usa em `ValidTgts$`/
+/// `ChangeType$` (terreno, artefato, encantamento, mágica). Os de criatura vêm
+/// de [`mtg_core::types::is_creature_type`]. Lista explícita: palavra fora
+/// dela (`TargetedCard`, `Emblem`) não pode virar subtipo por engano.
+const SUBTIPOS_NAO_CRIATURA: &[&str] = &[
+    "Plains", "Island", "Swamp", "Mountain", "Forest", "Desert", "Gate", "Lair", "Locus", "Mine", "Power-Plant", "Tower",
+    "Cave", "Sphere", "Town", "Equipment", "Vehicle", "Food", "Clue", "Treasure", "Blood", "Gold", "Fortification",
+    "Contraption", "Map", "Powerstone", "Incubator", "Junk", "Aura", "Saga", "Shrine", "Curse", "Cartouche", "Class",
+    "Room", "Rune", "Background", "Case", "Role", "Shard", "Arcane", "Trap", "Lesson", "Adventure",
+];
+
+fn subtipo(nome: &str) -> bool {
+    mtg_core::types::is_creature_type(nome) || SUBTIPOS_NAO_CRIATURA.contains(&nome)
+}
+
+/// "permanent card": carta de tipo de permanente. Instantâneo e feitiço
+/// (inclusive tribal) são os únicos tipos de carta que não são de permanente
+/// no que o motor modela (CR 110.4).
+fn filtro_permanente_carta() -> Filter {
+    Filter::Not(Box::new(Filter::Or(vec![Filter::HasType(CardType::Instant), Filter::HasType(CardType::Sorcery)])))
+}
+
 /// Uma alternativa de carta fora do campo: `Card.YouOwn`, `Instant`,
-/// `Creature.nonBlack`. Diferenças para [`filtro_de_objeto`]: a base `Card` é
-/// "qualquer carta" e instantâneo/feitiço valem (no cemitério e na pilha
-/// existem); `Permanent` RECUSA, porque fora do campo "permanent card" é
-/// carta de tipo de permanente, não "qualquer coisa"; e `YouOwn`/`OppOwn`
-/// valem como dono (no cemitério dono e controlador são o mesmo, CR 108.4).
+/// `Creature.nonBlack`, `Card.Goblin`, `Aura`. Diferenças para
+/// [`filtro_de_objeto`]: a base `Card` é "qualquer carta" e instantâneo/
+/// feitiço valem (no cemitério e na pilha existem); `Permanent` é "carta de
+/// tipo de permanente" (peça própria); subtipo vale como base e como
+/// propriedade, e tipo de carta como propriedade, na forma do compilador
+/// (`HasSubtype`, `HasType`); e `YouOwn`/`OppOwn` valem como dono (no
+/// cemitério dono e controlador são o mesmo, CR 108.4).
 pub fn filtro_de_carta(expr: &str, col: &mut Coletor) -> Result<(Filter, Option<PlayerRef>), Recusa> {
     let (base, props) = match expr.split_once('.') {
         Some((b, p)) => (b.trim(), Some(p)),
         None => (expr.trim(), None),
     };
     let mut filtros: Vec<Filter> = Vec::new();
-    match base {
-        "Card" => {}
+    let peca_base = match base {
+        "Card" => format!("Valid:{base}"),
+        "Permanent" => {
+            filtros.push(filtro_permanente_carta());
+            PECA_PERMANENTE_CARTA.to_string()
+        }
         b => match tipo_de_carta(b) {
-            Some(t) if t != CardType::Battle => filtros.push(Filter::HasType(t)),
+            Some(t) if t != CardType::Battle => {
+                filtros.push(Filter::HasType(t));
+                format!("Valid:{b}")
+            }
+            _ if subtipo(b) => {
+                filtros.push(Filter::HasSubtype(b.to_string()));
+                PECA_SUBTIPO_BASE.to_string()
+            }
             _ => return Err(Recusa::sem_regra(format!("Valid:{b}"))),
         },
-    }
-    col.peca(format!("Valid:{base}"));
+    };
+    col.peca(peca_base);
     let mut dono: Option<PlayerRef> = None;
     for prop in props.into_iter().flat_map(|p| p.split('+')) {
         let prop = prop.trim();
-        let p = match prop {
-            "YouOwn" => Prop::Dono(PlayerRef::You),
-            "OppOwn" => Prop::Dono(PlayerRef::Opponents),
-            outra => propriedade(outra)?,
+        let tipo = tipo_de_carta(prop).filter(|t| *t != CardType::Battle);
+        let (p, peca) = match (prop, tipo) {
+            ("YouOwn", _) => (Prop::Dono(PlayerRef::You), nome_da_peca(prop)),
+            ("OppOwn", _) => (Prop::Dono(PlayerRef::Opponents), nome_da_peca(prop)),
+            (_, Some(t)) => (Prop::Filtro(Filter::HasType(t)), PECA_TIPO_PROP.to_string()),
+            (s, None) if subtipo(s) => (Prop::Filtro(Filter::HasSubtype(s.to_string())), PECA_SUBTIPO_PROP.to_string()),
+            (outra, None) => (propriedade(outra)?, nome_da_peca(prop)),
         };
         match p {
             Prop::Filtro(f) => filtros.push(f),
@@ -389,7 +439,7 @@ pub fn filtro_de_carta(expr: &str, col: &mut Coletor) -> Result<(Filter, Option<
                 dono = Some(d);
             }
         }
-        col.peca(nome_da_peca(prop));
+        col.peca(peca);
     }
     let filtro = match filtros.len() {
         0 => Filter::Any,

@@ -32,6 +32,8 @@ use crate::recusa::Recusa;
 
 /// Peça de "up to N targets" / "one or two targets".
 pub const PECA_QUANTIDADE_DE_ALVOS: &str = "Alvo:TargetMin/TargetMax";
+/// Peça de "exile ... until ~ leaves the battlefield".
+pub const PECA_ATE_A_FONTE_SAIR: &str = "Duration:UntilHostLeavesPlay";
 /// Teto de alvos por elo: acima disso é `TargetMax$ X` disfarçado ou script
 /// patológico, e cada posição vira um efeito repetido.
 const MAX_ALVOS: u8 = 10;
@@ -208,9 +210,20 @@ fn mover<'s>(
     Ok(por_objeto(alvos, efeito))
 }
 
+/// Exílio. `Duration$ UntilHostLeavesPlay` (Banishing Light, Banisher Priest)
+/// é `until_source_leaves: true`, a forma do compilador para "until ~ leaves
+/// the battlefield". O motor ainda trata as duas fontes igual (exílio
+/// permanente com aviso no log, `resolve.rs`); a regra aqui é o IR fiel.
 fn exilar<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>, zona: ZoneScope) -> Result<Effect, Recusa> {
-    sem_duracao(p)?;
-    mover(p, col, zona, |target| Effect::Exile { target, until_source_leaves: false })
+    let until_source_leaves = match p.tomar("Duration") {
+        None => false,
+        Some("UntilHostLeavesPlay") if zona == ZoneScope::Battlefield => {
+            col.peca(PECA_ATE_A_FONTE_SAIR);
+            true
+        }
+        Some(v) => return Err(p.recusa("Duration", format!("exílio com duração '{v}'"))),
+    };
+    mover(p, col, zona, |target| Effect::Exile { target, until_source_leaves })
 }
 
 /// Cemitério → campo. O motor põe sob o controle de quem resolve (CR 110.2
@@ -294,13 +307,13 @@ fn buscar<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>, dest: Option<SearchDest
     // "search for a card" e "search for up to one card" são o mesmo
     // `SearchLibrary` no compilador e no motor.
     let _ = sim_ou_nao(p, "Mandatory")?;
+    // `ShuffleNonMandatory$` (embaralhar mesmo quem recusou procurar) é o que
+    // o motor sempre faz; sozinho, sem `Optional$`, não muda nada — o "você
+    // pode" fica no gatilho (`OptionalDecider$`), como o compilador escreve.
     let opcional = sim_ou_nao(p, "Optional")?;
     let embaralha_ao_recusar = sim_ou_nao(p, "ShuffleNonMandatory")?;
-    if opcional != embaralha_ao_recusar {
-        return Err(p.recusa(
-            "Optional",
-            "busca opcional que não embaralha ao recusar (ou embaralho sem opção): o motor sempre embaralha",
-        ));
+    if opcional && !embaralha_ao_recusar {
+        return Err(p.recusa("Optional", "busca opcional que não embaralha ao recusar: o motor sempre embaralha"));
     }
     match p.tomar("Shuffle") {
         None | Some("True") => {}
@@ -344,12 +357,22 @@ fn objetos<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>, zona: ZoneScope) -> Re
             Err(p.recusa("Defined", "a própria fonte vinda de fora do campo"))
         }
         (None, Some(d)) => Ok(vec![defined::objeto(d, col).map_err(|r| r.na_linha(p.linha()))?]),
+        // Sem alvo, sem `Defined$` e sem `ChangeType$`, o Forge move a própria
+        // fonte (`AbilityUtils.getDefinedCards` sem `Defined$` devolve o
+        // hospedeiro): "{0}: Return ~ to its owner's hand" (Blinking Spirit).
+        // Com `ChangeType$` é "escolha um", que não é alvo e não tem forma.
+        (None, None) if zona == ZoneScope::Battlefield => {
+            if p.tomar("ChangeType").is_some() || p.tomar("Hidden").is_some() {
+                return Err(sem_alvo(p));
+            }
+            Ok(vec![defined::objeto("Self", col)?])
+        }
         (None, None) => Err(sem_alvo(p)),
     }
 }
 
-/// Sem alvo nem `Defined$`: no Forge é "escolha um" (`ChangeType$`), que não
-/// é alvo e não tem forma no IR.
+/// Sem alvo nem `Defined$`, com `ChangeType$`: no Forge é "escolha um", que
+/// não é alvo e não tem forma no IR.
 fn sem_alvo(p: &Params) -> Recusa {
     p.recusa("ValidTgts", "sem alvo nem Defined$ (escolha sem alvo: sem forma no IR)")
 }
