@@ -482,7 +482,7 @@ function LinhaDaOpcao({
         <Linha
           notaId={notaId}
           titulo="Motor padrão"
-          nota="MTGPRO é o nosso motor: rápido, com as cartas que já jogamos. Forge é o motor do Forge: todas as cartas dele, mas por enquanto só bot contra bot. A tela da partida nasce com este e deixa trocar na hora."
+          nota="MTGPRO é o nosso motor: rápido, com as cartas que já jogamos. Forge é o motor do Forge: todas as cartas dele, por enquanto só em duelo e fora do Commander. A tela da partida nasce com este e deixa trocar na hora."
         >
           <Seletor
             aria-describedby={notaId}
@@ -499,7 +499,7 @@ function LinhaDaOpcao({
         <Linha
           notaId={notaId}
           titulo="Velocidade inicial"
-          nota="Valor com que a mesa abre. Durante a partida a barra de reprodução continua mandando — Espaço pausa, 1 a 4 trocam a velocidade."
+          nota="Valor com que a mesa abre. Durante a partida o botão de velocidade do dock troca na hora."
         >
           <Seletor
             aria-describedby={notaId}

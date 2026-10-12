@@ -24,6 +24,21 @@ export function encerraPerguntaNaTela(naTela: ChoiceFrame | null, chegou: Choice
 }
 
 /**
+ * A opção cujo `index` é este — ou `null` se nenhuma tem.
+ *
+ * `index` é a posição da AÇÃO na lista legal do motor, não a posição em
+ * `choice.options`: o servidor dobra opções de rótulo igual
+ * (`human.rs::dobrar_opcoes`), e a lista que chega tem buracos. Com três
+ * Mountains na mão, `options[3]` não existe e o Bolt de `index` 3 mora em
+ * `options[2]`. O macro (gravar e reproduzir) indexava por posição e errava a
+ * opção, ou desistia, sempre que havia dobra (achado R1).
+ */
+export function opcaoPeloIndice(choice: ChoiceFrame | null, index: number): ChoiceOption | null {
+  if (choice === null) return null
+  return choice.options.find((opcao) => opcao.index === index) ?? null
+}
+
+/**
  * Rótulo exato que `human.rs::rotular` devolve para `Action::PassPriority` —
  * a única ação que produz este texto (`rotular`, linha "PassPriority =>
  * \"Passar\""). Não é um chute em cima de texto solto: é o valor que o motor

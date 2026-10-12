@@ -487,8 +487,8 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
 
   /** O motor que vai no `start`, o que ele trava e a nota sob o seletor. */
   const decisao = useMemo(
-    () => decidirMotor({ escolhido: motorEscolhido, forge, assentos: seatCount, algumHumano }),
-    [motorEscolhido, forge, seatCount, algumHumano],
+    () => decidirMotor({ escolhido: motorEscolhido, forge, assentos: seatCount, formato: formatSlug }),
+    [motorEscolhido, forge, seatCount, formatSlug],
   )
 
   // Legalidade só reprova quando o motor usa os baralhos escolhidos.
@@ -528,9 +528,8 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
         if (seat.commander.length > 0) frame.commander = seat.commander
         return frame
       })
-      // No Forge os baralhos vão no fio do mesmo jeito: nesta fase o servidor
-      // os ignora (joga os baralhos de teste da ponte), e quando a Fase 2
-      // passar a usá-los este frame já é o certo.
+      // No Forge os baralhos vão no fio do mesmo jeito: desde a Fase 2 da
+      // ponte (merge 75ff2bc) o servidor joga com eles.
       start({ format: formatSlug, seats: frames, seed, speed, engine: decisao.motor })
     },
     [activeSeats, baralhosEditorPorId, blocked, decisao.motor, formatSlug, seedText, speed, start],
@@ -540,8 +539,8 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
    * Escolher o Forge reescreve a mesa para duelo, como trocar de formato
    * reescreve o número de jogadores: ele só joga com 2 nesta fase, e deixar
    * 4 assentos na tela com o "Iniciar" apagado seria explicar depois o que
-   * dá para evitar agora. O humano NÃO sai sozinho: é você, e tirá-lo da mesa
-   * é decisão sua — o aviso ao lado do botão oferece o atalho.
+   * dá para evitar agora. O formato NÃO muda sozinho: Commander com o Forge
+   * trava com o aviso ao lado do botão, e a troca fica com você.
    */
   const escolherMotor = useCallback(
     (proximo: Engine) => {
@@ -829,14 +828,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                     {/* O porquê do botão apagado mora colado nele. No alto do
                         miolo, o painel empurrava a grade para baixo do ponteiro
                         no instante do clique num baralho ilegal. */}
-                    {decisao.bloqueios.length > 0 ? (
-                      <MotorPanel
-                        bloqueios={decisao.bloqueios}
-                        onBotNoSeuLugar={
-                          algumHumano ? () => patchSeat(assentoHumano, { human: false }) : undefined
-                        }
-                      />
-                    ) : null}
+                    {decisao.bloqueios.length > 0 ? <MotorPanel bloqueios={decisao.bloqueios} /> : null}
                     {problemasQueTravam.length > 0 ? (
                       <ViolationPanel problems={problemasQueTravam} format={format} onJump={setActiveSeat} />
                     ) : null}
@@ -1027,14 +1019,7 @@ function ViolationPanel({
  * âmbar, não o vermelho da legalidade: não há nada errado na mesa, é algo que
  * chega numa fase seguinte — e `status`, não `alert`, pelo mesmo motivo.
  */
-function MotorPanel({
-  bloqueios,
-  onBotNoSeuLugar,
-}: {
-  bloqueios: readonly BloqueioDoMotor[]
-  /** Presente só com você na mesa: o atalho para assistir em vez de jogar. */
-  onBotNoSeuLugar: (() => void) | undefined
-}) {
+function MotorPanel({ bloqueios }: { bloqueios: readonly BloqueioDoMotor[] }) {
   return (
     <div role="status" className="matchSetup__alerta matchSetup__alerta--embreve mod-entrada">
       <ul className="matchSetup__alertaLista matchSetup__alertaLista--solta">
@@ -1042,11 +1027,6 @@ function MotorPanel({
           <li key={bloqueio.tipo}>{bloqueio.texto}</li>
         ))}
       </ul>
-      {onBotNoSeuLugar !== undefined && bloqueios.some((b) => b.tipo === 'humano') ? (
-        <button type="button" className="matchSetup__alertaAssento matchSetup__alertaAcao" onClick={onBotNoSeuLugar}>
-          Pôr um bot no seu lugar
-        </button>
-      ) : null}
     </div>
   )
 }

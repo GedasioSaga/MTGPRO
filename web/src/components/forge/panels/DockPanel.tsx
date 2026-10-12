@@ -20,10 +20,8 @@
  * `matchStore`, do mesmo jeito que a pastilha antiga lia e escrevia. Por
  * isso eles leem `useMatchStore` e disparam a ação direto, sem passar por
  * `onAction`: `ForgeMatch.tsx` não precisa saber que existem, e a costura com
- * a tela de partida fica em zero. O ouvinte de teclado (Espaço, →, 1-4)
- * continua em `PlaybackBar.tsx` — ele exige um componente sempre montado
- * durante a partida, e o dock não é: a aba pode estar fechada ou nem
- * existir no layout do jogador.
+ * a tela de partida fica em zero. Pausar e avançar ficam apagados com você
+ * na mesa (`MatchStore.podePausar`).
  */
 
 import type { CSSProperties, ReactElement, ReactNode } from 'react'
@@ -156,10 +154,16 @@ export function DockPanel({
   const resume = useMatchStore((s) => s.resume)
   const setSpeed = useMatchStore((s) => s.setSpeed)
   const step = useMatchStore((s) => s.step)
-  // Mesma condição que `hud/PlaybackBar.tsx` usava para desabilitar os
-  // botões de transporte: partida encerrada não tem o que pausar, retomar ou
-  // avançar.
-  const transportDisabled = connection === 'done'
+  const podePausar = useMatchStore((s) => s.podePausar)
+  // Partida encerrada (ou que caiu com a conexão) não tem o que pausar,
+  // retomar ou avançar. Com você na mesa também não: o servidor ignora a
+  // pausa, e parar só a tela esconderia a sua pergunta enquanto o prazo dela
+  // corre lá (`MatchStore.podePausar`).
+  const partidaAcabou = connection === 'done' || connection === 'lost'
+  const transportDisabled = partidaAcabou || !podePausar
+  // O motivo só aparece quando é ele que apaga: com a partida encerrada, o
+  // botão apagado já se explica.
+  const motivoSemTransporte = !partidaAcabou && !podePausar ? MOTIVO_SEM_PAUSA_COM_HUMANO : null
 
   const visible = BUTTONS.filter((button) => !button.hidden || showHiddenButtons)
 
@@ -176,10 +180,10 @@ export function DockPanel({
           // `speedCycle` nunca desabilita (a pastilha antiga também deixava
           // trocar velocidade com a partida encerrada — só pausar/continuar/
           // avançar perdem sentido aí).
-          const isDisabled =
-            disabled[button.id] === true ||
-            ((button.id === 'playPause' || button.id === 'stepEvent') && transportDisabled)
-          const tooltip = dockTooltip(button, targetingArcs, disabledReason[button.id], { playing, speed })
+          const ehTransporte = button.id === 'playPause' || button.id === 'stepEvent'
+          const isDisabled = disabled[button.id] === true || (ehTransporte && transportDisabled)
+          const motivo = ehTransporte && motivoSemTransporte !== null ? motivoSemTransporte : disabledReason[button.id]
+          const tooltip = dockTooltip(button, targetingArcs, motivo, { playing, speed })
           return (
             <button
               key={button.id}
@@ -231,6 +235,9 @@ export function DockPanel({
     </div>
   )
 }
+
+/** Por que pausar/avançar estão apagados com você na mesa. */
+const MOTIVO_SEM_PAUSA_COM_HUMANO = 'com você na mesa a partida não pausa: o prazo da sua decisão corre no servidor'
 
 function dockTooltip(
   button: DockButtonSpec,

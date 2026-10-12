@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+import { createStore } from 'zustand/vanilla'
+
+import { criarPartida } from './partida.ts'
+import type { OuvintesDaConexao } from './partida.ts'
+import type { MatchStore, TableSetup } from './matchStore'
+import type { ChoiceFrame, ClientFrame, GameView, MatchEvent, ServerFrame } from '../types/protocol.ts'
+
+function view(turn: number, nomeDaCarta = 'Forest'): GameView {
+  return {
+    turn,
+    step: 'PrecombatMain',
+    stepLabel: 'Principal',
+    phase: 'PrecombatMain',
+    activePlayer: 0,
+    priorityPlayer: 0,
+    outcome: 'Ongoing',
+    players: [],
+    cards: [
+      {
+        id: 1,
+        name: nomeDaCarta,
+        manaCost: null,
+        manaValue: 0,
+        typeLine: 'Basic Land — Forest',
+        oracleText: '',
+        flavorText: null,
+        colors: 0,
+        power: null,
+        toughness: null,
+        basePower: null,
+        baseToughness: null,
+        loyalty: null,
+        damage: 0,
+        tapped: false,
+        faceDown: false,
+        summoningSick: false,
+        attacking: null,
+        blocking: [],
+        blockedBy: [],
+        counters: [],
+        keywords: [],
+        attachedTo: null,
+        attachments: [],
+        isToken: false,
+        controller: 0,
+        owner: 0,
+        zone: 'Battlefield',
+        artKey: null,
+        rarity: null,
+        setCode: null,
+        isLegalTarget: false,
+        isActionable: false,
+        isCommander: false,
+        commanderTax: null,
+      },
+    ],
+    battlefield: [[1], []],
+    hands: [[], []],
+    graveyards: [[], []],
+    exiles: [[], []],
+    command: [[], []],
+    stack: [],
+    prompt: null,
+    logTail: [],
+  }
+}
+
+function pergunta(seq: number): ChoiceFrame {
+  return {
+    type: 'choice',
+    seq,
+    player: 0,
+    prompt: 'Sua vez de agir',
+    options: [{ index: 0, label: 'Passar', objects: [], players: [] }],
+    timeoutMs: 600_000,
+  }
+}
+
+const EVENTO: MatchEvent = { type: 'stepChange', step: 'PrecombatMain', label: 'Principal' }
+
+const MESA_COM_VOCE: TableSetup = {
+  format: 'standard',
+  seats: [{ deck: 'a', bot: 'random', human: true }, { deck: 'b', bot: 'random' }],
+  seed: 7,
+  speed: 1,
+  engine: 'mtgpro',
+}
+
+const MESA_SO_DE_BOTS: TableSetup = {
+  format: 'standard',
+  seats: [{ deck: 'a', bot: 'random' }, { deck: 'b', bot: 'random' }],
+  seed: 7,
+  speed: 1,
+  engine: 'mtgpro',
+}
+
+/** Dublê do transporte: guarda o que a store mandou e entrega o que o teste quiser. */
+function montar(opcoes: { agora?: () => number } = {}) {
+  const enviados: ClientFrame[] = []
+  let ouvintes: OuvintesDaConexao | null = null
+  let aberta = true
+  const store = createStore<MatchStore>()(
+    criarPartida({
+      abrirConexao: (o) => {
+        ouvintes = o
+        return {
+          start: (frame) => {
+            enviados.push(frame)
+          },
+          send: (frame) => {
+            if (!aberta) return false
+            enviados.push(frame)
+            return true
+          },
+          close: () => {},
+        }
+      },
+      registrarFim: () => {},
+      esquecerMesa: () => {},
+      agora: opcoes.agora ?? (() => 0),
+    }),
+  )
+  const servidor = (frame: ServerFrame): void => {
+    assert.ok(ouvintes !== null, 'a store ainda não abriu a conexão')
+    ouvintes.onFrame(frame)
+  }
+  return {
+    store,
+    enviados,
+    servidor,
+    cair: () => {
+      aberta = false
+    },
+    status: (s: Parameters<OuvintesDaConexao['onStatus']>[0]) => {
+      assert.ok(ouvintes !== null)
+      ouvintes.onStatus(s)
+    },
+  }
+}
+
+/** Drena a fila: o ritmo da store é por `setTimeout`. */
+function drenar(): void {
+  mock.timers.tick(60_000)
+}
+
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+afterEach(() => mock.timers.reset())
+
+test('init novo zera a fila e a pergunta da partida anterior', () => {
+  const { store, servidor } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  // Partida A: eventos ainda na fila e uma pergunta guardada atrás deles.
+  servidor({ type: 'events', events: [EVENTO, EVENTO], view: view(3, 'Carta da partida A') })
+  servidor(pergunta(5))
+  // Partida B começa antes de a fila de A drenar.
+  servidor({ type: 'init', view: view(1, 'Carta da partida B'), players: ['Ana', 'Bot'], seed: 8 })
+  drenar()
+
+  const s = store.getState()
+  assert.equal(s.choice, null, 'a pergunta da partida A não aparece na B')
+  assert.deepEqual(s.eventQueue, [])
+  assert.equal(s.view?.cards[0]?.name, 'Carta da partida B', 'a view da A não sobrescreve a da B')
+  assert.equal(s.view?.turn, 1)
+})
+
+test('passo com a fila vazia revela a pergunta guardada', () => {
+  const { store, servidor } = montar()
+  store.getState().start(MESA_SO_DE_BOTS)
+  servidor({ type: 'init', view: view(1), players: ['A', 'B'], seed: 7 })
+  drenar()
+  store.getState().pause()
+  servidor(pergunta(3))
+  store.getState().step()
+
+  assert.equal(store.getState().choice?.seq, 3, 'a pergunta não fica presa com a fila vazia')
+})
+
+test('resposta que nao sai mantem a pergunta e diz que a conexao caiu', () => {
+  const { store, servidor, cair } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  servidor(pergunta(4))
+  drenar()
+  assert.equal(store.getState().choice?.seq, 4)
+
+  cair()
+  store.getState().answerChoice(0)
+
+  const s = store.getState()
+  assert.equal(s.choice?.seq, 4, 'a pergunta continua na tela')
+  assert.equal(s.connection, 'lost')
+  assert.ok(s.error !== null && s.error.length > 0, 'a tela tem o que dizer')
+})
+
+test('com voce na mesa a pausa nao vai ao servidor nem para a mesa', () => {
+  const { store, servidor, enviados } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  assert.equal(store.getState().podePausar, false)
+
+  store.getState().pause()
+  store.getState().step()
+
+  assert.ok(!enviados.some((f) => f.type === 'pause' || f.type === 'step'), 'o servidor ignora pausa com humano')
+  assert.equal(store.getState().playing, true, 'a mesa segue: o prazo da sua decisão corre no servidor')
+})
+
+test('sem voce na mesa a pausa continua valendo', () => {
+  const { store, servidor, enviados } = montar()
+  store.getState().start(MESA_SO_DE_BOTS)
+  servidor({ type: 'init', view: view(1), players: ['A', 'B'], seed: 7 })
+  assert.equal(store.getState().podePausar, true)
+
+  store.getState().pause()
+
+  assert.ok(enviados.some((f) => f.type === 'pause'))
+  assert.equal(store.getState().playing, false)
+})
+
+test('o prazo da pergunta conta da chegada, nao da revelacao', () => {
+  let agora = 1_000
+  const { store, servidor } = montar({ agora: () => agora })
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  servidor({ type: 'events', events: [EVENTO, EVENTO, EVENTO], view: view(2) })
+  servidor(pergunta(9))
+  agora = 4_000
+  drenar()
+
+  const s = store.getState()
+  assert.equal(s.choice?.seq, 9)
+  assert.equal(s.choiceRecebidaEm, 1_000, 'a pergunta chegou em 1000, mesmo revelada depois')
+})
+
+test('conexao perdida depois do init para a mesa e diz por que', () => {
+  const { store, servidor, status } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  status({ kind: 'lost' })
+
+  const s = store.getState()
+  assert.equal(s.connection, 'lost')
+  assert.equal(s.playing, false)
+  assert.ok(s.error !== null && s.error.length > 0)
+})

@@ -57,6 +57,7 @@ function degrausConcluidos(connection: ConnectionState): number {
       return 2
     case 'done':
     case 'error':
+    case 'lost':
       return DEGRAUS.length
   }
 }

@@ -202,6 +202,9 @@ test('cartas fora do motor: nomes sem repetir, comandante incluído, frase com o
   const aviso = avisoForaDoMotor(b) ?? ''
   assert.match(aviso, /^2 cartas não rodam no motor MTGPRO/)
   assert.match(aviso, /motor do Forge/)
+  // Fase 2 da ponte: o Forge já aceita você na mesa, então o aviso aponta a
+  // saída que existe hoje, não uma "próxima fase".
+  assert.doesNotMatch(aviso, /próxima fase/)
   assert.equal(avisoForaDoMotor(baralho({ principal: [entrada('Lightning Bolt', 4)] })), null)
 })
 

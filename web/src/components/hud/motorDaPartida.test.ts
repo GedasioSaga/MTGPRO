@@ -7,9 +7,9 @@ import {
   DICA_JOGADORES_NO_FORGE,
   MOTIVO_SEM_DETALHE,
   MOTIVO_SEM_RESPOSTA,
-  NOTA_BARALHOS_DO_FORGE,
+  NOTA_DO_FORGE,
   TEXTO_ASSENTOS_NO_FORGE,
-  TEXTO_HUMANO_NO_FORGE,
+  TEXTO_COMMANDER_NO_FORGE,
   decidirMotor,
   motivoDoMotorParaJogadores,
   notaDosJogadores,
@@ -20,7 +20,7 @@ import {
 import type { EntradaDoMotor } from './motorDaPartida.ts'
 
 function entrada(overrides: Partial<EntradaDoMotor> = {}): EntradaDoMotor {
-  return { escolhido: 'forge', forge: { tipo: 'pronto' }, assentos: 2, algumHumano: false, ...overrides }
+  return { escolhido: 'forge', forge: { tipo: 'pronto' }, assentos: 2, formato: 'standard', ...overrides }
 }
 
 function status(overrides: Partial<EngineStatus> = {}): EngineStatus {
@@ -59,8 +59,8 @@ test('consulta que falhou conta como indisponivel', () => {
 // MTGPRO: nada muda em relacao a antes do seletor
 // ---------------------------------------------------------------------------
 
-test('mtgpro com humano e 4 assentos nao trava nada pelo motor', () => {
-  const d = decidirMotor(entrada({ escolhido: 'mtgpro', assentos: 4, algumHumano: true }))
+test('mtgpro em commander com 4 assentos nao trava nada pelo motor', () => {
+  const d = decidirMotor(entrada({ escolhido: 'mtgpro', assentos: 4, formato: 'commander' }))
   assert.equal(d.motor, 'mtgpro')
   assert.deepEqual(d.bloqueios, [])
   assert.equal(d.legalidadeTrava, true)
@@ -77,24 +77,35 @@ test('mtgpro continua travando por legalidade, como antes', () => {
 // Forge escolhido
 // ---------------------------------------------------------------------------
 
-test('forge com 2 bots libera e avisa dos baralhos de teste', () => {
+test('forge em duelo construido libera e diz o que o modo nao confere', () => {
   const d = decidirMotor(entrada())
   assert.equal(d.motor, 'forge')
   assert.deepEqual(d.bloqueios, [])
-  assert.equal(d.nota, NOTA_BARALHOS_DO_FORGE)
+  assert.equal(d.nota, NOTA_DO_FORGE)
+  assert.match(d.nota ?? '', /legalidade/)
+  assert.doesNotMatch(d.nota ?? '', /baralhos de teste/, 'a Fase 2 usa os baralhos escolhidos')
   assert.equal(d.forgeDesabilitado, null)
   assert.equal(podeIniciar(d, 0), true)
 })
 
-test('forge ignora a legalidade: os baralhos escolhidos nao sao usados nesta fase', () => {
+test('forge nao trava por legalidade: o servidor nao confere o formato no modo forge', () => {
   const d = decidirMotor(entrada())
   assert.equal(d.legalidadeTrava, false)
   assert.equal(podeIniciar(d, 3), true)
 })
 
-test('forge com voce na mesa trava com o aviso de em breve', () => {
-  const d = decidirMotor(entrada({ algumHumano: true }))
-  assert.deepEqual(d.bloqueios, [{ tipo: 'humano', texto: TEXTO_HUMANO_NO_FORGE }])
+test('forge com voce na mesa libera: a fase 2 joga voce contra a ia do forge', () => {
+  // A entrada nem pergunta mais se há humano: com o Forge, você na mesa
+  // deixou de ser motivo para travar.
+  const d = decidirMotor(entrada())
+  assert.ok(!d.bloqueios.some((b) => b.texto.includes('em breve')))
+  assert.equal(podeIniciar(d, 0), true)
+})
+
+test('forge em commander trava com aviso claro', () => {
+  const d = decidirMotor(entrada({ formato: 'commander' }))
+  assert.deepEqual(d.bloqueios, [{ tipo: 'formato', texto: TEXTO_COMMANDER_NO_FORGE }])
+  assert.match(TEXTO_COMMANDER_NO_FORGE, /Commander/)
   assert.equal(podeIniciar(d, 0), false)
 })
 
@@ -106,11 +117,11 @@ test('forge com mesa de 3 ou 4 trava; com 1 tambem (so duelo)', () => {
   }
 })
 
-test('forge com humano E 4 assentos lista os dois motivos, humano primeiro', () => {
-  const d = decidirMotor(entrada({ algumHumano: true, assentos: 4 }))
+test('forge em commander E 4 assentos lista os dois motivos, formato primeiro', () => {
+  const d = decidirMotor(entrada({ formato: 'commander', assentos: 4 }))
   assert.deepEqual(
     d.bloqueios.map((b) => b.tipo),
-    ['humano', 'assentos'],
+    ['formato', 'assentos'],
   )
 })
 
@@ -126,11 +137,13 @@ test('forge ainda consultando nao trava: quem julga e o servidor', () => {
 // ---------------------------------------------------------------------------
 
 test('forge escolhido e indisponivel cai para mtgpro e diz por que', () => {
-  const d = decidirMotor(entrada({ forge: { tipo: 'indisponivel', motivo: 'Java não encontrado' }, algumHumano: true }))
+  const d = decidirMotor(
+    entrada({ forge: { tipo: 'indisponivel', motivo: 'Java não encontrado' }, formato: 'commander', assentos: 4 }),
+  )
   assert.equal(d.motor, 'mtgpro')
   assert.equal(d.forgeDesabilitado, 'Motor do Forge indisponível: Java não encontrado')
   assert.equal(d.nota, d.forgeDesabilitado)
-  // Caiu para o MTGPRO: a regra dele vale inteira, inclusive o humano na mesa.
+  // Caiu para o MTGPRO: a regra dele vale inteira, inclusive Commander de 4.
   assert.deepEqual(d.bloqueios, [])
   assert.equal(d.legalidadeTrava, true)
   assert.equal(podeIniciar(d, 0), true)

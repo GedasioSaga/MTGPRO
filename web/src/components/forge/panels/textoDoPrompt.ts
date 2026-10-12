@@ -17,6 +17,18 @@ export function rotuloDoPrazo(restanteMs: number): string {
   return `${minutos}:${String(segundos % 60).padStart(2, '0')}`
 }
 
+/**
+ * Quanto do prazo resta agora, contado da CHEGADA da pergunta.
+ *
+ * O servidor conta `timeoutMs` desde que mandou a pergunta; a tela a revela
+ * só quando a fila de eventos drena. Contar da revelação dava um relógio mais
+ * folgado que o de verdade, e a reserva decidia com a tela ainda mostrando
+ * tempo (achado R1).
+ */
+export function restanteDoPrazo(recebidaEm: number, timeoutMs: number, agora: number): number {
+  return Math.max(0, recebidaEm + timeoutMs - agora)
+}
+
 /** Fração do prazo que ainda resta, de 0 a 1 — a largura da barra. */
 export function fracaoDoPrazo(restanteMs: number, totalMs: number): number {
   if (!(totalMs > 0)) return 0
