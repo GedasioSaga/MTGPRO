@@ -56,19 +56,17 @@ public class ContratoPerguntasTest {
             {"quadro-ask-prioridade.json", new Quadro.Ask(6, 0, "Sua vez de agir", "priority", List.of(
                     o(0, "Passar"),
                     o(1, "Conjurar Shock", List.of(24L), List.of()),
-                    o(2, "Jogar Mountain", List.of(48L), List.of()),
+                    o(2, "Jogar Mountain", List.of(48L, 49L), List.of()),
                     o(3, "Ativar Prodigal Pyromancer: {T}: Causa 1 ponto de dano a qualquer alvo.", List.of(70L), List.of())),
                     PRAZO, 0)},
-            {"quadro-ask-alvos.json", new Quadro.Ask(7, 0, "Choque (24) - Choque causa 2 pontos de dano a qualquer alvo.\n\n"
-                    + "Select any target", "targets", List.of(
-                    o(0, "Alvo: Você (Vermelho)", List.of(), List.of(0)),
-                    o(1, "Alvo: Forge IA (Verde)", List.of(), List.of(1)),
-                    o(2, "Alvo: Llanowar Elves", List.of(81L), List.of()),
+            {"quadro-ask-alvos.json", new Quadro.Ask(7, 0, "Escolha qualquer alvo para Shock", "targets", List.of(
+                    o(0, "Alvo: Você (Vermelho)", List.of(24L), List.of(0)),
+                    o(1, "Alvo: Forge IA (Verde)", List.of(24L), List.of(1)),
+                    o(2, "Alvo: Llanowar Elves", List.of(24L, 81L), List.of()),
                     o(3, "Cancelar")), PRAZO, 3)},
-            {"quadro-ask-pagar.json", new Quadro.Ask(8, 0, "Choque (24) - Choque (24) deals 2 damage to Forge IA (Verde).\n\n"
-                    + "Pagar Custo de Mana: {R}", "payMana", List.of(o(0, "Pagar automaticamente"), o(1, "Cancelar")), PRAZO, 1)},
+            {"quadro-ask-pagar.json", new Quadro.Ask(8, 0, "Pagar {R} para Shock", "payMana", List.of(o(0, "Pagar automaticamente"), o(1, "Cancelar")), PRAZO, 1)},
             {"quadro-ask-mulligan.json", new Quadro.Ask(2, 0, "Ficar com esta mão?", "mulligan", List.of(
-                    o(0, "Ficar com a mão", List.of(57L, 16L, 47L, 14L, 35L, 48L, 21L), List.of()),
+                    o(0, "Ficar com a mão", List.of(), List.of()),
                     o(1, "Mulligan")), PRAZO, 0)},
             {"quadro-ask-londres.json", new Quadro.Ask(3, 0, "Devolver 1 carta(s) ao fundo do deck", "pickMany", List.of(
                     o(0, "Devolver Shock ao fundo (1 de 1)", List.of(23L), List.of()),
@@ -83,21 +81,21 @@ public class ContratoPerguntasTest {
                     o(0, "Não bloquear"),
                     o(1, "Bloquear Llanowar Elves com Goblin Piker", List.of(13L, 82L), List.of()),
                     o(2, "Bloquear Llanowar Elves com Raging Goblin", List.of(57L, 82L), List.of())), PRAZO, 0)},
-            {"quadro-ask-confirmar.json", new Quadro.Ask(1, 0, "Você (Vermelho), você ganhou na moeda.\n\n"
-                    + "Você quer iniciar ou comprar?", "confirm", List.of(o(0, "Jogar"), o(1, "Comprar")), PRAZO, 1)},
-            {"quadro-ask-escolher-um.json", new Quadro.Ask(44, 0, "Você (Izzet) ativou Amuleto Izzet - Escolha um modo",
+            {"quadro-ask-confirmar.json", new Quadro.Ask(1, 0, "Você (Vermelho), você ganhou no cara ou coroa.\n"
+                    + "Você quer jogar primeiro ou comprar?", "confirm", List.of(o(0, "Jogar"), o(1, "Comprar")), PRAZO, 1)},
+            {"quadro-ask-escolher-um.json", new Quadro.Ask(44, 0, "Você (Izzet) ativou Izzet Charm — escolha um modo",
                     "pickOne", List.of(
-                    o(0, "Amuleto Izzet deals 2 damage to target creature.", List.of(32L), List.of()),
+                    o(0, "Izzet Charm deals 2 damage to target creature.", List.of(32L), List.of()),
                     o(1, "Draw two cards, then discard two cards.", List.of(32L), List.of())), PRAZO, 0)},
-            {"quadro-ask-escolher-varios.json", new Quadro.Ask(14, 0, "Estudo Cuidadoso (15)\n\nDescartar 1 carta(s)",
+            {"quadro-ask-escolher-varios.json", new Quadro.Ask(14, 0, "Careful Study (15)\nDescartar 1 carta(s)",
                     "pickMany", List.of(
                     o(0, "Desmarcar Gray Ogre", List.of(21L), List.of()),
                     o(1, "Lightning Bolt", List.of(4L), List.of()),
                     o(2, "Blaze", List.of(10L), List.of())), PRAZO, 0)},
-            {"quadro-ask-numero.json", new Quadro.Ask(5, 0, "Escolha X para Labareda", "number", List.of(
+            {"quadro-ask-numero.json", new Quadro.Ask(5, 0, "Escolha X para Blaze", "number", List.of(
                     o(0, "0"), o(1, "1"), o(2, "2"), o(3, "3"), o(4, "4")), PRAZO, 0)},
             {"quadro-ask-ordenar.json", new Quadro.Ask(27, 0,
-                    "Escolha a ordem das cartas para inserir no grimório — qual vai em 1º?", "order", List.of(
+                    "Escolha a ordem das cartas que vão para o grimório — qual vai em 1º?", "order", List.of(
                     o(0, "Ponder", List.of(5L), List.of()),
                     o(1, "Mountain", List.of(37L), List.of()),
                     o(2, "Island", List.of(59L), List.of())), PRAZO, 0)},

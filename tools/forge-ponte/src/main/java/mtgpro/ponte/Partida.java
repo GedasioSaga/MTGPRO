@@ -12,6 +12,9 @@ import forge.game.GameType;
 import forge.game.Match;
 import forge.game.event.GameEvent;
 import forge.game.event.GameEventGameOutcome;
+import forge.game.event.GameEventTurnPhase;
+import forge.game.phase.PhaseType;
+import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
 import forge.gui.FThreads;
@@ -50,7 +53,11 @@ final class Partida {
     private final PedidoDePartida pedido;
     private final Perguntas perguntas;
     private final Cobertura cobertura = new Cobertura();
+    /** Existe desde o {@code start}: um {@code armStop} pode chegar antes do jogo montar. */
+    private final Paradas paradas = new Paradas();
     private volatile PlayerControllerHuman humano;
+    /** O jogo em curso, para um {@code armStop} valer ja no passo atual. */
+    private volatile Game jogoAtual;
 
     Partida(Fio fio, PedidoDePartida pedido, Perguntas perguntas) {
         this.fio = fio;
@@ -78,6 +85,31 @@ final class Partida {
 
     Cobertura cobertura() {
         return cobertura;
+    }
+
+    Paradas paradas() {
+        return paradas;
+    }
+
+    /**
+     * Arma ou desarma uma parada ({@code armStop}) e ja vale para o passo em curso: quem arma
+     * o passo em que o jogo esta quer ser parado nele, nao so na proxima vez.
+     */
+    boolean armarParada(String passo, boolean armada) {
+        final boolean ok = paradas.aplicar(passo, armada);
+        final Game j = jogoAtual;
+        if (ok && j != null) {
+            aplicarParadaNoForge(j.getPhaseHandler().getPhase());
+        }
+        return ok;
+    }
+
+    /** O auto-pass do Forge do humano conforme a parada do passo ({@link Paradas#autoPasseDoForge}). */
+    void aplicarParadaNoForge(PhaseType fase) {
+        final PlayerControllerHuman h = humano;
+        if (h != null) {
+            h.getYieldController().setPref(FPref.YIELD_AUTO_PASS_NO_ACTIONS, paradas.autoPasseDoForge(fase));
+        }
     }
 
     /** Desistencia do humano: fecha as perguntas abertas e concede na {@code ponte-edt}, como a tela do Forge. */
@@ -116,6 +148,8 @@ final class Partida {
         jogo.subscribeToEvents(ouvinte);
         ligarHumano(jogo, assentos, ouvinte);
         jogo.subscribeToEvents(new FimDeJogo(this));
+        jogo.subscribeToEvents(new ParadaPorPasso(this));
+        jogoAtual = jogo;
 
         final ExecutorService exec = Executors.newSingleThreadExecutor(r -> new Thread(r, NOME_DA_THREAD));
         final Future<?> f = exec.submit(() -> partida.startGame(jogo));
@@ -176,7 +210,8 @@ final class Partida {
     private void ligarHumano(Game jogo, Assentos assentos, OuvinteDePartida ouvinte) {
         for (Player p : jogo.getPlayers()) {
             if (p.getController() instanceof PlayerControllerHuman h) {
-                final GuiPonte gui = new GuiPonte(h, jogo, p, assentos, perguntas, ouvinte::prepararPergunta, cobertura);
+                final GuiPonte gui = new GuiPonte(h, jogo, p, assentos, perguntas, ouvinte::prepararPergunta, cobertura,
+                        paradas);
                 h.setGui(gui);
                 gui.setGameView(null);
                 gui.setGameView(jogo.getView());
@@ -202,6 +237,26 @@ final class Partida {
             d.getOrCreate(DeckSection.Commander).add(c, 1);
         }
         return d;
+    }
+
+    /**
+     * A cada passo (o {@code EventBus} do Forge e sincrono: roda na thread de jogo, antes da
+     * prioridade do passo), liga ou desliga o auto-pass do Forge do humano conforme a parada
+     * armada naquele passo.
+     */
+    public static final class ParadaPorPasso {
+        private final Partida partida;
+
+        ParadaPorPasso(Partida partida) {
+            this.partida = partida;
+        }
+
+        @Subscribe
+        public void receber(GameEvent ev) {
+            if (ev instanceof GameEventTurnPhase f) {
+                partida.aplicarParadaNoForge(f.phase());
+            }
+        }
     }
 
     /**

@@ -231,4 +231,6 @@ export {
   autoPassDeveSegurar,
   atacantesElegiveis,
   opcoesSemCartaClicavel,
+  orfasDuranteOModoDeAlvo,
+  participantesDoBloqueio,
 } from './cardapioDoPrompt'

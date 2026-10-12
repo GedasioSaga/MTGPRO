@@ -37,9 +37,25 @@ final class Sessao {
                 p.conceder();
             }
         } else if (c instanceof Comando.ArmarParada a) {
-            System.err.println("[ponte] armStop " + a.passo() + "=" + a.armada() + " guardado; paradas por passo sao a Fase 3");
+            armarParada(a);
         } else if (c instanceof Comando.Invalido inv) {
             fio.enviar(new Quadro.Erro(inv.motivo()));
+        }
+    }
+
+    /**
+     * Parada por passo da mesa: vale para a pergunta seguinte da partida em andamento. Sem
+     * partida, ou com passo que nao existe, so fica no stderr — {@code armStop} nao e resposta
+     * de nada e nao derruba a leitora.
+     */
+    private void armarParada(Comando.ArmarParada a) {
+        final Partida p = partida;
+        if (p == null) {
+            System.err.println("[ponte] armStop " + a.passo() + " sem partida em andamento; ignorado");
+            return;
+        }
+        if (!p.armarParada(a.passo(), a.armada())) {
+            System.err.println("[ponte] armStop com passo desconhecido: " + a.passo() + "; ignorado");
         }
     }
 

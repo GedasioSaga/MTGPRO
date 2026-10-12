@@ -30,7 +30,7 @@ import { useCardImageUrl } from '../card/cardImage'
 import type { Baralho } from '../editor/deckModel'
 import { listarBaralhos } from '../editor/deckStorage'
 import { CardBrowser } from './CardBrowser'
-import { avisoForaDoMotor, baralhoComoDeckInfo, ehBaralhoDeEditor, idDeLobby, paraCartasEmbutidas } from './deckEmbutido'
+import { assentoDoEditor, avisoForaDoMotor, baralhoComoDeckInfo, ehBaralhoDeEditor, idDeLobby } from './deckEmbutido'
 import { esquecerPedidoDeBaralho, lerPedidoDeBaralho } from './pedidoDeBaralho'
 import {
   deckIsLegal,
@@ -515,13 +515,10 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
           // desconhecido, e o servidor recusa com o mesmo "deck desconhecido".
           if (baralho === undefined) return { deck: seat.deck, bot: seat.bot, ...human }
 
-          const frame: SeatFrame = { deckList: paraCartasEmbutidas(baralho), bot: seat.bot, ...human }
-          // Com `deckList` não há lista prévia para declarar comandante — a
-          // escolha do assento vence, e na ausência dela é o comandante que o
-          // próprio baralho do Editor tem (ver `SeatRequest::commander`).
-          const comandante = seat.commander.length > 0 ? seat.commander : baralho.comandante?.carta.nome
-          if (comandante !== undefined && comandante.length > 0) frame.commander = comandante
-          return frame
+          // Cartas, NOME do baralho e comandante (ver `assentoDoEditor`): com
+          // `deckList` não há lista prévia para declarar comandante — a
+          // escolha do assento vence, e na ausência dela é o do próprio baralho.
+          return assentoDoEditor(baralho, seat.bot, seat.human, seat.commander)
         }
 
         const frame: SeatFrame = { deck: seat.deck, bot: seat.bot, ...human }

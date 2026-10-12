@@ -2,7 +2,7 @@
   "type": "ask",
   "seq": 14,
   "player": 0,
-  "prompt": "Estudo Cuidadoso (15)\n\nDescartar 1 carta(s)",
+  "prompt": "Careful Study (15)\nDescartar 1 carta(s)",
   "kind": "pickMany",
   "options": [
     {

@@ -280,6 +280,34 @@ export function atacantesElegiveis(
 }
 
 /**
+ * Quem pode bloquear e quem pode ser bloqueado, lido das opções da pergunta de
+ * bloqueio — o irmão de `atacantesElegiveis` para o lado de quem defende.
+ *
+ * Cada opção de bloqueio traz em `objects` pares `[bloqueador, atacante]` em
+ * sequência (`human.rs::objetos_de`, `Action::Block`; `Entradas.bloqueio` na
+ * ponte do Forge, mesma ordem). Posição par é bloqueador, ímpar é atacante.
+ *
+ * Existe porque o modo de bloqueio acendia só o que o `view` marcava com
+ * `isLegalTarget`, e só o motor MTGPRO marca (`pending_highlights`). Com o
+ * Forge nada acendia, e bloquear era impossível pela mesa: a opção "Bloquear
+ * Centaur Courser com Goblin Brigand" existia e não havia gesto para ela
+ * (jogando em 12/10/2026).
+ */
+export function participantesDoBloqueio(
+  choice: ChoiceFrame | null,
+  passOption: ChoiceOption | null,
+): { bloqueadores: ObjectId[]; atacantes: ObjectId[] } {
+  const bloqueadores = new Set<ObjectId>()
+  const atacantes = new Set<ObjectId>()
+  if (choice === null) return { bloqueadores: [], atacantes: [] }
+  for (const o of choice.options) {
+    if (o.index === passOption?.index) continue
+    o.objects.forEach((id, posicao) => (posicao % 2 === 0 ? bloqueadores : atacantes).add(id))
+  }
+  return { bloqueadores: [...bloqueadores], atacantes: [...atacantes] }
+}
+
+/**
  * As zonas cujas cartas a mesa desenha como alvo clicável.
  *
  * A mão e o campo de batalha desenham carta por carta, com `data-card-id`, e é
@@ -334,4 +362,18 @@ export function opcoesSemCartaClicavel(
       return !ZONAS_COM_CARTA_CLICAVEL.has(zona)
     })
   })
+}
+
+/**
+ * As órfãs que continuam como botão DURANTE o modo de alvo.
+ *
+ * Alvo de jogador tem representação própria no modo: o retrato do jogador
+ * acende e o clique nele responde (`modoAlvo.ts`). No motor do Forge a mágica
+ * some da mão enquanto se escolhe o alvo (ela está sendo conjurada, ainda fora
+ * da pilha), então "Alvo: Selesnya Valor" virava órfã e aparecia DE NOVO como
+ * botão, ao lado do retrato aceso — o mesmo menu duas vezes (12/10/2026). Alvo
+ * de carta inalcançável continua: ali o botão é o único gesto.
+ */
+export function orfasDuranteOModoDeAlvo(orfas: readonly ChoiceOption[]): ChoiceOption[] {
+  return orfas.filter((o) => (o.players ?? []).length === 0)
 }

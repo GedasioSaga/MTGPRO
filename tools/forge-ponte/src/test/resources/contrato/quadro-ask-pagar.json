@@ -2,7 +2,7 @@
   "type": "ask",
   "seq": 8,
   "player": 0,
-  "prompt": "Choque (24) - Choque (24) deals 2 damage to Forge IA (Verde).\n\nPagar Custo de Mana: {R}",
+  "prompt": "Pagar {R} para Shock",
   "kind": "payMana",
   "options": [
     {

@@ -105,15 +105,17 @@ final class Entradas {
             inp.passPriority();
             return true;
         });
-        final Set<String> vistosNaMao = new HashSet<>();
         for (SpellAbility sa : jogaveis()) {
             final Card carta = sa.getHostCard();
             final String rotulo = rotuloDeAcao(sa);
-            // Quatro Mountains na mao sao uma opcao so (a mesma dobra de human.rs::dobrar_opcoes).
-            if (carta.isInZone(ZoneType.Hand) && !vistosNaMao.add(rotulo)) {
-                continue;
+            // Quatro Mountains na mao sao uma opcao so, com as quatro em objects (a dobra de
+            // human.rs::dobrar_opcoes). No campo cada permanente e a sua opcao: o clique numa
+            // criatura tem de ativar ESSA criatura, nao a primeira com o mesmo nome.
+            if (carta.isInZone(ZoneType.Hand)) {
+                c.addDobrando(rotulo, carta.getId(), () -> inp.selectAbility(sa));
+            } else {
+                c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> inp.selectAbility(sa));
             }
-            c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> inp.selectAbility(sa));
         }
         return c;
     }
@@ -165,17 +167,14 @@ final class Entradas {
     // Mulligan
     // -----------------------------------------------------------------------
 
-    private Cardapio mulligan(InputConfirmMulligan inp) {
-        final Cardapio c = new Cardapio("Ficar com esta mão?", "mulligan");
-        c.padrao = c.add("Ficar com a mão", ids(humano.getCardsIn(ZoneType.Hand)), List.of(), () -> {
+    private static Cardapio mulligan(InputConfirmMulligan inp) {
+        return Cardapio.mulligan(() -> {
             inp.selectButtonOK();
             return true;
-        });
-        c.add("Mulligan", () -> {
+        }, () -> {
             inp.selectButtonCancel();
             return true;
         });
-        return c;
     }
 
     /**
@@ -396,9 +395,16 @@ final class Entradas {
     // Alvos, pagamento, selecao, confirmacao
     // -----------------------------------------------------------------------
 
+    /**
+     * Alvos no formato do motor MTGPRO ({@link Cardapio#addAlvo}): a fonte primeiro em
+     * {@code objects}, o alvo de jogador em {@code players}. "Concluir" e "Cancelar" vem por
+     * ultimo e sem carta — sao os botoes da mesa durante o modo de alvo, nunca um alvo.
+     */
     private Cardapio alvos(InputSelectTargets inp) {
         final SpellAbility sa = Campos.ler(inp, "sa", SpellAbility.class);
-        final Cardapio c = new Cardapio(gui.ultimoPrompt(), "targets");
+        final Card host = sa == null ? null : sa.getHostCard();
+        final Long fonte = host == null ? null : (long) host.getId();
+        final Cardapio c = new Cardapio(Textos.alvo(host == null ? null : nome(host), gui.ultimoPrompt()), "targets");
         final Set<Card> marcados = new HashSet<>();
         if (sa != null) {
             marcados.addAll(sa.getTargets().getTargetCards());
@@ -409,7 +415,7 @@ final class Entradas {
                 continue;
             }
             final String rotulo = (marcados.contains(carta) ? "Remover alvo: " : "Alvo: ") + nome(carta);
-            c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> {
+            c.addAlvo(fonte, (long) carta.getId(), null, rotulo, () -> {
                 inp.selectCard(carta, null, null);
                 return true; // alvo recusado fica na mensagem do Forge e a pergunta volta
             });
@@ -417,7 +423,7 @@ final class Entradas {
         if (sa != null) {
             for (Player p : jogo.getPlayers()) {
                 if (sa.canTarget(p)) {
-                    c.add("Alvo: " + nomeDe(p), List.of(), List.of(assento(p)), () -> {
+                    c.addAlvo(fonte, null, assento(p), "Alvo: " + nomeDe(p), () -> {
                         inp.selectPlayer(p, null);
                         return true;
                     });
@@ -429,7 +435,9 @@ final class Entradas {
     }
 
     private Cardapio pagamento(InputPayMana inp) {
-        final Cardapio c = new Cardapio(gui.ultimoPrompt(), "payMana");
+        final SpellAbility sa = Campos.ler(inp, "saPaidFor", SpellAbility.class);
+        final Card host = sa == null ? null : sa.getHostCard();
+        final Cardapio c = new Cardapio(Textos.pagamento(host == null ? null : nome(host), gui.ultimoPrompt()), "payMana");
         final GuiPonte.Botoes b = gui.botoes();
         int cancelar = -1;
         if (b.habilitado1()) {
@@ -462,7 +470,7 @@ final class Entradas {
     private Cardapio selecao(InputSelectEntitiesFromList<?> inp) {
         final int max = Campos.inteiro(inp, "max", 1);
         final Collection<?> escolhidas = inp.getSelected();
-        final Cardapio c = new Cardapio(gui.ultimoPrompt(), max > 1 ? "pickMany" : "pickOne");
+        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt()), max > 1 ? "pickMany" : "pickOne");
         for (Object v : inp.getValidChoices()) {
             final boolean ja = escolhidas.contains(v);
             if (v instanceof Card carta) {
@@ -480,9 +488,9 @@ final class Entradas {
     }
 
     private Cardapio confirmacao(InputConfirm inp) {
-        final Cardapio c = new Cardapio(gui.ultimoPrompt(), "confirm");
+        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt()), "confirm");
         final GuiPonte.Botoes b = gui.botoes();
-        botoes(c, inp, b.rotulo1(), b.rotulo2());
+        botoes(c, inp, Textos.botao(b.rotulo1()), Textos.botao(b.rotulo2()));
         return c;
     }
 
@@ -495,7 +503,7 @@ final class Entradas {
         avisarSemTraducao("Input " + nomeDoInput, "o Forge pediu " + nomeDoInput
                 + ", que a ponte traduz so pelo generico (cartas selecionaveis e botoes)");
         final List<CardView> sel = gui.selecionaveis();
-        final Cardapio c = new Cardapio(gui.ultimoPrompt(), sel.isEmpty() ? "confirm" : "pickOne");
+        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt()), sel.isEmpty() ? "confirm" : "pickOne");
         for (CardView cv : sel) {
             final Card carta = jogo.findByView(cv);
             if (carta != null) {
@@ -503,7 +511,7 @@ final class Entradas {
             }
         }
         final GuiPonte.Botoes b = gui.botoes();
-        botoes(c, inp, b.rotulo1(), b.rotulo2());
+        botoes(c, inp, Textos.botao(b.rotulo1()), Textos.botao(b.rotulo2()));
         if (c.vazio()) {
             c.padrao = c.add("Continuar", () -> {
                 inp.selectButtonOK();

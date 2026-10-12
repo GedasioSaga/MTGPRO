@@ -1,0 +1,230 @@
+package mtgpro.ponte;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Os textos que o Forge escreve na pergunta, do ingles para o portugues, do NOSSO lado.
+ *
+ * <p>Por que aqui e nao no Forge: com o perfil em pt-BR o Forge traduz tambem o NOME das
+ * cartas ("Mogg Fanatico"), e o {@code view} da mesa e a arte vem em ingles ("Mogg Fanatic")
+ * — a pergunta saia misturando as duas linguas ("Mogg Fanatico ... Select any target").
+ * Com o Forge em en-US o nome bate com a mesa, e a frase em volta e traduzida aqui, como o
+ * motor MTGPRO faz em {@code human.rs::perguntar}: cada tipo de pergunta conhecido tem a sua
+ * frase em portugues, e linha que nao esta na tabela sai em ingles, nunca inventada.
+ *
+ * <p>Puro: nao toca no Forge, para dar para testar sem subir o {@code FModel}.
+ */
+final class Textos {
+    private Textos() { }
+
+    /** Uma linha conhecida do Forge (en-US): o padrao e a troca, com {@code $1} etc. */
+    private record Regra(Pattern padrao, String troca) { }
+
+    private static Regra regra(String padrao, String troca) {
+        return new Regra(Pattern.compile(padrao), troca);
+    }
+
+    /**
+     * As linhas do Forge que aparecem num duelo comum, do {@code res/languages/en-US.properties}
+     * (chave ao lado) ou da instrucao de alvo do script da carta ({@code TgtPrompt}). A ordem
+     * importa: a primeira que casa vence.
+     */
+    private static final List<Regra> LINHAS = List.of(
+            // lblYouHaveWonTheCoinToss / lblYouLostTheCoinToss / lblWouldYouLiketoPlayorDraw
+            regra("^(.+), you have won the coin toss\\.$", "$1, você ganhou no cara ou coroa."),
+            regra("^(.+), you have lost the coin toss\\.$", "$1, você perdeu no cara ou coroa."),
+            regra("^Would you like to play or draw\\?$", "Você quer jogar primeiro ou comprar?"),
+            // lblDoyouWantShuffleTheLibrary / lblPutCardOnTopOrBottomLibrary
+            regra("^Do you want to shuffle the library\\?$", "Quer embaralhar o grimório?"),
+            regra("^Put (.+) on the top or bottom of your library\\?$", "Colocar $1 no topo ou no fundo do grimório?"),
+            // lblDiscardNCards / lblSelectCardsToDiscardHandDownMaximum
+            regra("^Discard (\\d+) card\\(s\\)$", "Descartar $1 carta(s)"),
+            regra("^Select (\\d+) card\\(s\\) to discard to bring your hand down to the maximum of (\\d+) cards\\.$",
+                    "Descarte $1 carta(s) para ficar com no máximo $2 na mão"),
+            // lblSelectUpToNumCardFromPlayerZone ("Select up to 2 cards from your hand")
+            regra("^Select up to (\\d+) cards from your hand$", "Escolha até $1 carta(s) da sua mão"),
+            // lblPlayerActivatedCardChooseMode / lblChooseXValueForCard / lblChooseAnnounceForCard / lblHowMany
+            regra("^(.+) activated (.+) - Choose a mode$", "$1 ativou $2 — escolha um modo"),
+            regra("^Choose a mode$", "Escolha um modo"),
+            regra("^(.+) - Choose a Value for X$", "$1 — escolha o valor de X"),
+            regra("^Choose (\\S+) for (.+)$", "Escolha $1 para $2"),
+            regra("^How many\\?$", "Quantos?"),
+            // lblChooseOrderCardsPutIntoLibrary / lblChooseOrderCards
+            regra("^Choose order of cards to put into the library$", "Escolha a ordem das cartas que vão para o grimório"),
+            regra("^Choose card order$", "Escolha a ordem das cartas"),
+            // lblUseTriggeredAbilityOf / lblWouldYouLikeProceedWithOptionalAbility / lblDoYouWantPlayCard
+            regra("^Use triggered ability of (.+)\\?$", "Usar a habilidade desencadeada de $1?"),
+            regra("^Would you like to proceed with the optional ability for (.+)\\?$", "Usar a habilidade opcional de $1?"),
+            regra("^Do you want to play (.+)\\?$", "Quer jogar $1?"),
+            regra("^Do you want to reveal your hand\\?$", "Quer revelar a sua mão?"),
+            regra("^Reveal cards to other players\\?$", "Revelar as cartas aos outros jogadores?"),
+            // Instrucao de alvo (TgtPrompt do script, "Select " + o que mira)
+            regra("^Select any target$", "Escolha qualquer alvo"),
+            regra("^Select target creature$", "Escolha a criatura alvo"),
+            regra("^Select target player$", "Escolha o jogador alvo"),
+            regra("^Select target opponent$", "Escolha o oponente alvo"),
+            regra("^Select target player or planeswalker$", "Escolha o jogador ou planeswalker alvo"),
+            regra("^Select target creature or planeswalker$", "Escolha a criatura ou planeswalker alvo"),
+            regra("^Select target creature or player$", "Escolha a criatura ou jogador alvo"),
+            regra("^Select target creature you control$", "Escolha a criatura alvo que você controla"),
+            regra("^Select target creature an opponent controls$", "Escolha a criatura alvo de um oponente"),
+            regra("^Select target creature you don't control$", "Escolha a criatura alvo que você não controla"),
+            regra("^Select target attacking creature$", "Escolha a criatura atacante alvo"),
+            regra("^Select target attacking or blocking creature$", "Escolha a criatura atacante ou bloqueadora alvo"),
+            regra("^Select target creature with flying$", "Escolha a criatura alvo com voar"),
+            regra("^Select target artifact$", "Escolha o artefato alvo"),
+            regra("^Select target enchantment$", "Escolha o encantamento alvo"),
+            regra("^Select target land$", "Escolha o terreno alvo"),
+            regra("^Select target permanent$", "Escolha a permanente alvo"),
+            regra("^Select target spell$", "Escolha a mágica alvo"),
+            regra("^Select target card in a graveyard$", "Escolha a carta alvo num cemitério"));
+
+    /** Rotulos dos botoes do Forge (lblOK, lblCancel, lblYes...). */
+    private static final Map<String, String> BOTOES = Map.ofEntries(
+            Map.entry("OK", "OK"),
+            Map.entry("Cancel", "Cancelar"),
+            Map.entry("Yes", "Sim"),
+            Map.entry("No", "Não"),
+            Map.entry("Play", "Jogar"),
+            Map.entry("Draw", "Comprar"),
+            Map.entry("Top", "Topo"),
+            Map.entry("Bottom", "Fundo"),
+            Map.entry("Done", "Concluir"),
+            Map.entry("Auto", "Automático"),
+            Map.entry("Keep", "Ficar"),
+            Map.entry("Mulligan", "Mulligan"),
+            Map.entry("Accept", "Aceitar"),
+            Map.entry("Decline", "Recusar"),
+            Map.entry("Continue", "Continuar"));
+
+    /** "Pay Mana Cost: {R}" (lblPayManaCost), a ultima linha do prompt de pagamento. */
+    private static final Pattern CUSTO = Pattern.compile("Pay Mana Cost:\\s*(\\S.*)$");
+
+    /**
+     * Cada linha do texto do Forge traduzida quando a tabela a conhece; as outras ficam como
+     * vieram. Linhas em branco somem e o resultado vem aparado: a tela nao precisa do
+     * espacamento que o dialogo do Forge desenhava.
+     */
+    static String traduzir(String texto) {
+        if (texto == null || texto.isBlank()) {
+            return "";
+        }
+        final List<String> saida = new ArrayList<>();
+        for (String linha : texto.replace("\r", "").split("\n")) {
+            final String l = linha.trim();
+            if (!l.isEmpty()) {
+                saida.add(linha(l));
+            }
+        }
+        return String.join("\n", saida);
+    }
+
+    /** Uma linha so; desconhecida volta igual. */
+    static String linha(String l) {
+        for (Regra r : LINHAS) {
+            final Matcher m = r.padrao().matcher(l);
+            if (m.matches()) {
+                return m.replaceFirst(r.troca());
+            }
+        }
+        return l;
+    }
+
+    /** Rotulo de botao do Forge; desconhecido volta igual. */
+    static String botao(String rotulo) {
+        if (rotulo == null) {
+            return null;
+        }
+        return BOTOES.getOrDefault(rotulo.trim(), rotulo);
+    }
+
+    /**
+     * A pergunta de alvo: a instrucao do Forge (a ultima linha, "Select any target") traduzida,
+     * com o nome da carta. A primeira parte do prompt do Forge ("Shock (24) - Shock deals 2
+     * damage to any target.") e o texto da carta, que a mesa ja mostra — fica de fora.
+     */
+    static String alvo(String nomeDaCarta, String promptDoForge) {
+        final String instrucao = instrucaoDeAlvo(promptDoForge);
+        final String traduzida = linha(instrucao);
+        final String nome = nomeDaCarta == null || nomeDaCarta.isBlank() ? null : nomeDaCarta;
+        final String mais = maisAlvos(promptDoForge);
+        if (instrucao.isEmpty()) {
+            return (nome == null ? "Escolha o alvo" : "Escolha o alvo de " + nome) + mais;
+        }
+        if (traduzida.equals(instrucao)) {
+            return instrucao; // desconhecida: sai em ingles, inteira
+        }
+        return (nome == null ? traduzida : traduzida + " para " + nome) + mais;
+    }
+
+    /** "(2 more can be targeted)": a mesa de alvo multiplo diz quantos ainda cabem. */
+    private static final Pattern MAIS_ALVOS = Pattern.compile("^\\((\\d+) more can be targeted\\)$");
+
+    /**
+     * A instrucao de alvo dentro do texto do {@code InputSelectTargets}: "Carta (id) - texto da
+     * carta", linha em branco, a instrucao ({@code getVTSelection}, quase sempre "Select ..."),
+     * e depois os acompanhamentos — "Targeted:" com os alvos ja marcados, "Parent Targeted:[...]"
+     * (o alvo da parte anterior da magica, como o da Rabid Bite) e "(N more can be targeted)".
+     * Pegar a ULTIMA linha trazia "Parent Targeted:[Runeclaw Bear (67)]" para a tela.
+     */
+    static String instrucaoDeAlvo(String promptDoForge) {
+        final List<String> linhas = new ArrayList<>();
+        if (promptDoForge != null) {
+            for (String l : promptDoForge.replace("\r", "").split("\n")) {
+                if (!l.isBlank()) {
+                    linhas.add(l.trim());
+                }
+            }
+        }
+        for (String l : linhas) {
+            final int i = l.indexOf("Select ");
+            if (i == 0 || (i > 0 && l.startsWith(" - ", i - 3))) {
+                return l.substring(i); // "Select ..." sozinha, ou "Carta - Select ..." sem o detalhe
+            }
+        }
+        if (linhas.size() >= 2) {
+            return linhas.get(1); // instrucao propria do script (TgtPrompt), depois do texto da carta
+        }
+        return linhas.isEmpty() ? "" : linhas.get(0);
+    }
+
+    private static String maisAlvos(String promptDoForge) {
+        if (promptDoForge == null) {
+            return "";
+        }
+        for (String l : promptDoForge.replace("\r", "").split("\n")) {
+            final Matcher m = MAIS_ALVOS.matcher(l.trim());
+            if (m.matches()) {
+                return " (cabem mais " + m.group(1) + ")";
+            }
+        }
+        return "";
+    }
+
+    /** A pergunta de pagamento: "Pagar {R} para Shock". Sem o custo no texto, o texto do Forge. */
+    static String pagamento(String nomeDaCarta, String promptDoForge) {
+        final Matcher m = CUSTO.matcher(ultimaLinha(promptDoForge));
+        if (!m.find()) {
+            return traduzir(promptDoForge);
+        }
+        final String custo = m.group(1).trim();
+        return nomeDaCarta == null || nomeDaCarta.isBlank() ? "Pagar " + custo : "Pagar " + custo + " para " + nomeDaCarta;
+    }
+
+    private static String ultimaLinha(String texto) {
+        if (texto == null) {
+            return "";
+        }
+        final String[] linhas = texto.replace("\r", "").split("\n");
+        for (int i = linhas.length - 1; i >= 0; i--) {
+            if (!linhas[i].isBlank()) {
+                return linhas[i].trim();
+            }
+        }
+        return "";
+    }
+}

@@ -28,6 +28,7 @@ import {
   findOfferDrawOption,
   findPassOption,
   opcaoPeloIndice,
+  participantesDoBloqueio,
   useMatchStore,
 } from '../../state/matchStore'
 import type { CombatDraft } from '../board/TargetArrows'
@@ -47,7 +48,15 @@ import { ZoneModal } from './field/ZoneModal'
 import type { FieldZoneKey } from './field/PlayerDetailsPanel'
 import { useFocusStore, zerarFoco } from './focusStore'
 import { conteudoDaZona } from './field/conteudoDaZona'
-import { abrir, alvosCandidatos, cartasAcesas, escolher, opcoesComoFonte } from './input/modoAlvo'
+import {
+  abrir,
+  alvosCandidatos,
+  botoesDaPerguntaDeAlvo,
+  cartasAcesas,
+  escolher,
+  modoAlvoDaPergunta,
+  opcoesComoFonte,
+} from './input/modoAlvo'
 import type { Efeito, ModoAlvo } from './input/modoAlvo'
 import {
   abrirAtaque,
@@ -657,9 +666,28 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // (a mão) e o alvo em outro (o campo, ou o avatar de um jogador). Um modo
   // por componente não conseguiria atravessar essa distância.
   const [modoAlvo, setModoAlvo] = useState<ModoAlvo | null>(null)
+  // O último nome visto de cada carta. No motor do Forge a mágica sai da mão
+  // ao ser conjurada e só entra na pilha depois de alvo e custo: no meio disso
+  // ela não está no `view`, e o modo de alvo dizia "Escolha o alvo de esta
+  // carta" (12/10/2026). Ref, não estado: só serve de reserva para o nome.
+  const nomesVistos = useRef(new Map<ObjectId, string>())
+  useEffect(() => {
+    for (const c of view?.cards ?? []) if (c.name) nomesVistos.current.set(c.id, c.name)
+  }, [view])
   // Pergunta nova (ou respondida): um modo pendente não pode sobreviver, senão
-  // o próximo clique responderia a pergunta errada.
-  useEffect(() => setModoAlvo(null), [choice])
+  // o próximo clique responderia a pergunta errada. A pergunta de ALVO do
+  // motor do Forge já chega com o modo aberto (`modoAlvoDaPergunta`): lá o
+  // clique na mágica foi a pergunta anterior, e pedir outro seria o mesmo
+  // gesto duas vezes — sem o modo, "Alvo: você" virava o botão grande.
+  useEffect(() => setModoAlvo(modoAlvoDaPergunta(choice)), [choice])
+  // "Concluir"/"Cancelar" da pergunta de alvo do Forge: os botões do prompt
+  // durante o modo. Fora dela, os dois são `null` e nada muda.
+  const botoesDoAlvo = useMemo(() => botoesDaPerguntaDeAlvo(choice), [choice])
+  /** Sai do modo de alvo — e, na pergunta de alvo do Forge, desiste da mágica. */
+  const cancelarAlvo = useCallback(() => {
+    setModoAlvo(null)
+    if (botoesDoAlvo.cancelar !== null) handleAnswer(botoesDoAlvo.cancelar.index)
+  }, [botoesDoAlvo, handleAnswer])
 
   // O modo de combate (defeito 9): ataque OU bloqueio, nunca os dois — os
   // dois só existem durante `DeclareAttackers`/`DeclareBlockers`, que são
@@ -761,12 +789,17 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       // função e TypeScript não carrega o estreitamento de um callback para o
       // outro. Um `for` só, com o `if` e o uso na MESMA função, estreita
       // `c.attacking` de `Defender | null` para `Defender` sem cast nenhum.
+      // `isLegalTarget` só vem do motor MTGPRO; o cardápio de bloqueio vale
+      // nos dois (`participantesDoBloqueio`) — sem ele, no Forge nada acendia.
+      const doCardapio = participantesDoBloqueio(choice, passOption)
       const atacantesInfo: AtacanteEmCombate[] = []
       for (const c of view.cards) {
-        if (c.isLegalTarget && c.attacking !== null) atacantesInfo.push({ id: c.id, atacando: c.attacking })
+        if (c.attacking !== null && (c.isLegalTarget || doCardapio.atacantes.includes(c.id))) {
+          atacantesInfo.push({ id: c.id, atacando: c.attacking })
+        }
       }
       const bloqueadoresElegiveis = view.cards
-        .filter((c) => c.isLegalTarget && c.attacking === null)
+        .filter((c) => c.attacking === null && (c.isLegalTarget || doCardapio.bloqueadores.includes(c.id)))
         .map((c) => c.id)
       const relevantes = atacantesRelevantes(LOCAL_SEAT, atacantesInfo, planeswalkers)
       setModoCombate({ tipo: 'bloqueio', modo: abrirBloqueio(LOCAL_SEAT, relevantes, bloqueadoresElegiveis) })
@@ -896,11 +929,11 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   useEffect(() => {
     if (modoAlvo === null) return
     const aoTeclar = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setModoAlvo(null)
+      if (e.key === 'Escape') cancelarAlvo()
     }
     window.addEventListener('keydown', aoTeclar)
     return () => window.removeEventListener('keydown', aoTeclar)
-  }, [modoAlvo])
+  }, [modoAlvo, cancelarAlvo])
 
   /**
    * O que a mesa acende AGORA.
@@ -981,7 +1014,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
    */
   const nomeDaFonteEmAlvo = useMemo(() => {
     if (modoAlvo === null || view === null) return null
-    return view.cards.find((c) => c.id === modoAlvo.fonte)?.name ?? 'esta carta'
+    return (
+      view.cards.find((c) => c.id === modoAlvo.fonte)?.name ?? nomesVistos.current.get(modoAlvo.fonte) ?? 'esta carta'
+    )
   }, [modoAlvo, view])
 
   /** Assentos acesos como alvo — o `choiceLinks` do avatar. */
@@ -1433,7 +1468,8 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             endTurnArmed={endTurnArmed}
             skipMode={skipMode}
             alvoDe={nomeDaFonteEmAlvo}
-            onCancelarAlvo={() => setModoAlvo(null)}
+            onCancelarAlvo={cancelarAlvo}
+            okDoAlvo={botoesDoAlvo.confirmar}
             onRequestEndTurn={handleEndTurnRequest}
             emCombate={emCombate}
             onConfirmarCombate={handleConfirmarCombate}

@@ -24,7 +24,7 @@
  * regra de "o que é alvo legal" se espalhe por três componentes.
  */
 
-import type { ChoiceOption } from '../../../types/protocol'
+import type { ChoiceFrame, ChoiceOption } from '../../../types/protocol'
 
 /** Um alvo clicável: uma carta na mesa ou o avatar de um jogador. */
 export type Alvo =
@@ -198,6 +198,68 @@ export function escolher(modo: ModoAlvo, alvo: Alvo): Efeito {
   // tem mais de um alvo e o jogador está no meio. Segue.
   return { tipo: 'segue', modo: proximo }
 }
+
+/**
+ * O `kind` da pergunta de ALVO do motor do Forge (`ChoiceFrame.kind`).
+ *
+ * No motor MTGPRO o alvo vem dentro da opção de conjurar, e o modo abre com o
+ * clique na mágica. No Forge a escolha de alvo é uma pergunta PRÓPRIA, que
+ * chega depois do clique que conjurou: esperar outro clique na mágica seria
+ * pedir o mesmo gesto duas vezes, e foi pior — sem o modo, "Alvo: você" virava
+ * o botão grande e o Enter causava dano em você (achado jogando em 12/10/2026).
+ */
+export const PERGUNTA_DE_ALVO = 'targets'
+
+/**
+ * O modo de alvo que uma pergunta de alvo do Forge já abre sozinha, ou `null`.
+ *
+ * As opções chegam no formato do MTGPRO (`Cardapio.addAlvo` na ponte): fonte
+ * primeiro em `objects`, alvo de carta depois, alvo de jogador em `players`.
+ * A fonte é a de quem conjurou; os botões ("Concluir", "Cancelar") não têm
+ * carta e ficam de fora — são os botões do prompt (`botoesDaPerguntaDeAlvo`).
+ * Pergunta de outro tipo, ou sem alvo nenhum para acender, não abre nada.
+ */
+export function modoAlvoDaPergunta(choice: ChoiceFrame | null): ModoAlvo | null {
+  if (choice === null || choice.kind !== PERGUNTA_DE_ALVO) return null
+  const fonte = choice.options.find((o) => o.objects.length > 0)?.objects[0]
+  if (fonte === undefined) return null
+  // Toda opção que mira (carta ou jogador) tem de começar pela MESMA fonte. Uma
+  // ponte antiga mandava o alvo sem a fonte ([alvo] ou só `players`): ler o
+  // primeiro alvo como fonte abriria um modo errado, e é melhor não abrir nada.
+  const miram = choice.options.filter((o) => o.objects.length > 0 || (o.players ?? []).length > 0)
+  if (!miram.every((o) => o.objects[0] === fonte)) return null
+  const modo: ModoAlvo = { fonte, opcoes: opcoesComoFonte(fonte, choice.options), escolhidos: [] }
+  if (alvosCandidatos(modo).length === 0 && opcaoSemAlvo(modo) === undefined) return null
+  return modo
+}
+
+/** Os botões de uma pergunta de alvo do Forge. */
+export interface BotoesDoAlvo {
+  /** "Concluir": fecha a escolha com os alvos já marcados (alvo opcional). */
+  readonly confirmar: ChoiceOption | null
+  /** "Cancelar": desiste da mágica — o Forge volta a perguntar a prioridade. */
+  readonly cancelar: ChoiceOption | null
+}
+
+/**
+ * As opções sem carta e sem jogador de uma pergunta de alvo: os botões que a
+ * ponte põe por ÚLTIMO, na ordem do Forge (OK antes de Cancel). Com as duas, a
+ * primeira confirma e a segunda cancela; com uma só, ela é o cancelar — o
+ * Forge só deixa o OK quando já há alvo bastante, e o Cancel quase sempre —
+ * menos quando ela é o "Concluir" da ponte (`Entradas.alvos`).
+ */
+export function botoesDaPerguntaDeAlvo(choice: ChoiceFrame | null): BotoesDoAlvo {
+  if (choice === null || choice.kind !== PERGUNTA_DE_ALVO) return { confirmar: null, cancelar: null }
+  const botoes = choice.options.filter((o) => o.objects.length === 0 && (o.players ?? []).length === 0)
+  if (botoes.length === 0) return { confirmar: null, cancelar: null }
+  if (botoes.length === 1) {
+    return botoes[0].label === ROTULO_CONCLUIR ? { confirmar: botoes[0], cancelar: null } : { confirmar: null, cancelar: botoes[0] }
+  }
+  return { confirmar: botoes[0], cancelar: botoes[botoes.length - 1] }
+}
+
+/** O rótulo do OK da pergunta de alvo, como a ponte o escreve (`Entradas.alvos`). */
+const ROTULO_CONCLUIR = 'Concluir'
 
 /**
  * As opções de uma pergunta que envolvem esta carta como FONTE.

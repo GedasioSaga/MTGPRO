@@ -166,6 +166,28 @@ test('init novo zera a fila e a pergunta da partida anterior', () => {
   assert.equal(s.view?.turn, 1)
 })
 
+// Pedido de 12/10/2026: no motor MTGPRO o fim dizia "Jogador 2 venceu", como se
+// os nomes nunca chegassem. A ordem real do fio (medida no navegador) e
+// events, choice (mulligan), events, init, events...: o init chega DEPOIS do
+// mulligan. Os nomes do init tem de durar ate o done.
+test('na ordem do MTGPRO (mulligan antes do init) os nomes chegam ate o fim', () => {
+  const { store, servidor } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'events', events: [EVENTO], view: view(0) })
+  servidor({ ...pergunta(1), prompt: 'Ficar com esta mão?' })
+  drenar()
+  store.getState().answerChoice(0)
+  servidor({ type: 'events', events: [EVENTO], view: view(0) })
+  servidor({ type: 'init', view: view(1), players: ['Fanaticos do Teste', 'Gruul Stampede'], seed: 7 })
+  servidor({ type: 'events', events: [EVENTO, EVENTO], view: view(2) })
+  servidor({ type: 'done', outcome: { Winner: 1 }, turns: 2, durationMs: 1000 })
+  drenar()
+
+  const s = store.getState()
+  assert.equal(s.connection, 'done')
+  assert.deepEqual(s.playerNames, ['Fanaticos do Teste', 'Gruul Stampede'])
+})
+
 test('passo com a fila vazia revela a pergunta guardada', () => {
   const { store, servidor } = montar()
   store.getState().start(MESA_SO_DE_BOTS)
