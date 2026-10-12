@@ -100,6 +100,37 @@ impl<'s> Coletor<'s> {
     pub fn texto(&self, descricao: Option<&str>) -> String {
         descricao.unwrap_or_default().replace("CARDNAME", self.nome).replace("NICKNAME", self.nome)
     }
+
+    /// Como [`novo_alvo`](Coletor::novo_alvo), com quantidade (`TargetMin$`/
+    /// `TargetMax$`) e aceitando alvo na pilha (anular mágica).
+    ///
+    /// Devolve a PRIMEIRA posição; o spec ocupa `max` posições seguidas, e
+    /// quem chama aplica o efeito a cada uma (é como o compilador escreve "up
+    /// to two target creatures": `Sequence[X(Target 0), X(Target 1)]`).
+    ///
+    /// Com mais de uma posição, `Defined$ Targeted` num elo seguinte falaria
+    /// de TODOS os alvos, o que um `ObjRef` só não diz: o último alvo fica
+    /// vazio, e quem tentar apontar para ele recusa. Mágica na pilha é objeto
+    /// (CR 109.1): `TargetedController` de um elo seguinte é quem a lançou.
+    pub fn novo_alvo_contado(&mut self, kind: TargetKind, descricao: String, min: u8, max: u8) -> Result<u8, Recusa> {
+        let alcance = match &kind {
+            TargetKind::Player(_) => Alcance::Jogador,
+            TargetKind::Object(_) | TargetKind::SpellOnStack(_) => Alcance::Objeto,
+            TargetKind::ObjectOrPlayer(_, _) => Alcance::ObjetoOuJogador,
+        };
+        if max == 0 || min > max {
+            return Err(Recusa::new("Alvos:quantidade", format!("faixa de alvos inválida {min}..{max}")));
+        }
+        let posicao = u8::try_from(target_slot_count(&self.alvos))
+            .map_err(|_| Recusa::new("Alvos:quantidade", "mais de 255 posições de alvo"))?;
+        // A soma não pode passar de u8: a última posição tem de caber em `Target(u8)`.
+        posicao
+            .checked_add(max - 1)
+            .ok_or_else(|| Recusa::new("Alvos:quantidade", "mais de 255 posições de alvo"))?;
+        self.alvos.push(TargetSpec::count(min, max, kind, descricao));
+        self.ultimo_alvo = if max == 1 { Some((posicao, alcance)) } else { None };
+        Ok(posicao)
+    }
 }
 
 #[cfg(test)]

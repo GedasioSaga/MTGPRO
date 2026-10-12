@@ -295,6 +295,110 @@ fn palavra_chave(nome: &str) -> Option<Keyword> {
     Some(k)
 }
 
+// ---------------------------------------------------------------------------
+// Fora do campo de batalha (família zona, F2): carta no cemitério, na
+// biblioteca, no exílio, e mágica na pilha.
+// ---------------------------------------------------------------------------
+
+/// `ValidTgts$` de objeto numa zona que não é o campo: "target creature card
+/// from your graveyard" é `Object(Selector{Graveyard, Creature, You})`, a forma
+/// do compilador. Jogador não entra (não há "jogador no cemitério").
+pub fn alvo_em_zona(valid: &str, prompt: Option<&str>, zona: ZoneScope, col: &mut Coletor) -> Result<Escolha, Recusa> {
+    let selector = selecao_em_zona(valid, zona, col)?;
+    let padrao = format!("target {} card", valid.split(',').map(str::trim).collect::<Vec<_>>().join(" or ").to_lowercase());
+    Ok(Escolha { kind: TargetKind::Object(selector), descricao: descricao(prompt, &padrao) })
+}
+
+/// Conjunto de cartas de uma zona fora do campo (`ChangeType$`, `ValidTgts$`):
+/// alternativas por `,` viram `Or`, e o dono vai em `owner_scope`.
+pub fn selecao_em_zona(valid: &str, zona: ZoneScope, col: &mut Coletor) -> Result<Selector, Recusa> {
+    if zona == ZoneScope::Battlefield {
+        return Err(Recusa::new("Valid:zona", "seleção fora do campo pedida para o campo"));
+    }
+    let mut filtros = Vec::new();
+    let mut dono: Option<Option<PlayerRef>> = None;
+    for alt in valid.split(',').map(str::trim) {
+        let (f, d) = filtro_de_carta(alt, col)?;
+        if dono.as_ref().is_some_and(|anterior| *anterior != d) {
+            return Err(Recusa::new("Valid:controlador", format!("alternativas com donos diferentes em '{valid}'")));
+        }
+        dono = Some(d);
+        filtros.push(f);
+    }
+    let filter = match filtros.len() {
+        0 => return Err(Recusa::new("Valid:vazio", "seleção sem base")),
+        1 => filtros.pop().unwrap_or(Filter::Any),
+        _ => Filter::Or(filtros),
+    };
+    Ok(Selector { zone: zona, filter, owner_scope: dono.flatten(), max: None })
+}
+
+/// Filtro de mágica na pilha (`TargetType$ Spell | ValidTgts$ Card.nonCreature`)
+/// → o `Filter` de `TargetKind::SpellOnStack`. `SpellOnStack` não tem lugar
+/// para "de quem": filtro com controlador recusa.
+pub fn filtro_de_magica(valid: &str, col: &mut Coletor) -> Result<Filter, Recusa> {
+    let mut filtros = Vec::new();
+    for alt in valid.split(',').map(str::trim) {
+        let (f, dono) = filtro_de_carta(alt, col)?;
+        if dono.is_some() {
+            return Err(Recusa::new("Valid:controlador", format!("mágica-alvo com controlador em '{valid}'")));
+        }
+        filtros.push(f);
+    }
+    Ok(match filtros.len() {
+        0 => return Err(Recusa::new("Valid:vazio", "alvo sem base")),
+        1 => filtros.pop().unwrap_or(Filter::Any),
+        _ => Filter::Or(filtros),
+    })
+}
+
+/// Uma alternativa de carta fora do campo: `Card.YouOwn`, `Instant`,
+/// `Creature.nonBlack`. Diferenças para [`filtro_de_objeto`]: a base `Card` é
+/// "qualquer carta" e instantâneo/feitiço valem (no cemitério e na pilha
+/// existem); `Permanent` RECUSA, porque fora do campo "permanent card" é
+/// carta de tipo de permanente, não "qualquer coisa"; e `YouOwn`/`OppOwn`
+/// valem como dono (no cemitério dono e controlador são o mesmo, CR 108.4).
+pub fn filtro_de_carta(expr: &str, col: &mut Coletor) -> Result<(Filter, Option<PlayerRef>), Recusa> {
+    let (base, props) = match expr.split_once('.') {
+        Some((b, p)) => (b.trim(), Some(p)),
+        None => (expr.trim(), None),
+    };
+    let mut filtros: Vec<Filter> = Vec::new();
+    match base {
+        "Card" => {}
+        b => match tipo_de_carta(b) {
+            Some(t) if t != CardType::Battle => filtros.push(Filter::HasType(t)),
+            _ => return Err(Recusa::sem_regra(format!("Valid:{b}"))),
+        },
+    }
+    col.peca(format!("Valid:{base}"));
+    let mut dono: Option<PlayerRef> = None;
+    for prop in props.into_iter().flat_map(|p| p.split('+')) {
+        let prop = prop.trim();
+        let p = match prop {
+            "YouOwn" => Prop::Dono(PlayerRef::You),
+            "OppOwn" => Prop::Dono(PlayerRef::Opponents),
+            outra => propriedade(outra)?,
+        };
+        match p {
+            Prop::Filtro(f) => filtros.push(f),
+            Prop::Dono(d) => {
+                if dono.is_some() {
+                    return Err(Recusa::new(format!("Prop:{prop}"), "dois donos na mesma alternativa"));
+                }
+                dono = Some(d);
+            }
+        }
+        col.peca(nome_da_peca(prop));
+    }
+    let filtro = match filtros.len() {
+        0 => Filter::Any,
+        1 => filtros.pop().unwrap_or(Filter::Any),
+        _ => Filter::And(filtros),
+    };
+    Ok((filtro, dono))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]

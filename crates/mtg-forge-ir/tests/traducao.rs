@@ -135,7 +135,8 @@ fn face_com_lealdade_usa_a_peca_da_quarentena_fixa() {
 
 #[test]
 fn api_sem_regra_recusa_com_a_peca() {
-    assert_eq!(recusa("Name:A\nManaCost:U\nTypes:Instant\nA:SP$ Counter | TargetType$ Spell\nOracle:x\n"), "API:Counter");
+    // `Counter` ganhou regra na F2; `Clash` segue sem regra em todas as famílias.
+    assert_eq!(recusa("Name:A\nManaCost:U\nTypes:Instant\nA:SP$ Clash\nOracle:x\n"), "API:Clash");
     assert_eq!(
         recusa("Name:A\nManaCost:U\nTypes:Instant\nA:SP$ DelayedTrigger | Mode$ Phase\nOracle:x\n"),
         "API:DelayedTrigger",
