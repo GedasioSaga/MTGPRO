@@ -13,3 +13,4 @@ Dune Mover	API:ChangeZone[Library>Library]	tradutor-errado	2026-10-12	"you may s
 Myr Kinsmith	API:ChangeZone[Library>Hand]	tradutor-errado	2026-10-12	mesmo caso de Dune Mover: "you may search" sem OptionalDecider, a tradução embaralha mesmo quando o jogador não quer procurar
 Prayer of Binding	Duration:UntilHostLeavesPlay	tradutor-errado	2026-10-12	o oráculo atual diz "up to one target"; o script ainda pede exatamente um alvo (sem TargetMin 0), e a tradução segue o script
 Rend Spirit	Prop:<subtipo>	tradutor-errado	2026-10-12	"target Spirit" é qualquer permanente com o subtipo (CR 205.3); o script restringe a criatura. Só difere com permanente tribal não-criatura
+70,000 Light-Years from Home	API:ChangeZone[Library>Battlefield]	tradutor-errado	2026-10-12	o oráculo põe o terreno na MÃO; o script põe no campo virado (forma de Path to Exile). A tradução segue o script

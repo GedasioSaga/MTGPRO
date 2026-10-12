@@ -1,17 +1,28 @@
 # Regras do tradutor liberadas pelo portão (mtg-import forge-portao --escrever-liberadas).
 # Escrito SÓ pelo portão; não editar à mão. Vazio = nenhuma carta entra pelo Forge.
 # commit 3a025afacf8f1c522ea528ff9bdeaf6e8324abfe
-# gabarito 11307 | aceitas 1920 | iguais 1906 | equivalentes (N2) 5 | forge-certo 9 | concordância global 100.00%
+# gabarito 11304 | aceitas 2679 | iguais 2629 | equivalentes (N2) 44 | forge-certo 1 | concordância global 99.81%
 # critério: n >= 30 aceitas (sem forge-certo), >= 98% iguais+equivalentes, 0 panic; trava global >= 97%
+API:ChangeZone
+API:ChangeZone[Battlefield>Hand]
+API:ChangeZone[Graveyard>Hand]
+API:ChangeZone[Library>Battlefield]
+API:ChangeZone[Library>Hand]
+API:Counter
 API:DealDamage
 API:Destroy
+API:DestroyAll
 API:Draw
 API:GainLife
 API:LoseLife
+API:Sacrifice
+Alvo:TargetMin/TargetMax
+Cost:Discard
 Cost:Mana
 Cost:Sac
 Cost:T
 Def:You
+K:Convoke
 K:Deathtouch
 K:Defender
 K:First Strike
@@ -24,14 +35,23 @@ K:Protection
 K:Reach
 K:Trample
 K:Vigilance
+Prop:<subtipo>
 Prop:Self
+Prop:YouCtrl
+Prop:YouOwn
 Prop:attacking
 Prop:blocking
+Prop:cmc<cmp>N
 T:ChangesZone[Any>Battlefield]
 Valid:Any
 Valid:Artifact
+Valid:Card
 Valid:Creature
 Valid:Enchantment
+Valid:Instant
 Valid:Land
+Valid:Permanent
+Valid:Permanent[carta]
 Valid:Planeswalker
 Valid:Player
+Valid:Sorcery
