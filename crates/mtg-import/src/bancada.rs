@@ -553,12 +553,22 @@ struct AgenteAleatorio {
     /// Ids `< pool` são cartas traduzidas.
     pool: u32,
     lancadas: Sender<CardDefId>,
+    /// (turno, habilidades ativadas por este agente nele).
+    ativacoes: (u32, u32),
 }
+
+/// Teto de habilidades ativadas (não de mana) por agente e por turno na
+/// fumaça. Uma habilidade de custo `{0}` (Viscid Lemures: "{0}: ~ gets -1/-0
+/// and gains swampwalk") é legal para sempre, e o sorteio uniforme a escolhe
+/// até a trava de prioridade do motor (20 mil voltas) empatar a partida —
+/// medido na semente 13 da F3, 12/10/2026. Isso é o bot que não sabe parar,
+/// não o motor que não converge; a trava continua valendo para o resto.
+const ATIVACOES_POR_TURNO: u32 = 16;
 
 impl AgenteAleatorio {
     fn new(nome: &'static str, semente: u64, pool: u32, lancadas: Sender<CardDefId>) -> AgenteAleatorio {
         let estado = semente.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        AgenteAleatorio { nome, estado, pool, lancadas }
+        AgenteAleatorio { nome, estado, pool, lancadas, ativacoes: (0, 0) }
     }
 }
 
@@ -572,8 +582,23 @@ impl Agent for AgenteAleatorio {
         if legal.is_empty() {
             return Action::PassPriority;
         }
-        // `legal.len()` cabe em u64 e o resto é menor que ele: volta sem truncar.
-        let escolha = legal.get(((self.estado >> 33) % legal.len() as u64) as usize).cloned().unwrap_or(Action::PassPriority);
+        if self.ativacoes.0 != game.state.turn {
+            self.ativacoes = (game.state.turn, 0);
+        }
+        let ativa = |a: &&Action| matches!(a, Action::ActivateAbility { .. });
+        let candidatas: Vec<&Action> = if self.ativacoes.1 >= ATIVACOES_POR_TURNO && legal.iter().any(|a| !ativa(&a)) {
+            legal.iter().filter(|a| !ativa(a)).collect()
+        } else {
+            legal.iter().collect()
+        };
+        // `candidatas.len()` cabe em u64 e o resto é menor que ele: volta sem truncar.
+        let escolha = candidatas
+            .get(((self.estado >> 33) % candidatas.len() as u64) as usize)
+            .map(|a| (*a).clone())
+            .unwrap_or(Action::PassPriority);
+        if matches!(escolha, Action::ActivateAbility { .. }) {
+            self.ativacoes.1 = self.ativacoes.1.saturating_add(1);
+        }
         let objeto = match &escolha {
             Action::CastSpell { object, .. } | Action::PlayLand { object, .. } => Some(*object),
             _ => None,
