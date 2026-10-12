@@ -185,12 +185,21 @@ card {
   },
 }
 
+-- Quem escolhe é VOCÊ (o oráculo manda revelar a mão e escolher), não o
+-- oponente: `discard` deixaria o dono da mão escolher a carta que menos dói.
 card {
   name = "Duress", cost = "{B}", type = "Sorcery",
   rarity = "Common", set = "USG",
   text = "Target opponent reveals their hand. You choose a noncreature, nonland card from it. That player discards that card.",
   targets = { t_player("target opponent", OPPONENTS) },
-  effect = discard(1, target_player(1), { filter = f_and(f_not(CREATURE), f_not(LAND)) }),
+  effect = seq {
+    { Reveal = { source = sel { zone = "Hand", owner = target_player(1) } } },
+    { ChooseFromZone = {
+      chooser = YOU,
+      source = sel { zone = "Hand", filter = f_and(f_not(CREATURE), f_not(LAND)), owner = target_player(1) },
+    } },
+    { DiscardObject = { target = { Remembered = 0 } } },
+  },
 }
 
 card {
