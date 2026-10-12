@@ -1,6 +1,6 @@
 import { clsx } from 'clsx'
-import type { ReactElement } from 'react'
-import { COLOR_CHIPS } from '../hud/CardBrowser'
+import type { CSSProperties, ReactElement } from 'react'
+import { Pilula, PontosDeMana } from '../../design/moderno'
 import type { Baralho } from './deckModel'
 import {
   TIPOS_CONTADOS,
@@ -14,11 +14,19 @@ import {
 } from './deckModel'
 import type { RegrasDoFormato, Violacao } from './deckValidation'
 import { cartasSemRegras } from './deckValidation'
+import { fracaoDaBarra, fracaoDoMedidor } from './editorVisual'
 
 export interface PainelDeAnaliseProps {
   baralho: Baralho
   regras: RegrasDoFormato
   violacoes: readonly Violacao[]
+  className?: string
+  style?: CSSProperties
+}
+
+/** `--f` lido pelo CSS: a fração vira recorte (`clip-path`), não largura. */
+function estiloFracao(f: number): CSSProperties {
+  return { '--f': String(Math.round(f * 1000) / 1000) } as CSSProperties
 }
 
 /**
@@ -34,11 +42,17 @@ export interface PainelDeAnaliseProps {
  * lista lá embaixo ele era ruído permanente. Os erros de escolha (banida,
  * cópias demais, fora da identidade) continuam por último de propósito: um erro
  * óbvio no topo treinaria o olho a ignorar a coluna inteira.
+ *
+ * Medidor e barras crescem por `clip-path`, que roda no compositor e mantém a
+ * quina arredondada — `scaleY` amassaria a quina, e animar `height` custaria
+ * layout a cada quadro.
  */
 export function PainelDeAnalise({
   baralho,
   regras,
   violacoes,
+  className,
+  style,
 }: PainelDeAnaliseProps): ReactElement {
   const curva = curvaDeMana(baralho.principal)
   const maior = Math.max(1, ...curva.map((c) => c.total))
@@ -53,54 +67,63 @@ export function PainelDeAnalise({
   const problemaDeTamanho = violacoes.find((v) => v.codigo === 'tamanho') ?? null
   const outrasViolacoes = violacoes.filter((v) => v.codigo !== 'tamanho')
   const excedido = tamanho > alvo
-  const preenchimento = Math.min(100, Math.round((tamanho / alvo) * 100))
+  const tiposPresentes = TIPOS_CONTADOS.filter((tipo) => tipos[tipo] > 0)
 
   return (
-    <section className="editor-coluna" aria-label="Análise do baralho">
-      <header className="editor-coluna-topo">
-        <h2 className="caps text-hud text-ink-muted">Análise</h2>
-        <span
-          className={violacoes.length === 0 ? 'editor-selo-ok' : 'editor-selo-erro'}
+    <section
+      className={clsx('mod-vidro editor-painel editor-analise', className)}
+      style={style}
+      aria-label="Análise do baralho"
+    >
+      <header className="editor-painel__topo">
+        <h2 className="editor-painel__titulo">Análise</h2>
+        <Pilula
+          tom={violacoes.length === 0 ? 'sucesso' : 'derrota'}
+          ponto
+          className="editor-painel__direita"
           data-testid="editor-veredito"
         >
           {violacoes.length === 0 ? 'legal' : `${violacoes.length} problema(s)`}
-        </span>
+        </Pilula>
       </header>
 
-      <div className="editor-rolagem px-4 py-3">
+      <div className="editor-rolagem editor-analise__corpo">
         <div
           className={clsx(
             'editor-medidor',
-            problemaDeTamanho === null && 'editor-medidor-completo',
-            excedido && 'editor-medidor-excedido',
+            problemaDeTamanho === null && 'editor-medidor--completo',
+            excedido && 'editor-medidor--excedido',
           )}
         >
-          <div className="editor-medidor-linha">
-            <span className="editor-medidor-numero">
-              <span className="editor-medidor-atual">{tamanho}</span> / {alvo}
+          <p className="editor-medidor__linha">
+            <span className="editor-medidor__atual">{tamanho}</span>
+            <span className="editor-medidor__alvo">
+              / {alvo} · {regras.nome}
             </span>
-            <span className="editor-medidor-formato">{regras.nome}</span>
-          </div>
+          </p>
           <div
-            className="editor-medidor-trilho"
+            className="editor-medidor__trilho"
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={alvo}
             aria-valuenow={tamanho}
             aria-label={`Tamanho do baralho: ${tamanho} de ${alvo} cartas`}
           >
-            <div className="editor-medidor-preenchido" style={{ width: `${preenchimento}%` }} />
+            <div
+              className="editor-medidor__preenchido"
+              style={estiloFracao(fracaoDoMedidor(tamanho, alvo))}
+            />
           </div>
           {problemaDeTamanho === null ? (
-            <p className="editor-faixa-ok">
-              <span className="editor-faixa-icone" aria-hidden="true">
+            <p className="editor-faixa editor-faixa--ok">
+              <span className="editor-faixa__icone" aria-hidden="true">
                 ✓
               </span>
               tamanho válido em {regras.nome}
             </p>
           ) : (
-            <p className="editor-faixa-erro" data-testid="editor-alerta-tamanho">
-              <span className="editor-faixa-icone" aria-hidden="true">
+            <p className="editor-faixa editor-faixa--erro" data-testid="editor-alerta-tamanho">
+              <span className="editor-faixa__icone" aria-hidden="true">
                 ⚠
               </span>
               {problemaDeTamanho.mensagem}
@@ -111,65 +134,64 @@ export function PainelDeAnalise({
         <h3 className="editor-secao-titulo">Curva de mana</h3>
         <div className="editor-curva" role="img" aria-label={descreverCurva(curva)}>
           {curva.map((coluna) => (
-            <div key={coluna.manaValue} className="editor-curva-coluna">
-              <span className="editor-curva-valor">{coluna.total > 0 ? coluna.total : ''}</span>
-              <div
-                className="editor-curva-barra"
-                style={{ height: `${Math.round((coluna.total / maior) * 100)}%` }}
-              />
-              <span className="editor-curva-rotulo">
+            <div key={coluna.manaValue} className="editor-curva__coluna">
+              <span className="editor-curva__valor">{coluna.total > 0 ? coluna.total : ''}</span>
+              {/* A barra existe mesmo em zero: assim a primeira carta de um
+                  custo a faz CRESCER do chão, em vez de surgir pronta. */}
+              <div className="editor-curva__poco">
+                <div
+                  className="editor-curva__barra"
+                  style={estiloFracao(fracaoDaBarra(coluna.total, maior))}
+                />
+                {coluna.total === 0 ? <div className="editor-curva__zero" /> : null}
+              </div>
+              <span className="editor-curva__rotulo">
                 {coluna.manaValue === TOPO_DA_CURVA ? `${TOPO_DA_CURVA}+` : coluna.manaValue}
               </span>
             </div>
           ))}
         </div>
-        <p className="mt-1 text-[11px] text-ink-faint">
-          custo médio {media.toFixed(2)} · terrenos fora da curva
+        <p className="editor-analise__nota">
+          custo médio <span className="mod-numero">{media.toFixed(2)}</span> · terrenos fora da
+          curva
         </p>
 
         <h3 className="editor-secao-titulo">Contagem por tipo</h3>
-        <dl className="editor-tipos">
-          {TIPOS_CONTADOS.filter((tipo) => tipos[tipo] > 0).map((tipo) => (
-            <div key={tipo} className="editor-tipo-linha">
-              <dt>{tipo}</dt>
-              <dd>{tipos[tipo]}</dd>
-            </div>
-          ))}
-          {Object.values(tipos).every((n) => n === 0) ? (
-            <p className="text-[11.5px] text-ink-faint">nada no deck ainda</p>
-          ) : null}
-        </dl>
+        {tiposPresentes.length === 0 ? (
+          <p className="editor-analise__nota">nada no deck ainda</p>
+        ) : (
+          <dl className="editor-tipos">
+            {tiposPresentes.map((tipo) => (
+              <div key={tipo} className="editor-tipos__linha">
+                <dt>{tipo}</dt>
+                <dd className="mod-numero">{tipos[tipo]}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
 
         <h3 className="editor-secao-titulo">Identidade de cor</h3>
-        <div className="flex items-center gap-1.5">
+        <div className="editor-identidade">
           {identidade.length === 0 ? (
-            <span className="text-[11.5px] text-ink-faint">incolor</span>
+            <span className="editor-analise__nota">incolor</span>
           ) : (
-            identidade.map((letra) => {
-              const chip = COLOR_CHIPS.find((c) => c.letter === letra)
-              return (
-                <span
-                  key={letra}
-                  title={chip?.label ?? letra}
-                  className="grid size-6 place-items-center rounded-full text-[11px] font-semibold"
-                  style={{ background: chip?.ink ?? '#888', color: '#16161b' }}
-                >
-                  {letra}
-                </span>
-              )
-            })
+            <PontosDeMana cores={identidade} tamanho={16} />
           )}
           {regras.identidadeDeCor && baralho.comandante !== null ? (
-            <span className="ml-2 text-[11px] text-ink-faint">
-              limite do comandante:{' '}
-              {baralho.comandante.carta.colorIdentity.join('') || 'C'}
+            <span className="editor-analise__nota">
+              limite do comandante: {baralho.comandante.carta.colorIdentity.join('') || 'C'}
             </span>
           ) : null}
         </div>
 
         <h3 className="editor-secao-titulo">O motor sabe jogar</h3>
-        <p className="text-[12px] text-ink">
-          <strong className={jogaveis === total ? 'text-success' : 'text-warning'}>
+        <p className="editor-analise__frase">
+          <strong
+            className={clsx(
+              'mod-numero',
+              jogaveis === total ? 'editor-tom-sucesso' : 'editor-tom-aviso',
+            )}
+          >
             {jogaveis}
           </strong>{' '}
           de {total} cartas
@@ -187,19 +209,23 @@ export function PainelDeAnalise({
 
         <h3 className="editor-secao-titulo">{regras.nome}</h3>
         {outrasViolacoes.length > 0 ? (
-          <ul className="editor-lista-erro" data-testid="editor-violacoes">
-            {outrasViolacoes.map((violacao, indice) => (
-              <li key={`${violacao.chave ?? 'deck'}-${indice}`}>{violacao.mensagem}</li>
-            ))}
-          </ul>
+          <div className="editor-caixa-erro">
+            <ul className="editor-lista-erro" data-testid="editor-violacoes">
+              {outrasViolacoes.map((violacao, indice) => (
+                <li key={`${violacao.chave ?? 'deck'}-${indice}`}>{violacao.mensagem}</li>
+              ))}
+            </ul>
+          </div>
         ) : violacoes.length === 0 ? (
-          <p className="text-[12px] text-success">Nada impede este baralho neste formato.</p>
+          <p className="editor-analise__frase editor-tom-sucesso">
+            Nada impede este baralho neste formato.
+          </p>
         ) : (
-          <p className="text-[12px] text-ink-muted">
+          <p className="editor-analise__frase">
             Nenhuma carta é problema — falta só o tamanho, no medidor acima.
           </p>
         )}
-        <p className="mt-2 text-[10.5px] text-ink-faint">
+        <p className="editor-analise__rodape">
           Conferência do cliente, espelhando <code>mtg-format</code>. O veredito que libera a
           partida é o do servidor, em <code>GET /api/decks</code>.
         </p>

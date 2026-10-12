@@ -1,201 +1,774 @@
 /*
- * Editor de deck: três colunas que rolam sozinhas dentro de uma tela que não
- * rola.
+ * Editor de Deck — estilo moderno (redesign aprovado em 11/10/2026).
  *
- * A tela inteira ser fixa é o ponto: buscar, montar e conferir acontecem ao
- * mesmo tempo, e se a página rolasse como um documento o jogador perderia a
- * lista de vista justamente ao procurar a carta que vai nela. É o que a
- * coleção do MTGO faz, e é por isso que ela cabe em uma tela só.
+ * Fonte da verdade: `docs/design/redesign-moderno.md`. Tudo aqui lê os tokens
+ * `--mod-*` de `design/moderno/moderno.css`; o que é só do editor mora em
+ * `.editor-tela` e é derivado deles, nunca uma cor solta.
+ *
+ * Três colunas que rolam sozinhas dentro de uma tela que não rola. A tela
+ * inteira ser fixa é o ponto: buscar, montar e conferir acontecem ao mesmo
+ * tempo, e se a página rolasse como um documento o jogador perderia a lista de
+ * vista justamente ao procurar a carta que vai nela.
+ *
+ * As regras ficam FORA de camada de propósito: vencem as classes base
+ * (`@layer components`) sem `!important`.
  */
 
 .editor-tela {
+  /*
+   * Painel opaco: o vidro de 4,5% composto sobre o fundo base. A aurora
+   * aparece nas frestas e na moldura, não atrás do texto — e o cabeçalho do
+   * grupo, que gruda no topo ao rolar, pinta a MESMA cor do painel sem emenda.
+   */
+  --editor-painel: color-mix(in srgb, var(--mod-texto-forte) 4.5%, var(--mod-fundo));
+  --editor-modal: color-mix(in srgb, var(--mod-texto-forte) 7%, var(--mod-fundo));
+  --editor-linha: color-mix(in srgb, var(--mod-texto-forte) 3%, transparent);
+  --editor-aviso: var(--mod-brasa-ambar);
+
   display: grid;
-  grid-template-rows: auto 1fr;
-  height: 100%;
-  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 18px;
+  padding: 20px 28px 24px;
 }
+
+/* ==========================================================================
+ * Barra do topo
+ * ======================================================================== */
+
+.editor-barra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+  min-width: 0;
+}
+
+.editor-barra__titulo {
+  margin: 0 4px 0 2px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  color: var(--mod-texto-forte);
+}
+
+.editor-barra__nome {
+  width: clamp(180px, 17vw, 280px);
+  min-height: 40px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.editor-barra__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.editor-barra__estado {
+  display: flex;
+  min-width: 0;
+  max-width: 44ch;
+}
+
+.editor-barra__estado .mod-pilula {
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* O erro de gravação pode ser longo; o texto inteiro fica no `title`. */
+.editor-barra__estado-texto {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Select nativo vestido de campo: o teclado e a lista do sistema continuam. */
+.editor-select {
+  position: relative;
+  display: inline-flex;
+}
+
+.editor-select__campo {
+  appearance: none;
+  min-height: 40px;
+  padding-right: 36px;
+  cursor: pointer;
+  /* A lista aberta do sistema também sai escura. */
+  color-scheme: dark;
+}
+
+.editor-barra__formato {
+  min-width: 140px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.editor-select__chevron {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  color: var(--mod-texto-suave);
+  pointer-events: none;
+}
+
+/* ==========================================================================
+ * Corpo: três colunas
+ * ======================================================================== */
 
 .editor-corpo {
   display: grid;
   /*
-   * O BARALHO é a coluna elástica, não o catálogo.
-   *
-   * O catálogo era `1fr` e engolia toda a largura sobrando: numa tela de 1920
-   * as linhas ficavam com meio metro de vazio entre a linha de tipo e os
-   * botões, enquanto o baralho e a análise se espremiam. Uma linha de busca não
-   * fica melhor com 900px do que com 500 — ela tem nome, custo, tipo e set, e
-   * acabou.
-   *
-   * Quem ganha com largura é o baralho, sobretudo na vista em Grade, onde cada
-   * pilha custa 132px e a diferença é quantos tipos cabem sem rolar.
+   * Proporção do mock (30 / 40 / 30). O BARALHO é a coluna que mais cresce:
+   * uma linha de busca não fica melhor com 900 px do que com 500, e é o
+   * baralho — sobretudo na vista em Grade — que ganha com largura.
    */
-  grid-template-columns: minmax(380px, 520px) minmax(340px, 1fr) minmax(264px, 300px);
-  gap: 1px;
+  grid-template-columns: minmax(340px, 30fr) minmax(380px, 40fr) minmax(300px, 30fr);
+  gap: 16px;
   min-height: 0;
-  background: var(--color-edge-hair);
 }
 
-/* Abaixo de 1280px a análise vira uma faixa larga sob as duas colunas de
-   trabalho: espremer três colunas em telas pequenas corta o nome da carta, que
-   é a única coisa que a lista precisa mostrar por inteiro. */
-@media (max-width: 1279px) {
-  .editor-corpo {
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
-    grid-template-rows: minmax(0, 1fr) auto;
-  }
-
-  .editor-corpo > .editor-coluna:last-child,
-  .editor-corpo > .editor-coluna-direita {
-    grid-column: 1 / -1;
-    max-height: 40vh;
-  }
+.editor-coluna-direita {
+  display: grid;
+  /* A carta em foco tem altura FIXA na coluna: a análise embaixo nunca salta. */
+  grid-template-rows: minmax(0, 47fr) minmax(0, 53fr);
+  gap: 16px;
+  min-height: 0;
 }
 
-.editor-coluna {
+/* ==========================================================================
+ * Painel
+ * ======================================================================== */
+
+.editor-painel {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--color-surface-sunken);
+  background-color: var(--editor-painel);
+  overflow: hidden;
 }
 
-/* Ações do cabeçalho ------------------------------------------------------ */
-
-/*
- * Uma ação primária, e uma só.
- *
- * Salvar é a única coisa desta tela que produz algo que sobrevive ao recarregar
- * — as outras três apenas trocam o que está na frente. Chapa de metal para
- * todas fazia o olho ler os quatro rótulos antes de decidir; cor cheia contra
- * contorno resolve isso antes da leitura.
- */
-.editor-acao {
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-  padding: 0.5rem 1rem;
-  cursor: pointer;
-  font-family: var(--font-display);
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: var(--tracking-wide-caps);
-  text-transform: uppercase;
-  transition:
-    background-color var(--duration-micro) var(--ease-standard),
-    border-color var(--duration-micro) var(--ease-standard),
-    filter var(--duration-micro) var(--ease-standard),
-    color var(--duration-micro) var(--ease-standard);
-}
-
-.editor-acao:disabled {
-  cursor: default;
-  opacity: 0.35;
-  filter: none;
-}
-
-.editor-acao-primaria {
-  border: 1px solid var(--accent-bright);
-  background: linear-gradient(180deg, var(--accent-bright) 0%, var(--accent) 62%, var(--accent-deep) 100%);
-  box-shadow:
-    var(--shadow-e2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  color: var(--color-ink-inverse);
-}
-
-.editor-acao-primaria:hover {
-  filter: brightness(1.12);
-}
-
-.editor-acao-secundaria {
-  border: 1px solid var(--color-edge);
-  background: transparent;
-  color: var(--color-ink-muted);
-}
-
-.editor-acao-secundaria:hover {
-  border-color: var(--color-edge-strong);
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--color-ink-strong);
-}
-
-.editor-coluna-topo {
+.editor-painel__topo {
   display: flex;
   flex-shrink: 0;
-  align-items: baseline;
-  gap: 0.75rem;
-  border-bottom: 1px solid var(--color-edge-hair);
-  padding: 0.6rem 1rem;
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+  padding: 14px 16px 10px 18px;
+}
+
+.editor-painel__titulo {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--mod-texto-forte);
+}
+
+.editor-painel__conta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-painel__direita {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .editor-rolagem {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
 }
 
-/* Linhas ------------------------------------------------------------------ */
+/* Troca Lista ↔ Grade é instantânea: vem também das setas do seletor, e
+   ação de teclado não anima. */
+.editor-vista {
+  padding: 0 10px 14px;
+}
 
-.editor-linha-busca,
-.editor-linha-deck {
+/* ==========================================================================
+ * Catálogo
+ * ======================================================================== */
+
+.editor-catalogo__controles {
   display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  border-bottom: 1px solid var(--color-edge-hair);
-  padding: 0.35rem 1rem;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px 12px 18px;
 }
 
-.editor-linha-busca {
-  gap: 0.7rem;
+.editor-catalogo__busca {
+  display: flex;
+  gap: 8px;
 }
 
-.editor-linha-busca:hover,
-.editor-linha-deck:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.editor-linha-busca > div:first-of-type,
-.editor-linha-deck > .editor-nome {
+.editor-campo-busca {
+  position: relative;
   flex: 1;
   min-width: 0;
 }
 
-.editor-linha-ilegal {
-  box-shadow: inset 3px 0 0 var(--color-danger);
+.editor-campo-busca__icone {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  color: var(--mod-texto-apoio);
+  pointer-events: none;
 }
 
-.editor-arte-mini,
-.editor-arte-vazia {
-  flex-shrink: 0;
-  width: 46px;
-  height: 34px;
-  border-radius: var(--radius-xs);
-  object-fit: cover;
-  background: var(--color-surface-base);
+.editor-campo-busca__campo {
+  width: 100%;
+  min-height: 42px;
+  padding-left: 40px;
+  font-size: 14.5px;
 }
 
-.editor-quantidade {
+.editor-botao-filtros {
+  display: inline-flex;
   flex-shrink: 0;
-  width: 1.6rem;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-botao);
+  background-color: var(--mod-vidro-forte);
+  color: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-botao-filtros__icone {
+  width: 16px;
+  height: 16px;
+}
+
+.editor-botao-filtros--ativo {
+  border-color: var(--mod-ciano-borda);
+  background-color: var(--mod-ciano-fundo);
+  color: var(--mod-ciano-texto);
+}
+
+.editor-botao-filtros__selo {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--mod-raio-pilula);
+  background-image: var(--mod-ciano);
+  color: var(--mod-tinta-sobre-ciano);
+  font-size: 11.5px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+}
+
+.editor-catalogo__linha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Cores WUBRG em disco. Desligada: anel na cor; ligada: disco cheio. */
+.editor-cores {
+  display: flex;
+  gap: 6px;
+}
+
+.editor-cor {
+  --cor: var(--mod-mana-c);
+
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background-color: var(--mod-vidro-forte);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cor) 60%, transparent);
+  color: var(--mod-texto-suave);
+  font-family: var(--mod-fonte);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    box-shadow var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-cor--w { --cor: var(--mod-mana-w); }
+.editor-cor--u { --cor: var(--mod-mana-u); }
+.editor-cor--b { --cor: var(--mod-mana-b); }
+.editor-cor--r { --cor: var(--mod-mana-r); }
+.editor-cor--g { --cor: var(--mod-mana-g); }
+
+.editor-cor[aria-pressed='true'] {
+  background-color: var(--cor);
+  box-shadow:
+    0 0 0 2px var(--editor-painel),
+    0 0 0 3.5px color-mix(in srgb, var(--cor) 85%, transparent);
+}
+
+.editor-cor--tinta-escura[aria-pressed='true'] {
+  color: var(--mod-fundo);
+}
+
+.editor-cor--tinta-clara[aria-pressed='true'] {
+  color: var(--mod-texto-forte);
+}
+
+/* Filtros: abrem empurrando a lista (a casca anima a altura, 220 ms). */
+.editor-filtros-casca {
+  overflow: hidden;
+}
+
+.editor-filtros {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 2px;
+}
+
+.editor-filtro {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.editor-filtro--linha {
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.editor-filtro--cresce {
+  flex: 1;
+}
+
+.editor-filtro__rotulo {
+  margin: 0;
   font-size: 12.5px;
-  color: var(--color-ink-strong);
+  font-weight: 500;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-campo-pequeno {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13.5px;
+}
+
+.editor-campo-pequeno.editor-select__campo {
+  padding-right: 34px;
+}
+
+.editor-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.editor-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-pilula);
+  background-color: transparent;
+  color: var(--mod-texto-suave);
+  font-family: var(--mod-fonte);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-chip--numero {
+  min-width: 34px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-chip[aria-pressed='true'] {
+  border-color: var(--mod-ciano-borda);
+  background-color: var(--mod-ciano-fundo);
+  color: var(--mod-ciano-texto);
+}
+
+.editor-filtros__limpar {
+  flex-shrink: 0;
+}
+
+/* Resultados ---------------------------------------------------------------- */
+
+.editor-catalogo__resultados {
+  padding: 0 8px 4px;
+}
+
+.editor-resultados {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.editor-linha-busca {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 56px;
+  padding: 8px 10px;
+  border-radius: var(--mod-raio-item);
+  cursor: grab;
+  transition: background-color var(--mod-dur-hover) ease;
+}
+
+.editor-linha-busca:active {
+  cursor: grabbing;
+}
+
+.editor-linha-busca:focus-visible {
+  outline-offset: -2px;
+  background-color: var(--mod-vidro-forte);
+}
+
+.editor-arte-mini {
+  display: block;
+  width: 48px;
+  height: 35px;
+  border-radius: 6px;
+  object-fit: cover;
+  background-color: var(--mod-vidro-forte);
+  box-shadow: 0 0 0 1px var(--mod-borda);
+}
+
+.editor-linha-busca__info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.editor-linha-busca__nome {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--mod-texto-forte);
+}
+
+.editor-linha-busca__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-linha-busca__sem-regras {
+  flex-shrink: 0;
+  color: var(--editor-aviso);
+}
+
+.editor-linha-busca__copias {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 6px;
+  font-weight: 500;
+  color: var(--mod-ciano-texto);
+}
+
+.editor-linha-busca__acoes {
+  display: flex;
+  gap: 6px;
+}
+
+.editor-acao-linha {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--mod-borda);
+  border-radius: 9px;
+  background-color: var(--mod-vidro-forte);
+  color: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    box-shadow var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-acao-linha svg {
+  width: 15px;
+  height: 15px;
+}
+
+.editor-acao-linha--texto {
+  background-color: transparent;
+  color: var(--mod-texto-suave);
+}
+
+.editor-aviso-lista {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--mod-texto-suave);
+}
+
+.editor-aviso-lista p {
+  margin: 0;
+}
+
+.editor-aviso-lista--erro {
+  color: var(--mod-derrota-texto);
+}
+
+/* Paginação ----------------------------------------------------------------- */
+
+.editor-paginacao {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--mod-borda);
+}
+
+.editor-paginacao__botao {
+  width: 36px;
+  padding: 0;
+}
+
+.editor-paginacao__botao svg {
+  width: 16px;
+  height: 16px;
+}
+
+.editor-paginacao__texto {
+  min-width: 72px;
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+}
+
+/* ==========================================================================
+ * Baralho
+ * ======================================================================== */
+
+.editor-grupo + .editor-grupo {
+  margin-top: 12px;
+}
+
+/* Gruda no topo ao rolar, com a cor do painel por trás: sem emenda. */
+.editor-grupo-titulo {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 8px 6px;
+  background-color: var(--editor-painel);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-grupo-titulo--solto {
+  position: static;
+  background-color: transparent;
+}
+
+.editor-grupo-total {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-ciano-texto);
+}
+
+.editor-grupo-vazio {
+  margin: 0;
+  padding: 2px 8px 6px;
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-grupo__linhas {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.editor-linha-deck {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 10px;
+  min-height: 40px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--editor-linha);
+  cursor: grab;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease;
+}
+
+.editor-linha-deck:active {
+  cursor: grabbing;
+}
+
+.editor-linha-ilegal {
+  border-color: color-mix(in srgb, var(--mod-derrota) 50%, transparent);
+  background-color: var(--mod-derrota-fundo);
+}
+
+/*
+ * A carta que acabou de entrar acende e apaga. Só opacidade, e longe do
+ * clique: o brilho não atrasa nada, só diz ONDE a carta caiu. Passa dos 300 ms
+ * de propósito — é um rastro que se apaga, não um movimento que alguém espera
+ * terminar; com a curva `ease-out` quase todo o apagar acontece no começo.
+ */
+.editor-linha__brilho {
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--mod-ciano-borda);
+  border-radius: inherit;
+  background-color: var(--mod-ciano-fundo);
+  pointer-events: none;
+  animation: editor-brilho 480ms var(--mod-ease-out) forwards;
+}
+
+.editor-qtd {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: 38px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background-color: var(--mod-ciano-fundo);
+  color: var(--mod-ciano-texto);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  overflow: hidden;
+}
+
+/* `transform` não pega em elemento inline: o número rola como bloco. */
+.editor-qtd__numero {
+  display: inline-block;
+}
+
+.editor-mini {
+  display: block;
+  width: 30px;
+  height: 22px;
+  border-radius: 4px;
+  object-fit: cover;
+  background-color: var(--mod-vidro-forte);
+}
+
+.editor-mini--vazia {
+  box-shadow: inset 0 0 0 1px var(--mod-borda);
 }
 
 .editor-nome {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 0;
   border: 0;
   background: transparent;
-  padding: 0;
-  cursor: pointer;
+  color: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-size: 14.5px;
+  font-weight: 500;
   text-align: left;
-  font-size: 12.5px;
-  color: var(--color-ink);
+  cursor: pointer;
+  transition: color var(--mod-dur-hover) ease;
 }
 
-.editor-nome:hover {
-  color: var(--color-ink-strong);
+.editor-nome__aviso {
+  flex-shrink: 0;
+  color: var(--editor-aviso);
 }
 
 /*
@@ -206,690 +779,158 @@
  * descoberta — é confirmação para quem já sabia. Em compensação fica no piso
  * de contraste, porque são dezenas de linhas e um glifo forte em cada uma
  * viraria textura.
- *
- * `margin-left: auto` empurra para o fim da pista do nome, longe do ⚠ de
- * carta sem regras: dois glifos encostados na mesma linha viram um símbolo só.
  */
 .editor-tem-artes {
   flex-shrink: 0;
   margin-left: auto;
-  padding-left: 0.4rem;
-  font-size: 11px;
-  line-height: 1;
-  color: var(--color-ink-muted);
-  opacity: 0.45;
-  transition:
-    opacity var(--duration-micro) var(--ease-out),
-    color var(--duration-micro) var(--ease-out);
-}
-
-.editor-linha-deck:hover .editor-tem-artes,
-.editor-nome:focus-visible .editor-tem-artes {
-  opacity: 1;
-  color: var(--accent-bright);
-}
-
-.editor-acoes {
-  display: flex;
-  flex-shrink: 0;
-  gap: 0.25rem;
-}
-
-.editor-botao-mini {
-  display: grid;
-  place-items: center;
-  min-width: 1.55rem;
-  height: 1.55rem;
-  padding: 0 0.3rem;
-  border: 1px solid var(--color-edge-hair);
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.04);
-  cursor: pointer;
-  font-size: 11.5px;
-  line-height: 1;
-  color: var(--color-ink);
-  transition: background-color var(--duration-micro) var(--ease-standard);
-}
-
-.editor-botao-mini:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--color-ink-strong);
-}
-
-/* Grupos por tipo --------------------------------------------------------- */
-
-.editor-grupo + .editor-grupo {
-  margin-top: 0.4rem;
-}
-
-.editor-grupo-titulo {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin: 0;
-  border-bottom: 1px solid var(--color-edge-hair);
-  background: var(--color-surface-base);
-  padding: 0.3rem 1rem;
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  color: var(--color-ink-muted);
-}
-
-.editor-grupo-total {
-  font-variant-numeric: tabular-nums;
-  color: var(--color-ink-faint);
-}
-
-/* Análise ------------------------------------------------------------------ */
-
-/*
- * Medidor de tamanho: o número que decide se dá para jogar.
- *
- * Enquanto faltar carta, nada mais nesta coluna importa — curva e identidade só
- * são perguntas depois que o deck é legal. Por isso o tamanho sai da lista de
- * violações (onde tinha o mesmo peso de "esta carta é rara demais") e vira
- * numeral, barra e faixa: o que enche é progresso, o que falta é bloqueio.
- */
-.editor-medidor {
-  display: grid;
-  gap: 0.5rem;
-  border: 1px solid var(--color-edge-hair);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-base);
-  padding: 0.7rem 0.8rem;
-}
-
-.editor-medidor-linha {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.editor-medidor-numero {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums lining-nums;
-  font-size: 26px;
-  line-height: 1;
-  color: var(--color-ink-faint);
-}
-
-.editor-medidor-atual {
-  font-size: 30px;
-  color: var(--accent-bright);
-}
-
-.editor-medidor-completo .editor-medidor-atual {
-  color: var(--color-success);
-}
-
-.editor-medidor-excedido .editor-medidor-atual {
-  color: var(--color-danger);
-}
-
-.editor-medidor-formato {
-  font-family: var(--font-display);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  color: var(--color-ink-muted);
-}
-
-.editor-medidor-trilho {
-  height: 8px;
-  border: 1px solid var(--color-edge);
-  border-radius: 999px;
-  /* Trilho claro, não poço preto: com deck em zero ele é o único desenho que
-     mostra o quanto falta, e preto sobre preto não mostra nada. */
-  background: rgba(255, 255, 255, 0.07);
-  overflow: hidden;
-}
-
-.editor-medidor-preenchido {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent-deep), var(--accent-bright));
-  transition: width var(--duration-base) var(--ease-out);
-}
-
-.editor-medidor-completo .editor-medidor-preenchido {
-  background: linear-gradient(90deg, #1d5735, var(--color-success));
-}
-
-.editor-medidor-excedido .editor-medidor-preenchido {
-  background: linear-gradient(90deg, #8c2416, var(--color-danger));
-}
-
-/* Faixa de bloqueio: vermelho cheio, porque contorno vermelho já é o que a
-   lista de violações usa lá embaixo — e foi exatamente isso que fez o problema
-   mais crítico da tela parecer nota de rodapé. */
-.editor-faixa-erro,
-.editor-faixa-ok {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  border-radius: var(--radius-sm);
-  padding: 0.42rem 0.6rem;
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.editor-faixa-erro {
-  background: var(--color-danger);
-  box-shadow: 0 0 16px -4px var(--color-danger);
-  color: #1c0605;
-}
-
-.editor-faixa-ok {
-  border: 1px solid color-mix(in srgb, var(--color-success) 40%, transparent);
-  background: var(--color-success-bg);
-  color: var(--color-success);
-}
-
-.editor-faixa-icone {
-  flex-shrink: 0;
-  font-size: 13px;
-  line-height: 1;
-}
-
-/* Selo do topo da coluna: mesmo raciocínio da faixa, em miniatura. */
-.editor-selo-erro,
-.editor-selo-ok {
-  flex-shrink: 0;
-  border-radius: var(--radius-xs);
-  padding: 0.12rem 0.45rem;
-  font-family: var(--font-display);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-}
-
-.editor-selo-erro {
-  background: var(--color-danger);
-  color: #1c0605;
-}
-
-.editor-selo-ok {
-  background: var(--color-success-bg);
-  color: var(--color-success);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .editor-medidor-preenchido {
-    transition: none;
-  }
-}
-
-.editor-secao-titulo {
-  margin: 1.1rem 0 0.45rem;
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  color: var(--color-ink-muted);
-}
-
-.editor-secao-titulo:first-child {
-  margin-top: 0;
-}
-
-.editor-curva {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  align-items: end;
-  gap: 3px;
-  height: 96px;
-}
-
-.editor-curva-coluna {
-  display: grid;
-  grid-template-rows: 1rem 1fr 1rem;
-  align-items: end;
-  justify-items: center;
-  height: 100%;
-}
-
-.editor-curva-barra {
-  width: 100%;
-  min-height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: linear-gradient(180deg, var(--color-accent-bright), var(--color-accent-deep));
-  transition: height var(--duration-base) var(--ease-out);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .editor-curva-barra {
-    transition: none;
-  }
-}
-
-.editor-curva-valor,
-.editor-curva-rotulo {
-  font-variant-numeric: tabular-nums;
-  font-size: 10px;
-  line-height: 1rem;
-  color: var(--color-ink-faint);
-}
-
-.editor-tipos {
-  margin: 0;
-}
-
-.editor-tipo-linha {
-  display: flex;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--color-edge-hair);
-  padding: 0.18rem 0;
+  padding-left: 6px;
   font-size: 12px;
-  color: var(--color-ink);
-}
-
-.editor-tipo-linha dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-ink-strong);
-}
-
-.editor-lista-erro,
-.editor-lista-aviso {
-  margin: 0;
-  padding-left: 1.1rem;
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-
-.editor-lista-erro {
-  color: var(--color-danger);
-}
-
-.editor-lista-aviso {
-  color: var(--color-warning);
-}
-
-/* Sobreposições ------------------------------------------------------------ */
-
-.editor-sobreposicao {
-  position: fixed;
-  inset: 0;
-  z-index: 400;
-  display: grid;
-  place-items: center;
-  background: rgba(4, 6, 10, 0.78);
-  padding: 3vh 3vw;
-}
-
-.editor-painel {
-  display: flex;
-  flex-direction: column;
-  width: min(880px, 100%);
-  height: min(680px, 94vh);
-  border: 1px solid var(--color-edge);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-base);
-  box-shadow: var(--shadow-e4);
-  overflow: hidden;
-}
-
-.editor-linha-salvo {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  border: 1px solid var(--color-edge-hair);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-sunken);
-  padding: 0.6rem 0.9rem;
-}
-
-/* Grade "Meus baralhos" ----------------------------------------------------
- * Tile com a arte do comandante (ou da carta de capa) em cima e o nome numa
- * faixa embaixo, como a tela "My Decks" do Arena — a referência que o jogador
- * pediu. O painel fica mais largo que o padrão de sobreposição porque uma
- * grade de tiles precisa de espaço horizontal para valer a pena; uma lista
- * cabia em 880px, uma grade de artes não. */
-.editor-painel-baralhos {
-  width: min(1080px, 100%);
-}
-
-.editor-grade-baralhos {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 0.9rem;
-}
-
-.editor-baralho-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  cursor: pointer;
-  border: 1px solid var(--color-edge-hair);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-sunken);
-  overflow: hidden;
-  transition:
-    border-color var(--duration-micro) var(--ease-standard),
-    transform var(--duration-micro) var(--ease-standard);
-}
-
-.editor-baralho-tile:hover {
-  border-color: var(--color-edge-strong);
-  transform: translateY(-1px);
-}
-
-.editor-baralho-tile:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
-.editor-baralho-tile-arte {
-  aspect-ratio: 5 / 4;
-  display: grid;
-  place-items: center;
-  background-color: var(--color-surface-base);
-  background-size: cover;
-  background-position: center;
-}
-
-/* Sem carta de capa (baralho vazio ou sem cartas com arte): iniciais do nome
-   num fundo neutro, para não parecer imagem que falhou ao carregar. */
-.editor-baralho-tile-sem-arte {
-  display: grid;
-  place-items: center;
-  width: 2.75rem;
-  height: 2.75rem;
-  border-radius: 999px;
-  background: var(--color-surface-raised);
-  font-family: var(--font-display);
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--color-ink-faint);
-}
-
-.editor-baralho-tile-selo {
-  position: absolute;
-  top: 0.5rem;
-  right: 0.5rem;
-  border-radius: var(--radius-xs);
-  background: var(--accent-bright);
-  padding: 0.12rem 0.45rem;
-  font-family: var(--font-display);
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  color: var(--color-ink-inverse);
-}
-
-.editor-baralho-tile-faixa {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  border-top: 1px solid var(--color-edge-hair);
-  background: var(--color-surface-raised);
-  padding: 0.5rem 0.6rem;
-}
-
-.editor-baralho-tile-nome {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--color-ink-strong);
-}
-
-.editor-baralho-tile-meta {
-  margin: 0.1rem 0 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 10.5px;
-  color: var(--color-ink-faint);
-}
-
-.editor-baralho-tile-pips {
-  display: flex;
-  flex-shrink: 0;
-  gap: 0.2rem;
-  margin-left: auto;
-}
-
-.editor-baralho-tile-pip {
-  width: 0.6rem;
-  height: 0.6rem;
-  border-radius: 999px;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
-}
-
-/* Apagar mora dentro do tile mas não é o clique do tile: por isso fica em
-   cima da arte, só some no hover/foco para não competir com a arte parada, e
-   o clique nele precisa de `stopPropagation` — testado, ver BaralhosSalvos. */
-.editor-baralho-tile-apagar {
-  position: absolute;
-  top: 0.5rem;
-  left: 0.5rem;
-  border: 1px solid var(--color-edge);
-  border-radius: var(--radius-xs);
-  background: rgba(10, 12, 16, 0.72);
-  padding: 0.2rem 0.5rem;
-  cursor: pointer;
-  font-family: var(--font-display);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  color: var(--color-ink);
-  opacity: 0;
-  transition: opacity var(--duration-micro) var(--ease-standard);
-}
-
-.editor-baralho-tile:hover .editor-baralho-tile-apagar,
-.editor-baralho-tile:focus-within .editor-baralho-tile-apagar,
-.editor-baralho-tile-apagar:focus-visible {
-  opacity: 1;
-}
-
-.editor-baralho-tile-novo {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  min-height: 100%;
-  border: 1px dashed var(--color-edge);
-  background: transparent;
-  color: var(--color-ink-muted);
-}
-
-.editor-baralho-tile-novo:hover {
-  border-color: var(--accent-bright);
-  color: var(--color-ink-strong);
-}
-
-.editor-baralho-tile-novo-sinal {
-  font-family: var(--font-display);
-  font-size: 28px;
-  font-weight: 300;
   line-height: 1;
+  color: var(--mod-texto-desligado);
+  transition: color var(--mod-dur-hover) ease;
 }
 
-.editor-baralho-tile-novo-rotulo {
-  font-size: 11px;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
+.editor-nome:focus-visible .editor-tem-artes {
+  color: var(--mod-ciano-texto);
 }
 
-/* --------------------------------------------------------------------------
- * Coluna da direita: prévia em cima, análise embaixo
- * --------------------------------------------------------------------------
- * A prévia fica ACIMA da análise porque ela responde à pergunta do momento
- * ("que carta é essa que estou olhando?"), enquanto a análise responde à
- * pergunta do baralho, que é mais lenta e o jogador consulta de propósito.
- */
-.editor-coluna-direita {
+.editor-linha-deck__custo {
+  flex-shrink: 0;
+}
+
+.editor-linha-deck__acoes {
+  display: flex;
+  gap: 2px;
+}
+
+.editor-icone {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 1px;
-  min-height: 0;
-  background: var(--color-edge-hair);
-}
-
-/*
- * Altura reservada mesmo vazio. Sem isso a coluna inteira salta a cada vez que
- * o ponteiro entra e sai da lista, e a análise embaixo vira alvo móvel — que é
- * pior que não ter prévia nenhuma.
- */
-.editor-previa {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  align-items: center;
-  /* Reserva pouco: o vazio de 300px era metade da coluna sem informacao
-     nenhuma. O salto que sobra ao entrar e sair da lista custa menos que o
-     buraco permanente. */
-  min-height: 108px;
-  padding: 0.75rem;
-  background: var(--color-surface-raised);
-}
-
-.editor-previa-carta {
-  width: 100%;
-  max-width: 220px;
-  border-radius: 4.75% / 3.5%;
-  display: block;
-}
-
-.editor-previa-sem-arte {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  width: 100%;
-}
-
-.editor-previa-texto {
-  margin: 0;
-  width: 100%;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--color-ink-muted);
-  white-space: pre-line;
-}
-
-.editor-previa-repouso {
-  margin: auto 0;
-  text-align: center;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--color-ink-faint);
-}
-
-.editor-previa-aviso {
-  margin: 0;
-  width: 100%;
-  font-size: 10.5px;
-  color: #c9a227;
-}
-
-/*
- * A linha da busca virou alvo de clique inteiro. O cursor diz isso antes do
- * clique, e o foco tem de aparecer porque a linha agora é parada de teclado.
- */
-.editor-linha-busca {
-  cursor: pointer;
-}
-
-.editor-linha-busca:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: -2px;
-}
-
-/* --------------------------------------------------------------------------
- * Painel de filtros da busca
- * --------------------------------------------------------------------------
- * Fechado por padrão: cor e jogabilidade resolvem a maioria das buscas, e um
- * painel sempre aberto custaria 90px de altura permanente na coluna que o
- * jogador mais rola.
- */
-.editor-filtros {
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-  padding-top: 0.125rem;
-}
-
-.editor-filtro-rotulo {
-  margin: 0 0 0.3125rem;
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--color-ink-faint);
-}
-
-.editor-chip {
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-  border: 1px solid var(--color-edge-hair);
-  border-radius: 0.25rem;
-  padding: 0.25rem 0.5rem;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background-color: transparent;
+  color: var(--mod-texto-suave);
+  font-family: var(--mod-fonte);
   font-size: 11px;
-  color: var(--color-ink-muted);
-  background: transparent;
-  transition: background-color var(--duration-micro), color var(--duration-micro);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
-.editor-chip:hover:not(:disabled) {
-  color: var(--color-ink-strong);
-  background: rgb(255 255 255 / 8%);
+.editor-icone svg {
+  width: 14px;
+  height: 14px;
 }
 
-.editor-chip-ligado {
-  border-color: transparent;
-  background: var(--color-accent);
-  color: var(--color-ink-inverse);
+.editor-icone--texto {
+  min-width: 30px;
 }
 
-/* --------------------------------------------------------------------------
- * Miniatura na linha do baralho
- * -------------------------------------------------------------------------- */
-.editor-mini,
-.editor-mini-vazia {
-  width: 34px;
-  height: 24px;
-  flex: 0 0 auto;
-  border-radius: 3px;
-  object-fit: cover;
+/* Estado vazio ----------------------------------------------------------------- */
+
+.editor-vazio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 48px 24px 40px;
+  text-align: center;
 }
 
-.editor-mini-vazia {
-  background: var(--color-surface-metal);
-  border: 1px solid var(--color-edge-hair);
+.editor-vazio__cartas {
+  position: relative;
+  width: 132px;
+  height: 92px;
+  margin-bottom: 14px;
 }
 
-/* --------------------------------------------------------------------------
- * Vista em grade: pilhas de arte por tipo
- * --------------------------------------------------------------------------
- * A sobreposição negativa é o ponto: a faixa de cima da carta já a identifica,
- * e empilhar cabe três vezes mais carta na mesma altura de coluna.
- */
+.editor-vazio__carta {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 54px;
+  height: 75px;
+  margin-left: -27px;
+  border: 1.5px dashed var(--mod-borda-forte);
+  border-radius: 6px;
+  background-color: var(--editor-linha);
+  transition:
+    transform 220ms var(--mod-ease-out),
+    border-color var(--mod-dur-hover) ease,
+    background-color var(--mod-dur-hover) ease;
+}
+
+.editor-vazio__carta:nth-child(1) {
+  transform: translateX(-30px) rotate(-11deg);
+}
+
+.editor-vazio__carta:nth-child(3) {
+  transform: translateX(30px) rotate(11deg);
+}
+
+/* Arrastando uma carta para cá: o leque se abre para recebê-la. */
+.editor-solta-ativa .editor-vazio__carta {
+  border-color: var(--mod-ciano-borda);
+  background-color: var(--mod-ciano-fundo);
+}
+
+.editor-solta-ativa .editor-vazio__carta:nth-child(1) {
+  transform: translate(-40px, -4px) rotate(-17deg);
+}
+
+.editor-solta-ativa .editor-vazio__carta:nth-child(2) {
+  transform: translateY(-8px);
+}
+
+.editor-solta-ativa .editor-vazio__carta:nth-child(3) {
+  transform: translate(40px, -4px) rotate(17deg);
+}
+
+.editor-vazio__titulo {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.editor-vazio__texto {
+  max-width: 34ch;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-vazio__texto strong {
+  font-weight: 600;
+  color: var(--mod-ciano-texto);
+}
+
+.editor-vazio__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Grade: pilhas de arte por tipo -------------------------------------------------- */
+
 .editor-grade {
   display: flex;
-  gap: 0.75rem;
   align-items: flex-start;
-  padding: 0.75rem;
+  gap: 14px;
+  padding: 2px 0 6px;
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
 }
 
 .editor-pilha {
@@ -897,112 +938,1006 @@
   width: 132px;
 }
 
+.editor-pilha .editor-grupo-titulo {
+  padding: 4px 2px 8px;
+}
+
 .editor-pilha-cartas {
   display: flex;
   flex-direction: column;
-  padding-top: 0.375rem;
 }
 
+/*
+ * A sobreposição negativa é o ponto: a faixa de cima da carta já a
+ * identifica, e empilhar cabe três vezes mais carta na mesma altura.
+ * 132 px de largura numa imagem de 488 — nunca ampliada.
+ */
 .editor-pilha-carta {
   position: relative;
   display: block;
   width: 100%;
-  cursor: pointer;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  /* Cada carta sobe sobre a anterior; a primeira não tem o que cobrir. */
   margin-top: -104px;
-  border-radius: 4.75% / 3.5%;
-  transition: transform var(--duration-micro);
+  padding: 0;
+  border: 0;
+  border-radius: var(--mod-raio-carta);
+  background: transparent;
+  cursor: pointer;
+  transition: transform var(--mod-dur-hover) var(--mod-ease-out);
 }
 
 .editor-pilha-carta:first-child {
   margin-top: 0;
 }
 
-.editor-pilha-carta img {
+.editor-pilha-carta img,
+.editor-pilha-sem-arte {
   display: block;
   width: 100%;
-  border-radius: 4.75% / 3.5%;
+  border-radius: var(--mod-raio-carta);
+  box-shadow: 0 6px 14px -6px rgb(0 0 0 / 0.7);
 }
 
-/* Hover levanta a carta inteira: é o que deixa ler a que está soterrada. */
-.editor-pilha-carta:hover,
+/* Pelo teclado a carta sobe na hora: o Tab entre pilhas não espera animação. */
 .editor-pilha-carta:focus-visible {
-  transform: translateY(-6px);
   z-index: 2;
   outline: none;
+  transform: translateY(-8px);
+  transition-duration: 0ms;
 }
 
 .editor-pilha-carta:focus-visible img,
 .editor-pilha-carta:focus-visible .editor-pilha-sem-arte {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--mod-ciano-texto);
   outline-offset: 1px;
 }
 
 .editor-pilha-ilegal img {
-  outline: 1px solid var(--color-danger);
-  outline-offset: -1px;
+  outline: 1.5px solid var(--mod-derrota);
+  outline-offset: -1.5px;
 }
 
 .editor-pilha-sem-arte {
   display: grid;
   place-items: center;
-  width: 100%;
   aspect-ratio: 488 / 680;
-  padding: 0.5rem;
-  border-radius: 4.75% / 3.5%;
-  background: var(--color-surface-raised);
-  border: 1px solid var(--color-edge-hair);
-  font-size: 10.5px;
+  padding: 8px;
+  border: 1px solid var(--mod-borda);
+  background-color: var(--mod-vidro-forte);
+  font-size: 12px;
   line-height: 1.3;
-  color: var(--color-ink-muted);
+  color: var(--mod-texto-suave);
   text-align: center;
 }
 
 .editor-pilha-qtd {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  border-radius: 3px;
-  background: rgb(0 0 0 / 78%);
-  padding: 1px 5px;
-  font-size: 10.5px;
+  top: 5px;
+  right: 5px;
+  padding: 2px 7px;
+  border-radius: var(--mod-raio-pilula);
+  background-color: color-mix(in srgb, var(--mod-fundo) 82%, transparent);
+  box-shadow: inset 0 0 0 1px var(--mod-ciano-borda);
+  color: var(--mod-ciano-texto);
+  font-size: 11.5px;
   font-weight: 600;
-  color: var(--color-ink-strong);
+  font-variant-numeric: tabular-nums;
 }
 
-/* --------------------------------------------------------------------------
- * Arrastar carta entre catálogo e baralho
- * --------------------------------------------------------------------------
+/* ==========================================================================
+ * Arrastar entre catálogo e baralho
+ * ==========================================================================
  * O realce vive na COLUNA inteira, e não na linha sob o cursor: o alvo do
- * gesto é a coluna, e destacar linha sugeriria que a posição importa — ela não
- * importa, soltar em qualquer lugar da coluna faz a mesma coisa.
+ * gesto é a coluna, e destacar linha sugeriria que a posição importa — ela
+ * não importa. A dica diz o que soltar FAZ.
  */
-.editor-descarte-ativo,
-.editor-solta-ativa {
-  outline: 2px dashed var(--color-accent);
-  outline-offset: -4px;
+
+.editor-dica-solta {
+  position: absolute;
+  inset: 8px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--mod-ciano-borda);
+  border-radius: 12px;
+  background-color: color-mix(in srgb, var(--mod-ciano-1) 6%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--mod-ease-out);
 }
 
-.editor-solta-ativa {
-  background: rgb(235 108 54 / 6%);
+.editor-dica-solta__rotulo {
+  padding: 8px 16px;
+  border: 1px solid var(--mod-ciano-borda);
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--editor-painel);
+  box-shadow: var(--mod-sombra-painel);
+  color: var(--mod-ciano-texto);
+  font-size: 14px;
+  font-weight: 500;
 }
 
-.editor-descarte-ativo {
-  /* Vermelho porque soltar aqui REMOVE. Verde-âmbar diria "adicionar". */
-  outline-color: var(--color-danger);
-  background: rgb(220 60 60 / 6%);
+/* Vermelho porque soltar aqui REMOVE; ciano diria "adicionar". */
+.editor-dica-solta--remover {
+  border-color: color-mix(in srgb, var(--mod-derrota) 60%, transparent);
+  background-color: color-mix(in srgb, var(--mod-derrota) 6%, transparent);
 }
 
-.editor-linha-busca[draggable='true'],
-.editor-linha-deck[draggable='true'] {
-  /* `grab` diz que dá para arrastar antes de o usuário tentar. */
-  cursor: grab;
+.editor-dica-solta--remover .editor-dica-solta__rotulo {
+  border-color: color-mix(in srgb, var(--mod-derrota) 60%, transparent);
+  color: var(--mod-derrota-texto);
 }
 
-.editor-linha-busca[draggable='true']:active,
-.editor-linha-deck[draggable='true']:active {
-  cursor: grabbing;
+.editor-solta-ativa > .editor-dica-solta,
+.editor-descarte-ativo > .editor-dica-solta {
+  opacity: 1;
+}
+
+/* ==========================================================================
+ * Carta em foco
+ * ======================================================================== */
+
+/* `padding` é `FOLGA_FOCO` (editorVisual.ts): a conta do tamanho usa os 20 px. */
+.editor-foco {
+  align-items: center;
+  gap: 12px;
+  padding: 20px;
+}
+
+.editor-foco__carta {
+  display: flex;
+  flex: none;
+  justify-content: center;
+}
+
+.editor-foco__repouso {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 488 / 680;
+  max-height: 100%;
+  padding: 18px;
+  border: 1.5px dashed var(--mod-borda-forte);
+  border-radius: var(--mod-raio-carta);
+  text-align: center;
+}
+
+.editor-foco__repouso p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-foco__sem-arte {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background-color: var(--mod-vidro-forte);
+}
+
+.editor-foco__sem-arte-topo {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.editor-foco__sem-arte-nome {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.editor-foco__sem-arte-tipo {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-foco__texto {
+  flex: 1 1 0;
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+}
+
+.editor-foco__oraculo {
+  max-width: 60ch;
+  margin: 0 auto;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-line;
+  color: var(--mod-texto-suave);
+}
+
+.editor-foco__aviso {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  text-align: center;
+  color: var(--editor-aviso);
+}
+
+/* ==========================================================================
+ * Análise
+ * ======================================================================== */
+
+.editor-analise__corpo {
+  padding: 2px 18px 20px;
+}
+
+.editor-medidor__linha {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+
+.editor-medidor__atual {
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.01em;
+  color: var(--mod-texto-forte);
+  transition: color var(--mod-dur-hover) ease;
+}
+
+.editor-medidor__alvo {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-medidor--completo .editor-medidor__atual {
+  color: var(--mod-sucesso-texto);
+}
+
+.editor-medidor--excedido .editor-medidor__atual {
+  color: var(--mod-derrota-texto);
+}
+
+.editor-medidor__trilho {
+  position: relative;
+  height: 6px;
+  margin-top: 12px;
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mod-vidro-hover);
+}
+
+/*
+ * O preenchimento cresce por recorte: `--f` é a fração (0 a 1) e o
+ * `clip-path` corta o resto. Roda no compositor e a ponta segue redonda.
+ */
+.editor-medidor__preenchido {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: linear-gradient(90deg, var(--mod-ciano-2), var(--mod-ciano-1));
+  clip-path: inset(0 calc((1 - var(--f, 0)) * 100%) 0 0 round 999px);
+  transition: clip-path var(--mod-dur-entrada) var(--mod-ease-out);
+}
+
+.editor-medidor--completo .editor-medidor__preenchido {
+  background-image: none;
+  background-color: var(--mod-sucesso);
+}
+
+.editor-medidor--excedido .editor-medidor__preenchido {
+  background-image: none;
+  background-color: var(--mod-derrota);
+}
+
+.editor-faixa {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.editor-faixa__icone {
+  flex-shrink: 0;
+  line-height: 1.4;
+}
+
+.editor-faixa--erro,
+.editor-caixa-erro {
+  border: 1px solid color-mix(in srgb, var(--mod-derrota) 45%, transparent);
+  background-color: var(--mod-derrota-fundo);
+  color: var(--mod-derrota-texto);
+}
+
+.editor-faixa--ok {
+  border-color: color-mix(in srgb, var(--mod-sucesso) 40%, transparent);
+  background-color: var(--mod-sucesso-fundo);
+  color: var(--mod-sucesso-texto);
+}
+
+.editor-caixa-erro {
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+
+.editor-secao-titulo {
+  margin: 22px 0 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+}
+
+.editor-curva {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+  height: 120px;
+}
+
+.editor-curva__coluna {
+  display: grid;
+  grid-template-rows: 16px minmax(0, 1fr) 18px;
+  min-height: 0;
+}
+
+.editor-curva__valor,
+.editor-curva__rotulo {
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-curva__valor {
+  color: var(--mod-texto-suave);
+}
+
+.editor-curva__rotulo {
+  padding-top: 2px;
+}
+
+.editor-curva__poco {
+  position: relative;
+}
+
+.editor-curva__barra {
+  position: absolute;
+  inset: 0 16%;
+  border-radius: 5px 5px 2px 2px;
+  background-image: var(--mod-ciano);
+  clip-path: inset(calc((1 - var(--f, 0)) * 100%) 0 0 0 round 5px 5px 2px 2px);
+  transition: clip-path var(--mod-dur-entrada) var(--mod-ease-out);
+}
+
+.editor-curva__zero {
+  position: absolute;
+  right: 16%;
+  bottom: 0;
+  left: 16%;
+  height: 2px;
+  border-radius: 2px;
+  background-color: var(--mod-borda);
+}
+
+/* Na abertura as barras e o medidor crescem do zero, uma vez. */
+@starting-style {
+  .editor-medidor__preenchido {
+    clip-path: inset(0 100% 0 0 round 999px);
+  }
+
+  .editor-curva__barra {
+    clip-path: inset(100% 0 0 0 round 5px 5px 2px 2px);
+  }
+}
+
+.editor-analise__nota {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-analise__nota .mod-numero {
+  color: var(--mod-texto-suave);
+}
+
+.editor-tipos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+  margin: 0;
+}
+
+.editor-tipos__linha {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--mod-borda);
+  font-size: 13.5px;
+  color: var(--mod-texto);
+}
+
+.editor-tipos__linha dd {
+  margin: 0;
+}
+
+.editor-identidade {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.editor-identidade .editor-analise__nota {
+  margin: 0;
+}
+
+.editor-analise__frase {
+  margin: 0;
+  font-size: 14px;
+  color: var(--mod-texto);
+}
+
+.editor-tom-sucesso {
+  color: var(--mod-sucesso-texto);
+}
+
+.editor-tom-aviso {
+  color: var(--editor-aviso);
+}
+
+.editor-lista-erro,
+.editor-lista-aviso {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.editor-lista-erro {
+  color: var(--mod-derrota-texto);
+}
+
+.editor-lista-aviso {
+  margin-top: 8px;
+  color: var(--editor-aviso);
+}
+
+.editor-analise__rodape {
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-tela code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background-color: var(--mod-vidro-forte);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  color: var(--mod-texto);
+}
+
+/* ==========================================================================
+ * Modais (Meus baralhos, Texto do deck, Troca de arte)
+ * ======================================================================== */
+
+.editor-modal-fundo {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: grid;
+  place-items: center;
+  padding: 3vh 3vw;
+  background-color: color-mix(in srgb, var(--mod-fundo) 78%, transparent);
+}
+
+/* Opaco: vidro de 7% por cima do editor deixaria ler a tela de trás. */
+.editor-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(880px, 100%);
+  height: min(680px, 94vh);
+  background-color: var(--editor-modal);
+  overflow: hidden;
+}
+
+.editor-modal:focus-visible {
+  outline: none;
+}
+
+.editor-modal--larga {
+  width: min(1080px, 100%);
+}
+
+.editor-modal__topo {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px 16px;
+}
+
+.editor-modal__titulos {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.editor-modal__titulo {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--mod-texto-forte);
+}
+
+.editor-modal__apoio {
+  margin: 0;
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-modal__fechar {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.editor-modal__corpo {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 0 24px 24px;
+}
+
+.editor-modal__rolagem {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 24px 24px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+}
+
+.editor-modal__texto {
+  max-width: 78ch;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--mod-texto-suave);
+}
+
+.editor-modal__texto strong {
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+/* Abas do Texto do deck: mesmo desenho do seletor segmentado. */
+.editor-abas {
+  display: inline-flex;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-seletor);
+  background-color: var(--mod-poco);
+}
+
+.editor-aba {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--mod-raio-seletor-item);
+  background-color: transparent;
+  color: var(--mod-texto-suave);
+  font-family: var(--mod-fonte);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease;
+}
+
+.editor-aba[aria-selected='true'] {
+  background-image: var(--mod-ciano);
+  background-color: var(--mod-ciano-2);
+  color: var(--mod-tinta-sobre-ciano);
+}
+
+.editor-texto-area {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 12px 14px;
+  resize: none;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.editor-texto-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.editor-texto-relatorio {
+  font-size: 13.5px;
+  color: var(--mod-texto-suave);
+}
+
+.editor-texto-falha {
+  font-size: 13.5px;
+  color: var(--mod-derrota-texto);
+}
+
+.editor-texto-erros {
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+/* Meus baralhos ------------------------------------------------------------- */
+
+.editor-grade-baralhos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.editor-baralho {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Arte recortada (626 de largura nativa) num tile de até ~240: nunca ampliada. */
+.editor-baralho__arte {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 626 / 457;
+  background-color: var(--mod-vidro-forte);
+  background-position: center 30%;
+  background-size: cover;
+}
+
+.editor-baralho__inicial {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background-color: var(--mod-vidro-hover);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-baralho__selo {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-height: 22px;
+  background-color: color-mix(in srgb, var(--mod-fundo) 70%, var(--mod-ciano-2));
+}
+
+.editor-baralho__faixa {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+
+.editor-baralho__nome {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.editor-baralho__meta {
+  margin: 2px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-baralho__cores {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* Apagar mora dentro do tile mas não é o clique do tile: aparece no hover e
+   no foco, e o clique nele para a propagação (ver BaralhosSalvos). */
+.editor-baralho__apagar {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-pilula);
+  background-color: color-mix(in srgb, var(--mod-fundo) 80%, transparent);
+  color: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--mod-dur-hover) ease,
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-baralho:focus-within .editor-baralho__apagar,
+.editor-baralho__apagar:focus-visible,
+.editor-baralho__apagar[data-armado] {
+  opacity: 1;
+}
+
+.editor-baralho__apagar[data-armado] {
+  border-color: color-mix(in srgb, var(--mod-derrota) 60%, transparent);
+  background-color: color-mix(in srgb, var(--mod-fundo) 55%, var(--mod-derrota));
+  color: var(--mod-texto-forte);
+}
+
+/* Em tela de toque não há hover: o botão fica sempre à mostra. */
+@media (hover: none) {
+  .editor-baralho__apagar {
+    opacity: 1;
+  }
+}
+
+.editor-baralho--novo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 190px;
+  border: 1.5px dashed var(--mod-borda-forte);
+  border-radius: var(--mod-raio-item);
+  background-color: transparent;
+  color: var(--mod-texto-suave);
+  cursor: pointer;
+  transition:
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    background-color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-baralho__sinal {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background-color: var(--mod-vidro-forte);
+}
+
+.editor-baralho__sinal svg {
+  width: 20px;
+  height: 20px;
+}
+
+.editor-baralho__novo-rotulo {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* ==========================================================================
+ * Hover: só com ponteiro fino (no toque, o hover gruda depois do toque).
+ * ======================================================================== */
+
+@media (hover: hover) and (pointer: fine) {
+  .editor-botao-filtros:hover {
+    border-color: var(--mod-borda-forte);
+    background-color: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
+
+  .editor-botao-filtros--ativo:hover {
+    border-color: var(--mod-ciano-borda);
+    background-color: rgb(63 201 239 / 0.18);
+    color: var(--mod-ciano-texto);
+  }
+
+  .editor-cor:hover:not([aria-pressed='true']) {
+    background-color: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
+
+  .editor-chip:hover:not([aria-pressed='true']) {
+    border-color: var(--mod-borda-forte);
+    color: var(--mod-texto-forte);
+  }
+
+  /* Linhas são varridas dezenas de vezes por minuto: o realce acende na hora
+     e só a saída esmaece, deixando um rastro curto atrás do ponteiro. */
+  .editor-linha-busca:hover {
+    background-color: var(--mod-vidro);
+    transition-duration: 0ms;
+  }
+
+  /* A linha sob o ponteiro oferece o "+" já aceso: é a ação mais provável. */
+  .editor-linha-busca:hover .editor-acao-linha--mais,
+  .editor-acao-linha--mais:hover {
+    border-color: transparent;
+    background-image: var(--mod-ciano);
+    background-color: var(--mod-ciano-2);
+    box-shadow: var(--mod-brilho-ciano);
+    color: var(--mod-tinta-sobre-ciano);
+  }
+
+  .editor-acao-linha--texto:hover {
+    border-color: var(--mod-borda-forte);
+    background-color: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
+
+  .editor-linha-deck:hover {
+    background-color: var(--mod-vidro-forte);
+    transition-duration: 0ms;
+  }
+
+  .editor-linha-ilegal:hover {
+    background-color: color-mix(in srgb, var(--mod-derrota) 18%, transparent);
+  }
+
+  .editor-nome:hover {
+    color: var(--mod-texto-forte);
+  }
+
+  .editor-linha-deck:hover .editor-tem-artes {
+    color: var(--mod-ciano-texto);
+  }
+
+  .editor-icone:hover {
+    background-color: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
+
+  /* Hover levanta a carta da pilha: é o que deixa ler a que está soterrada. */
+  .editor-pilha-carta:hover {
+    z-index: 2;
+    transform: translateY(-8px);
+  }
+
+  .editor-aba:hover:not([aria-selected='true']) {
+    color: var(--mod-texto-forte);
+  }
+
+  .editor-baralho:hover .editor-baralho__apagar {
+    opacity: 1;
+  }
+
+  .editor-baralho__apagar:hover:not([data-armado]) {
+    border-color: var(--mod-borda-forte);
+    color: var(--mod-texto-forte);
+  }
+
+  .editor-baralho--novo:hover {
+    border-color: var(--mod-ciano-borda);
+    background-color: var(--mod-ciano-fundo);
+    color: var(--mod-ciano-texto);
+  }
+}
+
+/* ==========================================================================
+ * Telas menores
+ * ======================================================================== */
+
+/* Abaixo de 1280 a coluna da direita vira uma faixa sob as duas de trabalho:
+   espremer três colunas corta o nome da carta, que a lista precisa inteiro. */
+@media (max-width: 1279px) {
+  .editor-corpo {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 42vh);
+  }
+
+  .editor-coluna-direita {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+/* Celular: a tela rola como documento e cada painel ganha altura própria. */
+@media (max-width: 860px) {
+  .editor-tela {
+    display: block;
+    padding: 16px 16px 24px;
+    overflow-y: auto;
+  }
+
+  .editor-barra {
+    margin-bottom: 16px;
+  }
+
+  .editor-barra__nome {
+    flex: 1 1 160px;
+    width: auto;
+  }
+
+  .editor-barra__acoes {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .editor-corpo {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .editor-catalogo,
+  .editor-baralho-painel {
+    height: 72vh;
+  }
+
+  .editor-coluna-direita {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .editor-foco {
+    height: 64vh;
+  }
+
+  .editor-analise .editor-rolagem {
+    overflow: visible;
+  }
+}
+
+/* ==========================================================================
+ * Movimento
+ * ======================================================================== */
+
+@keyframes editor-brilho {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/*
+ * Movimento reduzido: o "zera tudo" global (theme.css e config.css) corta as
+ * transições para 1 ms. O brilho da carta nova é só opacidade — não desloca
+ * nada —, então volta como fade curto: a camada e o `!important` vencem o
+ * corte sem camada, como a base moderna faz com `.mod-entrada`.
+ */
+@layer components {
+  @media (prefers-reduced-motion: reduce) {
+    .editor-linha__brilho {
+      animation: editor-brilho 400ms ease-out forwards !important;
+    }
+  }
+
+  html[data-movimento='reduzido'] .editor-linha__brilho {
+    animation: editor-brilho 400ms ease-out forwards !important;
+  }
 }

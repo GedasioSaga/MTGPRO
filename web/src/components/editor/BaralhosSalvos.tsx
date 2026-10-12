@@ -1,6 +1,8 @@
+import { clsx } from 'clsx'
 import { useEffect, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
-import { COLOR_CHIPS } from '../hud/CardBrowser'
+import { Pilula, PontosDeMana, estiloCascata } from '../../design/moderno'
+import { CabecalhoDoModal, ModalVidro } from './ModalVidro'
 import type { Baralho, CartaCatalogo } from './deckModel'
 import { baralhoVazio, identidadeDoBaralho, tamanhoDoDeck } from './deckModel'
 import { apagarBaralho, listarBaralhos } from './deckStorage'
@@ -70,8 +72,8 @@ function arteDeCapa(baralho: Baralho): string | null {
 
 /**
  * Os baralhos guardados neste navegador, em grade — a mesma ideia da tela
- * "My Decks" do Arena: arte do baralho em cima, nome na faixa embaixo, pips de
- * cor. Um tile de "+" cria um baralho novo sem sair da grade.
+ * "My Decks" do Arena: arte do baralho em cima, nome na faixa embaixo, pontos
+ * de cor. Um tile de "+" cria um baralho novo sem sair da grade.
  *
  * Apagar pede confirmação no próprio botão (dois cliques), como `VoltarAoMenu`
  * faz para sair da partida: um diálogo de confirmação por tile seria mais
@@ -118,27 +120,27 @@ export function BaralhosSalvos({ idAtual, onAbrir, onFechar }: BaralhosSalvosPro
   }
 
   return (
-    <div className="editor-sobreposicao" role="dialog" aria-modal="true" aria-label="Meus baralhos">
-      <div className="editor-painel editor-painel-baralhos">
-        <header className="flex items-center gap-3 border-b border-edge-hair px-5 py-3">
-          <h2 className="caps text-[13px] tracking-wide-caps text-ink-strong">Meus baralhos</h2>
-          <button
-            type="button"
-            onClick={onFechar}
-            className="metal-plate caps ml-auto cursor-pointer rounded-md px-4 py-2 text-[11px] text-ink hover:brightness-125"
-          >
-            Fechar
-          </button>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          {baralhos.length === 0 ? (
-            <p className="mb-3 text-[12.5px] text-ink-muted">
-              Nenhum baralho salvo ainda. Comece por um novo baralho abaixo.
+    <ModalVidro rotulo="Meus baralhos" largura="larga">
+      <CabecalhoDoModal
+        titulo={
+          <div className="editor-modal__titulos">
+            <h2 className="editor-modal__titulo">Meus baralhos</h2>
+            <p className="editor-modal__apoio">
+              {baralhos.length === 0
+                ? 'Nenhum baralho salvo ainda. Comece por um novo baralho abaixo.'
+                : `${baralhos.length} salvo(s) neste navegador`}
             </p>
-          ) : null}
+          </div>
+        }
+        onFechar={onFechar}
+      />
 
-          <div className="editor-grade-baralhos">
+      <div className="editor-modal__rolagem">
+        {/* A cascata mora numa casca por tile: o `fill-mode` da entrada
+            seguraria `transform: none` e mataria o `scale(0.97)` da pressão
+            se os dois estivessem no mesmo elemento. */}
+        <div className="editor-grade-baralhos">
+          <div className="mod-entrada" style={estiloCascata(0)}>
             <div
               role="button"
               tabIndex={0}
@@ -148,67 +150,70 @@ export function BaralhosSalvos({ idAtual, onAbrir, onFechar }: BaralhosSalvosPro
                 evento.preventDefault()
                 criarENavegar()
               }}
-              className="editor-baralho-tile editor-baralho-tile-novo"
+              className="editor-baralho editor-baralho--novo mod-pressionavel"
               aria-label="Criar baralho novo"
             >
-              <span className="editor-baralho-tile-novo-sinal" aria-hidden="true">
-                +
+              <span className="editor-baralho__sinal" aria-hidden="true">
+                <svg viewBox="0 0 20 20" focusable="false">
+                  <path
+                    d="M10 4v12M4 10h12"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </span>
-              <span className="editor-baralho-tile-novo-rotulo">Baralho novo</span>
+              <span className="editor-baralho__novo-rotulo">Baralho novo</span>
             </div>
+          </div>
 
-            {baralhos.map((baralho) => {
-              const arte = arteDeCapa(baralho)
-              const identidade = identidadeDoBaralho(baralho)
-              const aberto = baralho.id === idAtual
-              const rotulo =
-                `Abrir baralho ${baralho.nome}, ${baralho.formato}, ${tamanhoDoDeck(baralho)} cartas` +
-                (aberto ? ', já aberto' : '')
+          {baralhos.map((baralho, i) => {
+            const arte = arteDeCapa(baralho)
+            const identidade = identidadeDoBaralho(baralho)
+            const aberto = baralho.id === idAtual
+            const armadoAqui = armado === baralho.id
+            const rotulo =
+              `Abrir baralho ${baralho.nome}, ${baralho.formato}, ${tamanhoDoDeck(baralho)} cartas` +
+              (aberto ? ', já aberto' : '')
 
-              return (
+            return (
+              <div key={baralho.id} className="mod-entrada" style={estiloCascata(i + 1)}>
                 <div
-                  key={baralho.id}
                   role="button"
                   tabIndex={0}
                   onClick={() => onAbrir(baralho)}
                   onKeyDown={(evento) => aoTeclarNoTile(evento, baralho)}
-                  className="editor-baralho-tile"
+                  className={clsx(
+                    'mod-vidro mod-vidro--item mod-vidro--interativo editor-baralho',
+                    aberto && 'mod-vidro--realce',
+                  )}
                   aria-label={rotulo}
                 >
                   <div
-                    className="editor-baralho-tile-arte"
+                    className="editor-baralho__arte"
                     style={arte !== null ? { backgroundImage: `url(${arte})` } : undefined}
                   >
                     {arte === null ? (
-                      <span className="editor-baralho-tile-sem-arte" aria-hidden="true">
+                      <span className="editor-baralho__inicial" aria-hidden="true">
                         {baralho.nome.slice(0, 1).toUpperCase()}
                       </span>
                     ) : null}
-                    {aberto ? <span className="editor-baralho-tile-selo">aberto</span> : null}
+                    {aberto ? (
+                      <Pilula tom="ciano" className="editor-baralho__selo">
+                        aberto
+                      </Pilula>
+                    ) : null}
                   </div>
 
-                  <div className="editor-baralho-tile-faixa">
+                  <div className="editor-baralho__faixa">
                     <div className="min-w-0">
-                      <p className="editor-baralho-tile-nome">{baralho.nome}</p>
-                      <p className="editor-baralho-tile-meta">
+                      <p className="editor-baralho__nome">{baralho.nome}</p>
+                      <p className="editor-baralho__meta">
                         {baralho.formato} · {tamanhoDoDeck(baralho)} cartas
                       </p>
                     </div>
-
-                    <div className="editor-baralho-tile-pips" aria-hidden="true">
-                      {identidade.length === 0
-                        ? null
-                        : identidade.map((letra) => {
-                            const chip = COLOR_CHIPS.find((c) => c.letter === letra)
-                            return (
-                              <span
-                                key={letra}
-                                className="editor-baralho-tile-pip"
-                                style={{ background: chip?.ink ?? '#888' }}
-                              />
-                            )
-                          })}
-                    </div>
+                    <PontosDeMana cores={identidade} tamanho={9} className="editor-baralho__cores" />
                   </div>
 
                   <button
@@ -219,20 +224,19 @@ export function BaralhosSalvos({ idAtual, onAbrir, onFechar }: BaralhosSalvosPro
                     }}
                     onBlur={() => setArmado(null)}
                     aria-label={
-                      armado === baralho.id
-                        ? `Confirmar exclusão de ${baralho.nome}`
-                        : `Apagar ${baralho.nome}`
+                      armadoAqui ? `Confirmar exclusão de ${baralho.nome}` : `Apagar ${baralho.nome}`
                     }
-                    className="editor-baralho-tile-apagar"
+                    data-armado={armadoAqui ? '' : undefined}
+                    className="editor-baralho__apagar mod-pressionavel"
                   >
-                    {armado === baralho.id ? 'Confirmar' : 'Apagar'}
+                    {armadoAqui ? 'Confirmar' : 'Apagar'}
                   </button>
                 </div>
-              )
-            })}
-          </div>
+              </div>
+            )
+          })}
         </div>
       </div>
-    </div>
+    </ModalVidro>
   )
 }
