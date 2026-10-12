@@ -118,4 +118,22 @@ public class CardapioTest {
         assertFalse(p.aplicar(null, true));
         assertFalse(p.armada(null), "antes do primeiro passo (mulligan) nada esta armado");
     }
+
+    /**
+     * Medido jogando em 12/10/2026: o End Step armado nao fazia pergunta nenhuma, porque o
+     * auto-pass do Forge (sem acao nenhuma) passava antes de a ponte ver o Input. No passo
+     * armado ele desliga; nos outros fica ligado (o padrao do MTGPRO).
+     */
+    @Test
+    public void paradaArmadaDesligaOAutoPasseDoForgeSoNaquelePasso() {
+        Fabrica.prepararIdioma(); // PhaseType le o rotulo no Localizer ao carregar
+        final Paradas p = new Paradas();
+        assertEquals(p.autoPasseDoForge(forge.game.phase.PhaseType.END_OF_TURN), "true");
+        p.aplicar("End", true);
+        assertEquals(p.autoPasseDoForge(forge.game.phase.PhaseType.END_OF_TURN), "false");
+        assertEquals(p.autoPasseDoForge(forge.game.phase.PhaseType.UPKEEP), "true", "so o passo armado");
+        assertEquals(p.autoPasseDoForge(null), "true", "sem fase (mulligan): o padrao");
+        p.aplicar("End", false);
+        assertEquals(p.autoPasseDoForge(forge.game.phase.PhaseType.END_OF_TURN), "true");
+    }
 }

@@ -54,7 +54,7 @@ final class Sessao {
             System.err.println("[ponte] armStop " + a.passo() + " sem partida em andamento; ignorado");
             return;
         }
-        if (!p.paradas().aplicar(a.passo(), a.armada())) {
+        if (!p.armarParada(a.passo(), a.armada())) {
             System.err.println("[ponte] armStop com passo desconhecido: " + a.passo() + "; ignorado");
         }
     }

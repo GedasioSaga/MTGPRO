@@ -1,5 +1,6 @@
 package mtgpro.ponte;
 
+import forge.game.phase.PhaseType;
 import mtgpro.ponte.modelo.Passo;
 
 import java.util.EnumSet;
@@ -43,5 +44,18 @@ final class Paradas {
     /** O passo esta armado. {@code null} (antes do primeiro passo, no mulligan) nunca esta. */
     synchronized boolean armada(Passo p) {
         return p != null && armadas.contains(p);
+    }
+
+    /**
+     * O valor do {@code YIELD_AUTO_PASS_NO_ACTIONS} do humano nesta fase do Forge.
+     *
+     * <p>O Forge ja passa sozinho a prioridade de quem nao tem acao nenhuma (o "auto-pass sem
+     * acoes" que o perfil liga) — antes mesmo de abrir o Input, entao a ponte nem fica sabendo.
+     * Isso e o padrao do MTGPRO, mas engolia a parada armada: medido em 12/10/2026, armar o
+     * End Step nao fazia pergunta nenhuma. No passo armado o auto-pass do Forge desliga e a
+     * pergunta chega a ponte, que a mostra mesmo sendo so "Passar" ({@link Cardapio#seguirSozinho}).
+     */
+    String autoPasseDoForge(PhaseType fase) {
+        return fase != null && armada(Tradutor.passo(fase)) ? "false" : "true";
     }
 }
