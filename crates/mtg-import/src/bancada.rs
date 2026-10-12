@@ -320,9 +320,16 @@ fn placar(game: &Game) -> String {
         .join("; ")
 }
 
+#[derive(Debug)]
 enum Falha {
     Panic(String),
     Montagem(String),
+}
+
+/// `catch_unwind` com a mensagem do panic legível: o motor rodando IR novo
+/// não pode derrubar o portão nem a fumaça, e o panic é o que eles medem.
+fn protegido<T>(f: impl FnOnce() -> T) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(f)).map_err(|p| mensagem_de_panic(p.as_ref()))
 }
 
 /// Mesa fixa com a carta `teste` na mão do P0 e roda os turnos da bancada.
@@ -371,7 +378,7 @@ fn rodar_cenario(teste: &CardDef, cenario: u64) -> Result<Rastro, Falha> {
     let mut game = Game::new(Arc::new(db), jogadores, agentes, config, cenario)
         .map_err(|e| Falha::Montagem(format!("Game::new: {e}")))?;
 
-    let jogado = catch_unwind(AssertUnwindSafe(|| {
+    let jogado = protegido(|| {
         montar_mesa(&mut game, id_teste, &ids_basicos, &ids_mesa);
         game.run();
         // `Debug`, não JSON: `GameState::zones` tem chave de tupla, que o
@@ -380,8 +387,8 @@ fn rodar_cenario(teste: &CardDef, cenario: u64) -> Result<Rastro, Falha> {
         // Inventado com vida 18/20 × 20/18 dava hash igual). O estado só tem
         // `BTreeMap`, então o `Debug` é determinístico.
         (format!("{:?}", game.state), game.state.log.iter().map(|e| e.text.clone()).collect::<Vec<_>>(), placar(&game))
-    }));
-    let (estado, log, placar) = jogado.map_err(|p| Falha::Panic(mensagem_de_panic(p.as_ref())))?;
+    });
+    let (estado, log, placar) = jogado.map_err(Falha::Panic)?;
     drop(game);
     let decisoes: Vec<String> = rx.try_iter().collect();
     let exercida = decisoes.iter().any(|l| l == MARCA_EXERCIDA);
@@ -470,18 +477,29 @@ fn diferenca(r: &Rastro, f: &Rastro) -> Option<String> {
 
 /// N2: as duas versões da MESMA carta na bancada.
 pub fn comparar(referencia: &CardDef, forge: &CardDef) -> DesfechoN2 {
+    comparar_com(referencia, forge, rodar_cenario)
+}
+
+/// [`comparar`] com o executor de cenário à parte, para o teste provar o
+/// caminho de panic e de mesa que não monta sem precisar de IR que derrube o
+/// motor de verdade.
+fn comparar_com(
+    referencia: &CardDef,
+    forge: &CardDef,
+    rodar: impl Fn(&CardDef, u64) -> Result<Rastro, Falha>,
+) -> DesfechoN2 {
     let (r, f) = match (preparar(referencia), preparar(forge)) {
         (Ok(r), Ok(f)) => (r, f),
         (Err(e), _) | (_, Err(e)) => return DesfechoN2::Inconclusivo(e),
     };
     let mut exercida = false;
     for c in 0..CENARIOS {
-        let a = match rodar_cenario(&r, c) {
+        let a = match rodar(&r, c) {
             Ok(a) => a,
             Err(Falha::Panic(m)) => return DesfechoN2::Panic { versao: "referência", mensagem: m },
             Err(Falha::Montagem(m)) => return DesfechoN2::Inconclusivo(m),
         };
-        let b = match rodar_cenario(&f, c) {
+        let b = match rodar(&f, c) {
             Ok(b) => b,
             Err(Falha::Panic(m)) => return DesfechoN2::Panic { versao: "Forge", mensagem: m },
             Err(Falha::Montagem(m)) => return DesfechoN2::Inconclusivo(m),
@@ -673,14 +691,14 @@ pub fn fumaca(pool_original: &[CardDef], partidas: u64) -> Fumaca {
         };
         let jogadores = vec![PlayerConfig::new("alice", deck_a), PlayerConfig::new("bob", deck_b)];
         let db = Arc::clone(&db);
-        let jogo = catch_unwind(AssertUnwindSafe(move || -> Result<(GameOutcome, Option<String>), String> {
+        let jogo = protegido(move || -> Result<(GameOutcome, Option<String>), String> {
             let mut game = Game::new(db, jogadores, agentes, config, semente).map_err(|e| e.to_string())?;
             let outcome = game.run();
             let motivo = game.state.log.iter().rev().find_map(|e| e.text.strip_prefix("empate: ").map(str::to_string));
             Ok((outcome, motivo))
-        }));
+        });
         match jogo {
-            Err(p) => f.panics.push(format!("semente {semente}: {}", mensagem_de_panic(p.as_ref()))),
+            Err(p) => f.panics.push(format!("semente {semente}: {p}")),
             Ok(Err(e)) => f.panics.push(format!("semente {semente}: montagem falhou: {e}")),
             Ok(Ok((GameOutcome::Winner(_), _))) => f.vitorias += 1,
             Ok(Ok((GameOutcome::Draw, motivo))) => match motivo.as_deref() {
@@ -754,6 +772,28 @@ mod tests {
         let mut b = pacto(PlayerRef::You);
         b.mana_cost = a.mana_cost.clone();
         assert!(matches!(comparar(&a, &b), DesfechoN2::Inconclusivo(_)), "{:?}", comparar(&a, &b));
+    }
+
+    #[test]
+    fn panic_do_motor_vira_falha_com_mensagem() {
+        let r: Result<u8, String> = protegido(|| panic!("laço de gatilho (simulado)"));
+        assert_eq!(r.unwrap_err(), "laço de gatilho (simulado)");
+        assert_eq!(protegido(|| 5_u8).unwrap(), 5);
+    }
+
+    #[test]
+    fn panic_ou_mesa_que_nao_monta_numa_versao_decide_o_n2() {
+        // Executor falso: a versão marcada "forge" falha; a outra joga igual.
+        let a = pacto(PlayerRef::Target(0));
+        let mut b = a.clone();
+        b.collector_number = "forge".into();
+        let ok = || Rastro { decisoes: vec![MARCA_EXERCIDA.into()], exercida: true, log: vec![], estado: 0, placar: String::new() };
+        let panica = |d: &CardDef, _c: u64| if d.collector_number == "forge" { Err(Falha::Panic("estouro".into())) } else { Ok(ok()) };
+        assert_eq!(comparar_com(&a, &b, panica), DesfechoN2::Panic { versao: "Forge", mensagem: "estouro".into() });
+        let nao_monta =
+            |d: &CardDef, _c: u64| if d.collector_number == "forge" { Err(Falha::Montagem("deck vazio".into())) } else { Ok(ok()) };
+        assert_eq!(comparar_com(&a, &b, nao_monta), DesfechoN2::Inconclusivo("deck vazio".into()));
+        assert_eq!(comparar_com(&a, &b, |_: &CardDef, _: u64| Ok(ok())), DesfechoN2::Equivalente);
     }
 
     #[test]

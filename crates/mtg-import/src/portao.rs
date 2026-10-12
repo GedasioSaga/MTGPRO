@@ -308,27 +308,33 @@ pub fn julgar(indice: &ForgeIndice, linha: &LinhaGabarito, triagens: &Triagens) 
     let veredito = if forge == referencia {
         Veredito::Igual
     } else {
-        match bancada::comparar(&def, &traduzida) {
-            DesfechoN2::Equivalente => Veredito::Equivalente,
-            DesfechoN2::Panic { versao, mensagem } => Veredito::Panic(format!("motor, versão {versao}: {mensagem}")),
-            n2 => {
-                let n2 = n2.resumo();
-                match triagens.de(&linha.name) {
-                    Some((VereditoTriagem::ForgeCerto, nota)) => {
-                        Veredito::ForgeCerto { forge, referencia, n2, nota: nota.clone() }
-                    }
-                    Some((v, nota)) => Veredito::Divergente {
-                        forge,
-                        referencia,
-                        n2,
-                        triagem: Some(format!("{}: {nota}", v.texto())),
-                    },
-                    None => Veredito::Divergente { forge, referencia, n2, triagem: None },
-                }
-            }
-        }
+        veredito_depois_do_n1(bancada::comparar(&def, &traduzida), forge, referencia, triagens.de(&linha.name))
     };
     Julgamento { veredito, pecas: out.pecas, traduzida: Some(traduzida) }
+}
+
+/// N2 e triagem de uma carta que o N1 achou diferente. INCONCLUSIVO conta
+/// como DIVERGENTE: igualdade que a bancada não conseguiu provar não libera.
+fn veredito_depois_do_n1(
+    n2: DesfechoN2,
+    forge: String,
+    referencia: String,
+    triagem: Option<&(VereditoTriagem, String)>,
+) -> Veredito {
+    match n2 {
+        DesfechoN2::Equivalente => Veredito::Equivalente,
+        DesfechoN2::Panic { versao, mensagem } => Veredito::Panic(format!("motor, versão {versao}: {mensagem}")),
+        n2 => {
+            let n2 = n2.resumo();
+            match triagem {
+                Some((VereditoTriagem::ForgeCerto, nota)) => Veredito::ForgeCerto { forge, referencia, n2, nota: nota.clone() },
+                Some((v, nota)) => {
+                    Veredito::Divergente { forge, referencia, n2, triagem: Some(format!("{}: {nota}", v.texto())) }
+                }
+                None => Veredito::Divergente { forge, referencia, n2, triagem: None },
+            }
+        }
+    }
 }
 
 /// Roda o portão sobre o gabarito inteiro.
@@ -613,6 +619,23 @@ mod tests {
     fn panic_do_tradutor_e_falha_dura_e_o_resto_e_cobertura() {
         assert!(matches!(veredito_da_recusa(&Recusa::new(PECA_PANIC, "x")), Veredito::Panic(_)));
         assert!(matches!(veredito_da_recusa(&Recusa::new("API:Charm", "y")), Veredito::Recusada(_)));
+    }
+
+    #[test]
+    fn depois_do_n1_cada_desfecho_do_n2_vira_o_veredito_certo() {
+        let v = |n2, t: Option<&(VereditoTriagem, String)>| veredito_depois_do_n1(n2, "f".into(), "r".into(), t);
+        let div = || DesfechoN2::Divergente { cenario: 1, detalhe: "x".into() };
+        assert_eq!(v(DesfechoN2::Equivalente, None), Veredito::Equivalente);
+        let panic = v(DesfechoN2::Panic { versao: "Forge", mensagem: "estouro".into() }, None);
+        assert!(matches!(panic, Veredito::Panic(ref m) if m.contains("motor") && m.contains("estouro")), "{panic:?}");
+        let certo = (VereditoTriagem::ForgeCerto, "nota".to_string());
+        assert!(matches!(v(div(), Some(&certo)), Veredito::ForgeCerto { .. }));
+        let errado = (VereditoTriagem::TradutorErrado, "nota".to_string());
+        assert!(matches!(v(div(), Some(&errado)), Veredito::Divergente { triagem: Some(ref t), .. } if t.starts_with("tradutor-errado")));
+        assert!(matches!(v(div(), None), Veredito::Divergente { triagem: None, .. }));
+        // INCONCLUSIVO não vira concordância: segue para a triagem como divergente.
+        let inc = v(DesfechoN2::Inconclusivo("nada exercido".into()), None);
+        assert!(matches!(inc, Veredito::Divergente { ref n2, .. } if n2.starts_with("INCONCLUSIVO")), "{inc:?}");
     }
 
     fn def(nome: &str, efeito: Effect, alvos: Vec<TargetSpec>) -> CardDef {
