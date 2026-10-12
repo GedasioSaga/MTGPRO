@@ -16,6 +16,7 @@ export type OpcaoId =
   | 'telaCheia'
   | 'movimento'
   | 'ritmo'
+  | 'motor'
   | 'velocidade'
 
 export interface Categoria {
@@ -28,13 +29,14 @@ export interface Categoria {
 export const CATEGORIAS: readonly Categoria[] = [
   { id: 'imagem', titulo: 'Imagem', nota: 'Custo de placa de vídeo e leitura da mesa.' },
   { id: 'movimento', titulo: 'Movimento', nota: 'Vale para a tela inteira, inclusive fora daqui.' },
-  { id: 'simulacao', titulo: 'Simulação', nota: 'Com que ritmo o motor entrega a partida.' },
+  { id: 'simulacao', titulo: 'Simulação', nota: 'Qual motor joga a partida e com que ritmo ela chega à mesa.' },
 ]
 
 const OPCOES: Readonly<Record<CategoriaId, readonly OpcaoId[]>> = {
   imagem: ['particulas', 'texturas', 'vinheta', 'telaCheia'],
   movimento: ['movimento', 'ritmo'],
-  simulacao: ['velocidade'],
+  // Motor primeiro: decide o que a partida é; a velocidade só como ela passa.
+  simulacao: ['motor', 'velocidade'],
 }
 
 /**

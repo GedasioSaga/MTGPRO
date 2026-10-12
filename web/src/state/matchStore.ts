@@ -11,6 +11,7 @@ import type {
   ChoiceOption,
   Defender,
   DoneFrame,
+  Engine,
   GameView,
   MatchEvent,
   ObjectId,
@@ -33,6 +34,12 @@ export interface TableSetup {
   seats: readonly SeatFrame[]
   seed: number
   speed: number
+  /**
+   * Qual motor joga. Obrigatório aqui, embora opcional no fio: quem monta a
+   * mesa decide sempre, e "Jogar de novo" (`FimDePartida.tsx`) reenvia o
+   * mesmo motor junto com o resto da mesa.
+   */
+  engine: Engine
 }
 
 /**
@@ -216,7 +223,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
   ...ESTADO_INICIAL,
 
   start: (setup) => {
-    const { format, seats, seed, speed } = setup
+    const { format, seats, seed, speed, engine } = setup
     clearTimer()
     queue = []
     pendingDone = null
@@ -229,7 +236,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
       cards: {},
       playerNames: [],
       seed,
-      setup: { format, seats: seats.map((seat) => ({ ...seat })), seed, speed: clampSpeed(speed) },
+      setup: { format, seats: seats.map((seat) => ({ ...seat })), seed, speed: clampSpeed(speed), engine },
       connection: 'connecting',
       offline: false,
       error: null,
@@ -256,6 +263,7 @@ export const useMatchStore = create<MatchStore>((set, get) => ({
       seats: seats.map((seat) => ({ ...seat })),
       seed,
       speed: clampSpeed(speed),
+      engine,
     })
   },
 

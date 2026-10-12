@@ -18,11 +18,12 @@ import {
   useMovimentoReduzido,
 } from '../../design/moderno'
 import type { OpcaoSeletor } from '../../design/moderno'
-import { fetchDecks, fetchFormats } from '../../net/api'
+import { fetchDecks, fetchEngines, fetchFormats } from '../../net/api'
 import type { DeckInfo, FormatInfo } from '../../net/api'
 import { useMatchStore } from '../../state/matchStore'
 import { usePreferenciasStore } from '../../state/preferenciasStore'
-import type { SeatFrame } from '../../types/protocol'
+import { ENGINES } from '../../types/protocol'
+import type { Engine, SeatFrame } from '../../types/protocol'
 import { useCardImageUrl } from '../card/cardImage'
 import type { Baralho } from '../editor/deckModel'
 import { listarBaralhos } from '../editor/deckStorage'
@@ -44,6 +45,16 @@ import {
   tamanhoExigido,
 } from './lobby'
 import type { Destaque } from './lobby'
+import {
+  ASSENTOS_DO_FORGE,
+  decidirMotor,
+  motivoDoMotorParaJogadores,
+  notaDosJogadores,
+  podeIniciar,
+  rotuloDoMotor,
+  situacaoDoForge,
+} from './motorDaPartida'
+import type { BloqueioDoMotor, SituacaoDoForge } from './motorDaPartida'
 import './matchSetup.css'
 
 /**
@@ -236,6 +247,10 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   // tela: as configuracoes mandam nela. A barra de reproducao segue mandando
   // depois que a partida comeca.
   const [speed, setSpeed] = useState(() => usePreferenciasStore.getState().velocidade)
+  // Mesmo raciocinio da velocidade: o motor com que o lobby nasce vem das
+  // configuracoes, e trocar aqui vale so para esta partida.
+  const [motorEscolhido, setMotorEscolhido] = useState<Engine>(() => usePreferenciasStore.getState().motorPadrao)
+  const [forge, setForge] = useState<SituacaoDoForge>({ tipo: 'consultando' })
   // Navegacao do catalogo amplo (~32 mil cartas do Scryfall). Sobrepoe a tela
   // de abertura em vez de substitui-la: a escolha de baralho continua intacta
   // atras dela quando o usuario volta.
@@ -298,8 +313,22 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
       }
     }
 
+    const loadEngines = async (): Promise<void> => {
+      try {
+        const motores = await fetchEngines(controller.signal)
+        if (cancelled) return
+        setForge(situacaoDoForge(motores.forge))
+      } catch {
+        // Sem resposta, o Forge não é oferecido: o servidor recusaria a mesa,
+        // ou nem está no ar e a partida cairia no replay de demonstração.
+        if (cancelled) return
+        setForge(situacaoDoForge(null))
+      }
+    }
+
     void load()
     void loadFormats()
+    void loadEngines()
     return () => {
       cancelled = true
       controller.abort()
@@ -421,7 +450,19 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
     return out
   }, [activeSeats, todosDecks, formatSlug])
 
-  const blocked = problems.length > 0
+  /** Onde você senta, ou -1 com a mesa só de bots. */
+  const assentoHumano = activeSeats.findIndex((entry) => entry.human)
+  const algumHumano = assentoHumano >= 0
+
+  /** O motor que vai no `start`, o que ele trava e a nota sob o seletor. */
+  const decisao = useMemo(
+    () => decidirMotor({ escolhido: motorEscolhido, forge, assentos: seatCount, algumHumano }),
+    [motorEscolhido, forge, seatCount, algumHumano],
+  )
+
+  // Legalidade só reprova quando o motor usa os baralhos escolhidos.
+  const problemasQueTravam = decisao.legalidadeTrava ? problems : []
+  const blocked = !podeIniciar(decisao, problems.length)
 
   const handleSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -456,9 +497,29 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
         if (seat.commander.length > 0) frame.commander = seat.commander
         return frame
       })
-      start({ format: formatSlug, seats: frames, seed, speed })
+      // No Forge os baralhos vão no fio do mesmo jeito: nesta fase o servidor
+      // os ignora (joga os baralhos de teste da ponte), e quando a Fase 2
+      // passar a usá-los este frame já é o certo.
+      start({ format: formatSlug, seats: frames, seed, speed, engine: decisao.motor })
     },
-    [activeSeats, baralhosEditorPorId, blocked, formatSlug, seedText, speed, start],
+    [activeSeats, baralhosEditorPorId, blocked, decisao.motor, formatSlug, seedText, speed, start],
+  )
+
+  /**
+   * Escolher o Forge reescreve a mesa para duelo, como trocar de formato
+   * reescreve o número de jogadores: ele só joga com 2 nesta fase, e deixar
+   * 4 assentos na tela com o "Iniciar" apagado seria explicar depois o que
+   * dá para evitar agora. O humano NÃO sai sozinho: é você, e tirá-lo da mesa
+   * é decisão sua — o aviso ao lado do botão oferece o atalho.
+   */
+  const escolherMotor = useCallback(
+    (proximo: Engine) => {
+      setMotorEscolhido(proximo)
+      if (proximo !== 'forge') return
+      const cabeDuelo = format.minPlayers <= ASSENTOS_DO_FORGE && format.maxPlayers >= ASSENTOS_DO_FORGE
+      if (cabeDuelo) setSeatCount(ASSENTOS_DO_FORGE)
+    },
+    [format.minPlayers, format.maxPlayers],
   )
 
   // `Enter` com o foco fora de qualquer controle, ou na opção já escolhida de
@@ -544,14 +605,25 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
     () =>
       CONTAGENS_DE_JOGADORES.map((count) => {
         const allowed = count >= format.minPlayers && count <= format.maxPlayers
+        // O formato fala primeiro: é a regra do jogo; a do motor é desta fase.
+        const dica = allowed ? motivoDoMotorParaJogadores(decisao.motor, count) : 'O formato escolhido é de duelo'
         return {
           valor: count,
           rotulo: String(count),
-          desabilitada: !allowed,
-          dica: allowed ? undefined : 'O formato escolhido é de duelo',
+          desabilitada: dica !== null,
+          dica: dica ?? undefined,
         }
       }),
-    [format.minPlayers, format.maxPlayers],
+    [format.minPlayers, format.maxPlayers, decisao.motor],
+  )
+
+  const opcoesMotor = useMemo<readonly OpcaoSeletor<Engine>[]>(
+    () =>
+      ENGINES.map((valor) => {
+        const dica = valor === 'forge' ? decisao.forgeDesabilitado : null
+        return { valor, rotulo: rotuloDoMotor(valor), desabilitada: dica !== null, dica: dica ?? undefined }
+      }),
+    [decisao.forgeDesabilitado],
   )
 
   /**
@@ -568,9 +640,8 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
    * conexão; assento ausente é problema do miolo, e o miolo resolve abaixo.
    */
   const seat: SeatChoice | undefined = activeSeats[indiceDoSeat]
-  const algumHumano = activeSeats.some((entry) => entry.human)
   const nenhumLegal = todosDecks.every((deck) => !deckIsLegal(deck, format.slug))
-  const motivoJogadores = motivoDosJogadores(format, CONTAGENS_DE_JOGADORES)
+  const motivoJogadores = notaDosJogadores(motivoDosJogadores(format, CONTAGENS_DE_JOGADORES), decisao.motor)
 
   // Movimento reduzido: fade curto, sem o leve crescimento na saída.
   const transicaoTela = { duration: reduzido ? 0.16 : 0.26, ease: [0.23, 1, 0.32, 1] as const }
@@ -707,6 +778,10 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
 
                 <aside className="matchSetup__lateral" aria-label="Ajustes e início">
                   <SettingsPanel
+                    motor={decisao.motor}
+                    motorOptions={opcoesMotor}
+                    motorNote={decisao.nota}
+                    onMotor={escolherMotor}
                     seatCount={seatCount}
                     playerOptions={opcoesJogadores}
                     playerNote={motivoJogadores}
@@ -723,15 +798,29 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                     {/* O porquê do botão apagado mora colado nele. No alto do
                         miolo, o painel empurrava a grade para baixo do ponteiro
                         no instante do clique num baralho ilegal. */}
-                    {blocked ? (
-                      <ViolationPanel problems={problems} format={format} onJump={setActiveSeat} />
+                    {decisao.bloqueios.length > 0 ? (
+                      <MotorPanel
+                        bloqueios={decisao.bloqueios}
+                        onBotNoSeuLugar={
+                          algumHumano ? () => patchSeat(assentoHumano, { human: false }) : undefined
+                        }
+                      />
+                    ) : null}
+                    {problemasQueTravam.length > 0 ? (
+                      <ViolationPanel problems={problemasQueTravam} format={format} onJump={setActiveSeat} />
                     ) : null}
                     <Botao
                       type="submit"
                       variante="primario"
                       tamanho="grande"
                       disabled={blocked}
-                      title={blocked ? 'Corrija as violações de legalidade para iniciar' : undefined}
+                      title={
+                        !blocked
+                          ? undefined
+                          : decisao.bloqueios.length > 0
+                            ? decisao.bloqueios[0].texto
+                            : 'Corrija as violações de legalidade para iniciar'
+                      }
                       className="matchSetup__iniciarBotao"
                     >
                       {seatCount === 2 ? 'Iniciar duelo' : `Iniciar mesa de ${seatCount}`}
@@ -739,6 +828,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                     {blocked ? null : (
                       <p className="matchSetup__dica">
                         Enter inicia · {resumoDaMesa(seatCount, algumHumano)}
+                        {decisao.motor === 'forge' ? ' · motor do Forge' : null}
                       </p>
                     )}
                   </div>
@@ -897,6 +987,35 @@ function ViolationPanel({
           </div>
         ))}
       </div>
+    </div>
+  )
+}
+
+/**
+ * O que o motor escolhido ainda não faz, colado no botão que ele apaga. Tom
+ * âmbar, não o vermelho da legalidade: não há nada errado na mesa, é algo que
+ * chega numa fase seguinte — e `status`, não `alert`, pelo mesmo motivo.
+ */
+function MotorPanel({
+  bloqueios,
+  onBotNoSeuLugar,
+}: {
+  bloqueios: readonly BloqueioDoMotor[]
+  /** Presente só com você na mesa: o atalho para assistir em vez de jogar. */
+  onBotNoSeuLugar: (() => void) | undefined
+}) {
+  return (
+    <div role="status" className="matchSetup__alerta matchSetup__alerta--embreve mod-entrada">
+      <ul className="matchSetup__alertaLista matchSetup__alertaLista--solta">
+        {bloqueios.map((bloqueio) => (
+          <li key={bloqueio.tipo}>{bloqueio.texto}</li>
+        ))}
+      </ul>
+      {onBotNoSeuLugar !== undefined && bloqueios.some((b) => b.tipo === 'humano') ? (
+        <button type="button" className="matchSetup__alertaAssento matchSetup__alertaAcao" onClick={onBotNoSeuLugar}>
+          Pôr um bot no seu lugar
+        </button>
+      ) : null}
     </div>
   )
 }
@@ -1182,8 +1301,15 @@ function DeckCard({
   )
 }
 
-/** A coluna direita: ajustes que não decidem a mesa, só como ela roda. */
+/**
+ * A coluna direita: ajustes que não decidem os baralhos, só como a mesa roda.
+ * O motor abre a coluna porque restringe o resto dela (jogadores, quem senta).
+ */
 function SettingsPanel({
+  motor,
+  motorOptions,
+  motorNote,
+  onMotor,
   seatCount,
   playerOptions,
   playerNote,
@@ -1195,6 +1321,10 @@ function SettingsPanel({
   onSpeed,
   onExplore,
 }: {
+  motor: Engine
+  motorOptions: readonly OpcaoSeletor<Engine>[]
+  motorNote: string | null
+  onMotor: (next: Engine) => void
   seatCount: number
   playerOptions: readonly OpcaoSeletor<number>[]
   playerNote: string | null
@@ -1206,6 +1336,8 @@ function SettingsPanel({
   onSpeed: (next: number) => void
   onExplore: () => void
 }) {
+  const motorId = useId()
+  const motorNotaId = useId()
   const jogadoresId = useId()
   const velocidadeId = useId()
   // Cada sorteio pelo ponteiro gira o dado meia volta. Pelo teclado a semente
@@ -1214,6 +1346,26 @@ function SettingsPanel({
 
   return (
     <PainelVidro elemento="section" aria-label="Ajustes da partida" className="matchSetup__ajustes mod-entrada" style={estiloCascata(3)}>
+      <div className="matchSetup__campo">
+        <span id={motorId} className="matchSetup__rotuloCampo">
+          Motor
+        </span>
+        <Seletor
+          rotulo="Motor da partida"
+          aria-labelledby={motorId}
+          aria-describedby={motorNote !== null ? motorNotaId : undefined}
+          opcoes={motorOptions}
+          valor={motor}
+          onEscolher={onMotor}
+          compacto
+        />
+        {motorNote !== null ? (
+          <p id={motorNotaId} className="matchSetup__nota">
+            {motorNote}
+          </p>
+        ) : null}
+      </div>
+
       <div className="matchSetup__campo">
         <span id={jogadoresId} className="matchSetup__rotuloCampo">
           Jogadores

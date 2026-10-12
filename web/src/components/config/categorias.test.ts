@@ -13,7 +13,7 @@ import {
   tempoDoLequeAberto,
 } from './categorias.ts'
 
-test('as sete opcoes de hoje continuam todas, cada uma numa categoria so', () => {
+test('as oito opcoes de hoje continuam todas, cada uma numa categoria so', () => {
   const todas = CATEGORIAS.flatMap((c) => opcoesDaCategoria(c.id, true))
   assert.deepEqual(todas, [
     'particulas',
@@ -22,6 +22,7 @@ test('as sete opcoes de hoje continuam todas, cada uma numa categoria so', () =>
     'telaCheia',
     'movimento',
     'ritmo',
+    'motor',
     'velocidade',
   ])
   assert.equal(new Set(todas).size, todas.length)
@@ -37,7 +38,7 @@ test('categorias na ordem do mock: Imagem, Movimento, Simulacao', () => {
 test('contagem bate com o mock quando o navegador permite tela cheia', () => {
   assert.equal(opcoesDaCategoria('imagem', true).length, 4)
   assert.equal(opcoesDaCategoria('movimento', true).length, 2)
-  assert.equal(opcoesDaCategoria('simulacao', true).length, 1)
+  assert.equal(opcoesDaCategoria('simulacao', true).length, 2)
 })
 
 test('sem tela cheia a linha some e a contagem de Imagem cai para 3', () => {
@@ -46,7 +47,7 @@ test('sem tela cheia a linha some e a contagem de Imagem cai para 3', () => {
   assert.equal(rotuloQuantidade(imagem.length), '3 opções')
   // As outras categorias nao dependem de tela cheia.
   assert.equal(opcoesDaCategoria('movimento', false).length, 2)
-  assert.equal(opcoesDaCategoria('simulacao', false).length, 1)
+  assert.equal(opcoesDaCategoria('simulacao', false).length, 2)
 })
 
 test('rotulo de quantidade concorda em numero', () => {

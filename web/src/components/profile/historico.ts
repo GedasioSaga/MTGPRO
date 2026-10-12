@@ -153,6 +153,11 @@ export function registrarFimDePartida(fim: FimDePartida): PartidaRegistrada | nu
   // o motor não responde, e a semente deles não gera aquele jogo. Deixá-lo
   // entrar seria estatística de um duelo que ninguém simulou.
   if (fim.offline) return null
+  // Motor do Forge, Fase 1 da ponte: ele joga com baralhos de teste dele e
+  // ignora os do lobby. O registro atribuiria vitória e derrota a baralhos que
+  // nem entraram em jogo, e o perfil viraria estatística de partida que não
+  // aconteceu. Volta a contar quando o Forge passar a usar o baralho escolhido.
+  if (fim.setup.engine === 'forge') return null
   if (fim.setup.seats.length === 0) return null
 
   const vencedor = outcomeWinner(fim.outcome)

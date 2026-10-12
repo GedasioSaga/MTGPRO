@@ -170,6 +170,49 @@ export async function fetchFormats(signal?: AbortSignal): Promise<FormatInfo[]> 
   return out
 }
 
+/** Se um motor de regras está disponível agora e, se não está, por quê. */
+export interface EngineStatus {
+  ok: boolean
+  /** Pronto para a tela; só vem quando `ok` é falso. */
+  motivo: string | null
+  /** Commit do clone do Forge, quando o servidor consegue ler. */
+  forgeCommit: string | null
+}
+
+/** `GET /api/engines` (`protocol.rs::EnginesResponse`). */
+export interface EnginesInfo {
+  mtgpro: EngineStatus
+  forge: EngineStatus
+}
+
+/** Motor que o servidor não descreveu: tratado como fora do ar, com o porquê. */
+const MOTOR_NAO_INFORMADO: EngineStatus = {
+  ok: false,
+  motivo: 'O servidor não informou o estado deste motor.',
+  forgeCommit: null,
+}
+
+function normalizeEngineStatus(value: unknown): EngineStatus {
+  if (typeof value !== 'object' || value === null) return MOTOR_NAO_INFORMADO
+  const r = value as Record<string, unknown> // objeto não-nulo checado acima; cada campo lido segue `unknown`
+  return {
+    ok: r.ok === true,
+    motivo: asNullableString(r.motivo),
+    forgeCommit: asNullableString(r.forgeCommit),
+  }
+}
+
+/**
+ * `GET /api/engines` — quais motores o lobby pode oferecer agora. Lança se o
+ * servidor não responder (inclusive um servidor anterior a esta rota, que
+ * devolve 404): quem chama decide o que mostrar no lugar.
+ */
+export async function fetchEngines(signal?: AbortSignal): Promise<EnginesInfo> {
+  const body = await getJson('/api/engines', signal)
+  const r: Record<string, unknown> = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {} // objeto não-nulo checado na própria condição; campos seguem `unknown`
+  return { mtgpro: normalizeEngineStatus(r.mtgpro), forge: normalizeEngineStatus(r.forge) }
+}
+
 /**
  * `GET /api/catalog` — o catálogo curado, como array de `CardDef`.
  *

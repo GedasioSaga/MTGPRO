@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import { MotionGlobalConfig } from 'motion/react'
+import { ENGINES } from '../types/protocol'
+import type { Engine } from '../types/protocol'
 
 /**
  * Preferências de vídeo, movimento e ritmo da simulação.
@@ -12,7 +14,8 @@ import { MotionGlobalConfig } from 'motion/react'
  * O que não cabe em CSS tem duas saídas explícitas: `MotionGlobalConfig`, que é
  * a chave global do `motion` para animação instantânea, e a própria store, de
  * onde as brasas (`design/moderno/Brasas.tsx`), `useMovimentoReduzido`, a
- * prévia das configurações e `MatchSetup` leem.
+ * prévia das configurações e `MatchSetup` leem. `velocidade` e `motorPadrao`
+ * só têm este segundo destino: não pintam nada, decidem com que o lobby nasce.
  *
  * O módulo aplica o estado guardado JÁ NA IMPORTAÇÃO. A tela de configurações é
  * importada estaticamente pelo `App`, então este arquivo entra no grafo de
@@ -39,6 +42,11 @@ export interface Preferencias {
   ritmo: Ritmo
   /** Velocidade com que a mesa abre. A barra de reprodução ainda manda nela. */
   velocidade: number
+  /**
+   * O motor com que o lobby nasce marcado. O lobby ainda deixa trocar na hora,
+   * partida a partida — isto é só o ponto de partida.
+   */
+  motorPadrao: Engine
 }
 
 /** As mesmas quatro que a tela de abertura oferece — nem uma a mais. */
@@ -51,6 +59,9 @@ export const PADRAO: Preferencias = {
   movimento: 'automatico',
   ritmo: 'padrao',
   velocidade: 1,
+  // O motor deste repositório: é o que joga com você e com os baralhos que
+  // você escolhe. O do Forge, nesta fase, só assiste bot contra bot.
+  motorPadrao: 'mtgpro',
 }
 
 /** Espelho de `--duration-*` em `index.css`. Mudou um, mude o outro. */
@@ -119,6 +130,7 @@ function ler(): Preferencias {
       velocidade: VELOCIDADES.includes(r.velocidade as number)
         ? (r.velocidade as number)
         : PADRAO.velocidade,
+      motorPadrao: umDe<Engine>(r.motorPadrao, ENGINES, PADRAO.motorPadrao),
     }
   } catch {
     return PADRAO
@@ -203,5 +215,6 @@ function extrair(estado: PreferenciasStore): Preferencias {
     movimento: estado.movimento,
     ritmo: estado.ritmo,
     velocidade: estado.velocidade,
+    motorPadrao: estado.motorPadrao,
   }
 }

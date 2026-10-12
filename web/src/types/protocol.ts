@@ -647,6 +647,18 @@ export interface SeatFrame {
 }
 
 /**
+ * O motor de regras que roda a partida (`crates/mtg-server/src/protocol.rs::Engine`).
+ *
+ * `mtgpro` é o motor deste repositório; `forge` é o motor do Forge, rodando
+ * numa JVM pela ponte de `tools/forge-ponte`. O servidor recusa o `start`
+ * inteiro com valor desconhecido — não há um terceiro valor "qualquer".
+ */
+export type Engine = 'mtgpro' | 'forge'
+
+/** Os valores aceitos de `Engine`, na ordem em que as telas os oferecem. */
+export const ENGINES: readonly Engine[] = ['mtgpro', 'forge']
+
+/**
  * O frame `start`.
  *
  * Duas formas, e o servidor aceita as duas: `seats[]` + `format` para a mesa
@@ -661,6 +673,8 @@ export interface StartFrame {
   seats?: SeatFrame[]
   deckA?: string
   deckB?: string
+  /** Omitido = `mtgpro` no servidor, que é o que todo cliente antigo espera. */
+  engine?: Engine
 }
 
 /**

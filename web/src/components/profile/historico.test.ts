@@ -14,6 +14,7 @@ function fim(humano: boolean): FimDePartida {
         { deck: 'goblin', bot: 'heuristic', ...(humano ? { human: true } : {}) },
         { deck: 'gruul', bot: 'greedy' },
       ],
+      engine: 'mtgpro',
     },
     playerNames: ['Goblin Onslaught', 'Gruul Stampede'],
     offline: false,
@@ -56,6 +57,12 @@ test('duelo só de bots não grava o campo humano em assento nenhum', () => {
 
 test('replay de demonstração continua fora do histórico', () => {
   assert.equal(registrarFimDePartida({ ...fim(true), offline: true }), null)
+})
+
+test('partida do motor do Forge fica fora: os baralhos do lobby não jogaram', () => {
+  const base = fim(false)
+  assert.ok(base.setup !== null)
+  assert.equal(registrarFimDePartida({ ...base, setup: { ...base.setup, engine: 'forge' } }), null)
 })
 
 test('a leitura aceita registro antigo sem humano e o novo com humano: true', () => {

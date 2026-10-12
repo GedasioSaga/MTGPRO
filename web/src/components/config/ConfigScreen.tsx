@@ -11,6 +11,9 @@ import {
 import type { OpcaoSeletor } from '../../design/moderno'
 import { usePreferenciasStore, VELOCIDADES } from '../../state/preferenciasStore'
 import type { Movimento, Ritmo, Vinheta } from '../../state/preferenciasStore'
+import { ENGINES } from '../../types/protocol'
+import type { Engine } from '../../types/protocol'
+import { rotuloDoMotor } from '../hud/motorDaPartida'
 import {
   CATEGORIAS,
   direcaoDaTroca,
@@ -24,7 +27,7 @@ import { PreviaAoVivo } from './PreviaAoVivo'
 import './config.css'
 
 /**
- * Configurações: imagem, movimento e velocidade de simulação.
+ * Configurações: imagem, movimento, motor padrão e velocidade de simulação.
  *
  * A regra que desenhou esta tela: só entra o ajuste que muda alguma coisa de
  * verdade. Cada linha abaixo tem um destino conhecido — uma custom property da
@@ -75,6 +78,12 @@ const LIGADA_DESLIGADA: readonly OpcaoSeletor<boolean>[] = [
 const VELOCIDADE_OPCOES: readonly OpcaoSeletor<number>[] = VELOCIDADES.map((valor) => ({
   valor,
   rotulo: rotuloVelocidade(valor),
+}))
+
+/** Mesmos rótulos do seletor do lobby (`hud/motorDaPartida.ts`). */
+const MOTOR_OPCOES: readonly OpcaoSeletor<Engine>[] = ENGINES.map((valor) => ({
+  valor,
+  rotulo: rotuloDoMotor(valor),
 }))
 
 /** Quanto o conteúdo desliza ao trocar de categoria. */
@@ -464,6 +473,23 @@ function LinhaDaOpcao({
             valor={prefs.ritmo}
             desabilitado={reduzido}
             onEscolher={(valor) => prefs.definir('ritmo', valor)}
+          />
+        </Linha>
+      )
+
+    case 'motor':
+      return (
+        <Linha
+          notaId={notaId}
+          titulo="Motor padrão"
+          nota="MTGPRO é o nosso motor: rápido, com as cartas que já jogamos. Forge é o motor do Forge: todas as cartas dele, mas por enquanto só bot contra bot. A tela da partida nasce com este e deixa trocar na hora."
+        >
+          <Seletor
+            aria-describedby={notaId}
+            rotulo="Motor padrão"
+            opcoes={MOTOR_OPCOES}
+            valor={prefs.motorPadrao}
+            onEscolher={(valor) => prefs.definir('motorPadrao', valor)}
           />
         </Linha>
       )
