@@ -171,6 +171,9 @@ pub fn put_counter_all<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<
 }
 
 pub fn remove_counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    if p.tomar(CHAVE_MARCADOR).is_some_and(|t| t.eq_ignore_ascii_case("All")) {
+        return remover_todos(p, col);
+    }
     let kind = marcador(p)?;
     let target = objeto_do_efeito(p, col)?;
     let num = p.tomar("CounterNum");
@@ -185,9 +188,38 @@ pub fn remove_counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<E
     Ok(Effect::RemoveCounters { target, kind, count })
 }
 
+/// `CounterType$ All | CounterNum$ All`: "remove all counters from X" — um
+/// `RemoveCounters` por marcador do léxico, cada um tirando o que o objeto
+/// tem (`compile/counters.rs::remove_all_counters`, ramo de objeto único).
+fn remover_todos<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    let target = objeto_do_efeito(p, col)?;
+    match p.tomar("CounterNum") {
+        Some(n) if n.eq_ignore_ascii_case("All") => {}
+        outro => {
+            let n = outro.unwrap_or("1");
+            return Err(p.recusa("CounterNum", format!("tirar '{n}' marcador(es) de qualquer tipo")));
+        }
+    }
+    col.peca(PECA_TODOS_OS_MARCADORES);
+    let elos = todos_os_marcadores()
+        .into_iter()
+        .map(|kind| Effect::RemoveCounters { count: Value::CountersOn(target.clone(), kind.clone()), target: target.clone(), kind })
+        .collect();
+    Ok(Effect::Sequence(elos))
+}
+
 /// "Double the number of +1/+1 counters on X" — `Multiplier$` ausente é 2.
+/// Sem `CounterType$` é "each kind of counter": um `AddCounters` por
+/// marcador do léxico, a forma de `compile/counters.rs::double_all_counters`
+/// (o marcador que o objeto não tem dobra de 0 para 0).
 pub fn multiply_counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
-    let kind = marcador(p)?;
+    let kinds = match marcador(p)? {
+        Some(k) => vec![k],
+        None => {
+            col.peca(PECA_TODOS_OS_MARCADORES);
+            todos_os_marcadores()
+        }
+    };
     if let Some(valid) = p.tomar("Defined").and_then(|d| d.strip_prefix("Valid ")) {
         // "on each creature you control": cada objeto dobra o PRÓPRIO
         // marcador. `CountersOn(All)` somaria o campo inteiro e daria essa
@@ -198,21 +230,42 @@ pub fn multiply_counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result
         }
         let over = selecao(valid, col).map_err(|r| r.na_linha(p.linha()))?;
         col.peca("Def:Valid");
-        let kind = marcador_exigido(p, kind)?;
-        let do_ = Effect::AddCounters {
-            target: ObjRef::Selected,
-            kind: kind.clone(),
-            count: Value::CountersOn(ObjRef::Selected, kind),
-        };
+        let do_ = dobrar(ObjRef::Selected, kinds);
         return Ok(Effect::ForEach { over, do_: Box::new(do_) });
     }
     let target = objeto_do_efeito(p, col)?;
-    let kind = marcador_exigido(p, kind)?;
-    Ok(dobrar(target, kind))
+    Ok(dobrar(target, kinds))
 }
 
-fn dobrar(target: ObjRef, kind: CounterKind) -> Effect {
-    Effect::AddCounters { count: Value::CountersOn(target.clone(), kind.clone()), target, kind }
+/// Peça de "dobrar todo tipo de marcador" (`MultiplyCounter` sem tipo).
+pub const PECA_TODOS_OS_MARCADORES: &str = "Marcador:todos";
+
+/// Um `AddCounters` que conta a si mesmo, por tipo; um tipo só fica solto,
+/// vários viram `Sequence` (o compilador escreve a lista inteira).
+fn dobrar(target: ObjRef, kinds: Vec<CounterKind>) -> Effect {
+    let mut elos: Vec<Effect> = kinds
+        .into_iter()
+        .map(|kind| Effect::AddCounters { count: Value::CountersOn(target.clone(), kind.clone()), target: target.clone(), kind })
+        .collect();
+    match elos.len() {
+        1 => elos.pop().unwrap_or(Effect::Nothing),
+        _ => Effect::Sequence(elos),
+    }
+}
+
+/// Todo marcador que o motor sabe aplicar, na ORDEM de
+/// `compile/counters.rs::all_counter_kinds` (o teste em `compile/forge.rs`
+/// compara as duas listas pela forma que cada lado emite).
+pub fn todos_os_marcadores() -> Vec<CounterKind> {
+    let mut kinds = vec![
+        CounterKind::PlusOnePlusOne,
+        CounterKind::MinusOneMinusOne,
+        CounterKind::Charge,
+        CounterKind::Loyalty,
+        CounterKind::Stun,
+    ];
+    kinds.extend(MARCADORES_CONTABEIS.iter().map(|w| CounterKind::Named((*w).to_string())));
+    kinds
 }
 
 /// "Create a token that's a copy of X" — só a cópia pura e "except it isn't

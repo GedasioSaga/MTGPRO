@@ -434,6 +434,31 @@ mod tests {
     }
 
     #[test]
+    fn dobrar_todo_marcador_tem_a_lista_e_a_ordem_do_compilador() {
+        // `MultiplyCounter` sem tipo e "double the number of each kind of
+        // counter on ~": a lista de marcadores dos dois lados tem de ser a
+        // MESMA, na mesma ordem (é ela que vira a `Sequence`).
+        let mut t = super::super::targets::Targets::default();
+        let compilado =
+            super::super::counters::double_all_counters("double the number of each kind of counter on ~", &mut t)
+                .unwrap()
+                .unwrap();
+        let s = parse_script("Name:A\nManaCost:G\nTypes:Instant\nA:SP$ MultiplyCounter | Defined$ Self\nOracle:x\n");
+        let traduzido = mtg_forge_ir::traduzir_face(&s.faces[0]).unwrap();
+        assert_eq!(traduzido.spell_effect, Some(compilado));
+
+        // "remove all counters from ~" — a mesma lista, do lado de tirar.
+        let mut t = super::super::targets::Targets::default();
+        let compilado =
+            super::super::counters::remove_all_counters("remove all counters from ~", &mut t).unwrap().unwrap();
+        let s = parse_script(
+            "Name:A\nManaCost:G\nTypes:Instant\nA:SP$ RemoveCounter | Defined$ Self | CounterType$ All | CounterNum$ All\nOracle:x\n",
+        );
+        let traduzido = mtg_forge_ir::traduzir_face(&s.faces[0]).unwrap();
+        assert_eq!(traduzido.spell_effect, Some(compilado));
+    }
+
+    #[test]
     fn ficha_vem_do_tokenscript_do_indice() {
         // "Create two 1/1 white Soldier creature tokens." com nome inventado.
         let texto = "Faisca Inventada makes two little soldiers out of thin air.";
