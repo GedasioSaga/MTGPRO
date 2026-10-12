@@ -11,13 +11,14 @@
 //! ```
 #![forbid(unsafe_code)]
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 use mtg_import::compile::{compile_card_with, FonteComportamento, Fontes};
 use mtg_import::forge_fonte::{self, ForgeIndice, Origem};
+use mtg_import::portao;
 use mtg_import::report::{self, CoverageHeader, CoverageReport};
 use mtg_oracle::coverage::{self, PoolMask};
 use mtg_import::scryfall::{self, reject_reason, PaperOracles, PRINTINGS_BULK};
@@ -70,6 +71,7 @@ fn run() -> Result<(), ImportError> {
         Some("printings") => printings(parse_sync_args(&args[1..])?),
         Some("catalog") => catalog(),
         Some("forge-indice") => forge_indice(&args[1..]),
+        Some("forge-portao") => forge_portao(&args[1..]),
         _ => {
             eprintln!("uso:");
             eprintln!("  mtg-import sync [--cache <dir>] [--db <arquivo.db>] [--bulk oracle_cards]");
@@ -81,6 +83,9 @@ fn run() -> Result<(), ImportError> {
             eprintln!("  mtg-import catalog");
             eprintln!("  mtg-import forge-indice [--forge-dir <clone>] [--indice <arquivo>] [--db <arquivo.db>]");
             eprintln!("      Gera/lê o índice único dos scripts do Forge e mede quantas cartas têm script.");
+            eprintln!("  mtg-import forge-portao [--db <arquivo.db>] [--forge-dir <clone>] [--indice <arquivo>]");
+            eprintln!("      [--regras A,B] [--relatorio <arquivo.md>] [--liberadas <arquivo>] [--escrever-liberadas]");
+            eprintln!("      Mede o tradutor do Forge contra o gabarito (N0 + N1) e libera regras por número.");
             eprintln!();
             eprintln!("  --db  arquivo SQLite do catálogo. É o MESMO que o mtg-server lê.");
             eprintln!("        Padrão: ${{{env}}} se definida, senão {default}.",
@@ -230,6 +235,111 @@ fn forge_indice(args: &[String]) -> Result<(), ImportError> {
         let nomes = store.nomes()?;
         let com = nomes.iter().filter(|n| idx.script(n).is_some()).count();
         println!("catálogo com script ... {com} de {} cartas ({})", nomes.len(), db.display());
+    }
+    Ok(())
+}
+
+/// Opções de `forge-portao`.
+struct PortaoArgs {
+    db: PathBuf,
+    forge_dir: Option<PathBuf>,
+    indice: Option<PathBuf>,
+    /// Só filtra a TABELA impressa; a liberação é sempre sobre tudo.
+    regras: Option<BTreeSet<String>>,
+    relatorio: Option<PathBuf>,
+    liberadas: Option<PathBuf>,
+    escrever_liberadas: bool,
+}
+
+fn parse_portao_args(args: &[String]) -> Result<PortaoArgs, ImportError> {
+    let mut out = PortaoArgs {
+        db: mtg_db::default_db_path(),
+        forge_dir: None,
+        indice: None,
+        regras: None,
+        relatorio: None,
+        liberadas: None,
+        escrever_liberadas: false,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        if flag == "--escrever-liberadas" {
+            out.escrever_liberadas = true;
+            i += 1;
+            continue;
+        }
+        let valor = args.get(i + 1).cloned().ok_or_else(|| ImportError::Api(format!("faltou o valor de {flag}")))?;
+        match flag {
+            "--db" => out.db = PathBuf::from(valor),
+            "--forge-dir" => out.forge_dir = Some(PathBuf::from(valor)),
+            "--indice" => out.indice = Some(PathBuf::from(valor)),
+            "--regras" => out.regras = Some(valor.split(',').map(|s| s.trim().to_string()).collect()),
+            "--relatorio" => out.relatorio = Some(PathBuf::from(valor)),
+            "--liberadas" => out.liberadas = Some(PathBuf::from(valor)),
+            outra => return Err(ImportError::Api(format!("opção desconhecida: {outra}"))),
+        }
+        i += 2;
+    }
+    Ok(out)
+}
+
+/// `mtg-import forge-portao` — mede o tradutor do Forge contra o gabarito
+/// (cartas que já jogam por Lua ou pelo compilador) e libera regras por número.
+fn forge_portao(args: &[String]) -> Result<(), ImportError> {
+    let a = parse_portao_args(args)?;
+    let dir = forge_dir_escolhido(a.forge_dir.clone());
+    if !dir.is_dir() {
+        return Err(ImportError::Api(format!("fonte Forge ausente: {}", dir.display())));
+    }
+    let idx = carregar_forge(&dir, a.indice.clone())?;
+    let store = mtg_db::CardStore::open(&a.db)?;
+    let gabarito = store.gabarito_forge()?;
+    let inicio = Instant::now();
+    let res = portao::rodar(&idx, &gabarito, 60);
+    let segundos = inicio.elapsed().as_secs_f64();
+
+    println!("banco ................. {}", a.db.display());
+    println!("gabarito .............. {} cartas (lua + compilador + compilador-2a)", res.gabarito);
+    println!("    N0 aceitas ........ {} ({:.1}% do gabarito)", res.aceitas(), percent(res.aceitas(), res.gabarito));
+    println!("    N0 recusadas ...... {}", res.recusadas_total());
+    println!("    N1 iguais ......... {}", res.iguais);
+    println!("    N1 divergentes .... {}", res.divergentes);
+    println!("    PANIC ............. {}", res.panics);
+    println!("    definition ilegível {}", res.ilegiveis);
+    println!(
+        "    concordância global {:.2}% (trava {:.0}%: {})",
+        res.concordancia_global() * 100.0,
+        portao::CONCORDANCIA_GLOBAL * 100.0,
+        if res.trava_global_ok() { "ok" } else { "NÃO passa: nada é liberado" }
+    );
+    println!("tempo do portão ....... {segundos:.1}s");
+    println!();
+    for linha in portao::tabela(&res, a.regras.as_ref()) {
+        println!("{linha}");
+    }
+
+    let relatorio = a.relatorio.clone().or_else(|| {
+        forge_fonte::caminho_cache_padrao().and_then(|p| p.parent().map(|d| d.join("forge-portao.md")))
+    });
+    if let Some(caminho) = relatorio {
+        if let Some(pasta) = caminho.parent() {
+            std::fs::create_dir_all(pasta).map_err(|e| ImportError::Io { path: pasta.display().to_string(), source: e })?;
+        }
+        std::fs::write(&caminho, portao::markdown(&res, &idx.commit, segundos))
+            .map_err(|e| ImportError::Io { path: caminho.display().to_string(), source: e })?;
+        println!();
+        println!("relatório ............. {}", caminho.display());
+    }
+
+    let liberadas = res.liberadas();
+    if a.escrever_liberadas {
+        let caminho = a.liberadas.clone().unwrap_or_else(|| PathBuf::from(mtg_forge_ir::liberacao::CAMINHO_LIBERADAS));
+        std::fs::write(&caminho, portao::texto_liberadas(&res, &idx.commit))
+            .map_err(|e| ImportError::Io { path: caminho.display().to_string(), source: e })?;
+        println!("liberadas gravadas .... {} regras em {} (recompile para valer no sync)", liberadas.len(), caminho.display());
+    } else {
+        println!("liberadas (não gravadas; use --escrever-liberadas): {} regras", liberadas.len());
     }
     Ok(())
 }

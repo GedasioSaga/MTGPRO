@@ -19,6 +19,7 @@
 pub mod compile;
 pub mod forge_fonte;
 pub mod parse;
+pub mod portao;
 pub mod report;
 pub mod scryfall;
 pub mod store;

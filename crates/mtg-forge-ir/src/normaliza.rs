@@ -23,6 +23,13 @@
 //!    MESMO texto (Sear × Disenchant).
 //! 5. Habilidades em ordem canônica: a lista é um conjunto de habilidades da
 //!    carta; o índice só identifica a habilidade para a ação de ativar.
+//! 6. `And` que contém `Or` vira forma normal disjuntiva (distributividade), e
+//!    itens repetidos dentro de `And`/`Or` somem (idempotência): é álgebra
+//!    booleana sobre predicados puros, e é como o Forge e o compilador escrevem
+//!    a mesma regra de dois jeitos — "attacking or blocking creature" é
+//!    `Or[And[C,Atk], And[C,Blk]]` num e `And[C, Or[Atk,Blk]]` no outro (medido:
+//!    11 das 25 divergências da primeira rodada do portão). Acima de
+//!    [`LIMITE_DNF`] termos a expansão não é feita (fica a forma da regra 3).
 use mtg_core::card::Ability;
 use mtg_core::ir::{Effect, TargetSpec};
 use serde_json::{Map, Value};
@@ -111,8 +118,12 @@ fn sequencia(v: Value) -> Value {
     }
 }
 
+/// Teto de termos da forma normal disjuntiva (regra 6).
+pub const LIMITE_DNF: usize = 64;
+
 /// `And`/`Or` já normalizados por dentro: achata o mesmo operador, tira `Any`
-/// da conjunção, ordena e desembrulha o de um item.
+/// da conjunção, distribui `And` sobre `Or`, ordena, tira repetidos e
+/// desembrulha o de um item.
 fn conjunto(v: Value, op: &str) -> Value {
     let Value::Array(itens) = v else {
         return objeto_unico(op, v);
@@ -131,12 +142,57 @@ fn conjunto(v: Value, op: &str) -> Value {
             outro => plano.push(outro),
         }
     }
+    if op == "And" {
+        if let Some(dnf) = distribuir(&plano) {
+            return dnf;
+        }
+    }
     plano.sort_by_cached_key(|x| x.to_string());
+    plano.dedup();
     match plano.len() {
         0 if op == "And" => Value::String("Any".into()),
         1 => plano.pop().unwrap_or(Value::Null),
         _ => objeto_unico(op, Value::Array(plano)),
     }
+}
+
+/// Itens de um `{"Or": [...]}`, se for um.
+fn disjuncao(v: &Value) -> Option<&Vec<Value>> {
+    match v {
+        Value::Object(m) if m.len() == 1 => m.get("Or").and_then(Value::as_array),
+        _ => None,
+    }
+}
+
+/// `And[x, Or[a, b]]` → `Or[And[x, a], And[x, b]]`. `None` quando não há `Or`
+/// dentro ou quando a expansão passaria de [`LIMITE_DNF`] termos.
+fn distribuir(itens: &[Value]) -> Option<Value> {
+    if !itens.iter().any(|i| disjuncao(i).is_some()) {
+        return None;
+    }
+    let fatores: Vec<Vec<Value>> = itens
+        .iter()
+        .map(|i| disjuncao(i).cloned().unwrap_or_else(|| vec![i.clone()]))
+        .collect();
+    let total = fatores.iter().try_fold(1usize, |acc, f| acc.checked_mul(f.len()))?;
+    if total > LIMITE_DNF {
+        return None;
+    }
+    let mut termos: Vec<Vec<Value>> = vec![Vec::new()];
+    for fator in &fatores {
+        termos = termos
+            .iter()
+            .flat_map(|t| {
+                fator.iter().map(move |x| {
+                    let mut novo = t.clone();
+                    novo.push(x.clone());
+                    novo
+                })
+            })
+            .collect();
+    }
+    let ands: Vec<Value> = termos.into_iter().map(|t| conjunto(Value::Array(t), "And")).collect();
+    Some(conjunto(Value::Array(ands), "Or"))
 }
 
 fn sem_max(v: Value) -> Value {
@@ -242,6 +298,51 @@ mod tests {
             do_: Box::new(Effect::Destroy { target: ObjRef::Selected, no_regeneration: false }),
         };
         assert_ne!(so_efeito(&destruir(Some(1))), so_efeito(&destruir(None)));
+    }
+
+    #[test]
+    fn regra6_forma_normal_disjuntiva_iguala_so_o_equivalente() {
+        let c = || Filter::HasType(CardType::Creature);
+        let a = || Filter::HasType(CardType::Artifact);
+        let e = || Filter::HasType(CardType::Enchantment);
+        let voa = || Filter::HasKeyword(Keyword::Flying);
+        let alvos = |f: Filter| canonica(&[], None, &[alvo(f, None)]);
+        // "attacking or blocking creature": as duas escritas são a mesma regra.
+        let fatorada = Filter::And(vec![c(), Filter::Or(vec![Filter::Attacking, Filter::Blocking])]);
+        let expandida = Filter::Or(vec![
+            Filter::And(vec![Filter::Attacking, c()]),
+            Filter::And(vec![Filter::Blocking, c()]),
+        ]);
+        assert_eq!(alvos(fatorada), alvos(expandida));
+        // Duas disjunções: "creature or planeswalker that's green or white".
+        let pw = || Filter::HasType(CardType::Planeswalker);
+        let verde = || Filter::HasColor(mtg_core::mana::Color::Green);
+        let branco = || Filter::HasColor(mtg_core::mana::Color::White);
+        let produto = Filter::And(vec![Filter::Or(vec![verde(), branco()]), Filter::Or(vec![c(), pw()])]);
+        let soma = Filter::Or(vec![
+            Filter::And(vec![verde(), c()]),
+            Filter::And(vec![verde(), pw()]),
+            Filter::And(vec![branco(), c()]),
+            Filter::And(vec![branco(), pw()]),
+        ]);
+        assert_eq!(alvos(produto), alvos(soma));
+        // "artifact, enchantment, or creature with flying" NÃO é "(artifact,
+        // enchantment or creature) with flying": tem de continuar diferente.
+        let certa = Filter::Or(vec![Filter::And(vec![voa(), c()]), a(), e()]);
+        let errada = Filter::And(vec![voa(), Filter::Or(vec![a(), c(), e()])]);
+        assert_ne!(alvos(certa), alvos(errada));
+        // Repetido some; item diferente não.
+        assert_eq!(alvos(Filter::Or(vec![c(), c()])), alvos(c()));
+        assert_ne!(alvos(Filter::Or(vec![c(), a()])), alvos(c()));
+    }
+
+    #[test]
+    fn regra6_respeita_o_teto_de_termos() {
+        // 2^7 = 128 termos > LIMITE_DNF: fica na forma da regra 3, sem explodir.
+        let par = |i: i32| Filter::Or(vec![Filter::PowerAtLeast(i), Filter::ToughnessAtLeast(i)]);
+        let grande = Filter::And((0..7).map(par).collect());
+        let s = canonica(&[], None, &[alvo(grande, None)]);
+        assert!(s.contains("\"And\""), "sem expansão a conjunção continua de pé");
     }
 
     #[test]
