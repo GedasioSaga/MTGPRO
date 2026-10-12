@@ -8,7 +8,6 @@ import {
   DESTAQUE_DO_CATALOGO,
   VAO_ITEM_FORMATO,
   deckIsLegal,
-  deckSubtitle,
   deslocamentoDoRealce,
   destaqueDoBaralho,
   destaqueDoEditor,
@@ -19,7 +18,9 @@ import {
   quemSenta,
   resumoDaMesa,
   resumoDoAssento,
+  rotuloDeCartas,
   tamanhoExigido,
+  totalDeCartas,
 } from './lobby.ts'
 import type { TeclaDoLobby } from './lobby.ts'
 
@@ -119,14 +120,21 @@ test('deckIsLegal confia no baralho quando não há veredito para o formato', ()
   assert.equal(deckIsLegal(GOBLINS, 'pauper'), true)
 })
 
-test('deckSubtitle fala a violação primeiro e cai para contagem e comandante', () => {
-  assert.equal(deckSubtitle(GOBLINS, 'commander'), 'formato exige comandante · precisa de 100 cartas')
-  assert.equal(deckSubtitle(GOBLINS, 'casual'), '60 cartas')
-  assert.equal(
-    deckSubtitle({ id: 'x', name: 'X', cardCount: 99, commander: 'Emmara, Soul of the Accord' }, 'commander'),
-    '99 cartas · Comandante: Emmara, Soul of the Accord',
-  )
-  assert.equal(deckSubtitle({ id: 'x', name: 'X' }, 'casual'), 'Baralho legal neste formato')
+test('totalDeCartas soma o comandante só no catálogo, que conta a biblioteca', () => {
+  // `routes.rs` manda a biblioteca: 99 num Commander, com o comandante fora.
+  const doCatalogo: DeckInfo = { id: 'c', name: 'C', cardCount: 99, commander: 'Emmara, Soul of the Accord' }
+  assert.equal(totalDeCartas(doCatalogo), 100)
+  // O Editor já conta o comandante (`tamanhoDoDeck`).
+  assert.equal(totalDeCartas({ ...doCatalogo, cardCount: 100, origin: 'editor' }), 100)
+  assert.equal(totalDeCartas(GOBLINS), 60)
+  assert.equal(totalDeCartas({ id: 'x', name: 'X', cardCount: 60, commander: '' }), 60)
+  assert.equal(totalDeCartas({ id: 'x', name: 'X' }), null)
+})
+
+test('rotuloDeCartas concorda no singular', () => {
+  assert.equal(rotuloDeCartas(1), '1 carta')
+  assert.equal(rotuloDeCartas(0), '0 cartas')
+  assert.equal(rotuloDeCartas(100), '100 cartas')
 })
 
 test('tamanhoExigido distingue tamanho exato de mínimo', () => {
@@ -137,6 +145,11 @@ test('tamanhoExigido distingue tamanho exato de mínimo', () => {
 test('resumoDoAssento mostra contagem e formato quando legal', () => {
   assert.deepEqual(resumoDoAssento(GOBLINS, DUELO), { texto: '60 cartas · legal no Duelo', legal: true })
   assert.deepEqual(resumoDoAssento({ id: 'x', name: 'X' }, DUELO), { texto: 'legal no Duelo', legal: true })
+  // O cartão do assento e a grade contam igual: 100 com o comandante.
+  assert.deepEqual(
+    resumoDoAssento({ id: 'c', name: 'C', cardCount: 99, commander: 'Emmara, Soul of the Accord' }, COMMANDER),
+    { texto: '100 cartas · legal no Commander', legal: true },
+  )
 })
 
 test('resumoDoAssento mostra a primeira violação quando ilegal, e baralho sumido como desconhecido', () => {

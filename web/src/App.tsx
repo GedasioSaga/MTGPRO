@@ -57,6 +57,9 @@ export default function App() {
   // Identidade estável: toda tela filha registra `Escape` num efeito com esta
   // função na dependência, e um retorno novo por render religaria o ouvinte.
   const voltarAoMenu = useCallback(() => setScreen({ kind: 'menu' }), [])
+  // Do lobby direto para o Editor: o atalho da grade quando nenhum baralho
+  // serve no formato escolhido.
+  const abrirEditor = useCallback(() => setScreen({ kind: 'editor' }), [])
 
   // "Jogar" numa caixa do Editor: direto para o lobby, sem passar pelo menu
   // (não há menu montado para dissolver), com o baralho no Jogador 1.
@@ -91,7 +94,7 @@ export default function App() {
           consumidor — `filter="url(#…)"` so resolve o que ja existe no DOM. */}
       <MaterialDefs />
 
-      {showMatch ? <MatchScreen onVoltarAoMenu={voltarAoMenu} /> : null}
+      {showMatch ? <MatchScreen onVoltarAoMenu={voltarAoMenu} onAbrirEditor={abrirEditor} /> : null}
 
       {showMenu ? (
         <MenuScreen

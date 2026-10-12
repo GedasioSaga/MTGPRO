@@ -1,7 +1,7 @@
 import { clsx } from 'clsx'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, FormEvent, MouseEvent, ReactElement, ReactNode } from 'react'
+import type { CSSProperties, FormEvent, MouseEvent, ReactElement } from 'react'
 import {
   ALTURA_NATIVA_CARTA,
   Botao,
@@ -31,10 +31,10 @@ import type { Baralho } from '../editor/deckModel'
 import { listarBaralhos } from '../editor/deckStorage'
 import { CardBrowser } from './CardBrowser'
 import { assentoDoEditor, avisoForaDoMotor, baralhoComoDeckInfo, ehBaralhoDeEditor, idDeLobby } from './deckEmbutido'
+import { GradeDeBaralhos } from './GradeDeBaralhos'
 import { esquecerPedidoDeBaralho, lerPedidoDeBaralho } from './pedidoDeBaralho'
 import {
   deckIsLegal,
-  deckSubtitle,
   deckViolations,
   deslocamentoDoRealce,
   destaqueDoBaralho,
@@ -45,7 +45,6 @@ import {
   quemSenta,
   resumoDaMesa,
   resumoDoAssento,
-  tamanhoExigido,
 } from './lobby'
 import type { Destaque } from './lobby'
 import {
@@ -217,9 +216,11 @@ function rotuloDoBot(kind: BotKind): string {
 export interface MatchSetupProps {
   /** A saída da mesa. Nenhuma partida começou ainda, então não pergunta nada. */
   onVoltarAoMenu: () => void
+  /** Vai ao Editor de Deck: o atalho da grade quando nenhum baralho serve no formato. */
+  onAbrirEditor: () => void
 }
 
-export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
+export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
   const connection = useMatchStore((s) => s.connection)
   const start = useMatchStore((s) => s.start)
   const serverError = useMatchStore((s) => s.error)
@@ -296,7 +297,6 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   useEffect(() => {
     reduzidoRef.current = reduzido
   }, [reduzido])
-  const tituloGradeId = useId()
   const rotuloFormatoId = useId()
 
   useEffect(() => {
@@ -668,7 +668,6 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
    * conexão; assento ausente é problema do miolo, e o miolo resolve abaixo.
    */
   const seat: SeatChoice | undefined = activeSeats[indiceDoSeat]
-  const nenhumLegal = todosDecks.every((deck) => !deckIsLegal(deck, format.slug))
   const motivoJogadores = notaDosJogadores(motivoDosJogadores(format, CONTAGENS_DE_JOGADORES), decisao.motor)
 
   // Movimento reduzido: fade curto, sem o leve crescimento na saída.
@@ -758,49 +757,17 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                         ))}
                       </div>
 
-                      <section className="matchSetup__baralhos" aria-labelledby={tituloGradeId}>
-                        {/* Cascata no cabeçalho e em cada cartão, não na seção:
-                            fade dentro de fade chega embaçado e atrasado. */}
-                        <div className="matchSetup__baralhosTopo mod-entrada" style={estiloCascata(4)}>
-                          <h2 id={tituloGradeId} className="matchSetup__baralhosTitulo">
-                            Baralhos para o Jogador {indiceDoSeat + 1}
-                          </h2>
-                          <span className="matchSetup__baralhosRegra">
-                            {formatLabel(format)} · {tamanhoExigido(format)}
-                          </span>
-                        </div>
-
-                        {nenhumLegal ? (
-                          <p className="matchSetup__aviso">
-                            Nenhum baralho é legal em {formatLabel(format)}. Monte um no Editor de
-                            Deck, pelo menu, ou escolha outro formato.
-                          </p>
-                        ) : null}
-
-                        <div
-                          ref={gradeRef}
-                          className="matchSetup__grade"
-                          role="radiogroup"
-                          aria-label={`Baralho do jogador ${indiceDoSeat + 1}`}
-                        >
-                          {todosDecks.map((entry, index) => (
-                            <EntradaEmCascata
-                              key={entry.id}
-                              indice={5 + index}
-                              abrindo={abrindo}
-                              className="matchSetup__gradeItem"
-                            >
-                              <DeckCard
-                                deck={entry}
-                                selected={entry.id === seat.deck}
-                                legal={deckIsLegal(entry, formatSlug)}
-                                subtitle={deckSubtitle(entry, formatSlug)}
-                                onSelect={escolherBaralho}
-                              />
-                            </EntradaEmCascata>
-                          ))}
-                        </div>
-                      </section>
+                      <GradeDeBaralhos
+                        decks={todosDecks}
+                        baralhosDoEditor={baralhosEditorPorId}
+                        format={format}
+                        assento={indiceDoSeat}
+                        escolhido={seat.deck}
+                        onEscolher={escolherBaralho}
+                        abrindo={abrindo}
+                        onAbrirEditor={onAbrirEditor}
+                        gradeRef={gradeRef}
+                      />
                     </>
                   )}
                 </div>
@@ -862,30 +829,6 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
       </AnimatePresence>
       <CardBrowser open={browsing} onClose={() => setBrowsing(false)} />
     </>
-  )
-}
-
-/**
- * Invólucro de entrada em cascata para item de lista. O passo é lido só na
- * montagem: item que aparece com a tela abrindo entra na vez dele; item que
- * aparece depois (baralho novo, assento novo) entra sem atraso.
- */
-function EntradaEmCascata({
-  indice,
-  abrindo,
-  className,
-  children,
-}: {
-  indice: number
-  abrindo: boolean
-  className?: string
-  children: ReactNode
-}) {
-  const [passo] = useState(() => (abrindo ? indice : 0))
-  return (
-    <div className={clsx('mod-entrada', className)} style={estiloCascata(passo)}>
-      {children}
-    </div>
   )
 }
 
@@ -1279,49 +1222,6 @@ function CommanderField({
   )
 }
 
-function DeckCard({
-  deck,
-  selected,
-  legal,
-  subtitle,
-  onSelect,
-}: {
-  deck: DeckInfo
-  selected: boolean
-  legal: boolean
-  subtitle: string
-  onSelect: (deckId: string, evento: MouseEvent<HTMLButtonElement>) => void
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      onClick={(evento) => onSelect(deck.id, evento)}
-      title={legal ? undefined : 'Não é legal no formato escolhido'}
-      className={clsx(
-        'mod-vidro mod-vidro--item mod-vidro--interativo matchSetup__baralho',
-        selected && 'mod-vidro--realce',
-        !legal && 'matchSetup__baralho--ilegal',
-      )}
-    >
-      <span className="matchSetup__baralhoTopo">
-        {deck.colorIdentity !== undefined ? <PontosDeMana cores={deck.colorIdentity} /> : null}
-        {/* Requisito 1: de onde o baralho veio não pode exigir adivinhação.
-            Só o Editor ganha etiqueta — o catálogo é o padrão silencioso. */}
-        {deck.origin === 'editor' ? <span className="matchSetup__origem">Meu baralho</span> : null}
-        <span className="matchSetup__marca" aria-hidden="true">
-          <CheckIcon />
-          escolhido
-        </span>
-      </span>
-      <span className="matchSetup__baralhoNome">{deck.name}</span>
-      <span className={clsx('matchSetup__baralhoSub', !legal && 'matchSetup__baralhoSub--ilegal')}>
-        {subtitle}
-      </span>
-    </button>
-  )
-}
 
 /**
  * A coluna direita: ajustes que não decidem os baralhos, só como a mesa roda.
@@ -1466,14 +1366,6 @@ function DiceIcon({ giros }: { giros: number }): ReactElement {
       <circle cx="8.5" cy="8.5" r="1.5" fill="currentColor" />
       <circle cx="15.5" cy="15.5" r="1.5" fill="currentColor" />
       <circle cx="12" cy="12" r="1.5" fill="currentColor" />
-    </svg>
-  )
-}
-
-function CheckIcon(): ReactElement {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="matchSetup__marcaIcone">
-      <path d="M3.5 8.5l3 3 6-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

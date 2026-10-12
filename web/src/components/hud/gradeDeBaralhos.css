@@ -1,0 +1,270 @@
+/*
+ * A grade de baralhos do lobby (`GradeDeBaralhos.tsx`): caixas de deck
+ * (`ui/caixaDeDeck.css`) que são opções de rádio.
+ *
+ * Tudo sai dos tokens `--mod-*`. Movimento: a cascata de entrada do lobby
+ * (`mod-entrada`), o anel ciano e o selo "escolhido" que se revelam na escolha
+ * pelo ponteiro, e o levantar/afundar da caixa que já vem do CSS comum. Nada
+ * passa de 220 ms, e nada anima quando a ação veio do teclado (`[data-teclado]`
+ * no formulário do lobby).
+ */
+
+.gradeDeBaralhos {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gradeDeBaralhos__topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.gradeDeBaralhos__titulo {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.gradeDeBaralhos__regra {
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+/* Nenhum baralho serve: o que fazer, e o atalho para fazer. */
+.gradeDeBaralhos__vazio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px 18px;
+}
+
+.gradeDeBaralhos__vazioTexto {
+  flex: 1 1 32ch;
+  margin: 0;
+  max-width: 60ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mod-texto);
+}
+
+.gradeDeBaralhos__grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/*
+ * Coluna mínima de 196 px: a janela da arte fica com ~146 px, perto dos 150 que
+ * a grade do Editor garante — abaixo disso o recorte vira borrão. O respiro de
+ * 8/6 px (desfeito pela margem negativa) é o espaço do anel e do foco, que o
+ * `overflow` do miolo cortaria rente à caixa.
+ */
+.gradeDeBaralhos__grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 26px 22px;
+  padding: 8px 6px;
+  margin: -8px -6px;
+}
+
+/* A casca da cascata ocupa a célula inteira; a caixa enche a casca. */
+.gradeDeBaralhos__item {
+  display: grid;
+  min-width: 0;
+}
+
+.gradeDeBaralhos__fora {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gradeDeBaralhos__foraTitulo {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+}
+
+.gradeDeBaralhos__mostrar {
+  align-self: flex-start;
+}
+
+/* ---------------------------------------------------------------------- */
+/* A caixa como opção.                                                     */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * O anel do escolhido contorna a silhueta da caixa (a tampa passa 4 px do
+ * corpo de cada lado). Entra devagar o bastante para ser visto e sai mais
+ * rápido do que entra.
+ */
+.caixaLobby .caixa__caixa::after {
+  content: '';
+  position: absolute;
+  inset: -2px -6px;
+  z-index: 2;
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 2px var(--mod-ciano-1),
+    0 0 22px -2px var(--mod-ciano-borda);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms var(--mod-ease-out);
+}
+
+.caixaLobby--escolhida .caixa__caixa::after {
+  opacity: 1;
+  transition-duration: 200ms;
+}
+
+/* Foco do teclado em branco, por FORA do anel: dá para ver ao mesmo tempo
+   onde o foco está e qual baralho está escolhido. */
+.caixaLobby .caixa__acao:focus-visible {
+  outline: 2px solid var(--mod-texto-forte);
+  outline-offset: 6px;
+}
+
+/* O selo "escolhido" se revela da esquerda para a direita (`clip-path`, sem
+   layout) e some mais rápido do que entra. */
+.caixaLobby__escolhido {
+  gap: 4px;
+  opacity: 0;
+  clip-path: inset(0 100% 0 0 round var(--mod-raio-pilula));
+  transition:
+    clip-path 120ms var(--mod-ease-out),
+    opacity 120ms var(--mod-ease-out);
+}
+
+.caixaLobby--escolhida .caixaLobby__escolhido {
+  opacity: 1;
+  clip-path: inset(0 0 0 0 round var(--mod-raio-pilula));
+  transition:
+    clip-path 220ms var(--mod-ease-out),
+    opacity 160ms var(--mod-ease-out);
+}
+
+.caixaLobby__visto {
+  width: 12px;
+  height: 12px;
+}
+
+/* De onde o baralho veio, embaixo da arte: atributo, não estado — neutro. */
+.caixaLobby__origem {
+  position: absolute;
+  bottom: 7px;
+  left: 7px;
+  z-index: 1;
+  padding: 2px 8px;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: var(--mod-raio-pilula);
+  background-color: color-mix(in srgb, var(--mod-fundo) 80%, transparent);
+  color: var(--mod-texto);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* A estrela do Editor, só como marca: favoritar é coisa do Editor. */
+.caixaLobby__favorito {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: var(--mod-vitoria);
+}
+
+.caixaLobby__favorito svg {
+  width: 15px;
+  height: 15px;
+}
+
+.caixaLobby__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  white-space: normal;
+}
+
+.caixaLobby__comandante {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--mod-texto);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.caixaLobby__rotulo {
+  font-weight: 400;
+  color: var(--mod-texto-apoio);
+}
+
+.caixaLobby__linha {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-suave);
+}
+
+/* Fora do formato: o motivo em vermelho, inteiro até duas linhas. */
+.caixaLobby__linha--fora {
+  display: -webkit-box;
+  white-space: normal;
+  line-height: 1.35;
+  color: var(--mod-derrota-texto);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Continua escolhível (o painel de legalidade explica), mas fala mais baixo. */
+.caixaLobby--fora .caixa__janela {
+  filter: grayscale(0.65) brightness(0.72);
+}
+
+.caixaLobby--fora .caixa__nome {
+  color: var(--mod-texto-suave);
+}
+
+.caixaLobby--fora .caixa__cores {
+  opacity: 0.55;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Teclado e movimento reduzido.                                           */
+/* ---------------------------------------------------------------------- */
+
+[data-teclado] .gradeDeBaralhos__item {
+  animation: none;
+}
+
+[data-teclado] .caixaLobby .caixa__caixa::after,
+[data-teclado] .caixaLobby__escolhido {
+  transition: none;
+}
+
+/* Sem a cortina: o selo só aparece, num fade curto. */
+@media (prefers-reduced-motion: reduce) {
+  .caixaLobby__escolhido,
+  .caixaLobby--escolhida .caixaLobby__escolhido {
+    clip-path: none;
+  }
+}
+
+html[data-movimento='reduzido'] .caixaLobby__escolhido,
+html[data-movimento='reduzido'] .caixaLobby--escolhida .caixaLobby__escolhido {
+  clip-path: none;
+}

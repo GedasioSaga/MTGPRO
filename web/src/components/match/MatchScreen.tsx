@@ -64,9 +64,11 @@ import { useMatchStore } from '../../state/matchStore'
 export interface MatchScreenProps {
   /** Volta ao menu. Desmontar a mesa já chama `teardown` — ver o efeito abaixo. */
   onVoltarAoMenu: () => void
+  /** Vai ao Editor de Deck, a partir do lobby (nenhum baralho serve no formato). */
+  onAbrirEditor: () => void
 }
 
-export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement {
+export function MatchScreen({ onVoltarAoMenu, onAbrirEditor }: MatchScreenProps): ReactElement {
   const teardown = useMatchStore((s) => s.teardown)
   // Isto é um simulador: ninguém joga, mas alguém escolhe o confronto. Quem
   // dispara `start` é a tela de abertura; daí em diante o HUD assume.
@@ -88,7 +90,7 @@ export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement 
           mesa — mora no `PromptPanel` do Forge (`forge/panels/PromptPanel.tsx`),
           que é onde ela sempre devia estar. O `ChoicePanel` que cobria a mão
           foi apagado. */}
-      <MatchSetup onVoltarAoMenu={onVoltarAoMenu} />
+      <MatchSetup onVoltarAoMenu={onVoltarAoMenu} onAbrirEditor={onAbrirEditor} />
 
       {/* Fim de partida: vitória/derrota e o próximo passo. Só aparece com a
           partida encerrada e depois do último evento tocado. */}
