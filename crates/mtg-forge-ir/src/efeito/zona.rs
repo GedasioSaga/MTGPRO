@@ -159,6 +159,21 @@ pub fn sacrifice<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect
     Ok(Effect::Sacrifice { player, count, filter })
 }
 
+/// `SacrificeAll`: cada objeto que casa `ValidCards$` é sacrificado pelo
+/// próprio controlador (CR 701.21a) — `SacrificeObject{All(seletor)}`, o
+/// irmão de `Destroy{All}`. Atenção: o compilador lê "sacrifice all creatures
+/// you control" como `Sacrifice{You, 1, ..}` (UM só); a divergência no
+/// portão é dele (Yukora, Death Pit Offering).
+pub fn sacrifice_all<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    let alvo = match (p.tomar("ValidCards"), p.tomar("Defined")) {
+        (Some(_), Some(_)) => return Err(p.recusa("Defined", "ValidCards$ e Defined$ no mesmo elo")),
+        (Some(v), None) => ObjRef::All(selecao(v, ZoneScope::Battlefield, col).map_err(|r| r.na_linha(p.linha()))?),
+        (None, Some(d)) => defined::objeto(d, col).map_err(|r| r.na_linha(p.linha()))?,
+        (None, None) => return Err(p.recusa("ValidCards", "sacrificar tudo sem dizer o quê")),
+    };
+    Ok(Effect::SacrificeObject { target: alvo })
+}
+
 /// `Counter`: só mágica (`TargetType$ Spell`), para o cemitério, com
 /// "a menos que o controlador dela pague" (`UnlessCost$`) quando há.
 pub fn counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
@@ -193,6 +208,25 @@ pub fn counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, 
         posicoes.into_iter().map(ObjRef::Target).collect(),
         |target| Effect::CounterSpell { target, unless_pays: unless_pays.clone() },
     ))
+}
+
+/// `Attach`: anexa a própria fonte (`Object$` ausente ou `Self`, padrão do
+/// Forge) ao alvo ou ao `Defined$`. "When ~ enters, attach it to target
+/// creature you control" é `AttachTo{equipment, Target(0)}`; o compilador
+/// escreve a fonte como `TriggerObject` dentro do gatilho de entrada, que é o
+/// mesmo objeto (a bancada do N2 confere).
+pub fn attach<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    let equipment = match p.tomar("Object") {
+        None | Some("Self") => ObjRef::SelfObject,
+        Some(o) => return Err(p.recusa("Object", format!("anexar outro objeto ('{o}')"))),
+    };
+    let alvos = objetos(p, col, ZoneScope::Battlefield)?;
+    let [target] = <[ObjRef; 1]>::try_from(alvos)
+        .map_err(|_| p.recusa("TargetMax", "anexar a mais de um objeto"))?;
+    if target == ObjRef::SelfObject {
+        return Err(p.recusa("ValidTgts", "anexar a fonte a ela mesma"));
+    }
+    Ok(Effect::AttachTo { equipment, target })
 }
 
 // ---------------------------------------------------------------------------

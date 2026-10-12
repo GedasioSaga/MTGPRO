@@ -384,7 +384,7 @@ pub const PECA_TIPO_PROP: &str = "Prop:<tipo>";
 /// dela (`TargetedCard`, `Emblem`) não pode virar subtipo por engano.
 const SUBTIPOS_NAO_CRIATURA: &[&str] = &[
     "Plains", "Island", "Swamp", "Mountain", "Forest", "Desert", "Gate", "Lair", "Locus", "Mine", "Power-Plant", "Tower",
-    "Cave", "Sphere", "Town", "Equipment", "Vehicle", "Food", "Clue", "Treasure", "Blood", "Gold", "Fortification",
+    "Cave", "Sphere", "Town", "Equipment", "Vehicle", "Spacecraft", "Food", "Clue", "Treasure", "Blood", "Gold", "Fortification",
     "Contraption", "Map", "Powerstone", "Incubator", "Junk", "Aura", "Saga", "Shrine", "Curse", "Cartouche", "Class",
     "Room", "Rune", "Background", "Case", "Role", "Shard", "Arcane", "Trap", "Lesson", "Adventure",
 ];

@@ -301,6 +301,25 @@ fn destruir_tudo_e_mover_tudo() {
 }
 
 #[test]
+fn anexar_a_fonte_ao_alvo() {
+    let (_, t) = traduzir_script(
+        "Name:Lamina Inventada\nManaCost:2\nTypes:Artifact Equipment\n\
+         T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigAnexa | TriggerDescription$ x\n\
+         SVar:TrigAnexa:DB$ Attach | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control\nOracle:x\n",
+    )
+    .unwrap();
+    let Ability::Triggered(g) = &t.abilities[0] else { panic!("esperava gatilho") };
+    assert_eq!(g.effect, Effect::AttachTo { equipment: ObjRef::SelfObject, target: ObjRef::Target(0) });
+    assert_eq!(g.targets[0].kind, TargetKind::Object(Selector::creatures().yours()));
+    // Anexar outro objeto, a mais de um alvo ou a si mesmo recusa.
+    let base = "Name:Lamina Inventada\nManaCost:2\nTypes:Artifact Equipment\nA:AB$ Attach | Cost$ 1";
+    let r = |resto: &str| traduzir_script(&format!("{base} | {resto}\nOracle:x\n")).unwrap_err().peca;
+    assert_eq!(r("ValidTgts$ Creature | Object$ Remembered"), "API:Attach/Object");
+    assert_eq!(r("ValidTgts$ Creature | TargetMax$ 2"), "API:Attach/TargetMax");
+    assert_eq!(r("Defined$ Self"), "API:Attach/ValidTgts");
+}
+
+#[test]
 fn sacrificar() {
     let t = magica("A:SP$ Sacrifice | ValidTgts$ Player | SacValid$ Creature");
     assert_eq!(
@@ -322,4 +341,12 @@ fn sacrificar() {
     .unwrap();
     let Ability::Activated(a) = &t.abilities[0] else { panic!("esperava ativada") };
     assert_eq!(a.effect, Effect::Sacrifice { player: PlayerRef::You, count: Value::Const(1), filter: Filter::IsSelf });
+    // "Sacrifice all creatures you control": TODAS, cada uma pelo controlador.
+    let t = magica("A:SP$ SacrificeAll | ValidCards$ Creature.YouCtrl");
+    assert_eq!(
+        t.spell_effect,
+        Some(Effect::SacrificeObject { target: ObjRef::All(Selector::creatures().yours()) })
+    );
+    assert_eq!(recusa("A:SP$ SacrificeAll | ValidCards$ Creature | RememberSacrificed$ True"), "API:SacrificeAll/RememberSacrificed");
+    assert_eq!(recusa("A:SP$ SacrificeAll"), "API:SacrificeAll/ValidCards");
 }

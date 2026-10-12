@@ -25,6 +25,8 @@ pub const API_REGRAS: &[(&str, Regra)] = &[
     ("DestroyAll", zona::destroy_all),
     ("Sacrifice", zona::sacrifice),
     ("Counter", zona::counter),
+    ("Attach", zona::attach),
+    ("SacrificeAll", zona::sacrifice_all),
 ];
 
 pub fn regra(api: &str) -> Option<Regra> {
