@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { ReactElement } from 'react'
+import { FimDePartida } from '../forge/FimDePartida'
 import { ForgeMatch } from '../forge/ForgeMatch'
 import { MatchSetup } from '../hud/MatchSetup'
 import { useMatchStore } from '../../state/matchStore'
@@ -83,6 +84,10 @@ export function MatchScreen({ onVoltarAoMenu }: MatchScreenProps): ReactElement 
           que é onde ela sempre devia estar. O `ChoicePanel` que cobria a mão
           foi apagado. */}
       <MatchSetup onVoltarAoMenu={onVoltarAoMenu} />
+
+      {/* Fim de partida: vitória/derrota e o próximo passo. Só aparece com a
+          partida encerrada e depois do último evento tocado. */}
+      <FimDePartida onVoltarAoMenu={onVoltarAoMenu} />
 
       {/* A saída da partida agora é o `x` da aba na barra de menu, como no
           Forge. O botão flutuante saiu daqui porque ele pousava exatamente
