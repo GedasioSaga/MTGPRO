@@ -639,6 +639,141 @@ mod tests {
         assert_eq!(parada.linha().unwrap(), r#"{"type":"armStop","step":"Upkeep","armed":true}"#);
     }
 
+    // -----------------------------------------------------------------
+    // Fase 4: Commander e mesa de 4
+    // -----------------------------------------------------------------
+
+    /// Ataque numa mesa de 4: cada opção diz contra quem, o defensor jogador
+    /// vem em `players` e o planeswalker NÃO entra em `objects` (a mesa usa a
+    /// união dos `objects` como "quem pode atacar"). A volta par a par leva
+    /// jogador e planeswalker no mesmo `attack`.
+    #[test]
+    fn ataque_da_mesa_de_quatro_nomeia_o_defensor_e_volta_par_a_par() {
+        let Some(ServerFrame::Choice { prompt, options, kind, .. }) =
+            QuadroPonte::ler(contrato!("quadro-ask-atacantes-mesa4.json")).unwrap().para_frame(0)
+        else {
+            panic!("ataque da mesa de 4 não virou Choice");
+        };
+        assert_eq!(prompt, "Declarar atacantes", "a mesa liga o modo de combate por este texto");
+        assert_eq!(kind.as_deref(), Some("attack"));
+        let atacantes: BTreeSet<ObjectId> =
+            options.iter().flat_map(|o| o.objects.iter().copied()).map(ObjectId).collect();
+        assert_eq!(atacantes, BTreeSet::from([ObjectId(212), ObjectId(230)]), "só criatura em objects");
+        for o in options.iter().skip(1) {
+            assert!(o.label.starts_with("Atacar "), "{o:?}");
+            match o.players.as_slice() {
+                [assento] => assert!(o.label.contains(&format!("Forge {}", assento + 1)), "rótulo e assento batem: {o:?}"),
+                [] => assert!(o.label.starts_with("Atacar Chandra"), "sem jogador só o planeswalker: {o:?}"),
+                _ => panic!("um defensor por opção: {o:?}"),
+            }
+        }
+
+        let resposta = Resposta::Ataque {
+            seq: 14,
+            assignments: vec![
+                (ObjectId(212), Defender::Player(PlayerId(2))),
+                (ObjectId(230), Defender::Planeswalker(ObjectId(311))),
+                (ObjectId(231), Defender::Player(PlayerId(3))),
+            ],
+        };
+        let escrito: serde_json::Value = serde_json::from_str(&ComandoPonte::from(resposta).linha().unwrap()).unwrap();
+        let esperado: serde_json::Value = serde_json::from_str(contrato!("quadro-answer-ataque-mesa4.json")).unwrap();
+        assert_eq!(escrito, esperado);
+    }
+
+    /// "Devolver o comandante à zona de comando?" chega em português, com o
+    /// Sim como padrão do prazo (o Não perderia o comandante).
+    #[test]
+    fn devolver_o_comandante_e_confirm_com_sim_padrao() {
+        let QuadroPonte::Ask(p) = QuadroPonte::ler(contrato!("quadro-ask-zona-de-comando.json")).unwrap() else {
+            panic!("não virou Ask");
+        };
+        assert_eq!(p.kind.as_deref(), Some("confirm"));
+        assert!(p.prompt.contains("zona de comando"), "{}", p.prompt);
+        let padrao = p.default_index.and_then(|i| p.options.get(i)).map(|o| o.label.as_str());
+        assert_eq!(padrao, Some("Sim"));
+    }
+
+    /// As perguntas de uma partida real de Commander (humano no assento 1 x 3
+    /// IAs): todas desserializam, vão ao assento 1 com seq crescente, e o
+    /// ataque espalha por mais de um oponente.
+    #[test]
+    fn perguntas_reais_do_commander_de_quatro() {
+        let quadros: Vec<QuadroPonte> = contrato!("roteiro-commander-asks.jsonl")
+            .split('\n')
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| QuadroPonte::ler(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .collect();
+        let Some((QuadroPonte::Done(fim), perguntas)) = quadros.split_last() else {
+            panic!("a última linha não é done");
+        };
+        assert!(matches!(fim.outcome, GameOutcome::Winner(_)));
+        let mut anterior = 0u64;
+        let mut defensores: BTreeSet<usize> = BTreeSet::new();
+        for q in perguntas {
+            let QuadroPonte::Ask(p) = q else { panic!("linha do meio não é ask: {q:?}") };
+            assert_eq!(p.player, 1, "o humano é o assento 1");
+            assert!(p.seq > anterior);
+            anterior = p.seq;
+            if p.kind.as_deref() == Some("attack") {
+                defensores.extend(p.options.iter().flat_map(|o| o.players.iter().copied()));
+            }
+        }
+        assert!(defensores.len() >= 2, "ataque contra um oponente só: {defensores:?}");
+        assert!(!defensores.contains(&1), "o humano não ataca a si mesmo");
+        assert!(perguntas.len() >= 100, "só {} perguntas", perguntas.len());
+    }
+
+    /// Trecho real de Commander de 4 visto pelo humano (assento 1): os quatro
+    /// assentos do começo ao fim, vida 40, comandante na zona de comando,
+    /// imposto em mana, a volta à zona de comando, um eliminado no meio da
+    /// partida com o assento riscado, e nenhuma mão alheia aberta.
+    #[test]
+    fn trecho_real_de_commander_de_quatro() {
+        let quadros: Vec<QuadroPonte> = contrato!("commander-mesa4-trecho.jsonl")
+            .split('\n')
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| QuadroPonte::ler(l).unwrap())
+            .collect();
+        let QuadroPonte::Init { players, view } = &quadros[1] else { panic!("2º quadro não é init") };
+        assert_eq!(players.len(), 4);
+        assert!(view.players.iter().all(|p| p.life == 40), "Commander começa com 40");
+
+        let (mut eliminado_no_meio, mut imposto, mut volta) = (false, false, false);
+        for q in &quadros {
+            let QuadroPonte::Events { events, view } = q else { continue };
+            assert_eq!(view.players.len(), 4, "quem saiu continua no view");
+            assert_eq!(view.command.len(), 4);
+            for c in &view.cards {
+                if c.zone == mtg_core::zone::ZoneKind::Hand && c.owner != PlayerId(1) {
+                    assert!(c.name.is_none(), "mão de outro assento aberta para o humano: {c:?}");
+                }
+                if c.is_commander {
+                    let taxa = c.commander_tax.unwrap();
+                    assert_eq!(taxa % 2, 0, "imposto é mana, {{2}} por lançamento");
+                    imposto |= taxa > 0;
+                } else {
+                    assert!(c.commander_tax.is_none());
+                }
+            }
+            for e in events {
+                match e {
+                    MatchEvent::CardMoved { to: mtg_core::zone::ZoneKind::Command, .. } => volta = true,
+                    MatchEvent::PlayerLost { player, reason } => {
+                        assert!(view.players[usize::from(player.0)].has_lost, "{player:?} perdeu e não está riscado");
+                        assert!(!reason.is_empty());
+                        eliminado_no_meio |= view.outcome == GameOutcome::Ongoing;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(eliminado_no_meio, "nenhum PlayerLost com a partida seguindo");
+        assert!(imposto, "nenhum comandante com imposto");
+        assert!(volta, "nenhum comandante voltou à zona de comando");
+        assert!(matches!(quadros.last(), Some(QuadroPonte::Done(_))));
+    }
+
     /// O `start` da fixture desserializa no tipo Rust e volta ao mesmo JSON —
     /// com a única diferença permitida: `sideboard`/`commanders` vazios saem
     /// sempre, e a fixture omite no assento do bot.
