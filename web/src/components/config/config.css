@@ -346,8 +346,9 @@ html[data-movimento='reduzido'] .animate-rise {
 
 /*
  * Cada vaga guarda a própria pose fechada e aberta em variáveis NO PRÓPRIO
- * elemento (não no pai): o `transform` lê daqui, e a demonstração reaproveita
- * as duas poses nos quadros-chave.
+ * elemento (não no pai): o `transform` lê daqui, e hover e demonstração
+ * reaproveitam a mesma pose aberta. Abrir sob o ponteiro responde na hora:
+ * ease-out, na duração da interface — é aqui que o ritmo escolhido se vê.
  */
 .config-previa__vaga {
   display: block;
@@ -381,17 +382,12 @@ html[data-movimento='reduzido'] .animate-rise {
 }
 
 /*
- * Demonstração ao trocar o ritmo: abre, segura e fecha uma vez. Duas cópias
- * com nomes diferentes porque só a troca de NOME reinicia uma animação CSS.
- * Sem `fill`: ao terminar, a vaga volta à pose do estilo (aberta, se o
- * ponteiro estiver em cima).
+ * Demonstração ao trocar o ritmo: a mesma pose do hover, pela mesma
+ * transição. O TSX tira o atributo depois de `tempoDoLequeAberto` e o leque
+ * fecha; trocas seguidas mantêm aberto e a transição retoma de onde está.
  */
-.config-previa__mesa[data-leque='a'] .config-previa__vaga {
-  animation: config-leque-a calc(var(--duration-base) * 2.6) var(--mod-ease-in-out);
-}
-
-.config-previa__mesa[data-leque='b'] .config-previa__vaga {
-  animation: config-leque-b calc(var(--duration-base) * 2.6) var(--mod-ease-in-out);
+.config-previa__mesa[data-abrindo] .config-previa__vaga {
+  transform: var(--vaga-aberta);
 }
 
 /* Mesma fórmula de `body::after`, mesma variável. Por cima das cartas. */
@@ -517,27 +513,5 @@ html[data-movimento='reduzido'] .config-tela .config-aviso__texto {
   to {
     opacity: 1;
     transform: none;
-  }
-}
-
-@keyframes config-leque-a {
-  0%,
-  100% {
-    transform: var(--vaga-fechada);
-  }
-  38%,
-  62% {
-    transform: var(--vaga-aberta);
-  }
-}
-
-@keyframes config-leque-b {
-  0%,
-  100% {
-    transform: var(--vaga-fechada);
-  }
-  38%,
-  62% {
-    transform: var(--vaga-aberta);
   }
 }

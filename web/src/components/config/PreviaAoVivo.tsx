@@ -1,11 +1,11 @@
 import { clsx } from 'clsx'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import { Brasas, CartaVitrine, PainelVidro, Pilula, useMovimentoReduzido } from '../../design/moderno'
 import { usePreferenciasStore } from '../../state/preferenciasStore'
 import type { Ritmo } from '../../state/preferenciasStore'
-import { legendaDaPrevia, proximoLeque } from './categorias'
-import type { CategoriaId, Leque } from './categorias'
+import { legendaDaPrevia, tempoDoLequeAberto } from './categorias'
+import type { CategoriaId } from './categorias'
 
 /**
  * Prévia ao vivo: uma mini-mesa que reage na hora a cada ajuste.
@@ -66,7 +66,7 @@ export function PreviaAoVivo({ categoria, className, style }: PreviaAoVivoProps)
   const ritmo = usePreferenciasStore((s) => s.ritmo)
   const velocidade = usePreferenciasStore((s) => s.velocidade)
   const reduzido = useMovimentoReduzido()
-  const leque = useLequeDeDemonstracao(ritmo, reduzido)
+  const abrindo = useLequeDeDemonstracao(ritmo, reduzido)
 
   return (
     <PainelVidro
@@ -85,7 +85,7 @@ export function PreviaAoVivo({ categoria, className, style }: PreviaAoVivoProps)
       <div
         className="config-previa__mesa"
         data-parado={reduzido ? '' : undefined}
-        data-leque={leque ?? undefined}
+        data-abrindo={abrindo ? '' : undefined}
         aria-hidden="true"
       >
         <Brasas quantidade={16} semente={23} />
@@ -117,17 +117,38 @@ export function PreviaAoVivo({ categoria, className, style }: PreviaAoVivoProps)
 }
 
 /**
- * Toca a demonstração quando o ritmo muda, ou quando o movimento volta de
- * reduzido para automático. Estado ajustado durante a renderização (o padrão
- * do React para "reagir a uma prop"), não num efeito: a classe nova sai no
- * mesmo quadro da troca, sem um quadro intermediário parado.
+ * Abre o leque quando o ritmo muda, ou quando o movimento volta de reduzido
+ * para automático, e fecha depois de `tempoDoLequeAberto`.
+ *
+ * Abrir e fechar são TRANSIÇÕES (a mesma do hover), não quadros-chave: quem
+ * passa pelo seletor com as setas troca o ritmo várias vezes por segundo, e a
+ * transição retoma do ponto em que está — o leque fica aberto enquanto as
+ * trocas chegam e fecha uma vez no fim, sem as cartas pularem de volta.
+ *
+ * A abertura é ajustada durante a renderização (o padrão do React para
+ * "reagir a uma prop"), não num efeito: o atributo sai no mesmo quadro da
+ * troca. O efeito só arma o relógio que fecha.
  */
-function useLequeDeDemonstracao(ritmo: Ritmo, reduzido: boolean): Leque {
+function useLequeDeDemonstracao(ritmo: Ritmo, reduzido: boolean): boolean {
   const [visto, setVisto] = useState({ ritmo, reduzido })
-  const [leque, setLeque] = useState<Leque>(null)
+  const [pulso, setPulso] = useState(0)
+  const [aberto, setAberto] = useState(false)
+
   if (visto.ritmo !== ritmo || visto.reduzido !== reduzido) {
     setVisto({ ritmo, reduzido })
-    setLeque(proximoLeque(leque, reduzido))
+    if (!reduzido) {
+      setPulso((n) => n + 1)
+      setAberto(true)
+    }
   }
-  return reduzido ? null : leque
+
+  useEffect(() => {
+    if (pulso === 0) return
+    // A store já reescreveu `--duration-base` na raiz quando chegamos aqui.
+    const base = getComputedStyle(document.documentElement).getPropertyValue('--duration-base')
+    const relogio = window.setTimeout(() => setAberto(false), tempoDoLequeAberto(base))
+    return () => window.clearTimeout(relogio)
+  }, [pulso])
+
+  return aberto && !reduzido
 }

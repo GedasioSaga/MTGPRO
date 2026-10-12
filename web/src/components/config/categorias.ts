@@ -88,19 +88,32 @@ export function direcaoDaTroca(de: number, para: number): -1 | 0 | 1 {
   return para > de ? 1 : -1
 }
 
-/**
- * Qual animação de demonstração as cartas da prévia tocam (`null` = nenhuma).
- *
- * Trocar o ritmo abre e fecha o leque uma vez, para o ritmo escolhido virar
- * algo que se vê. Uma animação CSS só recomeça quando o NOME muda, então a
- * demonstração alterna entre duas cópias idênticas, `a` e `b`. Com movimento
- * reduzido ela não toca.
- */
-export type Leque = 'a' | 'b' | null
+/** Duração no formato do CSS (`260ms`, `0.4s`) em ms; `null` se não for uma. */
+export function duracaoCssEmMs(valor: string): number | null {
+  const casou = /^(\d*\.?\d+)(ms|s)$/.exec(valor.trim())
+  if (casou === null) return null
+  const numero = Number(casou[1])
+  if (!Number.isFinite(numero)) return null
+  return casou[2] === 's' ? numero * 1000 : numero
+}
 
-export function proximoLeque(atual: Leque, reduzido: boolean): Leque {
-  if (reduzido) return null
-  return atual === 'a' ? 'b' : 'a'
+/** `--duration-base` do tema no ritmo padrão (`index.css`). */
+const DURACAO_BASE_PADRAO_MS = 260
+
+/** Quanto do tempo de abrir o leque ainda fica parado aberto antes de fechar. */
+const FATOR_LEQUE_ABERTO = 1.6
+
+/**
+ * Por quanto tempo a demonstração segura o leque aberto, em ms.
+ *
+ * Trocar o ritmo abre as cartas da prévia e fecha logo depois, para o ritmo
+ * escolhido virar algo que se vê. A abertura dura `--duration-base` (que a
+ * preferência reescreve na raiz); o fechamento começa depois dela e de mais
+ * uma pausa curta. Valor ilegível cai no ritmo padrão.
+ */
+export function tempoDoLequeAberto(duracaoBaseCss: string): number {
+  const base = duracaoCssEmMs(duracaoBaseCss) ?? DURACAO_BASE_PADRAO_MS
+  return Math.round(base * FATOR_LEQUE_ABERTO)
 }
 
 /** O rótulo de velocidade que a tela de abertura também usa: `2×`, `0.5×`. */

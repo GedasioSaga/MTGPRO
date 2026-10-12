@@ -4,12 +4,13 @@ import { test } from 'node:test'
 import {
   CATEGORIAS,
   direcaoDaTroca,
+  duracaoCssEmMs,
   indiceAoTeclar,
   legendaDaPrevia,
   opcoesDaCategoria,
-  proximoLeque,
   rotuloQuantidade,
   rotuloVelocidade,
+  tempoDoLequeAberto,
 } from './categorias.ts'
 
 test('as sete opcoes de hoje continuam todas, cada uma numa categoria so', () => {
@@ -92,16 +93,29 @@ test('velocidade usa o mesmo rotulo da tela de abertura', () => {
   assert.equal(rotuloVelocidade(4), '4×')
 })
 
-test('demonstracao do leque alterna o nome para reiniciar a animacao', () => {
-  assert.equal(proximoLeque(null, false), 'a')
-  assert.equal(proximoLeque('a', false), 'b')
-  assert.equal(proximoLeque('b', false), 'a')
+test('duracao CSS vira milissegundos', () => {
+  assert.equal(duracaoCssEmMs('260ms'), 260)
+  assert.equal(duracaoCssEmMs(' 377ms '), 377)
+  assert.equal(duracaoCssEmMs('0.4s'), 400)
+  assert.equal(duracaoCssEmMs('.25s'), 250)
+  assert.equal(duracaoCssEmMs('156.5ms'), 156.5)
 })
 
-test('com movimento reduzido o leque nao toca', () => {
-  assert.equal(proximoLeque(null, true), null)
-  assert.equal(proximoLeque('a', true), null)
-  assert.equal(proximoLeque('b', true), null)
+test('duracao CSS invalida ou ausente devolve null', () => {
+  assert.equal(duracaoCssEmMs(''), null)
+  assert.equal(duracaoCssEmMs('rapido'), null)
+  assert.equal(duracaoCssEmMs('260'), null)
+  assert.equal(duracaoCssEmMs('-10ms'), null)
+  assert.equal(duracaoCssEmMs('var(--duration-base)'), null)
+})
+
+test('leque fica aberto o tempo de abrir mais uma pausa, no ritmo da raiz', () => {
+  // Padrao (260), calmo (377) e agil (156) do preferenciasStore.
+  assert.equal(tempoDoLequeAberto('260ms'), 416)
+  assert.equal(tempoDoLequeAberto('377ms'), 603)
+  assert.equal(tempoDoLequeAberto('156ms'), 250)
+  // Sem a variavel (folha ainda nao carregada), cai no ritmo padrao.
+  assert.equal(tempoDoLequeAberto(''), 416)
 })
 
 test('legenda da previa diz o que olhar em cada categoria', () => {
