@@ -21,6 +21,9 @@
 //! | `API$` | [`efeito`] |
 //! | `ValidTgts$`, `Defined$`, quantidade | [`expr`] |
 //! | forma canônica do portão | [`normaliza`] |
+//! | regras liberadas, quarentena fixa | [`liberacao`] |
+//! | cartas bloqueadas, quarentena do Java, triagem | [`mapa`] |
+//! | os quatro desfechos de uma peça | [`recusa`] |
 #![forbid(unsafe_code)]
 
 pub mod coletor;
@@ -29,6 +32,7 @@ pub mod efeito;
 pub mod expr;
 pub mod keyword;
 pub mod liberacao;
+pub mod mapa;
 pub mod moldura;
 pub mod normaliza;
 pub mod oraculo;
@@ -71,6 +75,13 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
     let e_magica = !tipo.types.is_empty() && tipo.types.iter().all(|t| t.is_spell_only());
 
     let mut col = Coletor::new(nome, &face.svars);
+    // Lealdade é peça própria: o motor ainda não prova planeswalker (nenhum
+    // dos 321 do catálogo joga pelo compilador nem pela Lua), então toda carta
+    // com `Loyalty:` só entra quando o portão liberar a peça por número — e
+    // auditoria não basta (`liberacao::QUARENTENA_FIXA`).
+    if face.lealdade.is_some() {
+        col.peca(liberacao::PECA_LEALDADE);
+    }
     let mut out = Traducao::default();
     for linha in &face.linhas {
         match linha.tipo {

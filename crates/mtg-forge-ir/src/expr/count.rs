@@ -2,7 +2,8 @@
 //!
 //! Fase 1 só aceita número literal. Quantidade calculada (`SVar:X:Count$...`)
 //! recusa com a peça `Cnt:<cabeça da expressão>`, que é o que o ranking precisa
-//! para dizer qual contador vale mais escrever primeiro.
+//! para dizer qual contador vale mais escrever primeiro, e com o desfecho da
+//! tabela (`crate::recusa::Desfecho`).
 use mtg_core::ir::Value;
 
 use crate::coletor::Coletor;
@@ -22,11 +23,10 @@ pub fn quantidade(v: &str, col: &mut Coletor) -> Result<Value, Recusa> {
         }
         None => format!("Cnt:{t}"),
     };
-    let mut r = Recusa::sem_regra(peca);
-    if r.motivo == crate::recusa::MOTIVO_SEM_REGRA {
-        r.motivo = "quantidade calculada: a Fase 1 só aceita número fixo".to_string();
-    }
-    Err(r)
+    // Pelo desfecho da tabela, como toda peça: `Cnt:Valid` (no mapeamento) é
+    // "sem regra no tradutor ainda", uma cabeça que o mapeamento nunca viu é
+    // "desconhecida". Um motivo próprio aqui esconderia os dois no ranking.
+    Err(Recusa::sem_regra(peca))
 }
 
 #[cfg(test)]

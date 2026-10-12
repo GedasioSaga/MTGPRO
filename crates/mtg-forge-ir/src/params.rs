@@ -6,10 +6,12 @@
 //! recusa com o nome da peça (`API:DealDamage/ExcessSVar`). É isso que impede a
 //! carta de jogar "quase igual": um parâmetro ignorado em silêncio é exatamente
 //! a regra que a carta faria diferente.
-use crate::recusa::{motivo_conhecido, Recusa};
+use crate::recusa::{desfecho_da_peca, motivo_conhecido, Desfecho, Recusa};
 
 /// Motivo de parâmetro que existe no IR mas que a regra ainda não lê.
 pub const MOTIVO_PARAMETRO: &str = "parâmetro sem regra no tradutor ainda";
+/// Motivo de parâmetro que nenhuma tabela do mapeamento conhece.
+pub const MOTIVO_PARAMETRO_DESCONHECIDO: &str = "parâmetro desconhecido (fora do mapeamento)";
 
 #[derive(Debug)]
 pub struct Params<'a> {
@@ -68,7 +70,11 @@ impl<'a> Params<'a> {
                 continue;
             }
             let peca = format!("{}/{k}", self.peca);
-            let motivo = motivo_conhecido(&peca).unwrap_or(MOTIVO_PARAMETRO).to_string();
+            let motivo = match desfecho_da_peca(&peca) {
+                Desfecho::RecusaConhecida => motivo_conhecido(&peca).unwrap_or(MOTIVO_PARAMETRO_DESCONHECIDO),
+                Desfecho::SemRegraAinda => MOTIVO_PARAMETRO,
+                Desfecho::Desconhecida | Desfecho::Outra => MOTIVO_PARAMETRO_DESCONHECIDO,
+            };
             return Err(Recusa::new(peca, motivo).na_linha(self.linha));
         }
         Ok(())
@@ -129,5 +135,14 @@ mod tests {
         let p = Params::new("API:Draw", vec![("ActivationZone", "Graveyard")], 1).unwrap();
         let r = p.exigir_tudo_consumido().unwrap_err();
         assert_eq!(r.motivo, "ativar de outra zona (cemiterio/mao)");
+    }
+
+    #[test]
+    fn parametro_com_equivalente_e_parametro_desconhecido_se_separam() {
+        // ChangeZone/Origin tem equivalente no IR (status sim no mapeamento).
+        let p = Params::new("API:ChangeZone", vec![("Origin", "Graveyard")], 1).unwrap();
+        assert_eq!(p.exigir_tudo_consumido().unwrap_err().motivo, MOTIVO_PARAMETRO);
+        let p = Params::new("API:Draw", vec![("ParametroInventado", "1")], 1).unwrap();
+        assert_eq!(p.exigir_tudo_consumido().unwrap_err().motivo, MOTIVO_PARAMETRO_DESCONHECIDO);
     }
 }

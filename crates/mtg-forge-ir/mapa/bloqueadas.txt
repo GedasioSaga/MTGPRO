@@ -1,0 +1,4 @@
+# Cartas barradas à mão (plano-tradutor.md §6.4 item 4): achado jogando ou na auditoria cega.
+# O sync recusa a carta pelo Forge mesmo com todas as regras liberadas, com o motivo escrito aqui.
+# Formato: nome<TAB>motivo<TAB>AAAA-MM-DD. Linha com # é comentário; linha malformada é erro.
+# Só nome de carta e motivo escrito por nós: nada do Forge.

@@ -1,0 +1,1 @@
+# Quarentena automática do Java: ainda não varrido (rode mtg-import forge-portao --escrever-liberadas).
