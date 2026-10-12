@@ -41,13 +41,34 @@ uso pessoal, nada do Forge (GPL-3.0) entra no git, scripts em `data/forge/`
   git — os CSVs derivam de scripts GPL do Forge): `medicao.md`,
   `plano-tradutor.md`, `plano-motor-forge.md`, CSVs e scripts `.py`.
   Diagrama da ordem das fontes: `docs/diagrams/fontes-de-carta-com-forge.html`.
-- `data/forge/` = clone esparso do Forge @ `3a025af` (cardsfolder + fontes de
-  forge-core/game/ai/gui), ~47 MB+, fora do git.
+- Clone esparso do Forge @ `3a025af` (cardsfolder + fontes de
+  forge-core/game/ai/gui) em `C:\Users\gedasio.filho\AppData\Local\mtgpro\forge`
+  — FORA do OneDrive (decisão U1, 12/10). O código que ler o Forge usa a
+  variável `MTG_FORGE_DIR` apontando para lá (os planos ainda citam
+  `data/forge`; leia como esse caminho).
+- `data/` limpo em 12/10: as 7 cópias antigas do banco (`r12-base`…`r17`,
+  `catalog.db.antes-do-reparo`, ~707 MB) foram apagadas com aprovação do
+  usuário. A próxima rodada de cartas que precisar de diff nome a nome tira um
+  retrato novo do `catalog.db` antes de começar.
+
+### Decisões tomadas em 12/10 (usuário: "faça o recomendado")
+
+- Lobby: Jogador 1 já vem como "você" (`MatchSetup.tsx`, estado inicial).
+- Tradutor (U1–U7): Forge fora do OneDrive via `MTG_FORGE_DIR`; portão 98% por
+  regra / 97% global / auditoria cega com ≤1 erro em 40; meta da 1ª liberação
+  2.000 cartas (final 3.000); versionar só listas com nome de carta, peça e
+  veredito (`liberadas.txt`, `triagem.tsv`, `recusas.tsv`, `bloqueadas.txt`),
+  nunca texto do Forge; crate `mtg-forge-ir` e `MTG_FORGE_DIR` compartilhado
+  com a ponte; a UI mostra o motivo de recusa do compilador.
+- Ponte (D1–D7): Java em `tools/forge-ponte/` com licença GPL-3.0 só nessa
+  pasta; IA `Default`; prompts do Forge em pt-BR (nomes de carta em inglês);
+  escolha múltipla incremental na Fase 2; pré-aquecer a JVM só se a Fase 0
+  medir subida > 5 s; manter o prazo de 600 s com resposta padrão segura; sem
+  "Desfazer" do Forge por agora.
 
 ### Próximos passos
 
-1. Usuário decide as pendências dos dois planos (U1–U7 do tradutor, D1–D7 da
-   ponte; ver os planos). Recomendações já estão neles.
+1. (Decidido em 12/10 — ver acima.) Começar as duas frentes em paralelo.
 2. Tradutor: Fase 0 (medições) → espinho com um dono (parser + 6 APIs + costura
    no sync + portão N0/N1) → portão completo → 5 frentes em paralelo (worktree).
 3. Ponte Forge: Fase 0 (instalar Maven, compilar forge-core/game/ai/gui, medir

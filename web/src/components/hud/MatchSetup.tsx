@@ -221,10 +221,13 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   const [formatSlug, setFormatSlug] = useState('casual')
   const [seatCount, setSeatCount] = useState(2)
   const [seats, setSeats] = useState<readonly SeatChoice[]>(() =>
-    FALLBACK_DECKS.slice(0, MAX_SEATS).map((deck) => ({
+    FALLBACK_DECKS.slice(0, MAX_SEATS).map((deck, index) => ({
       deck: deck.id,
       bot: 'heuristic' as BotKind,
-      human: false,
+      // O Jogador 1 nasce sendo o usuário (decisão de 12/10/2026, como no
+      // mock): o caso comum é jogar contra a IA, e assistir dois bots continua
+      // a um clique em "Você joga aqui".
+      human: index === 0,
       commander: '',
     })),
   )
