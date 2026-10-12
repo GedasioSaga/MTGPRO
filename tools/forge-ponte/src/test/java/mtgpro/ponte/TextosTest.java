@@ -46,6 +46,19 @@ public class TextosTest {
         // Instrucao desconhecida: em ingles, inteira, sem portugues pendurado.
         assertEquals(Textos.alvo("Naturalize", "Naturalize (3) - x\n\nSelect target artifact or enchantment"),
                 "Select target artifact or enchantment");
+        // Segunda parte da Rabid Bite: depois da instrucao vem "Parent Targeted:[...]" — a
+        // ultima linha nao e a instrucao (achado no roteiro de 12/10/2026).
+        assertEquals(Textos.alvo("Rabid Bite", "Rabid Bite (40) - Rabid Bite deals damage.\n\n"
+                + "Select target creature you don't control\nParent Targeted:[Runeclaw Bear (67)]"),
+                "Escolha a criatura alvo que você não controla para Rabid Bite");
+        // Alvo multiplo: os ja marcados e quantos ainda cabem.
+        assertEquals(Textos.alvo("Arc Lightning", "Arc Lightning (9) - x\n\nSelect any target\nTargeted: \nGrizzly Bears (5)\n"
+                + "(2 more can be targeted)"), "Escolha qualquer alvo para Arc Lightning (cabem mais 2)");
+        // Sem o detalhe da carta: "Carta - Select ..." numa linha so.
+        assertEquals(Textos.alvo("Shock", "Shock (24) - Select any target"), "Escolha qualquer alvo para Shock");
+        // Instrucao propria do script (TgtPrompt sem "Select"): a linha depois do texto da carta.
+        assertEquals(Textos.alvo("X", "X (1) - texto\n\nChoose a creature to sacrifice\nParent Targeted:[Y (2)]"),
+                "Choose a creature to sacrifice");
         // Bordas: sem prompt, sem carta.
         assertEquals(Textos.alvo("Shock", null), "Escolha o alvo de Shock");
         assertEquals(Textos.alvo(null, ""), "Escolha o alvo");

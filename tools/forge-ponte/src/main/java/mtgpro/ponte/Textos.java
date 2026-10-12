@@ -72,6 +72,10 @@ final class Textos {
             regra("^Select target creature or player$", "Escolha a criatura ou jogador alvo"),
             regra("^Select target creature you control$", "Escolha a criatura alvo que você controla"),
             regra("^Select target creature an opponent controls$", "Escolha a criatura alvo de um oponente"),
+            regra("^Select target creature you don't control$", "Escolha a criatura alvo que você não controla"),
+            regra("^Select target attacking creature$", "Escolha a criatura atacante alvo"),
+            regra("^Select target attacking or blocking creature$", "Escolha a criatura atacante ou bloqueadora alvo"),
+            regra("^Select target creature with flying$", "Escolha a criatura alvo com voar"),
             regra("^Select target artifact$", "Escolha o artefato alvo"),
             regra("^Select target enchantment$", "Escolha o encantamento alvo"),
             regra("^Select target land$", "Escolha o terreno alvo"),
@@ -144,16 +148,61 @@ final class Textos {
      * damage to any target.") e o texto da carta, que a mesa ja mostra — fica de fora.
      */
     static String alvo(String nomeDaCarta, String promptDoForge) {
-        final String instrucao = ultimaLinha(promptDoForge);
+        final String instrucao = instrucaoDeAlvo(promptDoForge);
         final String traduzida = linha(instrucao);
         final String nome = nomeDaCarta == null || nomeDaCarta.isBlank() ? null : nomeDaCarta;
+        final String mais = maisAlvos(promptDoForge);
         if (instrucao.isEmpty()) {
-            return nome == null ? "Escolha o alvo" : "Escolha o alvo de " + nome;
+            return (nome == null ? "Escolha o alvo" : "Escolha o alvo de " + nome) + mais;
         }
         if (traduzida.equals(instrucao)) {
             return instrucao; // desconhecida: sai em ingles, inteira
         }
-        return nome == null ? traduzida : traduzida + " para " + nome;
+        return (nome == null ? traduzida : traduzida + " para " + nome) + mais;
+    }
+
+    /** "(2 more can be targeted)": a mesa de alvo multiplo diz quantos ainda cabem. */
+    private static final Pattern MAIS_ALVOS = Pattern.compile("^\\((\\d+) more can be targeted\\)$");
+
+    /**
+     * A instrucao de alvo dentro do texto do {@code InputSelectTargets}: "Carta (id) - texto da
+     * carta", linha em branco, a instrucao ({@code getVTSelection}, quase sempre "Select ..."),
+     * e depois os acompanhamentos — "Targeted:" com os alvos ja marcados, "Parent Targeted:[...]"
+     * (o alvo da parte anterior da magica, como o da Rabid Bite) e "(N more can be targeted)".
+     * Pegar a ULTIMA linha trazia "Parent Targeted:[Runeclaw Bear (67)]" para a tela.
+     */
+    static String instrucaoDeAlvo(String promptDoForge) {
+        final List<String> linhas = new ArrayList<>();
+        if (promptDoForge != null) {
+            for (String l : promptDoForge.replace("\r", "").split("\n")) {
+                if (!l.isBlank()) {
+                    linhas.add(l.trim());
+                }
+            }
+        }
+        for (String l : linhas) {
+            final int i = l.indexOf("Select ");
+            if (i == 0 || (i > 0 && l.startsWith(" - ", i - 3))) {
+                return l.substring(i); // "Select ..." sozinha, ou "Carta - Select ..." sem o detalhe
+            }
+        }
+        if (linhas.size() >= 2) {
+            return linhas.get(1); // instrucao propria do script (TgtPrompt), depois do texto da carta
+        }
+        return linhas.isEmpty() ? "" : linhas.get(0);
+    }
+
+    private static String maisAlvos(String promptDoForge) {
+        if (promptDoForge == null) {
+            return "";
+        }
+        for (String l : promptDoForge.replace("\r", "").split("\n")) {
+            final Matcher m = MAIS_ALVOS.matcher(l.trim());
+            if (m.matches()) {
+                return " (cabem mais " + m.group(1) + ")";
+            }
+        }
+        return "";
     }
 
     /** A pergunta de pagamento: "Pagar {R} para Shock". Sem o custo no texto, o texto do Forge. */
