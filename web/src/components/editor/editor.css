@@ -591,6 +591,201 @@
   color: var(--mod-derrota-texto);
 }
 
+/* Modo Cartas: só a imagem, em grade ------------------------------------------ */
+
+/* Logo abaixo do seletor Lista | Cartas, alinhado com ele: é uma opção dele. */
+.editor-grade-zoom {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 0 16px 12px 18px;
+}
+
+.editor-grade-zoom__rotulo {
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+/*
+ * A rolagem vira contêiner de tamanho só neste modo: é o que deixa a carta
+ * saber a altura visível e nunca passar dela. G no painel de 1280 dá uma
+ * coluna só, e uma carta mais alta que a área obrigaria a rolar dentro dela.
+ */
+.editor-grade-rolagem {
+  container-type: size;
+}
+
+.editor-grade-cartas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--carta-min, 128px), 1fr));
+  gap: 12px 10px;
+  margin: 0;
+  /* Folga para o realce de 1.02 da primeira fileira não ser cortado pela rolagem. */
+  padding: 4px 2px 8px;
+  list-style: none;
+}
+
+.editor-grade-item {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+/*
+ * A casca recorta no raio da carta: a faixa das ações e os selos ficam dentro
+ * da silhueta. O realce de hover mora AQUI, e não no `<li>`, porque o `<li>`
+ * tem a animação de entrada, e o `fill-mode: both` dela seguraria o transform.
+ */
+.editor-grade-casca {
+  position: relative;
+  width: 100%;
+  max-width: calc((100cqh - 12px) * 488 / 680);
+  overflow: hidden;
+  border-radius: var(--mod-raio-carta);
+  box-shadow: 0 6px 14px -6px rgb(0 0 0 / 0.7);
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-grade-casca:has(> .editor-grade-carta:active) {
+  transform: scale(0.97);
+}
+
+/*
+ * Movimento reduzido (do sistema OU da preferência "Movimento: Reduzido", as
+ * mesmas duas fontes de `useMovimentoReduzido`): a carta não cresce nem
+ * encolhe. Só a opacidade das ações continua — ela não desloca nada. Em CSS, e
+ * não por classe vinda do hook, porque a media query acompanha a troca ao vivo.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .editor-grade-casca {
+    transform: none !important;
+  }
+}
+
+html[data-movimento='reduzido'] .editor-grade-casca {
+  transform: none !important;
+}
+
+/* A proporção é reservada antes da imagem chegar: a grade não pula ao carregar. */
+.editor-grade-carta {
+  display: block;
+  width: 100%;
+  aspect-ratio: 488 / 680;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background-color: var(--mod-vidro-forte);
+  cursor: grab;
+  /* A carta desenhada tem camadas com z-index próprio (a barra de P/T); presas
+     aqui dentro, elas não sobem por cima dos selos e das ações. */
+  isolation: isolate;
+}
+
+.editor-grade-carta:active {
+  cursor: grabbing;
+}
+
+/* Por dentro: a casca recorta o que passa da borda. */
+.editor-grade-carta:focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: -2px;
+}
+
+/* A imagem já é 488:680; `cover` só protege de impressão fora do padrão, nunca estica. */
+.editor-grade-carta__imagem {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.editor-grade-copias,
+.editor-grade-sem-regras {
+  pointer-events: none;
+}
+
+.editor-grade-sem-regras {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  padding: 2px 7px;
+  border-radius: var(--mod-raio-pilula);
+  background-color: color-mix(in srgb, var(--mod-fundo) 82%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--editor-aviso) 45%, transparent);
+  color: var(--editor-aviso);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+/* Na imagem, o canto de baixo à esquerda é só o crédito do artista. Na carta
+   desenhada é a barra de P/T que ocupa o pé: o selo desce do título. */
+.editor-grade-casca:has(.mtgc) .editor-grade-sem-regras {
+  top: 17%;
+  bottom: auto;
+}
+
+/*
+ * As ações sobem por cima do pé da carta, sobre um véu escuro. A faixa inteira
+ * deixa o ponteiro passar — clicar no véu é clicar na carta —, e só os botões
+ * pegam o clique, e só quando estão à mostra.
+ */
+.editor-grade-acoes {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  padding: 28px 6px 8px;
+  background-image: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--mod-fundo) 82%, transparent) 35%,
+    transparent
+  );
+  opacity: 0;
+  pointer-events: none;
+  /*
+   * Sumir é na hora; só o aparecer pelo ponteiro esmaece (a duração mora na
+   * regra de hover, lá embaixo — a transição usa a do estado de CHEGADA). Com
+   * saída animada, cruzar a grade deixaria duas faixas acesas ao mesmo tempo,
+   * e o Tab de uma carta para a outra esmaeceria a que ficou para trás.
+   */
+  transition: opacity 0ms ease;
+}
+
+.editor-grade-acoes .editor-acao-linha {
+  border-color: var(--mod-borda-forte);
+  background-color: color-mix(in srgb, var(--mod-fundo) 72%, transparent);
+  color: var(--mod-texto);
+}
+
+/* Pelo teclado as ações aparecem na hora: Tab não espera animação. */
+.editor-grade-casca:has(:focus-visible) .editor-grade-acoes {
+  opacity: 1;
+}
+
+.editor-grade-casca:has(:focus-visible) .editor-grade-acoes .editor-acao-linha {
+  pointer-events: auto;
+}
+
+.editor-grade-casca:has(:focus-visible) .editor-grade-sem-regras {
+  opacity: 0;
+}
+
+/* No P a carta tem ~100 px: três botões de 32 não cabem com o ★. */
+.editor-grade-cartas[data-zoom='p'] .editor-grade-acoes {
+  gap: 4px;
+  padding: 22px 3px 6px;
+}
+
+.editor-grade-cartas[data-zoom='p'] .editor-acao-linha {
+  width: 28px;
+  height: 28px;
+}
+
 /* Paginação ----------------------------------------------------------------- */
 
 .editor-paginacao {
@@ -1014,7 +1209,9 @@
   text-align: center;
 }
 
-.editor-pilha-qtd {
+/* O selo de cópias da grade do catálogo é o mesmo da pilha do baralho. */
+.editor-pilha-qtd,
+.editor-grade-copias {
   position: absolute;
   top: 5px;
   right: 5px;
@@ -1712,6 +1909,21 @@
   .editor-baralho__apagar {
     opacity: 1;
   }
+
+  /* Idem as ações da grade do catálogo; o selo "sem regras" sobe para não
+     ficar embaixo delas. */
+  .editor-grade-acoes {
+    opacity: 1;
+  }
+
+  .editor-grade-acoes .editor-acao-linha {
+    pointer-events: auto;
+  }
+
+  .editor-grade-sem-regras {
+    top: 6px;
+    bottom: auto;
+  }
 }
 
 .editor-baralho--novo {
@@ -1800,6 +2012,38 @@
     border-color: var(--mod-borda-forte);
     background-color: var(--mod-vidro-hover);
     color: var(--mod-texto-forte);
+  }
+
+  /* Grade do catálogo: a carta sob o ponteiro cresce um fio e oferece as
+     ações, com o "+" já aceso como na linha. 1.02 e não mais: o jogador varre
+     a grade inteira, e um salto maior viraria ruído a cada carta cruzada. */
+  .editor-grade-casca:hover {
+    transform: scale(1.02);
+  }
+
+  .editor-grade-casca:hover .editor-grade-acoes {
+    opacity: 1;
+    transition-duration: var(--mod-dur-hover);
+  }
+
+  .editor-grade-casca:hover .editor-grade-acoes .editor-acao-linha {
+    pointer-events: auto;
+  }
+
+  .editor-grade-casca:hover .editor-grade-sem-regras {
+    opacity: 0;
+  }
+
+  .editor-grade-casca:hover .editor-acao-linha--mais {
+    border-color: transparent;
+    background-image: var(--mod-ciano);
+    background-color: var(--mod-ciano-2);
+    box-shadow: var(--mod-brilho-ciano);
+    color: var(--mod-tinta-sobre-ciano);
+  }
+
+  .editor-grade-acoes .editor-acao-linha--texto:hover {
+    background-color: color-mix(in srgb, var(--mod-fundo) 55%, var(--mod-vidro-hover));
   }
 
   .editor-linha-deck:hover {

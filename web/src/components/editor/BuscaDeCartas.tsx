@@ -1,13 +1,15 @@
 import { clsx } from 'clsx'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { CSSProperties, ReactElement } from 'react'
+import type { CSSProperties, MouseEvent, ReactElement } from 'react'
 import type { Transition } from 'motion/react'
 import { fetchCardPage } from '../../net/api'
 import type { CardSummary, ColorMode } from '../../net/api'
 import { Seletor, estiloCascata, useMovimentoReduzido } from '../../design/moderno'
 import type { OpcaoSeletor } from '../../design/moderno'
+import type { CardView } from '../../types/protocol'
 import { COLOR_CHIPS, toCardView } from '../hud/CardBrowser'
+import { Card } from '../card/Card'
 import { CardModal } from '../card/CardModal'
 import { ManaCost } from '../card/ManaCost'
 import { chaveDaCarta } from './deckModel'
@@ -15,6 +17,13 @@ import { TIPO_DECK, aceitaTipo, cargaAtual, encerrarArraste, iniciarArraste } fr
 import type { Zona } from './deckModel'
 import { tintaDaLetraDeMana } from './editorVisual'
 import { Chevron, IconeBusca, IconeFiltros, IconeMais, SetaDireita, SetaEsquerda } from './icones'
+import {
+  LARGURA_MINIMA_DA_CARTA,
+  armazenamentoDoNavegador,
+  gravarVista,
+  lerVista,
+} from './modoDoCatalogo'
+import type { ModoDoCatalogo, VistaDoCatalogo, ZoomDoCatalogo } from './modoDoCatalogo'
 
 /**
  * Resultados por página. Trinta linhas de texto cabem numa coluna de 1080px de
@@ -59,6 +68,17 @@ const RARIDADES: readonly { valor: string; rotulo: string }[] = [
   { valor: 'uncommon', rotulo: 'Incomum' },
   { valor: 'rare', rotulo: 'Rara' },
   { valor: 'mythic', rotulo: 'Mítica' },
+]
+
+const MODOS: readonly OpcaoSeletor<ModoDoCatalogo>[] = [
+  { valor: 'lista', rotulo: 'Lista', dica: 'Denso: nome, custo, tipo e coleção' },
+  { valor: 'cartas', rotulo: 'Cartas', dica: 'Só a imagem da carta, em grade' },
+]
+
+const ZOOMS: readonly OpcaoSeletor<ZoomDoCatalogo>[] = [
+  { valor: 'p', rotulo: 'P', dica: 'Pequeno: mais cartas por linha' },
+  { valor: 'm', rotulo: 'M', dica: 'Médio' },
+  { valor: 'g', rotulo: 'G', dica: 'Grande: dá para ler a carta' },
 ]
 
 /** `--mod-ease-out` da base. */
@@ -152,6 +172,21 @@ export function BuscaDeCartas({
 
   /** Índice da carta aberta no painel; `null` = painel fechado. */
   const [aberta, setAberta] = useState<number | null>(null)
+
+  /** Lista ou cartas, e o zoom da grade. Lida uma vez, na montagem. */
+  const [vista, setVista] = useState<VistaDoCatalogo>(() => lerVista(armazenamentoDoNavegador()))
+  /**
+   * Trocar de modo remonta os itens, e a cascata da primeira página tocaria de
+   * novo a cada troca. A troca é instantânea, como Lista ↔ Grade no baralho:
+   * vem também das setas do seletor, e ação de teclado não anima.
+   */
+  const [trocouDeModo, setTrocouDeModo] = useState(false)
+
+  function mudarVista(nova: VistaDoCatalogo): void {
+    setVista(nova)
+    // Falhar ao gravar não é erro de tela: a escolha vale até recarregar.
+    gravarVista(armazenamentoDoNavegador(), nova)
+  }
 
   // O painel recebe a PÁGINA inteira, não a carta clicada. É o que lhe dá a
   // navegação `‹ 3/30 ›` e a tira de outros resultados de graça — e foi
@@ -276,7 +311,7 @@ export function BuscaDeCartas({
 
   const pagina = Math.floor(offset / POR_PAGINA) + 1
   const paginas = Math.max(1, Math.ceil(total / POR_PAGINA))
-  const cascata = cargas === 1
+  const cascata = cargas === 1 && !trocouDeModo
 
   return (
     <section
@@ -314,7 +349,37 @@ export function BuscaDeCartas({
         <span className="editor-painel__conta">
           {carregando ? 'buscando…' : `${total.toLocaleString('pt-BR')} resultado(s)`}
         </span>
+        <Seletor
+          rotulo="Como ver o catálogo"
+          opcoes={MODOS}
+          valor={vista.modo}
+          onEscolher={(modo) => {
+            setTrocouDeModo(true)
+            mudarVista({ ...vista, modo })
+          }}
+          compacto
+          className="editor-painel__direita"
+        />
       </header>
+
+      {/* Faixa própria, e não no topo: os dois seletores lado a lado não cabem
+          com "N resultado(s)" no painel de 1280 a 1600 sem cortar a contagem.
+          Fica logo abaixo do seletor de modo porque é uma opção dele. */}
+      {vista.modo === 'cartas' ? (
+        <div className="editor-grade-zoom">
+          <span className="editor-grade-zoom__rotulo" id="editor-grade-zoom-rotulo">
+            Tamanho
+          </span>
+          <Seletor
+            rotulo="Tamanho das cartas"
+            aria-labelledby="editor-grade-zoom-rotulo"
+            opcoes={ZOOMS}
+            valor={vista.zoom}
+            onEscolher={(zoom) => mudarVista({ ...vista, zoom })}
+            compacto
+          />
+        </div>
+      ) : null}
 
       <div className="editor-catalogo__controles">
         <div className="editor-catalogo__busca">
@@ -537,7 +602,13 @@ export function BuscaDeCartas({
         </AnimatePresence>
       </div>
 
-      <div className="editor-rolagem editor-catalogo__resultados" data-testid="editor-resultados">
+      <div
+        className={clsx(
+          'editor-rolagem editor-catalogo__resultados',
+          vista.modo === 'cartas' && 'editor-grade-rolagem',
+        )}
+        data-testid="editor-resultados"
+      >
         {erro !== null ? (
           <p className="editor-aviso-lista editor-aviso-lista--erro" role="alert">
             Não deu para consultar o catálogo: {erro}. O <code>mtg-server</code> está no ar?
@@ -551,14 +622,36 @@ export function BuscaDeCartas({
               </button>
             ) : null}
           </div>
+        ) : vista.modo === 'cartas' ? (
+          <ul
+            className="editor-grade-cartas"
+            data-zoom={vista.zoom}
+            style={{ '--carta-min': `${LARGURA_MINIMA_DA_CARTA[vista.zoom]}px` } as CSSProperties}
+            aria-busy={carregando}
+          >
+            {itens.map((carta, indice) => {
+              const chave = chaveDaCarta(carta.oracleId, carta.name)
+              return (
+                <CartaDaGrade
+                  key={chave}
+                  carta={carta}
+                  view={views[indice]}
+                  copias={copiasDe(chave)}
+                  permiteComandante={permiteComandante}
+                  onAdicionar={onAdicionar}
+                  onAbrir={() => setAberta(indice)}
+                  onPrevia={previa}
+                  cascata={cascata}
+                  indice={indice}
+                />
+              )
+            })}
+          </ul>
         ) : (
           <ul className="editor-resultados" aria-busy={carregando}>
             {itens.map((carta, indice) => {
               const chave = chaveDaCarta(carta.oracleId, carta.name)
               const copias = copiasDe(chave)
-              const lendaria =
-                carta.typeLine.toLowerCase().includes('legendary') &&
-                carta.typeLine.toLowerCase().includes('creature')
               return (
                 <li
                   key={chave}
@@ -624,52 +717,12 @@ export function BuscaDeCartas({
                     </div>
                   </div>
 
-                  <div className="editor-linha-busca__acoes">
-                    <button
-                      type="button"
-                      title="Adicionar ao deck principal"
-                      aria-label={`Adicionar ${carta.name} ao deck principal`}
-                      onClick={(e) => {
-                        // Sem isto, somar ao deck abriria o painel junto:
-                        // o clique do botao sobe para a linha, que e o gatilho.
-                        e.stopPropagation()
-                        onAdicionar(carta, 'principal')
-                      }}
-                      className="editor-acao-linha editor-acao-linha--mais mod-pressionavel"
-                    >
-                      <IconeMais />
-                    </button>
-                    <button
-                      type="button"
-                      title="Adicionar à reserva"
-                      aria-label={`Adicionar ${carta.name} à reserva`}
-                      onClick={(e) => {
-                        // Sem isto, somar ao deck abriria o painel junto:
-                        // o clique do botao sobe para a linha, que e o gatilho.
-                        e.stopPropagation()
-                        onAdicionar(carta, 'reserva')
-                      }}
-                      className="editor-acao-linha editor-acao-linha--texto mod-pressionavel"
-                    >
-                      SB
-                    </button>
-                    {permiteComandante && lendaria ? (
-                      <button
-                        type="button"
-                        title="Tornar comandante"
-                        aria-label={`Tornar ${carta.name} o comandante`}
-                        onClick={(e) => {
-                          // Sem isto, somar ao deck abriria o painel junto:
-                          // o clique do botao sobe para a linha, que e o gatilho.
-                          e.stopPropagation()
-                          onAdicionar(carta, 'comandante')
-                        }}
-                        className="editor-acao-linha editor-acao-linha--texto mod-pressionavel"
-                      >
-                        ★
-                      </button>
-                    ) : null}
-                  </div>
+                  <AcoesDaCarta
+                    carta={carta}
+                    permiteComandante={permiteComandante}
+                    onAdicionar={onAdicionar}
+                    className="editor-linha-busca__acoes"
+                  />
                 </li>
               )
             })}
@@ -717,5 +770,167 @@ export function BuscaDeCartas({
         />
       ) : null}
     </section>
+  )
+}
+
+interface AcoesDaCartaProps {
+  carta: CardSummary
+  permiteComandante: boolean
+  onAdicionar: (carta: CardSummary, zona: Zona) => void
+  className: string
+}
+
+/**
+ * `+`, `SB` e `★` de uma carta do catálogo: os mesmos na linha da lista e por
+ * cima da carta na grade. O `★` só existe no Commander e só para criatura
+ * lendária — oferecê-lo para outra carta seria um botão que o formato recusa.
+ */
+function AcoesDaCarta({ carta, permiteComandante, onAdicionar, className }: AcoesDaCartaProps): ReactElement {
+  const tipo = carta.typeLine.toLowerCase()
+  const lendaria = tipo.includes('legendary') && tipo.includes('creature')
+
+  function adicionar(evento: MouseEvent, zona: Zona): void {
+    // Sem isto, somar ao deck abriria o painel junto: na lista o clique do
+    // botao sobe para a linha, que e o gatilho da ficha.
+    evento.stopPropagation()
+    onAdicionar(carta, zona)
+  }
+
+  return (
+    <div className={className}>
+      <button
+        type="button"
+        title="Adicionar ao deck principal"
+        aria-label={`Adicionar ${carta.name} ao deck principal`}
+        onClick={(e) => adicionar(e, 'principal')}
+        className="editor-acao-linha editor-acao-linha--mais mod-pressionavel"
+      >
+        <IconeMais />
+      </button>
+      <button
+        type="button"
+        title="Adicionar à reserva"
+        aria-label={`Adicionar ${carta.name} à reserva`}
+        onClick={(e) => adicionar(e, 'reserva')}
+        className="editor-acao-linha editor-acao-linha--texto mod-pressionavel"
+      >
+        SB
+      </button>
+      {permiteComandante && lendaria ? (
+        <button
+          type="button"
+          title="Tornar comandante"
+          aria-label={`Tornar ${carta.name} o comandante`}
+          onClick={(e) => adicionar(e, 'comandante')}
+          className="editor-acao-linha editor-acao-linha--texto mod-pressionavel"
+        >
+          ★
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+interface CartaDaGradeProps {
+  carta: CardSummary
+  /** A mesma `CardView` que a ficha recebe; desenha a carta que não tem imagem. */
+  view: CardView | undefined
+  copias: number
+  permiteComandante: boolean
+  onAdicionar: (carta: CardSummary, zona: Zona) => void
+  onAbrir: () => void
+  onPrevia: (carta: CardSummary | null) => void
+  cascata: boolean
+  indice: number
+}
+
+/**
+ * Uma carta do modo Cartas: só a imagem inteira, e os mesmos gatilhos da linha.
+ *
+ * A carta é um `<button>` de verdade (clique, Enter e Espaço abrem a ficha) e as
+ * ações ficam AO LADO dele, não dentro: botão dentro de botão é interativo
+ * aninhado, que o leitor de tela lê como um controle só. Por isso a prévia mora
+ * no `<li>` — passar do corpo da carta para o `+` não pode apagar a prévia.
+ */
+function CartaDaGrade({
+  carta,
+  view,
+  copias,
+  permiteComandante,
+  onAdicionar,
+  onAbrir,
+  onPrevia,
+  cascata,
+  indice,
+}: CartaDaGradeProps): ReactElement {
+  // Imagem que falha ao carregar (sem rede, CDN fora do ar) vira o mesmo
+  // desenho da carta sem imagem, e não o ícone de imagem quebrada.
+  const [imagemFalhou, setImagemFalhou] = useState(false)
+  const imagem = imagemFalhou ? null : carta.imageNormal
+  const rotulo = [
+    `Ver ${carta.name} em detalhe`,
+    copias > 0 ? `${copias} no deck` : null,
+    carta.playable ? null : 'sem regras',
+  ]
+    .filter((parte) => parte !== null)
+    .join(', ')
+
+  return (
+    <li
+      className={clsx('editor-grade-item', cascata && 'mod-entrada')}
+      style={cascata ? estiloCascata(indice) : undefined}
+      onMouseEnter={() => onPrevia(carta)}
+      onMouseLeave={() => onPrevia(null)}
+      // Foco também dispara a prévia: quem navega por teclado vê a mesma coisa
+      // que quem navega pelo mouse. Andar do corpo da carta para o `+` dela não
+      // é sair da carta.
+      onFocus={() => onPrevia(carta)}
+      onBlur={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+        onPrevia(null)
+      }}
+    >
+      <div className="editor-grade-casca">
+        <button
+          type="button"
+          aria-label={rotulo}
+          onClick={onAbrir}
+          draggable
+          onDragStart={(e) => iniciarArraste(e, { origem: 'catalogo', carta })}
+          onDragEnd={encerrarArraste}
+          className="editor-grade-carta"
+        >
+          {imagem !== null ? (
+            <img
+              src={imagem}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              onError={() => setImagemFalhou(true)}
+              className="editor-grade-carta__imagem"
+            />
+          ) : view !== undefined ? (
+            <Card card={view} size="small" fill detailOnHover={false} />
+          ) : null}
+        </button>
+        {copias > 0 ? (
+          <span className="editor-grade-copias" aria-hidden="true">
+            {copias}x
+          </span>
+        ) : null}
+        {carta.playable ? null : (
+          <span className="editor-grade-sem-regras" aria-hidden="true">
+            sem regras
+          </span>
+        )}
+        <AcoesDaCarta
+          carta={carta}
+          permiteComandante={permiteComandante}
+          onAdicionar={onAdicionar}
+          className="editor-grade-acoes"
+        />
+      </div>
+    </li>
   )
 }
