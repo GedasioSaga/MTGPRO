@@ -77,7 +77,11 @@ public final class Principal {
         final long tInit = System.currentTimeMillis();
         FModel.initialize(null, prefs -> {
             // Secao 4.5 do plano: preferencias fixadas no perfil isolado.
-            prefs.setPref(FPref.UI_LANGUAGE, "pt-BR");
+            // en-US, e nao pt-BR: em pt-BR o Forge traduz o NOME das cartas nas perguntas
+            // ("Mogg Fanatico") e a mesa mostra o nome do view, em ingles ("Mogg Fanatic") —
+            // a pergunta saia misturando as duas linguas. O portugues das perguntas e da
+            // ponte (Textos), com o nome da carta em ingles, como o motor MTGPRO faz.
+            prefs.setPref(FPref.UI_LANGUAGE, "en-US");
             prefs.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
             prefs.setPref(FPref.DECKGEN_CARDBASED, false);
             prefs.setPref(FPref.YIELD_AUTO_PASS_NO_ACTIONS, true);

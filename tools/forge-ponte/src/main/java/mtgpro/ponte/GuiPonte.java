@@ -74,13 +74,20 @@ public final class GuiPonte extends AbstractGuiGame {
     private final Runnable antesDePerguntar;
     private final Cobertura cobertura;
     private final Entradas entradas;
+    private final Paradas paradas;
 
     private volatile String prompt = "";
     private volatile Botoes botoes = Botoes.NENHUM;
     private final List<CardView> selecionaveis = Collections.synchronizedList(new ArrayList<>());
+    /**
+     * O ultimo Input que a ponte respondeu sozinha. Se o MESMO Input continuar aberto depois
+     * disso, a resposta sozinha nao o fechou, e repeti-la seria um laco sem fim: a pergunta
+     * vai ao humano.
+     */
+    private Input respondidoSozinho;
 
     GuiPonte(PlayerControllerHuman controlador, Game jogo, Player humano, Assentos assentos,
-             Perguntas perguntas, Runnable antesDePerguntar, Cobertura cobertura) {
+             Perguntas perguntas, Runnable antesDePerguntar, Cobertura cobertura, Paradas paradas) {
         this.controlador = controlador;
         this.jogo = jogo;
         this.assentos = assentos;
@@ -88,6 +95,7 @@ public final class GuiPonte extends AbstractGuiGame {
         this.perguntas = perguntas;
         this.antesDePerguntar = antesDePerguntar;
         this.cobertura = cobertura;
+        this.paradas = paradas;
         this.entradas = new Entradas(jogo, humano, assentos, this, cobertura);
     }
 
@@ -141,13 +149,39 @@ public final class GuiPonte extends AbstractGuiGame {
             if (feito.getCount() == 0 || acabou()) {
                 return;
             }
-            final Cardapio c = entradas.montar(inputAberto());
+            final Input aberto = inputAberto();
+            final Cardapio c = entradas.montar(aberto);
             if (c == null || c.vazio()) {
                 feito.await(SEM_PERGUNTA_MS, TimeUnit.MILLISECONDS);
                 continue;
             }
+            if (aberto != respondidoSozinho && Cardapio.seguirSozinho(c, paradaArmadaAgora())) {
+                respondidoSozinho = aberto;
+                if (aplicarSozinho(c, feito)) {
+                    continue;
+                }
+            }
             perguntarEAplicar(c, feito);
         }
+    }
+
+    /** O passo em que o jogo esta agora tem parada armada pela mesa ({@code armStop}). */
+    private boolean paradaArmadaAgora() {
+        final PhaseType fase = jogo.getPhaseHandler().getPhase();
+        return fase != null && paradas.armada(Tradutor.passo(fase));
+    }
+
+    /**
+     * A opcao unica, sem perguntar (ver {@link Cardapio#seguirSozinho}). Devolve {@code false}
+     * quando o proprio Forge recusou o clique: ai a pergunta vai ao humano, que ve o porque.
+     */
+    private boolean aplicarSozinho(Cardapio c, CountDownLatch feito) throws InterruptedException {
+        final boolean[] aceito = {true};
+        final Cardapio.Acao acao = c.acoes.get(0);
+        FThreads.invokeInEdtAndWait(() -> aceito[0] = acao.executar());
+        feito.await(c.assincronas.contains(0) ? ASSENTAR_ASSINCRONO_MS : ASSENTAR_MS, TimeUnit.MILLISECONDS);
+        cobertura.traduziu("seguiu sozinho: " + c.tipo);
+        return aceito[0] || feito.getCount() == 0;
     }
 
     private void perguntarEAplicar(Cardapio c, CountDownLatch feito) throws InterruptedException {
@@ -223,10 +257,13 @@ public final class GuiPonte extends AbstractGuiGame {
     // Modo dialogo
     // -----------------------------------------------------------------------
 
-    /** Uma pergunta de dialogo; devolve o indice escolhido (padrao no prazo ou no fim). */
+    /**
+     * Uma pergunta de dialogo; devolve o indice escolhido (padrao no prazo ou no fim). O texto
+     * do Forge (en-US) passa por {@link Textos#traduzir}: linha conhecida sai em portugues.
+     */
     private int perguntar(String texto, String tipo, List<Opcao> opcoes, int padrao, boolean[] estourou) {
         antesDePerguntar.run();
-        final Perguntas.Aberta a = perguntas.abrir(assento, limpar(texto), tipo, opcoes, padrao);
+        final Perguntas.Aberta a = perguntas.abrir(assento, Textos.traduzir(texto), tipo, opcoes, padrao);
         try {
             final Comando r = a.esperar(this::acabou);
             if (r instanceof Comando.Resposta resp) {
@@ -390,7 +427,7 @@ public final class GuiPonte extends AbstractGuiGame {
             nomes.add(rotuloDe(t));
         }
         cobertura.traduziu("revelar->notice");
-        avisar(limpar(message) + ": " + String.join(", ", nomes));
+        avisar(Textos.traduzir(message).replace('\n', ' ') + ": " + String.join(", ", nomes));
     }
 
     @Override
@@ -424,7 +461,7 @@ public final class GuiPonte extends AbstractGuiGame {
             for (int i = 0; i < restantes.size(); i++) {
                 opcoes.add(opcaoDe(i, restantes.get(i), null));
             }
-            final int i = perguntar(limpar(title) + " — qual vai em " + k + "º?", "order", opcoes, 0, estourou);
+            final int i = perguntar(Textos.traduzir(title) + " — qual vai em " + k + "º?", "order", opcoes, 0, estourou);
             if (estourou[0]) {
                 break;
             }
@@ -466,7 +503,7 @@ public final class GuiPonte extends AbstractGuiGame {
                 faixas.add(new int[] {(int) a, b});
                 opcoes.add(Opcao.simples(opcoes.size(), a + " a " + b));
             }
-            final int i = perguntar(limpar(message) + " (faixa)", "number", opcoes, 0, null);
+            final int i = perguntar(Textos.traduzir(message) + " (faixa)", "number", opcoes, 0, null);
             lo = faixas.get(i)[0];
             hi = faixas.get(i)[1];
         }
@@ -498,8 +535,9 @@ public final class GuiPonte extends AbstractGuiGame {
         final List<String> rotulos = options == null || options.size() < 2 ? List.of("Sim", "Não") : options;
         final List<Opcao> opcoes = new ArrayList<>();
         for (String r : rotulos) {
-            opcoes.add(c == null ? Opcao.simples(opcoes.size(), r)
-                    : new Opcao(opcoes.size(), r, List.of((long) c.getId()), List.of()));
+            final String rotulo = Textos.botao(r);
+            opcoes.add(c == null ? Opcao.simples(opcoes.size(), rotulo)
+                    : new Opcao(opcoes.size(), rotulo, List.of((long) c.getId()), List.of()));
         }
         cobertura.traduziu("confirmar");
         return perguntar(question, "confirm", opcoes, 1, null) == 0; // opcional = nao
@@ -519,7 +557,7 @@ public final class GuiPonte extends AbstractGuiGame {
         }
         final List<Opcao> opcoes = new ArrayList<>();
         for (String o : options) {
-            opcoes.add(Opcao.simples(opcoes.size(), o));
+            opcoes.add(Opcao.simples(opcoes.size(), Textos.botao(o)));
         }
         cobertura.traduziu("opcao");
         return perguntar(message, "pickOne", opcoes, Math.max(0, Math.min(defaultOption, options.size() - 1)), null);
@@ -536,7 +574,7 @@ public final class GuiPonte extends AbstractGuiGame {
             return String.valueOf(getInteger(message, 0, CORTE_SEM_TETO, false));
         }
         if (cobertura.naoTraduziu("texto livre")) {
-            avisar("o Forge pediu texto livre (" + limpar(message) + "), que a ponte ainda não traduz; usei o padrão");
+            avisar("o Forge pediu texto livre (" + Textos.traduzir(message) + "), que a ponte ainda não traduz; usei o padrão");
         }
         return initialInput;
     }
@@ -629,7 +667,7 @@ public final class GuiPonte extends AbstractGuiGame {
                                              final Iterable<CardView> manipulable, final boolean toTop,
                                              final boolean toBottom, final boolean toAnywhere) {
         if (cobertura.naoTraduziu("reorganizar cartas")) {
-            avisar("o Forge pediu para reorganizar cartas (" + limpar(title) + "), que a ponte ainda nao traduz; mantive a ordem");
+            avisar("o Forge pediu para reorganizar cartas (" + Textos.traduzir(title) + "), que a ponte ainda nao traduz; mantive a ordem");
         }
         final List<CardView> out = new ArrayList<>();
         cards.forEach(out::add);
@@ -643,22 +681,23 @@ public final class GuiPonte extends AbstractGuiGame {
 
     @Override
     public void message(final String message, final String title) {
-        avisar(limpar(message));
+        avisar(Textos.traduzir(message));
     }
 
     @Override
     public void showErrorDialog(final String message, final String title) {
-        avisar(limpar(message));
+        avisar(Textos.traduzir(message));
     }
 
-    /** Paradas por passo sao a Fase 3 ({@code armStop}); ate la, para em toda prioridade com acao. */
+    /**
+     * Nunca pula a fase pelo Forge: quem decide se uma prioridade vira pergunta e a propria
+     * ponte, em {@link #awaitInput} ({@link Cardapio#seguirSozinho} com as {@link Paradas}).
+     * Pular aqui calaria tambem o passo em que o jogador TEM o que jogar, que o Forge so
+     * descobre depois de montar o Input.
+     */
     @Override
     public boolean isUiSetToSkipPhase(final PlayerView playerTurn, final PhaseType phase) {
         return false;
-    }
-
-    private static String limpar(String s) {
-        return s == null ? "" : s.replace("\r", "").trim();
     }
 
     // -----------------------------------------------------------------------

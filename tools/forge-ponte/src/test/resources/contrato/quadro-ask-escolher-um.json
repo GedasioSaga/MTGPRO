@@ -2,12 +2,12 @@
   "type": "ask",
   "seq": 44,
   "player": 0,
-  "prompt": "Você (Izzet) ativou Amuleto Izzet - Escolha um modo",
+  "prompt": "Você (Izzet) ativou Izzet Charm — escolha um modo",
   "kind": "pickOne",
   "options": [
     {
       "index": 0,
-      "label": "Amuleto Izzet deals 2 damage to target creature.",
+      "label": "Izzet Charm deals 2 damage to target creature.",
       "objects": [
         32
       ],

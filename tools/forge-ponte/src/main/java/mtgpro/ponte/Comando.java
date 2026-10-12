@@ -19,7 +19,7 @@ import java.util.Map;
  *   <li>{@code answer} {@code {seq, index}} — {@code choice} e sinonimo (nome do plano);</li>
  *   <li>{@code attack} {@code {seq, assignments:[[objectId, {"Player":1}], ...]}};</li>
  *   <li>{@code block} {@code {seq, assignments:[[bloqueador, atacante], ...]}};</li>
- *   <li>{@code concede}; {@code armStop} {@code {step, armed}} (guardado, efeito na Fase 3).</li>
+ *   <li>{@code concede}; {@code armStop} {@code {step, armed}} (a ponte pergunta nesse passo mesmo so com "Passar": {@link Paradas}).</li>
  * </ul>
  */
 public sealed interface Comando {

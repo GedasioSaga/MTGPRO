@@ -50,6 +50,8 @@ final class Partida {
     private final PedidoDePartida pedido;
     private final Perguntas perguntas;
     private final Cobertura cobertura = new Cobertura();
+    /** Existe desde o {@code start}: um {@code armStop} pode chegar antes do jogo montar. */
+    private final Paradas paradas = new Paradas();
     private volatile PlayerControllerHuman humano;
 
     Partida(Fio fio, PedidoDePartida pedido, Perguntas perguntas) {
@@ -78,6 +80,10 @@ final class Partida {
 
     Cobertura cobertura() {
         return cobertura;
+    }
+
+    Paradas paradas() {
+        return paradas;
     }
 
     /** Desistencia do humano: fecha as perguntas abertas e concede na {@code ponte-edt}, como a tela do Forge. */
@@ -176,7 +182,8 @@ final class Partida {
     private void ligarHumano(Game jogo, Assentos assentos, OuvinteDePartida ouvinte) {
         for (Player p : jogo.getPlayers()) {
             if (p.getController() instanceof PlayerControllerHuman h) {
-                final GuiPonte gui = new GuiPonte(h, jogo, p, assentos, perguntas, ouvinte::prepararPergunta, cobertura);
+                final GuiPonte gui = new GuiPonte(h, jogo, p, assentos, perguntas, ouvinte::prepararPergunta, cobertura,
+                        paradas);
                 h.setGui(gui);
                 gui.setGameView(null);
                 gui.setGameView(jogo.getView());
