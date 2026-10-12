@@ -451,6 +451,10 @@
  */
 .forgeLog {
   position: relative;
+  /* O `z-index` do marco grudado e do atalho de linhas novas fica DENTRO do
+     painel: sem isto o marco passava por cima do menu "+N" do dock, que
+     abre sobre o corpo da célula. */
+  isolation: isolate;
   container: forgeLog / inline-size;
 }
 

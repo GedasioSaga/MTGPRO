@@ -121,6 +121,40 @@ export function permanentCounts(view: GameView | null, seatCount: number): numbe
   return Array.from({ length: seatCount }, (_, seat) => view?.battlefield[seat]?.length ?? 0)
 }
 
+/** A vida de cada assento no FIM de cada turno — um ponto por turno no gráfico. */
+export interface LifeByTurn {
+  turns: number[]
+  /** `lives[assento][i]` é a vida do assento ao fim de `turns[i]`. */
+  lives: number[][]
+}
+
+/**
+ * Um ponto por turno, do primeiro turno amostrado até `currentTurn`. As
+ * amostras chegam uma por mudança de vida, várias num mesmo turno; o gráfico
+ * "por turno" lê só o valor com que cada turno terminou. Turno sem mudança
+ * repete o anterior — a linha fica reta, que é o que aconteceu.
+ */
+export function lifeByTurn(samples: LifeSample[], seatCount: number, currentTurn: number): LifeByTurn {
+  const lives: number[][] = Array.from({ length: seatCount }, () => [])
+  if (samples.length === 0) return { turns: [], lives }
+  const first = samples[0].turn
+  const last = Math.max(currentTurn, samples[samples.length - 1].turn)
+  const turns: number[] = []
+  let cursor = 0
+  for (let turn = first; turn <= last; turn += 1) {
+    while (cursor + 1 < samples.length && samples[cursor + 1].turn <= turn) cursor += 1
+    turns.push(turn)
+    for (let seat = 0; seat < seatCount; seat += 1) lives[seat].push(samples[cursor].life[seat] ?? 0)
+  }
+  return { turns, lives }
+}
+
+/** Dano causado por cada assento num turno; zeros quando ninguém causou. */
+export function damageInTurn(damage: TurnDamage[], turn: number, seatCount: number): number[] {
+  const entry = damage.find((d) => d.turn === turn)
+  return Array.from({ length: seatCount }, (_, seat) => entry?.dealt[seat] ?? 0)
+}
+
 export function damageTotals(damage: TurnDamage[], seatCount: number): number[] {
   return damage.reduce<number[]>(
     (acc, entry) => acc.map((value, seat) => value + (entry.dealt[seat] ?? 0)),
