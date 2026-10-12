@@ -31,7 +31,7 @@ import type { CellRect, DockCell, DockLayout, DocId } from '../layout'
 import { layoutIsSound } from '../layout'
 import { DOCK, MESA } from '../skin'
 import type { DockRenderer } from '../types'
-import { areaDoCorpo, recorteDaAba } from './peleDaCelula'
+import { areaDoCorpo } from './peleDaCelula'
 import {
   activateTab,
   cellPixelRect,
@@ -613,7 +613,6 @@ function DockCellView({
           cell={cell}
           title={title}
           dimmedDocs={dimmedDocs}
-          reduced={reduced}
           onActivate={onActivate}
           onTabPointerDown={onTabPointerDown}
           onGripPointerDown={onGripPointerDown}
@@ -672,25 +671,15 @@ interface DockHeadProps {
   cell: DockCell
   title: (id: DocId) => string
   dimmedDocs: ReadonlySet<DocId>
-  reduced: boolean
   onActivate: (cellId: string, doc: DocId) => void
   onTabPointerDown: (cellId: string, doc: DocId, e: ReactPointerEvent<HTMLButtonElement>) => void
   onGripPointerDown: (cellId: string, e: ReactPointerEvent<HTMLDivElement>) => void
 }
 
-/** Posição da aba ativa e largura da fileira — o que `recorteDaAba` precisa. */
-interface MedidaDaAba {
-  left: number
-  width: number
-  fileira: number
-}
-
-function DockHead({ cell, title, dimmedDocs, reduced, onActivate, onTabPointerDown, onGripPointerDown }: DockHeadProps) {
+function DockHead({ cell, title, dimmedDocs, onActivate, onTabPointerDown, onGripPointerDown }: DockHeadProps) {
   const headerRef = useRef<HTMLDivElement | null>(null)
-  const tabsRef = useRef<HTMLDivElement | null>(null)
   const tabRefs = useRef<Map<DocId, HTMLButtonElement>>(new Map())
   const [visibleDocs, setVisibleDocs] = useState<ReadonlySet<DocId>>(() => new Set(cell.docs))
-  const [indicator, setIndicator] = useState<MedidaDaAba | null>(null)
 
   const docsKey = cell.docs.join('|')
 
@@ -724,14 +713,6 @@ function DockHead({ cell, title, dimmedDocs, reduced, onActivate, onTabPointerDo
         }
       }
       setVisibleDocs(visible)
-
-      const activeBtn = tabRefs.current.get(cell.active)
-      const fileira = tabsRef.current
-      setIndicator(
-        activeBtn && fileira
-          ? { left: activeBtn.offsetLeft, width: activeBtn.offsetWidth, fileira: fileira.clientWidth }
-          : null,
-      )
     }
 
     recompute()
@@ -748,18 +729,9 @@ function DockHead({ cell, title, dimmedDocs, reduced, onActivate, onTabPointerDo
   return (
     <div className="dock-head" ref={headerRef}>
       <div className="dock-head__grip" onPointerDown={(e) => onGripPointerDown(cell.id, e)} aria-hidden="true" />
-      <div className="dock-head__tabs" ref={tabsRef}>
-        {/* Realce recortado, não reposicionado: animar `left`/`width` refazia
-            layout a cada quadro da troca de aba; o recorte só repinta. Nasce
-            no lugar (`initial={false}`) e só desliza quando a aba muda. */}
-        {indicator ? (
-          <motion.div
-            className="dock-head__indicator"
-            initial={false}
-            animate={{ clipPath: recorteDaAba(indicator, indicator.fileira) }}
-            transition={{ duration: reduced ? 0 : DUR_TAB, ease: EASE_OUT }}
-          />
-        ) : null}
+      <div className="dock-head__tabs">
+        {/* O realce da aba ativa é o `::before` de cada aba, trocado por
+            opacidade (`dock.css`): na mesa só `transform`/`opacity` animam. */}
         {cell.docs
           .filter((d) => visibleDocs.has(d))
           .map((doc) => (

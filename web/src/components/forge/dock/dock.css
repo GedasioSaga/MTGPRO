@@ -162,22 +162,6 @@
   padding-left: var(--dock-tab-padding);
 }
 
-/*
- * O realce da aba ativa: cobre a fileira inteira e é RECORTADO até a pílula
- * da aba (`recorteDaAba`, `peleDaCelula.ts`). Trocar de aba anima só o
- * recorte — repinta, não refaz layout. Fica atrás das abas (`z-index: 0`), e
- * a aba ativa não pinta fundo próprio, senão o deslize sumiria embaixo dela.
- */
-.dock-head__indicator {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background-color: rgb(63 201 239 / 0.16);
-  box-shadow: inset 0 0 0 1px rgb(63 201 239 / 0.28);
-  border-radius: var(--mod-raio-pilula);
-  pointer-events: none;
-}
-
 /* Bloco, não flex: só assim um nome de baralho longo demais para a célula
    termina em reticências em vez de ser cortado no meio de uma letra. A
    altura fecha com a do Forge: 2 x `--dock-tab-inset-y` + 16 = `HEAD_H`. */
@@ -201,12 +185,36 @@
   line-height: 16px;
   white-space: nowrap;
   cursor: pointer;
-  /* Sem transição de cor: na mesa só transform/opacity animam, e a troca de
-     cor junto do recorte que desliza já é instantânea aos olhos. */
+  /* Sem transição de cor: na mesa só transform/opacity animam. A cor do
+     texto troca seca; quem suaviza a troca é a pílula abaixo. */
+}
+
+/*
+ * A pílula da aba ativa: cada aba carrega a sua, e trocar de aba é uma acende
+ * enquanto a outra apaga, só por `opacity`. Antes era um realce único que
+ * deslizava por `clip-path` — repintava a fileira a cada quadro, e na mesa só
+ * `transform`/`opacity` animam. `z-index: -1` dentro do contexto da própria
+ * aba (`z-index: 1` acima): fica atrás do texto, nunca atrás da cabeça.
+ */
+.dock-tab::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-color: rgb(63 201 239 / 0.16);
+  box-shadow: inset 0 0 0 1px rgb(63 201 239 / 0.28);
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+  pointer-events: none;
 }
 
 .dock-tab--active {
   color: var(--mod-texto-forte);
+}
+
+.dock-tab--active::before {
+  opacity: 1;
 }
 
 @media (hover: hover) and (pointer: fine) {

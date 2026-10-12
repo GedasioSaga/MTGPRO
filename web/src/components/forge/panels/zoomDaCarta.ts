@@ -31,3 +31,14 @@ export function zoomAposRoda(atual: number, deltaY: number, larguraBase: number)
   const proposto = atual - deltaY * SENSIBILIDADE_RODA
   return Math.min(zoomMaximo(larguraBase), Math.max(ZOOM_MINIMO, proposto))
 }
+
+/**
+ * O zoom depois de o palco mudar de tamanho. O teto depende da largura
+ * desenhada: alargar o painel com a carta ampliada a levaria acima do nativo
+ * sem a roda girar. Só reduz — palco que encolhe não amplia a carta sozinho.
+ * Largura desconhecida (palco escondido, 0) mantém o zoom: não há o que medir.
+ */
+export function zoomAposRedimensionar(atual: number, larguraBase: number): number {
+  if (!(larguraBase > 0)) return atual
+  return Math.min(atual, zoomMaximo(larguraBase))
+}

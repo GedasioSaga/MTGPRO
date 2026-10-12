@@ -23,7 +23,7 @@
  */
 
 import type { ReactElement, WheelEvent as ReactWheelEvent } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useMovimentoReduzido } from '../../../design/moderno'
 import { EASE } from '../../../fx/fxMotion'
@@ -32,7 +32,7 @@ import type { CardView } from '../../../types/protocol'
 import { useFocusStore } from '../focusStore'
 import { defaultFocus } from '../matchState'
 import type { PanelProps } from '../types'
-import { zoomAposRoda } from './zoomDaCarta'
+import { zoomAposRedimensionar, zoomAposRoda } from './zoomDaCarta'
 import './panels.css'
 
 export interface CardPicturePanelProps extends PanelProps {
@@ -43,6 +43,7 @@ export interface CardPicturePanelProps extends PanelProps {
 
 export function CardPicturePanel({ match, onFlip }: CardPicturePanelProps): ReactElement {
   const reduceMotion = useMovimentoReduzido()
+  /** O palco da carta em foco agora — o mais novo, não o que está saindo. */
   const stageRef = useRef<HTMLDivElement | null>(null)
   const focused = useFocusStore((s) => s.focused)
   // Sem cursor sobre carta nenhuma, mostra o que importa agora em vez de
@@ -56,6 +57,28 @@ export function CardPicturePanel({ match, onFlip }: CardPicturePanelProps): Reac
   useEffect(() => {
     setZoom(1)
   }, [card?.id])
+
+  // Um registro POR PALCO, e não o ref de objeto direto no `motion.div`: com
+  // `AnimatePresence` o palco da carta nova monta antes de o da antiga acabar
+  // de sair, e a desmontagem tardia da antiga zerava o ref compartilhado — a
+  // roda passava a ler largura 0 e o zoom travava em 1 depois da primeira
+  // troca de carta. Cada palco só limpa o ref se ainda for ele ali.
+  //
+  // O observador mora no mesmo registro: alargar o painel com a carta
+  // ampliada refaz o teto nativo na hora, sem esperar a roda girar de novo.
+  const registrarPalco = useCallback((no: HTMLDivElement | null): (() => void) | undefined => {
+    if (no === null) return undefined
+    stageRef.current = no
+    const observador = new ResizeObserver(() => {
+      if (stageRef.current !== no) return
+      setZoom((atual) => zoomAposRedimensionar(atual, no.offsetWidth))
+    })
+    observador.observe(no)
+    return () => {
+      observador.disconnect()
+      if (stageRef.current === no) stageRef.current = null
+    }
+  }, [])
 
   function handleWheel(event: ReactWheelEvent<HTMLDivElement>): void {
     if (card === null) return
@@ -88,7 +111,7 @@ export function CardPicturePanel({ match, onFlip }: CardPicturePanelProps): Reac
           // deslizar até o valor novo.
           <motion.div
             key={card.id}
-            ref={stageRef}
+            ref={registrarPalco}
             className="forgePicture__stage"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transform: `scale(${zoom})` }}
