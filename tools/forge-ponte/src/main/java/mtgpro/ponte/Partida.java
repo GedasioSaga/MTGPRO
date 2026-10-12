@@ -80,7 +80,41 @@ final class Partida {
     }
 
     static boolean conhecida(String nome) {
-        return nome != null && !nome.isBlank() && FModel.getMagicDb().getCommonCards().getCard(nome) != null;
+        return nomeNoForge(nome) != null;
+    }
+
+    /**
+     * O nome com que o Forge guarda a carta, ou {@code null} se ele nao conhece.
+     *
+     * O nosso catalogo (Scryfall) escreve toda carta de duas faces como
+     * "Frente // Verso". O Forge so guarda assim as cartas divididas (Fire // Ice);
+     * as de dupla face, modais, aventuras e afins ele guarda pelo nome da FRENTE
+     * ("Birgi, God of Storytelling"). Sem este passo o Forge recusava o baralho
+     * inteiro por elas (relato do usuario, 12/10/2026: Valakut Awakening //
+     * Valakut Stoneforge, Emeritus of Conflict // Lightning Bolt e outras).
+     */
+    static String nomeNoForge(String nome) {
+        if (nome == null || nome.isBlank()) {
+            return null;
+        }
+        final String exato = nome.strip();
+        if (FModel.getMagicDb().getCommonCards().getCard(exato) != null) {
+            return exato;
+        }
+        final int barras = exato.indexOf(" // ");
+        if (barras > 0) {
+            final String frente = exato.substring(0, barras).strip();
+            if (FModel.getMagicDb().getCommonCards().getCard(frente) != null) {
+                return frente;
+            }
+        }
+        return null;
+    }
+
+    /** O nome que vai para o {@link Deck}: o do Forge quando ele conhece, senao o original. */
+    private static String paraOForge(String nome) {
+        final String n = nomeNoForge(nome);
+        return n != null ? n : nome;
     }
 
     Cobertura cobertura() {
@@ -228,13 +262,13 @@ final class Partida {
     static Deck baralho(Assento a) {
         final Deck d = new Deck(a.nome());
         for (Linha l : a.principal()) {
-            d.getMain().add(l.nome(), l.quantidade());
+            d.getMain().add(paraOForge(l.nome()), l.quantidade());
         }
         for (Linha l : a.reserva()) {
-            d.getOrCreate(DeckSection.Sideboard).add(l.nome(), l.quantidade());
+            d.getOrCreate(DeckSection.Sideboard).add(paraOForge(l.nome()), l.quantidade());
         }
         for (String c : a.comandantes()) {
-            d.getOrCreate(DeckSection.Commander).add(c, 1);
+            d.getOrCreate(DeckSection.Commander).add(paraOForge(c), 1);
         }
         return d;
     }
