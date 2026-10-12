@@ -245,7 +245,7 @@ export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN, combatDraft, some
 
 /** Âncora de um `Defender` (jogador OU permanente) — usada tanto pelas setas
  *  de ataque já confirmadas quanto pelo rascunho ainda em construção. */
-function defenderAnchor(defender: Defender): Anchor | null {
+function defenderAnchor(view: GameView, defender: Defender): Anchor | null {
   const alvoJogador = defenderPlayer(defender)
   if (alvoJogador !== null) {
     return (
@@ -255,7 +255,7 @@ function defenderAnchor(defender: Defender): Anchor | null {
     )
   }
   const alvoObjeto = defenderObject(defender)
-  return alvoObjeto !== null ? cardAnchor(alvoObjeto) : null
+  return alvoObjeto !== null ? cardOrTabAnchor(view, alvoObjeto) : null
 }
 
 function collectArrows(view: GameView, plan: CombatPlan, draft?: CombatDraft): Arrow[] {
@@ -269,15 +269,15 @@ function collectArrows(view: GameView, plan: CombatPlan, draft?: CombatDraft): A
   // duas vezes (chaves diferentes, mesmo traço por cima do outro).
   if (draft !== undefined) {
     for (const [atacante, defensor] of draft.attackers) {
-      const source = cardAnchor(atacante)
-      const target = defenderAnchor(defensor)
-      if (source === null || target === null) continue
+      const source = cardOrTabAnchor(view, atacante)
+      const target = defenderAnchor(view, defensor)
+      if (source === null || target === null || mesmoLugar(source, target)) continue
       arrows.push({ key: `atk-draft-${atacante}`, tone: 'attack', label: null, labelAt: null, ...trim(source, target) })
     }
     for (const [bloqueador, atacante] of draft.blockers) {
-      const source = cardAnchor(bloqueador)
-      const target = cardAnchor(atacante)
-      if (source === null || target === null) continue
+      const source = cardOrTabAnchor(view, bloqueador)
+      const target = cardOrTabAnchor(view, atacante)
+      if (source === null || target === null || mesmoLugar(source, target)) continue
       arrows.push({
         key: `blk-draft-${bloqueador}-${atacante}`,
         tone: 'block',
@@ -304,20 +304,13 @@ function collectArrows(view: GameView, plan: CombatPlan, draft?: CombatDraft): A
   // olhar. É a única parte daqui que o original não faz.
   for (const card of view.cards) {
     if (card.attacking === null || card.zone !== 'Battlefield') continue
-    const source = cardAnchor(card.id)
+    // O atacante também pode estar numa aba escondida — o de um oponente
+    // atacando outro, com o campo dele atrás de outra aba.
+    const source = cardOrTabAnchor(view, card.id)
     if (source === null) continue
 
-    const alvoJogador = defenderPlayer(card.attacking)
-    const alvoObjeto = defenderObject(card.attacking)
-    const target =
-      alvoJogador !== null
-        ? (anchorRect(`[data-player-portrait="${alvoJogador}"]`) ??
-           playerAnchor(alvoJogador) ??
-           anchorRect(`[data-doc-id="FIELD_${alvoJogador}"]`))
-        : alvoObjeto !== null
-          ? cardAnchor(alvoObjeto)
-          : null
-    if (target === null) continue
+    const target = defenderAnchor(view, card.attacking)
+    if (target === null || mesmoLugar(source, target)) continue
 
     arrows.push({
       key: `atk-${card.id}`,
@@ -334,11 +327,11 @@ function collectArrows(view: GameView, plan: CombatPlan, draft?: CombatDraft): A
   // jogando, 11/10/2026).
   for (const card of view.cards) {
     if (card.blocking.length === 0 || card.zone !== 'Battlefield') continue
-    const source = cardAnchor(card.id)
+    const source = cardOrTabAnchor(view, card.id)
     if (source === null) continue
     for (const atacante of card.blocking) {
-      const target = cardAnchor(atacante)
-      if (target === null) continue
+      const target = cardOrTabAnchor(view, atacante)
+      if (target === null || mesmoLugar(source, target)) continue
       arrows.push({ key: `blk-${card.id}-${atacante}`, tone: 'block', label: null, labelAt: null, ...trim(source, target) })
     }
   }
@@ -360,17 +353,17 @@ function collectArrows(view: GameView, plan: CombatPlan, draft?: CombatDraft): A
   }
 
   for (const item of view.stack) {
-    const source = anchorRect(`[data-stack-id="${item.id}"]`) ?? cardAnchor(item.sourceCard)
+    const source = anchorRect(`[data-stack-id="${item.id}"]`) ?? cardOrTabAnchor(view, item.sourceCard)
     if (source === null) continue
     for (const target of item.targets) {
-      const to = cardAnchor(target)
-      if (to !== null) {
+      const to = cardOrTabAnchor(view, target)
+      if (to !== null && !mesmoLugar(source, to)) {
         arrows.push({ key: `spl-${item.id}-c${target}`, tone: 'spell', label: null, labelAt: null, ...trim(source, to) })
       }
     }
     for (const target of item.targetPlayers) {
-      const to = playerAnchor(target)
-      if (to !== null) {
+      const to = playerOrTabAnchor(target)
+      if (to !== null && !mesmoLugar(source, to)) {
         arrows.push({ key: `spl-${item.id}-p${target}`, tone: 'spell', label: null, labelAt: null, ...trim(source, to) })
       }
     }
@@ -401,6 +394,36 @@ function cardAnchor(id: ObjectId): Anchor | null {
 
 function playerAnchor(id: ObjectId): Anchor | null {
   return anchorRect(`[data-player-id="${id}"]`)
+}
+
+/** A aba do campo de um assento no dock (`Dock.tsx` marca `data-doc-id`). */
+function fieldTabAnchor(seat: ObjectId): Anchor | null {
+  return anchorRect(`.dock-tab[data-doc-id="FIELD_${seat}"]`)
+}
+
+/**
+ * A carta, ou a ABA do campo do dono dela quando o campo está escondido atrás
+ * de outra aba (mesa de três e de quatro). Sem isto, mirar ou bloquear algo de
+ * um oponente que não está à frente não desenhava seta nenhuma — e a seta é o
+ * que diz "atacando QUEM" e "mirando O QUÊ". Apontar para a aba ainda responde
+ * a pergunta e diz onde clicar para ver.
+ */
+function cardOrTabAnchor(view: GameView, id: ObjectId): Anchor | null {
+  const direta = cardAnchor(id)
+  if (direta !== null) return direta
+  const carta = view.cards.find((c) => c.id === id)
+  if (carta === undefined || carta.zone !== 'Battlefield') return null
+  return fieldTabAnchor(carta.controller)
+}
+
+/** O avatar do jogador, ou a aba do campo dele se estiver escondido. */
+function playerOrTabAnchor(id: ObjectId): Anchor | null {
+  return playerAnchor(id) ?? fieldTabAnchor(id)
+}
+
+/** Duas pontas no mesmo lugar (as duas caíram na mesma aba) não são seta. */
+function mesmoLugar(a: Anchor, b: Anchor): boolean {
+  return Math.abs(a.center.x - b.center.x) < 1 && Math.abs(a.center.y - b.center.y) < 1
 }
 
 /** Encosta as pontas na borda de cada âncora em vez de no centro. */

@@ -26,6 +26,9 @@
   /* De quem é a vez: dourado da vitória, o único dourado da mesa. */
   --mesa-vez: var(--mod-vitoria);
   --mesa-vez-brilho: rgb(242 210 122 / 0.16);
+  /* Texto sobre o dourado da vez (pílula "Vez"): o mesmo marrom quase preto
+     do selo do avatar, que passa contraste sobre `--mesa-vez`. */
+  --mesa-tinta-sobre-vez: #1d1606;
   /* Quem tem a prioridade: ciano, a cor de "é com você agora". */
   --mesa-prioridade: var(--mod-ciano-1);
   /* "Dá para clicar aqui": o verde que a mesa sempre usou para jogável. */
