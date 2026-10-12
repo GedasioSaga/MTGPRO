@@ -132,19 +132,25 @@
 .editor-corpo {
   display: grid;
   /*
-   * Proporção do mock (30 / 40 / 30). O BARALHO é a coluna que mais cresce:
-   * uma linha de busca não fica melhor com 900 px do que com 500, e é o
-   * baralho — sobretudo na vista em Grade — que ganha com largura.
+   * 30 / 33,5 / 36,5. Era a proporção do mock (30 / 40 / 30); a coluna da
+   * direita cresceu porque a carta em foco ao lado do texto precisa de
+   * carta + 16 + 170 (texto mínimo) + 40 de largura, e 320 px de carta em
+   * 1600x900 (pedido de 12/10/2026) não cabia em 30%. A largura veio do
+   * BARALHO, que segue a maior das três; o catálogo fica onde estava, porque
+   * as larguras da grade de cartas dele foram medidas nessa coluna
+   * (`modoDoCatalogo.ts`).
    */
-  grid-template-columns: minmax(340px, 30fr) minmax(380px, 40fr) minmax(300px, 30fr);
+  grid-template-columns: minmax(340px, 30fr) minmax(380px, 33.5fr) minmax(300px, 36.5fr);
   gap: 16px;
   min-height: 0;
 }
 
 .editor-coluna-direita {
   display: grid;
-  /* A carta em foco tem altura FIXA na coluna: a análise embaixo nunca salta. */
-  grid-template-rows: minmax(0, 47fr) minmax(0, 53fr);
+  /* A carta em foco tem altura FIXA na coluna: a análise embaixo nunca salta.
+     62 / 38: a carta toma a altura do painel, e a análise (que rola por
+     dentro) cede o que a carta ganhou. */
+  grid-template-rows: minmax(0, 62fr) minmax(0, 38fr);
   gap: 16px;
   min-height: 0;
 }

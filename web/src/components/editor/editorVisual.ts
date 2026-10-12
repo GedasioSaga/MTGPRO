@@ -181,7 +181,8 @@ function larguraPelaAltura(altura: number): number {
  * Arranjo e tamanho da carta em foco para a caixa dada.
  *
  * O arranjo é o que der a carta MAIOR, não um limiar de largura: o painel mede
- * de 358x283 (1280x720) a 742x621 (2560x1440) e é sempre mais largo que alto,
+ * 435x373 em 1280x720, 552x485 em 1600x900 e 669x596 em 1920x1080 (medido em
+ * 12/10/2026, carta de 207, 317 e 397 px) e é sempre mais largo que alto,
  * então lado a lado ganha quase sempre — só perde na coluna estreita e alta do
  * celular, onde a carta ao lado viraria selo e empilhar a deixa grande.
  *
