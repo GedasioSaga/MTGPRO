@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { useReducedMotion } from 'motion/react'
 import type { ReactElement } from 'react'
-import { MenuBackdrop } from './MenuBackdrop'
+import { Botao, Brasas, FundoAurora, estiloCascata } from '../../design/moderno'
 import { SALA_ENCERRADA } from './menuItems'
 import './menu.css'
 
@@ -10,16 +9,21 @@ import './menu.css'
  *
  * Era a sala compartilhada de tudo que ainda não existia; editor, profile e
  * configurações saíram daqui para telas próprias e sobrou este único destino,
- * que continua morando no vocabulário do menu — mesmo fundo, mesma marca, uma
- * frase, um botão de volta.
+ * que continua morando no vocabulário do menu — mesmo fundo vivo, mesma marca,
+ * uma frase, um botão de volta.
  */
+
+/** Céu diferente do menu: as duas telas não repetem as mesmas brasas. */
+const SEMENTE_BRASAS = 23
+const QUANTIDADE_BRASAS = 16
+/** Uma tela de aviso pede o fundo mais calmo que o do menu. */
+const INTENSIDADE_AURORA = 0.7
 
 export interface TelaEmObraProps {
   onBack: () => void
 }
 
 export function TelaEmObra({ onBack }: TelaEmObraProps): ReactElement {
-  const reduced = useReducedMotion() === true
   const backRef = useRef<HTMLButtonElement | null>(null)
   const room = SALA_ENCERRADA
 
@@ -39,39 +43,32 @@ export function TelaEmObra({ onBack }: TelaEmObraProps): ReactElement {
   }, [onBack])
 
   return (
-    <div className="menu-screen" data-entered="true" data-reduced={reduced}>
-      <MenuBackdrop reduced={reduced} />
+    <div className="mod-tela menu-tela menu-tela--sala">
+      <FundoAurora intensidade={INTENSIDADE_AURORA} />
+      <Brasas semente={SEMENTE_BRASAS} quantidade={QUANTIDADE_BRASAS} />
 
-      {/* Mesma chapa e moldura do menu principal — ver menu.css. */}
-      <span className="menu-plaque" aria-hidden="true" />
-      <div className="menu-art-frame" aria-hidden="true">
-        <span className="menu-art-frame__corner menu-art-frame__corner--tl" />
-        <span className="menu-art-frame__corner menu-art-frame__corner--tr" />
-        <span className="menu-art-frame__corner menu-art-frame__corner--bl" />
-        <span className="menu-art-frame__credit glass">
-          Nicol Bolas, Dragon-God · Raymond Swanland
-        </span>
-      </div>
+      <main className="menu-sala">
+        <p className="mod-rotulo menu-sobrelinha mod-entrada" style={estiloCascata(0)}>
+          MTGPRO
+        </p>
+        <h1 className="mod-titulo-tela menu-sala__titulo mod-entrada" style={estiloCascata(1)}>
+          {room.title}
+        </h1>
+        <p className="menu-sala__texto mod-entrada" style={estiloCascata(2)}>
+          {room.blurb}
+        </p>
+        {/* A cascata fica no invólucro: a animação de entrada segura o
+            `transform` do próprio elemento e mataria o aperto do botão. */}
+        <div className="menu-sala__voltar mod-entrada" style={estiloCascata(3)}>
+          <Botao ref={backRef} variante="primario" tamanho="grande" onClick={onBack}>
+            {room.back}
+          </Botao>
+        </div>
+      </main>
 
-      <div className="menu-column">
-        <p className="menu-kicker">MTGPRO</p>
-        <h1 className="menu-wordmark menu-wordmark--sala">{room.title}</h1>
-        <span className="menu-ornament" aria-hidden="true">
-          <span className="menu-ornament__rule rule-soft" />
-          <span className="menu-ornament__gem" />
-          <span className="menu-ornament__rule rule-soft" />
-        </span>
-        <p className="menu-sala__body">{room.blurb}</p>
-
-        <button ref={backRef} type="button" className="menu-back" onClick={onBack}>
-          <span className="menu-back__rail" aria-hidden="true" />
-          {room.back}
-        </button>
-      </div>
-
-      <footer className="menu-foot metal-plate">
-        <span className="menu-foot__hint">Esc volta ao menu</span>
-        <span className="menu-foot__mark">MTGPRO · motor Rust</span>
+      <footer className="menu-rodape mod-entrada" style={estiloCascata(4)}>
+        <span className="menu-rodape__dica">Esc volta ao menu</span>
+        <span className="menu-rodape__marca">MTGPRO · motor Rust</span>
       </footer>
     </div>
   )

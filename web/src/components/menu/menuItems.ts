@@ -64,7 +64,9 @@ export const MENU_ITEMS: readonly MenuItem[] = [
   },
   {
     id: 'profile',
-    label: 'Profile',
+    // "Perfil" desde o redesign moderno aprovado: a tela inteira fala
+    // português, e o rótulo em inglês era o único que destoava.
+    label: 'Perfil',
     subline: 'Seu histórico de partidas e estatísticas.',
     initial: 'P',
     kind: 'live',

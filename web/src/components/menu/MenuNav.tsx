@@ -1,6 +1,9 @@
+import { clsx } from 'clsx'
+import { motion } from 'motion/react'
+import type { Transition } from 'motion/react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, ReactElement } from 'react'
-import type { FxPoint } from '../../fx/fxTypes'
+import { estiloCascata, useMovimentoReduzido } from '../../design/moderno'
 import { exitApp } from './exitApp'
 import { EXIT_PROMPT, MENU_ITEMS } from './menuItems'
 import type { MenuId, MenuItem } from './menuItems'
@@ -14,20 +17,31 @@ import type { MenuId, MenuItem } from './menuItems'
  *
  * A lista é UMA parada de tab (roving tabindex). Componente burro: ele desenha
  * e avisa; quem decide para onde a escolha leva é o `App`.
+ *
+ * O realce de vidro é UM elemento só (`layoutId`): ele desliza de item em item
+ * quando o ponteiro anda e salta, sem animação, quando quem anda é o teclado —
+ * seta é ação de cem vezes por dia, e animação nela só atrasa o olho. Em
+ * repouso ele fica no item do foco (o `Duelo`, na abertura), que é o que o
+ * Enter escolheria.
  */
 
-/** Deslocamento do trilho até o centro dele, para o rastro da ignição sair de
- *  onde a luz está e não do canto do botão. */
-const RAIL_HALF_PX = 2
+/** O realce alcança o item novo sem quicar e retoma do meio se interrompido. */
+const MOLA_REALCE: Transition = { type: 'spring', visualDuration: 0.26, bounce: 0.08 }
+const SEM_ANIMACAO: Transition = { duration: 0 }
+
+type Origem = 'ponteiro' | 'teclado'
 
 export interface MenuNavProps {
   /** O item que venceu a escolha; os outros quatro saem de cena na ignição. */
   chosen: MenuId | null
   /** Item que recebe o foco na montagem, ao voltar de uma sala. */
   returnFocus: MenuId | null
-  onChoose: (id: MenuId, origin: FxPoint) => void
+  onChoose: (id: MenuId) => void
   /** Saída negada pelo navegador: não há janela para fechar. */
   onFarewell: () => void
+  /** A fonte chegou: os itens entram em cascata a partir de `cascata`. */
+  entrou: boolean
+  cascata: number
 }
 
 function indexOfId(id: MenuId | null): number {
@@ -45,13 +59,29 @@ function indexByInitial(letter: string, from: number): number {
   return -1
 }
 
-export function MenuNav({ chosen, returnFocus, onChoose, onFarewell }: MenuNavProps): ReactElement {
+export function MenuNav({
+  chosen,
+  returnFocus,
+  onChoose,
+  onFarewell,
+  entrou,
+  cascata,
+}: MenuNavProps): ReactElement {
   const ids = useId()
+  const reduzido = useMovimentoReduzido()
   const buttonsRef = useRef<(HTMLButtonElement | null)[]>([])
   const [focusIndex, setFocusIndex] = useState(() => Math.max(indexOfId(returnFocus), 0))
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
+  const [origem, setOrigem] = useState<Origem>('teclado')
   const [confirmingExit, setConfirmingExit] = useState(false)
 
+  const ativo = hoverIndex ?? focusIndex
+  const transicaoRealce = reduzido || origem === 'teclado' ? SEM_ANIMACAO : MOLA_REALCE
+
   const focusAt = useCallback((index: number): void => {
+    // Teclado manda: o realce para de seguir o ponteiro até ele andar de novo.
+    setOrigem('teclado')
+    setHoverIndex(null)
     setFocusIndex(index)
     buttonsRef.current[index]?.focus()
   }, [])
@@ -65,15 +95,9 @@ export function MenuNav({ chosen, returnFocus, onChoose, onFarewell }: MenuNavPr
   }, [returnFocus])
 
   const activate = useCallback(
-    (item: MenuItem, index: number): void => {
-      const button = buttonsRef.current[index]
+    (item: MenuItem): void => {
       if (item.kind !== 'exit') {
-        const box = button?.getBoundingClientRect()
-        const origin: FxPoint =
-          box === undefined
-            ? { x: 0, y: 0 }
-            : { x: box.left + RAIL_HALF_PX, y: box.top + box.height / 2 }
-        onChoose(item.id, origin)
+        onChoose(item.id)
         return
       }
 
@@ -101,6 +125,8 @@ export function MenuNav({ chosen, returnFocus, onChoose, onFarewell }: MenuNavPr
       const active = document.activeElement
       if (active !== null && buttonsRef.current.includes(active as HTMLButtonElement)) return
       event.preventDefault()
+      setOrigem('teclado')
+      setHoverIndex(null)
       buttonsRef.current[focusIndex]?.focus()
     }
     window.addEventListener('keydown', onWindowKey)
@@ -155,9 +181,22 @@ export function MenuNav({ chosen, returnFocus, onChoose, onFarewell }: MenuNavPr
     move(target)
   }
 
+  function seguirPonteiro(index: number): void {
+    // Depois da escolha o realce fica no escolhido: é ele que acende.
+    if (chosen !== null || hoverIndex === index) return
+    setOrigem('ponteiro')
+    setHoverIndex(index)
+  }
+
+  function soltarPonteiro(): void {
+    if (chosen !== null || hoverIndex === null) return
+    setOrigem('ponteiro')
+    setHoverIndex(null)
+  }
+
   return (
     <nav className="menu-nav" aria-label="Menu principal">
-      <ul className="menu-nav__list" onKeyDown={onKeyDown}>
+      <ul className="menu-nav__lista" onKeyDown={onKeyDown} onPointerLeave={soltarPonteiro}>
         {MENU_ITEMS.map((item, index) => {
           const labelId = `${ids}-${item.id}-label`
           const subId = `${ids}-${item.id}-sub`
@@ -169,40 +208,52 @@ export function MenuNav({ chosen, returnFocus, onChoose, onFarewell }: MenuNavPr
               data-kind={item.kind}
               // O peso é do DADO (`menuItems.ts`); armado, o item PARA DE
               // RECUAR — não vira o principal. Quem carrega a pergunta é a
-              // sublinha (EXIT_PROMPT), não o rótulo, e mandar `Sair` a
-              // `primary` daria um salto de tipo e disputaria a primazia com
-              // `Duelo` no exato instante em que o usuário precisa ler.
+              // sublinha (EXIT_PROMPT), não o rótulo.
               data-rank={armed ? 'normal' : item.rank}
               data-chosen={chosen === item.id}
+              // `--i` escalona a SAÍDA na ignição; a entrada é do filho.
               style={{ '--i': index } as CSSProperties}
+              onPointerMove={() => seguirPonteiro(index)}
             >
-              <button
-                ref={(node) => {
-                  buttonsRef.current[index] = node
-                }}
-                type="button"
-                className="menu-item__hit"
-                tabIndex={index === focusIndex ? 0 : -1}
-                aria-labelledby={labelId}
-                aria-describedby={subId}
-                onFocus={() => setFocusIndex(index)}
-                onClick={() => activate(item, index)}
+              <div
+                className={entrou ? 'mod-entrada' : 'menu-espera'}
+                style={estiloCascata(cascata + index)}
               >
-                <span className="menu-item__rail" aria-hidden="true" />
-                <span className="menu-item__line">
-                  <span className="menu-item__label" id={labelId}>
+                <button
+                  ref={(node) => {
+                    buttonsRef.current[index] = node
+                  }}
+                  type="button"
+                  className="menu-item__botao mod-pressionavel"
+                  tabIndex={index === focusIndex ? 0 : -1}
+                  aria-labelledby={labelId}
+                  aria-describedby={subId}
+                  onFocus={() => setFocusIndex(index)}
+                  onClick={() => activate(item)}
+                >
+                  {ativo === index ? (
+                    <motion.span
+                      layoutId="menu-realce"
+                      className={clsx('menu-realce', armed && 'menu-realce--perigo')}
+                      transition={transicaoRealce}
+                      aria-hidden="true"
+                    >
+                      <span className="menu-realce__seta">→</span>
+                    </motion.span>
+                  ) : null}
+                  <span className="menu-item__rotulo" id={labelId}>
                     {item.label}
                   </span>
-                </span>
-                <span
-                  className="menu-item__sub"
-                  id={subId}
-                  data-armed={armed}
-                  aria-live={item.kind === 'exit' ? 'polite' : undefined}
-                >
-                  {armed ? EXIT_PROMPT : item.subline}
-                </span>
-              </button>
+                  <span
+                    className="menu-item__sub"
+                    id={subId}
+                    data-armed={armed}
+                    aria-live={item.kind === 'exit' ? 'polite' : undefined}
+                  >
+                    {armed ? EXIT_PROMPT : item.subline}
+                  </span>
+                </button>
+              </div>
             </li>
           )
         })}
