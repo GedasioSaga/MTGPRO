@@ -1,10 +1,10 @@
 import { clsx } from 'clsx'
 import { AnimatePresence, motion } from 'motion/react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import type { CSSProperties, MouseEvent, ReactElement } from 'react'
 import type { Transition } from 'motion/react'
 import { fetchCardPage } from '../../net/api'
-import type { CardSummary, ColorMode } from '../../net/api'
+import type { CardSearch, CardSummary, ColorMode } from '../../net/api'
 import { Seletor, estiloCascata, useMovimentoReduzido } from '../../design/moderno'
 import type { OpcaoSeletor } from '../../design/moderno'
 import type { CardView } from '../../types/protocol'
@@ -25,6 +25,7 @@ import {
   lerVista,
 } from './modoDoCatalogo'
 import type { ModoDoCatalogo, VistaDoCatalogo, ZoomDoCatalogo } from './modoDoCatalogo'
+import { LIMITE_DOS_BASICOS, LINHA_DOS_BASICOS, filtrarBasicos } from './terrenosBasicos'
 
 /**
  * Resultados por página. Trinta linhas de texto cabem numa coluna de 1080px de
@@ -149,11 +150,18 @@ export function BuscaDeCartas({
   const [subtipo, setSubtipo] = useState('')
   const [subtipoComAtraso, setSubtipoComAtraso] = useState('')
   const [raridade, setRaridade] = useState<string | null>(null)
+  /**
+   * O atalho "Terreno básico": só os cinco. Exclui os outros chips de tipo
+   * porque a semântica deles é "algum dos tipos" — Criatura + Terreno básico
+   * leria como "criaturas OU básicos", e isso o servidor não sabe responder.
+   */
+  const [soBasicos, setSoBasicos] = useState(false)
 
   /** Quantos filtros além do texto estão ativos — o selo do botão mostra. */
   const ativos =
     cores.length +
     tipos.length +
+    (soBasicos ? 1 : 0) +
     (custo === null ? 0 : 1) +
     (colecaoComAtraso.trim() === '' ? 0 : 1) +
     (oraculoComAtraso.trim() === '' ? 0 : 1) +
@@ -247,31 +255,46 @@ export function BuscaDeCartas({
   // "nenhum resultado" numa busca cheia de resultados.
   useEffect(() => {
     setOffset(0)
-  }, [comAtraso, cores, jogavel, tipos, custo, colecaoComAtraso, modoCor, oraculoComAtraso, subtipoComAtraso, raridade])
+  }, [comAtraso, cores, jogavel, tipos, soBasicos, custo, colecaoComAtraso, modoCor, oraculoComAtraso, subtipoComAtraso, raridade])
 
   useEffect(() => {
     const controle = new AbortController()
     setCarregando(true)
-    fetchCardPage(
-      {
-        text: comAtraso,
-        colors: cores,
-        playable: jogavel === 'todas' ? undefined : jogavel === 'sim',
-        types: tipos,
-        manaValue: custo ?? undefined,
-        setCode: colecaoComAtraso,
-        colorMode: modoCor,
-        oracle: oraculoComAtraso,
-        typeText: subtipoComAtraso,
-        rarity: raridade ?? undefined,
-        limit: POR_PAGINA,
-        offset,
-      },
-      controle.signal,
-    )
+    const busca: CardSearch = {
+      text: comAtraso,
+      colors: cores,
+      playable: jogavel === 'todas' ? undefined : jogavel === 'sim',
+      types: tipos,
+      manaValue: custo ?? undefined,
+      setCode: colecaoComAtraso,
+      colorMode: modoCor,
+      oracle: oraculoComAtraso,
+      typeText: subtipoComAtraso,
+      rarity: raridade ?? undefined,
+      limit: POR_PAGINA,
+      offset,
+    }
+    // Básico é incolor (`colors` vazio): mandar a cor ao servidor zeraria o
+    // resultado. A cor e o subtipo digitado recortam no cliente, em cima das
+    // sete cartas que `Basic Land` devolve (`terrenosBasicos.ts`).
+    const consulta: CardSearch = soBasicos
+      ? {
+          ...busca,
+          colors: [],
+          colorMode: 'intersects',
+          types: [],
+          typeText: LINHA_DOS_BASICOS,
+          limit: LIMITE_DOS_BASICOS,
+          offset: 0,
+        }
+      : busca
+    fetchCardPage(consulta, controle.signal)
       .then((pagina) => {
-        setItens(pagina.items)
-        setTotal(pagina.total)
+        const recebidos = soBasicos
+          ? filtrarBasicos(pagina.items, { cores, linha: subtipoComAtraso })
+          : pagina.items
+        setItens(recebidos)
+        setTotal(soBasicos ? recebidos.length : pagina.total)
         setErro(null)
         setCargas((n) => n + 1)
       })
@@ -285,17 +308,25 @@ export function BuscaDeCartas({
         if (!controle.signal.aborted) setCarregando(false)
       })
     return () => controle.abort()
-  }, [comAtraso, cores, jogavel, tipos, custo, colecaoComAtraso, modoCor, oraculoComAtraso, subtipoComAtraso, raridade, offset])
+  }, [comAtraso, cores, jogavel, tipos, soBasicos, custo, colecaoComAtraso, modoCor, oraculoComAtraso, subtipoComAtraso, raridade, offset])
 
   function alternarTipo(valor: string): void {
+    setSoBasicos(false)
     setTipos((atual) =>
       atual.includes(valor) ? atual.filter((t) => t !== valor) : [...atual, valor],
     )
   }
 
+  function alternarBasicos(): void {
+    const ligar = !soBasicos
+    setSoBasicos(ligar)
+    if (ligar) setTipos([])
+  }
+
   function limparFiltros(): void {
     setCores([])
     setTipos([])
+    setSoBasicos(false)
     setCusto(null)
     setColecao('')
     setModoCor('intersects')
@@ -498,16 +529,31 @@ export function BuscaDeCartas({
                     {TIPOS.map((t) => {
                       const ligado = tipos.includes(t.valor)
                       return (
-                        <button
-                          key={t.valor}
-                          type="button"
-                          aria-pressed={ligado}
-                          onClick={() => alternarTipo(t.valor)}
-                          className="editor-chip mod-pressionavel"
-                        >
-                          <i className={clsx('ms', classeDoTipo(t.valor), 'editor-chip__icone')} aria-hidden="true" />
-                          {t.rotulo}
-                        </button>
+                        <Fragment key={t.valor}>
+                          <button
+                            type="button"
+                            aria-pressed={ligado}
+                            onClick={() => alternarTipo(t.valor)}
+                            className="editor-chip mod-pressionavel"
+                          >
+                            <i className={clsx('ms', classeDoTipo(t.valor), 'editor-chip__icone')} aria-hidden="true" />
+                            {t.rotulo}
+                          </button>
+                          {/* Colado no Terreno: é o recorte dele que o jogador
+                              procura quando completa a base de mana. */}
+                          {t.valor === 'land' ? (
+                            <button
+                              type="button"
+                              aria-pressed={soBasicos}
+                              onClick={alternarBasicos}
+                              title="Só Plains, Island, Swamp, Mountain e Forest"
+                              className="editor-chip mod-pressionavel"
+                            >
+                              <i className={clsx('ms', classeDoTipo('land'), 'editor-chip__icone')} aria-hidden="true" />
+                              Terreno básico
+                            </button>
+                          ) : null}
+                        </Fragment>
                       )
                     })}
                   </div>
