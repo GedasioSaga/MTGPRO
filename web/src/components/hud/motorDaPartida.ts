@@ -5,10 +5,11 @@
  * Fora do componente para o `node --test` alcançar sem bundler — mesmo padrão
  * de `lobby.ts`: só `import type`, que some na remoção de tipos.
  *
- * O que a Fase 1 da ponte com o Forge faz (plano `plano-motor-forge.md`, §9):
- * o motor do Forge joga só bot contra bot, só duelo, e com baralhos de teste
- * da própria ponte. O servidor recusa o resto (`forge/mesa.rs::do_start`);
- * esta tela não deixa chegar lá, e diz por quê.
+ * O que a Fase 2 da ponte com o Forge faz (plano `plano-motor-forge.md`, §9;
+ * servidor no merge 75ff2bc): duelo construído com os baralhos escolhidos,
+ * bot contra bot ou você contra a IA do Forge. Commander e mesa de 3 ou 4 o
+ * servidor recusa (`forge/mesa.rs::do_start`); esta tela não deixa chegar lá,
+ * e diz por quê.
  */
 import type { EngineStatus } from '../../net/api'
 import type { Engine } from '../../types/protocol'
@@ -41,16 +42,26 @@ export function situacaoDoForge(status: EngineStatus | null): SituacaoDoForge {
 /** Assentos que o motor do Forge aceita nesta fase. */
 export const ASSENTOS_DO_FORGE = 2
 
-export const TEXTO_HUMANO_NO_FORGE = 'Forge com você jogando: em breve — por enquanto só bot x bot.'
-
 export const TEXTO_ASSENTOS_NO_FORGE = 'O motor do Forge só joga duelo por enquanto: 2 jogadores.'
 
-export const NOTA_BARALHOS_DO_FORGE =
-  'Nesta fase o Forge joga com baralhos de teste dele; os baralhos escolhidos aqui ficam de fora.'
+/** Slug do formato que o Forge ainda recusa. */
+export const FORMATO_FORA_DO_FORGE = 'commander'
+
+export const TEXTO_COMMANDER_NO_FORGE =
+  'O motor do Forge ainda não joga Commander: escolha outro formato ou o motor MTGPRO.'
+
+/**
+ * A nota sob o seletor com o Forge escolhido. Diz o que o modo NÃO faz,
+ * porque é o que surpreende: a lista não passa pela legalidade do formato
+ * (`legalidadeTrava`), e algumas decisões raras ainda não chegam até você.
+ */
+export const NOTA_DO_FORGE =
+  'No Forge a legalidade do formato não é conferida, e algumas decisões raras ' +
+  '(dividir dano de combate, por exemplo) ainda saem no padrão automático.'
 
 /** O que trava "Iniciar" por causa do motor, já em texto de tela. */
 export interface BloqueioDoMotor {
-  tipo: 'humano' | 'assentos'
+  tipo: 'formato' | 'assentos'
   texto: string
 }
 
@@ -60,7 +71,8 @@ export interface EntradaDoMotor {
   forge: SituacaoDoForge
   /** Assentos da mesa agora (`seatCount`). */
   assentos: number
-  algumHumano: boolean
+  /** Slug do formato da mesa (`formatSlug`). */
+  formato: string
 }
 
 export interface DecisaoDoMotor {
@@ -76,9 +88,10 @@ export interface DecisaoDoMotor {
   /** Tudo que impede a mesa de começar por causa do motor; vazio = nada. */
   bloqueios: readonly BloqueioDoMotor[]
   /**
-   * A legalidade dos baralhos trava "Iniciar"? No Forge, não: ele ignora os
-   * baralhos escolhidos nesta fase, e travar por uma lista que não vai ser
-   * usada seria travar à toa (o servidor também não valida, `do_start`).
+   * A legalidade dos baralhos trava "Iniciar"? No Forge, não: o servidor não
+   * valida a lista contra o formato no modo Forge (`do_start`), e o aviso de
+   * "cartas sem regras" é do MTGPRO — o Forge joga todas. A nota
+   * (`NOTA_DO_FORGE`) diz isso a quem escolheu o Forge.
    */
   legalidadeTrava: boolean
   /** Uma linha discreta sob o seletor. `null` = nada a dizer. */
@@ -97,10 +110,12 @@ export function decidirMotor(entrada: EntradaDoMotor): DecisaoDoMotor {
     return { motor, forgeDesabilitado, bloqueios: [], legalidadeTrava: true, nota }
   }
 
+  // Formato antes de assentos: Commander é a causa, e trocar o formato
+  // costuma resolver os dois (o duelo construído é de 2).
   const bloqueios: BloqueioDoMotor[] = []
-  if (entrada.algumHumano) bloqueios.push({ tipo: 'humano', texto: TEXTO_HUMANO_NO_FORGE })
+  if (entrada.formato === FORMATO_FORA_DO_FORGE) bloqueios.push({ tipo: 'formato', texto: TEXTO_COMMANDER_NO_FORGE })
   if (entrada.assentos !== ASSENTOS_DO_FORGE) bloqueios.push({ tipo: 'assentos', texto: TEXTO_ASSENTOS_NO_FORGE })
-  return { motor, forgeDesabilitado, bloqueios, legalidadeTrava: false, nota: NOTA_BARALHOS_DO_FORGE }
+  return { motor, forgeDesabilitado, bloqueios, legalidadeTrava: false, nota: NOTA_DO_FORGE }
 }
 
 /** "Iniciar" liberado: nada do motor trava, e a legalidade só conta se ele a usa. */
