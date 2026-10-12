@@ -1,68 +1,114 @@
 /**
  * O log da partida (`GameLogPanel.java:149-232`).
  *
- * Diferente de `hud/GameLog.tsx` — que reconstrói o histórico observando o
- * stream de `MatchEvent` para ganhar ícone por tipo —, este painel é a leitura
- * LITERAL do que o Forge desenha: uma linha por `view.logTail[i]`, zebra
- * alternada (na pele moderna, quase apagada — `.forgeLog__row--par`), entrada
- * de turno em destaque, e miniatura embutida quando a linha cita uma carta
- * (`GameLogPanel.java:203-205`).
+ * Lê o histórico de `historicoDoLog.ts` — a partida INTEIRA, não só as 30
+ * linhas que o motor manda por visão — e desenha:
  *
- * "Cita uma carta" aqui significa citar pelo IDENTIFICADOR — o motor grava a
- * linha com `"Nome da Carta (123)"`, e `123` é o `ObjectId` real. Casar por
- * NOME seria arriscado (duas cópias de "Mountain" têm nomes iguais e ids
- * diferentes); casar pelo id que já está no texto é exato e é o mesmo dado
- * que o resto da tela já indexa em `match.byId`.
+ * - um marco por turno ("Turno 12 · Goblin Onslaught") que gruda no topo
+ *   enquanto se lê aquele turno, para nunca perder de vista de quem é a vez;
+ * - em cada linha, a sigla do passo (a mesma da trilha de fases) só quando o
+ *   passo muda, o texto sem o prefixo "T12 Main 1:" que o motor repete em toda
+ *   linha, e a miniatura (art crop) de cada carta citada
+ *   (`GameLogPanel.java:203-205`). Passar o mouse na miniatura põe a carta em
+ *   foco, o mesmo mecanismo do resto da mesa (`focusStore.ts`).
+ *
+ * Como a carta chega na linha está em `linhasDoLog.ts`.
+ *
+ * Desempenho: a linha é memorizada pelo objeto da entrada, que nunca muda
+ * depois de criado; chega uma linha nova e só ela monta, e só o bloco do turno
+ * corrente re-renderiza. `content-visibility` nas linhas foi tentado e saiu:
+ * a altura estimada das linhas fora da tela fazia "rolar até o fim" errar o
+ * fim, e o log parava de acompanhar as linhas novas.
  */
 
 import type { ReactElement } from 'react'
-import { useEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { clsx } from 'clsx'
-import { motion } from 'motion/react'
-import { useMovimentoReduzido } from '../../../design/moderno'
-import { EASE } from '../../../fx/fxMotion'
+import { useCardArtUrl } from '../../card/artLookup'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
-import { CardFace } from '../play/CardFace'
+import type { CardView } from '../../../types/protocol'
 import type { PanelProps } from '../types'
+import { useHistoricoDoLog } from './historicoDoLog'
+import { siglaDoPasso } from './linhasDoLog'
+import type { EntradaDoLog } from './linhasDoLog'
 import './panels.css'
 
-/** `"Nome da carta (123)"` → captura o id, que é o que casamos contra
- *  `match.byId`. O nome pode conter apóstrofo e vírgula ("Sun's ...",
- *  "Goblin Token (200), Goblin Token (199)"), então o padrão não tenta
- *  validar o nome — só ancora no `(` `)` com dígitos dentro. */
-const CARD_ID_REF = /\((\d+)\)/g
+/** Miniaturas por linha; o resto vira "+N". Três cartas distintas numa linha só é raro. */
+const MINIATURAS_POR_LINHA = 2
+/** Distância do fim, em px, que ainda conta como "lendo o fim" — o log segue as linhas novas. */
+const FOLGA_DO_FIM = 24
 
-function referencedCardId(line: string, byId: PanelProps['match']['byId']): number | null {
-  CARD_ID_REF.lastIndex = 0
-  let found: RegExpExecArray | null
-  while ((found = CARD_ID_REF.exec(line)) !== null) {
-    const id = Number(found[1])
-    if (byId[id] !== undefined) return id
-  }
-  return null
+interface Turno {
+  chave: string
+  marco: EntradaDoLog | null
+  linhas: EntradaDoLog[]
 }
 
-function isTurnLine(line: string): boolean {
-  // `VLog.java:222-224` — entrada de início de turno em negrito.
-  return /^Turn \d+/.test(line)
+function agruparPorTurno(entradas: readonly EntradaDoLog[]): Turno[] {
+  const turnos: Turno[] = []
+  for (const entrada of entradas) {
+    if (entrada.lida.tipo === 'turno') {
+      turnos.push({ chave: `t${entrada.seq}`, marco: entrada, linhas: [] })
+      continue
+    }
+    if (turnos.length === 0) turnos.push({ chave: 'inicio', marco: null, linhas: [] })
+    turnos[turnos.length - 1].linhas.push(entrada)
+  }
+  return turnos
 }
 
 export function LogPanel({ match, onFocus }: PanelProps): ReactElement {
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const logTail = match.view.logTail
+  const entradas = useHistoricoDoLog((s) => s.entradas)
+  const listaRef = useRef<HTMLDivElement>(null)
+  const noFim = useRef(true)
+  const ultimaSeq = useRef<number | null>(null)
+  const [novasAbaixo, setNovasAbaixo] = useState(0)
+  // Linha que já existia quando o painel montou não anima: trocar de aba e
+  // voltar não pode fazer o log inteiro "chegar" de novo.
+  const [seqNaMontagem] = useState(() => entradas[entradas.length - 1]?.seq ?? -1)
 
-  useEffect(() => {
-    const el = scrollRef.current
-    if (el === null) return
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-    // `logTail` é a única dependência real: o motor manda um array novo a
-    // cada `GameView`, então a referência já diz "mudou" sem precisar
-    // decompor em length + última linha.
-  }, [logTail])
+  // O estado ATUAL da carta na hora do hover (virada, com marcadores), e o
+  // retrato guardado na linha quando ela já saiu da mesa. Por ref, para que a
+  // função tenha identidade estável e não invalide a memória das linhas.
+  const porIdRef = useRef(match.byId)
+  porIdRef.current = match.byId
+  const focar = useCallback(
+    (carta: CardView | null) => onFocus(carta === null ? null : (porIdRef.current[carta.id] ?? carta)),
+    [onFocus],
+  )
 
-  const lastIndex = logTail.length - 1
+  useLayoutEffect(() => {
+    const lista = listaRef.current
+    const ultima = entradas[entradas.length - 1]?.seq ?? null
+    const anterior = ultimaSeq.current
+    ultimaSeq.current = ultima
+    if (lista === null || ultima === null) return
+    if (noFim.current) {
+      // Sem rolagem suave: linha nova chega dezenas de vezes por minuto, e a
+      // própria linha já entra com movimento. Rolar animado a cada uma era
+      // o log inteiro deslizando sem parar.
+      lista.scrollTop = lista.scrollHeight
+    } else if (anterior !== null && ultima > anterior) {
+      setNovasAbaixo((n) => n + (ultima - anterior))
+    }
+  }, [entradas])
 
-  if (logTail.length === 0) {
+  const aoRolar = useCallback(() => {
+    const lista = listaRef.current
+    if (lista === null) return
+    noFim.current = lista.scrollHeight - lista.scrollTop - lista.clientHeight <= FOLGA_DO_FIM
+    if (noFim.current) setNovasAbaixo(0)
+  }, [])
+
+  const irAoFim = useCallback(() => {
+    const lista = listaRef.current
+    if (lista === null) return
+    noFim.current = true
+    setNovasAbaixo(0)
+    lista.scrollTo({ top: lista.scrollHeight, behavior: 'smooth' })
+  }, [])
+
+  if (entradas.length === 0) {
     return (
       <div className="forgePanel forgeLog">
         <p className="forgePanel__empty">O registro da partida aparece aqui.</p>
@@ -72,72 +118,124 @@ export function LogPanel({ match, onFocus }: PanelProps): ReactElement {
 
   return (
     <div className="forgePanel forgeLog">
-      <div className="forgeLog__list" ref={scrollRef}>
-        {logTail.map((line, index) => (
-          <LogRow
-            // A última linha remonta a cada nova entrada (a chave muda com o
-            // texto), o que dispara a animação de entrada abaixo sem precisar
-            // de um `ref`/estado paralelo só para saber "isto é novo".
-            key={index === lastIndex ? `tail-${logTail.length}-${line}` : `fixed-${index}`}
-            line={line}
-            index={index}
-            animateIn={index === lastIndex}
-            byId={match.byId}
-            onFocus={onFocus}
-          />
+      <div
+        className="forgeLog__list"
+        ref={listaRef}
+        onScroll={aoRolar}
+        // Focável para PageUp/PageDown/Home/End rolarem pelo teclado.
+        tabIndex={0}
+        role="log"
+        aria-live="off"
+        aria-label="Registro da partida"
+      >
+        {agruparPorTurno(entradas).map((turno) => (
+          <BlocoDoTurno key={turno.chave} turno={turno} seqNaMontagem={seqNaMontagem} focar={focar} />
         ))}
       </div>
+      {novasAbaixo > 0 ? (
+        <button type="button" className="forgeLog__novas" onClick={irAoFim}>
+          <span aria-hidden="true">↓</span> {novasAbaixo} {novasAbaixo === 1 ? 'linha nova' : 'linhas novas'}
+        </button>
+      ) : null}
     </div>
   )
 }
 
-function LogRow({
-  line,
-  index,
-  animateIn,
-  byId,
-  onFocus,
-}: {
-  line: string
-  index: number
-  animateIn: boolean
-  byId: PanelProps['match']['byId']
-  onFocus: PanelProps['onFocus']
-}): ReactElement {
-  const reduceMotion = useMovimentoReduzido()
-  const cardId = useMemo(() => referencedCardId(line, byId), [line, byId])
-  const card = cardId !== null ? byId[cardId] : undefined
-  const bold = isTurnLine(line)
+const BlocoDoTurno = memo(
+  function BlocoDoTurno({
+    turno,
+    seqNaMontagem,
+    focar,
+  }: {
+    turno: Turno
+    seqNaMontagem: number
+    focar: (carta: CardView | null) => void
+  }): ReactElement {
+    const marco = turno.marco
+    return (
+      <section className="forgeLog__turnoBloco">
+        {marco !== null && marco.lida.tipo === 'turno' ? (
+          <div className="forgeLog__marco">
+            <span className="forgeLog__marcoNumero">Turno {marco.lida.turno}</span>
+            {marco.lida.jogador !== null ? (
+              <span className="forgeLog__marcoJogador">{marco.lida.jogador}</span>
+            ) : null}
+          </div>
+        ) : null}
+        {turno.linhas.map((entrada) => (
+          <LinhaDoLog key={entrada.seq} entrada={entrada} nova={entrada.seq > seqNaMontagem} focar={focar} />
+        ))}
+      </section>
+    )
+  },
+  // O agrupamento refaz os arrays a cada render; o bloco só muda quando
+  // ganha linha (a última entrada é outra) ou quando o marco muda.
+  (antes, depois) =>
+    antes.turno.marco === depois.turno.marco &&
+    antes.turno.linhas.length === depois.turno.linhas.length &&
+    antes.turno.linhas[antes.turno.linhas.length - 1] === depois.turno.linhas[depois.turno.linhas.length - 1] &&
+    antes.seqNaMontagem === depois.seqNaMontagem &&
+    antes.focar === depois.focar,
+)
 
-  const content = (
+const LinhaDoLog = memo(function LinhaDoLog({
+  entrada,
+  nova,
+  focar,
+}: {
+  entrada: EntradaDoLog
+  nova: boolean
+  focar: (carta: CardView | null) => void
+}): ReactElement | null {
+  const lida = entrada.lida
+  if (lida.tipo !== 'acao') return null
+  const visiveis = entrada.cartas.slice(0, MINIATURAS_POR_LINHA)
+  const resto = entrada.cartas.length - visiveis.length
+
+  return (
     <div
-      className={clsx('forgeLog__row', index % 2 === 0 && 'forgeLog__row--par', bold && 'forgeLog__row--turn')}
-      onMouseEnter={() => (card !== undefined ? onFocus(card) : undefined)}
-      onMouseLeave={() => (card !== undefined ? onFocus(null) : undefined)}
+      className={clsx(
+        'forgeLog__row',
+        entrada.seq % 2 === 0 && 'forgeLog__row--par',
+        nova && 'forgeLog__row--nova',
+      )}
     >
-      {card !== undefined ? (
-        <div className="forgeThumb">
-          <CardFace card={card} size="micro" fill />
-        </div>
+      {lida.passo !== null ? (
+        <span className="forgeLog__passo" title={lida.passo}>
+          {entrada.mostraPasso ? siglaDoPasso(lida.passo) : null}
+        </span>
       ) : null}
       <span className="forgeLog__text">
         {/* Sem itálico: no log, "(123)" é o id do objeto, não lembrete. */}
-        <TextoComSimbolos texto={line} lembretes={false} />
+        <TextoComSimbolos texto={lida.texto} lembretes={false} />
       </span>
+      {visiveis.length > 0 ? (
+        <span className="forgeLog__minis">
+          {visiveis.map((carta) => (
+            <Miniatura key={carta.id} carta={carta} focar={focar} />
+          ))}
+          {resto > 0 ? <span className="forgeLog__maisCartas">+{resto}</span> : null}
+        </span>
+      ) : null}
     </div>
   )
+})
 
-  if (!animateIn) return content
-
-  // Linha nova sobe 8 px e acende. `transform` como string inteira: o motion
-  // a acelera no compositor; `y` solto ele animaria pela thread principal.
+/**
+ * Art crop da carta, numa caixa de tamanho FIXO: a imagem que chega depois
+ * não empurra o texto que se está lendo. Decorativa para leitor de tela — o
+ * nome da carta já está no texto da linha.
+ */
+function Miniatura({ carta, focar }: { carta: CardView; focar: (carta: CardView | null) => void }): ReactElement {
+  const url = useCardArtUrl(carta)
   return (
-    <motion.div
-      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(8px)' }}
-      animate={reduceMotion ? { opacity: 1 } : { opacity: 1, transform: 'translateY(0px)' }}
-      transition={{ duration: reduceMotion ? 0.1 : 0.16, ease: EASE.out }}
+    <span
+      className="forgeLog__mini"
+      aria-hidden="true"
+      onMouseEnter={() => focar(carta)}
+      onMouseLeave={() => focar(null)}
     >
-      {content}
-    </motion.div>
+      {url !== null ? <img src={url} alt="" loading="lazy" decoding="async" draggable={false} /> : null}
+    </span>
   )
 }
