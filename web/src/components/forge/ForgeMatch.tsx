@@ -47,7 +47,7 @@ import { PlayArea } from './play/PlayArea'
 import { ZoneModal } from './field/ZoneModal'
 import type { FieldZoneKey } from './field/PlayerDetailsPanel'
 import { useFocusStore, zerarFoco } from './focusStore'
-import { conteudoDaZona } from './field/conteudoDaZona'
+import { conteudoDaZona, zonasComAcao } from './field/conteudoDaZona'
 import {
   abrir,
   alvosCandidatos,
@@ -1428,6 +1428,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
           armedStops={armedSteps}
           onToggleStop={toggleStop}
           onOpenZone={(zone) => abrirZona(seat, zone)}
+          zonasAcesas={zonasComAcao(match.view, seat, linksDaPergunta)}
           alvoAceso={assentosAcesos.has(seat)}
           onEscolherJogador={() => handlePlayerChoice(seat)}
         >
@@ -1543,6 +1544,11 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
           title={conteudoAberto.titulo}
           cards={conteudoAberto.cartas}
           aviso={conteudoAberto.aviso}
+          acoes={modoAlvo === null && modoCombate === null ? linksDaPergunta : undefined}
+          onAcao={(index) => {
+            fecharZona()
+            handleAnswer(index)
+          }}
           onClose={fecharZona}
         />
       ) : null}

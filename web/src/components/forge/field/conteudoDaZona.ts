@@ -44,6 +44,28 @@ const ROTULO_SEM_MOTOR: Record<'flashback' | 'extra' | 'sideboard', string> = {
   sideboard: 'Sideboard',
 }
 
+/**
+ * As zonas de LEITURA do assento (comando, cemitério, exílio) que guardam uma
+ * carta da pergunta em aberto — o comandante conjurável, um flashback, um alvo.
+ *
+ * A mão e o campo acendem a própria carta; essas zonas só têm o ícone no
+ * painel do jogador, e é ele que precisa acender. Relato de 12/10/2026: o
+ * Forge oferecia "Conjurar Urabrask", mas o jogador abriu a zona de comando,
+ * viu a carta e não achou como conjurar.
+ */
+export function zonasComAcao(
+  view: Pick<GameView, 'graveyards' | 'exiles' | 'command'>,
+  seat: PlayerId,
+  acionaveis: ReadonlyMap<ObjectId, unknown>,
+): ReadonlySet<FieldZoneKey> {
+  const zonas = new Set<FieldZoneKey>()
+  const tem = (ids: readonly ObjectId[] | undefined): boolean => (ids ?? []).some((id) => acionaveis.has(id))
+  if (tem(view.command[seat])) zonas.add('command')
+  if (tem(view.graveyards[seat])) zonas.add('graveyard')
+  if (tem(view.exiles[seat])) zonas.add('exile')
+  return zonas
+}
+
 /** O conteúdo de uma zona agora, ou `null` quando o assento não está mais na mesa. */
 export function conteudoDaZona(mesa: MesaDaZona, seat: PlayerId, zone: FieldZoneKey): ConteudoDaZona | null {
   const assento = mesa.seats.find((s) => s.id === seat)

@@ -770,3 +770,32 @@ html[data-movimento='reduzido'] .forge-field__trocarRetrato:active {
   justify-content: start;
   gap: 24px 20px;
 }
+
+/* Carta da zona com jogada agora (o comandante conjuravel): o mesmo realce da
+   mao e do campo, e um botao por opcao embaixo. O modal vive num portal no
+   body, fora da mesa, por isso as cores levam o fallback de hand.css. */
+.forge-zona__item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.forge-zona__item--acao > :first-child {
+  border-radius: 7px;
+  box-shadow:
+    0 0 0 2px var(--mesa-jogavel, #6be36b),
+    0 0 18px var(--mesa-jogavel-brilho, rgb(107 227 107 / 0.55));
+}
+
+.forge-zona__acoes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Icone de zona com carta acionavel dentro (zona de comando com o comandante
+   conjuravel): sem isto a jogada so existia num botao da lista do prompt. */
+.forge-detail-cell--acao {
+  background: rgb(107 227 107 / 0.14);
+  box-shadow: inset 0 0 0 2px var(--mesa-jogavel, #6be36b);
+}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { CardView, ZoneKind } from '../../../types/protocol.ts'
-import { conteudoDaZona } from './conteudoDaZona.ts'
+import { conteudoDaZona, zonasComAcao } from './conteudoDaZona.ts'
 import type { MesaDaZona } from './conteudoDaZona.ts'
 
 function card(id: number, zone: ZoneKind): CardView {
@@ -89,4 +89,16 @@ test('biblioteca e zona que o motor nao modela abrem com aviso, nunca vazias e m
 
 test('assento que sumiu da mesa fecha o modal', () => {
   assert.equal(conteudoDaZona(mesa([]), 3, 'graveyard'), null)
+})
+
+// Relato de 12/10/2026: o Forge oferecia "Conjurar Urabrask" e nada na zona de
+// comando dizia isso. O ícone da zona acende quando ela guarda carta da pergunta.
+test('zonasComAcao acende a zona de comando do comandante conjurável, só a do dono', () => {
+  const view = { graveyards: [[], [7]], exiles: [[], []], command: [[396], [400]] }
+  const opcoes = new Map([[396, [{ index: 2, label: 'Conjurar Urabrask', objects: [396] }]]])
+  assert.deepEqual([...zonasComAcao(view, 0, opcoes)], ['command'])
+  assert.equal(zonasComAcao(view, 1, opcoes).size, 0, 'comandante alheio sem opção não acende')
+  // Alvo no cemitério alheio também é jogada: acende o cemitério daquele assento.
+  assert.deepEqual([...zonasComAcao(view, 1, new Map([[7, []]]))], ['graveyard'])
+  assert.equal(zonasComAcao(view, 0, new Map()).size, 0)
 })

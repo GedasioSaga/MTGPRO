@@ -27,7 +27,7 @@ import type { ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { Botao, Pilula } from '../../../design/moderno'
 import { CardFace } from '../play/CardFace'
-import type { CardView } from '../../../types/protocol'
+import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
 import './field.css'
 
 export interface ZoneModalProps {
@@ -43,10 +43,19 @@ export interface ZoneModalProps {
    * sem explicação.
    */
   aviso?: string | null
+  /**
+   * As opções da pergunta em aberto, por carta. A carta que tem opção ganha o
+   * realce de jogável e um botão por opção embaixo ("Conjurar Urabrask").
+   * Sem isto o modal era só leitura e o comandante não tinha gesto na zona
+   * onde o jogador o procura (relato de 12/10/2026).
+   */
+  acoes?: ReadonlyMap<ObjectId, readonly ChoiceOption[]>
+  /** Responde a pergunta com o `ChoiceOption.index`; quem chama fecha o modal. */
+  onAcao?: (index: number) => void
   onClose: () => void
 }
 
-export function ZoneModal({ title, cards, aviso = null, onClose }: ZoneModalProps): ReactElement {
+export function ZoneModal({ title, cards, aviso = null, acoes, onAcao, onClose }: ZoneModalProps): ReactElement {
   const painelRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -91,9 +100,29 @@ export function ZoneModal({ title, cards, aviso = null, onClose }: ZoneModalProp
             <p className="forge-zona__aviso">Vazia.</p>
           ) : (
             <div className="forge-zona__grade">
-              {cards.map((card) => (
-                <CardFace key={card.id} card={card} size="medium" detailOnHover={false} />
-              ))}
+              {cards.map((card) => {
+                const opcoes = onAcao === undefined ? [] : (acoes?.get(card.id) ?? [])
+                if (opcoes.length === 0) {
+                  return <CardFace key={card.id} card={card} size="medium" detailOnHover={false} />
+                }
+                return (
+                  <div key={card.id} className="forge-zona__item forge-zona__item--acao">
+                    <CardFace card={card} size="medium" detailOnHover={false} />
+                    <div className="forge-zona__acoes">
+                      {opcoes.map((opcao) => (
+                        <Botao
+                          key={opcao.index}
+                          variante="primario"
+                          tamanho="compacto"
+                          onClick={() => onAcao?.(opcao.index)}
+                        >
+                          {opcao.label}
+                        </Botao>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           )}
         </div>

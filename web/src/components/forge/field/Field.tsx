@@ -51,6 +51,8 @@ export interface FieldProps {
   armedStops?: ReadonlySet<Step>
   onToggleStop?: (step: Step) => void
   onOpenZone?: (zone: FieldZoneKey) => void
+  /** Zonas com carta da pergunta em aberto dentro (`zonasComAcao`): o ícone acende. */
+  zonasAcesas?: ReadonlySet<FieldZoneKey>
   /**
    * Este assento é um alvo legal agora (defeito 7).
    *
@@ -88,6 +90,7 @@ export const Field = memo(function Field({
   armedStops,
   onToggleStop,
   onOpenZone,
+  zonasAcesas,
   alvoAceso = false,
   onEscolherJogador,
   children,
@@ -235,7 +238,7 @@ export const Field = memo(function Field({
           </div>
         </div>
         <div className="forge-field__details" style={{ height: `${FIELD.DETAILS_H * 100}%` }}>
-          <PlayerDetailsPanel seat={seat} onOpenZone={onOpenZone} />
+          <PlayerDetailsPanel seat={seat} onOpenZone={onOpenZone} zonasAcesas={zonasAcesas} />
         </div>
       </div>
 

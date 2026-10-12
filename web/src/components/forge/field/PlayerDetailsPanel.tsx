@@ -108,7 +108,16 @@ interface CellSpec {
   count: number
 }
 
-function DetailCell({ spec, onOpenZone }: { spec: CellSpec; onOpenZone?: (zone: FieldZoneKey) => void }) {
+function DetailCell({
+  spec,
+  onOpenZone,
+  acesa = false,
+}: {
+  spec: CellSpec
+  onOpenZone?: (zone: FieldZoneKey) => void
+  /** A zona guarda carta da pergunta em aberto (o comandante conjurável). */
+  acesa?: boolean
+}) {
   const content = (
     <>
       <span className="forge-detail-cell__icon">{spec.icon}</span>
@@ -121,12 +130,12 @@ function DetailCell({ spec, onOpenZone }: { spec: CellSpec; onOpenZone?: (zone: 
     return (
       <button
         type="button"
-        className="forge-detail-cell forge-detail-cell--clickable"
+        className={clsx('forge-detail-cell forge-detail-cell--clickable', acesa && 'forge-detail-cell--acao')}
         onClick={() => onOpenZone?.(zone)}
-        aria-label={`${spec.label}: ${spec.count}`}
+        aria-label={`${spec.label}: ${spec.count}${acesa ? ' (tem jogada agora)' : ''}`}
         // O ícone sozinho não diz o nome da zona a quem enxerga a tela; o
         // `title` diz, sem ocupar espaço na coluna estreita.
-        title={spec.label}
+        title={acesa ? `${spec.label}: tem jogada agora` : spec.label}
       >
         {content}
       </button>
@@ -144,10 +153,12 @@ export interface PlayerDetailsPanelProps {
   seat: Seat
   /** Clicar numa célula de ZONA (não de mana) abre aquela zona. Opcional: quem não passa não recebe clique nenhum. */
   onOpenZone?: (zone: FieldZoneKey) => void
+  /** Zonas com carta da pergunta em aberto dentro (`zonasComAcao`): o ícone acende. */
+  zonasAcesas?: ReadonlySet<FieldZoneKey>
   className?: string
 }
 
-export function PlayerDetailsPanel({ seat, onOpenZone, className }: PlayerDetailsPanelProps) {
+export function PlayerDetailsPanel({ seat, onOpenZone, zonasAcesas, className }: PlayerDetailsPanelProps) {
   const [poolW, poolU, poolB, poolR, poolG, poolC] = seat.manaPool
 
   const rows: readonly (readonly [CellSpec, CellSpec])[] = [
@@ -190,8 +201,16 @@ export function PlayerDetailsPanel({ seat, onOpenZone, className }: PlayerDetail
         // Índice como key é seguro aqui: a grade é estrutural e fixa (sempre 7 linhas,
         // sempre a mesma ordem) — não é uma lista que reordena ou filtra.
         <div key={rowIndex} className="forge-details__row">
-          <DetailCell spec={pair[0]} onOpenZone={onOpenZone} />
-          <DetailCell spec={pair[1]} onOpenZone={onOpenZone} />
+          <DetailCell
+            spec={pair[0]}
+            onOpenZone={onOpenZone}
+            acesa={pair[0].zone !== undefined && zonasAcesas?.has(pair[0].zone) === true}
+          />
+          <DetailCell
+            spec={pair[1]}
+            onOpenZone={onOpenZone}
+            acesa={pair[1].zone !== undefined && zonasAcesas?.has(pair[1].zone) === true}
+          />
         </div>
       ))}
     </div>
