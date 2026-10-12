@@ -1,7 +1,7 @@
 import { clsx } from 'clsx'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, FormEvent, MouseEvent, ReactElement } from 'react'
+import type { CSSProperties, FormEvent, MouseEvent, ReactElement, ReactNode } from 'react'
 import {
   ALTURA_NATIVA_CARTA,
   Botao,
@@ -139,6 +139,13 @@ const CONTAGENS_DE_JOGADORES: readonly number[] = [2, 3, 4]
 const MAX_SEED = 0x7fffffff
 const MAX_SEATS = 4
 
+/**
+ * Quanto tempo depois de abrir a tela um elemento novo ainda entra em cascata.
+ * Cobre a cascata inteira (12 passos de 50 ms) e a lista do servidor chegando
+ * logo depois; o que monta mais tarde entra sem atraso.
+ */
+const JANELA_DA_CASCATA_MS = 700
+
 /** Miniatura da carta do baralho no cartão do assento — muito abaixo do nativo. */
 const LARGURA_MINIATURA = larguraSegura(44, LARGURA_NATIVA_CARTA)
 const ALTURA_MINIATURA = Math.round((LARGURA_MINIATURA * ALTURA_NATIVA_CARTA) / LARGURA_NATIVA_CARTA)
@@ -236,6 +243,10 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   // "Trocar" no cartao do assento leva o foco ate a grade; o contador faz o
   // efeito rodar de novo mesmo quando o assento ja era o ativo.
   const [pedidoDeFoco, setPedidoDeFoco] = useState(0)
+  // A tela acabou de abrir? Só o que monta nesta janela entra em cascata; o
+  // que aparece depois por ação do jogador (3º e 4º assento, por exemplo)
+  // entra na hora — atraso de cascata numa resposta a clique é lentidão.
+  const [abrindo, setAbrindo] = useState(true)
 
   const formRef = useRef<HTMLFormElement | null>(null)
   const gradeRef = useRef<HTMLDivElement | null>(null)
@@ -468,6 +479,17 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
     return () => window.removeEventListener('keydown', aoTeclar)
   }, [connection, browsing])
 
+  // A janela da cascata reabre a cada volta ao lobby (a tela remonta inteira
+  // quando a conexão volta a `idle`).
+  useEffect(() => {
+    if (connection !== 'idle') {
+      setAbrindo(true)
+      return
+    }
+    const id = window.setTimeout(() => setAbrindo(false), JANELA_DA_CASCATA_MS)
+    return () => window.clearTimeout(id)
+  }, [connection])
+
   // "Trocar" leva o foco ao baralho escolhido na grade, rolando só o
   // necessário para ele aparecer.
   useEffect(() => {
@@ -586,16 +608,17 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                 <FormatRail
                   formats={formatosComContagem}
                   selected={formatSlug}
-                  onSelect={chooseFormat}
+                  onSelect={(entry, teclado) => {
+                    // A troca de formato pode trocar o baralho dos assentos;
+                    // vinda do teclado, essa troca também não anima.
+                    setViaTeclado(teclado)
+                    chooseFormat(entry)
+                  }}
                   labelId={rotuloFormatoId}
                 />
 
                 <div className="matchSetup__centro matchSetup__rolagem">
                   {serverError !== null ? <ServerRejection message={serverError} /> : null}
-
-                  {blocked ? (
-                    <ViolationPanel problems={problems} format={format} onJump={setActiveSeat} />
-                  ) : null}
 
                   {seat === undefined ? (
                     /* Só acontece se o formato vier do servidor sem assento
@@ -621,6 +644,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                             onPatch={patchSeat}
                             onActivate={setActiveSeat}
                             onSwap={trocarBaralho}
+                            abrindo={abrindo}
                           />
                         ))}
                       </div>
@@ -651,10 +675,11 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                           aria-label={`Baralho do jogador ${indiceDoSeat + 1}`}
                         >
                           {todosDecks.map((entry, index) => (
-                            <div
+                            <EntradaEmCascata
                               key={entry.id}
-                              className="matchSetup__gradeItem mod-entrada"
-                              style={estiloCascata(5 + index)}
+                              indice={5 + index}
+                              abrindo={abrindo}
+                              className="matchSetup__gradeItem"
                             >
                               <DeckCard
                                 deck={entry}
@@ -663,7 +688,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                                 subtitle={deckSubtitle(entry, formatSlug)}
                                 onSelect={escolherBaralho}
                               />
-                            </div>
+                            </EntradaEmCascata>
                           ))}
                         </div>
                       </section>
@@ -686,6 +711,12 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                   />
 
                   <div className="matchSetup__iniciar mod-entrada" style={estiloCascata(4)}>
+                    {/* O porquê do botão apagado mora colado nele. No alto do
+                        miolo, o painel empurrava a grade para baixo do ponteiro
+                        no instante do clique num baralho ilegal. */}
+                    {blocked ? (
+                      <ViolationPanel problems={problems} format={format} onJump={setActiveSeat} />
+                    ) : null}
                     <Botao
                       type="submit"
                       variante="primario"
@@ -696,11 +727,11 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                     >
                       {seatCount === 2 ? 'Iniciar duelo' : `Iniciar mesa de ${seatCount}`}
                     </Botao>
-                    <p className={clsx('matchSetup__dica', blocked && 'matchSetup__dica--bloqueada')}>
-                      {blocked
-                        ? 'Corrija a legalidade para iniciar'
-                        : `Enter inicia · ${resumoDaMesa(seatCount, algumHumano)}`}
-                    </p>
+                    {blocked ? null : (
+                      <p className="matchSetup__dica">
+                        Enter inicia · {resumoDaMesa(seatCount, algumHumano)}
+                      </p>
+                    )}
                   </div>
                 </aside>
               </div>
@@ -710,6 +741,30 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
       </AnimatePresence>
       <CardBrowser open={browsing} onClose={() => setBrowsing(false)} />
     </>
+  )
+}
+
+/**
+ * Invólucro de entrada em cascata para item de lista. O passo é lido só na
+ * montagem: item que aparece com a tela abrindo entra na vez dele; item que
+ * aparece depois (baralho novo, assento novo) entra sem atraso.
+ */
+function EntradaEmCascata({
+  indice,
+  abrindo,
+  className,
+  children,
+}: {
+  indice: number
+  abrindo: boolean
+  className?: string
+  children: ReactNode
+}) {
+  const [passo] = useState(() => (abrindo ? indice : 0))
+  return (
+    <div className={clsx('mod-entrada', className)} style={estiloCascata(passo)}>
+      {children}
+    </div>
   )
 }
 
@@ -743,7 +798,8 @@ function FormatRail({
 }: {
   formats: readonly FormatInfo[]
   selected: string
-  onSelect: (format: FormatInfo) => void
+  /** `teclado`: a escolha veio de Enter/Espaço, não do ponteiro. */
+  onSelect: (format: FormatInfo, teclado: boolean) => void
   labelId: string
 }) {
   const [animar, setAnimar] = useState(false)
@@ -781,8 +837,10 @@ function FormatRail({
                 entry.deckCount === 0 && 'matchSetup__formato--vazio',
               )}
               onClick={(evento) => {
-                setAnimar(evento.detail !== 0)
-                onSelect(entry)
+                // `detail === 0`: clique sintetizado por Enter/Espaço.
+                const teclado = evento.detail === 0
+                setAnimar(!teclado)
+                onSelect(entry, teclado)
               }}
             >
               <span className="matchSetup__formatoNome">{formatLabel(entry)}</span>
@@ -845,6 +903,8 @@ interface SeatCardProps {
   onPatch: (index: number, patch: Partial<SeatChoice>) => void
   onActivate: (index: number) => void
   onSwap: (index: number) => void
+  /** A tela acabou de abrir: este cartão entra na cascata. */
+  abrindo: boolean
 }
 
 /**
@@ -871,7 +931,10 @@ function SeatCard({
   onPatch,
   onActivate,
   onSwap,
+  abrindo,
 }: SeatCardProps) {
+  // Lido só na montagem: o 3º assento que aparece por clique entra sem atraso.
+  const [passoDaCascata] = useState(() => (abrindo ? 2 + index : 0))
   const nomeId = useId()
   const nivelId = useId()
   const resumo = resumoDoAssento(deck, format)
@@ -885,7 +948,7 @@ function SeatCard({
       realce={active}
       aria-labelledby={nomeId}
       className="matchSetup__assento mod-entrada"
-      style={estiloCascata(2 + index)}
+      style={estiloCascata(passoDaCascata)}
       onFocus={() => onActivate(index)}
       onPointerDown={() => onActivate(index)}
     >
