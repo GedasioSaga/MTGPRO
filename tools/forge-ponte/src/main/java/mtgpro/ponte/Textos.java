@@ -39,7 +39,7 @@ final class Textos {
             regra("^(.+), you have lost the coin toss\\.$", "$1, você perdeu no cara ou coroa."),
             regra("^Would you like to play or draw\\?$", "Você quer jogar primeiro ou comprar?"),
             // lblWhoWouldYouLiketoStartthisGame (mesa de 3-4: quem ganhou o sorteio escolhe quem comeca)
-            regra("^Who would you like to start this game\\?$", "Quem começa a partida?"),
+            regra("^Who would you like to start this game\\?( \\(Click on the portrait\\.\\))?$", "Quem começa a partida?"),
             // Commander: CR 903.9a (acao de estado, GameAction.stateBasedAction_Commander) e 903.9b
             // (substituicao do "Commander Effect", Player.createCommanderEffect)
             regra("^(.+): If a commander is in a graveyard or in exile and that card was put into that zone "
@@ -64,6 +64,8 @@ final class Textos {
                     "Descarte $1 carta(s) para ficar com no máximo $2 na mão"),
             // lblSelectUpToNumCardFromPlayerZone ("Select up to 2 cards from your hand")
             regra("^Select up to (\\d+) cards from your hand$", "Escolha até $1 carta(s) da sua mão"),
+            // Custo de sacrificar (CostSacrifice; Goblin Grenade: "Select Goblin to sacrifice (1 left)")
+            regra("^Select (.+) to sacrifice \\((\\d+) left\\)$", "Escolha $1 para sacrificar (falta(m) $2)"),
             // lblPlayerActivatedCardChooseMode / lblChooseXValueForCard / lblChooseAnnounceForCard / lblHowMany
             regra("^(.+) activated (.+) - Choose a mode$", "$1 ativou $2 — escolha um modo"),
             regra("^Choose a mode$", "Escolha um modo"),

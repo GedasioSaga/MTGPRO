@@ -150,9 +150,14 @@ public class MesaDeQuatroTest {
         assertTrue(Textos.perguntaDeZonaDeComando(substituicao));
 
         assertEquals(Textos.traduzir("Who would you like to start this game?"), "Quem começa a partida?");
+        // Como chega de verdade numa mesa de 4 (12/10/2026): com a dica do retrato.
+        assertEquals(Textos.traduzir("Você, você ganhou no cara ou coroa.\nWho would you like to start this game? (Click on the portrait.)"),
+                "Você, você ganhou no cara ou coroa.\nQuem começa a partida?");
         // Vistos no roteiro de Commander de 4 (12/10/2026), saindo em ingles.
         assertEquals(Textos.traduzir("AI can't play these cards well from Forge 1's  Deck: === Main Deck ==="),
                 "A IA do Forge não joga bem estas cartas do baralho de Forge 1");
+        assertEquals(Textos.traduzir("Goblin Grenade (94)\nSelect Goblin to sacrifice (1 left)"),
+                "Goblin Grenade (94)\nEscolha Goblin para sacrificar (falta(m) 1)");
         assertEquals(Textos.alvo("Oblivion Ring", "Oblivion Ring (55) - When this enters...\n\nChoose another target nonland permanent"),
                 "Escolha outra permanente alvo que não seja terreno para Oblivion Ring");
         assertFalse(Textos.perguntaDeZonaDeComando("Use triggered ability of Soul Warden?"));

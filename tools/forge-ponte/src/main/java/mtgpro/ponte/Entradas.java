@@ -105,6 +105,7 @@ final class Entradas {
             inp.passPriority();
             return true;
         });
+        final Set<String> vistas = new HashSet<>();
         for (SpellAbility sa : jogaveis()) {
             final Card carta = sa.getHostCard();
             final String rotulo = rotuloDeAcao(sa);
@@ -113,7 +114,10 @@ final class Entradas {
             // criatura tem de ativar ESSA criatura, nao a primeira com o mesmo nome.
             if (carta.isInZone(ZoneType.Hand)) {
                 c.addDobrando(rotulo, carta.getId(), () -> inp.selectAbility(sa));
-            } else {
+            } else if (vistas.add(rotulo + "#" + carta.getId())) {
+                // A MESMA carta com o MESMO rotulo e uma opcao so: o comandante na zona de comando
+                // vinha duas vezes ("Conjurar Krenko, Mob Boss" x2, a magica e a permissao de
+                // conjurar da zona de comando do "Commander Effect"; jogando em 12/10/2026).
                 c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> inp.selectAbility(sa));
             }
         }
@@ -186,6 +190,16 @@ final class Entradas {
         final CardCollectionView escolhidas = inp.getSelectedCards();
         final int faltam = devolver - escolhidas.size();
         final Cardapio c = new Cardapio("Devolver " + devolver + " carta(s) ao fundo do deck", "pickMany");
+        if (devolver == 0) {
+            // Mulligan gratis da mesa de 3-4 (Commander): nada a devolver. Uma opcao so, e a ponte
+            // segue sozinha (Cardapio.seguirSozinho) — antes perguntava "Devolver 0 carta(s)" com
+            // Concluir e Escolher automaticamente (jogando em 12/10/2026).
+            c.padrao = c.add("Concluir", () -> {
+                inp.selectButtonOK();
+                return true;
+            });
+            return c;
+        }
         final Set<String> vistos = new HashSet<>();
         for (Card carta : humano.getCardsIn(ZoneType.Hand)) {
             final boolean ja = escolhidas.contains(carta);
