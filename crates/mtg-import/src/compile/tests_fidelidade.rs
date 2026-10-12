@@ -361,6 +361,25 @@ fn x_compartilhado_em_bonus_de_pt_reprova() {
     assert!(!out.playable, "compilou com X pago: {:?}", out.def.abilities);
 }
 
+/// Subtipo com hífen leva maiúscula nos dois lados (Urza's Factory).
+#[test]
+fn ficha_assembly_worker_tem_o_subtipo_com_hifen_certo() {
+    let out = compile_card(
+        &carta(
+            "Urza's Factory",
+            "Land",
+            "",
+            "{7}, {T}: Create a 2/2 colorless Assembly-Worker artifact creature token.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Ability::Activated(a)) = out.def.abilities.last() else { panic!("esperava ativada") };
+    let Effect::CreateToken { spec, .. } = &a.effect else { panic!("esperava ficha: {:?}", a.effect) };
+    assert_eq!(spec.name, "Assembly-Worker");
+    assert_eq!(spec.type_line.subtypes, vec!["Assembly-Worker".to_string()]);
+}
+
 /// Encantamento e artefato na mesma ficha (Hammer of Purphoros), na ordem do oráculo.
 #[test]
 fn ficha_com_dois_tipos_de_carta_segue_a_ordem_do_oraculo() {

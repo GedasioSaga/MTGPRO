@@ -754,7 +754,9 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
             types.push(t);
             continue;
         }
-        subtypes.push(capitalize(word));
+        // "assembly-worker" é o subtipo "Assembly-Worker": cada lado do hífen
+        // leva maiúscula, senão a ficha nasce com um subtipo que não existe.
+        subtypes.push(word.split('-').map(capitalize).collect::<Vec<_>>().join("-"));
     }
     types.push(CardType::Creature);
 
