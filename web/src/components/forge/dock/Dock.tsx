@@ -875,7 +875,9 @@ function OverflowMenu({ cellId, hiddenDocs, title, marcaDaAba, onActivate }: Ove
         +{hiddenDocs.length}
       </button>
       {open ? (
-        <div className="dock-overflow__menu" role="listbox">
+        // `data-camada-aberta`: com o menu aberto, Esc é dele, não do prompt
+        // (`panels/tecladoDoPrompt.ts`).
+        <div className="dock-overflow__menu" role="listbox" data-camada-aberta="">
           {hiddenDocs.map((doc) => (
             <button
               key={doc}
@@ -950,7 +952,7 @@ function DockMenu({ onReset }: DockMenuProps) {
         ☰
       </button>
       {open ? (
-        <div className="dock-menu__menu" role="menu">
+        <div className="dock-menu__menu" role="menu" data-camada-aberta="">
           <button
             type="button"
             role="menuitem"
