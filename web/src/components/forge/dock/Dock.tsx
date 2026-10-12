@@ -32,6 +32,7 @@ import type { DockCell, DockLayout, DocId } from '../layout'
 import { DOCK, MESA } from '../skin'
 import type { DockRenderer } from '../types'
 import { areaDoCorpo } from './peleDaCelula'
+import { avisarLayoutDaMesa } from './eventoLayout'
 import {
   activateTab,
   cellPixelRect,
@@ -227,6 +228,17 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
   useEffect(() => {
     onLayoutChange?.(layout)
   }, [layout, onLayoutChange])
+
+  // Avisa quem ancora no DOM por cima do dock (as setas): agora, e de novo
+  // quando o esmaecimento da aba termina — até lá o painel que saiu ainda
+  // está no DOM, e uma âncora achada nele seria a de antes da troca. Num
+  // arraste de divisória o efeito reroda a cada quadro e só o último aviso
+  // atrasado sobrevive.
+  useEffect(() => {
+    avisarLayoutDaMesa()
+    const depoisDaTroca = window.setTimeout(avisarLayoutDaMesa, DUR_TAB * 1000 + 40)
+    return () => window.clearTimeout(depoisDaTroca)
+  }, [layout])
 
   // Persistência com debounce: sem isto, um resize escreveria no
   // `localStorage` a cada pointermove (60x/s). Só o estado assentado depois

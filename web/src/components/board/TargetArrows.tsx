@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Defender, GameView, ObjectId } from '../../types/protocol'
 import { defenderObject, defenderPlayer } from '../../types/protocol'
+import { EVENTO_LAYOUT_DA_MESA } from '../forge/dock/eventoLayout'
 import { EMPTY_COMBAT_PLAN } from './combatPlan'
 import type { CombatPlan } from './combatPlan'
 
@@ -131,6 +132,19 @@ export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN, combatDraft, some
     return true
   }, [view, plan, combatDraft, somenteCombate])
 
+  /**
+   * Batida do dock: troca de aba e divisória arrastada mexem nas âncoras sem
+   * mudar `view` nem a janela. Cada aviso reabre o laço de reassentamento
+   * abaixo — a aba nova entra num esmaecimento curto e a velha ainda está no
+   * DOM por esse tempo, então uma medição só pegaria a âncora velha.
+   */
+  const [batidaDoDock, setBatidaDoDock] = useState(0)
+  useEffect(() => {
+    const onLayout = (): void => setBatidaDoDock((n) => n + 1)
+    window.addEventListener(EVENTO_LAYOUT_DA_MESA, onLayout)
+    return () => window.removeEventListener(EVENTO_LAYOUT_DA_MESA, onLayout)
+  }, [])
+
   useEffect(() => {
     measure()
     // O tabuleiro ainda está animando quando a view chega; remedir por alguns
@@ -157,7 +171,7 @@ export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN, combatDraft, some
     }
     frame = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(frame)
-  }, [measure])
+  }, [measure, batidaDoDock])
 
   useEffect(() => {
     // `measure` agora devolve se mudou; aqui o retorno não interessa.
