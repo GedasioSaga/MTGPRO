@@ -35,7 +35,10 @@ import java.util.concurrent.LinkedBlockingQueue;
  * e "Desmarcar"), {@code @ultima}, {@code @padrao},
  * {@code @alvoOponente} (opcao cujo {@code players} tem outro assento), {@code @pares}
  * (ataque/bloqueio par a par em vez de indice), {@code @silencio} (nao responde: o prazo da
- * ponte decide). {@code times} = quantas vezes a regra vale (-1 ou ausente = sempre). Sem
+ * ponte decide); Fase 3: {@code @dividir} (divisao valida diferente do padrao),
+ * {@code @dividirErrado} (soma errada, para exercitar a recusa), {@code @ordenar} (ordem invertida;
+ * com topo e fundo, o 1o item vai ao fundo) e {@code @fonte} (paga com a primeira fonte manual).
+ * {@code times} = quantas vezes a regra vale (-1 ou ausente = sempre). Sem
  * regra que case: o padrao seguro da propria pergunta. Uma linha {@code {"require":[...]}}
  * troca o que o roteiro tem de exercitar ({@link #EXIGIDOS} ou {@code kind:<tipo>}).
  *
@@ -55,7 +58,7 @@ final class Roteiro {
 
     private final List<Regra> regras = new ArrayList<>();
     private final BlockingQueue<Object> fila = new LinkedBlockingQueue<>();
-    private final Map<Long, Quadro.Ask> perguntas = new ConcurrentHashMap<>();
+    private final Map<Long, Quadro.Pergunta> perguntas = new ConcurrentHashMap<>();
     private final Map<String, Integer> asksPorTipo = new TreeMap<>();
     private final Map<String, Integer> exercitado = new LinkedHashMap<>();
     private final Set<Long> jaRecusadas = new HashSet<>();
@@ -106,7 +109,7 @@ final class Roteiro {
             fim.countDown();
         });
         fio.aoEnviar(q -> {
-            if (q instanceof Quadro.Ask || q instanceof Quadro.Rejeitada || q instanceof Quadro.Aviso
+            if (q instanceof Quadro.Pergunta || q instanceof Quadro.Rejeitada || q instanceof Quadro.Aviso
                     || q instanceof Quadro.Done || q instanceof Quadro.Erro || q instanceof Quadro.ErroDeBaralho) {
                 r.fila.offer(q);
             }
@@ -171,14 +174,17 @@ final class Roteiro {
                 }
                 if (q instanceof Quadro.Rejeitada rj) {
                     recusas++;
-                    final Quadro.Ask a = perguntas.get(rj.seq());
+                    final Quadro.Pergunta a = perguntas.get(rj.seq());
                     System.err.println("[roteiro] recusada seq " + rj.seq() + ": " + rj.message());
                     if (a != null && jaRecusadas.add(rj.seq())) {
-                        sessao.receber(Comando.ler(resposta(a.seq(), a.defaultIndex())));
+                        // Divisao recusada (@dividirErrado): tenta de novo com uma valida, como a mesa
+                        // faria depois de ler o motivo; o resto volta ao padrao.
+                        final String depois = a instanceof Quadro.AskDividir ? dividir(a, false) : null;
+                        sessao.receber(Comando.ler(depois != null ? depois : resposta(a.seq(), a.defaultIndex())));
                     }
                     continue;
                 }
-                final Quadro.Ask a = (Quadro.Ask) q;
+                final Quadro.Pergunta a = (Quadro.Pergunta) q;
                 perguntas.put(a.seq(), a);
                 asksPorTipo.merge(a.kind(), 1, Integer::sum);
                 final String linha = decidir(a);
@@ -194,7 +200,7 @@ final class Roteiro {
     }
 
     /** A linha JSON da resposta, como o Rust escreveria; {@code null} = ficar em silencio. */
-    String decidir(Quadro.Ask a) {
+    String decidir(Quadro.Pergunta a) {
         if (a.seq() == TETO_DE_PERGUNTAS) {
             System.err.println("[roteiro] " + TETO_DE_PERGUNTAS + " perguntas: o roteiro parece em laco; daqui em diante so o padrao");
         }
@@ -216,7 +222,7 @@ final class Roteiro {
         return resposta(a.seq(), a.defaultIndex());
     }
 
-    private String aplicar(String p, Quadro.Ask a) {
+    private String aplicar(String p, Quadro.Pergunta a) {
         switch (p) {
             case "@primeira":
                 // A primeira que nao desfaz: "Desmarcar X" voltaria a selecao incremental para tras.
@@ -236,7 +242,8 @@ final class Roteiro {
                 return resposta(a.seq(), a.defaultIndex());
             case "@alvoOponente":
                 for (Opcao o : a.options()) {
-                    if (o.players().stream().anyMatch(s -> s != a.player())) {
+                    // "Remover alvo: <oponente>" desmarcaria o alvo ja escolhido (alvo multiplo).
+                    if (o.players().stream().anyMatch(s -> s != a.player()) && !o.label().startsWith("Remover alvo")) {
                         anotar(a, o);
                         return resposta(a.seq(), o.index());
                     }
@@ -246,6 +253,14 @@ final class Roteiro {
                 return pares(a);
             case "@silencio":
                 return SILENCIO;
+            case "@dividir":
+                return dividir(a, false);
+            case "@dividirErrado":
+                return dividir(a, true);
+            case "@ordenar":
+                return ordenar(a);
+            case "@fonte":
+                return fonte(a);
             default:
                 for (Opcao o : a.options()) {
                     if (o.label().startsWith(p)) {
@@ -262,7 +277,7 @@ final class Roteiro {
      * em rodizio (mesa de 3-4: cada criatura num defensor diferente, o caso que so o par a par
      * expressa). Bloqueio: um par por bloqueador.
      */
-    private String pares(Quadro.Ask a) {
+    private String pares(Quadro.Pergunta a) {
         final JsonArray pares = new JsonArray();
         if ("attack".equals(a.kind())) {
             // criatura -> oponentes que ela pode atacar, na ordem do cardapio
@@ -315,7 +330,72 @@ final class Roteiro {
         return null;
     }
 
-    private void anotar(Quadro.Ask a, Opcao o) {
+    /**
+     * Fase 3, dividir: uma divisao valida DIFERENTE do padrao — o minimo em todos e a sobra no
+     * ULTIMO alvo (o padrao enche o primeiro). {@code errada}: soma um a mais, para a ponte recusar
+     * (a recusa volta e o roteiro responde o padrao, ver {@link #responder}).
+     */
+    private String dividir(Quadro.Pergunta a, boolean errada) {
+        if (!(a instanceof Quadro.AskDividir d)) {
+            return null;
+        }
+        final List<mtgpro.ponte.modelo.Divisao.AlvoDaDivisao> alvos = d.divide().targets();
+        final int[] q = new int[alvos.size()];
+        int resta = d.divide().total();
+        for (int i = 0; i < q.length; i++) {
+            q[i] = Math.min(d.divide().min(), resta);
+            resta -= q[i];
+        }
+        for (int i = q.length - 1; i >= 0 && resta > 0; i--) {
+            final int cabe = Math.min(resta, alvos.get(i).max() - q[i]);
+            q[i] += Math.max(cabe, 0);
+            resta -= Math.max(cabe, 0);
+        }
+        if (errada) {
+            q[0]++;
+        }
+        final JsonArray quantias = new JsonArray();
+        for (int v : q) {
+            quantias.add(v);
+        }
+        exercitar(errada ? "dividirErrado" : "dividir");
+        return "{\"type\":\"divide\",\"seq\":" + a.seq() + ",\"amounts\":" + quantias + "}";
+    }
+
+    /**
+     * Fase 3, reordenar: a ordem invertida (o padrao e a do Forge). Com topo e fundo, o primeiro
+     * item vai para o fundo e o resto fica no topo, invertido.
+     */
+    private String ordenar(Quadro.Pergunta a) {
+        if (!(a instanceof Quadro.AskOrdenar o)) {
+            return null;
+        }
+        final int n = o.order().items().size();
+        final JsonArray topo = new JsonArray();
+        final JsonArray fundo = new JsonArray();
+        final boolean comFundo = mtgpro.ponte.modelo.Ordem.TOPO_E_FUNDO.equals(o.order().mode());
+        for (int i = n - 1; i >= 0; i--) {
+            if (comFundo && i == 0) {
+                fundo.add(i);
+            } else {
+                topo.add(i);
+            }
+        }
+        exercitar(comFundo ? "videncia" : "ordenar");
+        return "{\"type\":\"order\",\"seq\":" + a.seq() + ",\"top\":" + topo + ",\"bottom\":" + fundo + "}";
+    }
+
+    /** Fase 3, pagamento manual: a primeira fonte da lista (um terreno), por indice como na mesa. */
+    private String fonte(Quadro.Pergunta a) {
+        if (!(a instanceof Quadro.AskPagar p) || p.mana().sources().isEmpty()) {
+            return null;
+        }
+        final int i = p.mana().sources().get(0);
+        exercitar("pagarManual");
+        return resposta(a.seq(), i);
+    }
+
+    private void anotar(Quadro.Pergunta a, Opcao o) {
         final String l = o.label();
         switch (a.kind()) {
             case "mulligan" -> {

@@ -62,10 +62,59 @@ public final class Quadro {
      * quando {@code timeoutMs} estoura.
      */
     public record Ask(String type, long seq, int player, String prompt, String kind,
-                      List<Opcao> options, long timeoutMs, int defaultIndex) {
+                      List<Opcao> options, long timeoutMs, int defaultIndex) implements Pergunta {
         public Ask(long seq, int player, String prompt, String kind, List<Opcao> options,
                    long timeoutMs, int defaultIndex) {
             this("ask", seq, player, prompt, kind, List.copyOf(options), timeoutMs, defaultIndex);
+        }
+    }
+
+    /**
+     * O que todo {@code ask} tem, com ou sem detalhe. As perguntas ricas da Fase 3 (dividir,
+     * reordenar, pagar com o modo manual) sao {@code ask} com UM campo a mais cada uma; um record
+     * por forma, e nao campos nulos no {@link Ask}, porque o Gson daqui escreve nulo explicito
+     * ({@code serializeNulls}) e toda pergunta de sempre ganharia tres campos {@code null}.
+     */
+    public interface Pergunta {
+        long seq();
+
+        int player();
+
+        String prompt();
+
+        String kind();
+
+        List<Opcao> options();
+
+        long timeoutMs();
+
+        int defaultIndex();
+    }
+
+    /** {@code ask} de dividir quantia ({@code kind} {@code divide}), com o {@link Divisao} em {@code divide}. */
+    public record AskDividir(String type, long seq, int player, String prompt, String kind,
+                             List<Opcao> options, long timeoutMs, int defaultIndex, Divisao divide) implements Pergunta {
+        public AskDividir(long seq, int player, String prompt, List<Opcao> options, long timeoutMs,
+                          int defaultIndex, Divisao divide) {
+            this("ask", seq, player, prompt, "divide", List.copyOf(options), timeoutMs, defaultIndex, divide);
+        }
+    }
+
+    /** {@code ask} de reordenar ({@code kind} {@code order}), com o {@link Ordem} em {@code order}. */
+    public record AskOrdenar(String type, long seq, int player, String prompt, String kind,
+                             List<Opcao> options, long timeoutMs, int defaultIndex, Ordem order) implements Pergunta {
+        public AskOrdenar(long seq, int player, String prompt, List<Opcao> options, long timeoutMs,
+                          int defaultIndex, Ordem order) {
+            this("ask", seq, player, prompt, "order", List.copyOf(options), timeoutMs, defaultIndex, order);
+        }
+    }
+
+    /** {@code ask} de pagar mana ({@code kind} {@code payMana}), com o {@link Pagamento} em {@code mana}. */
+    public record AskPagar(String type, long seq, int player, String prompt, String kind,
+                           List<Opcao> options, long timeoutMs, int defaultIndex, Pagamento mana) implements Pergunta {
+        public AskPagar(long seq, int player, String prompt, List<Opcao> options, long timeoutMs,
+                        int defaultIndex, Pagamento mana) {
+            this("ask", seq, player, prompt, "payMana", List.copyOf(options), timeoutMs, defaultIndex, mana);
         }
     }
 

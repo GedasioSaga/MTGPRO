@@ -3,7 +3,10 @@ package mtgpro.ponte;
 import mtgpro.ponte.modelo.Opcao;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /**
@@ -27,6 +30,17 @@ final class Cardapio {
     /** Ataque/bloqueio par a par: recebe o comando, aplica na ponte-edt e devolve {@code null} ou o motivo da recusa. */
     Function<Comando, String> pares;
     Perguntas.Forma formaDosPares;
+    /**
+     * Detalhe do {@code ask} (Fase 3; hoje o {@link mtgpro.ponte.modelo.Pagamento} do pagamento
+     * manual), ou {@code null} para o {@code ask} de sempre. Ver {@link Perguntas#abrirDetalhada}.
+     */
+    Object detalhe;
+    /**
+     * Opcoes cujo efeito termina em outra thread SEM fechar o Input — ativar uma fonte de mana no
+     * pagamento manual: o custo baixa e o pagamento continua aberto. Esperar o teto assincrono
+     * inteiro ali seria parar 10 s a cada terreno; a ponte espera ate a condicao valer.
+     */
+    final Map<Integer, BooleanSupplier> assentaQuando = new HashMap<>();
 
     Cardapio(String prompt, String tipo) {
         this.prompt = prompt;

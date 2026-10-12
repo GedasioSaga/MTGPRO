@@ -1,0 +1,17 @@
+{"type":"start","format":"constructed","seed":7,"timeoutMs":60000,"matchTimeoutS":900,"seats":[{"name":"Você (Izzet)","human":true,"cards":[{"name":"Island","count":11},{"name":"Mountain","count":11},{"name":"Arc Lightning","count":4},{"name":"Pyrotechnics","count":4},{"name":"Ponder","count":4},{"name":"Brainstorm","count":4},{"name":"Preordain","count":4},{"name":"Magma Jet","count":4},{"name":"Serum Visions","count":4},{"name":"Lightning Bolt","count":4},{"name":"Gray Ogre","count":4},{"name":"Opt","count":2}]},{"name":"Forge IA (Verde)","human":false,"aiProfile":"Default","cards":[{"name":"Forest","count":24},{"name":"Llanowar Elves","count":4},{"name":"Grizzly Bears","count":4},{"name":"Runeclaw Bear","count":4},{"name":"Centaur Courser","count":4},{"name":"Trained Armodon","count":4},{"name":"Giant Spider","count":4},{"name":"Craw Wurm","count":4},{"name":"Giant Growth","count":4},{"name":"Rabid Bite","count":4}]}]}
+{"require":["kind:divide","kind:order","dividir","dividirErrado","ordenar","videncia","pagarManual","conjurar","alvo"]}
+{"kind":"mulligan","prefer":["Ficar com a mão"]}
+{"kind":"priority","prefer":["Jogar "]}
+{"kind":"priority","prefer":["Conjurar Arc Lightning","Conjurar Pyrotechnics","Conjurar Preordain","Conjurar Magma Jet","Conjurar Ponder","Conjurar Brainstorm","Conjurar Serum Visions","Conjurar Opt","Conjurar Lightning Bolt","Conjurar Gray Ogre","Passar"]}
+{"kind":"targets","prefer":["@alvoOponente","Alvo: Grizzly Bears","Alvo: Llanowar Elves","Alvo: Runeclaw Bear","Alvo: Centaur Courser","Alvo: Trained Armodon","Alvo: Giant Spider","Alvo: Craw Wurm","Concluir"]}
+{"kind":"payMana","prefer":["@fonte"],"times":40}
+{"kind":"payMana","prefer":["Pagar automaticamente"]}
+{"kind":"divide","prefer":["@dividirErrado"],"times":1}
+{"kind":"divide","prefer":["@dividir"]}
+{"kind":"order","prefer":["@ordenar"]}
+{"kind":"number","prefer":["@primeira"]}
+{"kind":"pickMany","prefer":["Concluir","@primeira"]}
+{"kind":"pickOne","prefer":["@primeira"]}
+{"kind":"confirm","prefer":["@primeira"]}
+{"kind":"attack","prefer":["Atacar com tudo"]}
+{"kind":"*","prefer":["@padrao"]}

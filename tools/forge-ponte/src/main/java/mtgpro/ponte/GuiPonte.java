@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /**
@@ -77,6 +78,8 @@ public final class GuiPonte extends AbstractGuiGame {
     private final Cobertura cobertura;
     private final Entradas entradas;
     private final Paradas paradas;
+    /** Dividir, reordenar e a videncia/vigilancia num passo so (Fase 3). */
+    private final PerguntasRicas ricas;
 
     private volatile String prompt = "";
     private volatile Botoes botoes = Botoes.NENHUM;
@@ -108,6 +111,8 @@ public final class GuiPonte extends AbstractGuiGame {
         this.cobertura = cobertura;
         this.paradas = paradas;
         this.entradas = new Entradas(jogo, humano, assentos, this, cobertura);
+        this.ricas = new PerguntasRicas(perguntas, assento, assentos, antesDePerguntar, this::acabou, cobertura,
+                humano::getView);
     }
 
     /** A GUI da partida em andamento, para os dialogos globais do {@link GuiBasePonte}. */
@@ -227,7 +232,7 @@ public final class GuiPonte extends AbstractGuiGame {
         final boolean[] aceito = {true};
         final Cardapio.Acao acao = c.acoes.get(indice);
         FThreads.invokeInEdtAndWait(() -> aceito[0] = acao.executar());
-        feito.await(c.assincronas.contains(indice) ? ASSENTAR_ASSINCRONO_MS : ASSENTAR_MS, TimeUnit.MILLISECONDS);
+        assentar(c, indice, feito);
         cobertura.traduziu("seguiu sozinho: " + c.tipo);
         return aceito[0] || feito.getCount() == 0;
     }
@@ -235,7 +240,9 @@ public final class GuiPonte extends AbstractGuiGame {
     /** Pergunta e reencena a resposta. Devolve o indice escolhido, ou -1 (par a par, ou nada). */
     private int perguntarEAplicar(Cardapio c, CountDownLatch feito) throws InterruptedException {
         antesDePerguntar.run();
-        final Perguntas.Aberta a = c.formaDosPares == null
+        final Perguntas.Aberta a = c.detalhe != null
+                ? perguntas.abrirDetalhada(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.detalhe)
+                : c.formaDosPares == null
                 ? perguntas.abrir(assento, c.prompt, c.tipo, c.opcoes, c.padrao)
                 : perguntas.abrir(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.formaDosPares);
         try {
@@ -251,8 +258,7 @@ public final class GuiPonte extends AbstractGuiGame {
                     final boolean[] aceito = {true};
                     final Cardapio.Acao acao = c.acoes.get(resp.indice());
                     FThreads.invokeInEdtAndWait(() -> aceito[0] = acao.executar());
-                    final boolean assincrona = c.assincronas.contains(resp.indice());
-                    feito.await(assincrona ? ASSENTAR_ASSINCRONO_MS : ASSENTAR_MS, TimeUnit.MILLISECONDS);
+                    assentar(c, resp.indice(), feito);
                     if (!aceito[0] && feito.getCount() > 0) {
                         a.rejeitar("o Forge recusou: " + c.opcoes.get(resp.indice()).label());
                     }
@@ -270,6 +276,25 @@ public final class GuiPonte extends AbstractGuiGame {
             }
         } finally {
             a.fechar();
+        }
+    }
+
+    /**
+     * Espera o efeito do clique {@code indice} assentar antes de olhar o Input de novo. Opcao com
+     * condicao ({@link Cardapio#assentaQuando}, a fonte do pagamento manual) espera ate ela valer,
+     * com o prazo de uma pergunta de teto — no meio pode haver uma pergunta (a cor de uma fonte de
+     * varias cores) e o humano tem esse prazo para responder; assincrona sem condicao (pagar
+     * automaticamente) espera ate o Input fechar ou o teto; sincrona, so o assentar curto.
+     */
+    private void assentar(Cardapio c, int indice, CountDownLatch feito) throws InterruptedException {
+        final BooleanSupplier pronto = c.assentaQuando.get(indice);
+        if (pronto == null) {
+            feito.await(c.assincronas.contains(indice) ? ASSENTAR_ASSINCRONO_MS : ASSENTAR_MS, TimeUnit.MILLISECONDS);
+            return;
+        }
+        final long ate = System.currentTimeMillis() + perguntas.prazoMs();
+        while (feito.getCount() > 0 && !acabou() && System.currentTimeMillis() < ate && !pronto.getAsBoolean()) {
+            feito.await(ASSENTAR_MS, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -358,6 +383,10 @@ public final class GuiPonte extends AbstractGuiGame {
         }
         if (o instanceof SpellAbilityView sav) {
             return Entradas.curto(sav.toString());
+        }
+        if (o instanceof forge.card.MagicColor.Color cor) {
+            // A cor de uma fonte de 3+ cores no pagamento manual ("{R} Vermelho", nao "RED").
+            return Textos.cor(cor.getShortName());
         }
         return Entradas.curto(String.valueOf(o));
     }
@@ -482,6 +511,11 @@ public final class GuiPonte extends AbstractGuiGame {
     @Override
     public <T> List<T> many(final String title, final String topCaption, final int min, final int max,
                             final List<T> sourceChoices, final List<T> destChoices, final CardView c) {
+        // Videncia/vigilancia de 2+ cartas: topo e fundo numa pergunta so (Fase 3).
+        final List<T> fundo = ricas.topoOuFundo(title, sourceChoices);
+        if (fundo != null) {
+            return fundo;
+        }
         if (max == 1) {
             return getChoices(title, min, max, sourceChoices);
         }
@@ -502,22 +536,9 @@ public final class GuiPonte extends AbstractGuiGame {
             resultado.addAll(escolherVarios(title, restantes, min, max, null));
             return new OrderResult<>(resultado, false);
         }
-        cobertura.traduziu("ordenar");
-        while (restantes.size() > 1 && !acabou()) {
-            final int k = resultado.size() + 1;
-            final boolean[] estourou = {false};
-            final List<Opcao> opcoes = new ArrayList<>();
-            for (int i = 0; i < restantes.size(); i++) {
-                opcoes.add(opcaoDe(i, restantes.get(i), null));
-            }
-            final int i = perguntar(Textos.traduzir(title) + " — qual vai em " + k + "º?", "order", opcoes, 0, estourou);
-            if (estourou[0]) {
-                break;
-            }
-            resultado.add(restantes.remove(i));
-        }
-        resultado.addAll(restantes);
-        return new OrderResult<>(resultado, false);
+        // A lista inteira numa pergunta so, com arrastar e teclado na mesa (Fase 3); antes era
+        // uma pergunta por posicao ("qual vai em 1º?").
+        return new OrderResult<>(ricas.ordenar(title, top, restantes, resultado), false);
     }
 
     @Override
@@ -705,36 +726,16 @@ public final class GuiPonte extends AbstractGuiGame {
     @Override
     public Map<Object, Integer> assignGenericAmount(final CardView effectSource, final Map<Object, Integer> target,
                                                     final int amount, final boolean atLeastOne, final String amountLabel) {
-        if (cobertura.naoTraduziu("dividir quantia")) {
-            avisar("o Forge pediu para dividir uma quantia, que a ponte ainda nao traduz; usei a divisao padrao");
-        }
-        final Map<Object, Integer> out = new LinkedHashMap<>();
-        int resta = amount;
-        if (atLeastOne) {
-            for (Object k : target.keySet()) {
-                if (resta <= 0) {
-                    break;
-                }
-                out.put(k, 1);
-                resta--;
-            }
-        }
-        if (resta > 0 && !target.isEmpty()) {
-            out.merge(target.keySet().iterator().next(), resta, Integer::sum);
-        }
-        return out;
+        // Dano dividido, escudos, marcadores, mana em qualquer combinacao: +/- por alvo na mesa (Fase 3).
+        return ricas.dividir(effectSource, target, amount, atLeastOne, amountLabel);
     }
 
     @Override
     public List<CardView> manipulateCardList(final String title, final Iterable<CardView> cards,
                                              final Iterable<CardView> manipulable, final boolean toTop,
                                              final boolean toBottom, final boolean toAnywhere) {
-        if (cobertura.naoTraduziu("reorganizar cartas")) {
-            avisar("o Forge pediu para reorganizar cartas (" + Textos.traduzir(title) + "), que a ponte ainda nao traduz; mantive a ordem");
-        }
-        final List<CardView> out = new ArrayList<>();
-        cards.forEach(out::add);
-        return out;
+        // Topo/fundo e ordem das cartas mexiveis numa pergunta so (Fase 3).
+        return ricas.manipular(title, cards, manipulable, toTop || toAnywhere, toBottom || toAnywhere);
     }
 
     @Override

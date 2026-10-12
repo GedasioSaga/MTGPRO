@@ -75,6 +75,23 @@ final class Textos {
             // lblChooseOrderCardsPutIntoLibrary / lblChooseOrderCards
             regra("^Choose order of cards to put into the library$", "Escolha a ordem das cartas que vão para o grimório"),
             regra("^Choose card order$", "Escolha a ordem das cartas"),
+            // Fase 3, reordenar: lblChooseOrderCardsPut*, lblSelectOrderForSimultaneousAbilities,
+            // lblReorderSimultaneousAbilities, lblChooseDamageOrderFor, lblOrderCosts,
+            // lblChooseOrderCopiesCast, lblArrangeCardsToBePutOnTopOfYourLibrary, lblMoveCardstoToporBbottomofLibrary
+            regra("^Choose order of cards to put onto the battlefield$", "Escolha a ordem das cartas que entram no campo"),
+            regra("^Choose order of cards to put into the graveyard$", "Escolha a ordem das cartas que vão para o cemitério"),
+            regra("^Choose order of cards to put into the exile zone$", "Escolha a ordem das cartas que vão para o exílio"),
+            regra("^Choose order of copies to cast$", "Escolha a ordem de conjurar as cópias"),
+            regra("^Select order for simultaneous abilities$", "Escolha a ordem das habilidades simultâneas"),
+            regra("^Reorder simultaneous abilities$", "Reordene as habilidades simultâneas"),
+            regra("^Choose Damage Order for (.+)$", "Escolha a ordem de dano de $1"),
+            regra("^Order costs$", "Escolha a ordem de pagar os custos"),
+            regra("^Arrange cards to be put on top of your library$", "Ordene as cartas que vão para o topo do grimório"),
+            regra("^Move cards to top or bottom of library$", "Mande as cartas para o topo ou o fundo do grimório"),
+            // Fase 3, pagamento manual: a cor de uma fonte de varias cores (lblChooseManaAbility,
+            // lblChooseAColor)
+            regra("^Choose a mana ability:?$", "Escolha a habilidade de mana"),
+            regra("^Choose a color$", "Escolha uma cor"),
             // lblUseTriggeredAbilityOf / lblWouldYouLikeProceedWithOptionalAbility / lblDoYouWantPlayCard
             regra("^Use triggered ability of (.+)\\?$", "Usar a habilidade desencadeada de $1?"),
             regra("^Would you like to proceed with the optional ability for (.+)\\?$", "Usar a habilidade opcional de $1?"),
@@ -114,6 +131,15 @@ final class Textos {
             Map.entry("Draw", "Comprar"),
             Map.entry("Top", "Topo"),
             Map.entry("Bottom", "Fundo"),
+            // Cor de mana de uma fonte de duas cores (InputConfirm com MagicColor.Color::getTranslatedName)
+            Map.entry("White", "Branco"),
+            Map.entry("Blue", "Azul"),
+            Map.entry("Black", "Preto"),
+            Map.entry("Red", "Vermelho"),
+            Map.entry("Green", "Verde"),
+            Map.entry("Colorless", "Incolor"),
+            Map.entry("Library", "Grimório"),
+            Map.entry("Graveyard", "Cemitério"),
             Map.entry("Done", "Concluir"),
             Map.entry("Auto", "Automático"),
             Map.entry("Keep", "Ficar"),
@@ -121,6 +147,70 @@ final class Textos {
             Map.entry("Accept", "Aceitar"),
             Map.entry("Decline", "Recusar"),
             Map.entry("Continue", "Continuar"));
+
+    // -----------------------------------------------------------------------
+    // Fase 3: dividir, reordenar, pagar com o modo manual
+    // -----------------------------------------------------------------------
+
+    /** O que a posicao 1 de uma ordem significa ({@code top} do {@code order} do Forge, en-US). */
+    private static final Map<String, String> LEGENDAS = Map.ofEntries(
+            Map.entry("Closest to top", "Mais perto do topo"),
+            Map.entry("Closest to bottom", "Mais perto do fundo"),
+            Map.entry("Resolve first", "Resolve primeiro"),
+            Map.entry("Put first", "Vai primeiro"),
+            Map.entry("Damaged First", "Recebe dano primeiro"),
+            Map.entry("Pay first", "Paga primeiro"),
+            Map.entry("Top of Library", "Topo do grimório"));
+
+    /** O que se divide no {@code assignGenericAmount} (lblDamage, lblCounters, lblShield, lblMana em minusculas). */
+    private static final Map<String, String> UNIDADES = Map.ofEntries(
+            Map.entry("damage", "dano"),
+            Map.entry("counters", "marcadores"),
+            Map.entry("shield", "prevenção"),
+            Map.entry("mana", "mana"));
+
+    /** Nome da cor pela letra do simbolo (W, U, B, R, G, C). */
+    private static final Map<String, String> CORES = Map.ofEntries(
+            Map.entry("W", "Branco"),
+            Map.entry("U", "Azul"),
+            Map.entry("B", "Preto"),
+            Map.entry("R", "Vermelho"),
+            Map.entry("G", "Verde"),
+            Map.entry("C", "Incolor"));
+
+    /** Legenda da posicao 1 em portugues; desconhecida volta igual, nula vira "Primeiro". */
+    static String legenda(String topDoForge) {
+        if (topDoForge == null || topDoForge.isBlank()) {
+            return "Primeiro";
+        }
+        return LEGENDAS.getOrDefault(topDoForge.trim(), topDoForge.trim());
+    }
+
+    /** A unidade da divisao em portugues; desconhecida volta igual (minuscula). */
+    static String unidade(String rotuloDoForge) {
+        if (rotuloDoForge == null || rotuloDoForge.isBlank()) {
+            return "quantia";
+        }
+        final String r = rotuloDoForge.trim().toLowerCase(java.util.Locale.ROOT);
+        return UNIDADES.getOrDefault(r, r);
+    }
+
+    /**
+     * A pergunta de dividir: "Divida 3 de dano de Arc Lightning entre os alvos". Dano e prevencao
+     * levam "de"; marcadores e mana nao ("Divida 2 marcadores").
+     */
+    static String fraseDaDivisao(int total, String unidade, String fonte) {
+        final boolean comDe = "dano".equals(unidade) || "prevenção".equals(unidade) || "quantia".equals(unidade);
+        final String deFonte = fonte == null || fonte.isBlank() ? "" : " de " + fonte;
+        return "Divida " + total + (comDe ? " de " : " ") + unidade + deFonte + " entre os alvos";
+    }
+
+    /** Uma cor de mana na tela: o simbolo e o nome ("{R} Vermelho"). Letra desconhecida: so o simbolo. */
+    static String cor(String letra) {
+        final String l = letra == null ? "" : letra.trim().toUpperCase(java.util.Locale.ROOT);
+        final String nome = CORES.get(l);
+        return nome == null ? "{" + l + "}" : "{" + l + "} " + nome;
+    }
 
     /** "Pay Mana Cost: {R}" (lblPayManaCost), a ultima linha do prompt de pagamento. */
     private static final Pattern CUSTO = Pattern.compile("Pay Mana Cost:\\s*(\\S.*)$");
