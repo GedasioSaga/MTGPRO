@@ -1662,6 +1662,88 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   padding: 0 24px 24px;
 }
 
+/*
+ * Troca de arte e acabamento (`TrocaDeArte.tsx`): a carta como vai ficar à
+ * esquerda, numa coluna da largura dela, e a galeria ocupando o resto. A
+ * coluna não rola: carta (232 px, ~323 de altura) mais os chips cabem nos
+ * 680 px do modal com folga.
+ */
+.troca-arte {
+  flex-direction: row;
+  gap: 28px;
+}
+
+.troca-arte__escolhida {
+  display: flex;
+  flex: 0 0 232px;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+}
+
+.troca-arte__carta {
+  display: flex;
+  justify-content: center;
+}
+
+.troca-arte__sem-arte {
+  display: grid;
+  place-items: center;
+  width: 232px;
+  aspect-ratio: 488 / 680;
+  padding: 16px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-carta);
+  background-color: var(--mod-vidro-forte);
+  color: var(--mod-texto-apoio);
+  font-size: 13px;
+  text-align: center;
+}
+
+.troca-arte__acabamento {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.troca-arte__rotulo {
+  margin: 0;
+}
+
+.troca-arte__atual {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--mod-texto);
+}
+
+.troca-arte .galeria--painel {
+  min-width: 0;
+}
+
+/* Janela estreita: a coluna da carta vira uma faixa em cima da galeria, com a
+   carta menor ao lado dos chips. */
+@media (max-width: 760px) {
+  .troca-arte {
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .troca-arte__escolhida {
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: flex-start;
+  }
+
+  .troca-arte__carta .mod-carta,
+  .troca-arte__sem-arte {
+    width: 120px !important;
+    height: auto !important;
+    aspect-ratio: 488 / 680;
+  }
+}
+
 .editor-modal__rolagem {
   flex: 1 1 0;
   min-height: 0;

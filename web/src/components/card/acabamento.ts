@@ -140,6 +140,18 @@ export function opcoesDeAcabamento(
 }
 
 /**
+ * O acabamento que distingue a impressão numa grade de artes: um foil especial
+ * ou o etched. Foil comum não conta — quase toda carta moderna tem, e marcar
+ * todas seria marcar nenhuma.
+ */
+export function acabamentoQueDestaca(
+  opcoes: readonly OpcaoDeAcabamento[] | null,
+): OpcaoDeAcabamento | null {
+  if (opcoes === null) return null
+  return opcoes.find((o) => o.id !== null && o.id !== 'foil') ?? null
+}
+
+/**
  * A opção de um acabamento JÁ gravado, sem precisar da impressão — é o que a
  * lista do deck e a mesa usam. `null` é o normal; id desconhecido também vira
  * normal, porque brilho inventado é pior do que brilho nenhum.

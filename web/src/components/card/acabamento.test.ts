@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import {
   acabamentoAoTrocarDeImpressao,
+  acabamentoQueDestaca,
   estiloDoAcabamento,
   normalizarAcabamento,
   opcaoDoAcabamento,
@@ -114,6 +115,13 @@ test('trocar para impressão sem aquela categoria fica com a primeira dela', () 
   assert.equal(acabamentoAoTrocarDeImpressao(null, galaxy), 'galaxyfoil')
   const comum = opcoesDeAcabamento(COMUM.finishes, COMUM.promo)
   assert.equal(acabamentoAoTrocarDeImpressao('etched', comum), null)
+})
+
+test('na grade, só foil especial e etched destacam a impressão', () => {
+  assert.equal(acabamentoQueDestaca(opcoesDeAcabamento(GALAXY.finishes, GALAXY.promo))?.id, 'galaxyfoil')
+  assert.equal(acabamentoQueDestaca(opcoesDeAcabamento(TRES.finishes, TRES.promo))?.id, 'etched')
+  assert.equal(acabamentoQueDestaca(opcoesDeAcabamento(COMUM.finishes, COMUM.promo)), null)
+  assert.equal(acabamentoQueDestaca(null), null)
 })
 
 test('sem dado do catálogo, a troca de impressão volta ao normal', () => {

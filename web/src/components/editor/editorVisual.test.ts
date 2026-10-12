@@ -226,6 +226,35 @@ test('deResumo e deCatalogo levam os mesmos campos para a carta em foco', () => 
   assert.equal(doResumo.setCode, 'zen')
 })
 
+test('do baralho, a prévia leva a arte e o acabamento escolhidos', () => {
+  const carta = {
+    chave: 'bolt',
+    oracleId: 'bolt',
+    nome: 'Lightning Bolt',
+    manaCost: '{R}',
+    manaValue: 1,
+    colors: ['R'],
+    colorIdentity: ['R'],
+    typeLine: 'Instant',
+    rarity: 'common',
+    setCode: 'm11',
+    playable: true,
+    unsupportedReason: null,
+    imageArtCrop: null,
+    imageNormal: 'https://cards.scryfall.io/normal/front/a/a/catalogo.jpg',
+    oracleText: '',
+    legalities: {},
+  }
+  const escolhida = 'https://cards.scryfall.io/normal/front/b/b/galaxy.jpg'
+  const foco = deCatalogo(carta, { imagemEscolhida: escolhida, acabamento: 'galaxyfoil' })
+  assert.equal(foco.imageNormal, escolhida)
+  assert.equal(foco.acabamento, 'galaxyfoil')
+  // Sem escolha, a do catálogo e nenhum brilho.
+  const semEscolha = deCatalogo(carta, { imagemEscolhida: null, acabamento: null })
+  assert.equal(semEscolha.imageNormal, carta.imageNormal)
+  assert.equal(semEscolha.acabamento, null)
+})
+
 test('carta de baralho salvo antes do P/T existir chega sem P/T, nao com 0/0', () => {
   const antiga = deCatalogo({
     chave: 'x',

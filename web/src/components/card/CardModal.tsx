@@ -7,7 +7,11 @@ import type { TomPilula } from '../../design/moderno'
 import { fetchCardDetail } from '../../net/api'
 import type { CardDetail, CardSummary, Printing } from '../../net/api'
 import { SetaDireita, SetaEsquerda } from '../editor/icones'
+import { CamadaFoil } from './CamadaFoil'
 import { GaleriaDeImpressoes } from './GaleriaDeImpressoes'
+import { SeletorDeAcabamento } from './SeletorDeAcabamento'
+import { acabamentoAoTrocarDeImpressao, opcoesDeAcabamento } from './acabamento'
+import type { Acabamento } from './acabamento'
 import { Card } from './Card'
 import { ManaCost } from './ManaCost'
 import { SimboloDeColecao } from './SimboloDeColecao'
@@ -85,6 +89,14 @@ export function CardModal({
   const [artFalhou, setArtFalhou] = useState(false)
   /** Impressão escolhida na galeria. `null` = a que o catálogo trouxe. */
   const [arte, setArte] = useState<Printing | null>(null)
+  /** A impressão que a galeria destaca — a escolhida ou, sem escolha, a do catálogo. */
+  const [destaque, setDestaque] = useState<Printing | null>(null)
+  /**
+   * O acabamento que o jogador pediu para VER, preso à impressão em que foi
+   * pedido. Aqui é só olhar: quem grava acabamento no baralho é a troca de
+   * arte do editor. Outra impressão em destaque volta ao padrão dela.
+   */
+  const [visto, setVisto] = useState<{ printingId: string; acabamento: Acabamento | null } | null>(null)
   const painelRef = useRef<HTMLDivElement | null>(null)
   const focoAnterior = useRef<Element | null>(null)
 
@@ -145,6 +157,14 @@ export function CardModal({
   }, [])
 
   const imagem = arte?.imageNormal ?? summary.imageNormal
+  const opcoesDoDestaque =
+    destaque === null ? null : opcoesDeAcabamento(destaque.finishes, destaque.promoTypes)
+  // Sem pedido, o padrão da impressão: normal quando ela tem, senão o único
+  // acabamento em que saiu (uma impressão só-galaxy aparece em galaxy).
+  const acabamento =
+    destaque !== null && visto !== null && visto.printingId === destaque.printingId
+      ? visto.acabamento
+      : acabamentoAoTrocarDeImpressao(null, opcoesDoDestaque)
   const legalidades = detail?.legalities ?? {}
   const temLegalidade = Object.keys(legalidades).length > 0
   const temPT = summary.power !== null && summary.toughness !== null
@@ -165,14 +185,17 @@ export function CardModal({
         <div className="ficha__corpo">
           <div className="ficha__arte">
             {imagem !== null && !artFalhou ? (
-              <img
-                src={imagem}
-                alt={summary.name}
-                width={340}
-                height={474}
-                className="ficha__imagem"
-                onError={() => setArtFalhou(true)}
-              />
+              <div className={clsx('ficha__carta', acabamento !== null && 'foil-gatilho')}>
+                <img
+                  src={imagem}
+                  alt={summary.name}
+                  width={340}
+                  height={474}
+                  className="ficha__imagem"
+                  onError={() => setArtFalhou(true)}
+                />
+                <CamadaFoil acabamento={acabamento} contexto="carta" />
+              </div>
             ) : (
               // Mesma filosofia de `CardArt`: a carta desenhada pelo motor de
               // render nunca falha, então nenhuma queda de rede produz um buraco.
@@ -180,6 +203,22 @@ export function CardModal({
                 <Card card={view} size="large" detailOnHover={false} />
               </div>
             )}
+
+            {/* Só com escolha de verdade: impressão com um acabamento só não
+                tem o que comparar, e a galeria já diz qual é no ladrilho. */}
+            {destaque !== null && opcoesDoDestaque !== null && opcoesDoDestaque.length > 1 ? (
+              <div className="ficha__acabamento">
+                <SeletorDeAcabamento
+                  opcoes={opcoesDoDestaque}
+                  valor={acabamento}
+                  onEscolher={(proximo) => setVisto({ printingId: destaque.printingId, acabamento: proximo })}
+                  rotulo={`Ver ${summary.name} em cada acabamento desta impressão`}
+                />
+                <p className="acabamentos-nota">
+                  Só para ver. Para usar no baralho, troque a arte da carta no editor.
+                </p>
+              </div>
+            ) : null}
           </div>
 
           <div className="ficha__texto">
@@ -303,6 +342,7 @@ export function CardModal({
                   setArte(p)
                   setArtFalhou(false)
                 }}
+                onDestaque={setDestaque}
               />
             </Secao>
           </div>

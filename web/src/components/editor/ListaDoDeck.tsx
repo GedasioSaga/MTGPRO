@@ -5,7 +5,9 @@ import type { CSSProperties, ReactElement } from 'react'
 import type { Transition, Variants } from 'motion/react'
 import { Botao, Seletor, useMovimentoReduzido } from '../../design/moderno'
 import type { OpcaoSeletor } from '../../design/moderno'
+import { AmostraDeFoil, CamadaFoil } from '../card/CamadaFoil'
 import { ManaCost } from '../card/ManaCost'
+import { opcaoDoAcabamento } from '../card/acabamento'
 import type { CardSummary } from '../../net/api'
 import type { Baralho, CartaCatalogo, EntradaDeck, Zona } from './deckModel'
 import { agruparPorTipo, totalDaZona } from './deckModel'
@@ -33,7 +35,7 @@ export interface ListaDoDeckProps {
   onMover: (de: Zona, para: Zona, chave: string) => void
   onEscolherArte: (zona: Zona, entrada: EntradaDeck) => void
   /** Carta sob o cursor, para a coluna da direita pôr em foco. */
-  onPreview?: (carta: CartaCatalogo | null) => void
+  onPreview?: (carta: CartaCatalogo | null, entrada?: EntradaDeck) => void
   /** Carta do catálogo SOLTA aqui: soltar no baralho adiciona. */
   onSoltarCarta?: (carta: CardSummary, zona: Zona) => void
   ultimaAdicao?: UltimaAdicao | null
@@ -253,7 +255,7 @@ interface AcoesDaLinha {
   onRemover: (zona: Zona, chave: string) => void
   onMover: (de: Zona, para: Zona, chave: string) => void
   onEscolherArte: (zona: Zona, entrada: EntradaDeck) => void
-  onPreview?: (carta: CartaCatalogo | null) => void
+  onPreview?: (carta: CartaCatalogo | null, entrada?: EntradaDeck) => void
   /** `true` só na primeira vez que a adição de `marca` aparece numa linha. */
   anunciarAdicao: (marca: number) => boolean
   capa: string | null
@@ -356,6 +358,7 @@ function Linha({
   // A impressao escolhida vence a padrao: quem trocou a arte quer VER a arte
   // que escolheu, tanto na miniatura quanto na previa.
   const miniatura = entrada.imagemEscolhida ?? carta.imageArtCrop
+  const acabamento = opcaoDoAcabamento(entrada.acabamento ?? null)
   const linhaRef = useRef<HTMLDivElement | null>(null)
   /** Marca do brilho em curso; nasce `null` em toda montagem. */
   const [brilho, setBrilho] = useState<number | null>(null)
@@ -383,14 +386,18 @@ function Linha({
           `onDragStart` como gesto dele e o evento HTML nunca chegaria. */}
       <div
         ref={linhaRef}
-        className={clsx('editor-linha-deck', comProblema && 'editor-linha-ilegal')}
+        className={clsx(
+          'editor-linha-deck',
+          comProblema && 'editor-linha-ilegal',
+          acabamento.estilo !== null && 'foil-gatilho',
+        )}
         draggable
         onDragStart={(e) =>
           iniciarArraste(e, { origem: 'deck', zona, chave: carta.chave, nome: carta.nome })
         }
         onDragEnd={encerrarArraste}
-        onMouseEnter={() => onPreview?.(carta)}
-        onFocus={() => onPreview?.(carta)}
+        onMouseEnter={() => onPreview?.(carta, entrada)}
+        onFocus={() => onPreview?.(carta, entrada)}
         onMouseLeave={() => onPreview?.(null)}
         onBlur={() => onPreview?.(null)}
       >
@@ -406,12 +413,15 @@ function Linha({
 
         <button
           type="button"
-          title="Escolher a arte"
-          aria-label={`Escolher a arte de ${carta.nome}`}
+          title={acabamento.estilo === null ? 'Escolher a arte e o acabamento' : `${acabamento.rotulo} — trocar arte ou acabamento`}
+          aria-label={`Escolher a arte e o acabamento de ${carta.nome}${acabamento.estilo === null ? '' : `, hoje ${acabamento.rotulo}`}`}
           onClick={() => onEscolherArte(zona, entrada)}
           className="editor-nome"
         >
           <span className="truncate">{carta.nome}</span>
+          {/* O acabamento na lista: só a amostra, porque a linha não tem largura
+              para o nome dele; o nome inteiro está no `title` e no rótulo. */}
+          <AmostraDeFoil acabamento={entrada.acabamento} />
           {carta.playable ? null : (
             <span className="editor-nome__aviso" title={carta.unsupportedReason ?? 'sem regras'}>
               ⚠
@@ -581,7 +591,7 @@ interface GradeDoDeckProps {
   baralho: Baralho
   chavesComProblema: ReadonlySet<string>
   onEscolherArte: (zona: Zona, entrada: EntradaDeck) => void
-  onPreview?: (carta: CartaCatalogo | null) => void
+  onPreview?: (carta: CartaCatalogo | null, entrada?: EntradaDeck) => void
 }
 
 /**
@@ -648,7 +658,7 @@ interface PilhaDeArteProps {
   zona: Zona
   chavesComProblema: ReadonlySet<string>
   onEscolherArte: (zona: Zona, entrada: EntradaDeck) => void
-  onPreview?: (carta: CartaCatalogo | null) => void
+  onPreview?: (carta: CartaCatalogo | null, entrada?: EntradaDeck) => void
 }
 
 function PilhaDeArte({
@@ -673,20 +683,23 @@ function PilhaDeArte({
             <button
               key={carta.chave}
               type="button"
-              aria-label={`${carta.nome}, ${entrada.quantidade} cópia(s). Escolher a arte.`}
+              aria-label={`${carta.nome}, ${entrada.quantidade} cópia(s)${
+                (entrada.acabamento ?? null) === null ? '' : `, ${opcaoDoAcabamento(entrada.acabamento ?? null).rotulo}`
+              }. Escolher a arte e o acabamento.`}
               onClick={() => onEscolherArte(zona, entrada)}
               draggable
               onDragStart={(e) =>
                 iniciarArraste(e, { origem: 'deck', zona, chave: carta.chave, nome: carta.nome })
               }
               onDragEnd={encerrarArraste}
-              onMouseEnter={() => onPreview?.(carta)}
-              onFocus={() => onPreview?.(carta)}
+              onMouseEnter={() => onPreview?.(carta, entrada)}
+              onFocus={() => onPreview?.(carta, entrada)}
               onMouseLeave={() => onPreview?.(null)}
               onBlur={() => onPreview?.(null)}
               className={clsx(
                 'editor-pilha-carta',
                 chavesComProblema.has(carta.chave) && 'editor-pilha-ilegal',
+                (entrada.acabamento ?? null) !== null && 'foil-gatilho',
               )}
             >
               {arte === null ? (
@@ -694,7 +707,10 @@ function PilhaDeArte({
                 // o nome é a única coisa que a identifica na pilha.
                 <span className="editor-pilha-sem-arte">{carta.nome}</span>
               ) : (
-                <img src={arte} alt="" loading="lazy" draggable={false} />
+                <>
+                  <img src={arte} alt="" loading="lazy" draggable={false} />
+                  <CamadaFoil acabamento={entrada.acabamento} contexto="carta" />
+                </>
               )}
               {entrada.quantidade > 1 ? (
                 <span className="editor-pilha-qtd">×{entrada.quantidade}</span>
