@@ -1339,14 +1339,7 @@ fn hand_count_value(noun: &str, subject: &str) -> Option<Value> {
 /// disparar cedo demais com uma mão cheia de mágicas não-permanentes. Os seis
 /// tipos são os únicos que a CR 110.1 chama de permanente.
 fn graveyard_permanent_card_filter() -> Filter {
-    Filter::Or(vec![
-        Filter::HasType(CardType::Creature),
-        Filter::HasType(CardType::Artifact),
-        Filter::HasType(CardType::Enchantment),
-        Filter::HasType(CardType::Land),
-        Filter::HasType(CardType::Planeswalker),
-        Filter::HasType(CardType::Battle),
-    ])
+    super::selector::permanent_card_filter()
 }
 
 /// Filtro de um sintagma "for each <X>"/"there are <X>" já reduzido à zona

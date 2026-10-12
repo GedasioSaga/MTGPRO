@@ -1344,6 +1344,29 @@ fn adjective_filter(word: &str) -> Option<Filter> {
     Some(f)
 }
 
+/// Os seis tipos que a CR 110.1 chama de permanente: o que "permanent card"
+/// significa FORA do campo. No campo `Filter::Any` basta (todo objeto ali já é
+/// permanente); no cemitério e na biblioteca há instantâneo e feitiço, e `Any`
+/// os deixaria entrar.
+pub(super) fn permanent_card_filter() -> Filter {
+    Filter::Or(vec![
+        Filter::HasType(CardType::Creature),
+        Filter::HasType(CardType::Artifact),
+        Filter::HasType(CardType::Enchantment),
+        Filter::HasType(CardType::Land),
+        Filter::HasType(CardType::Planeswalker),
+        Filter::HasType(CardType::Battle),
+    ])
+}
+
+/// A cabeça de sintagma de carta fora do campo termina em "permanent card(s)"
+/// ("permanent card", "mercenary permanent card")? Então o filtro precisa
+/// somar [`permanent_card_filter`].
+pub(super) fn is_permanent_card_head(head: &str) -> bool {
+    let head = head.trim();
+    ["permanent card", "permanent cards"].iter().any(|n| head == *n || head.ends_with(&format!(" {n}")))
+}
+
 fn noun_filter(word: &str) -> Option<Filter> {
     let singular = match word {
         "sorceries" => "sorcery",

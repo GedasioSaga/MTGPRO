@@ -24,7 +24,8 @@ use super::counters::counter_kind;
 use super::keyword::parse_keyword_line;
 use super::registry;
 use super::selector::{
-    parse_filter_phrase, parse_object_phrase, parse_selector_phrase, resolve_trigger_anaphora,
+    is_permanent_card_head, parse_filter_phrase, parse_object_phrase, parse_selector_phrase,
+    permanent_card_filter, resolve_trigger_anaphora,
 };
 use super::token_body;
 use super::targets::Targets;
@@ -1591,6 +1592,11 @@ fn graveyard_filter(phrase: &str) -> Parsed<Filter> {
             "carta de cemitério '{}'",
             trim_for_reason(phrase)
         )));
+    }
+    // "permanent card" no cemitério não é `Any`: instantâneo e feitiço também
+    // estão lá (ver `selector::permanent_card_filter`).
+    if is_permanent_card_head(head) {
+        return Ok(Filter::And(vec![parsed.filter, permanent_card_filter()]));
     }
     Ok(parsed.filter)
 }

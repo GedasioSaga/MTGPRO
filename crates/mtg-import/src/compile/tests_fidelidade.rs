@@ -388,6 +388,23 @@ fn sacrificar_todas_as_criaturas_nao_sacrifica_uma() {
     );
 }
 
+/// "a Mercenary permanent card" na biblioteca não devolve instantâneo nem
+/// feitiço (Rathi Assassin).
+#[test]
+fn busca_por_carta_permanente_exclui_instantaneo_e_feitico() {
+    let out = compile_card(
+        &criatura(
+            "Rathi Assassin",
+            "{3}, {T}: Search your library for a Mercenary permanent card with mana value 3 or less, put it onto the battlefield, then shuffle.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let ir = serde_json::to_string(&out.def.abilities).unwrap();
+    assert!(ir.contains("\"Mercenary\"") && ir.contains("\"Planeswalker\""), "{ir}");
+    assert!(!ir.contains("{\"HasType\":\"Instant\"}") && !ir.contains("{\"HasType\":\"Sorcery\"}"), "{ir}");
+}
+
 /// Subtipo com hífen leva maiúscula nos dois lados (Urza's Factory).
 #[test]
 fn ficha_assembly_worker_tem_o_subtipo_com_hifen_certo() {
