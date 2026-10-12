@@ -25,7 +25,7 @@
  *    um painel cobrindo a mesa.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { clsx } from 'clsx'
 import { Botao } from '../../../design/moderno'
@@ -37,6 +37,7 @@ import { opcoesDoPainel, opcoesSemCartaClicavel } from '../../../state/matchStor
 import type { PanelProps, MatchState } from '../types'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import { fracaoDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
+import { SELETOR_CAMADA, SELETOR_CONTROLE, acaoDaTecla, atalhosDaLista, criarOrigemDoFoco } from './tecladoDoPrompt'
 import './panels.css'
 
 /** O modo de combate está aberto (defeito 9) — atacantes/bloqueadores sendo
@@ -118,6 +119,10 @@ function isTyping(target: EventTarget | null): boolean {
     target instanceof HTMLElement &&
     (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
   )
+}
+
+function estaEmControle(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(SELETOR_CONTROLE) !== null
 }
 
 export function PromptPanel({
@@ -309,45 +314,6 @@ export function PromptPanel({
     onRequestEndTurn?.()
   }
 
-  // Atalho de teclado: 1..9 escolhe a opção correspondente na posição em que
-  // ela está em `choice.options` — a MESMA posição que o número ao lado de
-  // cada botão da lista mostra (herdado do antigo `ChoicePanel`, que já
-  // fazia isto para não obrigar o mouse numa pergunta que se repete a
-  // partida inteira). Enter confirma o botão OK — que agora é "seguir em
-  // frente", então Enter avança a fase quando não há mais nada a fazer.
-  //
-  // Escape aciona o botão da direita SÓ quando ele é uma segunda opção de
-  // verdade (decisão binária, como Ficar/Mulligan). Quando ele é "End Turn",
-  // Escape não faz nada de propósito: pular o turno inteiro por tecla, sem
-  // querer, é o tipo de acidente que não tem desfazer.
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent): void {
-      if (isTyping(event.target)) return
-
-      if (event.key === 'Escape') {
-        // Combate: sem rota de saída por Escape — não há "cancelar" para onde
-        // voltar (a pergunta só fecha respondida; ver `cancelDisabled` acima).
-        if (emCombateAtivo) return
-        if (cancelOption !== null) onAnswer(cancelOption.index)
-        return
-      }
-      if (event.key === 'Enter') {
-        // Passa por `handleOk`, não por `onAnswer(okOption.index)` direto:
-        // em modo de combate é ELE quem sabe confirmar o plano montado, e
-        // fora dele o comportamento é idêntico ao que já era.
-        handleOk()
-        return
-      }
-      if (choice === null) return
-      const n = Number.parseInt(event.key, 10)
-      if (Number.isNaN(n) || n < 1 || n > choice.options.length) return
-      event.preventDefault()
-      onAnswer(choice.options[n - 1].index)
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [choice, okOption, cancelOption, onAnswer, emCombateAtivo, onConfirmarCombate, escolhendoAlvo])
-
   // Relógio próprio, ancorado no instante em que a pergunta chegou — contar
   // em cima de `timeoutMs` direto daria um relógio que reinicia a cada
   // render. Passado o prazo um bot decide (`crates/mtg-server/src/human.rs`);
@@ -384,6 +350,72 @@ export function PromptPanel({
     }, 250)
     return () => window.clearInterval(id)
   }, [choice])
+
+  // Teclado: 1..9 escolhe a opção da LISTA com aquele número, Enter é o OK
+  // ("seguir em frente": avança a fase quando não há mais nada a fazer) e Esc
+  // é o botão da direita SÓ numa decisão binária (Ficar/Novo sete) — como End
+  // Turn ele não faz nada de propósito: pular o turno por tecla, sem querer, é
+  // o tipo de acidente que não tem desfazer. Quando cada tecla vale está em
+  // `tecladoDoPrompt.ts`, com os achados que mudaram as regras.
+  const atalhos = atalhosDaLista(listOptions)
+  const origemDoFoco = useRef(criarOrigemDoFoco())
+  // O ouvinte é registrado uma vez e lê sempre o render mais recente por aqui
+  // — senão teria de ser religado a cada render, porque `handleOk` é novo a
+  // cada um.
+  const aoTeclarRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  useEffect(() => {
+    aoTeclarRef.current = (event) => {
+      const acao = acaoDaTecla(
+        {
+          tecla: event.key,
+          repetida: event.repeat,
+          compondo: event.isComposing,
+          modificador: event.ctrlKey || event.altKey || event.metaKey,
+          tratado: event.defaultPrevented,
+          digitando: isTyping(event.target),
+          controleComFocoDeTeclado: estaEmControle(event.target) && origemDoFoco.current.focoPorTeclado(),
+          camadaAberta: document.querySelector(SELETOR_CAMADA) !== null,
+        },
+        {
+          emCombate: emCombateAtivo,
+          escolhendoAlvo,
+          prazoEsgotado: expirou,
+          okDisponivel: !okDisabled,
+          indiceDoEsc: cancelOption === null ? null : cancelOption.index,
+          atalhos,
+        },
+      )
+      if (acao === null) return
+      // A tecla é da mesa. O chip de fase ou a carta que ficou com o foco do
+      // clique não agem também: sem isto, Enter alternava o chip de novo E
+      // dava OK.
+      event.preventDefault()
+      event.stopPropagation()
+      if (acao.tipo === 'ok') handleOk()
+      else onAnswer(acao.index)
+    }
+  })
+  useEffect(() => {
+    const origem = origemDoFoco.current
+    const aoTeclar = (event: KeyboardEvent): void => {
+      origem.teclou()
+      aoTeclarRef.current(event)
+    }
+    const aoApontar = (): void => origem.apontou()
+    const aoFocar = (): void => origem.focou()
+    // Em CAPTURA, antes de qualquer outro ouvinte: a decisão precisa ver a
+    // mesa como estava quando a tecla desceu. Na fase de bolha, um modal que
+    // fechasse com o mesmo Esc já teria saído do DOM (o React aplica a
+    // mudança entre um ouvinte e outro), e o Esc responderia o mulligan.
+    window.addEventListener('keydown', aoTeclar, true)
+    window.addEventListener('pointerdown', aoApontar, true)
+    window.addEventListener('focusin', aoFocar, true)
+    return () => {
+      window.removeEventListener('keydown', aoTeclar, true)
+      window.removeEventListener('pointerdown', aoApontar, true)
+      window.removeEventListener('focusin', aoFocar, true)
+    }
+  }, [])
 
   const view = match.view
   // "você" no lugar do nome do próprio baralho: é a pergunta que o jogador
@@ -503,7 +535,7 @@ export function PromptPanel({
 
       {listOptions.length > 0 ? (
         <div className="forgePrompt__optionList" role="menu">
-          {listOptions.map((option) => (
+          {listOptions.map((option, i) => (
             <button
               key={option.index}
               type="button"
@@ -511,13 +543,11 @@ export function PromptPanel({
               className="forgePrompt__optionBtn"
               onClick={() => onAnswer(option.index)}
             >
-              {/* A posição em `choice.options`, não nesta lista filtrada — é
-                  essa posição que o atalho de teclado 1..9 usa, e o dígito
-                  tem que continuar batendo com ela mesmo com "passar" e as
-                  cartas da mão/campo fora daqui. */}
-              <span className="forgePrompt__optionNum">
-                {choice !== null ? choice.options.indexOf(option) + 1 : ''}
-              </span>
+              {/* A posição NESTA lista, que é a tecla que a escolhe (1..9).
+                  Era a posição em `choice.options`, e a tecla seguia ela: o
+                  `3` podia responder "Conceder", que nem aparece aqui. Da
+                  décima em diante não há tecla, então não há número. */}
+              <span className="forgePrompt__optionNum">{i < atalhos.length ? i + 1 : ''}</span>
               <TextoComSimbolos texto={option.label} lembretes={false} />
             </button>
           ))}

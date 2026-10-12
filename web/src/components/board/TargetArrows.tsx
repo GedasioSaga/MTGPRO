@@ -178,8 +178,24 @@ export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN, combatDraft, some
     const onResize = (): void => {
       measure()
     }
+    // Campo que rola por dentro também tira a âncora do lugar (revisão R2,
+    // `TargetArrows.tsx:162`): captura, porque rolagem de elemento não sobe
+    // até a janela, e no máximo uma medição por quadro.
+    let quadro = 0
+    const onScroll = (): void => {
+      if (quadro !== 0) return
+      quadro = requestAnimationFrame(() => {
+        quadro = 0
+        measure()
+      })
+    }
     window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('scroll', onScroll, true)
+      cancelAnimationFrame(quadro)
+    }
   }, [measure])
 
   if (arrows.length === 0) return null

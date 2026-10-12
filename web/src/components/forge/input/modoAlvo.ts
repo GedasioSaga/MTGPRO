@@ -96,6 +96,34 @@ export function alvosCandidatos(modo: ModoAlvo): readonly Alvo[] {
   return vistos
 }
 
+/** A opção desta fonte que não pede alvo nenhum — a que o clique na própria fonte escolhe. */
+function opcaoSemAlvo(modo: ModoAlvo): ChoiceOption | undefined {
+  return modo.opcoes.find((o) => alvosDaOpcao(o, modo.fonte).length === 0)
+}
+
+/**
+ * As cartas que a mesa acende durante o modo, cada uma com as opções que ela
+ * representa — o `choiceLinks` que `Hand`/`PlayArea` já consomem.
+ *
+ * São os alvos candidatos E, quando existe habilidade sem alvo, a própria
+ * fonte. Sem a fonte aqui o gesto de `escolher` existia mas não tinha onde
+ * acontecer: a carta não acendia nem era clicável (revisão R2,
+ * `ForgeMatch.tsx:921`), e o overrun do Ezuri voltava a ser injogável.
+ *
+ * Nos alvos o valor não é lido (o clique vai para a máquina), só o `length > 0`
+ * que faz a carta acender; o `label` vira a dica de hover. Na fonte, a opção é
+ * a sem alvo — a dica diz exatamente o que o clique faz.
+ */
+export function cartasAcesas(modo: ModoAlvo): Map<number, ChoiceOption[]> {
+  const acesas = new Map<number, ChoiceOption[]>()
+  for (const alvo of alvosCandidatos(modo)) {
+    if (alvo.tipo === 'carta') acesas.set(alvo.id, [...modo.opcoes])
+  }
+  const semAlvo = opcaoSemAlvo(modo)
+  if (semAlvo !== undefined) acesas.set(modo.fonte, [semAlvo])
+  return acesas
+}
+
 /** Esta carta/jogador está aceso agora? */
 export function estaAceso(modo: ModoAlvo | null, alvo: Alvo): boolean {
   if (modo === null) return false
@@ -148,9 +176,7 @@ export function escolher(modo: ModoAlvo, alvo: Alvo): Efeito {
   // pede). O overrun — a habilidade que ganha a partida — não tinha gesto
   // nenhum na tela. Clicar na fonte de novo é o gesto que o jogador tenta
   // primeiro, e agora é o que resolve.
-  const semAlvo = modo.opcoes.find(
-    (o) => alvosDaOpcao(o, modo.fonte).length === 0 && (o.players ?? []).length === 0,
-  )
+  const semAlvo = opcaoSemAlvo(modo)
   if (semAlvo !== undefined && alvo.tipo === 'carta' && alvo.id === modo.fonte) {
     return { tipo: 'responde', index: semAlvo.index }
   }
