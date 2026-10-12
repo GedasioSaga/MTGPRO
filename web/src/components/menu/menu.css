@@ -441,8 +441,11 @@
  * dissolve sobre a mesa.
  * ----------------------------------------------------------------------- */
 
+/* Escolha feita, o menu não recebe mais ponteiro: invisível, ele ainda
+   engoliria o clique destinado à mesa até o `App` desmontá-lo. */
 .menu-tela[data-igniting='true'] {
   opacity: 0;
+  pointer-events: none;
   transition: opacity 260ms var(--mod-ease-in-out) 400ms;
 }
 
