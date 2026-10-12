@@ -68,6 +68,11 @@ const EASE_IN_OUT = [0.77, 0, 0.175, 1] as const
  * carta veio) e as vizinhas abrem espaço com `layout`: o olho vê ONDE ela
  * caiu no grupo. Entrar é `ease-out`; abrir espaço é movimento dentro da tela,
  * `ease-in-out`. Sair é mais rápido que entrar.
+ *
+ * O deslize usa `x`, e não uma string de `transform`, de propósito: com
+ * `layout` ligado o `motion` é dono do `transform` do elemento (é por ele que
+ * a projeção abre espaço), e uma string concorreria com ela. Uma linha por
+ * adição, 240 ms — o custo de rodar na thread principal é desprezível aqui.
  */
 const TRANSICAO_LINHA: Transition = {
   duration: 0.24,
@@ -266,7 +271,7 @@ function Grupo({
   const reduzido = useMovimentoReduzido()
   return (
     <motion.div
-      layout="position"
+      layout={reduzido ? false : 'position'}
       className="editor-grupo"
       initial={reduzido ? { opacity: 0 } : { opacity: 0, x: -14 }}
       animate={{ opacity: 1, x: 0 }}
@@ -343,7 +348,7 @@ function Linha({
 
   return (
     <motion.li
-      layout="position"
+      layout={reduzido ? false : 'position'}
       className="editor-linha-casca"
       initial={reduzido ? { opacity: 0 } : { opacity: 0, x: -14 }}
       animate={{ opacity: 1, x: 0 }}
@@ -449,21 +454,22 @@ function Linha({
 }
 
 /**
- * Variações do número que rola: entra pelo lado para onde a contagem andou e
- * sai pelo outro, como um odômetro. Curto (160 ms) porque somar cópia é gesto
- * de dezenas de vezes por baralho.
+ * O número entra pelo lado para onde a contagem andou, como um odômetro. Só a
+ * ENTRADA anima, e curta (140 ms): somar cópia é gesto de dezenas de vezes por
+ * baralho, e com saída animada três cliques rápidos empilhavam três números
+ * borrados. Sem saída, cada clique interrompe o anterior de forma limpa.
  */
 const ROLAGEM: Variants = {
-  entra: (direcao: number) => ({ opacity: 0, transform: `translateY(${direcao * 70}%)` }),
+  entra: (direcao: number) => ({ opacity: 0, transform: `translateY(${direcao * 60}%)` }),
   parado: { opacity: 1, transform: 'translateY(0%)' },
-  sai: (direcao: number) => ({ opacity: 0, transform: `translateY(${direcao * -70}%)` }),
 }
-const TRANSICAO_ROLAGEM: Transition = { duration: 0.16, ease: EASE_OUT }
+const TRANSICAO_ROLAGEM: Transition = { duration: 0.14, ease: EASE_OUT }
 
 /** A pílula "4×" com o número que rola na direção da mudança. */
 function Quantidade({ valor, reduzido }: { valor: number; reduzido: boolean }): ReactElement {
   // Ajuste de estado durante a renderização (padrão do React para "valor
-  // anterior"): a direção nasce no mesmo render em que o número muda.
+  // anterior"): a direção nasce no mesmo render em que o número muda. No
+  // primeiro render ela é 0 — abrir um baralho não faz número nenhum rolar.
   const [historico, setHistorico] = useState({ valor, direcao: 0 })
   if (historico.valor !== valor) {
     setHistorico({ valor, direcao: direcaoDaMudanca(historico.valor, valor) })
@@ -472,23 +478,21 @@ function Quantidade({ valor, reduzido }: { valor: number; reduzido: boolean }): 
   return (
     <span className="editor-qtd">
       <span className="sr-only">{valor} cópias</span>
-      <span className="editor-qtd__pilha" aria-hidden="true">
+      <span aria-hidden="true">
         {reduzido ? (
           <span>{valor}×</span>
         ) : (
-          <AnimatePresence initial={false} custom={historico.direcao}>
-            <motion.span
-              key={valor}
-              custom={historico.direcao}
-              variants={ROLAGEM}
-              initial="entra"
-              animate="parado"
-              exit="sai"
-              transition={TRANSICAO_ROLAGEM}
-            >
-              {valor}×
-            </motion.span>
-          </AnimatePresence>
+          <motion.span
+            key={valor}
+            className="editor-qtd__numero"
+            custom={historico.direcao}
+            variants={ROLAGEM}
+            initial={historico.direcao === 0 ? false : 'entra'}
+            animate="parado"
+            transition={TRANSICAO_ROLAGEM}
+          >
+            {valor}×
+          </motion.span>
         )}
       </span>
     </span>

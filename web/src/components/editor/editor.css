@@ -198,10 +198,10 @@
   scrollbar-color: var(--mod-borda-forte) transparent;
 }
 
-/* Troca Lista ↔ Grade: a vista nova chega num esmaecer curto, sem andar. */
+/* Troca Lista ↔ Grade é instantânea: vem também das setas do seletor, e
+   ação de teclado não anima. */
 .editor-vista {
   padding: 0 10px 14px;
-  animation: editor-esmaecer 180ms var(--mod-ease-out) both;
 }
 
 /* ==========================================================================
@@ -700,7 +700,9 @@
 
 /*
  * A carta que acabou de entrar acende e apaga. Só opacidade, e longe do
- * clique: o brilho não atrasa nada, só diz ONDE a carta caiu.
+ * clique: o brilho não atrasa nada, só diz ONDE a carta caiu. Passa dos 300 ms
+ * de propósito — é um rastro que se apaga, não um movimento que alguém espera
+ * terminar; com a curva `ease-out` quase todo o apagar acontece no começo.
  */
 .editor-linha__brilho {
   position: absolute;
@@ -709,7 +711,7 @@
   border-radius: inherit;
   background-color: var(--mod-ciano-fundo);
   pointer-events: none;
-  animation: editor-brilho 560ms var(--mod-ease-out) forwards;
+  animation: editor-brilho 480ms var(--mod-ease-out) forwards;
 }
 
 .editor-qtd {
@@ -729,13 +731,9 @@
   overflow: hidden;
 }
 
-/* Número que sai e número que entra no mesmo lugar, um sobre o outro. */
-.editor-qtd__pilha {
-  display: grid;
-}
-
-.editor-qtd__pilha > * {
-  grid-area: 1 / 1;
+/* `transform` não pega em elemento inline: o número rola como bloco. */
+.editor-qtd__numero {
+  display: inline-block;
 }
 
 .editor-mini {
@@ -979,10 +977,12 @@
   box-shadow: 0 6px 14px -6px rgb(0 0 0 / 0.7);
 }
 
+/* Pelo teclado a carta sobe na hora: o Tab entre pilhas não espera animação. */
 .editor-pilha-carta:focus-visible {
   z-index: 2;
   outline: none;
   transform: translateY(-8px);
+  transition-duration: 0ms;
 }
 
 .editor-pilha-carta:focus-visible img,
@@ -1774,8 +1774,11 @@
     color: var(--mod-texto-forte);
   }
 
+  /* Linhas são varridas dezenas de vezes por minuto: o realce acende na hora
+     e só a saída esmaece, deixando um rastro curto atrás do ponteiro. */
   .editor-linha-busca:hover {
     background-color: var(--mod-vidro);
+    transition-duration: 0ms;
   }
 
   /* A linha sob o ponteiro oferece o "+" já aceso: é a ação mais provável. */
@@ -1796,6 +1799,7 @@
 
   .editor-linha-deck:hover {
     background-color: var(--mod-vidro-forte);
+    transition-duration: 0ms;
   }
 
   .editor-linha-ilegal:hover {
@@ -1917,15 +1921,6 @@
   }
   to {
     opacity: 0;
-  }
-}
-
-@keyframes editor-esmaecer {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
   }
 }
 
