@@ -1,16 +1,19 @@
 # Regras do tradutor liberadas pelo portão (mtg-import forge-portao --escrever-liberadas).
 # Escrito SÓ pelo portão; não editar à mão. Vazio = nenhuma carta entra pelo Forge.
 # commit 3a025afacf8f1c522ea528ff9bdeaf6e8324abfe
-# gabarito 11307 | aceitas 1920 | iguais 1906 | equivalentes (N2) 5 | forge-certo 9 | concordância global 100.00%
+# gabarito 11294 | aceitas 2845 | iguais 2813 | equivalentes (N2) 30 | forge-certo 1 | concordância global 99.96%
 # critério: n >= 30 aceitas (sem forge-certo), >= 98% iguais+equivalentes, 0 panic; trava global >= 97%
 API:DealDamage
 API:Destroy
 API:Draw
 API:GainLife
 API:LoseLife
+Cond:IsPresent
 Cost:Mana
 Cost:Sac
 Cost:T
+Def:Opponent
+Def:TriggeredCardController
 Def:You
 K:Deathtouch
 K:Defender
@@ -18,20 +21,41 @@ K:First Strike
 K:Flash
 K:Flying
 K:Haste
+K:Hexproof
 K:Landwalk
 K:Lifelink
+K:Menace
 K:Protection
+K:Prowess
 K:Reach
 K:Trample
 K:Vigilance
+Prop:Other
 Prop:Self
+Prop:Subtipo
+Prop:White
+Prop:YouCtrl
 Prop:attacking
 Prop:blocking
+Prop:power<cmp>N
+Prop:withFlying
+R:Moved[ETBTapped]
+S:AffectedDefined[Self]
+S:CantBlockBy
+S:Continuous[AddKeyword]
+S:Continuous[AddPT]
+S:ReduceCost
 T:ChangesZone[Any>Battlefield]
+T:ChangesZone[Battlefield>Graveyard]
+T:Jogador
+T:Phase
+T:SpellCast
 Valid:Any
 Valid:Artifact
 Valid:Creature
 Valid:Enchantment
 Valid:Land
+Valid:Permanent
 Valid:Planeswalker
 Valid:Player
+Valid:Subtipo
