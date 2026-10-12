@@ -77,6 +77,82 @@
   color: var(--mod-texto);
 }
 
+/*
+ * Quem jogou: retrato, nome e marca. Colunas iguais para 2 a 4 jogadores; o
+ * nome longo de baralho corta com reticências (o `title` tem o inteiro).
+ */
+.fimPartida__jogadores {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fimPartida__jogador {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  text-align: center;
+}
+
+.fimPartida__retrato {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: 50%;
+  box-shadow:
+    var(--mod-luz-topo),
+    0 0 0 1px var(--mod-borda);
+}
+
+.fimPartida__jogador--venceu .fimPartida__retrato {
+  box-shadow:
+    0 0 0 2px var(--mod-vitoria),
+    0 6px 18px -6px rgb(242 210 122 / 0.55);
+}
+
+.fimPartida__iniciais {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+.fimPartida__nome {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mod-texto-suave);
+}
+
+.fimPartida__jogador--venceu .fimPartida__nome {
+  color: var(--mod-texto-forte);
+}
+
+.fimPartida__marca {
+  margin-top: -3px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--mod-texto-apoio);
+}
+
+.fimPartida__jogador--venceu .fimPartida__marca {
+  color: var(--mod-vitoria);
+}
+
 .fimPartida__numeros {
   display: grid;
   grid-auto-flow: column;

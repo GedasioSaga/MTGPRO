@@ -13,10 +13,17 @@
  * cascata. Não é a hora da batalha — é o fim dela, uma vez por partida — então
  * pode ter a cascata de 50 ms entre as linhas que a mesa não tem.
  */
+import { clsx } from 'clsx'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Botao, estiloCascata } from '../../design/moderno'
 import { useMatchStore } from '../../state/matchStore'
+import { useRetrato } from '../../state/retratosStore'
+import { outcomeWinner } from '../../types/protocol'
+import type { PlayerId } from '../../types/protocol'
+import { ImagemDoRetrato } from '../avatar/Retrato'
+import { chaveDoAssento } from '../avatar/retratos'
+import { portraitFor } from './field/avatarIdentity'
 import { resumoDoFim } from './resumoDoFim'
 import './fimDePartida.css'
 
@@ -101,7 +108,7 @@ export function FimDePartida({ onVoltarAoMenu }: FimDePartidaProps): ReactElemen
   // A ordem da cascata segue a leitura: rótulo, resultado, frase, números,
   // ações, rodapé. `estiloCascata` põe o `--i`; a classe `mod-entrada` (base)
   // faz o resto e, com movimento reduzido, vira só um fade curto.
-  const numerosAntes = 3
+  const numerosAntes = 4
 
   return (
     <div className="fimPartida mod-tela">
@@ -115,6 +122,19 @@ export function FimDePartida({ onVoltarAoMenu }: FimDePartidaProps): ReactElemen
         <p className="fimPartida__frase mod-entrada" style={estiloCascata(2)}>
           {r.frase}
         </p>
+
+        {/* Quem jogou, com o retrato de cada um: o vencedor em dourado. */}
+        <ul className="fimPartida__jogadores mod-entrada" style={estiloCascata(3)} aria-label="Jogadores">
+          {playerNames.map((nome, id) => (
+            <JogadorDoFim
+              key={id}
+              id={id}
+              nome={nome}
+              humano={setup?.seats[id]?.human === true}
+              venceu={outcomeWinner(outcome) === id}
+            />
+          ))}
+        </ul>
 
         <dl className="fimPartida__numeros">
           {r.numeros.map((n, i) => (
@@ -154,4 +174,34 @@ export function FimDePartida({ onVoltarAoMenu }: FimDePartidaProps): ReactElemen
 
 function indiceOuNulo(indice: number): number | null {
   return indice < 0 ? null : indice
+}
+
+interface JogadorDoFimProps {
+  id: PlayerId
+  nome: string
+  humano: boolean
+  venceu: boolean
+}
+
+/** Retrato (ou as iniciais da mesa), nome e, embaixo, "venceu" ou "você". */
+function JogadorDoFim({ id, nome, humano, venceu }: JogadorDoFimProps): ReactElement {
+  const retrato = useRetrato(chaveDoAssento(id, humano))
+  const iniciais = portraitFor(nome)
+  const marca = venceu ? 'venceu' : humano ? 'você' : null
+  return (
+    <li className={clsx('fimPartida__jogador', venceu && 'fimPartida__jogador--venceu')}>
+      <span
+        className="fimPartida__retrato"
+        style={{ background: iniciais.gradient, color: iniciais.onColor }}
+        aria-hidden="true"
+      >
+        <span className="fimPartida__iniciais">{iniciais.initials}</span>
+        <ImagemDoRetrato retrato={retrato} />
+      </span>
+      <span className="fimPartida__nome" title={nome}>
+        {nome}
+      </span>
+      {marca !== null ? <span className="fimPartida__marca">{marca}</span> : null}
+    </li>
+  )
 }

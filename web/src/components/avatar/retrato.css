@@ -1,0 +1,667 @@
+/*
+ * Retrato do jogador: a imagem, o botão que troca e o diálogo de troca.
+ *
+ * Base moderna (`design/moderno`, spec `docs/design/redesign-moderno.md`):
+ * tokens `--mod-*`, Jost, vidro escuro, ciano de acento. Movimento só de
+ * `transform`/`opacity` e curto — o retrato também aparece na mesa, onde o
+ * ritmo vem antes do enfeite.
+ */
+
+/* ==========================================================================
+ * Imagem
+ * ======================================================================== */
+
+/*
+ * Cobre o pai inteiro, herdando a forma dele. `container-type: size` dá ao
+ * quadro abaixo as medidas da caixa, para ele virar um quadrado do lado do
+ * MAIOR lado dela — a imagem se posiciona dentro desse quadrado em %, então
+ * cabe em círculo, quadrado ou no painel baixo da mesa de 4 sem esticar.
+ */
+.retrato {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  container-type: size;
+  pointer-events: none;
+}
+
+.retrato__quadro {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100cqw, 100cqh);
+  height: max(100cqw, 100cqh);
+  transform: translate(-50%, -50%);
+}
+
+.retrato__img {
+  position: absolute;
+  display: block;
+  max-width: none;
+  /* Largura e altura já vêm no aspecto da imagem; `cover` é a rede caso o
+     aspecto guardado esteja errado — esticar, nunca. */
+  object-fit: cover;
+  opacity: 0;
+  user-select: none;
+  -webkit-user-drag: none;
+  transition: opacity 160ms var(--mod-ease-out);
+}
+
+.retrato__img[data-pronta] {
+  opacity: 1;
+}
+
+.retrato__pessoa {
+  width: 56%;
+  height: 56%;
+}
+
+/* ==========================================================================
+ * Botão do retrato (lobby, perfil)
+ * ======================================================================== */
+
+.retratoBotao {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Área de toque de 44 px mesmo com o disco menor. */
+.retratoBotao::after {
+  content: '';
+  position: absolute;
+  inset: min(0px, calc((var(--retrato-tam) - 44px) / 2));
+  border-radius: 50%;
+}
+
+.retratoBotao .retratoBotao__disco {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--retrato-tam);
+  height: var(--retrato-tam);
+  overflow: hidden;
+  border-radius: 50%;
+  box-shadow:
+    var(--mod-luz-topo),
+    0 0 0 1px var(--mod-borda);
+  transition: box-shadow var(--mod-dur-hover) ease;
+}
+
+.retratoBotao:focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: 3px;
+}
+
+/* O lápis diz "dá para trocar" sem texto; fica sempre à vista, pequeno. */
+.retratoBotao__lapis {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: 50%;
+  background-color: #1d1b24;
+  color: var(--mod-ciano-texto);
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease;
+}
+
+.retratoBotao__lapis svg {
+  width: 10px;
+  height: 10px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .retratoBotao:hover .retratoBotao__disco {
+    box-shadow:
+      var(--mod-luz-topo),
+      0 0 0 2px var(--mod-ciano-borda);
+  }
+
+  .retratoBotao:hover .retratoBotao__lapis {
+    background-color: var(--mod-ciano-2);
+    color: var(--mod-tinta-sobre-ciano);
+  }
+}
+
+/* ==========================================================================
+ * Diálogo de troca
+ * ======================================================================== */
+
+.retratoTroca {
+  /* Superfície quase opaca, a mesma da tela de fim de partida: por cima da
+     mesa, carta nenhuma pode atravessar o texto. */
+  --retrato-superficie: rgb(23 21 29 / 0.98);
+
+  position: fixed;
+  inset: 0;
+  /* Acima da mesa, do fim de partida (290) e dos modais do editor (400). */
+  z-index: 450;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background-color: rgb(6 6 9 / 0.72);
+  color: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-synthesis-weight: none;
+  overscroll-behavior: contain;
+  transition: opacity 180ms var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.retratoTroca :focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: 2px;
+}
+
+/* Coluna flex, não grade: com `max-height` só o flex encolhe o miolo até
+   caber — a grade de resultados rola por dentro, e o rodapé nunca some. */
+.retratoTroca__painel {
+  display: flex;
+  flex-direction: column;
+  width: min(800px, 100%);
+  max-height: min(660px, calc(100dvh - 32px));
+  overflow: hidden;
+  background-color: var(--retrato-superficie);
+  transition:
+    opacity 180ms var(--mod-ease-out),
+    transform 180ms var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.retratoTroca__painel:focus-visible {
+  outline: none;
+}
+
+.retratoTroca__topo {
+  flex: none;
+  padding: 22px 24px 14px;
+}
+
+.retratoTroca__titulos {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* `font-family` explícita: `design/theme.css` dá Cinzel a todo h2. */
+.retratoTroca__titulo {
+  margin: 0;
+  font-family: var(--mod-fonte);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--mod-texto-forte);
+}
+
+.retratoTroca__apoio {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mod-texto-apoio);
+}
+
+.retratoTroca__corpo {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) 272px;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 24px;
+  min-height: 0;
+  padding: 4px 24px 18px;
+}
+
+.retratoTroca__origem {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.retratoTroca__ajuste {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* Zona de soltar: o botão abre o seletor de arquivo; o arrasto cai aqui. */
+.retratoTroca__soltar {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 220px;
+  padding: 24px;
+  border: 1.5px dashed var(--mod-borda-forte);
+  border-radius: var(--mod-raio-item);
+  background-color: var(--mod-poco);
+  text-align: center;
+  transition:
+    border-color var(--mod-dur-hover) ease,
+    background-color var(--mod-dur-hover) ease;
+}
+
+.retratoTroca__soltar--sobre {
+  border-color: var(--mod-ciano-borda);
+  background-color: var(--mod-ciano-fundo);
+}
+
+.retratoTroca__icone {
+  width: 34px;
+  height: 34px;
+  color: var(--mod-texto-apoio);
+}
+
+.retratoTroca__soltar--sobre .retratoTroca__icone {
+  color: var(--mod-ciano-texto);
+}
+
+.retratoTroca__soltarTexto {
+  margin: 0;
+  font-size: 14px;
+  color: var(--mod-texto-suave);
+}
+
+.retratoTroca__arquivo {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.retratoTroca__nota {
+  max-width: 44ch;
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mod-texto-apoio);
+}
+
+.retratoTroca__vazio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding-top: 8px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+.retratoTroca__vazio p {
+  max-width: 28ch;
+  margin: 0;
+}
+
+.retratoTroca__vazioDisco {
+  width: 100%;
+  aspect-ratio: 1;
+  border: 1.5px dashed var(--mod-borda);
+  border-radius: 14px;
+  background:
+    radial-gradient(circle closest-side, transparent 98%, rgb(255 255 255 / 0.06) 99%, transparent 100%),
+    var(--mod-poco);
+}
+
+.retratoTroca__rodape {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 24px 20px;
+  border-top: 1px solid var(--mod-borda);
+}
+
+.retratoTroca__erro {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgb(232 96 79 / 0.45);
+  border-radius: var(--mod-raio-botao);
+  background-color: var(--mod-derrota-fundo);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--mod-derrota-texto);
+}
+
+.retratoTroca__acoes {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* "Voltar às iniciais" é a ação que desfaz: fica sozinha à esquerda. */
+.retratoTroca__iniciais {
+  margin-right: auto;
+  margin-left: -10px;
+}
+
+@media (max-width: 720px) {
+  .retratoTroca__painel {
+    max-height: calc(100dvh - 32px);
+  }
+
+  .retratoTroca__corpo {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow-y: auto;
+  }
+
+  .buscaArte__grade {
+    overflow: visible;
+  }
+
+  .retratoTroca__ajuste {
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .retratoTroca__painel {
+    @starting-style {
+      transform: none;
+    }
+  }
+}
+
+html[data-movimento='reduzido'] .retratoTroca__painel {
+  @starting-style {
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+ * Enquadrador
+ * ======================================================================== */
+
+.enquadrador {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.enquadrador__janela {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 14px;
+  background-color: var(--mod-poco);
+  box-shadow: inset 0 0 0 1px var(--mod-borda);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.enquadrador__janela:active {
+  cursor: grabbing;
+}
+
+.enquadrador__img {
+  position: absolute;
+  display: block;
+  max-width: none;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Antes de saber o tamanho, a imagem carrega escondida num canto. */
+.enquadrador__janela:not([data-pronto]) .enquadrador__img {
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+/* O círculo é o recorte do lobby e do perfil; fora dele, véu escuro. */
+.enquadrador__circulo {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 999px rgb(8 8 13 / 0.5);
+  outline: 1px solid rgb(255 255 255 / 0.55);
+  outline-offset: -1px;
+  pointer-events: none;
+}
+
+.enquadrador__carregando {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+.enquadrador__ajuda {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mod-texto-apoio);
+}
+
+.enquadrador__zoom {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 10px;
+}
+
+.enquadrador__rotulo {
+  font-size: 13px;
+  color: var(--mod-texto-suave);
+}
+
+.enquadrador__deslizante {
+  width: 100%;
+  min-height: 24px;
+  accent-color: var(--mod-ciano-1);
+  cursor: pointer;
+}
+
+.enquadrador__deslizante:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.enquadrador__valor {
+  font-size: 12.5px;
+  text-align: right;
+  color: var(--mod-texto-suave);
+}
+
+.enquadrador__previas {
+  display: flex;
+  align-items: flex-end;
+  gap: 18px;
+  padding-top: 2px;
+}
+
+.enquadrador__previa {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.enquadrador__mini {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background-color: var(--mod-vidro-forte);
+  box-shadow: inset 0 0 0 1px var(--mod-borda);
+}
+
+.enquadrador__mini--circulo {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+/* Painel da mesa: mais largo que alto e com a faixa de vida embaixo. */
+.enquadrador__mini--mesa {
+  width: 62px;
+  height: 50px;
+  border-radius: 8px 8px 0 0;
+}
+
+/* ==========================================================================
+ * Busca de arte
+ * ======================================================================== */
+
+.buscaArte {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.buscaArte__rotulo {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+}
+
+.buscaArte__campo {
+  width: 100%;
+}
+
+.buscaArte__situacao {
+  min-height: 1.45em;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mod-texto-apoio);
+}
+
+.buscaArte__sugestoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.buscaArte__sugestao {
+  min-height: 32px;
+  padding: 0 12px;
+  font-family: var(--mod-fonte);
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .buscaArte__sugestao:hover {
+    border-color: var(--mod-borda-forte);
+    color: var(--mod-texto-forte);
+  }
+}
+
+.buscaArte__grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 10px;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 4px 4px 2px;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+  transition: opacity 120ms ease;
+}
+
+/* Buscando: os resultados de antes esperam esmaecidos, sem piscar. */
+.buscaArte__grade--velha {
+  opacity: 0.5;
+}
+
+.buscaArte__item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 4px 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: var(--mod-texto-suave);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.buscaArte__item:active {
+  transform: scale(0.97);
+}
+
+.buscaArte__item[aria-pressed='true'] {
+  border-color: var(--mod-ciano-borda);
+  background-color: var(--mod-ciano-fundo);
+  color: var(--mod-ciano-texto);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .buscaArte__item:hover:not([aria-pressed='true']) {
+    background-color: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
+}
+
+/* `art_crop` do Scryfall: 626 x 457. Tamanho nativo ou menor, nunca ampliado. */
+.buscaArte__img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 626 / 457;
+  border-radius: 7px;
+  object-fit: cover;
+  background-color: var(--mod-vidro-forte);
+}
+
+.buscaArte__nome {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .buscaArte__item:active {
+    transform: none;
+  }
+}
