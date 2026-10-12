@@ -63,10 +63,15 @@ export function MenuDeDesempate({ ancora, nome, opcoes, onEscolher, onFechar }: 
   }, [ancora])
 
   // Foco no primeiro item: quem abriu pelo teclado (Enter na carta) escolhe
-  // com Tab/Enter sem atravessar a mesa inteira até o fim do `body`.
+  // com Tab/Enter sem atravessar a mesa inteira até o fim do `body`. Só
+  // depois da primeira medida: antes dela o menu está `visibility: hidden`, e
+  // `focus()` num elemento escondido não faz nada (medido: o foco ficava na
+  // carta).
+  const medido = pos !== null
   useEffect(() => {
+    if (!medido) return
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true })
-  }, [])
+  }, [medido])
 
   useEffect(() => {
     function aoTeclar(event: KeyboardEvent): void {
