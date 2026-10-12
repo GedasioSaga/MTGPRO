@@ -15,3 +15,27 @@ Letter of Acceptance	API:Mana	tradutor-errado	2026-10-12	script do Forge omite o
 Orzhov Locket	API:Mana	tradutor-errado	2026-10-12	script do Forge omite o {T} no custo de "{W/B}x4, {T}, Sacrifice: Draw two cards"; tradução fiel ao script, script errado
 Psychic Symbiont	API:Discard	tradutor-errado	2026-10-12	script do Forge compra antes do descarte do oponente; o oráculo descarta primeiro (sem efeito em jogo, mas a ordem impressa é outra)
 Duress	API:Discard	forge-certo	2026-10-12	a Lua curada faz o OPONENTE escolher a carta (Discard com filtro); o oráculo manda revelar a mão e VOCÊ escolher
+Aspiring Aeronaut	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
+Aviation Pioneer	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
+Chatterstorm and Awaken the Woods	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Forest Dryad terreno como Creature com subtipo Land
+Cogworker's Puzzleknot	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Servo artefato como Creature com subtipo Artifact
+Envoy of Okinec Ahau	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Gnome artefato como Creature com subtipo Artifact
+Experimental Aviator	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
+Flamewright	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Construct artefato como Creature com subtipo Artifact
+Ghirapur Gearcrafter	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
+Glimmerburst	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Glimmer encantamento como Creature com subtipo Enchantment
+Legion Extruder	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Golem artefato como Creature com subtipo Artifact (não serve de sacrifício de artefato)
+Mass Production	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Soldier artefato como Creature com subtipo Artifact
+Master's Call	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Myr artefato como Creature com subtipo Artifact
+Mechanized Ninja Cavalry	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Robot artefato como Creature com subtipo Artifact
+Nimble Thopterist	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
+Nuisance Engine	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Pest artefato como Creature com subtipo Artifact
+Oltec Cloud Guard	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Gnome artefato como Creature com subtipo Artifact
+Pia and Kiran Nalaar	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact (não serve de sacrifício de artefato)
+Renowned Weaver	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Spider encantamento como Creature com subtipo Enchantment
+Spawning Pit	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Spawn artefato como Creature com subtipo Artifact
+Servo Exhibition	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Servo artefato como Creature com subtipo Artifact
+Thopter Foundry	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact
+Tinker's Tote	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Gnome artefato como Creature com subtipo Artifact
+Tunnel Surveyor	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Glimmer encantamento como Creature com subtipo Enchantment
+Whirlermaker	API:Token	forge-certo	2026-10-12	compilador escreve a ficha Thopter artefato como Creature com subtipo Artifact

@@ -20,6 +20,7 @@
 //! | `T:` | [`trigger`] |
 //! | `API$` | [`efeito`] |
 //! | `ValidTgts$`, `Defined$`, quantidade | [`expr`] |
+//! | `TokenScript$` (tokenscripts) | [`ficha`] |
 //! | forma canônica do portão | [`normaliza`] |
 //! | regras liberadas, quarentena fixa | [`liberacao`] |
 //! | cartas bloqueadas, quarentena do Java, triagem | [`mapa`] |
@@ -30,6 +31,7 @@ pub mod coletor;
 pub mod cost;
 pub mod efeito;
 pub mod expr;
+pub mod ficha;
 pub mod keyword;
 pub mod liberacao;
 pub mod mapa;
@@ -63,7 +65,25 @@ pub struct Traducao {
 
 /// Traduz o comportamento de uma face. A moldura (custo, tipo, P/T) não entra
 /// no resultado — ela é conferida por quem chama, via [`moldura::moldura`].
+///
+/// Sem fonte de tokenscripts: toda `API$ Token` recusa. Quem tem o índice do
+/// Forge chama [`traduzir_face_com`].
 pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
+    traduzir_face_em(face, None, 0)
+}
+
+/// Como [`traduzir_face`], com os tokenscripts para `TokenScript$` ([`ficha`]).
+pub fn traduzir_face_com<'s>(face: &'s FaceForge, fichas: &'s dyn ficha::FonteFichas) -> Result<Traducao, Recusa> {
+    traduzir_face_em(face, Some(fichas), 0)
+}
+
+/// O corpo das duas acima; `profundidade_ficha` > 0 quando a face é o
+/// tokenscript de uma ficha que outra face cria.
+pub(crate) fn traduzir_face_em<'s>(
+    face: &'s FaceForge,
+    fichas: Option<&'s dyn ficha::FonteFichas>,
+    profundidade_ficha: u8,
+) -> Result<Traducao, Recusa> {
     if let Some((o_que, linha)) = face.estranhas.first() {
         return Err(Recusa::new(format!("Script:{o_que}"), "linha de script sem tradução").na_linha(*linha));
     }
@@ -74,7 +94,7 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
     let tipo = moldura::tipo(face.tipos.as_deref().unwrap_or_default())?;
     let e_magica = !tipo.types.is_empty() && tipo.types.iter().all(|t| t.is_spell_only());
 
-    let mut col = Coletor::new(nome, &face.svars);
+    let mut col = Coletor::new(nome, &face.svars).com_fichas(fichas, profundidade_ficha);
     // Lealdade é peça própria: o motor ainda não prova planeswalker (nenhum
     // dos 321 do catálogo joga pelo compilador nem pela Lua), então toda carta
     // com `Loyalty:` só entra quando o portão liberar a peça por número — e

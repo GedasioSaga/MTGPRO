@@ -8,6 +8,7 @@
 //! Regra de revisão: nenhuma regra aqui tem braço curinga que devolva `Ok`.
 pub mod cartas;
 pub mod dano_vida;
+pub mod ficha_marcador;
 pub mod fluxo;
 pub mod mana;
 pub mod registro;

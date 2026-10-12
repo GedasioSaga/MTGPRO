@@ -761,14 +761,25 @@ mod tests {
     #[test]
     fn triagem_embutida_e_legivel_e_esta_vazia_depois_do_lote_da_fase_1() {
         // As 14 divergências do lote 1 eram bugs do compilador e foram
-        // consertadas (12/10/2026): a triagem versionada só guardava o comentário.
-        // Linha nova aqui é divergência nova que ninguém consertou ainda.
+        // consertadas (12/10/2026): a triagem versionada só guarda o comentário.
         // Lote F1 (12/10/2026, Fase 3): 7 linhas — 4 forge-certo (Harsh
         // Sustenance, Minions' Murmurs, Toil to Renown no compilador; Duress na
         // Lua) e 3 tradutor-errado (Letter of Acceptance, Orzhov Locket e
         // Psychic Symbiont: script do Forge diferente do oráculo).
+        // Lote F4: 24 fichas "artifact/enchantment/land creature" que o
+        // compilador grava com o tipo como subtipo; espera o conserto do
+        // compilador, que a família F4 não podia tocar. Fora dos dois lotes,
+        // linha nova aqui é divergência nova que ninguém consertou ainda.
+        const LOTE_F1: usize = 7;
+        const LOTE_F4: usize = 24;
         let t = Triagens::embutida().unwrap();
-        assert_eq!(t.len(), 7, "triagem com linha nova: confira se a carta ainda diverge");
+        let linhas = mapa::ler_triagem(mapa::TRIAGEM).unwrap();
+        let do_lote_f4 = linhas
+            .iter()
+            .filter(|l| l.peca == "API:Token" && l.veredito == VereditoTriagem::ForgeCerto && l.nota.contains("com subtipo"))
+            .count();
+        assert_eq!(do_lote_f4, LOTE_F4, "o lote F4 mudou: confira se o compilador já conserta o tipo da ficha");
+        assert_eq!(t.len(), LOTE_F1 + LOTE_F4, "triagem com linha fora dos lotes F1 e F4: confira se a carta ainda diverge");
         let com = Triagens::de_texto("Lava Axe\tValid:Planeswalker\tforge-certo\t2026-10-12\tnota\n").unwrap();
         assert!(matches!(com.de("LAVA AXE"), Some((VereditoTriagem::ForgeCerto, _))), "busca normalizada");
     }

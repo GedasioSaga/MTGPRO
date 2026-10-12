@@ -23,7 +23,7 @@ use mtg_core::card::Ability;
 use mtg_core::ir::{target_slot_count, Effect, TargetSpec};
 use mtg_core::mana::{ColorSet, ManaCost};
 use mtg_core::types::TypeLine;
-use mtg_forge_ir::{liberacao, mapa, moldura, oraculo, parse_script, traduzir_face, Recusa};
+use mtg_forge_ir::{liberacao, mapa, moldura, oraculo, parse_script, traduzir_face_com, Recusa};
 
 use crate::forge_fonte::{normalizar_nome, ForgeIndice};
 
@@ -195,7 +195,7 @@ fn traduzir(indice: &ForgeIndice, m: &MolduraScryfall, modo: Modo) -> Result<Sai
     let [face] = script.faces.as_slice() else {
         return Err(Recusa::new("Layout:multiface", "script do Forge de mais de uma face (fica para a peça F6)"));
     };
-    let t = traduzir_face(face)?;
+    let t = traduzir_face_com(face, indice)?;
     conferir_moldura(face, m)?;
     let oraculo_forge = face
         .oraculo
@@ -413,6 +413,71 @@ mod tests {
         assert!(r.motivo.contains("forge-gui"), "{}", r.motivo);
         assert!(b.conferir("Outra Carta").is_ok());
         assert!(Barreiras::de_textos("sem tab\n", "").is_err(), "arquivo malformado é erro, não barreira vazia");
+    }
+
+    #[test]
+    fn marcadores_do_tradutor_sao_os_do_compilador() {
+        // O tradutor não depende do compilador e guarda uma CÓPIA do léxico
+        // de marcador de contabilidade: tudo que ele aceita o compilador
+        // também aceita, com o mesmo `CounterKind` (nunca o contrário).
+        use mtg_forge_ir::efeito::ficha_marcador::{tipo_de_marcador, MARCADORES_CONTABEIS};
+        for nome in MARCADORES_CONTABEIS {
+            assert_eq!(super::super::counters::counter_kind(nome), tipo_de_marcador(nome), "{nome}");
+        }
+        for (forge, oraculo) in [("P1P1", "+1/+1"), ("M1M1", "-1/-1"), ("CHARGE", "charge"), ("LOYALTY", "loyalty"), ("STUN", "stun")] {
+            assert_eq!(super::super::counters::counter_kind(oraculo), tipo_de_marcador(forge), "{forge}");
+        }
+        for fora in ["shield", "energy", "flying", "indestructible"] {
+            assert_eq!(super::super::counters::counter_kind(fora), None, "premissa: o compilador recusa '{fora}'");
+            assert_eq!(tipo_de_marcador(fora), None, "{fora}");
+        }
+    }
+
+    #[test]
+    fn dobrar_todo_marcador_tem_a_lista_e_a_ordem_do_compilador() {
+        // `MultiplyCounter` sem tipo e "double the number of each kind of
+        // counter on ~": a lista de marcadores dos dois lados tem de ser a
+        // MESMA, na mesma ordem (é ela que vira a `Sequence`).
+        let mut t = super::super::targets::Targets::default();
+        let compilado =
+            super::super::counters::double_all_counters("double the number of each kind of counter on ~", &mut t)
+                .unwrap()
+                .unwrap();
+        let s = parse_script("Name:A\nManaCost:G\nTypes:Instant\nA:SP$ MultiplyCounter | Defined$ Self\nOracle:x\n");
+        let traduzido = mtg_forge_ir::traduzir_face(&s.faces[0]).unwrap();
+        assert_eq!(traduzido.spell_effect, Some(compilado));
+
+        // "remove all counters from ~" — a mesma lista, do lado de tirar.
+        let mut t = super::super::targets::Targets::default();
+        let compilado =
+            super::super::counters::remove_all_counters("remove all counters from ~", &mut t).unwrap().unwrap();
+        let s = parse_script(
+            "Name:A\nManaCost:G\nTypes:Instant\nA:SP$ RemoveCounter | Defined$ Self | CounterType$ All | CounterNum$ All\nOracle:x\n",
+        );
+        let traduzido = mtg_forge_ir::traduzir_face(&s.faces[0]).unwrap();
+        assert_eq!(traduzido.spell_effect, Some(compilado));
+    }
+
+    #[test]
+    fn ficha_vem_do_tokenscript_do_indice() {
+        // "Create two 1/1 white Soldier creature tokens." com nome inventado.
+        let texto = "Faisca Inventada makes two little soldiers out of thin air.";
+        let script = "Name:Faisca Inventada\nManaCost:R\nTypes:Instant\n\
+            A:SP$ Token | TokenAmount$ 2 | TokenScript$ w_1_1_soldado_inventado | TokenOwner$ You\n\
+            Oracle:Faisca Inventada makes two little soldiers out of thin air.\n";
+        let mut arquivos: Vec<(String, String)> = vec![("forge-gui/res/cardsfolder/x/faisca.txt".into(), script.into())];
+        arquivos.push((
+            "forge-gui/res/tokenscripts/w_1_1_soldado_inventado.txt".into(),
+            "Name:Soldado Token\nManaCost:no cost\nColors:white\nTypes:Creature Soldado\nPT:1/1\nOracle:\n".into(),
+        ));
+        let idx = ForgeIndice::de_arquivos(Path::new("forge-teste"), "abc1234".into(), arquivos);
+        let (custo, tipo) = (custo_r(), tipo_instant());
+        let m = MolduraScryfall { oraculo: texto, ..moldura_faisca(&custo, &tipo) };
+        let out = terceira_passada(&idx, &m, Modo::Portao).unwrap();
+        let Some(Effect::CreateToken { spec, count, .. }) = out.spell_effect else { panic!("esperava CreateToken") };
+        assert_eq!((spec.name.as_str(), spec.power, spec.toughness), ("Soldado", 1, 1));
+        assert_eq!(count, Value::Const(2));
+        assert!(out.pecas.contains("API:Token"));
     }
 
     #[test]
