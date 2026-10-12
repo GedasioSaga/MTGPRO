@@ -63,7 +63,8 @@ export interface CardFaceProps {
   className?: string
   style?: CSSProperties
   interactive?: boolean
-  onSelect?: () => void
+  /** `comShift`: o Shift estava apertado no clique (ou no Enter/Espaço). */
+  onSelect?: (comShift?: boolean) => void
 }
 
 /**
@@ -152,7 +153,7 @@ export const CardFace = memo(function CardFace({
     if (onSelect === undefined) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
-    onSelect()
+    onSelect(event.shiftKey)
   }
 
   function openDetail(event: PointerEvent<HTMLDivElement>): void {
@@ -178,7 +179,7 @@ export const CardFace = memo(function CardFace({
       role={clickable ? 'button' : 'img'}
       tabIndex={clickable ? 0 : undefined}
       aria-label={describeCardFace(card, pt)}
-      onClick={onSelect}
+      onClick={onSelect === undefined ? undefined : (event) => onSelect(event.shiftKey)}
       onKeyDown={handleKeyDown}
       onPointerEnter={openDetail}
       onPointerLeave={closeDetail}
@@ -241,10 +242,46 @@ export const CardFace = memo(function CardFace({
         </div>
       ) : null}
 
+      {card.zone === 'Battlefield' && card.blocking.length > 0 ? (
+        <span className="forgeCombatBadge forgeCombatBadge--block" aria-hidden="true">
+          <IconeEscudo />
+        </span>
+      ) : card.zone === 'Battlefield' && card.attacking !== null ? (
+        <span className="forgeCombatBadge forgeCombatBadge--attack" aria-hidden="true">
+          <IconeEspadas />
+        </span>
+      ) : null}
+
       {anchor !== null ? <CardDetail card={card} anchor={anchor} /> : null}
     </div>
   )
 })
+
+// Marca de combate na própria carta: a seta diz QUEM, a marca diz QUE a carta
+// está no combate, mesmo quando a seta passa por trás de outra carta. Antes
+// nada na carta mudava ao bloquear (relato jogando, 11/10/2026).
+function IconeEscudo(): ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+    </svg>
+  )
+}
+
+function IconeEspadas(): ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5" />
+      <line x1="13" x2="19" y1="19" y2="13" />
+      <line x1="16" x2="20" y1="16" y2="20" />
+      <line x1="19" x2="21" y1="21" y2="19" />
+      <polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5" />
+      <line x1="5" x2="9" y1="14" y2="18" />
+      <line x1="7" x2="4" y1="17" y2="20" />
+      <line x1="3" x2="5" y1="19" y2="21" />
+    </svg>
+  )
+}
 
 /**
  * Rótulo acessível da carta. Réplica compacta de `describe()` em

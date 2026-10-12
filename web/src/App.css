@@ -215,12 +215,15 @@
  * referencia) — e o que deixa a seta gritar "quem ataca quem" sem apagar o
  * campo por baixo dela. Traco opaco da mesma espessura esconderia carta.
  */
-.target-arrows__group--attack .target-arrows__halo {
+/* Bloqueio usa o mesmo peso do ataque: é a outra metade do mesmo combate. */
+.target-arrows__group--attack .target-arrows__halo,
+.target-arrows__group--block .target-arrows__halo {
   stroke-width: 14;
   opacity: 0.2;
 }
 
-.target-arrows__group--attack .target-arrows__line {
+.target-arrows__group--attack .target-arrows__line,
+.target-arrows__group--block .target-arrows__line {
   stroke-width: 5;
   opacity: 0.62;
 }

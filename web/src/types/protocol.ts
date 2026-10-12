@@ -380,41 +380,65 @@ export type MatchEventType = MatchEvent['type']
  * Porte de `MatchEvent::suggested_duration_ms`. O motor não serializa o método,
  * então o ritmo precisa viver aqui — e precisa bater com o Rust, senão a UI
  * dessincroniza do log do servidor.
+ *
+ * Não batia até 11/10/2026: o Rust tinha sido acelerado e esta tabela ficou com
+ * os tempos antigos, 2,5x mais lentos. Medido jogando: 4,4 s de animação entre
+ * o fim do turno do oponente e a sua vez.
  */
 export function suggestedDurationMs(event: MatchEvent): number {
   switch (event.type) {
     case 'turnStart':
-      return 900
+      return 260
     case 'stepChange':
-      return 220
+      return 90
     case 'spellCast':
-      return 700
+      return 260
     case 'spellResolved':
-      return 450
+      return 180
     case 'spellCountered':
-      return 650
+      return 240
     case 'abilityTriggered':
-      return 600
+      return 220
     case 'cardMoved':
     case 'cardDrawn':
-      return 380
+      return 150
     case 'attackersDeclared':
-      return 800
+      return 280
     case 'blockersDeclared':
-      return 700
+      return 260
     case 'damageDealt':
     case 'damageToPlayer':
-      return 520
+      return 200
     case 'lifeChanged':
-      return 400
+      return 160
     case 'died':
     case 'destroyed':
-      return 600
+      return 220
     case 'gameOver':
-      return 1600
+      return 900
     default:
-      return 260
+      return 100
   }
+}
+
+/** Eventos que, repetidos em sequência, são UM movimento: desvirar tudo no começo do turno, virar os terrenos para pagar. */
+const MOVIMENTO_EM_BLOCO: ReadonlySet<MatchEventType> = new Set(['tapped', 'untapped'])
+
+/**
+ * Quanto a tela espera depois de mostrar `evento`, sabendo qual vem a seguir.
+ *
+ * Zero em dois casos, ambos tempo morto medido: etapa em que nada aconteceu
+ * (a troca de etapa é seguida direto de outra troca, ou do turno novo) — um
+ * turno passa por 16 etapas —, e o meio de um movimento em bloco, que pagava
+ * uma pausa por permanente desvirado.
+ */
+export function pausaAposEventoMs(evento: MatchEvent, proximo: MatchEvent | undefined): number {
+  if (proximo !== undefined) {
+    const etapaVazia = evento.type === 'stepChange' && (proximo.type === 'stepChange' || proximo.type === 'turnStart')
+    if (etapaVazia) return 0
+    if (MOVIMENTO_EM_BLOCO.has(evento.type) && proximo.type === evento.type) return 0
+  }
+  return suggestedDurationMs(evento)
 }
 
 // ---------------------------------------------------------------------------

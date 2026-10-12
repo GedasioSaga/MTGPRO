@@ -51,6 +51,7 @@ import {
   acaoDeCliqueBloqueio,
   atacantesRelevantes,
   clicarAtaque,
+  clicarAtaqueEmPilha,
   clicarBloqueio,
   defensoresLegais,
   paresAtaque,
@@ -171,9 +172,17 @@ function TargetArrowsGate({
   combatDraft?: CombatDraft
 }): ReactElement | null {
   const focused = useFocusStore((s) => s.focused)
-  const mostrar = mode === 'on' || (mode === 'mouseover' && focused !== null) || combatDraft !== undefined
-  if (mostrar) {
+  const todas = mode === 'on' || (mode === 'mouseover' && focused !== null)
+  if (todas) {
     return <TargetArrows view={view} combatDraft={combatDraft} />
+  }
+  // Combate em andamento mostra as setas dele mesmo com a preferência
+  // desligada, pela mesma razão do rascunho: sem seta, nada na mesa diz quem
+  // ataca quem nem quem bloqueia quem (relato jogando, 11/10/2026).
+  const haCombate =
+    combatDraft !== undefined || view.cards.some((c) => c.attacking !== null || c.blocking.length > 0)
+  if (haCombate) {
+    return <TargetArrows view={view} combatDraft={combatDraft} somenteCombate />
   }
   return null
 }
@@ -837,7 +846,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   )
 
   const handleCardChoice = useCallback(
-    (card: CardView, options: ChoiceOption[]) => {
+    (card: CardView, options: ChoiceOption[], pilha?: readonly ObjectId[]) => {
       // Modo de combate (defeito 9): precisa vir ANTES de tudo, pela mesma
       // razão do modo de alvo logo abaixo — clicar numa criatura durante o
       // combate não pode abrir o menuzinho de desempate dela por engano. O
@@ -846,7 +855,12 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       // então a máquina de combate nunca lê `options`, só `card.id`.
       if (modoCombate !== null) {
         if (modoCombate.tipo === 'ataque') {
-          setModoCombate({ tipo: 'ataque', modo: clicarAtaque(modoCombate.modo, { tipo: 'carta', id: card.id }) })
+          // Shift+clique numa pilha de iguais: o clique vale para a pilha toda.
+          const modo =
+            pilha !== undefined
+              ? clicarAtaqueEmPilha(modoCombate.modo, card.id, pilha)
+              : clicarAtaque(modoCombate.modo, { tipo: 'carta', id: card.id })
+          setModoCombate({ tipo: 'ataque', modo })
         } else {
           setModoCombate({ tipo: 'bloqueio', modo: clicarBloqueio(modoCombate.modo, { tipo: 'carta', id: card.id }) })
         }

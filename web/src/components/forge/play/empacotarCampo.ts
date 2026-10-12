@@ -386,6 +386,8 @@ function positionAllCards(
       }
 
       const visible = Math.min(stack.cards.length, ctx.maxStackDepth)
+      // Um array só por pilha, dividido por todas as cartas dela.
+      const stackIds = stack.cards.map((c) => c.id)
       for (let stackIndex = 0; stackIndex < stack.cards.length; stackIndex += 1) {
         const hidden = stackIndex >= visible
         // stackIndex 0 é a carta da frente (contrato de `PlacedCard` em
@@ -405,6 +407,7 @@ function positionAllCards(
           ),
           stackIndex,
           stackSize: stack.cards.length,
+          stackIds,
           hidden,
         })
       }

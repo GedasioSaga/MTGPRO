@@ -270,6 +270,88 @@
     0 0 0 calc(var(--cw) * 0.014) #6be36b,
     0 0 calc(var(--cw) * 0.16) rgba(107, 227, 107, 0.55);
   animation: forgePlayablePulse 1.4s ease-in-out infinite;
+  transition: transform 380ms cubic-bezier(0.34, 1.28, 0.5, 1);
+}
+
+/*
+ * Carta virada: o contorno gira junto com `.forgeCardFace__tilt`, no mesmo
+ * tempo e curva. Ele mora na raiz, que NÃO gira — sem isto a carta deitava e o
+ * contorno verde ficava em pé (achado jogando em 11/10/2026).
+ */
+.forgeCardFace--tapped.forgePlayable::after {
+  transform: rotate(90deg);
+}
+
+/*
+ * No campo o pivô não é o centro (ver `.forgePlayCardFace .forgeCardFace__tilt`
+ * acima): é (largura/2, altura − largura/2) da carta. O contorno é maior que a
+ * carta pela folga de 0.025·cw de cada lado, então o mesmo ponto, medido na
+ * caixa dele, fica a 0.5·cw + 0.025·cw da base.
+ */
+.forgePlayCardFace.forgeCardFace--tapped.forgePlayable::after {
+  transform-origin: 50% calc(100% - var(--cw) * 0.525);
+}
+
+/*
+ * Marca de combate: escudo azul em quem bloqueia, espadas laranja em quem
+ * ataca — as mesmas cores das setas (`TargetArrows.tsx`, `TONE_COLOR`).
+ * Mora na raiz, fora de `__tilt`, então não gira com a carta: o ícone fica de
+ * pé. Encostada no meio da borda de cima da carta.
+ */
+.forgeCombatBadge {
+  --badge: max(18px, calc(var(--cw) * 0.24));
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: var(--badge);
+  height: var(--badge);
+  border-radius: 999px;
+  color: #fff;
+  box-shadow:
+    0 0 0 2px rgba(8, 6, 14, 0.85),
+    0 2px 6px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  transition:
+    opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+
+  @starting-style {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
+}
+
+.forgeCombatBadge svg {
+  width: 62%;
+  height: 62%;
+}
+
+.forgeCombatBadge--block {
+  background: #3d8fd6;
+}
+
+.forgeCombatBadge--attack {
+  background: #e2761b;
+}
+
+/*
+ * Carta virada no campo gira em torno de (cw/2, 0.9·cw) — ver
+ * `.forgePlayCardFace .forgeCardFace__tilt`. Deitada, a borda de cima dela
+ * fica a 0.4·cw do topo da caixa e o meio dela a 0.7·cw da esquerda.
+ */
+.forgePlayCardFace.forgeCardFace--tapped .forgeCombatBadge {
+  top: calc(var(--cw) * 0.4);
+  left: calc(var(--cw) * 0.7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .forgeCombatBadge {
+    transition: opacity 160ms ease;
+  }
 }
 
 @keyframes forgePlayablePulse {
@@ -287,14 +369,13 @@
  * aberto (dois caminhos para lançar o mesmo feitiço, por exemplo). O
  * cliente NUNCA escolhe sozinho nesse caso — regra dura da tarefa — só abre
  * esta lista para o jogador decidir.
+ *
+ * Mora no `body` (portal em `CardPanel.tsx`), com `left`/`top` calculados por
+ * `posicaoDoMenu.ts`. Acima da mesa, abaixo do `ZoneModal` (z 300).
  */
 .forgePlayPicker {
-  position: absolute;
-  z-index: 20;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-top: 4px;
+  position: fixed;
+  z-index: 250;
   display: flex;
   flex-direction: column;
   gap: 2px;

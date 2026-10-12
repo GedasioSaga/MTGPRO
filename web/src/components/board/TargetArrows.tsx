@@ -4,7 +4,7 @@ import { defenderObject, defenderPlayer } from '../../types/protocol'
 import { EMPTY_COMBAT_PLAN } from './combatPlan'
 import type { CombatPlan } from './combatPlan'
 
-type ArrowTone = 'breach' | 'spell' | 'attack'
+type ArrowTone = 'breach' | 'spell' | 'attack' | 'block'
 
 interface Point {
   x: number
@@ -28,6 +28,9 @@ const TONE_COLOR: Record<ArrowTone, string> = {
   // Medido no arco de combate do Forge (`docs/ref/forge/interface-overview.png`,
   // ampliado 3x): laranja saturado, translúcido, uma faixa por atacante.
   attack: '#e2761b',
+  // Azul do outro lado do círculo do laranja: bloqueio e ataque são as duas
+  // pontas do mesmo combate, e precisam se separar num relance.
+  block: '#3d8fd6',
 }
 
 /** Comprimento do traço de dano, em px de tela. Curto de propósito. */
@@ -70,6 +73,9 @@ export interface TargetArrowsProps {
   view: GameView
   plan?: CombatPlan
   combatDraft?: CombatDraft
+  /** Só as setas de ataque e bloqueio — quando a preferência de setas está
+   *  desligada, o combate continua aparecendo e as setas de mágica não. */
+  somenteCombate?: boolean
 }
 
 /**
@@ -85,7 +91,7 @@ export interface TargetArrowsProps {
  *   do defensor, com o número ancorado nele — não um vetor atravessando a tela.
  * - **mágica**: setas finas do que está na pilha para o que ele mira.
  */
-export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN, combatDraft }: TargetArrowsProps) {
+export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN, combatDraft, somenteCombate = false }: TargetArrowsProps) {
   const [arrows, setArrows] = useState<Arrow[]>([])
 
   /**
@@ -100,13 +106,14 @@ export function TargetArrows({ view, plan = EMPTY_COMBAT_PLAN, combatDraft }: Ta
 
   /** Remede e diz se alguma coisa mudou de lugar. */
   const measure = useCallback((): boolean => {
-    const next = collectArrows(view, plan, combatDraft)
+    const todas = collectArrows(view, plan, combatDraft)
+    const next = somenteCombate ? todas.filter((a) => a.tone === 'attack' || a.tone === 'block') : todas
     const assinatura = signature(next)
     if (assinatura === ultima.current) return false
     ultima.current = assinatura
     setArrows(next)
     return true
-  }, [view, plan, combatDraft])
+  }, [view, plan, combatDraft, somenteCombate])
 
   useEffect(() => {
     measure()
@@ -255,7 +262,7 @@ function collectArrows(view: GameView, plan: CombatPlan, draft?: CombatDraft): A
       if (source === null || target === null) continue
       arrows.push({
         key: `blk-draft-${bloqueador}-${atacante}`,
-        tone: 'attack',
+        tone: 'block',
         label: null,
         labelAt: null,
         ...trim(source, target),
@@ -301,6 +308,21 @@ function collectArrows(view: GameView, plan: CombatPlan, draft?: CombatDraft): A
       labelAt: null,
       ...trim(source, target),
     })
+  }
+
+  // Uma seta por par bloqueador → atacante, já aceito pelo motor. Antes só o
+  // RASCUNHO de bloqueio tinha seta: confirmado o bloqueio, ou quando quem
+  // bloqueava era o oponente, nada na mesa dizia quem segurava quem (relato
+  // jogando, 11/10/2026).
+  for (const card of view.cards) {
+    if (card.blocking.length === 0 || card.zone !== 'Battlefield') continue
+    const source = cardAnchor(card.id)
+    if (source === null) continue
+    for (const atacante of card.blocking) {
+      const target = cardAnchor(atacante)
+      if (target === null) continue
+      arrows.push({ key: `blk-${card.id}-${atacante}`, tone: 'block', label: null, labelAt: null, ...trim(source, target) })
+    }
   }
 
   // Um único vetor para todo o dano que passa, do arrombamento ao retrato.

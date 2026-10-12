@@ -426,7 +426,7 @@ export function PromptPanel({
         {emCombate !== null ? (
           <p className="forgePrompt__line forgePrompt__alvo">
             {emCombate.tipo === 'ataque'
-              ? 'Clique no oponente (ou planeswalker) para escolher o defensor, depois nas suas criaturas — clique de novo desfaz.'
+              ? 'Clique no oponente (ou planeswalker) para escolher o defensor, depois nas suas criaturas — clique de novo desfaz. Shift+clique numa pilha ataca com todas.'
               : 'Clique no atacante, depois nos seus bloqueadores — clique de novo desfaz.'}
           </p>
         ) : null}

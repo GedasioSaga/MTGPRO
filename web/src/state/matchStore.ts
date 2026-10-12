@@ -3,7 +3,8 @@ import { MatchSocket } from '../net/matchSocket'
 import type { MatchSocketStatus } from '../net/matchSocket'
 import { registrarFimDePartida } from '../components/profile/historico'
 import { esquecerMesa } from '../components/forge/matchState'
-import { suggestedDurationMs } from '../types/protocol'
+import { encerraPerguntaNaTela } from './cardapioDoPrompt'
+import { pausaAposEventoMs } from '../types/protocol'
 import type {
   CardView,
   ChoiceFrame,
@@ -410,6 +411,13 @@ function handleFrame(frame: ServerFrame, set: SetState, get: GetState): void {
       break
 
     case 'choice':
+      // Mesma regra do `events` acima, para quando NAO houve evento: "Nao
+      // atacar" e aceito sem mexer na mesa, a pergunta seguinte chega direto,
+      // e sem isto `playing` seguia falso e a nova ficava presa em
+      // `pendingChoice` com a velha na tela (medido jogando em 11/10/2026).
+      if (encerraPerguntaNaTela(get().choice, frame)) {
+        set({ choice: null, rejected: null, playing: true })
+      }
       // Guardado, nao mostrado. O motor manda o `choice` logo atras dos
       // eventos que o antecedem, e a fila ainda esta drenando: revelar agora
       // faria voce decidir sem ter visto o que aconteceu.
@@ -491,7 +499,10 @@ function tick(set: SetState, get: GetState): void {
     revelarEscolha(set, get)
     return
   }
-  const hold = Math.max(MIN_FRAME_MS, suggestedDurationMs(consumed) / get().speed)
+  // Pausa zero (etapa vazia, meio de um desvirar em bloco) não ganha o piso de
+  // MIN_FRAME_MS: o ponto é justamente não esperar.
+  const pausa = pausaAposEventoMs(consumed, queue[0]?.event)
+  const hold = pausa === 0 ? 0 : Math.max(MIN_FRAME_MS, pausa / get().speed)
   timer = setTimeout(() => tick(set, get), hold)
 }
 

@@ -8,6 +8,7 @@ import {
   acaoDeCliqueBloqueio,
   atacantesRelevantes,
   clicarAtaque,
+  clicarAtaqueEmPilha,
   clicarBloqueio,
   defensoresLegais,
   estaAcesoAtaque,
@@ -211,4 +212,41 @@ test('clique de jogador durante o bloqueio nunca faz nada — so cartas particip
   const modo = abrirBloqueio(1, [10], [200])
   const depois = clicarBloqueio(modo, jogador(3))
   assert.equal(depois, modo)
+})
+
+// ---------------------------------------------------------------------------
+// Shift+clique numa pilha de criaturas iguais (pedido do jogador, 11/10/2026):
+// tres fichas Goblin empilhadas com "x3" e o clique so alcancava a da frente.
+// ---------------------------------------------------------------------------
+
+test('shift na pilha declara todas as criaturas dela contra o defensor corrente', () => {
+  const modo = abrirAtaque(0, [100, 101, 102, 200], [{ Player: 1 }])
+  const depois = clicarAtaqueEmPilha(modo, 100, [100, 101, 102])
+  assert.deepEqual(paresAtaque(depois), [[100, { Player: 1 }], [101, { Player: 1 }], [102, { Player: 1 }]])
+})
+
+test('shift na pilha ignora quem nao pode atacar (virada ou enjoada na mesma pilha)', () => {
+  const modo = abrirAtaque(0, [100, 102], [{ Player: 1 }])
+  const depois = clicarAtaqueEmPilha(modo, 100, [100, 101, 102])
+  assert.deepEqual(paresAtaque(depois), [[100, { Player: 1 }], [102, { Player: 1 }]])
+})
+
+test('shift de novo na mesma pilha tira todas do ataque', () => {
+  let modo = abrirAtaque(0, [100, 101, 102, 200], [{ Player: 1 }])
+  modo = clicarAtaque(modo, carta(200))
+  modo = clicarAtaqueEmPilha(modo, 100, [100, 101, 102])
+  modo = clicarAtaqueEmPilha(modo, 101, [100, 101, 102])
+  assert.deepEqual(paresAtaque(modo), [[200, { Player: 1 }]], 'a criatura de fora da pilha continua atacando')
+})
+
+test('shift com parte da pilha ja atacando completa a pilha quando a clicada nao ataca', () => {
+  let modo = abrirAtaque(0, [100, 101, 102], [{ Player: 1 }])
+  modo = clicarAtaque(modo, carta(101))
+  modo = clicarAtaqueEmPilha(modo, 100, [100, 101, 102])
+  assert.equal(paresAtaque(modo).length, 3)
+})
+
+test('shift numa pilha que nao ataca nao faz nada', () => {
+  const modo = abrirAtaque(0, [100], [{ Player: 1 }])
+  assert.deepEqual(clicarAtaqueEmPilha(modo, 300, [300, 301]), modo)
 })

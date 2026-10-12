@@ -870,7 +870,14 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 let control_for_playback = control.clone();
                 let out_for_playback = out_tx.clone();
                 let speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
-                playback = Some(tokio::spawn(playback_loop(sim_rx, out_for_playback, control_for_playback, speed)));
+                let ritmo_no_servidor = assento_humano.is_none();
+                playback = Some(tokio::spawn(playback_loop(
+                    sim_rx,
+                    out_for_playback,
+                    control_for_playback,
+                    speed,
+                    ritmo_no_servidor,
+                )));
             }
             Ok(ClientMessage::Pause) => control.pause(),
             Ok(ClientMessage::Resume) => control.resume(),
@@ -972,21 +979,31 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
 /// para quem assiste e estranho para quem joga, e fica anotado porque a
 /// correção (não deixar pausar quando o assento é humano) é decisão de
 /// produto, não de código.
+///
+/// `ritmo_no_servidor` é falso quando há humano na mesa. Aí a tela já toca
+/// cada evento no ritmo dela, e dormir aqui também fazia o jogador esperar a
+/// mesma animação DUAS vezes — medido em 11/10/2026: 1,7 s de sono no servidor
+/// somados a 4,4 s de animação entre o fim do turno do oponente e a sua vez.
+/// Sem humano a simulação não para para ninguém, e é este sono que impede a
+/// partida inteira de chegar de uma vez.
 async fn playback_loop(
     mut rx: mpsc::Receiver<ServerFrame>,
     out: mpsc::Sender<Message>,
     control: Arc<PlaybackControl>,
     speed: f64,
+    ritmo_no_servidor: bool,
 ) {
     while let Some(frame) = rx.recv().await {
         let is_final = matches!(frame, ServerFrame::Done { .. } | ServerFrame::Error { .. });
 
         if let ServerFrame::Events { ref events, .. } = frame {
             control.gate().await;
-            let total_ms: f64 = events.iter().map(|e| e.suggested_duration_ms() as f64).sum();
-            let delay_ms = (total_ms / speed).round() as u64;
-            if delay_ms > 0 {
-                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            if ritmo_no_servidor {
+                let total_ms: f64 = events.iter().map(|e| e.suggested_duration_ms() as f64).sum();
+                let delay_ms = (total_ms / speed).round() as u64;
+                if delay_ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
             }
         }
 

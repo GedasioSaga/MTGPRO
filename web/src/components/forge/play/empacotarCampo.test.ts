@@ -161,3 +161,15 @@ test('terreno + criatura + ficha + encantamento numa area larga e baixa cabem em
   assert.ok(rowYs.size <= 2, `esperava no maximo 2 faixas, achou ${rowYs.size}`)
   assert.ok(result.cardWidth > 120, `esperava largura de carta > 120px, achou ${result.cardWidth}`)
 })
+
+test('cada carta sabe quem esta na mesma pilha, inclusive as escondidas', () => {
+  // Shift+clique na pilha de ataque precisa dos ids da pilha inteira, e a
+  // carta escondida atras do teto de profundidade tambem ataca.
+  const goblin = (id: number): CardView =>
+    card(id, { typeLine: 'Token Creature — Goblin', name: 'Goblin', isToken: true, power: 1, toughness: 1 })
+  const ids = [1, 2, 3, 4, 5, 6, 7]
+  const result = packPlayArea(baseInput({ cards: ids.map(goblin), maxStackDepth: 4 }))
+  for (const placed of result.placed) {
+    assert.deepEqual([...placed.stackIds].sort((a, b) => a - b), ids)
+  }
+})

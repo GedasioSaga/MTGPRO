@@ -39,6 +39,8 @@ export interface PlacedCard {
   stackIndex: number
   /** Quantas cartas a pilha tem no total, incluindo as escondidas. */
   stackSize: number
+  /** Ids de toda a pilha, a da frente primeiro — o Shift+clique de ataque age sobre todos. */
+  stackIds: readonly ObjectId[]
   /**
    * Escondida atrás da última carta visível porque a pilha passou de
    * `maxStackDepth` (`PlayArea.java:549-558`). Continua na lista para que a
@@ -158,10 +160,14 @@ export interface DockRenderer {
  * Os rótulos são de duas letras porque a faixa tem 5% da largura do campo
  * (`VField.java:169`) e não cabe mais que isso. Não são abreviações inventadas:
  * são as do Forge, e quem joga Forge as lê sem pensar.
+ *
+ * Começa no Upkeep, como no Forge: no Untap ninguém recebe prioridade. Até
+ * 11/10/2026 a trilha começava no Untap e ficava deslocada uma casa — o Draw
+ * não tinha degrau e nada acendia nele.
  */
 export const PHASE_TRACK = [
-  { key: 'Untap', label: 'UP' },
-  { key: 'Upkeep', label: 'DR' },
+  { key: 'Upkeep', label: 'UP' },
+  { key: 'Draw', label: 'DR' },
   { key: 'PrecombatMain', label: 'M1' },
   { key: 'BeginCombat', label: 'BC' },
   { key: 'DeclareAttackers', label: 'DA' },

@@ -30,8 +30,8 @@ export interface PlayAreaProps {
   choiceLinks?: ReadonlyMap<ObjectId, ChoiceOption[]>
   /** Carta com o menuzinho de desempate aberto — no máximo uma na mesa. */
   pickerCardId?: ObjectId | null
-  /** Resposta a um clique numa carta jogável. */
-  onCardChoice?: (card: CardView, options: ChoiceOption[]) => void
+  /** Resposta a um clique numa carta jogável; `pilha` só com Shift+clique (ver `CardPanel`). */
+  onCardChoice?: (card: CardView, options: ChoiceOption[], pilha?: readonly ObjectId[]) => void
   /**
    * Repassado a cada `CardPanel` — mesmo contrato de `Hand.tsx`. Vale para
    * carta de QUALQUER assento: `ForgeMatch` monta um `PlayArea` por campo

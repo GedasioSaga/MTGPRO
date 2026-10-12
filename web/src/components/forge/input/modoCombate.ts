@@ -248,6 +248,23 @@ export function clicarAtaque(modo: ModoAtaque, alvo: Alvo): ModoAtaque {
   return { ...modo, plano: [...semEstaCriatura, [alvo.id, modo.defensorCorrente]] }
 }
 
+/**
+ * Shift+clique numa pilha de criaturas iguais: o clique na `clicada` vale para
+ * a pilha inteira. O que a clicada faria decide para todas — se ela passaria a
+ * atacar, todas as aptas atacam o defensor corrente; se ela deixaria de atacar,
+ * todas saem. Quem não pode atacar (virada, enjoada) fica de fora, como no
+ * clique simples.
+ */
+export function clicarAtaqueEmPilha(modo: ModoAtaque, clicada: ObjectId, pilha: readonly ObjectId[]): ModoAtaque {
+  const acao = acaoDeCliqueAtaque(modo, { tipo: 'carta', id: clicada })
+  if (modo.defensorCorrente === null || (acao.tipo !== 'atribui' && acao.tipo !== 'desfaz')) return modo
+  const aptas = pilha.filter((id) => modo.criaturasElegiveis.includes(id))
+  const semAPilha = modo.plano.filter(([criatura]) => !aptas.includes(criatura))
+  if (acao.tipo === 'desfaz') return { ...modo, plano: semAPilha }
+  const defensor = modo.defensorCorrente
+  return { ...modo, plano: [...semAPilha, ...aptas.map((id): [ObjectId, Defender] => [id, defensor])] }
+}
+
 /** O plano montado até agora, pronto para `DeclareAttackFrame.assignments`. */
 export function paresAtaque(modo: ModoAtaque): [ObjectId, Defender][] {
   return modo.plano.map(([criatura, defensor]) => [criatura, defensor])

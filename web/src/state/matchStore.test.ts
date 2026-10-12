@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   atacantesElegiveis,
   autoPassDeveSegurar,
+  encerraPerguntaNaTela,
   findConcedeOption,
   findOfferDrawOption,
   opcoesDoPainel,
@@ -433,4 +434,31 @@ test('sem tabela de zonas cai no criterio antigo', () => {
   const passar = opcao(0, 'Passar')
   const c = pergunta([passar, opcao(1, 'Ativar Arbor Elf (habilidade 1)', [3])])
   assert.equal(temJogadaReal(c, passar), true)
+})
+
+// ---------------------------------------------------------------------------
+// Pergunta nova sem evento no meio. Achado JOGANDO em 11/10/2026: "Nao atacar"
+// era aceito pelo servidor (seq 42), mas declarar zero atacantes nao gera
+// evento nenhum, entao o servidor nao manda quadro `events` e a pergunta 43
+// chega direto. Era o `events` que destravava a fila; sem ele a 43 ficava
+// guardada e a tela seguia na 42 ate o prazo de 600s estourar.
+// ---------------------------------------------------------------------------
+
+function perguntaDeSeq(seq: number, prompt: string): ChoiceFrame {
+  return { type: 'choice', seq, player: 0, prompt, options: [opcao(0, 'Passar')], timeoutMs: 600_000 }
+}
+
+test('pergunta de seq nova encerra a que esta na tela', () => {
+  const naTela = perguntaDeSeq(42, 'Declarar atacantes')
+  const chegou = perguntaDeSeq(43, 'Sua vez de agir')
+  assert.equal(encerraPerguntaNaTela(naTela, chegou), true, 'a 42 ja foi respondida, a tela precisa ir para a 43')
+})
+
+test('sem pergunta na tela nao ha o que encerrar', () => {
+  assert.equal(encerraPerguntaNaTela(null, perguntaDeSeq(43, 'Sua vez de agir')), false)
+})
+
+test('a mesma seq de novo nao encerra a pergunta', () => {
+  const naTela = perguntaDeSeq(42, 'Declarar atacantes')
+  assert.equal(encerraPerguntaNaTela(naTela, perguntaDeSeq(42, 'Declarar atacantes')), false)
 })

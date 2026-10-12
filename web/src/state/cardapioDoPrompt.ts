@@ -11,6 +11,19 @@
 import type { ChoiceFrame, ChoiceOption, ObjectId, Step } from '../types/protocol'
 
 /**
+ * `true` quando a pergunta que acabou de chegar prova que a da tela já fechou.
+ *
+ * O servidor só manda pergunta nova depois de resolver a anterior, então `seq`
+ * diferente quer dizer que a da tela morreu — respondida por nós ou decidida
+ * pela reserva no prazo. Normalmente quem avisa isso é o quadro `events`, mas
+ * ele só existe quando algo aconteceu na mesa: declarar zero atacantes não gera
+ * evento, e a pergunta seguinte chegava sem nada destravando a fila.
+ */
+export function encerraPerguntaNaTela(naTela: ChoiceFrame | null, chegou: ChoiceFrame): boolean {
+  return naTela !== null && naTela.seq !== chegou.seq
+}
+
+/**
  * Rótulo exato que `human.rs::rotular` devolve para `Action::PassPriority` —
  * a única ação que produz este texto (`rotular`, linha "PassPriority =>
  * \"Passar\""). Não é um chute em cima de texto solto: é o valor que o motor
