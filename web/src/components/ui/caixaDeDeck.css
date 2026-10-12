@@ -1,5 +1,7 @@
 /*
- * A caixa de deck da grade "Meus baralhos" (`CaixaDeBaralho.tsx`).
+ * A caixa de deck (`ui/CaixaDeDeck.tsx`): a grade "Meus baralhos" do Editor
+ * (`editor/CaixaDeBaralho.tsx`) e a grade de baralhos do lobby
+ * (`hud/GradeDeBaralhos.tsx`). O que é só de um dos dois mora no CSS dele.
  *
  * O material é metal escuro escovado: três tons de grafite fazem o volume, um
  * raiado de 3 px faz a escova, e a aresta clara no topo de cada peça faz a luz.
@@ -35,8 +37,8 @@
   transition: transform var(--mod-dur-hover) var(--mod-ease-out);
 }
 
-.caixa__caixa:has(.caixa__abrir:active) {
-  transform: scale(0.98);
+.caixa__caixa:has(.caixa__acao:active) {
+  transform: scale(0.97);
   transition-duration: var(--mod-dur-press);
 }
 
@@ -193,23 +195,27 @@
   text-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
 }
 
-/* O "link esticado": cobre tampa e corpo, por baixo da estrela. */
-.caixa__abrir {
+/* O "link esticado": cobre tampa e corpo, por baixo da estrela. É o abrir do
+   Editor e o rádio do lobby. */
+.caixa__acao {
   position: absolute;
   inset: 0 -4px;
   z-index: 1;
+  margin: 0;
+  padding: 0;
   border: 0;
   border-radius: 12px;
   background: transparent;
+  color: inherit;
   cursor: pointer;
 }
 
-.caixa__abrir:focus-visible {
+.caixa__acao:focus-visible {
   outline: 2px solid var(--mod-ciano-1);
   outline-offset: 3px;
 }
 
-.caixa[data-aberto] .caixa__tampa {
+.caixa[data-realce] .caixa__tampa {
   box-shadow:
     inset 0 1px 0 var(--mod-ciano-borda),
     inset 0 -1px 0 var(--caixa-vinco),
@@ -275,7 +281,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .caixa__caixa:has(.caixa__abrir:hover) {
+  .caixa__caixa:has(.caixa__acao:hover) {
     transform: translateY(-3px);
   }
 
@@ -295,10 +301,18 @@
   }
 }
 
+/* Sistema OU a preferência "Movimento: Reduzido" das configurações: a caixa
+   não levanta nem afunda. */
 @media (prefers-reduced-motion: reduce) {
   .caixa__caixa,
-  .caixa__caixa:has(.caixa__abrir:hover),
-  .caixa__caixa:has(.caixa__abrir:active) {
+  .caixa__caixa:has(.caixa__acao:hover),
+  .caixa__caixa:has(.caixa__acao:active) {
     transform: none;
   }
+}
+
+html[data-movimento='reduzido'] .caixa__caixa,
+html[data-movimento='reduzido'] .caixa__caixa:has(.caixa__acao:hover),
+html[data-movimento='reduzido'] .caixa__caixa:has(.caixa__acao:active) {
+  transform: none;
 }

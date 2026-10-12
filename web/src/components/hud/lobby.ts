@@ -37,20 +37,32 @@ export function deckViolations(deck: DeckInfo, slug: string): readonly string[] 
   return deck.legality?.[slug]?.violations ?? []
 }
 
+/** O comandante declarado pela lista, ou `null` (vazio conta como nenhum). */
+export function comandanteDoDeck(deck: Pick<DeckInfo, 'commander'>): string | null {
+  return typeof deck.commander === 'string' && deck.commander.length > 0 ? deck.commander : null
+}
+
 /**
- * A linha de descrição de um baralho na grade. Ilegal fala primeiro — é o que
- * impede a mesa de começar, então é a informação que mais importa naquele
- * instante. Legal cai para o que a lista TEM: contagem de cartas e comandante,
- * cada um só se o servidor mandou (`cardCount` e `commander` são opcionais — as
- * listas embutidas de fallback não trazem `cardCount` nenhuma).
+ * Quantas cartas o baralho tem, com o comandante dentro (CR 903.5a: são 100
+ * com ele). `null` quando ninguém contou — as listas embutidas de fallback não
+ * trazem `cardCount`.
+ *
+ * As duas origens contam diferente, e é por isso que a conta mora aqui: o
+ * `cardCount` do catálogo (`routes.rs`, `d.cards.len()`) é a BIBLIOTECA, que
+ * num deck de Commander tem 99 (o comandante começa na zona de comando,
+ * `decks.rs::deck_by_name`); o do Editor já é `tamanhoDoDeck`, que o inclui.
+ * Sem somar o comandante no catálogo, a tela dizia "99 cartas" num Commander
+ * legal ao lado de um baralho do Editor de "100 cartas".
  */
-export function deckSubtitle(deck: DeckInfo, formatSlug: string): string {
-  const violations = deckViolations(deck, formatSlug)
-  if (violations.length > 0) return violations.join(' · ')
-  const parts: string[] = []
-  if (deck.cardCount !== undefined) parts.push(`${deck.cardCount} cartas`)
-  if (deck.commander !== null && deck.commander !== undefined) parts.push(`Comandante: ${deck.commander}`)
-  return parts.length > 0 ? parts.join(' · ') : 'Baralho legal neste formato'
+export function totalDeCartas(deck: DeckInfo): number | null {
+  if (deck.cardCount === undefined) return null
+  const somaComandante = deck.origin !== 'editor' && comandanteDoDeck(deck) !== null
+  return deck.cardCount + (somaComandante ? 1 : 0)
+}
+
+/** "100 cartas", "1 carta". */
+export function rotuloDeCartas(total: number): string {
+  return total === 1 ? '1 carta' : `${total} cartas`
 }
 
 /** "mínimo 40 cartas" ou "100 cartas", como o formato exige. */
@@ -78,8 +90,9 @@ export function resumoDoAssento(
   const violations = deckViolations(deck, format.slug)
   if (violations.length > 0) return { texto: violations[0], legal: false }
   const legal = `legal no ${formatLabel(format)}`
+  const total = totalDeCartas(deck)
   return {
-    texto: deck.cardCount !== undefined ? `${deck.cardCount} cartas · ${legal}` : legal,
+    texto: total !== null ? `${rotuloDeCartas(total)} · ${legal}` : legal,
     legal: true,
   }
 }

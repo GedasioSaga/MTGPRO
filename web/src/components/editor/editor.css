@@ -1904,7 +1904,7 @@ html[data-movimento='reduzido'] .editor-grade-casca {
 
 /* Meus baralhos ------------------------------------------------------------- */
 
-/* A caixa em si mora em `caixaDeBaralho.css`; aqui só a grade e o "+". A
+/* A caixa em si mora em `ui/caixaDeDeck.css`; aqui só a grade e o "+". A
    coluna mínima de 200 px deixa a janela da arte com ~150 px — abaixo disso
    o recorte vira borrão. */
 .editor-grade-baralhos {

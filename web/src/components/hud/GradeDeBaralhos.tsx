@@ -1,0 +1,299 @@
+import { clsx } from 'clsx'
+import { useId, useMemo, useState } from 'react'
+import type { MouseEvent, ReactElement, ReactNode, RefObject } from 'react'
+import { Botao, Pilula, estiloCascata } from '../../design/moderno'
+import type { DeckInfo, FormatInfo } from '../../net/api'
+import { useCardArtUrl } from '../card/artLookup'
+import type { Baralho } from '../editor/deckModel'
+import { IconeEstrela } from '../editor/icones'
+import { CaixaDeDeck } from '../ui/CaixaDeDeck'
+import {
+  capaDoDeck,
+  fixadosDaGrade,
+  metaDaCaixa,
+  rotuloDaCaixa,
+  rotuloDoMostrar,
+  separarPorFormato,
+} from './baralhosDoLobby'
+import type { Fixados } from './baralhosDoLobby'
+import { formatLabel, tamanhoExigido } from './lobby'
+import './gradeDeBaralhos.css'
+
+/**
+ * Lembra se o jogador quer ver os baralhos fora do formato. É conveniência
+ * deste navegador: sem armazenamento (janela anônima, site bloqueado) a grade
+ * só começa escondendo, como na primeira visita.
+ */
+const CHAVE_MOSTRAR_FORA = 'mtgpro.lobby.mostrarForaDoFormato'
+
+function lerMostrarFora(): boolean {
+  try {
+    return window.localStorage.getItem(CHAVE_MOSTRAR_FORA) === '1'
+  } catch {
+    return false
+  }
+}
+
+function gravarMostrarFora(mostrar: boolean): void {
+  try {
+    window.localStorage.setItem(CHAVE_MOSTRAR_FORA, mostrar ? '1' : '0')
+  } catch {
+    // Sem armazenamento a escolha vale só até a tela fechar.
+  }
+}
+
+/** Passo da primeira caixa na cascata do lobby: depois do topo, formatos, assentos e cabeçalho. */
+const PASSO_DA_PRIMEIRA_CAIXA = 5
+
+export interface GradeDeBaralhosProps {
+  /** Catálogo e Editor juntos, na ordem da tela. */
+  decks: readonly DeckInfo[]
+  /** Baralho do Editor por id de lobby: a capa e a estrela vêm dele. */
+  baralhosDoEditor: ReadonlyMap<string, Baralho>
+  format: FormatInfo
+  /** O assento que a grade edita, a partir de 0. */
+  assento: number
+  /** O baralho que esse assento tem escolhido. */
+  escolhido: string
+  onEscolher: (deckId: string, evento: MouseEvent<HTMLButtonElement>) => void
+  /** A tela acabou de abrir: as caixas entram em cascata. */
+  abrindo: boolean
+  /** O atalho do estado vazio: monta o baralho que falta. */
+  onAbrirEditor: () => void
+  /** O grupo de rádios, para o "Trocar" do assento levar o foco até ele. */
+  gradeRef: RefObject<HTMLDivElement | null>
+}
+
+/**
+ * Os baralhos que o assento pode escolher, em caixas de deck com a arte do
+ * comandante (ou da carta de capa).
+ *
+ * Só aparece o que serve no formato escolhido; o resto fica atrás de "Mostrar
+ * N fora do formato", desligado por padrão. O baralho que o assento já tem
+ * escolhido nunca some, e o que já estava à vista não sai debaixo do ponteiro
+ * no clique seguinte (ver `separarPorFormato` e `fixadosDaGrade`).
+ */
+export function GradeDeBaralhos({
+  decks,
+  baralhosDoEditor,
+  format,
+  assento,
+  escolhido,
+  onEscolher,
+  abrindo,
+  onAbrirEditor,
+  gradeRef,
+}: GradeDeBaralhosProps): ReactElement {
+  const tituloId = useId()
+  const foraId = useId()
+  const [mostrarFora, setMostrarFora] = useState(lerMostrarFora)
+  // Quem fica na grade principal mesmo fora do formato (`fixadosDaGrade`).
+  // Ajustado durante o render, o padrão do React para estado que depende do
+  // render anterior: sem efeito, a grade nunca pinta um quadro com o fixado
+  // fora do lugar.
+  const contexto = `${format.slug}|${assento}|${mostrarFora ? 'mostrando' : 'ocultando'}`
+  const [fixados, setFixados] = useState<Fixados>(() => ({ contexto, ids: [escolhido] }))
+  const fixadosAgora = fixadosDaGrade(fixados, contexto, escolhido, mostrarFora)
+  if (fixadosAgora !== fixados) setFixados(fixadosAgora)
+  const grade = useMemo(
+    () => separarPorFormato(decks, format.slug, fixadosAgora.ids),
+    [decks, format.slug, fixadosAgora.ids],
+  )
+  const nomeDoFormato = formatLabel(format)
+
+  const alternarFora = (): void => {
+    const proximo = !mostrarFora
+    setMostrarFora(proximo)
+    gravarMostrarFora(proximo)
+  }
+
+  const caixa = (deck: DeckInfo): ReactElement => (
+    <CaixaDoLobby
+      deck={deck}
+      doEditor={baralhosDoEditor.get(deck.id)}
+      formatSlug={format.slug}
+      escolhido={deck.id === escolhido}
+      onEscolher={onEscolher}
+    />
+  )
+
+  return (
+    <section className="gradeDeBaralhos" aria-labelledby={tituloId}>
+      {/* Cascata no cabeçalho e em cada caixa, não na seção: fade dentro de
+          fade chega embaçado e atrasado. */}
+      <div className="gradeDeBaralhos__topo mod-entrada" style={estiloCascata(4)}>
+        <h2 id={tituloId} className="gradeDeBaralhos__titulo">
+          Baralhos para o Jogador {assento + 1}
+        </h2>
+        <span className="gradeDeBaralhos__regra">
+          {nomeDoFormato} · {tamanhoExigido(format)}
+        </span>
+      </div>
+
+      {grade.validos === 0 ? (
+        <div className="mod-vidro mod-vidro--item gradeDeBaralhos__vazio mod-entrada" style={estiloCascata(5)}>
+          <p className="gradeDeBaralhos__vazioTexto">
+            Nenhum baralho é legal em {nomeDoFormato} ainda. Monte um no Editor de Deck, ou escolha outro
+            formato à esquerda.
+          </p>
+          <Botao tamanho="compacto" onClick={onAbrirEditor}>
+            Abrir o Editor de Deck
+          </Botao>
+        </div>
+      ) : null}
+
+      <div
+        ref={gradeRef}
+        className="gradeDeBaralhos__grupo"
+        role="radiogroup"
+        aria-label={`Baralho do jogador ${assento + 1}`}
+      >
+        {grade.principais.length > 0 ? (
+          <div className="gradeDeBaralhos__grade">
+            {grade.principais.map((deck, index) => (
+              <EntradaEmCascata key={deck.id} indice={PASSO_DA_PRIMEIRA_CAIXA + index} abrindo={abrindo}>
+                {caixa(deck)}
+              </EntradaEmCascata>
+            ))}
+          </div>
+        ) : null}
+
+        {mostrarFora && grade.foraDoFormato.length > 0 ? (
+          <div id={foraId} className="gradeDeBaralhos__fora">
+            <p className="gradeDeBaralhos__foraTitulo">Fora do {nomeDoFormato}</p>
+            <div className="gradeDeBaralhos__grade">
+              {grade.foraDoFormato.map((deck) => (
+                <EntradaEmCascata key={deck.id} indice={0} abrindo={false}>
+                  {caixa(deck)}
+                </EntradaEmCascata>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {grade.foraDoFormato.length > 0 ? (
+        <Botao
+          variante="fantasma"
+          tamanho="compacto"
+          aria-expanded={mostrarFora}
+          aria-controls={mostrarFora ? foraId : undefined}
+          onClick={alternarFora}
+          className="gradeDeBaralhos__mostrar"
+        >
+          {rotuloDoMostrar(grade.foraDoFormato.length, mostrarFora)}
+        </Botao>
+      ) : null}
+    </section>
+  )
+}
+
+/**
+ * Invólucro de entrada em cascata para cada caixa. O passo é lido só na
+ * montagem: caixa que aparece com a tela abrindo entra na vez dela; caixa que
+ * aparece depois (troca de formato, "Mostrar", baralho novo) entra sem atraso.
+ *
+ * A cascata mora numa casca separada da caixa: o `fill-mode` da entrada
+ * seguraria `transform: none` e mataria a pressão da caixa se os dois
+ * estivessem no mesmo elemento.
+ */
+function EntradaEmCascata({ indice, abrindo, children }: { indice: number; abrindo: boolean; children: ReactNode }) {
+  const [passo] = useState(() => (abrindo ? indice : 0))
+  return (
+    <div className="gradeDeBaralhos__item mod-entrada" style={estiloCascata(passo)}>
+      {children}
+    </div>
+  )
+}
+
+interface CaixaDoLobbyProps {
+  deck: DeckInfo
+  doEditor: Baralho | undefined
+  formatSlug: string
+  escolhido: boolean
+  onEscolher: (deckId: string, evento: MouseEvent<HTMLButtonElement>) => void
+}
+
+/**
+ * Uma opção da grade: a caixa de deck comum com o rádio esticado por cima.
+ * Enter e Espaço escolhem (é um `button`); Enter na opção já escolhida inicia
+ * a partida, pelo atalho do lobby.
+ *
+ * A arte chega pela URL que o Editor guardou ou, para o catálogo do servidor,
+ * pelo nome em lote (`useCardArtUrl`) — enquanto não chega, a janela mostra a
+ * inicial do baralho.
+ */
+function CaixaDoLobby({ deck, doEditor, formatSlug, escolhido, onEscolher }: CaixaDoLobbyProps): ReactElement {
+  const metaId = useId()
+  const capa = capaDoDeck(deck, doEditor)
+  const porNome = useCardArtUrl({ artKey: capa !== null && capa.arte === null ? capa.nome : null, name: null })
+  const arte = capa?.arte ?? porNome
+  const meta = metaDaCaixa(deck, formatSlug)
+  const favorito = doEditor?.favorito === true
+
+  return (
+    <CaixaDeDeck
+      elemento="div"
+      nomeComoTitulo={false}
+      nome={deck.name}
+      arte={arte}
+      dicaDaArte={capa === null ? undefined : `Capa: ${capa.nome}`}
+      cores={deck.colorIdentity ?? []}
+      realce={escolhido}
+      className={clsx('caixaLobby', escolhido && 'caixaLobby--escolhida', !meta.legal && 'caixaLobby--fora')}
+      naTampa={
+        favorito ? (
+          <span className="caixaLobby__favorito" title="Favorito" aria-hidden="true">
+            <IconeEstrela cheia />
+          </span>
+        ) : null
+      }
+      selos={
+        <>
+          <Pilula tom="ciano" className="caixa__selo caixaLobby__escolhido" aria-hidden="true">
+            <IconeVisto />
+            escolhido
+          </Pilula>
+          {deck.origin === 'editor' ? (
+            <span className="caixaLobby__origem" aria-hidden="true">
+              Meu baralho
+            </span>
+          ) : null}
+        </>
+      }
+      meta={
+        <span id={metaId} className="caixaLobby__meta">
+          {meta.comandante !== null ? (
+            <span className="caixaLobby__comandante">
+              <span className="caixaLobby__rotulo">Comandante </span>
+              {meta.comandante}
+            </span>
+          ) : null}
+          {meta.linha !== '' ? (
+            <span className={clsx('caixaLobby__linha', !meta.legal && 'caixaLobby__linha--fora')}>{meta.linha}</span>
+          ) : null}
+        </span>
+      }
+      acao={
+        <button
+          type="button"
+          role="radio"
+          aria-checked={escolhido}
+          aria-label={rotuloDaCaixa(deck, favorito)}
+          aria-describedby={metaId}
+          title={meta.legal ? undefined : meta.motivos}
+          className="caixa__acao"
+          onClick={(evento) => onEscolher(deck.id, evento)}
+        />
+      }
+    />
+  )
+}
+
+function IconeVisto(): ReactElement {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false" className="caixaLobby__visto">
+      <path d="M3.5 8.5l3 3 6-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
