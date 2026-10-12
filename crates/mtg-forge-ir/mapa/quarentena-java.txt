@@ -1,1 +1,66 @@
-# Quarentena automática do Java: ainda não varrido (rode mtg-import forge-portao --escrever-liberadas).
+# Cartas que o Java do Forge trata por NOME (plano-tradutor.md §6.4 item 5): o sync as recusa.
+# Escrito SÓ pelo portão (mtg-import forge-portao --escrever-liberadas); não editar à mão.
+# commit 3a025afacf8f1c522ea528ff9bdeaf6e8324abfe
+# varridos: forge-game, forge-ai, forge-gui | ignorado: corpo de staticReplaceDamage (só previsão de dano da IA) | 61 cartas
+# Formato: nome<TAB>módulos.
+Accumulated Knowledge	forge-ai
+Aether Searcher	forge-game
+Animus of Predation	forge-gui
+Backup Plan	forge-game
+Battlegrace Angel	forge-ai
+Blood Oath	forge-ai
+Bridge from Below	forge-ai
+Cogwork Grinder	forge-gui
+Cogwork Librarian	forge-gui
+Cogwork Tracker	forge-game
+Conspiracy	forge-gui
+Cryptic Spires	forge-game
+Cultivator of Blades	forge-ai
+Dark Depths	forge-ai
+Daybreak Coronet	forge-ai
+Donate	forge-ai
+Elven Warhounds	forge-ai
+Emissary's Ploy	forge-ai,forge-game
+Felidar Guardian	forge-ai
+Finest Hour	forge-ai
+Gaea's Blessing	forge-ai
+Haakon, Stromgald Scourge	forge-ai
+Helm of Obedience	forge-game
+Illusions of Grandeur	forge-ai
+Immortal Coil	forge-game
+Jhoira of the Ghitu Avatar	forge-ai
+Karmic Guide	forge-ai
+Living End	forge-ai,forge-gui
+Maralen of the Mornsong Avatar	forge-ai
+Marionette Master	forge-ai
+Narcomoeba	forge-ai
+Necropotence	forge-ai
+Nether Void	forge-ai
+Noble Banneret	forge-game,forge-gui
+Paliano Vanguard	forge-game,forge-gui
+Paliano, the High City	forge-game
+Power Play	forge-game
+Pristine Talisman	forge-ai
+Rafiq of the Many	forge-ai
+Reality Smasher	forge-ai
+Regicide	forge-game
+Saheeli Rai	forge-ai
+Serene Master	forge-ai
+Serum Powder	forge-gui
+Shape Stealer	forge-ai
+Skullscorch	forge-ai
+Smuggler Captain	forge-game,forge-gui
+Spire Phantasm	forge-game,forge-gui
+Squee, the Immortal	forge-ai
+Stuffy Doll	forge-ai
+Sylvan Basilisk	forge-ai
+Take Inventory	forge-ai
+Their	forge-gui
+Tomb of Annihilation	forge-ai
+Urza	forge-gui
+Urza's Mine	forge-gui
+Urza's Power Plant	forge-gui
+Urza's Tower	forge-gui
+Volrath's Shapeshifter	forge-ai
+Wastes	forge-gui
+Zhur-Taa Druid	forge-ai

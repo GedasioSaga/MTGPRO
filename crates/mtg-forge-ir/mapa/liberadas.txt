@@ -1,12 +1,18 @@
 # Regras do tradutor liberadas pelo portão (mtg-import forge-portao --escrever-liberadas).
 # Escrito SÓ pelo portão; não editar à mão. Vazio = nenhuma carta entra pelo Forge.
 # commit 3a025afacf8f1c522ea528ff9bdeaf6e8324abfe
-# gabarito 11307 | aceitas 1920 | iguais 1906 | concordância global 99.27%
-# critério: n >= 30 aceitas, >= 98% iguais, 0 panic; trava global >= 97%
+# gabarito 11307 | aceitas 1920 | iguais 1906 | equivalentes (N2) 5 | forge-certo 9 | concordância global 100.00%
+# critério: n >= 30 aceitas (sem forge-certo), >= 98% iguais+equivalentes, 0 panic; trava global >= 97%
 API:DealDamage
 API:Destroy
+API:Draw
 API:GainLife
+API:LoseLife
+Cost:Mana
+Cost:Sac
+Cost:T
 Def:You
+K:Deathtouch
 K:Defender
 K:First Strike
 K:Flash
@@ -23,4 +29,9 @@ Prop:attacking
 Prop:blocking
 T:ChangesZone[Any>Battlefield]
 Valid:Any
+Valid:Artifact
+Valid:Creature
+Valid:Enchantment
 Valid:Land
+Valid:Planeswalker
+Valid:Player
