@@ -223,6 +223,92 @@
   }
 }
 
+/*
+ * Sinais na aba de campo (mesa de três e de quatro, 12/10/2026). Contam o que
+ * acontece num campo que pode estar ESCONDIDO atrás de outra aba — com o campo
+ * à frente, o próprio campo já conta (contorno dourado, selo no avatar).
+ *
+ * "Vez": a pílula dourada do selo do avatar, em miniatura, antes do nome.
+ * Prioridade: o ponto ciano do avatar, depois do nome. Nenhum dos dois anima:
+ * troca de turno e de prioridade acontecem a toda hora.
+ */
+.dock-tab__vez {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mesa-vez);
+  color: var(--mesa-tinta-sobre-vez);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 13px;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+
+.dock-tab__prioridade {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mesa-prioridade);
+  vertical-align: 1px;
+}
+
+/* A vez está numa aba de trás: a pílula da aba acende em dourado, não em
+   ciano — "é ali que o jogo está" sem precisar abrir. */
+.dock-tab--vez:not(.dock-tab--active) {
+  color: var(--mod-texto-forte);
+}
+
+.dock-tab--vez:not(.dock-tab--active)::before {
+  opacity: 1;
+  background-color: var(--mesa-vez-brilho);
+  box-shadow: inset 0 0 0 1px var(--mesa-vez);
+}
+
+/* Alvo escondido: o verde de "dá para clicar" (o mesmo das cartas e do
+   avatar), respirando só na opacidade. Um clique na aba traz o alvo à frente.
+   Sombra só para dentro: a aba corta o que passa da borda. */
+.dock-tab--alvo:not(.dock-tab--active)::after,
+.dock-overflow__btn--alvo,
+.dock-overflow__item--alvo {
+  box-shadow:
+    inset 0 0 0 1.5px var(--mesa-jogavel),
+    inset 0 0 8px var(--mesa-jogavel-brilho);
+}
+
+.dock-tab--alvo:not(.dock-tab--active)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: dockTabAlvoRespira 1.4s ease-in-out infinite;
+}
+
+@keyframes dockTabAlvoRespira {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-tab--alvo:not(.dock-tab--active)::after {
+    animation: none;
+  }
+}
+
+html[data-movimento='reduzido'] .dock-tab--alvo:not(.dock-tab--active)::after {
+  animation: none;
+}
+
 .dock-tab--measuring {
   position: absolute;
   left: 0;

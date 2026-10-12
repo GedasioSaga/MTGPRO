@@ -111,6 +111,26 @@ test('a largura escolhida cabe na area visivel quando ha espaco de sobra', () =>
   }
 })
 
+// Achado ao empilhar faixas de oponente (12/10/2026): numa faixa baixa, nem
+// a carta mínima cabe, a busca binária não acha largura boa, e o caminho de
+// recurso arrumava as FICHAS duas vezes — elas já tinham sido redistribuídas
+// para criatura/"outros" e ainda entravam de novo como faixa de ficha. Na
+// tela: ficha desenhada em dobro e o React reclamando de chave repetida.
+test('faixa baixa demais para a carta minima nao desenha ficha duas vezes', () => {
+  const lands = [1, 2, 3, 4].map((id) => card(id, { typeLine: 'Basic Land — Swamp', name: 'Swamp' }))
+  const zumbis = [5, 6, 7].map((id) =>
+    card(id, { typeLine: 'Creature — Zombie Token', name: 'Zombie', isToken: true, power: 2, toughness: 2 }),
+  )
+  const tesouro = card(8, { typeLine: 'Artifact — Treasure Token', name: 'Treasure', isToken: true })
+  const creature = card(9, { typeLine: 'Creature — Vampire', name: 'Vampire', power: 2, toughness: 2 })
+  const cards = [...lands, ...zumbis, tesouro, creature]
+
+  const result = packPlayArea(baseInput({ cards, width: 800, height: 120, mirror: true }))
+  const ids = result.placed.map((p) => p.card.id)
+  assert.equal(ids.length, cards.length, 'cada carta exatamente uma vez')
+  assert.equal(new Set(ids).size, cards.length)
+})
+
 test('pilhas de Other ficam alinhadas a direita da linha', () => {
   const artifact = card(1, { typeLine: 'Artifact', name: 'Sol Ring' })
   const width = 1000

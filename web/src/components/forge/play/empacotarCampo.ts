@@ -520,10 +520,12 @@ export function packPlayArea(input: PlayAreaInput): PlayAreaResult {
     playAreaHeight: height,
     isMinimalSize: cardWidth === CARD.WIDTH_MIN,
   }
+  // `[]` no lugar das fichas, como em `arrange`: elas já foram redistribuídas
+  // para criatura/"outros" lá em cima. Passar `tokenStacks` aqui as arrumava
+  // DUAS vezes — este recurso só roda quando nada coube (faixa baixa demais),
+  // e foi justamente a faixa de oponente da mesa de quatro que o expôs.
   const finalTemplate =
-    lastTemplate ??
-    tryArrangePilesOfWidth(landStacks, tokenStacks, creatureStacks, otherStacks, mirror, finalCtx) ??
-    []
+    lastTemplate ?? tryArrangePilesOfWidth(landStacks, [], creatureStacks, otherStacks, mirror, finalCtx) ?? []
 
   const { placed, contentHeight } = positionAllCards(finalTemplate, finalCtx)
   return { placed, cardWidth, contentHeight }

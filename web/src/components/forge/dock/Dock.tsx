@@ -2,7 +2,8 @@
  * O dock arrastável e redimensionável do Forge desktop.
  *
  * Célula = retângulo com uma ou mais abas (`DocId`). Arrasta a borda de uma
- * célula e todas as que compartilham aquela aresta se movem juntas; arrasta
+ * célula e as que compartilham aquela aresta se movem juntas — a coluna
+ * inteira na largura, só a própria coluna na altura (`collectSeam`); arrasta
  * uma aba (ou a alça do cabeçalho, que arrasta a célula inteira) até perto da
  * borda de outra célula e ela DIVIDE; solta no meio e ela FUNDE como aba nova.
  * Esvaziar uma célula fecha o buraco expandindo um vizinho.
@@ -27,11 +28,11 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { clsx } from 'clsx'
 import { useMovimentoReduzido } from '../../../design/moderno'
-import type { CellRect, DockCell, DockLayout, DocId } from '../layout'
-import { layoutIsSound } from '../layout'
+import type { DockCell, DockLayout, DocId } from '../layout'
 import { DOCK, MESA } from '../skin'
 import type { DockRenderer } from '../types'
 import { areaDoCorpo } from './peleDaCelula'
+import { avisarLayoutDaMesa } from './eventoLayout'
 import {
   activateTab,
   cellPixelRect,
@@ -44,8 +45,6 @@ import {
 } from './dockGeometry'
 import type { DropZone, PxRect, Seam } from './dockGeometry'
 import './dock.css'
-
-const STORAGE_KEY = 'mtgpro.dock.v1'
 
 /** Curva de saída pedida na especificação — decelera sem quicar. */
 const EASE_OUT: [number, number, number, number] = [0.32, 0.72, 0, 1]
@@ -61,69 +60,6 @@ const EMPTY_ID_SET: ReadonlySet<string> = new Set()
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
-}
-
-// ---------------------------------------------------------------------------
-// Persistência — `localStorage` é entrada hostil como qualquer outra: pode
-// vir de uma versão anterior do dock, ou de edição manual. Mesmo idioma de
-// `components/editor/deckStorage.ts`.
-// ---------------------------------------------------------------------------
-
-function isCellRect(value: unknown): value is CellRect {
-  if (typeof value !== 'object' || value === null) return false
-  // Depois do guard de objeto+não-nulo, ler propriedades arbitrárias exige
-  // dizer ao compilador que elas PODEM existir — mesmo idioma do
-  // `normalizarBaralho` de `deckStorage.ts` para JSON de origem externa.
-  const r = value as Record<string, unknown>
-  return (
-    typeof r.x === 'number' && typeof r.y === 'number' && typeof r.w === 'number' && typeof r.h === 'number'
-  )
-}
-
-function isDocIdLike(value: unknown): value is DocId {
-  // `DocId` é uma união de literais + dois padrões de template
-  // (`FIELD_${0|1|2|3}`/`HAND_${0|1|2|3}`, `layout.ts:26-37`) — replicar a
-  // união inteira em runtime duplicaria aquela lista aqui. String não-vazia
-  // basta: um valor que não corresponda a nenhum `DocId` real não casa com
-  // painel nenhum em `render`/`title` — a aba fica muda, não quebra a tela.
-  return typeof value === 'string' && value.length > 0
-}
-
-function isDockCell(value: unknown): value is DockCell {
-  if (typeof value !== 'object' || value === null) return false
-  const c = value as Record<string, unknown>
-  if (typeof c.id !== 'string') return false
-  if (!isCellRect(c.rect)) return false
-  if (!Array.isArray(c.docs)) return false
-  // Capturado numa variável local: o compilador só preserva o estreitamento
-  // de `.every(isDocIdLike)` daqui pra baixo em cima de UMA VARIÁVEL, não em
-  // cima de `c.docs` de novo — acesso a propriedade quebra a cadeia.
-  const docs = c.docs
-  if (docs.length === 0 || !docs.every(isDocIdLike)) return false
-  if (!isDocIdLike(c.active)) return false
-  if (!docs.includes(c.active)) return false
-  return true
-}
-
-function isDockLayout(value: unknown): value is DockLayout {
-  return Array.isArray(value) && value.every(isDockCell)
-}
-
-/**
- * Restaura o layout salvo, ou `fallback` quando não há nada, o JSON está
- * corrompido, ou o formato não é íntegro (`layoutIsSound`) — layout quebrado
- * não pode deixar a mesa inutilizável.
- */
-function loadStoredLayout(fallback: DockLayout): DockLayout {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (raw === null) return fallback
-    const parsed: unknown = JSON.parse(raw)
-    if (!isDockLayout(parsed)) return fallback
-    return layoutIsSound(parsed) ? parsed : fallback
-  } catch {
-    return fallback
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -165,11 +101,37 @@ type DragState = ResizeDrag | TabDrag
 export interface DockHandle {
   /** Restaura o layout padrão (a prop `layout`) e apaga o que estava salvo. */
   reset: () => void
+  /**
+   * Põe `doc` à frente na célula onde ele mora. Não mexe em geometria e não
+   * faz nada se ele já está à frente ou não está no layout.
+   */
+  mostrar: (doc: DocId) => void
+}
+
+/**
+ * Sinais que o dono da mesa pendura numa aba. O dock não sabe o que é turno
+ * nem alvo; ele só desenha o sinal — e é justamente na aba ESCONDIDA que o
+ * sinal importa, porque ali o conteúdo não está na tela para dizer nada.
+ */
+export interface MarcaDeAba {
+  /** É a vez deste assento. */
+  vez?: boolean
+  /** Este assento está com a prioridade. */
+  prioridade?: boolean
+  /** Há alvo clicável aqui dentro agora (mira, defensor). */
+  alvo?: boolean
 }
 
 export interface DockProps {
-  /** Layout padrão: usado quando não há nada válido salvo, e por `reset()`. */
+  /** Layout padrão: o que `reset()` devolve, e o inicial quando não há `inicial`. */
   layout: DockLayout
+  /** O layout com que o dock abre — já lido do armazenamento e acertado pelo dono. */
+  inicial?: DockLayout
+  /**
+   * Onde o dock guarda o layout a cada mudança assentada. Sem chave, não
+   * guarda. Lida só por quem monta `inicial`: o dock só escreve e apaga.
+   */
+  chaveSalva?: string
   /** Desenha o conteúdo da aba ativa de uma célula, na área (px) que ela tem. */
   render: DockRenderer
   /** Chamado a cada mudança de layout — inclusive ao vivo, durante um resize. */
@@ -182,10 +144,12 @@ export interface DockProps {
    * sobre ele.
    */
   title?: (id: DocId) => string
+  /** Sinais de vez/prioridade/alvo por aba (`MarcaDeAba`). */
+  marcaDaAba?: (id: DocId) => MarcaDeAba | null
 }
 
 export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
-  { layout: defaultLayout, render, onLayoutChange, title },
+  { layout: defaultLayout, inicial, chaveSalva, render, onLayoutChange, title, marcaDaAba },
   ref,
 ) {
   // Sistema OU a preferência "Movimento: Reduzido" — o `useReducedMotion` do
@@ -193,7 +157,7 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
   const reduced = useMovimentoReduzido()
   const containerRef = useRef<HTMLDivElement | null>(null)
 
-  const [layout, setLayout] = useState<DockLayout>(() => loadStoredLayout(defaultLayout))
+  const [layout, setLayout] = useState<DockLayout>(() => inicial ?? defaultLayout)
   const [area, setArea] = useState({ w: 0, h: 0 })
   const [dragState, setDragState] = useState<DragState | null>(null)
   const [justResized, setJustResized] = useState<ReadonlySet<string>>(EMPTY_ID_SET)
@@ -219,16 +183,27 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
   // (`DockMenu` abaixo) — o caminho "sempre visível" que o defeito 5 pede,
   // porque esperar o dono da mesa ligar o fio não é garantia nenhuma.
   const resetLayout = useCallback(() => {
-    try {
-      window.localStorage.removeItem(STORAGE_KEY)
-    } catch {
-      // Indisponível: nada a limpar, o reset de estado abaixo já resolve.
+    if (chaveSalva !== undefined) {
+      try {
+        window.localStorage.removeItem(chaveSalva)
+      } catch {
+        // Indisponível: nada a limpar, o reset de estado abaixo já resolve.
+      }
     }
     setDragState(null)
     setLayout(defaultLayout)
-  }, [defaultLayout])
+  }, [defaultLayout, chaveSalva])
 
-  useImperativeHandle(ref, () => ({ reset: resetLayout }), [resetLayout])
+  const mostrar = useCallback((doc: DocId) => {
+    setLayout((prev) => {
+      const cell = prev.find((c) => c.docs.includes(doc))
+      // Mesmo array quando nada muda: sem render, sem gravação.
+      if (cell === undefined || cell.active === doc) return prev
+      return activateTab(prev, cell.id, doc)
+    })
+  }, [])
+
+  useImperativeHandle(ref, () => ({ reset: resetLayout, mostrar }), [resetLayout, mostrar])
 
   // Mede o container ANTES da primeira pintura (useLayoutEffect, não effect)
   // para não haver um quadro com células em 0x0 antes do primeiro callback
@@ -254,13 +229,25 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
     onLayoutChange?.(layout)
   }, [layout, onLayoutChange])
 
+  // Avisa quem ancora no DOM por cima do dock (as setas): agora, e de novo
+  // quando o esmaecimento da aba termina — até lá o painel que saiu ainda
+  // está no DOM, e uma âncora achada nele seria a de antes da troca. Num
+  // arraste de divisória o efeito reroda a cada quadro e só o último aviso
+  // atrasado sobrevive.
+  useEffect(() => {
+    avisarLayoutDaMesa()
+    const depoisDaTroca = window.setTimeout(avisarLayoutDaMesa, DUR_TAB * 1000 + 40)
+    return () => window.clearTimeout(depoisDaTroca)
+  }, [layout])
+
   // Persistência com debounce: sem isto, um resize escreveria no
   // `localStorage` a cada pointermove (60x/s). Só o estado assentado depois
   // de uma pausa curta é gravado.
   useEffect(() => {
+    if (chaveSalva === undefined) return
     const timer = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(layout))
+        window.localStorage.setItem(chaveSalva, JSON.stringify(layout))
       } catch {
         // Cota estourada ou bloqueado (aba anônima): o dock segue
         // funcionando, só não sobrevive a um F5 — mesmo raciocínio de
@@ -268,7 +255,7 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
       }
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [layout])
+  }, [layout, chaveSalva])
 
   const onActivate = useCallback((cellId: string, doc: DocId) => {
     setLayout((prev) => activateTab(prev, cellId, doc))
@@ -519,6 +506,7 @@ export const Dock = forwardRef<DockHandle, DockProps>(function Dock(
             dimmedDocs={dimmedDocs}
             reduced={reduced}
             justResized={justResized.has(cell.id)}
+            marcaDaAba={marcaDaAba}
             onActivate={onActivate}
             onTabPointerDown={onTabPointerDown}
             onGripPointerDown={onGripPointerDown}
@@ -566,6 +554,7 @@ interface DockCellViewProps {
   dimmedDocs: ReadonlySet<DocId>
   reduced: boolean
   justResized: boolean
+  marcaDaAba?: (id: DocId) => MarcaDeAba | null
   onActivate: (cellId: string, doc: DocId) => void
   onTabPointerDown: (cellId: string, doc: DocId, e: ReactPointerEvent<HTMLButtonElement>) => void
   onGripPointerDown: (cellId: string, e: ReactPointerEvent<HTMLDivElement>) => void
@@ -582,6 +571,7 @@ function DockCellView({
   dimmedDocs,
   reduced,
   justResized,
+  marcaDaAba,
   onActivate,
   onTabPointerDown,
   onGripPointerDown,
@@ -613,6 +603,7 @@ function DockCellView({
           cell={cell}
           title={title}
           dimmedDocs={dimmedDocs}
+          marcaDaAba={marcaDaAba}
           onActivate={onActivate}
           onTabPointerDown={onTabPointerDown}
           onGripPointerDown={onGripPointerDown}
@@ -671,17 +662,56 @@ interface DockHeadProps {
   cell: DockCell
   title: (id: DocId) => string
   dimmedDocs: ReadonlySet<DocId>
+  marcaDaAba?: (id: DocId) => MarcaDeAba | null
   onActivate: (cellId: string, doc: DocId) => void
   onTabPointerDown: (cellId: string, doc: DocId, e: ReactPointerEvent<HTMLButtonElement>) => void
   onGripPointerDown: (cellId: string, e: ReactPointerEvent<HTMLDivElement>) => void
 }
 
-function DockHead({ cell, title, dimmedDocs, onActivate, onTabPointerDown, onGripPointerDown }: DockHeadProps) {
+/** O que um leitor de tela ouve numa aba com sinal — o sinal em si é só visual. */
+function rotuloFalado(rotulo: string, marca: MarcaDeAba | null): string | undefined {
+  if (marca === null) return undefined
+  const partes = [
+    marca.vez ? 'com a vez' : null,
+    marca.prioridade ? 'com a prioridade' : null,
+    marca.alvo ? 'tem alvo aqui' : null,
+  ].filter((p): p is string => p !== null)
+  return partes.length === 0 ? undefined : `${rotulo} — ${partes.join(', ')}`
+}
+
+/**
+ * O miolo da aba: a pílula "Vez" antes do nome, o ponto de prioridade depois.
+ * O mesmo miolo entra nos clones de medição — sem isso a aba com sinal
+ * mediria menos do que ocupa e a conta do "+N" erraria.
+ */
+function MioloDaAba({ rotulo, marca }: { rotulo: string; marca: MarcaDeAba | null }) {
+  return (
+    <>
+      {marca?.vez ? (
+        <span className="dock-tab__vez" aria-hidden="true">
+          Vez
+        </span>
+      ) : null}
+      {rotulo}
+      {marca?.prioridade ? <span className="dock-tab__prioridade" aria-hidden="true" /> : null}
+    </>
+  )
+}
+
+function DockHead({ cell, title, dimmedDocs, marcaDaAba, onActivate, onTabPointerDown, onGripPointerDown }: DockHeadProps) {
   const headerRef = useRef<HTMLDivElement | null>(null)
   const tabRefs = useRef<Map<DocId, HTMLButtonElement>>(new Map())
   const [visibleDocs, setVisibleDocs] = useState<ReadonlySet<DocId>>(() => new Set(cell.docs))
 
   const docsKey = cell.docs.join('|')
+  // O que muda a LARGURA de uma aba sem mudar a lista: o rótulo ("(3 novas)")
+  // e a pílula "Vez". Sem isto na chave, a aba crescia e o "+N" não sabia.
+  const larguraKey = cell.docs
+    .map((d) => {
+      const m = marcaDaAba?.(d) ?? null
+      return `${title(d)}:${m?.vez ? 1 : 0}${m?.prioridade ? 1 : 0}`
+    })
+    .join('|')
 
   useLayoutEffect(() => {
     const header = headerRef.current
@@ -720,9 +750,10 @@ function DockHead({ cell, title, dimmedDocs, onActivate, onTabPointerDown, onGri
     ro.observe(header)
     return () => ro.disconnect()
     // `docsKey` substitui `cell.docs` (array novo a cada render) por uma
-    // chave estável; `cell.active` cobre o resto do que a medição usa.
+    // chave estável; `cell.active` e `larguraKey` cobrem o resto do que a
+    // medição usa.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docsKey, cell.active])
+  }, [docsKey, cell.active, larguraKey])
 
   const hiddenDocs = cell.docs.filter((d) => !visibleDocs.has(d))
 
@@ -734,24 +765,34 @@ function DockHead({ cell, title, dimmedDocs, onActivate, onTabPointerDown, onGri
             opacidade (`dock.css`): na mesa só `transform`/`opacity` animam. */}
         {cell.docs
           .filter((d) => visibleDocs.has(d))
-          .map((doc) => (
-            <button
-              key={doc}
-              ref={(el) => {
-                if (el) tabRefs.current.set(doc, el)
-                else tabRefs.current.delete(doc)
-              }}
-              type="button"
-              className={clsx('dock-tab', doc === cell.active && 'dock-tab--active')}
-              data-doc-id={doc}
-              aria-selected={doc === cell.active}
-              style={dimmedDocs.has(doc) ? { opacity: 0.35 } : undefined}
-              onClick={() => onActivate(cell.id, doc)}
-              onPointerDown={(e) => onTabPointerDown(cell.id, doc, e)}
-            >
-              {title(doc)}
-            </button>
-          ))}
+          .map((doc) => {
+            const marca = marcaDaAba?.(doc) ?? null
+            const rotulo = title(doc)
+            return (
+              <button
+                key={doc}
+                ref={(el) => {
+                  if (el) tabRefs.current.set(doc, el)
+                  else tabRefs.current.delete(doc)
+                }}
+                type="button"
+                className={clsx(
+                  'dock-tab',
+                  doc === cell.active && 'dock-tab--active',
+                  marca?.vez && 'dock-tab--vez',
+                  marca?.alvo && 'dock-tab--alvo',
+                )}
+                data-doc-id={doc}
+                aria-selected={doc === cell.active}
+                aria-label={rotuloFalado(rotulo, marca)}
+                style={dimmedDocs.has(doc) ? { opacity: 0.35 } : undefined}
+                onClick={() => onActivate(cell.id, doc)}
+                onPointerDown={(e) => onTabPointerDown(cell.id, doc, e)}
+              >
+                <MioloDaAba rotulo={rotulo} marca={marca} />
+              </button>
+            )
+          })}
         {/* Clones invisíveis das abas escondidas: sem medir a largura delas
             também, o cálculo acima nunca saberia quando voltam a caber. */}
         {cell.docs
@@ -768,12 +809,18 @@ function DockHead({ cell, title, dimmedDocs, onActivate, onTabPointerDown, onGri
               tabIndex={-1}
               aria-hidden="true"
             >
-              {title(doc)}
+              <MioloDaAba rotulo={title(doc)} marca={marcaDaAba?.(doc) ?? null} />
             </button>
           ))}
       </div>
       {hiddenDocs.length > 0 ? (
-        <OverflowMenu cellId={cell.id} hiddenDocs={hiddenDocs} title={title} onActivate={onActivate} />
+        <OverflowMenu
+          cellId={cell.id}
+          hiddenDocs={hiddenDocs}
+          title={title}
+          marcaDaAba={marcaDaAba}
+          onActivate={onActivate}
+        />
       ) : null}
     </div>
   )
@@ -787,10 +834,13 @@ interface OverflowMenuProps {
   cellId: string
   hiddenDocs: DocId[]
   title: (id: DocId) => string
+  marcaDaAba?: (id: DocId) => MarcaDeAba | null
   onActivate: (cellId: string, doc: DocId) => void
 }
 
-function OverflowMenu({ cellId, hiddenDocs, title, onActivate }: OverflowMenuProps) {
+function OverflowMenu({ cellId, hiddenDocs, title, marcaDaAba, onActivate }: OverflowMenuProps) {
+  // Aba que nem cabe na fileira e esconde um alvo: o "+N" acende por ela.
+  const escondeAlvo = hiddenDocs.some((d) => marcaDaAba?.(d)?.alvo === true)
   const [open, setOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement | null>(null)
 
@@ -816,7 +866,7 @@ function OverflowMenu({ cellId, hiddenDocs, title, onActivate }: OverflowMenuPro
     <div className="dock-overflow" ref={menuRef}>
       <button
         type="button"
-        className="dock-overflow__btn"
+        className={clsx('dock-overflow__btn', escondeAlvo && 'dock-overflow__btn--alvo')}
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -832,13 +882,13 @@ function OverflowMenu({ cellId, hiddenDocs, title, onActivate }: OverflowMenuPro
               type="button"
               role="option"
               aria-selected={false}
-              className="dock-overflow__item"
+              className={clsx('dock-overflow__item', marcaDaAba?.(doc)?.alvo && 'dock-overflow__item--alvo')}
               onClick={() => {
                 onActivate(cellId, doc)
                 setOpen(false)
               }}
             >
-              {title(doc)}
+              <MioloDaAba rotulo={title(doc)} marca={marcaDaAba?.(doc) ?? null} />
             </button>
           ))}
         </div>

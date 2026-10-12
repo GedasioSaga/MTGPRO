@@ -36,6 +36,7 @@ import { StatsPanel } from '../hud/StatsPanel'
 import { AutoSize } from './AutoSize'
 import { MatchBooting } from './MatchBooting'
 import { Dock } from './dock/Dock'
+import type { DockHandle, MarcaDeAba } from './dock/Dock'
 import { Field } from './field/Field'
 import { Hand } from './hand/Hand'
 import { PlayArea } from './play/PlayArea'
@@ -70,8 +71,9 @@ import {
   StackPanel,
 } from './panels'
 import type { DockButtonId, EmCombate, TargetingArcsState } from './panels'
-import { DEFAULT_MATCH_LAYOUT, docTitle, seatLayout, seatOfDoc } from './layout'
-import type { DockLayout, DocId } from './layout'
+import { docTitle, fieldDoc, seatOfDoc } from './layout'
+import type { DocId } from './layout'
+import { armazemDoNavegador, chaveDaMesa, layoutInicialDaMesa, layoutPadraoDaMesa } from './layoutSalvo'
 import { buildMatchState, resolve, seatOrderFrom, UnseenTracker } from './matchState'
 import { PLAY_AREA } from './skin'
 import type { MatchState } from './types'
@@ -1169,22 +1171,36 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // ordem de TURNO a partir dele. Não é ordem de identificador — com um humano
   // no assento 2 as duas divergem, e é a de turno que faz a aba vizinha à sua
   // ser a de quem joga em seguida.
-  const ordemDeAssentos = useMemo(
+  const ordemDeAssentosDaView = useMemo(
     () => seatOrderFrom(view?.players.map((p) => p.id) ?? [0, 1], LOCAL_SEAT),
     [view],
   )
+  // `view` muda a cada evento do motor; a ordem dos assentos, quase nunca. A
+  // chave em texto é o que segura o layout parado entre um evento e outro.
+  const chaveDaOrdem = ordemDeAssentosDaView.join(',')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const ordemDeAssentos = useMemo(() => ordemDeAssentosDaView, [chaveDaOrdem])
 
-  const [layout, setLayout] = useState<DockLayout>(() =>
-    seatLayout(DEFAULT_MATCH_LAYOUT, ordemDeAssentos),
+  // O layout é por TAMANHO DE MESA (`layoutSalvo.ts`): o de duelo não serve
+  // para quatro, e restaurar um no lugar do outro era o defeito de 12/10/2026
+  // ("joguei com quatro e a mesa mostrou um adversário só"). O inicial é lido
+  // uma vez por mesa; o `key` do `Dock` abaixo o remonta se a mesa mudar.
+  const layoutPadrao = useMemo(() => layoutPadraoDaMesa(ordemDeAssentos), [ordemDeAssentos])
+  const layoutInicial = useMemo(
+    () => layoutInicialDaMesa(armazemDoNavegador(), ordemDeAssentos),
+    [ordemDeAssentos],
   )
+  const dockRef = useRef<DockHandle>(null)
 
-  // O layout acompanha os assentos: quando um jogador perde e sai da mesa, a
-  // aba dele some. Sem isto sobraria uma aba apontando para um assento que não
-  // existe mais, e clicar nela mostraria um campo vazio.
-  const layoutParaAssentos = useMemo(
-    () => seatLayout(layout, ordemDeAssentos),
-    [layout, ordemDeAssentos],
-  )
+  // De quem é a vez, numa aba escondida: o turno de um oponente traz o campo
+  // dele à frente UMA vez, quando o turno começa — é onde o jogo vai
+  // acontecer. Depois disso a aba é do jogador: trocar para olhar outro
+  // oponente no meio do turno não é desfeito por nada.
+  const vezDe = view?.activePlayer ?? null
+  useEffect(() => {
+    if (vezDe === null || vezDe === LOCAL_SEAT) return
+    dockRef.current?.mostrar(fieldDoc(vezDe))
+  }, [vezDe])
 
   // NÃO depende de `focused` — é exatamente essa dependência que fazia
   // `match` trocar de identidade a cada hover e re-renderizar dock, campos,
@@ -1286,6 +1302,39 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       })
     },
     [match],
+  )
+
+  /**
+   * Assentos com algo clicável AGORA — mira, defensor, atacante a bloquear.
+   * Só nos modos de alvo e de combate: fora deles o "aceso" é "dá para jogar",
+   * e isso mora na sua mão e no seu campo, nunca numa aba de oponente.
+   */
+  const assentosComAlvo = useMemo(() => {
+    const assentos = new Set<PlayerId>(assentosAcesos)
+    if ((modoAlvo === null && modoCombate === null) || match === null) return assentos
+    for (const id of choiceLinks.keys()) {
+      const carta = match.byId[id]
+      if (carta !== undefined && carta.zone === 'Battlefield') assentos.add(carta.controller)
+    }
+    return assentos
+  }, [assentosAcesos, choiceLinks, modoAlvo, modoCombate, match])
+
+  /**
+   * Os sinais das abas de campo. Em duelo, só o de alvo: os dois campos
+   * estão sempre à vista e a aba fica como sempre foi. Com três ou quatro,
+   * "Vez" e prioridade também — um oponente pode estar numa aba de trás.
+   */
+  const marcaDaAba = useCallback(
+    (id: DocId): MarcaDeAba | null => {
+      if (match === null || !id.startsWith('FIELD_')) return null
+      const seat = seatOfDoc(id)
+      const assento = seat === null ? undefined : match.seats.find((s) => s.id === seat)
+      if (seat === null || assento === undefined) return null
+      const alvo = assentosComAlvo.has(seat)
+      if (match.seats.length <= 2) return alvo ? { alvo } : null
+      return { vez: assento.isActive, prioridade: assento.hasPriority, alvo }
+    },
+    [match, assentosComAlvo],
   )
 
   // Sem partida ainda. NÃO devolve `null`: devolver `null` aqui era a "tela
@@ -1465,10 +1514,14 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     <div className="forge-match mod-tela">
       <div className="forge-match__content" data-dock-root>
         <Dock
-          layout={layoutParaAssentos}
+          key={chaveDaOrdem}
+          ref={dockRef}
+          layout={layoutPadrao}
+          inicial={layoutInicial}
+          chaveSalva={chaveDaMesa(ordemDeAssentos.length)}
           render={render}
-          onLayoutChange={setLayout}
           title={title}
+          marcaDaAba={marcaDaAba}
         />
 
         {/* Por cima de tudo e sem capturar clique: as setas ancoram em

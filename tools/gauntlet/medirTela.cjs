@@ -32,12 +32,12 @@ const SAIDA = process.argv[2] || path.join('docs', 'cmp', 'nosso.png')
 /** Qual mesa congelada carregar. `forge3p` (padrão) ou `forge4p`. */
 const FIXTURE = process.argv[3] || 'forge3p'
 /**
- * Quantas abas de campo a célula do oponente deve hospedar.
+ * Quantas abas de campo de oponente a mesa deve ter, somando as faixas.
  *
  * É o que separa "a mesa de quatro carrega" de "a mesa de quatro FUNCIONA": com
- * quatro assentos, três oponentes têm que virar três abas na mesma célula. Se
- * uma sumir, a tela carrega bonita e o jogador simplesmente nunca vê aquela
- * mesa.
+ * quatro assentos, três oponentes têm que aparecer — dois como abas na faixa
+ * de cima, um na segunda faixa. Se um sumir, a tela carrega bonita e o jogador
+ * simplesmente nunca vê aquela mesa (foi o defeito de 12/10/2026).
  */
 const ABAS_DE_CAMPO_ESPERADAS = FIXTURE === 'forge4p' ? 3 : 2
 
@@ -62,7 +62,7 @@ function acharChrome() {
  * concorda com o engano. A cópia independente é o que dá a esta medição algum
  * valor. Se as duas divergirem, é para doer.
  */
-const CELULAS_ESPERADAS = [
+const CELULAS_DO_DUELO = [
   { id: 'c-reports', x: 0.0, y: 0.0, w: 0.2, h: 0.617 },
   { id: 'c-dock', x: 0.0, y: 0.617, w: 0.2, h: 0.115 },
   { id: 'c-message', x: 0.0, y: 0.732, w: 0.2, h: 0.268 },
@@ -72,6 +72,24 @@ const CELULAS_ESPERADAS = [
   { id: 'c-field-bottom', x: 0.2, y: 0.364, w: 0.6, h: 0.368 },
   { id: 'c-picture', x: 0.8, y: 0.466, w: 0.2, h: 0.534 },
 ]
+
+/**
+ * Mesa de três e de quatro (decisão do dono do projeto, 12/10/2026): cada
+ * oponente tem a sua faixa de campo, empilhada acima da sua, e o excedente do
+ * quarto jogador vira aba na faixa de cima. A coluna do meio acima da mão
+ * (0 a 0.732) se reparte em três faixas iguais — oponente, oponente, você.
+ * As outras seis células continuam as do `match.xml`.
+ */
+const TERCO = 0.732 / 3
+const CELULAS_MULTI = [
+  ...CELULAS_DO_DUELO.filter((c) => c.id !== 'c-field-top' && c.id !== 'c-field-bottom'),
+  { id: 'c-field-top', x: 0.2, y: 0.0, w: 0.6, h: TERCO },
+  { id: 'c-field-top-2', x: 0.2, y: TERCO, w: 0.6, h: TERCO },
+  { id: 'c-field-bottom', x: 0.2, y: 2 * TERCO, w: 0.6, h: TERCO },
+]
+
+// As duas fixtures existentes são de mesa com mais de dois assentos.
+const CELULAS_ESPERADAS = CELULAS_MULTI
 
 /** As dez cores medidas do `sprite_icons.png`. Exatas, sem tolerância. */
 const CORES_ESPERADAS = {
@@ -146,7 +164,7 @@ function exigir(condicao, mensagem) {
     }
   })
 
-  // --- Invariante 1: as oito células nas frações do match.xml ---------------
+  // --- Invariante 1: as células nas frações do match.xml (+ faixas) ----------
   const area = medido.area
   if (area === null) {
     falhas.push('[data-dock-root] ausente — sem ele nao da para saber a area de conteudo')
