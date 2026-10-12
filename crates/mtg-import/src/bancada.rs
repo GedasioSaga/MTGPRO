@@ -58,7 +58,7 @@ const EXERCICIOS_MAX: usize = 8;
 /// Marca no rastro: o P0 lançou, jogou ou ativou a carta em teste.
 const MARCA_EXERCIDA: &str = "== carta em teste exercida ==";
 /// Corte das linhas de detalhe no relatório.
-const DETALHE_MAX: usize = 400;
+const DETALHE_MAX: usize = 1500;
 
 /// Desfecho do N2 para uma carta.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,9 +206,28 @@ fn preparar(def: &CardDef) -> Result<CardDef, String> {
     }
     let mut d = def.clone();
     d.abilities = sem_texto(&d.abilities)?;
+    // Mesma regra 5 do N1: a ordem da lista não é regra da carta, só o índice
+    // que identifica a habilidade na ação de ativar. O Forge lista Equip e
+    // palavras-chave antes das demais e o compilador segue o oráculo; sem
+    // ordenar, "ativar a habilidade 3" × "ativar a 2" apareceria como
+    // divergência em toda carta com ativada.
+    d.abilities.sort_by_cached_key(chave_de_ordem);
     d.spell_effect = sem_texto(&d.spell_effect)?;
     d.spell_targets = sem_texto(&d.spell_targets)?;
     Ok(d)
+}
+
+/// Chave de ordem de uma habilidade para [`preparar`]. Só o que IDENTIFICA a
+/// habilidade (custo da ativada, condição do gatilho): o efeito fica de fora
+/// porque é justamente o que a bancada quer comparar, e uma chave que o
+/// incluísse poria as duas versões em ordens diferentes quando divergem.
+/// Empate mantém a ordem original (a ordenação é estável).
+fn chave_de_ordem(a: &Ability) -> String {
+    match a {
+        Ability::Activated(x) => format!("1|{}|{}", json(&x.cost), json(&x.loyalty_change)),
+        Ability::Triggered(x) => format!("2|{}", json(&x.trigger)),
+        outra => format!("0|{}", json(outra)),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -773,6 +792,42 @@ mod tests {
         let mut b = a.clone();
         b.spell_targets[0].description = "outro texto de exibição".into();
         assert_eq!(comparar(&a, &b), DesfechoN2::Equivalente);
+    }
+
+    /// Artefato com duas ativadas de custos diferentes, na ordem dada.
+    fn totem(ordem_invertida: bool, vida: i32) -> CardDef {
+        use mtg_core::card::ActivatedAbility;
+        use mtg_core::ir::{Condition, Cost, TimingRestriction};
+        let ativada = |generico: u8, efeito: Effect| {
+            Ability::Activated(ActivatedAbility {
+                cost: Cost::Mana(vec![ManaSymbol::Generic(generico)]),
+                targets: Vec::new(),
+                effect: efeito,
+                timing: TimingRestriction::Instant,
+                restriction: Condition::Always,
+                uses_per_turn: None,
+                loyalty_change: None,
+                text: String::new(),
+            })
+        };
+        let mut abilities = vec![
+            ativada(1, Effect::DrawCards { count: Value::Const(1), player: PlayerRef::You }),
+            ativada(2, Effect::GainLife { amount: Value::Const(vida), player: PlayerRef::You }),
+        ];
+        if ordem_invertida {
+            abilities.reverse();
+        }
+        let mut c = carta("Totem Inventado", vec![ManaSymbol::Generic(1)], tipo(Vec::new(), vec![CardType::Artifact], &[]));
+        c.abilities = abilities;
+        c
+    }
+
+    #[test]
+    fn ordem_das_habilidades_nao_e_diferenca_mas_efeito_trocado_e() {
+        // O índice da ação de ativar muda com a ordem da lista; a habilidade
+        // (o que o jogador paga e recebe) é a mesma.
+        assert_eq!(comparar(&totem(false, 3), &totem(true, 3)), DesfechoN2::Equivalente);
+        assert!(matches!(comparar(&totem(false, 3), &totem(true, 5)), DesfechoN2::Divergente { .. }));
     }
 
     #[test]

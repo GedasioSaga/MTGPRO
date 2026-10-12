@@ -337,7 +337,7 @@ fn forge_portao(args: &[String]) -> Result<(), ImportError> {
     let gabarito = store.gabarito_forge()?;
     let triagens = portao::Triagens::embutida().map_err(ImportError::Forge)?;
     let inicio = Instant::now();
-    let res = portao::rodar(&idx, &gabarito, &triagens, 60);
+    let res = portao::rodar(&idx, &gabarito, &triagens, 400);
     let segundos = inicio.elapsed().as_secs_f64();
 
     println!("banco ................. {}", a.db.display());
@@ -364,7 +364,8 @@ fn forge_portao(args: &[String]) -> Result<(), ImportError> {
         res.segundos_n0_n1, res.segundos_n2
     );
     for (nome, d) in &res.n2 {
-        println!("    N2 {nome}: {}", corta_linha(d, 160));
+        // 160 cortava a ação escolhida: sem ela não se vê onde dois rastros se separam.
+        println!("    N2 {nome}: {}", corta_linha(d, 3200));
     }
     for (nome, m) in &res.panics_detalhe {
         println!("    PANIC {nome}: {m}");

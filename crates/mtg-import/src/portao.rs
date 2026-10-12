@@ -557,7 +557,7 @@ pub fn markdown(res: &Resultado, commit: &str, segundos: f64) -> String {
 }
 
 fn corta(s: &str) -> String {
-    const LIMITE: usize = 900;
+    const LIMITE: usize = 3000;
     match s.char_indices().nth(LIMITE) {
         Some((i, _)) => format!("{}…", s.get(..i).unwrap_or_default()),
         None => s.to_string(),
