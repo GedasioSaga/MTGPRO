@@ -1,13 +1,20 @@
-//! `K:` → `Keyword`, só as formas simples nesta fase.
+//! `K:` → `Keyword`.
 //!
 //! A variante emitida é a MESMA que o compilador emite para o rótulo do
 //! oráculo (`compile/keyword.rs` em mtg-import): sem parâmetro, com contagem
-//! fixa (`Toxic:1`), andar na terra básica e proteção de UMA cor. Tudo o mais
-//! (`Equip:`, `Ward:`, `Enchant:`, `etbCounter:`...) recusa com `K:<nome>`.
-use mtg_core::ir::Keyword;
+//! fixa (`Toxic:1`), andar na terra básica, proteção de UMA cor e as que
+//! levam custo SÓ de mana (`Ward:2`, `Cycling:1 U`, `Flashback:3 R`,
+//! `Kicker:1 G`) — o compilador só lê custo entre chaves para essas, e um
+//! custo de outra espécie (`Ward:PayLife<2>`) recusa. Tudo o mais (`Equip:`,
+//! `Enchant:`, `etbCounter:`...) recusa com `K:<nome>`.
+//!
+//! O mesmo vocabulário serve o `KW$` de `Pump`/`PumpAll` ([`lista`]): é a
+//! mesma grafia do Forge, então é a mesma peça.
+use mtg_core::ir::{Cost, Keyword};
 use mtg_core::mana::Color;
 
 use crate::coletor::Coletor;
+use crate::moldura;
 use crate::recusa::Recusa;
 
 pub fn traduzir(valor: &str, col: &mut Coletor) -> Result<Keyword, Recusa> {
@@ -21,6 +28,26 @@ pub fn traduzir(valor: &str, col: &mut Coletor) -> Result<Keyword, Recusa> {
     };
     col.peca(peca);
     Ok(kw)
+}
+
+/// Linha `K:` inteira. `None` é palavra-chave cujo efeito já vive em OUTRO
+/// campo do `CardDef` e que por isso não vira habilidade: `Devoid` diz "esta
+/// carta não tem cor", e a cor já chega do Scryfall (o compilador faz o mesmo,
+/// `compile/text.rs::sem_efeito_residual`). A moldura do script ainda é
+/// conferida contra a do Scryfall por quem chama.
+pub fn traduzir_linha(valor: &str, col: &mut Coletor) -> Result<Option<Keyword>, Recusa> {
+    if valor.trim() == "Devoid" {
+        col.peca("K:Devoid");
+        return Ok(None);
+    }
+    traduzir(valor, col).map(Some)
+}
+
+/// `KW$ Flying & First Strike` (de `Pump`/`PumpAll`) e `Keywords$` (de
+/// `Debuff`/`Animate`): o Forge separa por `" & "`. Uma palavra-chave que não
+/// traduz recusa a lista inteira — meia lista daria outra carta.
+pub fn lista(valor: &str, col: &mut Coletor) -> Result<Vec<Keyword>, Recusa> {
+    valor.split(" & ").map(|k| traduzir(k, col)).collect()
 }
 
 /// "Protection from red" é a peça `K:Protection`; o resto, o próprio nome.
@@ -89,6 +116,9 @@ fn com_parametro(base: &str, param: &str) -> Option<(String, Keyword)> {
         };
         return Some(("K:Landwalk".to_string(), Keyword::Landwalk(terra)));
     }
+    if let Some(montar) = com_custo(base) {
+        return custo_de_mana(param).map(|c| (format!("K:{base}"), montar(Box::new(c))));
+    }
     let n = param.parse::<u8>().ok()?;
     let k = match base {
         "Toxic" => Keyword::Toxic(n),
@@ -100,6 +130,30 @@ fn com_parametro(base: &str, param: &str) -> Option<(String, Keyword)> {
         _ => return None,
     };
     Some((format!("K:{base}"), k))
+}
+
+/// As palavras-chave que levam custo. `Equip` fica de fora de propósito: o
+/// equipamento só faz algo pela estática "equipped creature gets..." (`S:`),
+/// que esta família não traduz; sem ela a peça teria suporte 0 no portão.
+fn com_custo(base: &str) -> Option<fn(Box<Cost>) -> Keyword> {
+    match base {
+        "Ward" => Some(Keyword::Ward),
+        "Cycling" => Some(Keyword::Cycling),
+        "Flashback" => Some(Keyword::Flashback),
+        "Kicker" => Some(Keyword::Kicker),
+        _ => None,
+    }
+}
+
+/// "1 U" → `Cost::Mana([Generic(1), Colored(Blue)])`, na ordem impressa. Só
+/// mana: qualquer outro token (`PayLife<2>`, `Sac<1/Land>`) e o segundo custo
+/// de `Kicker:1 U:B` ("kicker {1}{U} and/or {B}") recusam.
+fn custo_de_mana(param: &str) -> Option<Cost> {
+    let simbolos = param.split_whitespace().map(moldura::simbolo).collect::<Option<Vec<_>>>()?;
+    if simbolos.is_empty() {
+        return None;
+    }
+    Some(Cost::Mana(simbolos))
 }
 
 #[cfg(test)]
@@ -131,5 +185,36 @@ mod tests {
         assert_eq!(kw("Protection from artifacts").unwrap_err().peca, "K:Protection");
         assert_eq!(kw("Toxic:X").unwrap_err().peca, "K:Toxic");
         assert_eq!(kw("Crew:3").unwrap_err().peca, "K:Crew");
+    }
+
+    #[test]
+    fn custo_so_de_mana_na_ordem_impressa() {
+        use mtg_core::mana::ManaSymbol;
+        let mana = |s: Vec<ManaSymbol>| Box::new(Cost::Mana(s));
+        assert_eq!(kw("Ward:2").unwrap(), Keyword::Ward(mana(vec![ManaSymbol::Generic(2)])));
+        assert_eq!(
+            kw("Cycling:1 U").unwrap(),
+            Keyword::Cycling(mana(vec![ManaSymbol::Generic(1), ManaSymbol::Colored(Color::Blue)]))
+        );
+        assert_eq!(kw("Flashback:R").unwrap(), Keyword::Flashback(mana(vec![ManaSymbol::Colored(Color::Red)])));
+        assert_eq!(kw("Kicker:2 G").unwrap(), Keyword::Kicker(mana(vec![ManaSymbol::Generic(2), ManaSymbol::Colored(Color::Green)])));
+        // Custo que não é só mana, e o segundo custo de kicker, recusam.
+        assert_eq!(kw("Ward:PayLife<2>").unwrap_err().peca, "K:Ward");
+        assert_eq!(kw("Kicker:1 U:B").unwrap_err().peca, "K:Kicker");
+        assert_eq!(kw("Cycling:").unwrap_err().peca, "K:Cycling");
+        assert_eq!(kw("Equip:2").unwrap_err().peca, "K:Equip");
+    }
+
+    #[test]
+    fn devoid_nao_vira_habilidade_e_lista_separa_por_e_comercial() {
+        let svars = BTreeMap::new();
+        let mut c = Coletor::new("X", &svars);
+        assert_eq!(traduzir_linha("Devoid", &mut c).unwrap(), None);
+        assert!(c.pecas().contains("K:Devoid"));
+        assert_eq!(traduzir_linha("Flying", &mut c).unwrap(), Some(Keyword::Flying));
+        assert_eq!(lista("Flying & First Strike", &mut c).unwrap(), vec![Keyword::Flying, Keyword::FirstStrike]);
+        assert_eq!(lista("Flying & Banding", &mut c).unwrap_err().peca, "K:Banding");
+        // Devoid só existe como linha K:, não como palavra concedida.
+        assert_eq!(lista("Devoid", &mut c).unwrap_err().peca, "K:Devoid");
     }
 }

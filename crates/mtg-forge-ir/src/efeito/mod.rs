@@ -8,6 +8,7 @@
 //! Regra de revisão: nenhuma regra aqui tem braço curinga que devolva `Ok`.
 pub mod dano_vida;
 pub mod fluxo;
+pub mod pt_keyword;
 pub mod registro;
 pub mod zona;
 
