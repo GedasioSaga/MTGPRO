@@ -94,12 +94,13 @@ fn dono_da_ficha<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Player
     }
     match dono {
         None => Ok(PlayerRef::You),
-        Some(d @ ("You" | "Targeted" | "TargetedPlayer" | "TargetedController")) => {
-            defined::jogador(d, col).map_err(|r| r.na_linha(p.linha()))
-        }
-        // "Opponent", "Player", "TriggeredCardController"...: quem cria é um
-        // conjunto de jogadores ou alguém do evento. O IR até escreve, mas o
-        // gabarito não tem como medir a forma; recusar é o seguro.
+        // "Opponent"/"Player": cada um desses jogadores cria as fichas — o
+        // `players_of` da resolução de `CreateToken` itera o `PlayerRef`.
+        Some(
+            d @ ("You" | "Targeted" | "TargetedPlayer" | "TargetedController" | "Opponent" | "Player.Opponent" | "Player"),
+        ) => defined::jogador(d, col).map_err(|r| r.na_linha(p.linha())),
+        // "TriggeredCardController", "Remembered"...: alguém do evento ou da
+        // memória, que é peça de `Def:` sem regra; recusar é o seguro.
         Some(d) => Err(p.recusa("TokenOwner", format!("dono '{d}' sem regra no tradutor ainda"))),
     }
 }
@@ -123,9 +124,41 @@ pub fn investigate<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effe
 pub fn put_counter<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
     let kind = marcador(p)?;
     let count = quantidade(p, "CounterNum", col)?;
-    let target = objeto_do_efeito(p, col)?;
+    let alvos = match faixa_de_alvos(p)? {
+        Some((min, max)) => alvos_contados(p, col, min, max)?,
+        None => vec![objeto_do_efeito(p, col)?],
+    };
     let kind = marcador_exigido(p, kind)?;
-    Ok(Effect::AddCounters { target, kind, count })
+    // Um alvo contado vira um elo por posição, cada um com a contagem inteira
+    // ("put a +1/+1 counter on each of up to two target creatures"): a forma
+    // de `compile/effect_object.rs::one_per_position`.
+    let elos = alvos
+        .into_iter()
+        .map(|target| Effect::AddCounters { target, kind: kind.clone(), count: count.clone() })
+        .collect();
+    Ok(super::achatar(elos))
+}
+
+/// `TargetMin$`/`TargetMax$` literais. `None` quando o elo não conta alvos.
+fn faixa_de_alvos(p: &mut Params) -> Result<Option<(u8, u8)>, Recusa> {
+    let (min, max) = (p.tomar("TargetMin"), p.tomar("TargetMax"));
+    if min.is_none() && max.is_none() {
+        return Ok(None);
+    }
+    let numero = |chave: &str, v: Option<&str>| -> Result<u8, Recusa> {
+        let v = v.ok_or_else(|| p.recusa(chave, "faixa de alvos pela metade"))?;
+        v.trim().parse::<u8>().map_err(|_| p.recusa(chave, format!("faixa de alvos variável '{v}'")))
+    };
+    Ok(Some((numero("TargetMin", min)?, numero("TargetMax", max)?)))
+}
+
+/// `ValidTgts$` contado: uma posição de alvo por objeto possível.
+fn alvos_contados<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>, min: u8, max: u8) -> Result<Vec<ObjRef>, Recusa> {
+    let v = p.exigir("ValidTgts")?;
+    let e = valid::alvo(v, p.tomar("TgtPrompt"), col)?;
+    col.peca("Alvos:contado");
+    let posicoes = col.novo_alvo_contado(e.kind, e.descricao, min, max).map_err(|r| r.na_linha(p.linha()))?;
+    Ok(posicoes.into_iter().map(ObjRef::Target).collect())
 }
 
 pub fn put_counter_all<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {

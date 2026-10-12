@@ -128,6 +128,31 @@ fn marcador_em_si_em_alvo_e_em_todos() {
 }
 
 #[test]
+fn alvo_contado_vira_um_elo_por_posicao() {
+    let t = traduz(
+        "Name:A\nManaCost:G\nTypes:Sorcery\n\
+         A:SP$ PutCounter | ValidTgts$ Creature | TgtPrompt$ Select up to two target creatures | TargetMin$ 0 | TargetMax$ 2 | CounterType$ P1P1 | CounterNum$ 1\nOracle:x\n",
+    )
+    .unwrap();
+    let um = |i| Effect::AddCounters { target: ObjRef::Target(i), kind: CounterKind::PlusOnePlusOne, count: Value::Const(1) };
+    assert_eq!(t.spell_effect, Some(Effect::Sequence(vec![um(0), um(1)])));
+    assert_eq!((t.spell_targets.len(), t.spell_targets[0].min, t.spell_targets[0].max), (1, 0, 2));
+    // "up to one": uma posição só, sem Sequence.
+    let t = traduz(
+        "Name:A\nManaCost:G\nTypes:Sorcery\nA:SP$ PutCounter | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ 1 | CounterType$ P1P1\nOracle:x\n",
+    )
+    .unwrap();
+    assert_eq!(t.spell_effect, Some(um(0)));
+    assert!(t.spell_targets[0].is_optional());
+}
+
+#[test]
+fn ficha_para_cada_oponente() {
+    let e = efeito("Name:A\nManaCost:W\nTypes:Sorcery\nA:SP$ Token | TokenScript$ w_1_1_soldado | TokenOwner$ Opponent\nOracle:x\n");
+    assert!(matches!(e, Effect::CreateToken { controller: PlayerRef::Opponents, .. }), "{e:?}");
+}
+
+#[test]
 fn tirar_todos_e_dobrar_leem_o_que_o_objeto_tem() {
     let e = efeito("Name:A\nManaCost:B\nTypes:Instant\nA:SP$ RemoveCounter | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ All\nOracle:x\n");
     assert_eq!(
@@ -171,8 +196,19 @@ fn recusas_da_familia_tem_a_peca_certa() {
     );
     assert_eq!(r("Name:A\nManaCost:G\nTypes:Sorcery\nA:SP$ PutCounter | Defined$ You | CounterType$ ENERGY | CounterNum$ 2\nOracle:x\n"), "Marcador:ENERGY");
     assert_eq!(
-        r("Name:A\nManaCost:W\nTypes:Sorcery\nA:SP$ Token | TokenScript$ w_1_1_soldado | TokenOwner$ Player\nOracle:x\n"),
+        r("Name:A\nManaCost:W\nTypes:Sorcery\nA:SP$ Token | TokenScript$ w_1_1_soldado | TokenOwner$ TriggeredCardController\nOracle:x\n"),
         "API:Token/TokenOwner"
+    );
+    // Alvo contado só com número literal; Targeted depois dele não aponta
+    // para "os dois alvos".
+    assert_eq!(
+        r("Name:A\nManaCost:G\nTypes:Sorcery\nA:SP$ PutCounter | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ X | CounterType$ P1P1\nOracle:x\n"),
+        "API:PutCounter/TargetMax"
+    );
+    assert_eq!(
+        r("Name:A\nManaCost:G\nTypes:Sorcery\nA:SP$ PutCounter | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ 2 | CounterType$ P1P1 | SubAbility$ D\n\
+           SVar:D:DB$ Destroy | Defined$ Targeted\nOracle:x\n"),
+        "Def:Targeted"
     );
     assert_eq!(r("Name:A\nManaCost:W\nTypes:Sorcery\nA:SP$ Token | TokenScript$ nao_existe\nOracle:x\n"), mtg_forge_ir::ficha::PECA_FICHA);
     assert_eq!(

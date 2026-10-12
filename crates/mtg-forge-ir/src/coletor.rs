@@ -122,6 +122,28 @@ impl<'s> Coletor<'s> {
         Ok(posicao)
     }
 
+    /// Alvo CONTADO (`TargetMin$`/`TargetMax$`): um `TargetSpec::count` que
+    /// ocupa `max` posições, devolvidas em ordem — a forma de
+    /// `compile/targets.rs::objects_count` ("up to two target creatures").
+    /// Depois dele `Defined$ Targeted` não tem a quem apontar sozinho (seriam
+    /// vários), então o último alvo fica vazio e a referência recusa.
+    pub fn novo_alvo_contado(&mut self, kind: TargetKind, descricao: String, min: u8, max: u8) -> Result<Vec<u8>, Recusa> {
+        if !matches!(kind, TargetKind::Object(_)) {
+            return Err(Recusa::new("Alvos:contado", "alvo contado que não é objeto: sem regra no tradutor ainda"));
+        }
+        if max == 0 || min > max {
+            return Err(Recusa::new("Alvos:contado", format!("faixa de alvos {min}..{max}")));
+        }
+        let base = target_slot_count(&self.alvos);
+        let spec = TargetSpec::count(min, max, kind, descricao);
+        let posicoes = (0..spec.slots())
+            .map(|k| u8::try_from(base + k).map_err(|_| Recusa::new("Alvos:quantidade", "mais de 255 posições de alvo")))
+            .collect::<Result<Vec<u8>, Recusa>>()?;
+        self.alvos.push(spec);
+        self.ultimo_alvo = None;
+        Ok(posicoes)
+    }
+
     pub fn ultimo_alvo(&self) -> Option<(u8, Alcance)> {
         self.ultimo_alvo
     }
