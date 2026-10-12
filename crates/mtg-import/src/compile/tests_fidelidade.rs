@@ -388,6 +388,29 @@ fn sacrificar_todas_as_criaturas_nao_sacrifica_uma() {
     );
 }
 
+/// "enchant creature you control": o dono faz parte do que a aura aceita
+/// (Inferno Fist). Sem ele a aura podia ficar na criatura do oponente.
+#[test]
+fn encantar_criatura_que_voce_controla_guarda_o_controlador() {
+    let out = compile_card(
+        &carta(
+            "Inferno Fist",
+            "Enchantment \u{2014} Aura",
+            "{R}",
+            "Enchant creature you control\nEnchanted creature gets +2/+0.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        out.def.abilities.first(),
+        Some(&Ability::Keyword(Keyword::Enchant(Box::new(Filter::And(vec![
+            Filter::HasType(CardType::Creature),
+            Filter::ControlledBy(PlayerRef::You),
+        ]))))),
+    );
+}
+
 /// "a Mercenary permanent card" na biblioteca não devolve instantâneo nem
 /// feitiço (Rathi Assassin).
 #[test]
