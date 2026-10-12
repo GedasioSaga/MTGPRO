@@ -133,7 +133,10 @@ final class Entradas {
                         if (sa.isManaAbility()) {
                             continue;
                         }
+                        // Custo com X fica de fora do filtro: a conta da IA escolhe o X por conta
+                        // propria e recusava Blaze com terra de sobra; o pagamento do Forge decide.
                         final boolean pagavel = sa.getPayCosts() == null || !sa.getPayCosts().hasManaCost()
+                                || sa.getPayCosts().getTotalMana().countX() > 0
                                 || ComputerUtilMana.canPayManaCost(sa, humano, 0, false);
                         if (pagavel && ComputerUtilAbility.isFullyTargetable(sa)) {
                             out.add(sa);

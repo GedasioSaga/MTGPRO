@@ -25,9 +25,9 @@ import java.util.function.Consumer;
  * {@code IGuiBase} sem tela (secao 4.1 do plano). O "EDT" do Forge vira uma thread unica
  * {@code ponte-edt} ({@code isGuiThread()} e ela); imagem, som e arquivo sao no-op.
  *
- * <p>Dialogo global (fora de uma partida com humano) ainda nao tem para onde ir: na Fase 1 so
- * roda IA x IA, que nao pergunta nada. Se algum chegar, fica registrado no stderr e devolve o
- * padrao do proprio Forge. A Fase 2 redireciona isso para a {@code GuiPonte} da partida.
+ * <p>Dialogo global ({@code GuiBase.getInterface().showOptionDialog}, {@code getChoices}...) vai
+ * para a {@link GuiPonte} da partida com humano, quando ha uma (Fase 2). Sem ela (IA x IA do
+ * {@code --selftest}) fica registrado no stderr e devolve o padrao do proprio Forge.
  */
 final class GuiBasePonte implements IGuiBase {
     private final String assetsDir;
@@ -106,22 +106,39 @@ final class GuiBasePonte implements IGuiBase {
     }
     @Override public void showImageDialog(ISkinImage image, String message, String title) { avisar("showImageDialog"); }
     @Override public int showOptionDialog(String message, String title, FSkinProp icon, List<String> options, int defaultOption) {
+        final GuiPonte g = GuiPonte.ativa();
+        if (g != null) {
+            return g.showOptionDialog(message, title, icon, options, defaultOption);
+        }
         avisar("showOptionDialog " + title + ": " + message);
         return defaultOption;
     }
     @Override public String showInputDialog(String message, String title, FSkinProp icon, String initialInput,
                                             List<String> inputOptions, boolean isNumeric) {
+        final GuiPonte g = GuiPonte.ativa();
+        if (g != null) {
+            return g.showInputDialog(message, title, icon, initialInput, inputOptions, isNumeric);
+        }
         avisar("showInputDialog " + title);
         return initialInput;
     }
     @Override public String showFileDialog(String title, String defaultDir) { return null; }
     @Override public File getSaveFile(File defaultFile) { return defaultFile; }
     @Override public <T> List<T> order(String title, String top, int min, int max, List<T> source, List<T> dest) {
+        final GuiPonte g = GuiPonte.ativa();
+        if (g != null) {
+            return g.order(title, top, min, max, source, dest, null, false, false).ordered();
+        }
         avisar("order " + title);
         return source;
     }
     @Override public <T> List<T> getChoices(String message, int min, int max, Collection<T> choices,
                                             Collection<T> selected, FSerializableFunction<T, String> display) {
+        final GuiPonte g = GuiPonte.ativa();
+        if (g != null) {
+            return g.getChoices(message, min, max, new ArrayList<>(choices),
+                    selected == null ? null : new ArrayList<>(selected), display);
+        }
         avisar("getChoices " + message);
         final List<T> out = new ArrayList<>();
         for (T c : choices) {
@@ -133,6 +150,11 @@ final class GuiBasePonte implements IGuiBase {
         return out;
     }
     @Override public PaperCard chooseCard(String title, String message, List<PaperCard> list) {
+        final GuiPonte g = GuiPonte.ativa();
+        if (g != null) {
+            final int i = g.escolherUm(message, list, PaperCard::getName, false, 0);
+            return i < 0 ? null : list.get(i);
+        }
         avisar("chooseCard " + title);
         return list.isEmpty() ? null : list.get(0);
     }

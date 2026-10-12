@@ -85,6 +85,10 @@ public final class Principal {
             prefs.setPref(FPref.YIELD_SKIP_PHASE_DELAY, true);
             prefs.setPref(FPref.YIELD_SKIP_RESOLVE_DELAY, true);
             prefs.setPref(FPref.UI_MANA_LOST_PROMPT, false);
+            // Fase 2: sem "escolher pela exibicao das cartas", o Forge pergunta vidente/topo/fundo
+            // pelos dialogos (confirm/many/order) que a GuiPonte traduz, nao pelo
+            // manipulateCardList (Fase 3). So afeta o humano; o --selftest IA x IA nao le isto.
+            prefs.setPref(FPref.UI_SELECT_FROM_CARD_DISPLAYS, false);
             return null;
         });
         final long initMs = System.currentTimeMillis() - tInit;

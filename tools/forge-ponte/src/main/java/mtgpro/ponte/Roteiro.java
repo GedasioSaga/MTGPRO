@@ -31,19 +31,27 @@ import java.util.concurrent.LinkedBlockingQueue;
  *
  * <p>Arquivo (JSONL): a 1a linha e o {@code start}; as outras sao regras, na ordem de
  * preferencia: {@code {"kind":"priority","prefer":["Jogar ","Conjurar ","Passar"],"times":-1}}.
- * {@code prefer} casa por prefixo do rotulo, ou um destes: {@code @primeira}, {@code @padrao},
+ * {@code prefer} casa por prefixo do rotulo, ou um destes: {@code @primeira} (a primeira que nao
+ * e "Desmarcar"), {@code @ultima}, {@code @padrao},
  * {@code @alvoOponente} (opcao cujo {@code players} tem outro assento), {@code @pares}
- * (ataque/bloqueio par a par em vez de indice). {@code times} = quantas vezes a regra vale
- * (-1 ou ausente = sempre). Sem regra que case: o padrao seguro da propria pergunta.
+ * (ataque/bloqueio par a par em vez de indice), {@code @silencio} (nao responde: o prazo da
+ * ponte decide). {@code times} = quantas vezes a regra vale (-1 ou ausente = sempre). Sem
+ * regra que case: o padrao seguro da propria pergunta. Uma linha {@code {"require":[...]}}
+ * troca o que o roteiro tem de exercitar ({@link #EXIGIDOS} ou {@code kind:<tipo>}).
  *
- * <p>Sai 0 se a partida terminou ({@code done} com status ok) E o roteiro exercitou mulligan,
- * terreno, conjurar, atacar, bloquear e alvo; 3 se faltou exercitar algo.
+ * <p>Sai 0 se a partida terminou ({@code done} com status ok) E o roteiro exercitou tudo o
+ * exigido; 3 se faltou exercitar algo.
  */
 final class Roteiro {
     static final int SAIDA_NAO_EXERCITOU = 3;
+    /** Roteiro burro pode entrar em laco (conjurar, nao conseguir pagar, cancelar, conjurar...). */
+    static final long TETO_DE_PERGUNTAS = 2_000;
     static final List<String> EXIGIDOS = List.of("mulligan", "londres", "terreno", "conjurar", "atacar", "bloquear", "alvo");
 
     private record Regra(String kind, List<String> prefer, int[] vezes) { }
+
+    /** Marca de "nao responder" (comparada por identidade). */
+    private static final String SILENCIO = new String("@silencio");
 
     private final List<Regra> regras = new ArrayList<>();
     private final BlockingQueue<Object> fila = new LinkedBlockingQueue<>();
@@ -51,8 +59,10 @@ final class Roteiro {
     private final Map<String, Integer> asksPorTipo = new TreeMap<>();
     private final Map<String, Integer> exercitado = new LinkedHashMap<>();
     private final Set<Long> jaRecusadas = new HashSet<>();
+    private List<String> exigidos = EXIGIDOS;
     private int recusas;
     private int avisos;
+    private int silencios;
 
     private Roteiro() {
         for (String e : EXIGIDOS) {
@@ -80,7 +90,14 @@ final class Roteiro {
         }
         final Roteiro r = new Roteiro();
         for (String l : uteis.subList(1, uteis.size())) {
-            r.regras.add(regra(JsonParser.parseString(l).getAsJsonObject()));
+            final JsonObject o = JsonParser.parseString(l).getAsJsonObject();
+            if (o.has("require")) {
+                final List<String> ex = new ArrayList<>();
+                o.getAsJsonArray("require").forEach(e -> ex.add(e.getAsString()));
+                r.exigidos = ex;
+            } else {
+                r.regras.add(regra(o));
+            }
         }
         final int[] codigo = {1};
         final CountDownLatch fim = new CountDownLatch(1);
@@ -107,14 +124,18 @@ final class Roteiro {
             Thread.currentThread().interrupt();
         }
         fio.aoEnviar(null);
-        System.err.println("[roteiro] asks por tipo: " + r.asksPorTipo + " recusas=" + r.recusas + " avisos=" + r.avisos);
+        System.err.println("[roteiro] asks por tipo: " + r.asksPorTipo + " recusas=" + r.recusas
+                + " avisos=" + r.avisos + " silencios=" + r.silencios);
         System.err.println("[roteiro] exercitado: " + r.exercitado);
         final List<String> faltou = new ArrayList<>();
-        r.exercitado.forEach((k, v) -> {
-            if (v == 0) {
-                faltou.add(k);
+        for (String e : r.exigidos) {
+            final boolean ok = e.startsWith("kind:")
+                    ? r.asksPorTipo.containsKey(e.substring("kind:".length()))
+                    : r.exercitado.getOrDefault(e, 0) > 0;
+            if (!ok) {
+                faltou.add(e);
             }
-        });
+        }
         if (!faltou.isEmpty()) {
             System.err.println("[roteiro] NAO exercitou: " + faltou);
             return codigo[0] == 0 ? SAIDA_NAO_EXERCITOU : codigo[0];
@@ -160,16 +181,24 @@ final class Roteiro {
                 final Quadro.Ask a = (Quadro.Ask) q;
                 perguntas.put(a.seq(), a);
                 asksPorTipo.merge(a.kind(), 1, Integer::sum);
-                sessao.receber(Comando.ler(decidir(a)));
+                final String linha = decidir(a);
+                if (linha == null) {
+                    silencios++;
+                } else {
+                    sessao.receber(Comando.ler(linha));
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
     }
 
-    /** A linha JSON da resposta, como o Rust escreveria. */
+    /** A linha JSON da resposta, como o Rust escreveria; {@code null} = ficar em silencio. */
     String decidir(Quadro.Ask a) {
-        for (Regra r : regras) {
+        if (a.seq() == TETO_DE_PERGUNTAS) {
+            System.err.println("[roteiro] " + TETO_DE_PERGUNTAS + " perguntas: o roteiro parece em laco; daqui em diante so o padrao");
+        }
+        for (Regra r : a.seq() >= TETO_DE_PERGUNTAS ? List.<Regra>of() : regras) {
             if (!("*".equals(r.kind()) || r.kind().equals(a.kind())) || r.vezes()[0] == 0) {
                 continue;
             }
@@ -179,7 +208,7 @@ final class Roteiro {
                     if (r.vezes()[0] > 0) {
                         r.vezes()[0]--;
                     }
-                    return linha;
+                    return linha == SILENCIO ? null : linha;
                 }
             }
         }
@@ -190,8 +219,18 @@ final class Roteiro {
     private String aplicar(String p, Quadro.Ask a) {
         switch (p) {
             case "@primeira":
-                anotar(a, a.options().get(0));
-                return resposta(a.seq(), 0);
+                // A primeira que nao desfaz: "Desmarcar X" voltaria a selecao incremental para tras.
+                for (Opcao o : a.options()) {
+                    if (!o.label().startsWith("Desmarcar ") && !o.label().startsWith("Remover alvo")) {
+                        anotar(a, o);
+                        return resposta(a.seq(), o.index());
+                    }
+                }
+                return null;
+            case "@ultima":
+                final Opcao ultima = a.options().get(a.options().size() - 1);
+                anotar(a, ultima);
+                return resposta(a.seq(), ultima.index());
             case "@padrao":
                 anotar(a, a.options().get(a.defaultIndex()));
                 return resposta(a.seq(), a.defaultIndex());
@@ -205,6 +244,8 @@ final class Roteiro {
                 return null;
             case "@pares":
                 return pares(a);
+            case "@silencio":
+                return SILENCIO;
             default:
                 for (Opcao o : a.options()) {
                     if (o.label().startsWith(p)) {
