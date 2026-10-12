@@ -16,8 +16,11 @@
 //! continua no catálogo (buscável, navegável) mas não entra em deck.
 #![forbid(unsafe_code)]
 
+pub mod amostra;
+pub mod bancada;
 pub mod compile;
 pub mod forge_fonte;
+pub mod forge_java;
 pub mod parse;
 pub mod portao;
 pub mod report;
@@ -45,6 +48,10 @@ pub enum ImportError {
     },
     #[error("resposta inesperada da API do Scryfall: {0}")]
     Api(String),
+    /// Fonte Forge e portão do tradutor: clone ausente ou incompleto, mapa
+    /// malformado, combinação de opções que mediria pela metade.
+    #[error("Forge: {0}")]
+    Forge(String),
     #[error("bulk '{0}' não existe no catálogo do Scryfall")]
     UnknownBulk(String),
     #[error("erro no banco do catálogo: {0}")]

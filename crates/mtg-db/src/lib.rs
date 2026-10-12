@@ -1120,12 +1120,29 @@ impl CardStore {
     /// Gabarito do portão do Forge: jogáveis cuja IR veio de Lua ou do
     /// compilador (nunca do próprio Forge — seria comparar consigo mesmo).
     pub fn gabarito_forge(&self) -> Result<Vec<LinhaGabarito>, DbError> {
-        let mut stmt = self.conn.prepare(
+        self.linhas_gabarito(
             "SELECT name, oracle_text, behavior_source, definition, faces IS NOT NULL FROM cards
              WHERE playable AND behavior_source IN ('lua', 'compilador', 'compilador-2a')
              ORDER BY name",
-        )?;
-        let rows = stmt.query_map([], |row| {
+            [],
+        )
+    }
+
+    /// Jogáveis cuja IR veio de UMA fonte (`forge` para a auditoria cega e a
+    /// fumaça), em ordem de nome — a ordem é o que torna o sorteio com semente
+    /// fixa reproduzível.
+    pub fn jogaveis_da_fonte(&self, fonte: &str) -> Result<Vec<LinhaGabarito>, DbError> {
+        self.linhas_gabarito(
+            "SELECT name, oracle_text, behavior_source, definition, faces IS NOT NULL FROM cards
+             WHERE playable AND behavior_source = ?1
+             ORDER BY name",
+            [fonte],
+        )
+    }
+
+    fn linhas_gabarito<P: rusqlite::Params>(&self, sql: &str, params: P) -> Result<Vec<LinhaGabarito>, DbError> {
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params, |row| {
             Ok(LinhaGabarito {
                 name: row.get(0)?,
                 oracle_text: row.get(1)?,
@@ -2424,6 +2441,10 @@ mod tests {
         assert_eq!(gabarito.len(), 1, "linha do Forge não entra no gabarito");
         assert_eq!(gabarito[0].name, compilada.def.name);
         assert_eq!(gabarito[0].behavior_source, "compilador");
+        let do_forge = store.jogaveis_da_fonte("forge").expect("fonte forge");
+        assert_eq!(do_forge.len(), 1);
+        assert_eq!(do_forge[0].name, via_forge.def.name);
+        assert!(store.jogaveis_da_fonte("fonte-que-nao-existe").expect("vazio").is_empty());
 
         store.seed_from(&CardDatabase::new(vec![via_forge.def.clone()])).expect("semear");
         assert!(store.jogaveis_por_fonte().expect("contar").contains(&(Some("lua".to_string()), 1)));

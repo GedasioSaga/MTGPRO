@@ -56,6 +56,27 @@ pub fn canonica(abilities: &[Ability], spell_effect: Option<&Effect>, spell_targ
     Value::Object(raiz).to_string()
 }
 
+/// Só a regra 1 (campos de exibição zerados), sem mexer em estrutura. É o que
+/// a bancada do N2 usa: ela roda o IR DE VERDADE no motor, então não pode
+/// achatar nem reordenar nada — só tirar o texto, que viraria diferença de
+/// log sem ser diferença de jogo.
+pub fn zerar_exibicao(v: Value) -> Value {
+    match v {
+        Value::Array(itens) => Value::Array(itens.into_iter().map(zerar_exibicao).collect()),
+        Value::Object(campos) => Value::Object(
+            campos
+                .into_iter()
+                .map(|(k, v)| {
+                    let v = zerar_exibicao(v);
+                    let v = if EXIBICAO.contains(&k.as_str()) && v.is_string() { Value::String(String::new()) } else { v };
+                    (k, v)
+                })
+                .collect(),
+        ),
+        outro => outro,
+    }
+}
+
 /// Aplica as regras 1 a 4 num valor serializado, de baixo para cima.
 pub fn normalizar(v: Value) -> Value {
     match v {
@@ -253,6 +274,16 @@ mod tests {
     fn regra1_texto_zerado_mas_efeito_conta() {
         assert_eq!(canonica(&[ativada(compra(1), "a")], None, &[]), canonica(&[ativada(compra(1), "b")], None, &[]));
         assert_ne!(canonica(&[ativada(compra(1), "a")], None, &[]), canonica(&[ativada(compra(2), "a")], None, &[]));
+    }
+
+    #[test]
+    fn zerar_exibicao_so_tira_texto_e_mantem_estrutura() {
+        let json = |a: &Ability| serde_json::to_value(a).unwrap();
+        let aninhada = ativada(Effect::Sequence(vec![Effect::Sequence(vec![compra(1)]), Effect::Nothing]), "texto");
+        let zerada: Ability = serde_json::from_value(zerar_exibicao(json(&aninhada))).unwrap();
+        assert_eq!(zerada, ativada(Effect::Sequence(vec![Effect::Sequence(vec![compra(1)]), Effect::Nothing]), ""));
+        // Par diferente continua diferente.
+        assert_ne!(zerar_exibicao(json(&ativada(compra(1), "a"))), zerar_exibicao(json(&ativada(compra(2), "a"))));
     }
 
     #[test]

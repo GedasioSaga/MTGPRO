@@ -121,6 +121,19 @@ fn parametro_nao_consumido_recusa_com_a_peca() {
 }
 
 #[test]
+fn face_com_lealdade_usa_a_peca_da_quarentena_fixa() {
+    let (_, t) = traduzir_script(
+        "Name:Andarilho Inventado\nManaCost:2 W\nTypes:Legendary Planeswalker Teste\nLoyalty:3\nK:Vigilance\nOracle:Vigilance\n",
+    )
+    .unwrap();
+    assert!(t.pecas.contains(mtg_forge_ir::liberacao::PECA_LEALDADE), "{:?}", t.pecas);
+    assert!(mtg_forge_ir::liberacao::QUARENTENA_FIXA.contains(&mtg_forge_ir::liberacao::PECA_LEALDADE));
+    let (_, sem) = traduzir_script("Name:Urso Inventado\nManaCost:1 G\nTypes:Creature Bear\nPT:2/2\nK:Vigilance\nOracle:Vigilance\n")
+        .unwrap();
+    assert!(!sem.pecas.contains(mtg_forge_ir::liberacao::PECA_LEALDADE), "só quem tem Loyalty usa a peça");
+}
+
+#[test]
 fn api_sem_regra_recusa_com_a_peca() {
     assert_eq!(recusa("Name:A\nManaCost:U\nTypes:Instant\nA:SP$ Counter | TargetType$ Spell\nOracle:x\n"), "API:Counter");
     assert_eq!(

@@ -400,7 +400,7 @@ fn forge_pass(
     if !clean {
         return None;
     }
-    Some(forge::terceira_passada(indice, moldura, true))
+    Some(forge::terceira_passada(indice, moldura, forge::Modo::Sync(fontes.barreiras)))
 }
 
 /// Segunda passada de compilação de texto, delegada a `mtg_oracle::compile`.
@@ -644,7 +644,7 @@ fn ability_has_modal_targeted(ability: &Ability) -> bool {
 
 /// Habilidade que não está escrita na carta porque as regras a dão de graça:
 /// terreno básico produz o mana do seu subtipo (CR 305.6).
-fn intrinsic_abilities(type_line: &TypeLine) -> Vec<Ability> {
+pub(crate) fn intrinsic_abilities(type_line: &TypeLine) -> Vec<Ability> {
     // CR 305.6 amarra a habilidade ao SUBTIPO, não ao supertipo Basic: Dryad
     // Arbor e os duais originais também viram mana sem ter texto impresso.
     if !type_line.is_land() {

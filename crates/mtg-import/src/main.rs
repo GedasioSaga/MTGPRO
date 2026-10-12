@@ -11,14 +11,17 @@
 //! ```
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use mtg_core::card::CardDef;
+use mtg_forge_ir::recusa::desfecho_do_resumo;
+use mtg_import::compile::forge::Barreiras;
 use mtg_import::compile::{compile_card_with, FonteComportamento, Fontes};
 use mtg_import::forge_fonte::{self, ForgeIndice, Origem};
-use mtg_import::portao;
+use mtg_import::{amostra, bancada, forge_java, portao};
 use mtg_import::report::{self, CoverageHeader, CoverageReport};
 use mtg_oracle::coverage::{self, PoolMask};
 use mtg_import::scryfall::{self, reject_reason, PaperOracles, PRINTINGS_BULK};
@@ -72,6 +75,7 @@ fn run() -> Result<(), ImportError> {
         Some("catalog") => catalog(),
         Some("forge-indice") => forge_indice(&args[1..]),
         Some("forge-portao") => forge_portao(&args[1..]),
+        Some("forge-amostra") => forge_amostra(&args[1..]),
         _ => {
             eprintln!("uso:");
             eprintln!("  mtg-import sync [--cache <dir>] [--db <arquivo.db>] [--bulk oracle_cards]");
@@ -85,7 +89,15 @@ fn run() -> Result<(), ImportError> {
             eprintln!("      Gera/lê o índice único dos scripts do Forge e mede quantas cartas têm script.");
             eprintln!("  mtg-import forge-portao [--db <arquivo.db>] [--forge-dir <clone>] [--indice <arquivo>]");
             eprintln!("      [--regras A,B] [--relatorio <arquivo.md>] [--liberadas <arquivo>] [--escrever-liberadas]");
-            eprintln!("      Mede o tradutor do Forge contra o gabarito (N0 + N1) e libera regras por número.");
+            eprintln!("      [--sem-java] [--fumaca N]");
+            eprintln!("      Mede o tradutor do Forge contra o gabarito (N0, N1, N2 na bancada, triagem), varre o Java");
+            eprintln!("      do Forge atrás de carta tratada por nome e libera regras por número. --escrever-liberadas");
+            eprintln!("      grava mapa/liberadas.txt E mapa/quarentena-java.txt. --fumaca N joga N partidas com");
+            eprintln!("      decks das cartas traduzidas.");
+            eprintln!("  mtg-import forge-amostra [--db <arquivo.db>] [--forge-dir <clone>] [--n 40] [--semente S]");
+            eprintln!("      --saida <arquivo.md> [--chave <arquivo.md>]");
+            eprintln!("      Oráculo + IR de N cartas para auditoria cega: toda carta que joga pelo Forge e, se faltar,");
+            eprintln!("      sorteio do gabarito com regras liberadas. A chave (qual é qual) vai num arquivo à parte.");
             eprintln!();
             eprintln!("  --db  arquivo SQLite do catálogo. É o MESMO que o mtg-server lê.");
             eprintln!("        Padrão: ${{{env}}} se definida, senão {default}.",
@@ -227,7 +239,7 @@ fn forge_indice(args: &[String]) -> Result<(), ImportError> {
     }
     let dir = forge_dir_escolhido(forge_dir);
     if !dir.is_dir() {
-        return Err(ImportError::Api(format!("fonte Forge ausente: {}", dir.display())));
+        return Err(ImportError::Forge(format!("fonte Forge ausente: {}", dir.display())));
     }
     let idx = carregar_forge(&dir, indice)?;
     if let Some(db) = db {
@@ -249,6 +261,10 @@ struct PortaoArgs {
     relatorio: Option<PathBuf>,
     liberadas: Option<PathBuf>,
     escrever_liberadas: bool,
+    /// `--sem-java`: pula a varredura (e não regrava a quarentena).
+    sem_java: bool,
+    /// `--fumaca N`: N partidas com decks das cartas traduzidas (0 = não roda).
+    fumaca: u64,
 }
 
 fn parse_portao_args(args: &[String]) -> Result<PortaoArgs, ImportError> {
@@ -260,14 +276,20 @@ fn parse_portao_args(args: &[String]) -> Result<PortaoArgs, ImportError> {
         relatorio: None,
         liberadas: None,
         escrever_liberadas: false,
+        sem_java: false,
+        fumaca: 0,
     };
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
-        if flag == "--escrever-liberadas" {
-            out.escrever_liberadas = true;
-            i += 1;
-            continue;
+        match flag {
+            "--escrever-liberadas" | "--sem-java" => {
+                out.escrever_liberadas |= flag == "--escrever-liberadas";
+                out.sem_java |= flag == "--sem-java";
+                i += 1;
+                continue;
+            }
+            _ => {}
         }
         let valor = args.get(i + 1).cloned().ok_or_else(|| ImportError::Api(format!("faltou o valor de {flag}")))?;
         match flag {
@@ -277,11 +299,27 @@ fn parse_portao_args(args: &[String]) -> Result<PortaoArgs, ImportError> {
             "--regras" => out.regras = Some(valor.split(',').map(|s| s.trim().to_string()).collect()),
             "--relatorio" => out.relatorio = Some(PathBuf::from(valor)),
             "--liberadas" => out.liberadas = Some(PathBuf::from(valor)),
+            "--fumaca" => {
+                out.fumaca = valor.parse().map_err(|_| ImportError::Api(format!("--fumaca inválido: {valor}")))?;
+            }
             outra => return Err(ImportError::Api(format!("opção desconhecida: {outra}"))),
         }
         i += 2;
     }
+    if out.escrever_liberadas && out.sem_java {
+        // Liberar sem medir a quarentena gravaria liberadas novas com a
+        // quarentena velha: as duas saem da MESMA rodada ou nenhuma sai.
+        return Err(ImportError::Forge("--escrever-liberadas exige a varredura do Java (tire --sem-java)".into()));
+    }
     Ok(out)
+}
+
+/// Escreve um arquivo, criando a pasta.
+fn gravar(caminho: &Path, texto: &str) -> Result<(), ImportError> {
+    if let Some(pasta) = caminho.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(pasta).map_err(|e| ImportError::Io { path: pasta.display().to_string(), source: e })?;
+    }
+    std::fs::write(caminho, texto).map_err(|e| ImportError::Io { path: caminho.display().to_string(), source: e })
 }
 
 /// `mtg-import forge-portao` — mede o tradutor do Forge contra o gabarito
@@ -290,21 +328,28 @@ fn forge_portao(args: &[String]) -> Result<(), ImportError> {
     let a = parse_portao_args(args)?;
     let dir = forge_dir_escolhido(a.forge_dir.clone());
     if !dir.is_dir() {
-        return Err(ImportError::Api(format!("fonte Forge ausente: {}", dir.display())));
+        return Err(ImportError::Forge(format!("fonte Forge ausente: {}", dir.display())));
     }
+    let inicio_total = Instant::now();
     let idx = carregar_forge(&dir, a.indice.clone())?;
     let store = mtg_db::CardStore::open(&a.db)?;
     let gabarito = store.gabarito_forge()?;
+    let triagens = portao::Triagens::embutida().map_err(ImportError::Forge)?;
     let inicio = Instant::now();
-    let res = portao::rodar(&idx, &gabarito, 60);
+    let res = portao::rodar(&idx, &gabarito, &triagens, 60);
     let segundos = inicio.elapsed().as_secs_f64();
 
     println!("banco ................. {}", a.db.display());
     println!("gabarito .............. {} cartas (lua + compilador + compilador-2a)", res.gabarito);
     println!("    N0 aceitas ........ {} ({:.1}% do gabarito)", res.aceitas(), percent(res.aceitas(), res.gabarito));
     println!("    N0 recusadas ...... {}", res.recusadas_total());
+    for (d, n) in res.recusas_por_desfecho() {
+        println!("        {n:>6}  {}", d.rotulo());
+    }
     println!("    N1 iguais ......... {}", res.iguais);
-    println!("    N1 divergentes .... {}", res.divergentes);
+    println!("    N2 equivalentes ... {} (de {} que chegaram à bancada)", res.equivalentes, res.n2.len());
+    println!("    forge-certo ....... {} (triagem: fora do denominador)", res.forge_certo);
+    println!("    divergentes ....... {} ({} sem triagem)", res.divergentes, res.sem_triagem.len());
     println!("    PANIC ............. {}", res.panics);
     println!("    definition ilegível {}", res.ilegiveis);
     println!(
@@ -313,34 +358,289 @@ fn forge_portao(args: &[String]) -> Result<(), ImportError> {
         portao::CONCORDANCIA_GLOBAL * 100.0,
         if res.trava_global_ok() { "ok" } else { "NÃO passa: nada é liberado" }
     );
-    println!("tempo do portão ....... {segundos:.1}s");
+    println!(
+        "tempo do portão ....... {segundos:.1}s (N0+N1 {:.1}s, N2 {:.1}s)",
+        res.segundos_n0_n1, res.segundos_n2
+    );
+    for (nome, d) in &res.n2 {
+        println!("    N2 {nome}: {}", corta_linha(d, 160));
+    }
+    for (nome, m) in &res.panics_detalhe {
+        println!("    PANIC {nome}: {m}");
+    }
     println!();
     for linha in portao::tabela(&res, a.regras.as_ref()) {
         println!("{linha}");
     }
 
+    let java = if a.sem_java {
+        println!();
+        println!("quarentena do Java .... pulada (--sem-java)");
+        None
+    } else {
+        Some(varrer_java(&dir, &idx, &store)?)
+    };
+
+    let liberadas = res.liberadas();
+    let fumaca = if a.fumaca > 0 {
+        let mut pool = res.traduzidas_liberadas(&liberadas);
+        let ja: BTreeSet<String> = pool.iter().map(|d| d.name.clone()).collect();
+        let do_banco = defs_da_fonte(&store, "forge")?;
+        let do_banco_total = do_banco.len();
+        pool.extend(do_banco.into_iter().filter(|d| !ja.contains(&d.name)));
+        println!();
+        println!(
+            "fumaça ................ pool de {} cartas ({} traduzidas do gabarito com regras liberadas + {} do banco via Forge)",
+            pool.len(),
+            ja.len(),
+            do_banco_total
+        );
+        let f = bancada::fumaca(&pool, a.fumaca);
+        imprimir_fumaca(&f);
+        Some(f)
+    } else {
+        None
+    };
+
     let relatorio = a.relatorio.clone().or_else(|| {
         forge_fonte::caminho_cache_padrao().and_then(|p| p.parent().map(|d| d.join("forge-portao.md")))
     });
     if let Some(caminho) = relatorio {
-        if let Some(pasta) = caminho.parent() {
-            std::fs::create_dir_all(pasta).map_err(|e| ImportError::Io { path: pasta.display().to_string(), source: e })?;
+        let mut md = portao::markdown(&res, &idx.commit, segundos);
+        if let Some(v) = &java {
+            md.push_str(&markdown_java(v));
         }
-        std::fs::write(&caminho, portao::markdown(&res, &idx.commit, segundos))
-            .map_err(|e| ImportError::Io { path: caminho.display().to_string(), source: e })?;
+        if let Some(f) = &fumaca {
+            md.push_str(&markdown_fumaca(f));
+        }
+        gravar(&caminho, &md)?;
         println!();
         println!("relatório ............. {}", caminho.display());
     }
 
-    let liberadas = res.liberadas();
     if a.escrever_liberadas {
         let caminho = a.liberadas.clone().unwrap_or_else(|| PathBuf::from(mtg_forge_ir::liberacao::CAMINHO_LIBERADAS));
-        std::fs::write(&caminho, portao::texto_liberadas(&res, &idx.commit))
-            .map_err(|e| ImportError::Io { path: caminho.display().to_string(), source: e })?;
+        gravar(&caminho, &portao::texto_liberadas(&res, &idx.commit))?;
         println!("liberadas gravadas .... {} regras em {} (recompile para valer no sync)", liberadas.len(), caminho.display());
+        if let Some(v) = &java {
+            let caminho = PathBuf::from(mtg_forge_ir::mapa::CAMINHO_QUARENTENA_JAVA);
+            gravar(&caminho, &texto_quarentena(v, &idx.commit))?;
+            println!("quarentena gravada .... {} cartas em {}", v.cartas.len(), caminho.display());
+        }
     } else {
         println!("liberadas (não gravadas; use --escrever-liberadas): {} regras", liberadas.len());
     }
+    println!("tempo total ........... {:.1}s", inicio_total.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn corta_linha(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", s.get(..i).unwrap_or_default()),
+        None => s.to_string(),
+    }
+}
+
+/// `CardDef` das linhas jogáveis de uma fonte (as ilegíveis são contadas e
+/// ditas em voz alta, não somem).
+fn defs_da_fonte(store: &mtg_db::CardStore, fonte: &str) -> Result<Vec<CardDef>, ImportError> {
+    let mut out = Vec::new();
+    let mut ilegiveis = 0u64;
+    for l in store.jogaveis_da_fonte(fonte)? {
+        match serde_json::from_str::<CardDef>(&l.definition) {
+            Ok(d) => out.push(d),
+            Err(_) => ilegiveis += 1,
+        }
+    }
+    if ilegiveis > 0 {
+        println!("aviso: {ilegiveis} linhas de fonte '{fonte}' com definition ilegível ficaram de fora");
+    }
+    Ok(out)
+}
+
+/// Varre o Java do Forge e imprime o resumo da quarentena automática.
+fn varrer_java(dir: &Path, idx: &ForgeIndice, store: &mtg_db::CardStore) -> Result<forge_java::Varredura, ImportError> {
+    let mut nomes: HashSet<String> = idx.nomes_de_scripts().into_iter().collect();
+    for n in store.nomes()? {
+        nomes.extend(n.split(" // ").map(str::to_string));
+        nomes.insert(n);
+    }
+    let v = forge_java::varrer(dir, &nomes)?;
+    println!();
+    println!(
+        "quarentena do Java .... {} cartas ({} arquivos, {} linhas em {:.1}s; {} só em {} ignoradas)",
+        v.cartas.len(),
+        v.arquivos,
+        v.linhas,
+        v.segundos,
+        v.ignoradas.len(),
+        forge_java::METODO_IGNORADO
+    );
+    for (m, n) in v.por_modulo() {
+        println!("    {n:>5}  {m}");
+    }
+    Ok(v)
+}
+
+fn texto_quarentena(v: &forge_java::Varredura, commit: &str) -> String {
+    let cabecalho = vec![
+        "Cartas que o Java do Forge trata por NOME (plano-tradutor.md §6.4 item 5): o sync as recusa.".to_string(),
+        "Escrito SÓ pelo portão (mtg-import forge-portao --escrever-liberadas); não editar à mão.".to_string(),
+        format!("commit {commit}"),
+        format!(
+            "varridos: {} | ignorado: corpo de {} (só previsão de dano da IA) | {} cartas",
+            forge_java::MODULOS.join(", "),
+            forge_java::METODO_IGNORADO,
+            v.cartas.len()
+        ),
+        "Formato: nome<TAB>módulos.".to_string(),
+    ];
+    mtg_forge_ir::mapa::formatar_quarentena_java(&v.cartas, &cabecalho)
+}
+
+fn markdown_java(v: &forge_java::Varredura) -> String {
+    let mut md = format!(
+        "\n## Quarentena automática do Java\n\n{} cartas; {} arquivos, {} linhas, {:.1} s.\n\n",
+        v.cartas.len(),
+        v.arquivos,
+        v.linhas,
+        v.segundos
+    );
+    for (nome, modulos) in &v.cartas {
+        md.push_str(&format!("- {nome} ({})\n", modulos.iter().map(String::as_str).collect::<Vec<_>>().join(", ")));
+    }
+    md.push_str(&format!("\nIgnoradas (só dentro de `{}`): {}\n", forge_java::METODO_IGNORADO, v.ignoradas.len()));
+    for nome in &v.ignoradas {
+        md.push_str(&format!("- {nome}\n"));
+    }
+    md
+}
+
+fn imprimir_fumaca(f: &bancada::Fumaca) {
+    println!(
+        "    {} partidas em {:.1}s: {} vitórias, {} empates por teto de turnos, {} por trava, {} panic, {} em andamento",
+        f.partidas,
+        f.segundos,
+        f.vitorias,
+        f.empates_teto,
+        f.empates_trava.len(),
+        f.panics.len(),
+        f.em_andamento.len()
+    );
+    println!(
+        "    cartas do pool lançadas/jogadas ao menos uma vez: {} de {} ({} lançamentos)",
+        f.cartas_lancadas, f.cartas_no_pool, f.lancamentos
+    );
+    println!(
+        "    empate {:.1}% (teto 50%) → {}",
+        f.taxa_empate(),
+        if f.passou() { "PASSOU" } else { "NÃO PASSOU" }
+    );
+    for p in f.panics.iter().chain(&f.empates_trava).take(10) {
+        println!("    {p}");
+    }
+}
+
+fn markdown_fumaca(f: &bancada::Fumaca) -> String {
+    let mut md = format!(
+        "\n## Fumaça em partida\n\n{} partidas em {:.1} s: {} vitórias, {} empates por teto, {} por trava, {} panic. \
+         Empate {:.1}% (teto 50%): {}. Cartas do pool lançadas: {} de {} ({} lançamentos).\n\n",
+        f.partidas,
+        f.segundos,
+        f.vitorias,
+        f.empates_teto,
+        f.empates_trava.len(),
+        f.panics.len(),
+        f.taxa_empate(),
+        if f.passou() { "PASSOU" } else { "NÃO PASSOU" },
+        f.cartas_lancadas,
+        f.cartas_no_pool,
+        f.lancamentos
+    );
+    for p in f.panics.iter().chain(&f.empates_trava) {
+        md.push_str(&format!("- {p}\n"));
+    }
+    md
+}
+
+/// `mtg-import forge-amostra` — amostra para a auditoria cega das cartas que
+/// jogam pelo Forge. Toda carta nova entra; se não chegar a `--n`, completa
+/// com cartas do gabarito cuja tradução só usa regras liberadas (a CHAVE diz
+/// qual é qual; o arquivo do auditor não).
+fn forge_amostra(args: &[String]) -> Result<(), ImportError> {
+    let mut db = mtg_db::default_db_path();
+    let mut forge_dir = None;
+    let mut indice = None;
+    let mut n: usize = 40;
+    let mut semente = amostra::SEMENTE_PADRAO;
+    let mut saida: Option<PathBuf> = None;
+    let mut chave: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let valor = args.get(i + 1).cloned().ok_or_else(|| ImportError::Api(format!("faltou o valor de {flag}")))?;
+        match flag {
+            "--db" => db = PathBuf::from(valor),
+            "--forge-dir" => forge_dir = Some(PathBuf::from(valor)),
+            "--indice" => indice = Some(PathBuf::from(valor)),
+            "--n" => n = valor.parse().map_err(|_| ImportError::Api(format!("--n inválido: {valor}")))?,
+            "--semente" => semente = valor.parse().map_err(|_| ImportError::Api(format!("--semente inválida: {valor}")))?,
+            "--saida" => saida = Some(PathBuf::from(valor)),
+            "--chave" => chave = Some(PathBuf::from(valor)),
+            outra => return Err(ImportError::Api(format!("opção desconhecida: {outra}"))),
+        }
+        i += 2;
+    }
+    let saida = saida.ok_or_else(|| ImportError::Api("faltou --saida <arquivo.md>".into()))?;
+    let chave = chave.unwrap_or_else(|| saida.with_extension("chave.md"));
+    let store = mtg_db::CardStore::open(&db)?;
+    let novas = store.jogaveis_da_fonte("forge")?;
+    let mut gabarito_liberado: Vec<mtg_db::LinhaGabarito> = Vec::new();
+    if novas.len() < n {
+        let dir = forge_dir_escolhido(forge_dir);
+        if !dir.is_dir() {
+            return Err(ImportError::Forge(format!(
+                "só {} cartas novas e fonte Forge ausente ({}) para completar a amostra",
+                novas.len(),
+                dir.display()
+            )));
+        }
+        let idx = carregar_forge(&dir, indice)?;
+        let gabarito = store.gabarito_forge()?;
+        let oraculo: std::collections::HashMap<&str, &str> =
+            gabarito.iter().map(|l| (l.name.as_str(), l.oracle_text.as_str())).collect();
+        let res = portao::rodar(&idx, &gabarito, &portao::Triagens::default(), 0);
+        let liberadas: BTreeSet<String> = mtg_forge_ir::liberacao::liberadas().iter().map(|s| s.to_string()).collect();
+        // Carta sem peça nenhuma (criatura baunilha) não exercita regra do
+        // tradutor: entraria na amostra só para diluir a auditoria.
+        let com_regra = res.traduzidas.into_iter().filter(|(_, p)| !p.is_empty() && p.is_subset(&liberadas));
+        for (d, _) in com_regra {
+            gabarito_liberado.push(mtg_db::LinhaGabarito {
+                oracle_text: oraculo.get(d.name.as_str()).copied().unwrap_or_default().to_string(),
+                behavior_source: "gabarito".into(),
+                definition: serde_json::to_string(&d)?,
+                faces: false,
+                name: d.name,
+            });
+        }
+        gabarito_liberado.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    let sel = amostra::compor(&novas, &gabarito_liberado, n, semente);
+    if sel.linhas.is_empty() {
+        return Err(ImportError::Forge(format!("nada para auditar em {}: rode o sync com o Forge antes", db.display())));
+    }
+    gravar(&saida, &amostra::markdown(&sel, semente))?;
+    gravar(&chave, &amostra::markdown_chave(&sel, semente))?;
+    let n_novas = sel.chave.iter().filter(|(_, g)| *g == amostra::Grupo::Nova).count();
+    println!(
+        "amostra ............... {} cartas (semente {semente}): {n_novas} novas de {} + {} do gabarito liberado de {}",
+        sel.linhas.len(),
+        sel.total_novas,
+        sel.linhas.len().saturating_sub(n_novas),
+        sel.total_gabarito
+    );
+    println!("    para o auditor .... {}", saida.display());
+    println!("    chave (não enviar)  {}", chave.display());
     Ok(())
 }
 
@@ -538,7 +838,17 @@ fn sync(args: SyncArgs) -> Result<(), ImportError> {
     let paper = paper_oracles(&args)?;
     let forge = fonte_forge(&args)?;
     let fontes = match forge.as_ref() {
-        Some(f) => Fontes::com_forge(f),
+        Some(f) => {
+            // Arquivo de barreira malformado derruba o sync: barreira vazia em
+            // silêncio deixaria jogar a carta que ela existe para barrar.
+            let barreiras = Barreiras::embutidas().map_err(ImportError::Forge)?;
+            println!(
+                "    barreiras ......... {} bloqueadas à mão, {} na quarentena do Java",
+                barreiras.total_bloqueadas(),
+                barreiras.total_java()
+            );
+            Fontes::com_forge(f, barreiras)
+        }
         None => Fontes::nenhuma(),
     };
 
@@ -858,6 +1168,16 @@ fn print_forge_summary(
     if forge.is_some() {
         println!("cartas com script do Forge: {}", stats.com_script_forge);
         let total: u64 = stats.forge_recusas.values().sum();
+        let mut por_desfecho: BTreeMap<mtg_forge_ir::recusa::Desfecho, u64> = BTreeMap::new();
+        for (motivo, n) in &stats.forge_recusas {
+            *por_desfecho.entry(desfecho_do_resumo(motivo)).or_insert(0) += n;
+        }
+        if total > 0 {
+            println!("recusas do tradutor por desfecho (§5.4):");
+            for (d, n) in &por_desfecho {
+                println!("    {n:>7}  {}", d.rotulo());
+            }
+        }
         if report_lines > 0 && total > 0 {
             println!("o que mais o tradutor do Forge recusa ({total} cartas consultadas e recusadas):");
             let mut v: Vec<(&String, &u64)> = stats.forge_recusas.iter().collect();

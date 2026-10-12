@@ -14,6 +14,14 @@ const LIBERADAS: &str = include_str!("../mapa/liberadas.txt");
 /// Caminho do arquivo nos fontes, para o portão saber onde escrever.
 pub const CAMINHO_LIBERADAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/mapa/liberadas.txt");
 
+/// Peça que toda face com `Loyalty:` usa.
+pub const PECA_LEALDADE: &str = "Loyalty";
+/// Peças que o MOTOR ainda não prova (plano §6.3): nenhuma carta jogável do
+/// compilador ou da Lua as usa, então a bancada não tem com o que comparar e
+/// auditoria de leitura não basta. Só saem por número medido (n ≥ 30), o que
+/// só acontece quando o motor passar a jogar cartas assim.
+pub const QUARENTENA_FIXA: &[&str] = &[PECA_LEALDADE, "Type:Battle"];
+
 fn conjunto() -> &'static BTreeSet<&'static str> {
     static SET: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
     SET.get_or_init(|| ler(LIBERADAS))

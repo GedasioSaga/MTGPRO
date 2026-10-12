@@ -1,0 +1,22 @@
+# Veredito dos DIVERGENTES do gabarito do portão (plano-tradutor.md §6.3).
+# Formato: nome<TAB>peça<TAB>veredito<TAB>AAAA-MM-DD<TAB>nota. Linha com # é comentário.
+# veredito: forge-certo (erro é do NOSSO compilador: a carta sai do denominador da regra e vira
+#           achado para o compilador) | tradutor-errado | ambos-errados (os dois contam contra a regra).
+# A peça é onde a divergência aparece; o veredito vale para a carta inteira.
+# Só nome de carta, peça e nota escrita por nós: nada do Forge.
+# Lote 1 (12/10/2026): as 14 divergências da Fase 1, todas bugs do compilador de oráculo, conferidas
+# pelo orquestrador contra as formas canônicas do relatório do portão. Os bugs NÃO são consertados aqui.
+Blood Pact	Def:Targeted	forge-certo	2026-10-12	compilador manda a perda de vida para You; o texto diz que o jogador alvo perde
+Harrowing Journey	Def:Targeted	forge-certo	2026-10-12	compilador manda a perda de vida para You; o texto diz que o jogador alvo perde
+Painful Lesson	Def:Targeted	forge-certo	2026-10-12	compilador manda a perda de vida para You; o texto diz que o jogador alvo perde
+Kiss of the Amesha	Def:Targeted	forge-certo	2026-10-12	compilador manda a compra para You; o texto diz que o jogador alvo compra
+Vault Plunderer	Def:Targeted	forge-certo	2026-10-12	gatilho de entrada: compilador manda a perda de vida para You; o alvo perde
+Broken Wings	Prop:withFlying	forge-certo	2026-10-12	compilador exige 'with flying' também de artefato e encantamento
+Return to the Earth	Prop:withFlying	forge-certo	2026-10-12	compilador exige 'with flying' também de artefato e encantamento
+Make Your Move	Prop:power<cmp>N	forge-certo	2026-10-12	compilador exige poder 4 ou mais também de artefato e encantamento
+Ahriman	Prop:Other	forge-certo	2026-10-12	compilador aplica 'another' só à primeira alternativa do sacrifício (criatura)
+Thraxodemon	Prop:Other	forge-certo	2026-10-12	compilador aplica 'another' só à primeira alternativa do sacrifício (criatura)
+Acolyte of Aclazotz	Prop:Other	forge-certo	2026-10-12	compilador aplica 'another' só à primeira alternativa do sacrifício (criatura)
+Slagdrill Scrapper	Prop:Other	forge-certo	2026-10-12	compilador aplica 'another' só ao artefato; o terreno fica sem
+Ice Cream Kitty	Prop:Other	forge-certo	2026-10-12	compilador aplica 'another' só à criatura; a ficha fica sem
+Lava Axe	Valid:Planeswalker	forge-certo	2026-10-12	compilador perde 'or planeswalker': só jogador vira alvo
