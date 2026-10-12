@@ -11,7 +11,7 @@
  * o Editor já mostra.
  */
 import type { DeckInfo, DeckLegality, FormatInfo } from '../../net/api'
-import type { SeatFrame } from '../../types/protocol.ts'
+import type { Engine, SeatFrame } from '../../types/protocol.ts'
 import type { Baralho } from '../editor/deckModel.ts'
 // Extensão explícita nos dois imports de VALOR abaixo (e só neles — os
 // `import type` acima são apagados pelo `--experimental-strip-types` antes de
@@ -35,8 +35,13 @@ export function cartasForaDoMotor(baralho: Baralho): string[] {
   return [...new Set(cartasSemRegras(baralho).map((e) => e.carta.nome))]
 }
 
-/** A frase do lobby para essas cartas; `null` quando o baralho roda inteiro. */
-export function avisoForaDoMotor(baralho: Baralho): string | null {
+/**
+ * A frase do lobby para essas cartas; `null` quando o baralho roda inteiro ou
+ * quando a mesa vai para o motor do Forge, que joga todas elas — com o Forge
+ * escolhido o aviso só assustava sem haver nada a fazer (relato de 12/10/2026).
+ */
+export function avisoForaDoMotor(baralho: Baralho, motor: Engine): string | null {
+  if (motor === 'forge') return null
   const nomes = cartasForaDoMotor(baralho)
   if (nomes.length === 0) return null
   const citados = nomes.slice(0, NOMES_CITADOS).join(', ')

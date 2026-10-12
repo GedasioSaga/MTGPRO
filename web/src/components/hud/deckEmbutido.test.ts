@@ -200,13 +200,17 @@ test('cartas fora do motor: nomes sem repetir, comandante incluído, frase com o
     'Birgi, God of Storytelling // Harnfel, Horn of Bounty',
     'Urabrask // The Great Work',
   ])
-  const aviso = avisoForaDoMotor(b) ?? ''
+  const aviso = avisoForaDoMotor(b, 'mtgpro') ?? ''
   assert.match(aviso, /^2 cartas não rodam no motor MTGPRO/)
   assert.match(aviso, /motor do Forge/)
   // Fase 2 da ponte: o Forge já aceita você na mesa, então o aviso aponta a
   // saída que existe hoje, não uma "próxima fase".
   assert.doesNotMatch(aviso, /próxima fase/)
-  assert.equal(avisoForaDoMotor(baralho({ principal: [entrada('Lightning Bolt', 4)] })), null)
+  assert.equal(avisoForaDoMotor(baralho({ principal: [entrada('Lightning Bolt', 4)] }), 'mtgpro'), null)
+  // Relato de 12/10/2026: com o motor do Forge escolhido o aviso continuava
+  // dizendo "o MTGPRO recusa a partida" — o Forge joga essas cartas, então
+  // não há aviso nenhum.
+  assert.equal(avisoForaDoMotor(b, 'forge'), null)
 })
 
 // Defeito 6 (jogando contra o Forge em 12/10/2026): o baralho do Editor
@@ -237,5 +241,5 @@ test('assento do Editor leva o nome do baralho, o comandante e o humano', () => 
 
 test('aviso cita quatro nomes e resume o resto', () => {
   const principal = ['A', 'B', 'C', 'D', 'E', 'F'].map((n) => entrada(n, 1, { playable: false }))
-  assert.match(avisoForaDoMotor(baralho({ principal })) ?? '', /A, B, C, D e mais 2\./)
+  assert.match(avisoForaDoMotor(baralho({ principal }), 'mtgpro') ?? '', /A, B, C, D e mais 2\./)
 })

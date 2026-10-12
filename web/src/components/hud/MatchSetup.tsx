@@ -462,6 +462,12 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
     )
   }, [])
 
+  /** O motor que vai no `start`, o que ele trava e a nota sob o seletor. */
+  const decisao = useMemo(
+    () => decidirMotor({ escolhido: motorEscolhido, forge, assentos: seatCount, formato: formatSlug }),
+    [motorEscolhido, forge, seatCount, formatSlug],
+  )
+
   const problems = useMemo<readonly SeatProblem[]>(() => {
     const out: SeatProblem[] = []
     activeSeats.forEach((seat, index) => {
@@ -471,25 +477,20 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
         return
       }
       const messages = deckViolations(deck, formatSlug)
-      // Carta sem regras não é ilegalidade, mas o servidor recusa a mesa por
-      // ela do mesmo jeito: melhor dizer quais antes do clique.
+      // Carta sem regras não é ilegalidade, mas o motor MTGPRO recusa a mesa
+      // por ela: melhor dizer quais antes do clique. Com o Forge não há aviso,
+      // porque ele joga essas cartas.
       const editor = baralhosEditorPorId.get(seat.deck)
-      const foraDoMotor = editor === undefined ? null : avisoForaDoMotor(editor)
+      const foraDoMotor = editor === undefined ? null : avisoForaDoMotor(editor, decisao.motor)
       const todas = foraDoMotor === null ? messages : [...messages, foraDoMotor]
       if (todas.length > 0) out.push({ seat: index, deckName: deck.name, messages: todas })
     })
     return out
-  }, [activeSeats, todosDecks, formatSlug, baralhosEditorPorId])
+  }, [activeSeats, todosDecks, formatSlug, baralhosEditorPorId, decisao.motor])
 
   /** Onde você senta, ou -1 com a mesa só de bots. */
   const assentoHumano = activeSeats.findIndex((entry) => entry.human)
   const algumHumano = assentoHumano >= 0
-
-  /** O motor que vai no `start`, o que ele trava e a nota sob o seletor. */
-  const decisao = useMemo(
-    () => decidirMotor({ escolhido: motorEscolhido, forge, assentos: seatCount, formato: formatSlug }),
-    [motorEscolhido, forge, seatCount, formatSlug],
-  )
 
   // Legalidade só reprova quando o motor usa os baralhos escolhidos.
   const problemasQueTravam = decisao.legalidadeTrava ? problems : []
@@ -746,6 +747,7 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
                             active={index === indiceDoSeat}
                             deck={todosDecks.find((deck) => deck.id === entry.deck)}
                             editorDeck={baralhosEditorPorId.get(entry.deck)}
+                            motor={decisao.motor}
                             format={format}
                             commanderNames={commanderNames}
                             onPatch={patchSeat}
@@ -1034,6 +1036,8 @@ interface SeatCardProps {
   active: boolean
   deck: DeckInfo | undefined
   editorDeck: Baralho | undefined
+  /** O motor da mesa: com o Forge, carta sem regras no MTGPRO não é aviso. */
+  motor: Engine
   format: FormatInfo
   commanderNames: readonly string[]
   onPatch: (index: number, patch: Partial<SeatChoice>) => void
@@ -1062,6 +1066,7 @@ function SeatCard({
   active,
   deck,
   editorDeck,
+  motor,
   format,
   commanderNames,
   onPatch,
@@ -1079,7 +1084,7 @@ function SeatCard({
   const destaque = deck === undefined ? null : destaqueDoBaralho(deck, editorDeck)
   const nomeDoBaralho = deck?.name ?? seat.deck
   const declared = deck?.commander ?? null
-  const foraDoMotor = editorDeck === undefined ? null : avisoForaDoMotor(editorDeck)
+  const foraDoMotor = editorDeck === undefined ? null : avisoForaDoMotor(editorDeck, motor)
 
   return (
     <PainelVidro
