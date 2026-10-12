@@ -1,0 +1,419 @@
+/*
+ * Ficha da carta (`CardModal.tsx`) no redesign moderno.
+ *
+ * Abre por cima do catálogo (`CardBrowser`) e da busca do editor
+ * (`BuscaDeCartas`), sempre por portal no `body` — ou seja, fora de qualquer
+ * `.mod-tela`. Por isso a fonte, a cor do texto e o anel de foco são
+ * declarados aqui em vez de herdados. Tokens de `design/moderno/moderno.css`;
+ * este arquivo não tem camada, então vence a base onde escreve.
+ *
+ * Movimento: abrir é ocasional — o fundo entra em fade e o painel cresce de
+ * 0,97 a 1 a partir do centro (modal não nasce de um gatilho, não tem origem a
+ * respeitar). Trocar de carta pelas setas é navegação frequente e de teclado:
+ * não anima nada, a carta nova simplesmente está lá. Com movimento reduzido
+ * (sistema ou preferência), `theme.css` e `config.css` já levam toda
+ * transição a 1 ms — a ficha aparece pronta, sem crescer.
+ */
+
+.ficha {
+  /* ~200 ms no ritmo padrão (260 × 0,77); segue a preferência "Ritmo da
+     interface", que reescreve `--duration-base` na raiz. */
+  --ficha-dur-abrir: calc(var(--duration-base) * 0.77);
+
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  /* Sem `backdrop-filter`: o catálogo também abre por cima da mesa, e
+     desfoque de tela inteira é o que a mesa proíbe. */
+  background-color: color-mix(in srgb, var(--mod-fundo) 82%, transparent);
+  color: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-synthesis-weight: none;
+  color-scheme: dark;
+  transition: opacity var(--ficha-dur-abrir) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.ficha :focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: 2px;
+}
+
+/*
+ * Opaco, como os modais do editor: vidro de 7% por cima da grade de cartas
+ * deixaria a grade aparecer através do texto de oráculo. A opacidade da
+ * entrada é a do fundo (pai); o painel só cresce — duas opacidades
+ * multiplicadas atrasariam o painel em relação ao fundo.
+ */
+.ficha__painel {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: 100%;
+  max-width: 1180px;
+  /* Altura fixa, não a do conteúdo: navegando pelas setas, um painel do
+     tamanho do texto mudava de altura a cada carta e, centralizado, as duas
+     bordas pulavam. O teto evita um painel vazio em monitor alto. */
+  height: min(100%, 920px);
+  /* `overflow: hidden` no lugar de rolagem: com rolagem aqui o flexbox
+     encolhia a linha de cima ANTES de rolar, e o excedente dela transbordava
+     por cima da tira de resultados. Quem rola é a coluna de texto, que é a
+     única que cresce sem limite. */
+  overflow: hidden;
+  padding: 28px;
+  background-color: color-mix(in srgb, var(--mod-texto-forte) 7%, var(--mod-fundo));
+  transform-origin: center;
+  transition: transform var(--ficha-dur-abrir) var(--mod-ease-out);
+
+  @starting-style {
+    transform: scale(0.97);
+  }
+}
+
+.ficha__painel:focus-visible {
+  outline: none;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Linha de cima: carta e texto.                                          */
+/* ---------------------------------------------------------------------- */
+
+/* `flex: 1` + `min-height: 0`: esta linha cede a altura que faltar, e cede
+   DENTRO de um filho que rola. Sem o par, `min-height: 0` é só transbordo
+   silencioso. */
+.ficha__corpo {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 32px;
+  min-height: 0;
+}
+
+.ficha__arte {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+}
+
+/* 340 px de largura, abaixo do nativo de 488 (`normal` do Scryfall): a arte
+   nunca é ampliada. `max-height` com largura automática: em janela baixa a
+   carta encolhe junto com o painel em vez de vazar para fora dele. */
+.ficha__imagem {
+  display: block;
+  width: auto;
+  max-width: 340px;
+  max-height: 100%;
+  border-radius: var(--mod-raio-carta);
+  box-shadow: var(--mod-sombra-carta);
+}
+
+.ficha__procedural {
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.ficha__texto {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Cabeçalho: nome, custo e navegação.                                     */
+/* ---------------------------------------------------------------------- */
+
+.ficha__topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 20px;
+}
+
+.ficha__titulos {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ficha__linha-nome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.ficha__nome {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--mod-texto-forte);
+  overflow-wrap: anywhere;
+}
+
+.ficha__tipo {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--mod-texto);
+}
+
+.ficha__meta {
+  margin: 0;
+}
+
+.ficha__nav {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Seta quadrada: o mesmo `Botao` compacto da paginação do catálogo. */
+.ficha__seta {
+  width: 36px;
+  padding: 0;
+}
+
+.ficha__seta svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ficha__posicao {
+  min-width: 64px;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  color: var(--mod-texto-suave);
+}
+
+.ficha__fechar {
+  margin-left: 8px;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Regras e estado.                                                        */
+/* ---------------------------------------------------------------------- */
+
+.ficha__oraculo {
+  margin: 0;
+  max-width: 65ch;
+  white-space: pre-line;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--mod-texto);
+}
+
+/* Pílula e explicação na mesma linha de base: sem número mágico de
+   alinhamento, a frase pode quebrar em quantas linhas precisar. */
+.ficha__estado {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.ficha__estado-texto {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 65ch;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Seções.                                                                 */
+/* ---------------------------------------------------------------------- */
+
+.ficha__secao {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ficha__secao-titulo {
+  margin: 0;
+}
+
+.ficha__nota {
+  margin: 0;
+  max-width: 65ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+.ficha__nota--erro {
+  color: var(--mod-derrota-texto);
+}
+
+.ficha__legalidade {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ficha__formato {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 30px;
+  font-size: 13.5px;
+  color: var(--mod-texto-suave);
+}
+
+/* "Restrita" é aviso, não erro: o âmbar que o editor já usa para aviso. */
+.ficha__pilula--aviso {
+  background-color: color-mix(in srgb, var(--mod-brasa-ambar) 12%, transparent);
+  border-color: color-mix(in srgb, var(--mod-brasa-ambar) 40%, transparent);
+  color: var(--mod-brasa-ambar);
+}
+
+.ficha__palavras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Tira de outros resultados.                                              */
+/* ---------------------------------------------------------------------- */
+
+/* `flex-shrink: 0`: a tira é a âncora de navegação do painel e não pode ser
+   a peça que o flexbox sacrifica quando a coluna de texto cresce. */
+.ficha__tira {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 18px;
+  border-top: 1px solid var(--mod-borda);
+}
+
+.ficha__tira-titulo {
+  margin: 0;
+}
+
+/* O respiro de 4 px é para o anel de foco e o aperto: `overflow` recorta os
+   dois rente à borda. */
+.ficha__tira-lista {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 4px 8px;
+  margin: -4px -4px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+}
+
+.ficha__resultado {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  min-height: 52px;
+  max-width: 200px;
+  padding: 8px 14px;
+  font-family: var(--mod-fonte);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ficha__resultado-nome {
+  display: block;
+  max-width: 172px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--mod-texto-suave);
+  transition: color var(--mod-dur-hover) ease;
+}
+
+.ficha__resultado-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 12px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--mod-texto-apoio);
+}
+
+.ficha__resultado[data-ativo='true'] .ficha__resultado-nome {
+  color: var(--mod-texto-forte);
+}
+
+.ficha__resultado[data-ativo='true'] .ficha__resultado-meta {
+  color: var(--mod-ciano-texto);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ficha__resultado:hover .ficha__resultado-nome {
+    color: var(--mod-texto-forte);
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Janela estreita: a carta sobe, o texto rola embaixo.                    */
+/* ---------------------------------------------------------------------- */
+
+@media (max-width: 860px) {
+  .ficha {
+    padding: 16px;
+  }
+
+  .ficha__painel {
+    gap: 16px;
+    padding: 18px;
+  }
+
+  .ficha__corpo {
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .ficha__arte {
+    justify-content: center;
+  }
+
+  .ficha__imagem {
+    max-height: 38vh;
+  }
+
+  .ficha__nome {
+    font-size: 24px;
+  }
+}

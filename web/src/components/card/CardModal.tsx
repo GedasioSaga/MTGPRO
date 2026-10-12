@@ -1,12 +1,17 @@
+import { clsx } from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
+import { Botao, Pilula } from '../../design/moderno'
+import type { TomPilula } from '../../design/moderno'
 import { fetchCardDetail } from '../../net/api'
 import type { CardDetail, CardSummary, Printing } from '../../net/api'
+import { SetaDireita, SetaEsquerda } from '../editor/icones'
 import { GaleriaDeImpressoes } from './GaleriaDeImpressoes'
 import { Card } from './Card'
 import { ManaCost } from './ManaCost'
 import type { CardView } from '../../types/protocol'
+import './cardModal.css'
 
 /**
  * Formatos que este projeto entende, na ordem em que fazem sentido para quem
@@ -24,12 +29,19 @@ const FORMATOS: readonly { chave: string; rotulo: string }[] = [
   { chave: 'commander', rotulo: 'Commander' },
 ]
 
-/** Veredito do Scryfall em português, com a cor que ele merece. */
-const VEREDITO: Readonly<Record<string, { texto: string; ink: string }>> = {
-  legal: { texto: 'legal', ink: '#8ec89a' },
-  not_legal: { texto: 'fora do formato', ink: '#7e8aa2' },
-  banned: { texto: 'banida', ink: '#e4907b' },
-  restricted: { texto: 'restrita', ink: '#f0b23f' },
+interface Veredito {
+  texto: string
+  tom: TomPilula
+  /** Classe extra para o tom que a `Pilula` não tem (o âmbar de aviso). */
+  classe?: string
+}
+
+/** Veredito do Scryfall em português, com o tom de pílula que ele merece. */
+const VEREDITO: Readonly<Record<string, Veredito>> = {
+  legal: { texto: 'legal', tom: 'sucesso' },
+  not_legal: { texto: 'fora do formato', tom: 'neutro' },
+  banned: { texto: 'banida', tom: 'derrota' },
+  restricted: { texto: 'restrita', tom: 'neutro', classe: 'ficha__pilula--aviso' },
 }
 
 export interface CardModalProps {
@@ -50,7 +62,7 @@ export interface CardModalProps {
 /**
  * Carta em tamanho de leitura, com o que o banco sabe além do que cabe na
  * miniatura: legalidade por formato, identidade de cor, palavras-chave e as
- * outras impressões.
+ * outras impressões. Visual em `cardModal.css`.
  *
  * Vai para o `body` por portal: o `CardBrowser` é um `dialog` com
  * `overflow: hidden`, e um painel centralizado preso a ele herdaria o recorte.
@@ -133,12 +145,10 @@ export function CardModal({
   const imagem = arte?.imageNormal ?? summary.imageNormal
   const legalidades = detail?.legalities ?? {}
   const temLegalidade = Object.keys(legalidades).length > 0
+  const temPT = summary.power !== null && summary.toughness !== null
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[400] flex items-center justify-center bg-[rgba(6,6,9,0.82)] p-8 backdrop-blur-[2px]"
-      onClick={onClose}
-    >
+    <div className="ficha" onClick={onClose}>
       <div
         ref={painelRef}
         tabIndex={-1}
@@ -148,150 +158,148 @@ export function CardModal({
         // O clique no painel não pode virar clique no fundo: sem isto,
         // selecionar o texto de oráculo fecharia a carta.
         onClick={(event) => event.stopPropagation()}
-        // `overflow-hidden` no lugar de `overflow-y-auto`: com rolagem aqui o
-        // flexbox encolhia a linha de cima ANTES de rolar, e o excedente dela
-        // transbordava por cima da tira de resultados. Quem rola agora é a
-        // coluna de texto, que é a única que cresce sem limite.
-        className="metal-plate flex max-h-full w-full max-w-[1180px] flex-col gap-6 overflow-hidden rounded-2xl border border-edge-hair p-8 outline-none"
+        className="mod-vidro mod-vidro--forte ficha__painel"
       >
-        {/* `flex-1` + `min-h-0`: esta linha cede a altura que faltar, e cede
-            DENTRO de um filho que rola. Sem o par, `min-h-0` é só transbordo
-            silencioso. */}
-        <div className="flex min-h-0 flex-1 gap-8">
-        <div className="flex shrink-0 items-start">
-          {imagem !== null && !artFalhou ? (
-            <img
-              src={imagem}
-              alt={summary.name}
-              width={340}
-              height={474}
-              // `max-h-full` com largura automática: em janela baixa a carta
-              // encolhe junto com o painel em vez de vazar para fora dele.
-              className="max-h-full w-auto max-w-[340px] rounded-xl shadow-[0_24px_60px_rgba(0,0,0,0.6)]"
-              onError={() => setArtFalhou(true)}
-            />
-          ) : (
-            // Mesma filosofia de `CardArt`: a carta desenhada pelo motor de
-            // render nunca falha, então nenhuma queda de rede produz um buraco.
-            <div className="max-h-full overflow-hidden">
-              <Card card={view} size="large" detailOnHover={false} />
-            </div>
-          )}
-        </div>
-
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto pr-2">
-          <header className="flex flex-wrap items-start gap-x-4 gap-y-2">
-            <h2 className="font-display min-w-0 flex-1 text-[30px] leading-tight text-ink-strong">
-              {summary.name}
-            </h2>
-            <ManaCost cost={summary.manaCost} size="21px" />
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onIndex(index - 1)}
-                disabled={index === 0}
-                title="Carta anterior (←)"
-                aria-label="Carta anterior"
-                className="metal-plate cursor-pointer rounded-lg px-3 py-2 text-[13px] text-ink hover:brightness-125 disabled:cursor-default disabled:opacity-30"
-              >
-                ‹
-              </button>
-              <span className="min-w-[68px] text-center text-[11px] text-ink-faint tabular-nums">
-                {index + 1} / {items.length}
-              </span>
-              <button
-                type="button"
-                onClick={() => onIndex(index + 1)}
-                disabled={index + 1 >= items.length}
-                title="Próxima carta (→)"
-                aria-label="Próxima carta"
-                className="metal-plate cursor-pointer rounded-lg px-3 py-2 text-[13px] text-ink hover:brightness-125 disabled:cursor-default disabled:opacity-30"
-              >
-                ›
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="metal-plate caps ml-2 cursor-pointer rounded-lg px-4 py-2 text-[11px] tracking-wide-caps text-ink hover:brightness-125"
-              >
-                Fechar
-              </button>
-            </div>
-          </header>
-
-          <div className="flex flex-col gap-1">
-            <p className="text-[14px] text-ink">{summary.typeLine}</p>
-            <p className="caps text-[10.5px] tracking-[0.14em] text-ink-faint">
-              {summary.setCode.toUpperCase()} · {summary.rarity}
-              {summary.power !== null && summary.toughness !== null
-                ? ` · ${summary.power}/${summary.toughness}`
-                : ''}
-            </p>
+        <div className="ficha__corpo">
+          <div className="ficha__arte">
+            {imagem !== null && !artFalhou ? (
+              <img
+                src={imagem}
+                alt={summary.name}
+                width={340}
+                height={474}
+                className="ficha__imagem"
+                onError={() => setArtFalhou(true)}
+              />
+            ) : (
+              // Mesma filosofia de `CardArt`: a carta desenhada pelo motor de
+              // render nunca falha, então nenhuma queda de rede produz um buraco.
+              <div className="ficha__procedural">
+                <Card card={view} size="large" detailOnHover={false} />
+              </div>
+            )}
           </div>
 
-          {summary.oracleText.length > 0 ? (
-            <p className="whitespace-pre-line text-[14px] leading-relaxed text-ink">
-              {summary.oracleText}
-            </p>
-          ) : null}
+          <div className="ficha__texto">
+            <header className="ficha__topo">
+              <div className="ficha__titulos">
+                <div className="ficha__linha-nome">
+                  <h2 className="ficha__nome">{summary.name}</h2>
+                  <ManaCost cost={summary.manaCost} size="20px" />
+                </div>
+                <p className="ficha__tipo">{summary.typeLine}</p>
+                <p className="mod-rotulo ficha__meta">
+                  {summary.setCode.toUpperCase()} · {summary.rarity}
+                  {temPT ? ` · ${summary.power}/${summary.toughness}` : ''}
+                </p>
+              </div>
 
-          {summary.playable ? (
-            <p className="text-[12.5px] text-[#8ec89a]">
-              Jogável — o compilador traduziu o texto para regras que o motor executa.
-            </p>
-          ) : (
-            <p className="text-[12.5px] text-ink-faint">
-              Sem regras: {summary.unsupportedReason ?? 'texto não compilado'}. A carta existe no
-              catálogo, mas fica fora de qualquer deck.
-            </p>
-          )}
+              <div className="ficha__nav">
+                <Botao
+                  tamanho="compacto"
+                  onClick={() => onIndex(index - 1)}
+                  disabled={index === 0}
+                  title="Carta anterior (←)"
+                  aria-label="Carta anterior"
+                  className="ficha__seta"
+                >
+                  <SetaEsquerda />
+                </Botao>
+                <span className="mod-numero ficha__posicao">
+                  {index + 1} / {items.length}
+                </span>
+                <Botao
+                  tamanho="compacto"
+                  onClick={() => onIndex(index + 1)}
+                  disabled={index + 1 >= items.length}
+                  title="Próxima carta (→)"
+                  aria-label="Próxima carta"
+                  className="ficha__seta"
+                >
+                  <SetaDireita />
+                </Botao>
+                <Botao tamanho="compacto" onClick={onClose} className="ficha__fechar">
+                  Fechar
+                </Botao>
+              </div>
+            </header>
 
-          <Secao titulo="Legalidade por formato">
-            {erro !== null ? (
-              <p className="text-[12.5px] text-ink-faint">Não deu para consultar: {erro}</p>
-            ) : temLegalidade ? (
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-5 gap-y-1.5">
-                {FORMATOS.map((formato) => {
-                  const bruto = legalidades[formato.chave]
-                  if (bruto === undefined) return null
-                  const veredito = VEREDITO[bruto] ?? { texto: bruto, ink: '#7e8aa2' }
-                  return (
-                    <li key={formato.chave} className="flex justify-between gap-3 text-[12.5px]">
-                      <span className="text-ink-muted">{formato.rotulo}</span>
-                      <span style={{ color: veredito.ink }}>{veredito.texto}</span>
-                    </li>
-                  )
-                })}
-              </ul>
+            {summary.oracleText.length > 0 ? (
+              <p className="ficha__oraculo">{summary.oracleText}</p>
+            ) : null}
+
+            {summary.playable ? (
+              <div className="ficha__estado">
+                <Pilula tom="sucesso" ponto>
+                  Jogável
+                </Pilula>
+                <p className="ficha__estado-texto">
+                  O compilador traduziu o texto para regras que o motor executa.
+                </p>
+              </div>
             ) : (
-              <p className="text-[12.5px] text-ink-faint">
-                {oracleId === null
-                  ? 'Carta curada em Lua: legalidade vem da validação estrutural, não do Scryfall.'
-                  : 'consultando…'}
-              </p>
+              <div className="ficha__estado">
+                <Pilula ponto>Sem regras</Pilula>
+                <p className="ficha__estado-texto">
+                  Motivo: {summary.unsupportedReason ?? 'texto não compilado'}. A carta existe no
+                  catálogo, mas fica fora de qualquer deck.
+                </p>
+              </div>
             )}
-          </Secao>
 
-          {detail !== null && detail.keywords.length > 0 ? (
-            <Secao titulo="Palavras-chave">
-              <p className="text-[12.5px] text-ink">{detail.keywords.join(' · ')}</p>
+            <Secao titulo="Legalidade por formato">
+              {erro !== null ? (
+                <p className="ficha__nota ficha__nota--erro">Não deu para consultar: {erro}</p>
+              ) : temLegalidade ? (
+                <ul className="ficha__legalidade">
+                  {FORMATOS.map((formato) => {
+                    const bruto = legalidades[formato.chave]
+                    if (bruto === undefined) return null
+                    const veredito = VEREDITO[bruto] ?? { texto: bruto, tom: 'neutro' }
+                    return (
+                      <li key={formato.chave} className="ficha__formato">
+                        <span>{formato.rotulo}</span>
+                        <Pilula tom={veredito.tom} ponto className={veredito.classe}>
+                          {veredito.texto}
+                        </Pilula>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <p className="ficha__nota">
+                  {oracleId === null
+                    ? 'Carta curada em Lua: legalidade vem da validação estrutural, não do Scryfall.'
+                    : 'consultando…'}
+                </p>
+              )}
             </Secao>
-          ) : null}
 
-          <Secao titulo="Outras artes">
-            <GaleriaDeImpressoes
-              key={chaveDaCarta}
-              oracleId={oracleId}
-              nome={nome}
-              selecionadaId={arte?.printingId ?? null}
-              onEscolher={(p) => {
-                setArte(p)
-                setArtFalhou(false)
-              }}
-            />
-          </Secao>
-        </div>
+            {detail !== null && detail.keywords.length > 0 ? (
+              <Secao titulo="Palavras-chave">
+                <ul className="ficha__palavras">
+                  {detail.keywords.map((palavra) => (
+                    <li key={palavra}>
+                      <Pilula>{palavra}</Pilula>
+                    </li>
+                  ))}
+                </ul>
+              </Secao>
+            ) : null}
+
+            <Secao titulo="Outras artes">
+              <GaleriaDeImpressoes
+                key={chaveDaCarta}
+                oracleId={oracleId}
+                nome={nome}
+                selecionadaId={arte?.printingId ?? null}
+                onEscolher={(p) => {
+                  setArte(p)
+                  setArtFalhou(false)
+                }}
+              />
+            </Secao>
+          </div>
         </div>
 
         <TiraDeResultados items={items} index={index} onIndex={onIndex} />
@@ -330,41 +338,41 @@ function TiraDeResultados({
   if (items.length < 2) return null
 
   return (
-    // `shrink-0`: a tira é a âncora de navegação do painel e não pode ser a
-    // peça que o flexbox sacrifica quando a coluna de texto cresce.
-    <div className="flex shrink-0 flex-col gap-2 border-t border-edge-hair pt-4">
-      <h3 className="caps text-[10px] tracking-[0.18em] text-ink-muted">
-        Outros resultados desta busca
-      </h3>
-      <div ref={tiraRef} className="flex gap-2 overflow-x-auto pb-1">
-        {items.map((item, i) => (
-          <button
-            key={item.oracleId ?? item.name}
-            type="button"
-            data-ativo={i === index}
-            onClick={() => onIndex(i)}
-            title={item.name}
-            className={
-              i === index
-                ? 'shrink-0 cursor-pointer rounded-md border border-[#f0b23f] bg-[rgba(240,178,63,0.12)] px-3 py-2 text-[11.5px] text-ink-strong'
-                : 'shrink-0 cursor-pointer rounded-md border border-edge-hair bg-transparent px-3 py-2 text-[11.5px] text-ink-muted hover:text-ink-strong'
-            }
-          >
-            <span className="block max-w-[150px] truncate">{item.name}</span>
-            <span className="caps block text-[9.5px] tracking-[0.12em] text-ink-faint">
-              {item.setCode.toUpperCase()} · {item.manaCost.length > 0 ? item.manaCost : '—'}
-            </span>
-          </button>
-        ))}
+    <div className="ficha__tira">
+      <h3 className="mod-rotulo ficha__tira-titulo">Outros resultados desta busca</h3>
+      <div ref={tiraRef} className="ficha__tira-lista">
+        {items.map((item, i) => {
+          const ativo = i === index
+          return (
+            <button
+              key={item.oracleId ?? item.name}
+              type="button"
+              data-ativo={ativo}
+              aria-current={ativo ? 'true' : undefined}
+              onClick={() => onIndex(i)}
+              title={item.name}
+              className={clsx(
+                'mod-vidro mod-vidro--item mod-vidro--interativo ficha__resultado',
+                ativo && 'mod-vidro--realce',
+              )}
+            >
+              <span className="ficha__resultado-nome">{item.name}</span>
+              <span className="ficha__resultado-meta">
+                {item.setCode.toUpperCase()}
+                <ManaCost cost={item.manaCost} size="12px" />
+              </span>
+            </button>
+          )
+        })}
       </div>
     </div>
   )
 }
 
-function Secao({ titulo, children }: { titulo: string; children: React.ReactNode }): ReactElement {
+function Secao({ titulo, children }: { titulo: string; children: ReactNode }): ReactElement {
   return (
-    <section className="flex flex-col gap-2 border-t border-edge-hair pt-4">
-      <h3 className="caps text-[10px] tracking-[0.18em] text-ink-muted">{titulo}</h3>
+    <section className="ficha__secao">
+      <h3 className="mod-rotulo ficha__secao-titulo">{titulo}</h3>
       {children}
     </section>
   )

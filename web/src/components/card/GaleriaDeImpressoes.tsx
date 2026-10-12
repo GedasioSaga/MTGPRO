@@ -1,11 +1,20 @@
+import { clsx } from 'clsx'
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { fetchPrintings } from '../../net/api'
 import type { Printing, PrintingSet } from '../../net/api'
+import './galeriaDeImpressoes.css'
 
 /** Acima disso a lista de coleções deixa de ser lida e passa a ser vasculhada:
  *  é a partir daí que o campo de filtro paga o espaço que ocupa. */
 const COLECOES_ATE_DISPENSAR_FILTRO = 6
+
+/** Ladrilhos do esqueleto de carregando: uma fileira na coluna da ficha. */
+const LADRILHOS_DO_ESQUELETO = 5
+
+/** Ladrilho de arte. O realce da escolhida sai do `aria-pressed` no CSS: o
+ *  estado que o leitor de tela anuncia é o mesmo que o olho vê. */
+const CLASSE_DO_LADRILHO = 'galeria__arte mod-pressionavel'
 
 /**
  * Onde a galeria está montada. Muda só a medida — o índice de coleções, o
@@ -55,6 +64,8 @@ export interface GaleriaDeImpressoesProps {
  * Busca a própria lista em vez de recebê-la pronta porque a coleção escolhida e
  * o filtro são estado de navegação, e quem monta a galeria não tem o que fazer
  * com eles. Trocar de carta remonta o componente (`key`), o que zera os dois.
+ *
+ * Visual em `galeriaDeImpressoes.css`.
  */
 export function GaleriaDeImpressoes({
   oracleId,
@@ -102,17 +113,38 @@ export function GaleriaDeImpressoes({
     return () => controller.abort()
   }, [oracleId, nome, colecao])
 
+  const painel = variante === 'painel'
+
   if (estado === 'falhou') {
     return (
-      <p className="text-[12.5px] text-ink-faint">Não deu para consultar as artes desta carta.</p>
+      <p className="galeria__estado galeria__estado--erro">
+        Não deu para consultar as artes desta carta. A arte do catálogo continua valendo.
+      </p>
     )
   }
   if (estado === 'carregando' && colecoes.length === 0) {
-    return <p className="text-[12.5px] text-ink-faint">consultando as artes…</p>
+    // Esqueleto com a forma da grade real: quando as artes chegam, os
+    // ladrilhos ocupam o mesmo lugar em vez de empurrar o texto de baixo.
+    return (
+      <div
+        className={clsx('galeria galeria--carregando', painel && 'galeria--painel')}
+        aria-busy="true"
+      >
+        <p className="galeria__resumo">consultando as artes…</p>
+        <div className="galeria__grade" aria-hidden="true">
+          {Array.from({ length: LADRILHOS_DO_ESQUELETO }, (_, i) => (
+            <span key={i} className="galeria__arte galeria__esqueleto">
+              <span className="galeria__arte-vazia" />
+              <span className="galeria__arte-legenda">&nbsp;</span>
+            </span>
+          ))}
+        </div>
+      </div>
+    )
   }
   if (colecoes.length === 0) {
     return (
-      <p className="text-[12.5px] text-ink-faint">
+      <p className="galeria__estado">
         Nenhuma impressão no banco para esta carta. Rode <code>mtg-import printings</code> para
         carregar as artes do Scryfall.
       </p>
@@ -139,13 +171,11 @@ export function GaleriaDeImpressoes({
             (c.releasedAt ?? '').startsWith(busca),
         )
 
-  const painel = variante === 'painel'
-
   return (
-    <div className={painel ? 'flex min-h-0 flex-1 flex-col gap-2.5' : 'flex flex-col gap-2.5'}>
+    <div className={clsx('galeria', painel && 'galeria--painel')}>
       {/* A verdade antes das imagens: quantas foram carregadas contra quantas
           existem. Sem esta linha o teto de 60 vira uma mentira silenciosa. */}
-      <p className="text-[11.5px] text-ink-faint">
+      <p className="galeria__resumo">
         {selecionada !== null
           ? `${selecionada.setName || selecionada.setCode}: ${impressoes.length} de ${totalDoRecorte} — a carta tem ${totalGeral} em ${colecoes.length} coleções`
           : totalGeral > impressoes.length
@@ -154,7 +184,7 @@ export function GaleriaDeImpressoes({
       </p>
 
       {colecoes.length > 1 ? (
-        <div className="flex flex-col gap-1.5">
+        <div className="galeria__indice">
           {colecoes.length > COLECOES_ATE_DISPENSAR_FILTRO ? (
             <input
               type="search"
@@ -162,26 +192,15 @@ export function GaleriaDeImpressoes({
               onChange={(event) => setFiltro(event.target.value)}
               placeholder={`Filtrar coleção — código, nome ou ano (${colecoes.length})`}
               aria-label="Filtrar as coleções desta carta"
-              className="w-full rounded-md border border-edge-hair bg-[rgba(0,0,0,0.28)] px-2.5 py-1.5 text-[12px] text-ink outline-none placeholder:text-ink-faint focus:border-[#f0b23f]"
+              className="mod-campo galeria__filtro"
             />
           ) : null}
 
           {/* Só texto, sem imagem: 300 coleções aqui são baratas, 300
-              miniaturas não seriam. É o que permite o índice ser completo.
-
-              A altura cabe um número INTEIRO de linhas: o passo é 26px de chip
-              + 4px de `gap-1` = 30px, então 3 linhas terminam em 86px e 5 em
-              146px. Altura solta corta a última linha no meio do glifo, e meia
-              palavra cortada não lê como "role para ver mais" — lê como
-              defeito de renderização. Era o que os 132px do painel faziam:
-              paravam a 12px dentro da quinta linha. */}
-          <div
-            className={
-              painel
-                ? 'flex max-h-[146px] shrink-0 flex-wrap gap-1 overflow-y-auto pr-1'
-                : 'flex max-h-[88px] flex-wrap gap-1 overflow-y-auto pr-1'
-            }
-          >
+              miniaturas não seriam. É o que permite o índice ser completo. A
+              altura que cabe um número inteiro de linhas está explicada em
+              `galeriaDeImpressoes.css`. */}
+          <div className="galeria__colecoes">
             <ChipDeColecao
               rotulo="Todas"
               ano={null}
@@ -201,7 +220,7 @@ export function GaleriaDeImpressoes({
               />
             ))}
             {visiveis.length === 0 ? (
-              <span className="px-1 py-1 text-[11px] text-ink-faint">
+              <span className="galeria__colecoes-vazio">
                 nenhuma coleção casa com “{filtro.trim()}”
               </span>
             ) : null}
@@ -210,8 +229,8 @@ export function GaleriaDeImpressoes({
       ) : null}
 
       {atual !== null ? (
-        <p className="text-[12px] text-ink-muted">
-          <strong className="text-ink-strong">{atual.setName || atual.setCode}</strong>
+        <p className="galeria__atual">
+          <strong>{atual.setName || atual.setCode}</strong>
           {atual.collectorNum.length > 0 ? ` · nº ${atual.collectorNum}` : ''}
           {atual.artist !== null ? ` · arte de ${atual.artist}` : ''}
           {atual.promo ? ' · promo' : ''}
@@ -219,27 +238,19 @@ export function GaleriaDeImpressoes({
         </p>
       ) : null}
 
-      {/* `auto-rows-min` não é enfeite: sem ele o grid distribui a altura
-          disponível entre as linhas e esmaga cada miniatura numa tira de ~18px,
-          em vez de dar a cada uma a altura do seu `aspect-ratio` e rolar. */}
-      <div
-        aria-busy={estado === 'carregando'}
-        className={
-          painel
-            ? 'grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2.5 overflow-y-auto pr-1'
-            : 'grid max-h-[260px] auto-rows-min grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2 overflow-y-auto pr-1'
-        }
-      >
+      {/* A grade não mostra tudo de propósito (ver o comentário do
+          componente); `grid-auto-rows` e o teto de altura estão em
+          `galeriaDeImpressoes.css`. */}
+      <div aria-busy={estado === 'carregando'} className="galeria__grade">
         {opcaoPadrao !== undefined ? (
           <button
             type="button"
             onClick={opcaoPadrao.onEscolher}
             aria-pressed={selecionadaId === null}
-            className={classeDoLadrilho(selecionadaId === null)}
+            className={CLASSE_DO_LADRILHO}
           >
-            <span className="grid aspect-[626/457] w-full place-items-center px-2 text-center text-[11px] text-ink-muted">
-              {opcaoPadrao.rotulo}
-            </span>
+            <span className="galeria__arte-vazia">{opcaoPadrao.rotulo}</span>
+            <span className="galeria__arte-legenda">catálogo</span>
           </button>
         ) : null}
         {impressoes.map((p) => {
@@ -254,7 +265,7 @@ export function GaleriaDeImpressoes({
               }}
               title={`${p.setName || p.setCode}${p.artist !== null ? ` — ${p.artist}` : ''}`}
               aria-pressed={ativa}
-              className={classeDoLadrilho(ativa)}
+              className={CLASSE_DO_LADRILHO}
             >
               {p.imageArtCrop !== null ? (
                 <img
@@ -263,26 +274,18 @@ export function GaleriaDeImpressoes({
                   loading="lazy"
                   decoding="async"
                   draggable={false}
-                  className="block aspect-[626/457] w-full object-cover"
+                  className="galeria__arte-img"
                 />
               ) : (
-                <span className="block px-2 py-4 text-[10px] text-ink-faint">sem arte</span>
+                <span className="galeria__arte-vazia">sem arte</span>
               )}
-              <span className="caps block px-1 py-1 text-[9px] tracking-[0.1em] text-ink-faint">
-                {p.setCode}
-              </span>
+              <span className="galeria__arte-legenda">{p.setCode}</span>
             </button>
           )
         })}
       </div>
     </div>
   )
-}
-
-function classeDoLadrilho(ativa: boolean): string {
-  return ativa
-    ? 'cursor-pointer overflow-hidden rounded-md border-2 border-[#f0b23f] bg-transparent p-0'
-    : 'cursor-pointer overflow-hidden rounded-md border border-edge-hair bg-transparent p-0 opacity-80 hover:opacity-100'
 }
 
 /** Uma coleção no índice da galeria: código, ano e quantas artes tem lá. */
@@ -307,15 +310,14 @@ function ChipDeColecao({
       onClick={onClick}
       aria-pressed={ativo}
       title={titulo !== undefined && titulo.length > 0 ? `${titulo} · ${contagem}` : undefined}
-      className={
-        ativo
-          ? 'shrink-0 cursor-pointer rounded border border-[#f0b23f] bg-[rgba(240,178,63,0.12)] px-1.5 py-1 text-[10px] text-ink-strong'
-          : 'shrink-0 cursor-pointer rounded border border-edge-hair bg-transparent px-1.5 py-1 text-[10px] text-ink-muted hover:text-ink-strong'
-      }
+      className={clsx(
+        'mod-pilula mod-pressionavel galeria__colecao',
+        ativo && 'mod-pilula--ciano',
+      )}
     >
-      <span className="caps tracking-[0.1em]">{rotulo}</span>
-      {ano !== null ? <span className="text-ink-faint tabular-nums"> {ano}</span> : null}
-      <span className="text-ink-faint tabular-nums"> · {contagem}</span>
+      <span className="galeria__colecao-codigo">{rotulo}</span>
+      {ano !== null ? <span className="galeria__colecao-extra">{ano}</span> : null}
+      <span className="galeria__colecao-extra">· {contagem}</span>
     </button>
   )
 }

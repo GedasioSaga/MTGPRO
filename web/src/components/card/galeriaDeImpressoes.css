@@ -1,0 +1,282 @@
+/*
+ * Galeria de impressões (`GaleriaDeImpressoes.tsx`) no redesign moderno.
+ *
+ * Mora em dois lugares: na coluna de texto da ficha da carta (`CardModal`,
+ * variante `coluna`) e no modal de Troca de arte do editor (variante
+ * `painel`). Tokens de `design/moderno/moderno.css`; sem camada, vence a base
+ * onde escreve. Movimento só de retorno: aperto de 0,97, realce de hover em
+ * ponteiro fino e o fade atrasado do estado de carregando.
+ */
+
+.galeria {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.galeria--painel {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.galeria__resumo {
+  margin: 0;
+  max-width: 72ch;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mod-texto-apoio);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Índice de coleções.                                                     */
+/* ---------------------------------------------------------------------- */
+
+.galeria__indice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.galeria__filtro {
+  width: 100%;
+  min-height: 36px;
+  font-size: 13.5px;
+}
+
+/*
+ * A altura cabe um número INTEIRO de linhas: o passo é 26 px de chip (a altura
+ * de `.mod-pilula`) + 4 px de `gap` = 30 px, então 3 linhas terminam em 86 px e
+ * 5 em 146 px. Altura solta corta a última linha no meio do glifo, e meia
+ * palavra cortada não lê como "role para ver mais" — lê como defeito de
+ * renderização. Era o que os 132 px do painel faziam: paravam a 12 px dentro
+ * da quinta linha.
+ */
+.galeria__colecoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 88px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+}
+
+.galeria--painel .galeria__colecoes {
+  flex-shrink: 0;
+  max-height: 146px;
+}
+
+.galeria__colecao {
+  flex-shrink: 0;
+  gap: 5px;
+  padding: 0 9px;
+  font-family: var(--mod-fonte);
+  font-size: 11.5px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--mod-dur-press) var(--mod-ease-out),
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease;
+}
+
+.galeria__colecao-codigo {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.galeria__colecao-extra {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.galeria__colecoes-vazio {
+  align-self: center;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--mod-texto-apoio);
+}
+
+/* ---------------------------------------------------------------------- */
+/* A impressão em destaque.                                                */
+/* ---------------------------------------------------------------------- */
+
+.galeria__atual {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mod-texto-suave);
+}
+
+.galeria__atual strong {
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Grade de artes.                                                         */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * `grid-auto-rows: min-content` não é enfeite: sem ele o grid distribui a
+ * altura disponível entre as linhas e esmaga cada miniatura numa tira de
+ * ~18 px, em vez de dar a cada uma a altura do seu `aspect-ratio` e rolar. O
+ * respiro de 3 px é para o anel ciano e o anel de foco, que `overflow` cortaria
+ * rente à borda.
+ */
+.galeria__grade {
+  display: grid;
+  grid-auto-rows: min-content;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 3px 6px 3px 3px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+  transition: opacity var(--mod-dur-hover) ease;
+}
+
+.galeria--painel .galeria__grade {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+/* Trocando de coleção: a grade antiga esmaece, mas só se a resposta demorar —
+   o atraso fica na regra de ida, então a volta é imediata. */
+.galeria__grade[aria-busy='true'] {
+  opacity: 0.55;
+  transition-delay: 120ms;
+}
+
+.galeria__arte {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-botao);
+  background-color: var(--mod-vidro);
+  color: var(--mod-texto-apoio);
+  font-family: var(--mod-fonte);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--mod-dur-press) var(--mod-ease-out),
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    box-shadow var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease;
+}
+
+.galeria__arte-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 626 / 457;
+  object-fit: cover;
+  opacity: 0.82;
+  transition: opacity var(--mod-dur-hover) ease;
+}
+
+/* Sem arte, padrão do catálogo e esqueleto: a mesma caixa da imagem. */
+.galeria__arte-vazia {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 626 / 457;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--mod-texto-suave);
+}
+
+.galeria__arte-legenda {
+  padding: 6px 8px 7px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+/* Escolhida: borda e anel ciano (2 px no total sem mexer no layout). */
+.galeria__arte[aria-pressed='true'] {
+  border-color: var(--mod-ciano-borda);
+  background-color: var(--mod-ciano-fundo);
+  box-shadow: 0 0 0 1px var(--mod-ciano-borda);
+  color: var(--mod-ciano-texto);
+}
+
+.galeria__arte[aria-pressed='true'] .galeria__arte-img {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .galeria__colecao:hover:not([aria-pressed='true']) {
+    border-color: var(--mod-borda-forte);
+    color: var(--mod-texto-forte);
+  }
+
+  .galeria__arte:hover:not([aria-pressed='true']) {
+    border-color: var(--mod-borda-forte);
+    background-color: var(--mod-vidro-hover);
+    color: var(--mod-texto-suave);
+  }
+
+  .galeria__arte:hover .galeria__arte-img {
+    opacity: 1;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Estados: carregando, vazio, erro.                                       */
+/* ---------------------------------------------------------------------- */
+
+/* O esqueleto só aparece se a consulta passar de 150 ms: resposta rápida não
+   pisca uma grade fantasma antes da real. */
+.galeria--carregando {
+  animation: mod-aparecer var(--mod-dur-entrada) var(--mod-ease-out) 150ms both;
+}
+
+.galeria__esqueleto {
+  cursor: default;
+}
+
+.galeria__esqueleto .galeria__arte-vazia {
+  background-color: var(--mod-vidro);
+}
+
+.galeria__estado {
+  margin: 0;
+  max-width: 65ch;
+  padding: 14px 16px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background-color: var(--mod-vidro);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mod-texto-suave);
+}
+
+.galeria__estado--erro {
+  border-color: color-mix(in srgb, var(--mod-derrota) 35%, transparent);
+  color: var(--mod-derrota-texto);
+}
+
+.galeria__estado code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background-color: var(--mod-poco);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  color: var(--mod-texto);
+}
