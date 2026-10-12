@@ -40,6 +40,10 @@
   flex-direction: column;
   flex: 0 0 auto;
   height: 100%;
+  /* Largura e altura vêm de fora (10% do campo, altura toda): dá para medir
+     a coluna sem ciclo, e o modo compacto do avatar (fim do arquivo) depende
+     dessa medida. */
+  container: forge-lado / size;
 }
 
 /* Campo do oponente: espelhado, o retrato desce para o meio da tela — os
@@ -227,6 +231,7 @@
   position: relative;
   flex: 0 0 auto;
   width: 100%;
+  height: var(--forge-vida-h, 20px);
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -274,6 +279,83 @@
 
 .forge-field__poison-value--critical {
   color: var(--mod-derrota-texto) !important;
+}
+
+/*
+ * MODO COMPACTO — faixa baixa (mesa de 4 a 1280x720: ~137 px de faixa).
+ *
+ * Em coluna, o retrato ficava com 18 px de altura por 65 de largura: uma
+ * tira em que nenhum rosto se reconhece, e a pílula "SUA VEZ" cobria o resto.
+ * Abaixo de 200 px de coluna (retrato menor que ~40 px), o cartão vira LINHA:
+ * retrato quadrado à esquerda, do alto do cartão, e a vida à direita.
+ *
+ * A pílula de vez sai — a aba do painel, logo acima, já diz "VEZ" — e no
+ * lugar dela o retrato ganha o contorno dourado da vez. O selo de prioridade
+ * vai para o canto do retrato, que é onde ele fica no modo normal.
+ */
+@container forge-lado (max-height: 200px) {
+  .forge-field__avatar {
+    flex-direction: row;
+  }
+
+  .forge-field__portrait {
+    flex: 0 0 auto;
+    align-self: stretch;
+    width: auto;
+    height: auto;
+    aspect-ratio: 1;
+    border-radius: 8px 0 0 8px;
+  }
+
+  .forge-field__life-bar {
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+    height: auto;
+    border-radius: 0 8px 8px 0;
+  }
+
+  .forge-field__life-value--split {
+    border-right: 0;
+    border-bottom: 1px solid rgb(255 255 255 / 0.12);
+  }
+
+  .forge-field__turn-badge {
+    display: none;
+  }
+
+  /* Por cima da imagem: sombra interna do próprio retrato ficaria embaixo dela. */
+  .forge-field--active-turn .forge-field__portrait::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 2px var(--mesa-vez);
+    pointer-events: none;
+  }
+
+  /* Canto de cima à direita do retrato: 6 px de recuo + lado do retrato
+     (35% da coluna menos 10 px de recuo) - o próprio selo. */
+  .forge-field__priority-badge {
+    top: 4px;
+    right: auto;
+    left: calc(35cqh - 16px);
+    width: 8px;
+    height: 8px;
+  }
+
+  .forge-field__trocarRetrato {
+    left: 2px;
+    bottom: 2px;
+    width: 20px;
+    height: 20px;
+  }
+
+  .forge-field__trocarRetrato svg {
+    width: 10px;
+    height: 10px;
+  }
 }
 
 /*

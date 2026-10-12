@@ -36,6 +36,9 @@ import './field.css'
  */
 const LIFE_VARS = cssVars({
   '--forge-poison': status.poison,
+  // Em variável, não em `height` direto: na faixa baixa da mesa de 4 o cartão
+  // vira linha e a vida passa a ocupar a altura toda (`field.css`, modo compacto).
+  '--forge-vida-h': `${FIELD.LIFE_BAR_H}px`,
 })
 
 export interface FieldProps {
@@ -157,7 +160,11 @@ export const Field = memo(function Field({
               <button
                 type="button"
                 className="forge-field__trocarRetrato"
-                aria-label={`Trocar o retrato de ${rotuloDaChave(chaveDoRetrato)} (${seat.name})`}
+                aria-label={
+                  chaveDoRetrato === 'voce'
+                    ? `Trocar o seu retrato (${seat.name})`
+                    : `Trocar o retrato do ${rotuloDaChave(chaveDoRetrato)} (${seat.name})`
+                }
                 title="Trocar retrato"
                 aria-haspopup="dialog"
                 onClick={() => setTrocandoRetrato(true)}
@@ -207,7 +214,7 @@ export const Field = memo(function Field({
               lifeCritical && 'forge-field__life-bar--critical',
               flash !== null && `forge-field__life-bar--${flash}`,
             )}
-            style={{ ...LIFE_VARS, height: FIELD.LIFE_BAR_H }}
+            style={LIFE_VARS}
           >
             {hasPoison ? (
               <>

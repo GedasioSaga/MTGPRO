@@ -95,7 +95,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
   text-align: center;
 }
@@ -126,22 +126,29 @@
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
 }
 
+.fimPartida__quem {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--mod-texto);
+}
+
+.fimPartida__jogador--venceu .fimPartida__quem {
+  color: var(--mod-vitoria);
+}
+
 .fimPartida__nome {
   max-width: 100%;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--mod-texto-suave);
-}
-
-.fimPartida__jogador--venceu .fimPartida__nome {
-  color: var(--mod-texto-forte);
+  color: var(--mod-texto-apoio);
 }
 
 .fimPartida__marca {
-  margin-top: -3px;
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.12em;

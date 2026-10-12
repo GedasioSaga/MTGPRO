@@ -123,18 +123,22 @@ export function FimDePartida({ onVoltarAoMenu }: FimDePartidaProps): ReactElemen
           {r.frase}
         </p>
 
-        {/* Quem jogou, com o retrato de cada um: o vencedor em dourado. */}
-        <ul className="fimPartida__jogadores mod-entrada" style={estiloCascata(3)} aria-label="Jogadores">
-          {playerNames.map((nome, id) => (
-            <JogadorDoFim
-              key={id}
-              id={id}
-              nome={nome}
-              humano={setup?.seats[id]?.human === true}
-              venceu={outcomeWinner(outcome) === id}
-            />
-          ))}
-        </ul>
+        {/* Quem jogou, com o retrato de cada um: o vencedor em dourado. Lê
+            `view.players`, não `playerNames` — na partida ao vivo do motor
+            MTGPRO a lista de nomes chega vazia. */}
+        {(jogadores ?? []).length > 0 ? (
+          <ul className="fimPartida__jogadores mod-entrada" style={estiloCascata(3)} aria-label="Jogadores">
+            {(jogadores ?? []).map((jogador) => (
+              <JogadorDoFim
+                key={jogador.id}
+                id={jogador.id}
+                nome={jogador.name || playerNames[jogador.id] || `Jogador ${jogador.id + 1}`}
+                humano={setup?.seats[jogador.id]?.human === true}
+                venceu={outcomeWinner(outcome) === jogador.id}
+              />
+            ))}
+          </ul>
+        ) : null}
 
         <dl className="fimPartida__numeros">
           {r.numeros.map((n, i) => (
@@ -183,11 +187,16 @@ interface JogadorDoFimProps {
   venceu: boolean
 }
 
-/** Retrato (ou as iniciais da mesa), nome e, embaixo, "venceu" ou "você". */
+/**
+ * Retrato (ou as iniciais da mesa), quem é — "Você" ou "Jogador N", o mesmo
+ * nome do lobby e da frase acima — e o baralho embaixo. Numa mesa de 4 com o
+ * mesmo baralho os nomes de baralho cortados ficariam iguais ("Conclave of
+ * E…"); o nome da cadeira nunca fica.
+ */
 function JogadorDoFim({ id, nome, humano, venceu }: JogadorDoFimProps): ReactElement {
-  const retrato = useRetrato(chaveDoAssento(id, humano))
+  const chave = chaveDoAssento(id, humano)
+  const retrato = useRetrato(chave)
   const iniciais = portraitFor(nome)
-  const marca = venceu ? 'venceu' : humano ? 'você' : null
   return (
     <li className={clsx('fimPartida__jogador', venceu && 'fimPartida__jogador--venceu')}>
       <span
@@ -198,10 +207,11 @@ function JogadorDoFim({ id, nome, humano, venceu }: JogadorDoFimProps): ReactEle
         <span className="fimPartida__iniciais">{iniciais.initials}</span>
         <ImagemDoRetrato retrato={retrato} />
       </span>
+      <span className="fimPartida__quem">{humano ? 'Você' : `Jogador ${id + 1}`}</span>
       <span className="fimPartida__nome" title={nome}>
         {nome}
       </span>
-      {marca !== null ? <span className="fimPartida__marca">{marca}</span> : null}
+      {venceu ? <span className="fimPartida__marca">venceu</span> : null}
     </li>
   )
 }
