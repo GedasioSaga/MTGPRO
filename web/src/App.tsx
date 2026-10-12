@@ -4,6 +4,9 @@ import { TelaEmObra } from './components/menu/TelaEmObra'
 import type { MenuId } from './components/menu/menuItems'
 import { MatchScreen } from './components/match/MatchScreen'
 import { EditorScreen } from './components/editor/EditorScreen'
+import type { Baralho } from './components/editor/deckModel'
+import { idDeLobby } from './components/hud/deckEmbutido'
+import { pedirBaralhoNoLobby } from './components/hud/pedidoDeBaralho'
 import { ProfileScreen } from './components/profile/ProfileScreen'
 import { ConfigScreen } from './components/config/ConfigScreen'
 import { MaterialDefs } from './design/materials'
@@ -55,6 +58,14 @@ export default function App() {
   // função na dependência, e um retorno novo por render religaria o ouvinte.
   const voltarAoMenu = useCallback(() => setScreen({ kind: 'menu' }), [])
 
+  // "Jogar" numa caixa do Editor: direto para o lobby, sem passar pelo menu
+  // (não há menu montado para dissolver), com o baralho no Jogador 1.
+  const jogarComBaralho = useCallback((baralho: Baralho) => {
+    pedirBaralhoNoLobby({ idDeLobby: idDeLobby(baralho), formato: baralho.formato })
+    setLastChosen('duelo')
+    setScreen({ kind: 'match' })
+  }, [])
+
   function choose(id: MenuId): void {
     setLastChosen(id)
     // A confirmação e a saída são da própria navegação, que só volta a falar
@@ -94,7 +105,7 @@ export default function App() {
         />
       ) : null}
 
-      {screen.kind === 'editor' ? <EditorScreen onBack={voltarAoMenu} /> : null}
+      {screen.kind === 'editor' ? <EditorScreen onBack={voltarAoMenu} onJogar={jogarComBaralho} /> : null}
       {screen.kind === 'profile' ? <ProfileScreen onBack={voltarAoMenu} /> : null}
       {screen.kind === 'config' ? <ConfigScreen onBack={voltarAoMenu} /> : null}
       {screen.kind === 'encerrada' ? <TelaEmObra onBack={voltarAoMenu} /> : null}

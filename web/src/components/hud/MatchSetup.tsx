@@ -27,7 +27,8 @@ import { useCardImageUrl } from '../card/cardImage'
 import type { Baralho } from '../editor/deckModel'
 import { listarBaralhos } from '../editor/deckStorage'
 import { CardBrowser } from './CardBrowser'
-import { baralhoComoDeckInfo, ehBaralhoDeEditor, idDeLobby, paraCartasEmbutidas } from './deckEmbutido'
+import { avisoForaDoMotor, baralhoComoDeckInfo, ehBaralhoDeEditor, idDeLobby, paraCartasEmbutidas } from './deckEmbutido'
+import { esquecerPedidoDeBaralho, lerPedidoDeBaralho } from './pedidoDeBaralho'
 import {
   deckIsLegal,
   deckSubtitle,
@@ -100,7 +101,9 @@ function fallbackFormat(
     name,
     minDeckSize,
     exactDeckSize: slug === 'commander' ? 100 : null,
-    maxCopies: null,
+    // Os mesmos tetos de `EditorScreen.FORMATOS_EMBUTIDOS`: sem eles, com o
+    // servidor fora, o lobby aprovaria 20 cópias que o editor reprova.
+    maxCopies: slug === 'commander' ? 1 : slug === 'casual' ? null : 4,
     requiresCommander: slug === 'commander',
     minPlayers: 2,
     maxPlayers,
@@ -216,13 +219,26 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
   // a montar ao entrar de novo, então reabrir o lobby já relê o que o Editor
   // acabou de salvar. `listarBaralhos` nunca lança — baralho corrompido no
   // `localStorage` já sai filtrado de lá.
-  const [baralhosEditor] = useState<readonly Baralho[]>(() => listarBaralhos())
+  const [baralhosEditor, setBaralhosEditor] = useState<readonly Baralho[]>(() => listarBaralhos())
+  // "Jogar" numa caixa do Editor: o Jogador 1 já nasce com aquele baralho, e o
+  // lobby abre no formato dele (`pedidoDeBaralho.ts`).
+  const [pedido] = useState(lerPedidoDeBaralho)
+  useEffect(() => esquecerPedidoDeBaralho(), [])
+  // Salvar o baralho em OUTRA aba do mesmo endereço também chega aqui: o
+  // evento `storage` só dispara nas outras abas, que é exatamente o caso.
+  useEffect(() => {
+    const aoMudar = (evento: StorageEvent): void => {
+      if (evento.key === null || evento.key.startsWith('mtgpro.baralhos')) setBaralhosEditor(listarBaralhos())
+    }
+    window.addEventListener('storage', aoMudar)
+    return () => window.removeEventListener('storage', aoMudar)
+  }, [])
   const [live, setLive] = useState(false)
-  const [formatSlug, setFormatSlug] = useState('casual')
+  const [formatSlug, setFormatSlug] = useState(() => pedido?.formato ?? 'casual')
   const [seatCount, setSeatCount] = useState(2)
   const [seats, setSeats] = useState<readonly SeatChoice[]>(() =>
     FALLBACK_DECKS.slice(0, MAX_SEATS).map((deck, index) => ({
-      deck: deck.id,
+      deck: index === 0 && pedido !== null ? pedido.idDeLobby : deck.id,
       bot: 'heuristic' as BotKind,
       // O Jogador 1 nasce sendo o usuário (decisão de 12/10/2026, como no
       // mock): o caso comum é jogar contra a IA, e assistir dois bots continua
@@ -276,11 +292,18 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
         if (cancelled || list.length === 0) return
         setDecks(list)
         setLive(true)
+        // Só troca o assento que ainda está no baralho de fábrica: a lista do
+        // servidor chegando atrasada não pode desfazer a escolha do jogador
+        // (nem o baralho que veio do "Jogar" do Editor). Com formato vindo do
+        // Editor, os bots pegam baralhos legais nele.
+        const legais = pedido === null ? list : list.filter((d) => deckIsLegal(d, pedido.formato))
+        const fonte = legais.length > 0 ? legais : list
         setSeats((current) =>
-          current.map((seat, index) => ({
-            ...seat,
-            deck: (list[Math.min(index, list.length - 1)] ?? list[0]).id,
-          })),
+          current.map((seat, index) =>
+            seat.deck !== FALLBACK_DECKS[index]?.id
+              ? seat
+              : { ...seat, deck: (fonte[Math.min(index, fonte.length - 1)] ?? fonte[0]).id },
+          ),
         )
       } catch {
         // Servidor fora do ar: a lista embutida sustenta a escolha, e o socket
@@ -304,7 +327,8 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
       cancelled = true
       controller.abort()
     }
-  }, [])
+    // `pedido` é estado sem setter: fixo desde a montagem, roda uma vez só.
+  }, [pedido])
 
   const ordered = useMemo(
     () =>
@@ -416,10 +440,15 @@ export function MatchSetup({ onVoltarAoMenu }: MatchSetupProps) {
         return
       }
       const messages = deckViolations(deck, formatSlug)
-      if (messages.length > 0) out.push({ seat: index, deckName: deck.name, messages })
+      // Carta sem regras não é ilegalidade, mas o servidor recusa a mesa por
+      // ela do mesmo jeito: melhor dizer quais antes do clique.
+      const editor = baralhosEditorPorId.get(seat.deck)
+      const foraDoMotor = editor === undefined ? null : avisoForaDoMotor(editor)
+      const todas = foraDoMotor === null ? messages : [...messages, foraDoMotor]
+      if (todas.length > 0) out.push({ seat: index, deckName: deck.name, messages: todas })
     })
     return out
-  }, [activeSeats, todosDecks, formatSlug])
+  }, [activeSeats, todosDecks, formatSlug, baralhosEditorPorId])
 
   const blocked = problems.length > 0
 
@@ -952,6 +981,7 @@ function SeatCard({
   const destaque = deck === undefined ? null : destaqueDoBaralho(deck, editorDeck)
   const nomeDoBaralho = deck?.name ?? seat.deck
   const declared = deck?.commander ?? null
+  const foraDoMotor = editorDeck === undefined ? null : avisoForaDoMotor(editorDeck)
 
   return (
     <PainelVidro
@@ -1018,6 +1048,8 @@ function SeatCard({
           Trocar
         </span>
       </button>
+
+      {foraDoMotor !== null ? <p className="matchSetup__foraDoMotor">{foraDoMotor}</p> : null}
 
       {format.requiresCommander ? (
         <CommanderField
