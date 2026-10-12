@@ -18,10 +18,10 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 4px 14px 14px;
+  padding: 4px 14px 12px;
 }
 
 .leitura__bloco {
@@ -75,9 +75,13 @@
 .leitura__grafico {
   position: relative;
   flex: 1 1 0;
-  min-height: 172px;
+  /* 140: na célula de 1280x720 (~385 px úteis) gráfico, legenda e as quatro
+     medidas cabem sem rolar numa mesa de 2. */
+  min-height: 140px;
   max-height: 320px;
   border-radius: 8px;
+  /* Arrastar sobre o gráfico mira turnos; não seleciona os rótulos. */
+  user-select: none;
 }
 
 .leitura__grafico:focus-visible {
@@ -226,7 +230,7 @@
   display: grid;
   align-items: baseline;
   column-gap: 12px;
-  row-gap: 5px;
+  row-gap: 4px;
 }
 
 .leitura__colunaAssento {
@@ -243,14 +247,14 @@
 }
 
 .leitura__medida {
-  padding-top: 7px;
+  padding-top: 5px;
   font-size: 12px;
   color: var(--mod-texto-suave);
   white-space: nowrap;
 }
 
 .leitura__valor {
-  padding-top: 7px;
+  padding-top: 5px;
   text-align: right;
   font-size: 13px;
   color: var(--mod-texto-suave);
