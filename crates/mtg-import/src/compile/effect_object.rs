@@ -732,6 +732,7 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
     };
 
     let mut colors = Vec::new();
+    let mut types = Vec::new();
     let mut subtypes = Vec::new();
     for word in words {
         if word == "and" {
@@ -744,11 +745,21 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
         if word == "colorless" {
             continue;
         }
+        // "Thopter artifact creature token": "artifact" é TIPO de carta, não
+        // subtipo. Tratá-lo como subtipo gravava a ficha como Creature "Thopter
+        // Artifact", e na mesa ela não era artefato (nada de Affinity, metalcraft,
+        // destruir artefato). A ordem do oráculo é a do tipo composto; "creature"
+        // já saiu da cabeça e entra por último.
+        if let Some(t) = token_card_type(word) {
+            types.push(t);
+            continue;
+        }
         subtypes.push(capitalize(word));
     }
+    types.push(CardType::Creature);
 
     let name = if subtypes.is_empty() { "Token".to_string() } else { subtypes.join(" ") };
-    let type_line = TypeLine { supertypes: Vec::new(), types: vec![CardType::Creature], subtypes };
+    let type_line = TypeLine { supertypes: Vec::new(), types, subtypes };
     Ok(Some(Effect::CreateToken {
         spec: TokenSpec {
             name,
@@ -763,6 +774,17 @@ pub(super) fn create_token(s: &str, _t: &mut Targets) -> Parsed<Option<Effect>> 
         count: Value::Const(count),
         controller: PlayerRef::You,
     }))
+}
+
+/// Tipos de carta que o oráculo escreve ANTES de "creature" na ficha
+/// ("artifact creature", "enchantment creature", "land creature").
+fn token_card_type(word: &str) -> Option<CardType> {
+    match word {
+        "artifact" => Some(CardType::Artifact),
+        "enchantment" => Some(CardType::Enchantment),
+        "land" => Some(CardType::Land),
+        _ => None,
+    }
 }
 
 /// "create a token that's a copy of ~/target creature you control/it/that

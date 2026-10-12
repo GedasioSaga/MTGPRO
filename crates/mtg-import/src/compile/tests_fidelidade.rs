@@ -264,3 +264,47 @@ fn lava_axe_acerta_jogador_ou_planeswalker() {
         Some(Effect::DealDamage { amount: Value::Const(5), target: ObjRef::Target(0) })
     );
 }
+
+/// "Thopter artifact creature token": "artifact" é tipo de carta da ficha, não
+/// subtipo (Thopter Foundry, Blade Splicer). Como subtipo a ficha entrava na
+/// mesa como Creature "Thopter Artifact" e deixava de contar como artefato.
+#[test]
+fn ficha_artefato_criatura_guarda_o_tipo_de_carta() {
+    let out = compile_card(
+        &carta(
+            "Thopter Foundry",
+            "Sorcery",
+            "{2}",
+            "Create a 1/1 colorless Thopter artifact creature token with flying.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha: {:?}", out.def.spell_effect)
+    };
+    assert_eq!(spec.name, "Thopter");
+    assert_eq!(spec.type_line.types, vec![CardType::Artifact, CardType::Creature]);
+    assert_eq!(spec.type_line.subtypes, vec!["Thopter".to_string()]);
+    assert_eq!(spec.keywords, vec![Keyword::Flying]);
+}
+
+/// Encantamento e artefato na mesma ficha (Hammer of Purphoros), na ordem do oráculo.
+#[test]
+fn ficha_com_dois_tipos_de_carta_segue_a_ordem_do_oraculo() {
+    let out = compile_card(
+        &carta(
+            "Hammer of Purphoros",
+            "Sorcery",
+            "{2}",
+            "Create a 3/3 colorless Golem enchantment artifact creature token.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    let Some(Effect::CreateToken { spec, .. }) = out.def.spell_effect else {
+        panic!("esperava ficha: {:?}", out.def.spell_effect)
+    };
+    assert_eq!(spec.type_line.types, vec![CardType::Enchantment, CardType::Artifact, CardType::Creature]);
+    assert_eq!(spec.type_line.subtypes, vec!["Golem".to_string()]);
+}
