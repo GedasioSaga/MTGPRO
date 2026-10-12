@@ -2,20 +2,26 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  FOLGA_FOCO,
   GRAVACAO_EM_DIA,
-  RESERVA_TEXTO_FOCO,
+  RESERVA_TEXTO_EMPILHADO,
+  TEXTO_MIN_AO_LADO,
+  VAO_FOCO,
   criarAnuncioDeAdicao,
   deCatalogo,
   deResumo,
   direcaoDaMudanca,
   fracaoDaBarra,
   fracaoDoMedidor,
+  geometriaDaPrevia,
   gravacaoAposEditar,
   gravacaoAposSalvar,
-  larguraDaCartaEmFoco,
+  linhaDeApoioDaPrevia,
   pilulaDaBarra,
+  poderEResistencia,
   proximaCartaEmFoco,
   proximoFocoPreso,
+  resumoDaPrevia,
   rotuloDoGrupo,
   textoDoTotal,
   tintaDaLetraDeMana,
@@ -23,10 +29,18 @@ import {
 import type { CartaDaPrevia } from './editorVisual.ts'
 
 const BOLT: CartaDaPrevia = {
+  oracleId: 'bolt-oracle',
   nome: 'Lightning Bolt',
   manaCost: '{R}',
+  manaValue: 1,
+  colors: ['R'],
   typeLine: 'Instant',
+  rarity: 'common',
+  setCode: 'm10',
   oracleText: 'Lightning Bolt deals 3 damage to any target.',
+  power: null,
+  toughness: null,
+  imageArtCrop: 'https://cards.scryfall.io/art_crop/bolt.jpg',
   imageNormal: 'https://cards.scryfall.io/normal/bolt.jpg',
   playable: true,
   unsupportedReason: null,
@@ -43,26 +57,83 @@ test('rotulo do grupo vai para o plural na ordem de TIPOS_CONTADOS', () => {
   assert.equal(rotuloDoGrupo('Outro'), 'Outros')
 })
 
+// Painéis medidos no navegador (largura x altura do "Carta em foco").
+const PAINEL_1280 = [358, 283] as const
+const PAINEL_1600 = [454, 368] as const
+const PAINEL_1920 = [550, 452] as const
+const PAINEL_CELULAR = [348, 540] as const
+
 test('carta em foco nunca passa do nativo, mesmo com caixa enorme', () => {
-  assert.equal(larguraDaCartaEmFoco(2000, 3000), 488)
+  const g = geometriaDaPrevia(3000, 2000)
+  assert.equal(g.largura, 488)
+  assert.equal(g.altura, 680)
 })
 
-test('carta em foco cabe na altura, descontando a reserva do texto', () => {
-  // Caixa de 400 x 460: altura util = 460 - 2*20 - reserva.
-  const util = 460 - 40 - RESERVA_TEXTO_FOCO
-  const esperada = Math.floor((util * 488) / 680)
-  assert.equal(larguraDaCartaEmFoco(400, 460), esperada)
-  assert.ok(esperada < 400 - 40, 'a altura e que limita neste caso')
+test('painel do desktop e mais largo que alto: a carta vai ao lado do texto', () => {
+  for (const [largura, altura] of [PAINEL_1280, PAINEL_1600, PAINEL_1920]) {
+    const g = geometriaDaPrevia(largura, altura)
+    assert.equal(g.arranjo, 'lado', `${largura}x${altura}`)
+    assert.ok(
+      g.largura + VAO_FOCO + TEXTO_MIN_AO_LADO + FOLGA_FOCO * 2 <= largura,
+      `o texto ao lado fica com pelo menos ${TEXTO_MIN_AO_LADO}px em ${largura}x${altura}`,
+    )
+    assert.ok(g.altura <= altura - FOLGA_FOCO * 2, `a carta cabe na altura em ${largura}x${altura}`)
+  }
 })
 
-test('carta em foco cabe na largura quando a coluna e estreita', () => {
-  assert.equal(larguraDaCartaEmFoco(240, 2000), 240 - 40)
+test('ao lado, a carta ganha da prévia empilhada antiga em todo desktop', () => {
+  // A conta antiga: reserva de 92px embaixo da carta para o texto.
+  const antiga = (largura: number, altura: number): number =>
+    Math.min(largura - 40, Math.floor(((altura - 40 - 92) * 488) / 680))
+  for (const [largura, altura] of [PAINEL_1280, PAINEL_1600, PAINEL_1920]) {
+    assert.ok(geometriaDaPrevia(largura, altura).largura > antiga(largura, altura), `${largura}x${altura}`)
+  }
+})
+
+test('painel baixo e largo: a altura e que limita a carta, e ela toma a altura inteira', () => {
+  const [largura, altura] = PAINEL_1920
+  const g = geometriaDaPrevia(largura, altura)
+  assert.equal(g.largura, Math.floor(((altura - FOLGA_FOCO * 2) * 488) / 680))
+})
+
+test('coluna estreita e alta do celular empilha, porque ao lado a carta viraria selo', () => {
+  const [largura, altura] = PAINEL_CELULAR
+  const g = geometriaDaPrevia(largura, altura)
+  assert.equal(g.arranjo, 'pilha')
+  const util = altura - FOLGA_FOCO * 2 - VAO_FOCO - RESERVA_TEXTO_EMPILHADO
+  assert.equal(g.largura, Math.floor((util * 488) / 680))
+})
+
+test('a altura da carta segue a proporcao da imagem nativa', () => {
+  for (const [largura, altura] of [PAINEL_1280, PAINEL_1600, PAINEL_1920, PAINEL_CELULAR]) {
+    const g = geometriaDaPrevia(largura, altura)
+    assert.equal(g.altura, Math.round((g.largura * 680) / 488))
+  }
 })
 
 test('carta em foco tem piso, e caixa invalida cai no piso', () => {
-  assert.equal(larguraDaCartaEmFoco(10, 10), 96)
-  assert.equal(larguraDaCartaEmFoco(Number.NaN, 500), 96)
-  assert.equal(larguraDaCartaEmFoco(0, 0), 96)
+  assert.equal(geometriaDaPrevia(10, 10).largura, 96)
+  assert.equal(geometriaDaPrevia(Number.NaN, 500).largura, 96)
+  assert.equal(geometriaDaPrevia(0, 0).largura, 96)
+})
+
+test('linha de apoio junta tipo e colecao, e some com o que estiver vazio', () => {
+  assert.equal(linhaDeApoioDaPrevia({ typeLine: 'Creature — Goblin', setCode: 'm21' }), 'Creature — Goblin · M21')
+  assert.equal(linhaDeApoioDaPrevia({ typeLine: 'Land', setCode: '' }), 'Land')
+  assert.equal(linhaDeApoioDaPrevia({ typeLine: '', setCode: 'tdm' }), 'TDM')
+  assert.equal(linhaDeApoioDaPrevia({ typeLine: '  ', setCode: '' }), '')
+})
+
+test('P/T so aparece com os dois numeros, e zero e numero', () => {
+  assert.equal(poderEResistencia({ power: 2, toughness: 3 }), '2/3')
+  assert.equal(poderEResistencia({ power: 0, toughness: 1 }), '0/1')
+  assert.equal(poderEResistencia({ power: null, toughness: null }), null)
+  assert.equal(poderEResistencia({ power: 3, toughness: null }), null)
+})
+
+test('a carta em foco volta para a forma do fio sem perder campo', () => {
+  const resumo = resumoDaPrevia(BOLT)
+  assert.deepEqual(deResumo(resumo), BOLT)
 })
 
 test('foco preso: Tab no ultimo volta ao primeiro, Shift+Tab no primeiro vai ao ultimo', () => {
@@ -126,35 +197,57 @@ test('carta em foco e pegajosa: sair da linha nao apaga, outra carta substitui',
 })
 
 test('deResumo e deCatalogo levam os mesmos campos para a carta em foco', () => {
-  const doResumo = deResumo({
-    name: 'Lightning Bolt',
+  const goblin = {
+    oracleId: 'goblin-oracle',
     manaCost: '{R}',
-    typeLine: 'Instant',
-    oracleText: 'texto',
-    imageNormal: null,
-    playable: false,
-    unsupportedReason: 'sem script',
-  } as Parameters<typeof deResumo>[0])
-  assert.deepEqual(doResumo, {
-    nome: 'Lightning Bolt',
-    manaCost: '{R}',
-    typeLine: 'Instant',
-    oracleText: 'texto',
-    imageNormal: null,
-    playable: false,
-    unsupportedReason: 'sem script',
-  })
-  const doCatalogo = deCatalogo({
-    nome: 'Raio',
-    manaCost: '{R}',
-    typeLine: 'Instant',
-    oracleText: '',
+    manaValue: 1,
+    colors: ['R'],
+    typeLine: 'Creature — Goblin',
+    rarity: 'uncommon',
+    setCode: 'zen',
+    oracleText: 'Haste',
+    power: 2,
+    toughness: 2,
+    imageArtCrop: null,
     imageNormal: 'x.jpg',
     playable: true,
     unsupportedReason: null,
-  } as Parameters<typeof deCatalogo>[0])
-  assert.equal(doCatalogo.nome, 'Raio')
-  assert.equal(doCatalogo.imageNormal, 'x.jpg')
+  }
+  const doResumo = deResumo({ ...goblin, name: 'Goblin Guide' })
+  const doCatalogo = deCatalogo({
+    ...goblin,
+    chave: 'goblin-oracle',
+    nome: 'Goblin Guide',
+    colorIdentity: ['R'],
+    legalities: {},
+  })
+  assert.deepEqual(doCatalogo, doResumo)
+  assert.equal(doResumo.power, 2)
+  assert.equal(doResumo.setCode, 'zen')
+})
+
+test('carta de baralho salvo antes do P/T existir chega sem P/T, nao com 0/0', () => {
+  const antiga = deCatalogo({
+    chave: 'x',
+    oracleId: null,
+    nome: 'Raio',
+    manaCost: '{R}',
+    manaValue: 1,
+    colors: ['R'],
+    colorIdentity: ['R'],
+    typeLine: 'Creature — Elemental',
+    rarity: 'common',
+    setCode: 'm10',
+    playable: true,
+    unsupportedReason: null,
+    imageArtCrop: null,
+    imageNormal: null,
+    oracleText: '',
+    legalities: {},
+  })
+  assert.equal(antiga.power, null)
+  assert.equal(antiga.toughness, null)
+  assert.equal(poderEResistencia(antiga), null)
 })
 
 test('a adição se anuncia uma vez só, mesmo com a linha remontando', () => {

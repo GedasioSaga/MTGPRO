@@ -41,6 +41,12 @@ export interface CartaCatalogo {
    * no hover seria uma requisicao por linha atravessada.
    */
   oracleText: string
+  /**
+   * Poder e resistência impressos, para o rodapé da prévia. Opcionais porque
+   * baralho salvo antes deste campo não os tem — a prévia então só não mostra.
+   */
+  power?: number | null
+  toughness?: number | null
   /** Veredito do Scryfall por formato: `legal`, `not_legal`, `banned`… */
   legalities: Readonly<Record<string, string>>
 }

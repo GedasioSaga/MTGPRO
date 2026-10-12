@@ -9,7 +9,12 @@
 
 import type { CardSummary } from '../../net/api'
 import type { CartaCatalogo, TipoContado } from './deckModel'
-import { ALTURA_NATIVA_CARTA, LARGURA_NATIVA_CARTA, larguraSegura } from '../../design/moderno/contas.ts'
+import {
+  ALTURA_NATIVA_CARTA,
+  LARGURA_NATIVA_CARTA,
+  alturaProporcional,
+  larguraSegura,
+} from '../../design/moderno/contas.ts'
 
 // ---------------------------------------------------------------------------
 // Carta em foco
@@ -25,10 +30,20 @@ import { ALTURA_NATIVA_CARTA, LARGURA_NATIVA_CARTA, larguraSegura } from '../../
  * que ela não usa.
  */
 export interface CartaDaPrevia {
+  oracleId: string | null
   nome: string
   manaCost: string
+  manaValue: number
+  /** Letras WUBRG do custo: pintam a moldura da carta desenhada. */
+  colors: readonly string[]
   typeLine: string
+  rarity: string
+  setCode: string
   oracleText: string
+  /** `null` quando a carta não tem (não é criatura) ou quando a fonte não sabe. */
+  power: number | null
+  toughness: number | null
+  imageArtCrop: string | null
   imageNormal: string | null
   playable: boolean
   unsupportedReason: string | null
@@ -36,10 +51,18 @@ export interface CartaDaPrevia {
 
 export function deResumo(c: CardSummary): CartaDaPrevia {
   return {
+    oracleId: c.oracleId,
     nome: c.name,
     manaCost: c.manaCost,
+    manaValue: c.manaValue,
+    colors: c.colors,
     typeLine: c.typeLine,
+    rarity: c.rarity,
+    setCode: c.setCode,
     oracleText: c.oracleText,
+    power: c.power,
+    toughness: c.toughness,
+    imageArtCrop: c.imageArtCrop,
     imageNormal: c.imageNormal,
     playable: c.playable,
     unsupportedReason: c.unsupportedReason,
@@ -48,14 +71,60 @@ export function deResumo(c: CardSummary): CartaDaPrevia {
 
 export function deCatalogo(c: CartaCatalogo): CartaDaPrevia {
   return {
+    oracleId: c.oracleId,
     nome: c.nome,
     manaCost: c.manaCost,
+    manaValue: c.manaValue,
+    colors: c.colors,
     typeLine: c.typeLine,
+    rarity: c.rarity,
+    setCode: c.setCode,
     oracleText: c.oracleText,
+    // Baralho salvo antes de o P/T ser guardado não tem o campo: some do
+    // rodapé, que é melhor do que mostrar um 0/0 inventado.
+    power: c.power ?? null,
+    toughness: c.toughness ?? null,
+    imageArtCrop: c.imageArtCrop,
     imageNormal: c.imageNormal,
     playable: c.playable,
     unsupportedReason: c.unsupportedReason,
   }
+}
+
+/**
+ * A carta em foco na forma do fio, para o motor de render desenhá-la quando
+ * não há imagem (carta curada em Lua). É a mesma conversão da grade do
+ * catálogo, então as duas desenham a carta igual.
+ */
+export function resumoDaPrevia(c: CartaDaPrevia): CardSummary {
+  return {
+    oracleId: c.oracleId,
+    name: c.nome,
+    manaCost: c.manaCost,
+    manaValue: c.manaValue,
+    colors: c.colors,
+    typeLine: c.typeLine,
+    power: c.power,
+    toughness: c.toughness,
+    rarity: c.rarity,
+    setCode: c.setCode,
+    oracleText: c.oracleText,
+    playable: c.playable,
+    unsupportedReason: c.unsupportedReason,
+    imageArtCrop: c.imageArtCrop,
+    imageNormal: c.imageNormal,
+  }
+}
+
+/** Linha de apoio do cabeçalho: "Creature — Goblin · M21". Partes vazias somem. */
+export function linhaDeApoioDaPrevia(c: Pick<CartaDaPrevia, 'typeLine' | 'setCode'>): string {
+  return [c.typeLine.trim(), c.setCode.trim().toUpperCase()].filter((parte) => parte.length > 0).join(' · ')
+}
+
+/** "2/3" para o rodapé, ou `null` quando a carta não tem os dois números. */
+export function poderEResistencia(c: Pick<CartaDaPrevia, 'power' | 'toughness'>): string | null {
+  if (c.power === null || c.toughness === null) return null
+  return `${c.power}/${c.toughness}`
 }
 
 /**
@@ -75,28 +144,73 @@ export function proximaCartaEmFoco(
   return chegou ?? atual
 }
 
-/** Folga interna da caixa da carta em foco, em px, de cada lado. */
+/** Folga interna da caixa da carta em foco, em px, de cada lado (o `padding`). */
 export const FOLGA_FOCO = 20
+/** Vão entre a carta e o texto, nos dois arranjos (o `gap`). */
+export const VAO_FOCO = 16
 /**
- * Altura guardada embaixo da carta para o texto de regras. Fixa de propósito:
- * se dependesse de a carta ter texto, a imagem mudaria de tamanho a cada linha
- * atravessada.
+ * Largura mínima do texto ao lado da carta. Abaixo disso o texto de regras de
+ * 14 px quebra a cada três palavras e deixa de ser lido como frase.
  */
-export const RESERVA_TEXTO_FOCO = 92
+export const TEXTO_MIN_AO_LADO = 170
+/**
+ * Altura guardada embaixo da carta para o texto quando a prévia empilha. Fixa
+ * de propósito: se dependesse de a carta ter texto, a imagem mudaria de
+ * tamanho a cada linha atravessada.
+ */
+export const RESERVA_TEXTO_EMPILHADO = 128
 /** Abaixo disso a carta vira selo e deixa de ajudar a ler. */
 export const PISO_CARTA_FOCO = 96
 
+/** `lado`: carta à esquerda com a altura do painel. `pilha`: carta em cima. */
+export type ArranjoDaPrevia = 'lado' | 'pilha'
+
+export interface GeometriaDaPrevia {
+  arranjo: ArranjoDaPrevia
+  /** Largura da carta em px, nunca acima do nativo do Scryfall `normal`. */
+  largura: number
+  /** Altura na proporção da imagem nativa. */
+  altura: number
+}
+
+function larguraPelaAltura(altura: number): number {
+  return (altura * LARGURA_NATIVA_CARTA) / ALTURA_NATIVA_CARTA
+}
+
 /**
- * Largura da carta em foco para a caixa dada: cabe na largura e na altura que
- * sobra depois do texto, e NUNCA passa do nativo do Scryfall `normal`.
+ * Arranjo e tamanho da carta em foco para a caixa dada.
+ *
+ * O arranjo é o que der a carta MAIOR, não um limiar de largura: o painel mede
+ * de 358x283 (1280x720) a 742x621 (2560x1440) e é sempre mais largo que alto,
+ * então lado a lado ganha quase sempre — só perde na coluna estreita e alta do
+ * celular, onde a carta ao lado viraria selo e empilhar a deixa grande.
+ *
+ * Lado a lado, a carta toma a altura inteira e cede largura até o texto ficar
+ * com `TEXTO_MIN_AO_LADO`. Empilhada, toma a largura e a altura que sobra da
+ * reserva do texto. Nas duas, nunca passa do nativo de 488 px.
  */
-export function larguraDaCartaEmFoco(caixaLargura: number, caixaAltura: number): number {
-  if (!Number.isFinite(caixaLargura) || !Number.isFinite(caixaAltura)) return PISO_CARTA_FOCO
-  const porLargura = caixaLargura - FOLGA_FOCO * 2
-  const alturaUtil = caixaAltura - FOLGA_FOCO * 2 - RESERVA_TEXTO_FOCO
-  const porAltura = (alturaUtil * LARGURA_NATIVA_CARTA) / ALTURA_NATIVA_CARTA
-  const pedida = Math.min(porLargura, porAltura)
-  return Math.max(PISO_CARTA_FOCO, larguraSegura(pedida, LARGURA_NATIVA_CARTA))
+export function geometriaDaPrevia(caixaLargura: number, caixaAltura: number): GeometriaDaPrevia {
+  const piso: GeometriaDaPrevia = {
+    arranjo: 'pilha',
+    largura: PISO_CARTA_FOCO,
+    altura: alturaProporcional(PISO_CARTA_FOCO, LARGURA_NATIVA_CARTA, ALTURA_NATIVA_CARTA),
+  }
+  if (!Number.isFinite(caixaLargura) || !Number.isFinite(caixaAltura)) return piso
+  const larguraUtil = caixaLargura - FOLGA_FOCO * 2
+  const alturaUtil = caixaAltura - FOLGA_FOCO * 2
+  const aoLado = Math.min(larguraUtil - VAO_FOCO - TEXTO_MIN_AO_LADO, larguraPelaAltura(alturaUtil))
+  const empilhada = Math.min(
+    larguraUtil,
+    larguraPelaAltura(alturaUtil - VAO_FOCO - RESERVA_TEXTO_EMPILHADO),
+  )
+  const arranjo: ArranjoDaPrevia = aoLado >= empilhada ? 'lado' : 'pilha'
+  const pedida = arranjo === 'lado' ? aoLado : empilhada
+  const largura = Math.max(PISO_CARTA_FOCO, larguraSegura(pedida, LARGURA_NATIVA_CARTA))
+  return {
+    arranjo,
+    largura,
+    altura: alturaProporcional(largura, LARGURA_NATIVA_CARTA, ALTURA_NATIVA_CARTA),
+  }
 }
 
 // ---------------------------------------------------------------------------

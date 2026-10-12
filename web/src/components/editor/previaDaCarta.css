@@ -1,0 +1,218 @@
+/*
+ * Carta em foco do editor (`PreviaDaCarta.tsx`).
+ *
+ * Duas colunas: a carta à esquerda com a altura do painel e o texto à direita,
+ * num vidro que rola sozinho. Na coluna estreita e alta do celular a prévia
+ * empilha. Quem escolhe o arranjo e o tamanho da carta é `geometriaDaPrevia`
+ * (`editorVisual.ts`), pela conta que dá a carta maior; o CSS só lê
+ * `data-arranjo` e as duas medidas que o componente escreve:
+ *
+ *   --previa-carta   largura da carta, em px (nunca acima de 488)
+ *   --previa-altura  altura na proporção da imagem nativa
+ *
+ * Fora de camada, como `editor.css`: vence as classes base sem `!important`.
+ * Só tokens `--mod-*`; nada de cor solta.
+ */
+
+/*
+ * `padding` é `FOLGA_FOCO` e `gap` é `VAO_FOCO`: a conta do tamanho da carta
+ * desconta os dois, então mudar um aqui é mudar lá. Duas classes para vencer o
+ * `display: flex` de `.editor-painel` qualquer que seja a ordem dos imports.
+ */
+.editor-painel.editor-previa {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+
+.editor-previa[data-arranjo='lado'] {
+  grid-template-columns: var(--previa-carta) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.editor-previa[data-arranjo='pilha'] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--previa-altura) minmax(0, 1fr);
+}
+
+/* ==========================================================================
+ * Carta
+ * ======================================================================== */
+
+.editor-previa__carta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Ao lado, carta e texto começam na mesma linha, como imagem e legenda. Quando
+   a carta cede largura ao texto, ela fica mais baixa que o vidro: a sobra vai
+   para baixo, não se divide em duas faixas desiguais. */
+.editor-previa[data-arranjo='lado'] .editor-previa__carta {
+  align-items: flex-start;
+}
+
+/* Vaga do repouso: o contorno da carta que vai chegar, no tamanho dela. */
+.editor-previa__vaga {
+  flex: none;
+  width: var(--previa-carta);
+  height: var(--previa-altura);
+  border: 1.5px dashed var(--mod-borda-forte);
+  border-radius: var(--mod-raio-carta);
+}
+
+.editor-previa__desenhada {
+  flex: none;
+}
+
+/*
+ * Imagem nova a caminho. O navegador segue pintando a ANTERIOR até a nova
+ * chegar; escurecida, ela deixa de passar pela carta do texto ao lado. Escurece
+ * seco (a prévia troca dezenas de vezes por minuto) e a nova sobe em ~120 ms,
+ * só opacidade. Carta em cache não passa por aqui: troca seca, sem nada.
+ * A duração deriva de `--duration-fast` (170 ms no padrão), então segue a
+ * preferência "Ritmo da interface".
+ */
+.editor-previa__carta .mod-carta__img {
+  transition: opacity calc(var(--duration-fast) * 0.7) var(--mod-ease-out);
+}
+
+.editor-previa__carta[data-carregando] .mod-carta__img {
+  opacity: 0.3;
+  transition: none;
+}
+
+/* ==========================================================================
+ * Texto
+ * ======================================================================== */
+
+/*
+ * Um vidro só que rola inteiro: com o painel baixo (1280x720), fixar topo e
+ * rodapé espremeria as regras a duas linhas. O rodapé desce até o fim do vidro
+ * quando sobra espaço (`margin-top: auto`) e segue as regras quando não sobra.
+ */
+.editor-previa__texto {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background-color: var(--mod-vidro);
+  box-shadow: var(--mod-luz-topo);
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+}
+
+.editor-previa__texto--repouso {
+  justify-content: center;
+}
+
+.editor-previa__topo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Nome e custo na mesma linha, como a faixa de título da carta; com nome
+   longo o custo desce para a linha de baixo, nunca é cortado. */
+.editor-previa__nome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.005em;
+  color: var(--mod-texto-forte);
+}
+
+.editor-previa__nome-texto {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editor-previa__custo {
+  flex: none;
+}
+
+.editor-previa__apoio {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--mod-texto-apoio);
+  overflow-wrap: anywhere;
+}
+
+.editor-previa__regras {
+  max-width: 62ch;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--mod-texto);
+}
+
+.editor-previa__rodape {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.editor-previa__estado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* P/T na altura da pílula ao lado, com o algarismo de largura fixa. Na coluna
+   estreita ele desce de linha, mas fica à direita: é o canto da carta impressa
+   onde o olho já procura o P/T. */
+.editor-previa__pt {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  margin-left: auto;
+  padding: 0 10px;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: var(--mod-raio-seletor-item);
+  background-color: var(--mod-vidro-forte);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.editor-previa__motivo,
+.editor-previa__dica {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mod-texto-apoio);
+  overflow-wrap: anywhere;
+}
+
+.editor-previa__dica {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* ==========================================================================
+ * Celular: a tela rola como documento e a prévia ganha altura própria
+ * (mesmo corte de `editor.css`).
+ * ======================================================================== */
+
+@media (max-width: 860px) {
+  .editor-previa {
+    height: 64vh;
+  }
+}

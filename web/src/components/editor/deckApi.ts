@@ -90,6 +90,8 @@ export function cartaDoResumo(resumo: CardSummary): CartaCatalogo {
     imageArtCrop: resumo.imageArtCrop,
     imageNormal: resumo.imageNormal,
     oracleText: resumo.oracleText,
+    power: resumo.power,
+    toughness: resumo.toughness,
     legalities: {},
   }
 }
@@ -118,6 +120,8 @@ function normalizarCarta(valor: unknown): CartaCatalogo | null {
     imageArtCrop: textoOuNulo(r.image_art_crop),
     imageNormal: textoOuNulo(r.image_normal),
     oracleText: texto(r.oracle_text),
+    power: inteiroOuNulo(r.power),
+    toughness: inteiroOuNulo(r.toughness),
     legalities: legalidades(r.legalities),
   }
 }
@@ -171,4 +175,9 @@ function textoOuNulo(valor: unknown): string | null {
 
 function numero(valor: unknown): number {
   return typeof valor === 'number' && Number.isFinite(valor) ? valor : 0
+}
+
+/** Poder/resistência: `*` chega como `null` do servidor e continua `null`. */
+function inteiroOuNulo(valor: unknown): number | null {
+  return typeof valor === 'number' && Number.isInteger(valor) ? valor : null
 }

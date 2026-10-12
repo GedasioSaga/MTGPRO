@@ -123,6 +123,8 @@ function normalizarEntradas(valor: unknown): EntradaDeck[] {
         imageArtCrop: typeof c.imageArtCrop === 'string' ? c.imageArtCrop : null,
         imageNormal: typeof c.imageNormal === 'string' ? c.imageNormal : null,
         oracleText: typeof c.oracleText === 'string' ? c.oracleText : '',
+        power: inteiroOuNulo(c.power),
+        toughness: inteiroOuNulo(c.toughness),
         legalities: mapaDeTexto(c.legalities),
       },
       quantidade,
@@ -135,6 +137,10 @@ function normalizarEntradas(valor: unknown): EntradaDeck[] {
 
 function texto(valor: unknown, padrao = ''): string {
   return typeof valor === 'string' ? valor : padrao
+}
+
+function inteiroOuNulo(valor: unknown): number | null {
+  return typeof valor === 'number' && Number.isInteger(valor) ? valor : null
 }
 
 function letras(valor: unknown): string[] {

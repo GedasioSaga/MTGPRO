@@ -1274,93 +1274,7 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   opacity: 1;
 }
 
-/* ==========================================================================
- * Carta em foco
- * ======================================================================== */
-
-/* `padding` é `FOLGA_FOCO` (editorVisual.ts): a conta do tamanho usa os 20 px. */
-.editor-foco {
-  align-items: center;
-  gap: 12px;
-  padding: 20px;
-}
-
-.editor-foco__carta {
-  display: flex;
-  flex: none;
-  justify-content: center;
-}
-
-.editor-foco__repouso {
-  display: grid;
-  place-items: center;
-  aspect-ratio: 488 / 680;
-  max-height: 100%;
-  padding: 18px;
-  border: 1.5px dashed var(--mod-borda-forte);
-  border-radius: var(--mod-raio-carta);
-  text-align: center;
-}
-
-.editor-foco__repouso p {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--mod-texto-apoio);
-}
-
-.editor-foco__sem-arte {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px;
-  border: 1px solid var(--mod-borda);
-  border-radius: var(--mod-raio-item);
-  background-color: var(--mod-vidro-forte);
-}
-
-.editor-foco__sem-arte-topo {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.editor-foco__sem-arte-nome {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--mod-texto-forte);
-}
-
-.editor-foco__sem-arte-tipo {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--mod-texto-apoio);
-}
-
-.editor-foco__texto {
-  flex: 1 1 0;
-  align-self: stretch;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--mod-borda-forte) transparent;
-}
-
-.editor-foco__oraculo {
-  max-width: 60ch;
-  margin: 0 auto;
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: pre-line;
-  color: var(--mod-texto-suave);
-}
-
-.editor-foco__aviso {
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  text-align: center;
-  color: var(--editor-aviso);
-}
+/* Carta em foco: os estilos moram em `previaDaCarta.css`, junto do componente. */
 
 /* ==========================================================================
  * Análise
@@ -2149,10 +2063,6 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   .editor-coluna-direita {
     display: flex;
     flex-direction: column;
-  }
-
-  .editor-foco {
-    height: 64vh;
   }
 
   .editor-analise .editor-rolagem {
