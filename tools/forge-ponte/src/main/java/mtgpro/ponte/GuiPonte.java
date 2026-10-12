@@ -1,0 +1,675 @@
+package mtgpro.ponte;
+
+import forge.LobbyPlayer;
+import forge.deck.CardPool;
+import forge.game.Game;
+import forge.game.GameEntityView;
+import forge.game.GameState;
+import forge.game.card.CardView;
+import forge.game.player.DelayedReveal;
+import forge.game.player.IHasIcon;
+import forge.game.player.Player;
+import forge.game.player.PlayerView;
+import forge.game.phase.PhaseType;
+import forge.game.spellability.SpellAbilityView;
+import forge.gamemodes.match.AbstractGuiGame;
+import forge.gamemodes.match.input.Input;
+import forge.gui.FThreads;
+import forge.item.PaperCard;
+import forge.localinstance.skin.FSkinProp;
+import forge.player.PlayerControllerHuman;
+import forge.trackable.TrackableCollection;
+import forge.util.FSerializableFunction;
+import forge.util.ITriggerEvent;
+import mtgpro.ponte.modelo.Opcao;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+
+/**
+ * O {@code IGuiGame} do assento humano, sem tela (secao 4.4 do plano). Duas portas:
+ *
+ * <ol>
+ *   <li><b>Modo Input</b>: o Forge para a thread de jogo em {@link #awaitInput}. A ponte le o
+ *   {@code Input} aberto, monta o cardapio ({@link Entradas}), pergunta e reencena o clique
+ *   escolhido na {@code ponte-edt}, ate o Input terminar.</li>
+ *   <li><b>Modo dialogo</b>: {@code getChoices}, {@code confirm}, {@code getInteger}... viram
+ *   pergunta direto, na thread que chamou (jogo ou {@code ponte-edt}).</li>
+ * </ol>
+ *
+ * <p>Nenhuma das duas completa resposta: quem completa e a leitora do stdin
+ * ({@link Perguntas#entregar}). Assim um dialogo aberto de dentro de um clique (na
+ * {@code ponte-edt}) nunca espera pela propria thread.
+ */
+public final class GuiPonte extends AbstractGuiGame {
+    /** Quanto esperar um clique sincrono assentar antes de olhar o Input de novo. */
+    private static final long ASSENTAR_MS = 20;
+    /** Teto para o efeito de um clique que termina em outra thread (pagamento automatico). */
+    private static final long ASSENTAR_ASSINCRONO_MS = 10_000;
+    /** Sem cardapio (tela travada): de quanto em quanto tempo olhar de novo. */
+    private static final long SEM_PERGUNTA_MS = 50;
+    /** {@code getInteger}: ate quantos numeros cabem numa pergunta so (secao 6.3). */
+    static final int NUMEROS_POR_PERGUNTA = 21;
+    /** {@code getInteger} sem teto: o mesmo corte do Forge. */
+    private static final int CORTE_SEM_TETO = 99;
+
+    private static volatile GuiPonte ativa;
+
+    /** Os dois botoes como o Input do Forge os deixou. */
+    public record Botoes(String rotulo1, String rotulo2, boolean habilitado1, boolean habilitado2) {
+        static final Botoes NENHUM = new Botoes("", "", false, false);
+    }
+
+    private final PlayerControllerHuman controlador;
+    private final Game jogo;
+    private final Assentos assentos;
+    private final int assento;
+    private final Perguntas perguntas;
+    private final Runnable antesDePerguntar;
+    private final Cobertura cobertura;
+    private final Entradas entradas;
+
+    private volatile String prompt = "";
+    private volatile Botoes botoes = Botoes.NENHUM;
+    private final List<CardView> selecionaveis = Collections.synchronizedList(new ArrayList<>());
+
+    GuiPonte(PlayerControllerHuman controlador, Game jogo, Player humano, Assentos assentos,
+             Perguntas perguntas, Runnable antesDePerguntar, Cobertura cobertura) {
+        this.controlador = controlador;
+        this.jogo = jogo;
+        this.assentos = assentos;
+        this.assento = assentos.de(humano.getView());
+        this.perguntas = perguntas;
+        this.antesDePerguntar = antesDePerguntar;
+        this.cobertura = cobertura;
+        this.entradas = new Entradas(jogo, humano, assentos, this, cobertura);
+    }
+
+    /** A GUI da partida em andamento, para os dialogos globais do {@link GuiBasePonte}. */
+    static GuiPonte ativa() {
+        return ativa;
+    }
+
+    void ativar() {
+        ativa = this;
+    }
+
+    String ultimoPrompt() {
+        final String p = prompt;
+        return p == null || p.isBlank() ? "Escolha" : p.trim();
+    }
+
+    Botoes botoes() {
+        return botoes;
+    }
+
+    List<CardView> selecionaveis() {
+        synchronized (selecionaveis) {
+            return new ArrayList<>(selecionaveis);
+        }
+    }
+
+    Input inputAberto() {
+        return controlador.getInputQueue().getInput();
+    }
+
+    void avisar(String mensagem) {
+        perguntas.avisar(assento, mensagem);
+    }
+
+    private boolean acabou() {
+        return jogo.isGameOver();
+    }
+
+    // -----------------------------------------------------------------------
+    // Modo Input
+    // -----------------------------------------------------------------------
+
+    @Override
+    public void awaitInput(final CountDownLatch feito) throws InterruptedException {
+        FThreads.assertExecutedByEdt(false);
+        while (feito.getCount() > 0 && !acabou()) {
+            // showMessageInitial do Input roda na ponte-edt (InputProxy.update); espera ele publicar
+            // prompt, botoes e selecionaveis antes de ler.
+            FThreads.invokeInEdtAndWait(() -> { });
+            if (feito.getCount() == 0 || acabou()) {
+                return;
+            }
+            final Cardapio c = entradas.montar(inputAberto());
+            if (c == null || c.vazio()) {
+                feito.await(SEM_PERGUNTA_MS, TimeUnit.MILLISECONDS);
+                continue;
+            }
+            perguntarEAplicar(c, feito);
+        }
+    }
+
+    private void perguntarEAplicar(Cardapio c, CountDownLatch feito) throws InterruptedException {
+        antesDePerguntar.run();
+        final Perguntas.Aberta a = c.formaDosPares == null
+                ? perguntas.abrir(assento, c.prompt, c.tipo, c.opcoes, c.padrao)
+                : perguntas.abrir(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.formaDosPares);
+        try {
+            while (true) {
+                Comando r = a.esperar(() -> feito.getCount() == 0 || acabou());
+                if (r == null) {
+                    if (feito.getCount() == 0 || acabou()) {
+                        return;
+                    }
+                    r = new Comando.Resposta(a.seq(), c.padrao); // perguntas encerradas: padrao seguro
+                }
+                if (r instanceof Comando.Resposta resp) {
+                    final boolean[] aceito = {true};
+                    final Cardapio.Acao acao = c.acoes.get(resp.indice());
+                    FThreads.invokeInEdtAndWait(() -> aceito[0] = acao.executar());
+                    final boolean assincrona = c.assincronas.contains(resp.indice());
+                    feito.await(assincrona ? ASSENTAR_ASSINCRONO_MS : ASSENTAR_MS, TimeUnit.MILLISECONDS);
+                    if (!aceito[0] && feito.getCount() > 0) {
+                        a.rejeitar("o Forge recusou: " + c.opcoes.get(resp.indice()).label());
+                    }
+                    return;
+                }
+                final Comando par = r;
+                final String[] erro = {null};
+                FThreads.invokeInEdtAndWait(() -> erro[0] = c.pares.apply(par));
+                if (erro[0] != null) {
+                    a.rejeitar(erro[0]);
+                    continue;
+                }
+                feito.await(ASSENTAR_MS, TimeUnit.MILLISECONDS);
+                return;
+            }
+        } finally {
+            a.fechar();
+        }
+    }
+
+    @Override
+    public void showPromptMessage(final PlayerView playerView, final String message, final CardView card) {
+        prompt = message;
+    }
+
+    @Override
+    public void updateButtons(final PlayerView owner, final String label1, final String label2,
+                              final boolean enable1, final boolean enable2, final boolean focus1) {
+        botoes = new Botoes(label1, label2, enable1, enable2);
+    }
+
+    @Override
+    public void setSelectables(final Iterable<CardView> cards, final int min, final int max) {
+        super.setSelectables(cards, min, max);
+        synchronized (selecionaveis) {
+            for (CardView cv : cards) {
+                if (!selecionaveis.contains(cv)) {
+                    selecionaveis.add(cv);
+                }
+            }
+        }
+    }
+
+    @Override
+    public void clearSelectables() {
+        super.clearSelectables();
+        selecionaveis.clear();
+    }
+
+    // -----------------------------------------------------------------------
+    // Modo dialogo
+    // -----------------------------------------------------------------------
+
+    /** Uma pergunta de dialogo; devolve o indice escolhido (padrao no prazo ou no fim). */
+    private int perguntar(String texto, String tipo, List<Opcao> opcoes, int padrao, boolean[] estourou) {
+        antesDePerguntar.run();
+        final Perguntas.Aberta a = perguntas.abrir(assento, limpar(texto), tipo, opcoes, padrao);
+        try {
+            final Comando r = a.esperar(this::acabou);
+            if (r instanceof Comando.Resposta resp) {
+                if (estourou != null) {
+                    estourou[0] = a.estourou();
+                }
+                return resp.indice();
+            }
+            if (estourou != null) {
+                estourou[0] = true;
+            }
+            return padrao;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return padrao;
+        } finally {
+            a.fechar();
+        }
+    }
+
+    private <T> Opcao opcaoDe(int i, T item, Function<T, String> rotulo) {
+        final String texto = rotulo != null ? rotulo.apply(item) : rotuloDe(item);
+        if (item instanceof CardView cv) {
+            return new Opcao(i, texto, List.of((long) cv.getId()), List.of());
+        }
+        if (item instanceof PlayerView pv) {
+            return new Opcao(i, texto, List.of(), List.of(Math.max(assentos.de(pv), 0)));
+        }
+        if (item instanceof SpellAbilityView sav && sav.getHostCard() != null) {
+            return new Opcao(i, texto, List.of((long) sav.getHostCard().getId()), List.of());
+        }
+        return Opcao.simples(i, texto);
+    }
+
+    private String rotuloDe(Object o) {
+        if (o instanceof CardView cv) {
+            final String n = cv.getName();
+            return n == null || n.isBlank() ? "carta " + cv.getId() : n;
+        }
+        if (o instanceof PlayerView pv) {
+            final int a = assentos.de(pv);
+            return a >= 0 && a < assentos.nomes().size() ? assentos.nomes().get(a) : pv.getName();
+        }
+        if (o instanceof SpellAbilityView sav) {
+            return Entradas.curto(sav.toString());
+        }
+        return Entradas.curto(String.valueOf(o));
+    }
+
+    /** Escolher 1 (secao 6.3). Devolve o indice em {@code itens}, ou -1 para "Nenhum". */
+    <T> int escolherUm(String texto, List<T> itens, Function<T, String> rotulo, boolean opcional, int padrao) {
+        if (itens.isEmpty()) {
+            return -1;
+        }
+        if (itens.size() == 1 && !opcional) {
+            return 0; // nao ha escolha de verdade
+        }
+        final List<Opcao> opcoes = new ArrayList<>();
+        for (int i = 0; i < itens.size(); i++) {
+            opcoes.add(opcaoDe(i, itens.get(i), rotulo));
+        }
+        int p = Math.max(0, Math.min(padrao, itens.size() - 1));
+        if (opcional) {
+            opcoes.add(Opcao.simples(itens.size(), "Nenhum"));
+            p = itens.size(); // opcional = nao
+        }
+        cobertura.traduziu("escolherUm");
+        final int i = perguntar(texto, "pickOne", opcoes, p, null);
+        return i >= itens.size() ? -1 : i;
+    }
+
+    /**
+     * Escolher varios incremental (secao 6.3, D4): cada opcao alterna um item;
+     * "Concluir (k selecionados)" aparece quando k esta em [min, max]. No prazo estourado,
+     * completa ate o minimo com os primeiros itens e conclui.
+     */
+    <T> List<T> escolherVarios(String texto, List<T> itens, int min, int max, Function<T, String> rotulo) {
+        final int teto = max < 0 ? itens.size() : Math.min(max, itens.size());
+        final int piso = Math.max(0, Math.min(min, teto));
+        if (piso == itens.size()) {
+            return new ArrayList<>(itens); // todos obrigatorios
+        }
+        cobertura.traduziu("escolherVarios");
+        final List<T> escolhidos = new ArrayList<>();
+        while (!acabou()) {
+            if (escolhidos.size() == teto && teto > 0 && piso == teto) {
+                return escolhidos;
+            }
+            final List<Opcao> opcoes = new ArrayList<>();
+            for (int i = 0; i < itens.size(); i++) {
+                final Opcao base = opcaoDe(i, itens.get(i), rotulo);
+                final boolean ja = escolhidos.contains(itens.get(i));
+                if (!ja && escolhidos.size() >= teto) {
+                    continue;
+                }
+                opcoes.add(new Opcao(opcoes.size(), (ja ? "Desmarcar " : "") + base.label(), base.objects(), base.players()));
+            }
+            final List<Integer> mapa = new ArrayList<>();
+            for (int i = 0; i < itens.size(); i++) {
+                if (escolhidos.contains(itens.get(i)) || escolhidos.size() < teto) {
+                    mapa.add(i);
+                }
+            }
+            int concluir = -1;
+            if (escolhidos.size() >= piso) {
+                concluir = opcoes.size();
+                opcoes.add(Opcao.simples(concluir, "Concluir (" + escolhidos.size() + " selecionados)"));
+            }
+            final boolean[] estourou = {false};
+            final int i = perguntar(texto, "pickMany", opcoes, concluir >= 0 ? concluir : 0, estourou);
+            if (estourou[0]) {
+                return completar(escolhidos, itens, piso);
+            }
+            if (i == concluir) {
+                return escolhidos;
+            }
+            final T item = itens.get(mapa.get(i));
+            if (!escolhidos.remove(item)) {
+                escolhidos.add(item);
+            }
+        }
+        return completar(escolhidos, itens, piso);
+    }
+
+    private static <T> List<T> completar(List<T> escolhidos, List<T> itens, int piso) {
+        for (T t : itens) {
+            if (escolhidos.size() >= piso) {
+                break;
+            }
+            if (!escolhidos.contains(t)) {
+                escolhidos.add(t);
+            }
+        }
+        return escolhidos;
+    }
+
+    @Override
+    public <T> List<T> getChoices(final String message, final int min, final int max, final List<T> choices,
+                                  final List<T> selected, final FSerializableFunction<T, String> display) {
+        if (choices == null || choices.isEmpty()) {
+            return new ArrayList<>();
+        }
+        if (min == -1 && max == -1) {
+            revelar(message, choices);
+            return new ArrayList<>();
+        }
+        if (max == 1) {
+            final int i = escolherUm(message, choices, display, min == 0, 0);
+            return i < 0 ? new ArrayList<>() : new ArrayList<>(List.of(choices.get(i)));
+        }
+        return escolherVarios(message, choices, min, max, display);
+    }
+
+    /**
+     * Revelar/olhar (secao 6.3, Fase 3 "Parcial"): na Fase 2 vira {@code notice} com os nomes,
+     * sem bloquear a partida — a mesa ve as cartas reveladas pelo log.
+     */
+    private <T> void revelar(String message, List<T> itens) {
+        final List<String> nomes = new ArrayList<>();
+        for (T t : itens) {
+            nomes.add(rotuloDe(t));
+        }
+        cobertura.traduziu("revelar->notice");
+        avisar(limpar(message) + ": " + String.join(", ", nomes));
+    }
+
+    @Override
+    public <T> List<T> many(final String title, final String topCaption, final int min, final int max,
+                            final List<T> sourceChoices, final List<T> destChoices, final CardView c) {
+        if (max == 1) {
+            return getChoices(title, min, max, sourceChoices);
+        }
+        return escolherVarios(title, sourceChoices, min, max, null);
+    }
+
+    @Override
+    public <T> OrderResult<T> order(final String title, final String top, final int remainingObjectsMin,
+                                    final int remainingObjectsMax, final List<T> sourceChoices, final List<T> destChoices,
+                                    final CardView referenceCard, final boolean sideboardingMode,
+                                    final boolean showRememberCheckbox) {
+        final List<T> resultado = new ArrayList<>(destChoices == null ? List.of() : destChoices);
+        final List<T> restantes = new ArrayList<>(sourceChoices);
+        if (remainingObjectsMin > 0 || remainingObjectsMax > 0) {
+            // Variante "escolha k" do order: e um escolher varios com faixa invertida.
+            final int min = Math.max(0, restantes.size() - Math.max(remainingObjectsMax, 0));
+            final int max = Math.max(min, restantes.size() - Math.max(remainingObjectsMin, 0));
+            resultado.addAll(escolherVarios(title, restantes, min, max, null));
+            return new OrderResult<>(resultado, false);
+        }
+        cobertura.traduziu("ordenar");
+        while (restantes.size() > 1 && !acabou()) {
+            final int k = resultado.size() + 1;
+            final boolean[] estourou = {false};
+            final List<Opcao> opcoes = new ArrayList<>();
+            for (int i = 0; i < restantes.size(); i++) {
+                opcoes.add(opcaoDe(i, restantes.get(i), null));
+            }
+            final int i = perguntar(limpar(title) + " — qual vai em " + k + "º?", "order", opcoes, 0, estourou);
+            if (estourou[0]) {
+                break;
+            }
+            resultado.add(restantes.remove(i));
+        }
+        resultado.addAll(restantes);
+        return new OrderResult<>(resultado, false);
+    }
+
+    @Override
+    public <T> List<T> insertInList(final String title, final T newItem, final List<T> oldItems) {
+        final List<String> rotulos = new ArrayList<>();
+        rotulos.add("No topo");
+        for (T t : oldItems) {
+            rotulos.add("Depois de " + rotuloDe(t));
+        }
+        final int i = escolherUm(title, rotulos, s -> s, false, 0);
+        final List<T> out = new ArrayList<>(oldItems);
+        out.add(Math.max(0, i), newItem);
+        return out;
+    }
+
+    @Override
+    public Integer getInteger(final String message, final int min, final int max, final boolean sortDesc) {
+        if (max <= min) {
+            return min;
+        }
+        int lo = min;
+        int hi = max == Integer.MAX_VALUE ? min + CORTE_SEM_TETO : max;
+        cobertura.traduziu("numero");
+        // Faixa grande: estreita em blocos ate caber numa pergunta (secao 6.3).
+        while ((long) hi - lo + 1 > NUMEROS_POR_PERGUNTA && !acabou()) {
+            final long total = (long) hi - lo + 1;
+            final int bloco = (int) ((total + NUMEROS_POR_PERGUNTA - 2) / (NUMEROS_POR_PERGUNTA - 1));
+            final List<int[]> faixas = new ArrayList<>();
+            final List<Opcao> opcoes = new ArrayList<>();
+            for (long a = lo; a <= hi; a += bloco) {
+                final int b = (int) Math.min(hi, a + bloco - 1);
+                faixas.add(new int[] {(int) a, b});
+                opcoes.add(Opcao.simples(opcoes.size(), a + " a " + b));
+            }
+            final int i = perguntar(limpar(message) + " (faixa)", "number", opcoes, 0, null);
+            lo = faixas.get(i)[0];
+            hi = faixas.get(i)[1];
+        }
+        final List<Opcao> opcoes = new ArrayList<>();
+        for (int v = lo; v <= hi; v++) {
+            opcoes.add(Opcao.simples(opcoes.size(), String.valueOf(v)));
+        }
+        if (sortDesc) {
+            Collections.reverse(opcoes);
+            final List<Opcao> renumeradas = new ArrayList<>();
+            for (Opcao o : opcoes) {
+                renumeradas.add(Opcao.simples(renumeradas.size(), o.label()));
+            }
+            opcoes.clear();
+            opcoes.addAll(renumeradas);
+        }
+        final int padrao = sortDesc ? opcoes.size() - 1 : 0; // o menor numero
+        final int i = perguntar(message, "number", opcoes, padrao, null);
+        return Integer.parseInt(opcoes.get(i).label());
+    }
+
+    @Override
+    public Integer getInteger(final String message, final int min, final int max, final int cutoff) {
+        return getInteger(message, min, max, false);
+    }
+
+    @Override
+    public boolean confirm(final CardView c, final String question, final boolean defaultIsYes, final List<String> options) {
+        final List<String> rotulos = options == null || options.size() < 2 ? List.of("Sim", "Não") : options;
+        final List<Opcao> opcoes = new ArrayList<>();
+        for (String r : rotulos) {
+            opcoes.add(c == null ? Opcao.simples(opcoes.size(), r)
+                    : new Opcao(opcoes.size(), r, List.of((long) c.getId()), List.of()));
+        }
+        cobertura.traduziu("confirmar");
+        return perguntar(question, "confirm", opcoes, 1, null) == 0; // opcional = nao
+    }
+
+    @Override
+    public boolean showConfirmDialog(final String message, final String title, final String yesButtonText,
+                                     final String noButtonText, final boolean defaultYes) {
+        return confirm(null, message, defaultYes, List.of(yesButtonText, noButtonText));
+    }
+
+    @Override
+    public int showOptionDialog(final String message, final String title, final FSkinProp icon,
+                                final List<String> options, final int defaultOption) {
+        if (options == null || options.isEmpty()) {
+            return defaultOption;
+        }
+        final List<Opcao> opcoes = new ArrayList<>();
+        for (String o : options) {
+            opcoes.add(Opcao.simples(opcoes.size(), o));
+        }
+        cobertura.traduziu("opcao");
+        return perguntar(message, "pickOne", opcoes, Math.max(0, Math.min(defaultOption, options.size() - 1)), null);
+    }
+
+    @Override
+    public String showInputDialog(final String message, final String title, final FSkinProp icon, final String initialInput,
+                                  final List<String> inputOptions, final boolean isNumeric) {
+        if (inputOptions != null && !inputOptions.isEmpty()) {
+            final int i = escolherUm(message, inputOptions, s -> s, false, 0);
+            return inputOptions.get(Math.max(0, i));
+        }
+        if (isNumeric) {
+            return String.valueOf(getInteger(message, 0, CORTE_SEM_TETO, false));
+        }
+        if (cobertura.naoTraduziu("texto livre")) {
+            avisar("o Forge pediu texto livre (" + limpar(message) + "), que a ponte ainda não traduz; usei o padrão");
+        }
+        return initialInput;
+    }
+
+    @Override
+    public SpellAbilityView getAbilityToPlay(final CardView hostCard, final List<SpellAbilityView> abilities,
+                                             final ITriggerEvent triggerEvent) {
+        final int i = escolherUm("Qual habilidade de " + rotuloDe(hostCard) + "?", abilities, null, true, 0);
+        return i < 0 ? null : abilities.get(i);
+    }
+
+    @Override
+    public GameEntityView chooseSingleEntityForEffect(final String title, final List<? extends GameEntityView> optionList,
+                                                      final DelayedReveal delayedReveal, final boolean isOptional) {
+        final List<GameEntityView> itens = new ArrayList<>(optionList);
+        final int i = escolherUm(title, itens, null, isOptional, 0);
+        return i < 0 ? null : itens.get(i);
+    }
+
+    @Override
+    public List<GameEntityView> chooseEntitiesForEffect(final String title, final List<? extends GameEntityView> optionList,
+                                                        final int min, final int max, final DelayedReveal delayedReveal) {
+        return escolherVarios(title, new ArrayList<GameEntityView>(optionList), min, max, null);
+    }
+
+    /**
+     * Dano de combate (Fase 3): distribuicao padrao — letal em ordem, sobra no ultimo
+     * bloqueador ou, com atropelar, no defensor (chave {@code null}, como o Forge le).
+     */
+    @Override
+    public Map<CardView, Integer> assignCombatDamage(final CardView attacker, final List<CardView> blockers, final int damage,
+                                                     final GameEntityView defender, final boolean overrideOrder,
+                                                     final boolean maySkip) {
+        if (cobertura.naoTraduziu("atribuir dano de combate")) {
+            avisar("o Forge pediu a distribuicao de dano de combate, que a ponte ainda nao traduz; usei a padrao");
+        }
+        final Map<CardView, Integer> out = new LinkedHashMap<>();
+        int resta = damage;
+        for (CardView b : blockers) {
+            final int letal = Math.max(0, b.getCurrentState().getToughness() - b.getDamage());
+            final int d = Math.min(resta, Math.max(letal, resta > 0 ? 1 : 0));
+            out.put(b, d);
+            resta -= d;
+        }
+        if (resta > 0) {
+            if (defender != null && attacker.getCurrentState().hasTrample()) {
+                out.put(null, resta);
+            } else if (!blockers.isEmpty()) {
+                out.merge(blockers.get(blockers.size() - 1), resta, Integer::sum);
+            } else {
+                out.put(null, resta);
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public Map<Object, Integer> assignGenericAmount(final CardView effectSource, final Map<Object, Integer> target,
+                                                    final int amount, final boolean atLeastOne, final String amountLabel) {
+        if (cobertura.naoTraduziu("dividir quantia")) {
+            avisar("o Forge pediu para dividir uma quantia, que a ponte ainda nao traduz; usei a divisao padrao");
+        }
+        final Map<Object, Integer> out = new LinkedHashMap<>();
+        int resta = amount;
+        if (atLeastOne) {
+            for (Object k : target.keySet()) {
+                if (resta <= 0) {
+                    break;
+                }
+                out.put(k, 1);
+                resta--;
+            }
+        }
+        if (resta > 0 && !target.isEmpty()) {
+            out.merge(target.keySet().iterator().next(), resta, Integer::sum);
+        }
+        return out;
+    }
+
+    @Override
+    public List<CardView> manipulateCardList(final String title, final Iterable<CardView> cards,
+                                             final Iterable<CardView> manipulable, final boolean toTop,
+                                             final boolean toBottom, final boolean toAnywhere) {
+        if (cobertura.naoTraduziu("reorganizar cartas")) {
+            avisar("o Forge pediu para reorganizar cartas (" + limpar(title) + "), que a ponte ainda nao traduz; mantive a ordem");
+        }
+        final List<CardView> out = new ArrayList<>();
+        cards.forEach(out::add);
+        return out;
+    }
+
+    @Override
+    public List<PaperCard> sideboard(final CardPool sideboard, final CardPool main, final String message) {
+        return main.toFlatList(); // partida unica: nao ha sideboarding (secao 6.3)
+    }
+
+    @Override
+    public void message(final String message, final String title) {
+        avisar(limpar(message));
+    }
+
+    @Override
+    public void showErrorDialog(final String message, final String title) {
+        avisar(limpar(message));
+    }
+
+    /** Paradas por passo sao a Fase 3 ({@code armStop}); ate la, para em toda prioridade com acao. */
+    @Override
+    public boolean isUiSetToSkipPhase(final PlayerView playerTurn, final PhaseType phase) {
+        return false;
+    }
+
+    private static String limpar(String s) {
+        return s == null ? "" : s.replace("\r", "").trim();
+    }
+
+    // -----------------------------------------------------------------------
+    // Sem tela: no-op
+    // -----------------------------------------------------------------------
+
+    @Override protected void updateCurrentPlayer(final PlayerView player) { }
+    @Override public void openView(final TrackableCollection<PlayerView> myPlayers) { }
+    @Override public void afterGameEnd() { }
+    @Override public void showCombat() { }
+    @Override public void flashIncorrectAction() { }
+    @Override public void alertUser() { }
+    @Override public void finishGame() { }
+    @Override public GameState getGamestate() { return null; }
+    @Override public void setPanelSelection(final CardView hostCard) { }
+    @Override public void setCard(final CardView card) { }
+    @Override public void setPlayerAvatar(final LobbyPlayer player, final IHasIcon ihi) { }
+    @Override public void awaitNextInput() { }
+    @Override public void updateRevealedCards(final TrackableCollection<CardView> collection) { }
+    @Override public void setWeaklySelectable(final Iterable<CardView> cards) { }
+    @Override public void clearWeaklySelectable() { }
+}

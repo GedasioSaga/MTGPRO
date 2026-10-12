@@ -69,6 +69,19 @@ public final class OuvinteDePartida {
         }
     }
 
+    /**
+     * Antes de cada {@code ask}: garante o {@code init} e despeja o buffer, para o humano
+     * ver a mesa do momento da pergunta (o mesmo flush que o {@code GameEventForwarder} do
+     * Forge faz antes de bloquear num Input).
+     */
+    public synchronized void prepararPergunta() {
+        if (!initEnviado) {
+            fio.enviar(new Quadro.Init(nomes, tradutor.visao(jogo)));
+            initEnviado = true;
+        }
+        descarregar();
+    }
+
     /** Manda o que estiver no buffer como um quadro {@code events}. */
     public synchronized void descarregar() {
         if (buffer.isEmpty()) {

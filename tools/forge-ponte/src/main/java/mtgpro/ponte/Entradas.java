@@ -1,0 +1,592 @@
+package mtgpro.ponte;
+
+import forge.ai.ComputerUtilAbility;
+import forge.ai.ComputerUtilMana;
+import forge.ai.PlayerControllerAi;
+import forge.game.Game;
+import forge.game.GameEntity;
+import forge.game.card.Card;
+import forge.game.card.CardCollectionView;
+import forge.game.card.CardLists;
+import forge.game.card.CardView;
+import forge.game.combat.Combat;
+import forge.game.combat.CombatUtil;
+import forge.game.player.Player;
+import forge.game.spellability.SpellAbility;
+import forge.game.zone.ZoneType;
+import forge.gamemodes.match.input.Input;
+import forge.gamemodes.match.input.InputAttack;
+import forge.gamemodes.match.input.InputBlock;
+import forge.gamemodes.match.input.InputConfirm;
+import forge.gamemodes.match.input.InputConfirmMulligan;
+import forge.gamemodes.match.input.InputLockUI;
+import forge.gamemodes.match.input.InputLondonMulligan;
+import forge.gamemodes.match.input.InputPassPriority;
+import forge.gamemodes.match.input.InputPayMana;
+import forge.gamemodes.match.input.InputPlaybackControl;
+import forge.gamemodes.match.input.InputSelectEntitiesFromList;
+import forge.gamemodes.match.input.InputSelectTargets;
+import mtgpro.ponte.modelo.Defensor;
+import mtgpro.ponte.modelo.Par;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Traduz o {@code Input} aberto do Forge (o "modo clique", secao 6.1) num {@link Cardapio}:
+ * enumera o que e clicavel e guarda o clique de cada opcao. O Forge continua a unica fonte
+ * de regra: a ponte so oferece o que o proprio Input mostra, e o clique passa pelo Input.
+ *
+ * <p>Monta na thread de jogo (que esta parada em {@code awaitInput}); as acoes rodam na
+ * {@code ponte-edt}, como os cliques da tela do Forge.
+ */
+final class Entradas {
+    /** Teto da varredura de acoes jogaveis (o mesmo papel do budget do {@code AvailableActions}). */
+    private static final int TAMANHO_MAX_ROTULO = 90;
+    private static final ZoneType[] ZONAS_DE_ACAO = {
+        ZoneType.Hand, ZoneType.Battlefield, ZoneType.Flashback, ZoneType.Command,
+    };
+
+    private final Game jogo;
+    private final Player humano;
+    private final Assentos assentos;
+    private final GuiPonte gui;
+    private final Cobertura cobertura;
+
+    Entradas(Game jogo, Player humano, Assentos assentos, GuiPonte gui, Cobertura cobertura) {
+        this.jogo = jogo;
+        this.humano = humano;
+        this.assentos = assentos;
+        this.gui = gui;
+        this.cobertura = cobertura;
+    }
+
+    /** {@code null} quando o Input nao pede nada a ninguem (tela travada, playback). */
+    Cardapio montar(Input inp) {
+        if (inp == null || inp instanceof InputLockUI || inp instanceof InputPlaybackControl) {
+            return null;
+        }
+        final Cardapio c;
+        if (inp instanceof InputPassPriority p) {
+            c = prioridade(p);
+        } else if (inp instanceof InputConfirmMulligan m) {
+            c = mulligan(m);
+        } else if (inp instanceof InputLondonMulligan l) {
+            c = londres(l);
+        } else if (inp instanceof InputAttack a) {
+            c = ataque(a);
+        } else if (inp instanceof InputBlock b) {
+            c = bloqueio(b);
+        } else if (inp instanceof InputSelectTargets t) {
+            c = alvos(t);
+        } else if (inp instanceof InputPayMana pm) {
+            c = pagamento(pm);
+        } else if (inp instanceof InputSelectEntitiesFromList<?> s) {
+            c = selecao(s);
+        } else if (inp instanceof InputConfirm cf) {
+            c = confirmacao(cf);
+        } else {
+            return generico(inp);
+        }
+        cobertura.traduziu(inp.getClass().getSimpleName());
+        return c;
+    }
+
+    // -----------------------------------------------------------------------
+    // Prioridade
+    // -----------------------------------------------------------------------
+
+    private Cardapio prioridade(InputPassPriority inp) {
+        final Cardapio c = new Cardapio("Sua vez de agir", "priority");
+        c.padrao = c.add("Passar", () -> {
+            inp.passPriority();
+            return true;
+        });
+        final Set<String> vistosNaMao = new HashSet<>();
+        for (SpellAbility sa : jogaveis()) {
+            final Card carta = sa.getHostCard();
+            final String rotulo = rotuloDeAcao(sa);
+            // Quatro Mountains na mao sao uma opcao so (a mesma dobra de human.rs::dobrar_opcoes).
+            if (carta.isInZone(ZoneType.Hand) && !vistosNaMao.add(rotulo)) {
+                continue;
+            }
+            c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> inp.selectAbility(sa));
+        }
+        return c;
+    }
+
+    /**
+     * O que o humano pode fazer agora, fora habilidade de mana pura (mesma decisao de
+     * {@code human.rs::cardapio_so_mana}). Mesmo criterio do {@code AvailableActions} do Forge:
+     * jogavel, pagavel e com alvo possivel, avaliado sob um controlador de IA para que custo
+     * com X nao abra pergunta no meio da varredura.
+     */
+    private List<SpellAbility> jogaveis() {
+        final List<SpellAbility> out = new ArrayList<>();
+        humano.runWithController(() -> {
+            for (ZoneType z : ZONAS_DE_ACAO) {
+                for (Card carta : humano.getCardsIn(z)) {
+                    for (SpellAbility sa : carta.getAllPossibleAbilities(humano, true)) {
+                        if (sa.isManaAbility()) {
+                            continue;
+                        }
+                        final boolean pagavel = sa.getPayCosts() == null || !sa.getPayCosts().hasManaCost()
+                                || ComputerUtilMana.canPayManaCost(sa, humano, 0, false);
+                        if (pagavel && ComputerUtilAbility.isFullyTargetable(sa)) {
+                            out.add(sa);
+                        }
+                    }
+                }
+            }
+        }, new PlayerControllerAi(jogo, humano, humano.getOriginalLobbyPlayer()));
+        return out;
+    }
+
+    private String rotuloDeAcao(SpellAbility sa) {
+        final String nome = sa.getHostCard().getName();
+        if (sa.isLandAbility()) {
+            return "Jogar " + nome;
+        }
+        if (sa.isSpell()) {
+            final boolean variante = sa.getHostCard().getAllPossibleAbilities(humano, false).stream()
+                    .filter(SpellAbility::isSpell).count() > 1;
+            return variante ? "Conjurar " + nome + ": " + curto(sa.toString()) : "Conjurar " + nome;
+        }
+        return "Ativar " + nome + ": " + curto(sa.toString());
+    }
+
+    // -----------------------------------------------------------------------
+    // Mulligan
+    // -----------------------------------------------------------------------
+
+    private Cardapio mulligan(InputConfirmMulligan inp) {
+        final Cardapio c = new Cardapio("Ficar com esta mão?", "mulligan");
+        c.padrao = c.add("Ficar com a mão", ids(humano.getCardsIn(ZoneType.Hand)), List.of(), () -> {
+            inp.selectButtonOK();
+            return true;
+        });
+        c.add("Mulligan", () -> {
+            inp.selectButtonCancel();
+            return true;
+        });
+        return c;
+    }
+
+    /**
+     * Londres incremental (secao 6.3): uma opcao por carta da mao; ao chegar em N a ponte
+     * aperta OK sozinha. "Escolher automaticamente" e o botao Auto do Forge e o padrao seguro.
+     */
+    private Cardapio londres(InputLondonMulligan inp) {
+        final int devolver = Campos.inteiro(inp, "toReturn", -1);
+        final CardCollectionView escolhidas = inp.getSelectedCards();
+        final int faltam = devolver - escolhidas.size();
+        final Cardapio c = new Cardapio("Devolver " + devolver + " carta(s) ao fundo do deck", "pickMany");
+        final Set<String> vistos = new HashSet<>();
+        for (Card carta : humano.getCardsIn(ZoneType.Hand)) {
+            final boolean ja = escolhidas.contains(carta);
+            final String rotulo = ja ? "Manter " + carta.getName() + " na mão"
+                    : "Devolver " + carta.getName() + " ao fundo (" + (escolhidas.size() + 1) + " de " + devolver + ")";
+            if ((!ja && faltam <= 0) || !vistos.add(rotulo)) {
+                continue;
+            }
+            c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> {
+                final boolean ok = inp.selectCard(carta, null, null);
+                if (ok && devolver >= 0 && inp.getSelectedCards().size() == devolver) {
+                    inp.selectButtonOK();
+                }
+                return ok;
+            });
+        }
+        if (faltam <= 0) {
+            c.add("Concluir", () -> {
+                inp.selectButtonOK();
+                return true;
+            });
+        }
+        c.padrao = c.add("Escolher automaticamente", () -> {
+            inp.selectButtonCancel();
+            return true;
+        });
+        return c;
+    }
+
+    // -----------------------------------------------------------------------
+    // Combate
+    // -----------------------------------------------------------------------
+
+    private Cardapio ataque(InputAttack inp) {
+        final Combat combate = combateDe(inp);
+        final Cardapio c = new Cardapio("Declarar atacantes", "attack");
+        c.padrao = c.add("Não atacar", () -> {
+            recolherAtacantes(inp, combate);
+            inp.selectButtonOK();
+            return true;
+        });
+        if (combate == null) {
+            return c;
+        }
+        final List<GameEntity> defensores = new ArrayList<>(combate.getDefenders());
+        final List<Card> aptas = new ArrayList<>();
+        for (Card cr : humano.getCreaturesInPlay()) {
+            for (GameEntity d : defensores) {
+                if (CombatUtil.canAttack(cr, d)) {
+                    aptas.add(cr);
+                    break;
+                }
+            }
+        }
+        if (aptas.isEmpty()) {
+            return c;
+        }
+        c.add("Atacar com tudo", ids(aptas), List.of(), () -> {
+            recolherAtacantes(inp, combate);
+            inp.selectButtonCancel(); // sem atacante declarado, o Cancel do Forge e o "Alpha Strike"
+            inp.selectButtonOK();
+            return true;
+        });
+        final GameEntity primeiro = defensores.isEmpty() ? null : defensores.get(0);
+        for (GameEntity d : defensores) {
+            for (Card cr : aptas) {
+                if (!CombatUtil.canAttack(cr, d)) {
+                    continue;
+                }
+                final String rotulo = d == primeiro ? "Atacar com " + nome(cr)
+                        : "Atacar " + nomeDe(d) + " com " + nome(cr);
+                c.add(rotulo, List.of((long) cr.getId()), List.of(), () -> {
+                    recolherAtacantes(inp, combate);
+                    escolherDefensor(inp, d);
+                    final boolean ok = inp.selectCard(cr, null, null);
+                    inp.selectButtonOK();
+                    return ok;
+                });
+            }
+        }
+        c.formaDosPares = Perguntas.Forma.ATAQUE;
+        c.pares = cmd -> atacarPorPares(inp, combate, (Comando.Ataque) cmd);
+        return c;
+    }
+
+    /** Reencena os cliques par a par (secao 6.3): defensor, atacante; confere; OK ou desfaz. */
+    private String atacarPorPares(InputAttack inp, Combat combate, Comando.Ataque a) {
+        recolherAtacantes(inp, combate);
+        for (Par<Long, Defensor> par : a.pares()) {
+            final Card cr = jogo.findById(par.primeiro().intValue());
+            final GameEntity d = entidade(par.segundo());
+            if (cr == null || !cr.getController().equals(humano) || !cr.isInZone(ZoneType.Battlefield)) {
+                recolherAtacantes(inp, combate);
+                return "objeto " + par.primeiro() + " não é uma criatura sua no campo";
+            }
+            if (d == null || !combate.getDefenders().contains(d)) {
+                recolherAtacantes(inp, combate);
+                return "defensor inválido para " + nome(cr);
+            }
+            escolherDefensor(inp, d);
+            inp.selectCard(cr, null, null);
+            if (!combate.isAttacking(cr, d)) {
+                recolherAtacantes(inp, combate);
+                return nome(cr) + " não pode atacar " + nomeDe(d);
+            }
+        }
+        if (!CombatUtil.validateAttackers(combate)) {
+            recolherAtacantes(inp, combate);
+            return "ataque inválido: algum requisito ou restrição de ataque não foi cumprido";
+        }
+        inp.selectButtonOK();
+        return null;
+    }
+
+    private static void recolherAtacantes(InputAttack inp, Combat combate) {
+        if (combate != null && !combate.getAttackers().isEmpty()) {
+            inp.selectButtonCancel(); // com atacante declarado, o Cancel do Forge e o "Call Back"
+        }
+    }
+
+    private static void escolherDefensor(InputAttack inp, GameEntity d) {
+        if (d instanceof Player p) {
+            inp.selectPlayer(p, null);
+        } else if (d instanceof Card pw) {
+            inp.selectCard(pw, null, null);
+        }
+    }
+
+    private Cardapio bloqueio(InputBlock inp) {
+        final Combat combate = combateDe(inp);
+        final Player defensor = Campos.ler(inp, "defender", Player.class) == null
+                ? humano : Campos.ler(inp, "defender", Player.class);
+        final Cardapio c = new Cardapio("Declarar bloqueadores", "block");
+        c.padrao = c.add("Não bloquear", () -> {
+            soltarBloqueadores(combate, defensor);
+            inp.selectButtonOK();
+            return true;
+        });
+        if (combate == null) {
+            return c;
+        }
+        soltarBloqueadores(combate, defensor);
+        for (Card at : combate.getAttackers()) {
+            for (Card bl : defensor.getCreaturesInPlay()) {
+                if (!CombatUtil.canBlock(at, bl, combate)) {
+                    continue;
+                }
+                c.add("Bloquear " + nome(at) + " com " + nome(bl), List.of((long) bl.getId(), (long) at.getId()),
+                        List.of(), () -> {
+                            soltarBloqueadores(combate, defensor);
+                            inp.selectCard(at, null, null);
+                            final boolean ok = inp.selectCard(bl, null, null);
+                            inp.selectButtonOK();
+                            return ok;
+                        });
+            }
+        }
+        c.formaDosPares = Perguntas.Forma.BLOQUEIO;
+        c.pares = cmd -> bloquearPorPares(inp, combate, defensor, (Comando.Bloqueio) cmd);
+        return c;
+    }
+
+    private String bloquearPorPares(InputBlock inp, Combat combate, Player defensor, Comando.Bloqueio b) {
+        soltarBloqueadores(combate, defensor);
+        for (Par<Long, Long> par : b.pares()) {
+            final Card bl = jogo.findById(par.primeiro().intValue());
+            final Card at = jogo.findById(par.segundo().intValue());
+            if (bl == null || !bl.getController().equals(defensor) || !bl.isInZone(ZoneType.Battlefield)) {
+                soltarBloqueadores(combate, defensor);
+                return "objeto " + par.primeiro() + " não é uma criatura sua no campo";
+            }
+            if (at == null || !combate.isAttacking(at)) {
+                soltarBloqueadores(combate, defensor);
+                return "objeto " + par.segundo() + " não está atacando";
+            }
+            inp.selectCard(at, null, null);
+            inp.selectCard(bl, null, null);
+            if (!combate.isBlocking(bl, at)) {
+                soltarBloqueadores(combate, defensor);
+                return nome(bl) + " não pode bloquear " + nome(at);
+            }
+        }
+        final String erro = CombatUtil.validateBlocks(combate, defensor);
+        if (erro != null) {
+            soltarBloqueadores(combate, defensor);
+            return "bloqueio inválido: " + erro;
+        }
+        inp.selectButtonOK();
+        return null;
+    }
+
+    private static void soltarBloqueadores(Combat combate, Player defensor) {
+        if (combate == null) {
+            return;
+        }
+        for (Card b : new ArrayList<>(CardLists.filterControlledBy(combate.getAllBlockers(), defensor))) {
+            combate.removeFromCombat(b);
+        }
+    }
+
+    private Combat combateDe(Input inp) {
+        final Combat c = Campos.ler(inp, "combat", Combat.class);
+        return c != null ? c : jogo.getCombat();
+    }
+
+    // -----------------------------------------------------------------------
+    // Alvos, pagamento, selecao, confirmacao
+    // -----------------------------------------------------------------------
+
+    private Cardapio alvos(InputSelectTargets inp) {
+        final SpellAbility sa = Campos.ler(inp, "sa", SpellAbility.class);
+        final Cardapio c = new Cardapio(gui.ultimoPrompt(), "targets");
+        final Set<Card> marcados = new HashSet<>();
+        if (sa != null) {
+            marcados.addAll(sa.getTargets().getTargetCards());
+        }
+        for (CardView cv : gui.selecionaveis()) {
+            final Card carta = jogo.findByView(cv);
+            if (carta == null) {
+                continue;
+            }
+            final String rotulo = (marcados.contains(carta) ? "Remover alvo: " : "Alvo: ") + nome(carta);
+            c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> {
+                inp.selectCard(carta, null, null);
+                return true; // alvo recusado fica na mensagem do Forge e a pergunta volta
+            });
+        }
+        if (sa != null) {
+            for (Player p : jogo.getPlayers()) {
+                if (sa.canTarget(p)) {
+                    c.add("Alvo: " + nomeDe(p), List.of(), List.of(assento(p)), () -> {
+                        inp.selectPlayer(p, null);
+                        return true;
+                    });
+                }
+            }
+        }
+        botoes(c, inp, "Concluir", "Cancelar");
+        return c;
+    }
+
+    private Cardapio pagamento(InputPayMana inp) {
+        final Cardapio c = new Cardapio(gui.ultimoPrompt(), "payMana");
+        final GuiPonte.Botoes b = gui.botoes();
+        int cancelar = -1;
+        if (b.habilitado1()) {
+            final int auto = c.add("Pagar automaticamente", () -> {
+                inp.selectButtonOK();
+                return true;
+            });
+            c.assincronas.add(auto);
+            c.padrao = auto;
+        }
+        if (b.habilitado2()) {
+            cancelar = c.add("Cancelar", () -> {
+                inp.selectButtonCancel();
+                return true;
+            });
+            c.padrao = cancelar;
+        }
+        if (c.vazio()) {
+            // Sem Auto (custo que a IA nao sabe pagar) e sem Cancel: pagamento manual e Fase 3.
+            avisarSemTraducao("pagamento manual de mana",
+                    "o Forge pediu pagamento manual de mana, que a ponte ainda nao traduz; cancelei");
+            c.padrao = c.add("Cancelar", () -> {
+                inp.selectButtonCancel();
+                return true;
+            });
+        }
+        return c;
+    }
+
+    private Cardapio selecao(InputSelectEntitiesFromList<?> inp) {
+        final int max = Campos.inteiro(inp, "max", 1);
+        final Collection<?> escolhidas = inp.getSelected();
+        final Cardapio c = new Cardapio(gui.ultimoPrompt(), max > 1 ? "pickMany" : "pickOne");
+        for (Object v : inp.getValidChoices()) {
+            final boolean ja = escolhidas.contains(v);
+            if (v instanceof Card carta) {
+                c.add((ja ? "Desmarcar " : "") + nome(carta), List.of((long) carta.getId()), List.of(),
+                        () -> inp.selectCard(carta, null, null));
+            } else if (v instanceof Player p) {
+                c.add((ja ? "Desmarcar " : "") + nomeDe(p), List.of(), List.of(assento(p)), () -> {
+                    inp.selectPlayer(p, null);
+                    return true;
+                });
+            }
+        }
+        botoes(c, inp, "Concluir (" + escolhidas.size() + " selecionados)", "Cancelar");
+        return c;
+    }
+
+    private Cardapio confirmacao(InputConfirm inp) {
+        final Cardapio c = new Cardapio(gui.ultimoPrompt(), "confirm");
+        final GuiPonte.Botoes b = gui.botoes();
+        botoes(c, inp, b.rotulo1(), b.rotulo2());
+        return c;
+    }
+
+    /**
+     * Input que a ponte ainda nao conhece pelo nome: oferece o que ele publicou (cartas
+     * selecionaveis e botoes habilitados) e registra a lacuna na {@link Cobertura}.
+     */
+    private Cardapio generico(Input inp) {
+        final String nomeDoInput = inp.getClass().getSimpleName();
+        avisarSemTraducao("Input " + nomeDoInput, "o Forge pediu " + nomeDoInput
+                + ", que a ponte traduz so pelo generico (cartas selecionaveis e botoes)");
+        final List<CardView> sel = gui.selecionaveis();
+        final Cardapio c = new Cardapio(gui.ultimoPrompt(), sel.isEmpty() ? "confirm" : "pickOne");
+        for (CardView cv : sel) {
+            final Card carta = jogo.findByView(cv);
+            if (carta != null) {
+                c.add(nome(carta), List.of((long) carta.getId()), List.of(), () -> inp.selectCard(carta, null, null));
+            }
+        }
+        final GuiPonte.Botoes b = gui.botoes();
+        botoes(c, inp, b.rotulo1(), b.rotulo2());
+        if (c.vazio()) {
+            c.padrao = c.add("Continuar", () -> {
+                inp.selectButtonOK();
+                return true;
+            });
+        }
+        return c;
+    }
+
+    /**
+     * Os dois botoes do Forge, so os habilitados, com o rotulo dado. Padrao seguro: o
+     * segundo (Cancelar/Nao) quando existe; senao o primeiro.
+     */
+    private void botoes(Cardapio c, Input inp, String rotulo1, String rotulo2) {
+        final GuiPonte.Botoes b = gui.botoes();
+        int padrao = -1;
+        if (b.habilitado1()) {
+            padrao = c.add(vazioOu(rotulo1, "OK"), () -> {
+                inp.selectButtonOK();
+                return true;
+            });
+        }
+        if (b.habilitado2()) {
+            padrao = c.add(vazioOu(rotulo2, "Cancelar"), () -> {
+                inp.selectButtonCancel();
+                return true;
+            });
+        }
+        c.padrao = Math.max(padrao, 0);
+    }
+
+    private void avisarSemTraducao(String primitiva, String mensagem) {
+        if (cobertura.naoTraduziu(primitiva)) {
+            gui.avisar(mensagem);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Nomes e ids
+    // -----------------------------------------------------------------------
+
+    private String nome(Card c) {
+        if (c.isFaceDown() && !humano.equals(c.getController())) {
+            return "carta virada para baixo";
+        }
+        return c.getName();
+    }
+
+    private String nomeDe(GameEntity e) {
+        if (e instanceof Player p) {
+            final int a = assento(p);
+            return a >= 0 && a < assentos.nomes().size() ? assentos.nomes().get(a) : p.getName();
+        }
+        return e instanceof Card c ? nome(c) : String.valueOf(e);
+    }
+
+    private int assento(Player p) {
+        return assentos.de(p.getView());
+    }
+
+    private GameEntity entidade(Defensor d) {
+        if (d.tipo() == Defensor.Tipo.Player) {
+            for (Player p : jogo.getPlayers()) {
+                if (assento(p) == d.id()) {
+                    return p;
+                }
+            }
+            return null;
+        }
+        return jogo.findById((int) d.id());
+    }
+
+    private static List<Long> ids(Iterable<Card> cartas) {
+        final List<Long> out = new ArrayList<>();
+        for (Card c : cartas) {
+            out.add((long) c.getId());
+        }
+        return out;
+    }
+
+    private static String vazioOu(String s, String padrao) {
+        return s == null || s.isBlank() ? padrao : s;
+    }
+
+    static String curto(String s) {
+        final String limpo = s == null ? "" : s.replace('\n', ' ').trim();
+        return limpo.length() <= TAMANHO_MAX_ROTULO ? limpo : limpo.substring(0, TAMANHO_MAX_ROTULO - 1) + "…";
+    }
+}

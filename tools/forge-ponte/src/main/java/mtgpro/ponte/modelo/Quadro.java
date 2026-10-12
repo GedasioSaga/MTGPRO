@@ -44,4 +44,42 @@ public final class Quadro {
             this("error", message);
         }
     }
+
+    /**
+     * {@code start} recusado por carta que o Forge nao conhece. Mesmo {@code type} de
+     * {@link Erro} (o Rust le so {@code message}); {@code unknownCards} e a lista crua,
+     * para o lobby mostrar quais cartas trocar.
+     */
+    public record ErroDeBaralho(String type, String message, List<String> unknownCards) {
+        public ErroDeBaralho(String message, List<String> unknownCards) {
+            this("error", message, List.copyOf(unknownCards));
+        }
+    }
+
+    /**
+     * Pergunta ao assento humano (secao 4.3): vira {@code ServerFrame::Choice}. {@code kind}
+     * e informativo ate a Fase 3; {@code defaultIndex} e o que a ponte escolhe sozinha
+     * quando {@code timeoutMs} estoura.
+     */
+    public record Ask(String type, long seq, int player, String prompt, String kind,
+                      List<Opcao> options, long timeoutMs, int defaultIndex) {
+        public Ask(long seq, int player, String prompt, String kind, List<Opcao> options,
+                   long timeoutMs, int defaultIndex) {
+            this("ask", seq, player, prompt, kind, List.copyOf(options), timeoutMs, defaultIndex);
+        }
+    }
+
+    /** Resposta recusada; a pergunta {@code seq} continua aberta ({@code ServerFrame::Rejected}). */
+    public record Rejeitada(String type, long seq, String message) {
+        public Rejeitada(long seq, String message) {
+            this("rejected", seq, message);
+        }
+    }
+
+    /** Aviso sem pergunta ({@code ServerFrame::Notice}): prazo estourado, primitiva sem traducao. */
+    public record Aviso(String type, int player, String message) {
+        public Aviso(int player, String message) {
+            this("notice", player, message);
+        }
+    }
 }

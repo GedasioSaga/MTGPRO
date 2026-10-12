@@ -1,0 +1,229 @@
+package mtgpro.ponte;
+
+import com.google.common.eventbus.Subscribe;
+import forge.LobbyPlayer;
+import forge.deck.Deck;
+import forge.deck.DeckSection;
+import forge.game.Game;
+import forge.game.GameEndReason;
+import forge.game.GameOutcome;
+import forge.game.GameRules;
+import forge.game.GameType;
+import forge.game.Match;
+import forge.game.event.GameEvent;
+import forge.game.event.GameEventGameOutcome;
+import forge.game.player.Player;
+import forge.game.player.RegisteredPlayer;
+import forge.gui.FThreads;
+import forge.model.FModel;
+import forge.player.GamePlayerUtil;
+import forge.player.PlayerControllerHuman;
+import forge.util.MyRandom;
+import mtgpro.ponte.PedidoDePartida.Assento;
+import mtgpro.ponte.PedidoDePartida.Linha;
+import mtgpro.ponte.modelo.Quadro;
+import mtgpro.ponte.modelo.Resultado;
+
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+/**
+ * Uma partida pedida por {@code start} (Fase 2): monta os {@code Deck} do Forge pelos nomes,
+ * liga o assento humano a uma {@link GuiPonte} e joga ate {@code done}.
+ *
+ * <p>Threads (secao 4.4): a partida roda numa thread cujo nome comeca com "Game" — o
+ * {@code ThreadUtil.isGameThread} do Forge decide por esse prefixo se uma acao roda direto
+ * ou vai para o pool de jogo; a {@code ponte-edt} faz os cliques; a leitora do stdin so
+ * despacha respostas.
+ */
+final class Partida {
+    static final String NOME_DA_THREAD = "Game-ponte";
+
+    private final Fio fio;
+    private final PedidoDePartida pedido;
+    private final Perguntas perguntas;
+    private final Cobertura cobertura = new Cobertura();
+    private volatile PlayerControllerHuman humano;
+
+    Partida(Fio fio, PedidoDePartida pedido, Perguntas perguntas) {
+        this.fio = fio;
+        this.pedido = pedido;
+        this.perguntas = perguntas;
+    }
+
+    /** {@code null} se o pedido pode virar partida; senao o quadro de erro a mandar. */
+    static Object recusar(PedidoDePartida p) {
+        final List<String> problemas = p.problemas();
+        if (!problemas.isEmpty()) {
+            return new Quadro.Erro("start recusado: " + String.join("; ", problemas));
+        }
+        final List<String> fora = p.desconhecidas(Partida::conhecida);
+        if (!fora.isEmpty()) {
+            return new Quadro.ErroDeBaralho("o Forge não conhece " + fora.size() + " carta(s): "
+                    + String.join(", ", fora), fora);
+        }
+        return null;
+    }
+
+    static boolean conhecida(String nome) {
+        return nome != null && !nome.isBlank() && FModel.getMagicDb().getCommonCards().getCard(nome) != null;
+    }
+
+    Cobertura cobertura() {
+        return cobertura;
+    }
+
+    /** Desistencia do humano: fecha as perguntas abertas e concede na {@code ponte-edt}, como a tela do Forge. */
+    void conceder() {
+        perguntas.encerrar();
+        final PlayerControllerHuman h = humano;
+        if (h != null) {
+            FThreads.invokeInEdtLater(h::concede);
+        }
+    }
+
+    /** Joga a partida inteira; devolve o codigo de saida (0 = terminou com resultado). */
+    int rodar() {
+        MyRandom.setRandom(new Random(pedido.semente()));
+        final GameType tipo = pedido.comandante() ? GameType.Commander : GameType.Constructed;
+        final GameRules regras = new GameRules(tipo);
+        regras.setAppliedVariants(EnumSet.of(tipo));
+
+        final List<String> nomes = new ArrayList<>();
+        final List<RegisteredPlayer> ordem = new ArrayList<>();
+        for (int i = 0; i < pedido.assentos().size(); i++) {
+            final Assento a = pedido.assentos().get(i);
+            nomes.add(a.nome());
+            final Deck d = baralho(a);
+            final RegisteredPlayer rp = pedido.comandante() ? RegisteredPlayer.forCommander(d) : new RegisteredPlayer(d);
+            rp.setPlayer(a.humano() ? jogadorHumano(a.nome()) : GamePlayerUtil.createAiPlayer(a.nome(), i, a.perfilIa()));
+            ordem.add(rp);
+        }
+        final Match partida = new Match(regras, ordem, "MTGPRO");
+
+        final long t0 = System.currentTimeMillis();
+        final Game jogo = partida.createGame();
+        final Assentos assentos = Assentos.deJogo(jogo, ordem, nomes);
+        final Tradutor tradutor = new Tradutor(assentos, observador());
+        final OuvinteDePartida ouvinte = new OuvinteDePartida(tradutor, fio, jogo.getView(), nomes);
+        jogo.subscribeToEvents(ouvinte);
+        ligarHumano(jogo, assentos, ouvinte);
+        jogo.subscribeToEvents(new FimDeJogo(this));
+
+        final ExecutorService exec = Executors.newSingleThreadExecutor(r -> new Thread(r, NOME_DA_THREAD));
+        final Future<?> f = exec.submit(() -> partida.startGame(jogo));
+        String status = "ok";
+        try {
+            f.get(pedido.prazoPartidaS(), TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            status = "prazo";
+            perguntas.encerrar();
+            f.cancel(true);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            status = "interrompido";
+        } catch (Exception e) {
+            status = "erro: " + e.getCause();
+            e.printStackTrace(System.err);
+        }
+        exec.shutdownNow();
+        perguntas.encerrar();
+        if (!jogo.isGameOver()) {
+            jogo.setGameOver(GameEndReason.Draw);
+        }
+        ouvinte.descarregar();
+        if (ouvinte.falhas() > 0 && "ok".equals(status)) {
+            status = "falhas de traducao: " + ouvinte.falhas() + " (1a: " + ouvinte.primeiraFalha() + ")";
+        }
+
+        final GameOutcome o = jogo.getOutcome();
+        final LobbyPlayer vencedor = o == null || o.isDraw() ? null : o.getWinningLobbyPlayer();
+        final Resultado resultado = o == null || o.isDraw() || o.getWinningPlayer() == null
+                ? Resultado.EMPATE : Resultado.vencedor(assentos.de(o.getWinningPlayer()));
+        fio.enviar(new Quadro.Done(resultado, jogo.getPhaseHandler().getTurn(),
+                System.currentTimeMillis() - t0, pedido.semente(),
+                vencedor == null ? null : vencedor.getName(), status));
+        System.err.println("[ponte] partida: eventos do Forge=" + ouvinte.eventosDoForge()
+                + " nossos=" + ouvinte.eventosNossos() + " quadros events=" + ouvinte.quadros()
+                + " linhas=" + fio.linhas() + " bytes=" + fio.bytes());
+        System.err.println("[ponte] cobertura: " + cobertura.resumo());
+        return "ok".equals(status) ? 0 : 1;
+    }
+
+    /** O primeiro humano usa o {@code LobbyPlayer} "da tela" do Forge ({@code isGuiPlayer()}), como no desktop. */
+    private static LobbyPlayer jogadorHumano(String nome) {
+        final LobbyPlayer lp = GamePlayerUtil.getGuiPlayer();
+        lp.setName(nome);
+        return lp;
+    }
+
+    private Observador observador() {
+        if (pedido.observador() != null) {
+            return Observador.ler(pedido.observador());
+        }
+        final List<Integer> h = pedido.humanos();
+        return h.isEmpty() ? Observador.ESPECTADOR : Observador.jogador(h.get(0));
+    }
+
+    /** O mesmo que o {@code HostedMatch.startGame} faz com a GUI de cada humano. */
+    private void ligarHumano(Game jogo, Assentos assentos, OuvinteDePartida ouvinte) {
+        for (Player p : jogo.getPlayers()) {
+            if (p.getController() instanceof PlayerControllerHuman h) {
+                final GuiPonte gui = new GuiPonte(h, jogo, p, assentos, perguntas, ouvinte::prepararPergunta, cobertura);
+                h.setGui(gui);
+                gui.setGameView(null);
+                gui.setGameView(jogo.getView());
+                gui.setOriginalGameController(p.getView(), h);
+                gui.ativar();
+                humano = h;
+            }
+        }
+        for (Player p : jogo.getPlayers()) {
+            p.updateOpponentsForView();
+        }
+    }
+
+    static Deck baralho(Assento a) {
+        final Deck d = new Deck(a.nome());
+        for (Linha l : a.principal()) {
+            d.getMain().add(l.nome(), l.quantidade());
+        }
+        for (Linha l : a.reserva()) {
+            d.getOrCreate(DeckSection.Sideboard).add(l.nome(), l.quantidade());
+        }
+        for (String c : a.comandantes()) {
+            d.getOrCreate(DeckSection.Commander).add(c, 1);
+        }
+        return d;
+    }
+
+    /**
+     * Fim de jogo solta todo Input do humano (o papel do {@code FControlGameEventHandler}
+     * do Forge, que a ponte nao usa) e encerra as perguntas abertas.
+     */
+    public static final class FimDeJogo {
+        private final Partida partida;
+
+        FimDeJogo(Partida partida) {
+            this.partida = partida;
+        }
+
+        @Subscribe
+        public void receber(GameEvent ev) {
+            if (ev instanceof GameEventGameOutcome) {
+                partida.perguntas.encerrar();
+                final PlayerControllerHuman h = partida.humano;
+                if (h != null) {
+                    h.getInputQueue().onGameOver(true);
+                }
+            }
+        }
+    }
+}

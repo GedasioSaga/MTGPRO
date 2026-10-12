@@ -1,0 +1,200 @@
+package mtgpro.ponte;
+
+import mtgpro.ponte.modelo.Opcao;
+import mtgpro.ponte.modelo.Quadro;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
+/**
+ * Perguntas abertas ao humano e o despacho das respostas por {@code seq} (secao 4.4).
+ *
+ * <p>Quem pergunta (thread de jogo ou {@code ponte-edt}) chama {@link #abrir} e bloqueia em
+ * {@link Aberta#esperar}; quem responde e SO a leitora do stdin, via {@link #entregar}, que
+ * completa o future direto — nunca passa pela {@code ponte-edt}, que pode ser justamente a
+ * thread esperando (dialogo aberto de dentro de um clique). Puro: nao toca no Forge.
+ *
+ * <p>Regras: resposta com {@code seq} que nao esta aberto e ignorada (fica no stderr);
+ * indice fora da faixa ou forma errada (ataque numa pergunta que nao e de ataque) vira
+ * {@code rejected} e a pergunta continua aberta; o prazo e calculado uma vez, na abertura,
+ * e ao estourar vale o padrao seguro com {@code notice}.
+ */
+public final class Perguntas {
+    /** De quanto em quanto tempo quem espera confere se a pergunta perdeu o sentido (fim de jogo). */
+    static final long INTERVALO_DE_CONFERENCIA_MS = 100;
+
+    public enum Forma { INDICE, ATAQUE, BLOQUEIO }
+
+    private final Consumer<Object> saida;
+    private final long prazoMs;
+    private final AtomicLong seqs = new AtomicLong();
+    private final Map<Long, Aberta> abertas = new ConcurrentHashMap<>();
+    private volatile boolean encerradas;
+
+    public Perguntas(Consumer<Object> saida, long prazoMs) {
+        this.saida = saida;
+        this.prazoMs = prazoMs;
+    }
+
+    public long prazoMs() {
+        return prazoMs;
+    }
+
+    /** Abre a pergunta e emite o {@code ask}. {@code padrao} e o indice do padrao seguro. */
+    public Aberta abrir(int jogador, String prompt, String tipo, List<Opcao> opcoes, int padrao, Forma... extras) {
+        final long seq = seqs.incrementAndGet();
+        final Aberta a = new Aberta(seq, jogador, tipo, opcoes, padrao, extras);
+        abertas.put(seq, a);
+        if (encerradas) {
+            a.futuro.complete(null); // ninguem mais responde: nao adianta perguntar
+        } else {
+            saida.accept(new Quadro.Ask(seq, jogador, prompt, tipo, opcoes, prazoMs, padrao));
+        }
+        return a;
+    }
+
+    public void avisar(int jogador, String mensagem) {
+        saida.accept(new Quadro.Aviso(jogador, mensagem));
+    }
+
+    /** Chamado pela leitora do stdin. Nunca bloqueia. */
+    public void entregar(Comando c) {
+        final long seq = Comando.seqDe(c);
+        final Aberta a = abertas.get(seq);
+        if (a == null) {
+            System.err.println("[ponte] resposta para seq " + seq + " ignorada: nao ha pergunta aberta com esse numero");
+            return;
+        }
+        if (c instanceof Comando.Resposta r) {
+            if (r.indice() < 0 || r.indice() >= a.opcoes.size()) {
+                saida.accept(new Quadro.Rejeitada(seq, "indice " + r.indice() + " fora da faixa 0.." + (a.opcoes.size() - 1)));
+                return;
+            }
+        } else if (c instanceof Comando.Ataque && !a.aceita(Forma.ATAQUE)) {
+            saida.accept(new Quadro.Rejeitada(seq, "esta pergunta nao e de ataque"));
+            return;
+        } else if (c instanceof Comando.Bloqueio && !a.aceita(Forma.BLOQUEIO)) {
+            saida.accept(new Quadro.Rejeitada(seq, "esta pergunta nao e de bloqueio"));
+            return;
+        }
+        a.futuro.complete(c);
+    }
+
+    /**
+     * Conceder, EOF ou fim de jogo: toda pergunta aberta (e toda que abrir depois) devolve
+     * {@code null} na hora, e cada quem espera aplica o proprio padrao sem esperar o prazo.
+     */
+    public void encerrar() {
+        encerradas = true;
+        for (Aberta a : abertas.values()) {
+            a.futuro.complete(null);
+        }
+    }
+
+    public boolean encerradas() {
+        return encerradas;
+    }
+
+    public int quantasAbertas() {
+        return abertas.size();
+    }
+
+    /** Uma pergunta em aberto. */
+    public final class Aberta {
+        final long seq;
+        final int jogador;
+        final String tipo;
+        final List<Opcao> opcoes;
+        final int padrao;
+        private final Forma[] extras;
+        private final long prazoFinal;
+        private volatile CompletableFuture<Comando> futuro = new CompletableFuture<>();
+        private volatile boolean estourou;
+
+        private Aberta(long seq, int jogador, String tipo, List<Opcao> opcoes, int padrao, Forma[] extras) {
+            this.seq = seq;
+            this.jogador = jogador;
+            this.tipo = tipo;
+            this.opcoes = List.copyOf(opcoes);
+            this.padrao = padrao;
+            this.extras = extras.clone();
+            this.prazoFinal = System.currentTimeMillis() + prazoMs;
+        }
+
+        public long seq() {
+            return seq;
+        }
+
+        public String tipo() {
+            return tipo;
+        }
+
+        public List<Opcao> opcoes() {
+            return opcoes;
+        }
+
+        /** O prazo acabou e a resposta foi o padrao. */
+        public boolean estourou() {
+            return estourou;
+        }
+
+        boolean aceita(Forma f) {
+            for (Forma x : extras) {
+                if (x == f) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Bloqueia ate a resposta. Devolve o comando recebido; no prazo estourado, a
+         * {@link Comando.Resposta} com o padrao (e emite {@code notice}); {@code null} se
+         * {@code desistir} virar verdade (a pergunta perdeu o sentido) ou se as perguntas
+         * foram encerradas.
+         */
+        public Comando esperar(BooleanSupplier desistir) throws InterruptedException {
+            while (true) {
+                if (encerradas || desistir.getAsBoolean()) {
+                    return null;
+                }
+                final long resta = prazoFinal - System.currentTimeMillis();
+                if (resta <= 0) {
+                    estourou = true;
+                    final Opcao o = opcoes.isEmpty() ? null : opcoes.get(Math.max(0, Math.min(padrao, opcoes.size() - 1)));
+                    avisar(jogador, "O prazo de resposta acabou; a ponte escolheu sozinha: "
+                            + (o == null ? "nada" : o.label()) + ".");
+                    return new Comando.Resposta(seq, o == null ? 0 : o.index());
+                }
+                try {
+                    return futuro.get(Math.min(resta, INTERVALO_DE_CONFERENCIA_MS), TimeUnit.MILLISECONDS);
+                } catch (TimeoutException e) {
+                    // confere desistir/encerradas e o prazo na proxima volta
+                } catch (ExecutionException e) {
+                    throw new IllegalStateException("future de resposta falhou", e);
+                }
+            }
+        }
+
+        /** Recusa a resposta recebida e mantem a pergunta aberta, com o mesmo seq e o mesmo prazo. */
+        public void rejeitar(String motivo) {
+            futuro = new CompletableFuture<>();
+            if (encerradas) {
+                futuro.complete(null);
+            }
+            saida.accept(new Quadro.Rejeitada(seq, motivo));
+        }
+
+        public void fechar() {
+            abertas.remove(seq);
+        }
+    }
+}

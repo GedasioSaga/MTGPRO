@@ -1,0 +1,305 @@
+package mtgpro.ponte;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import mtgpro.ponte.modelo.Opcao;
+import mtgpro.ponte.modelo.Quadro;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+
+/**
+ * {@code --roteiro ARQUIVO}: um humano simulado joga uma partida inteira contra a IA do
+ * Forge, sem o Rust. Faz o papel do lado Rust: le cada {@code ask} que sai no fio, decide
+ * por regras e devolve a resposta como LINHA JSON pelo mesmo caminho da leitora do stdin
+ * ({@link Comando#ler} e {@link Sessao#receber}), numa thread propria.
+ *
+ * <p>Arquivo (JSONL): a 1a linha e o {@code start}; as outras sao regras, na ordem de
+ * preferencia: {@code {"kind":"priority","prefer":["Jogar ","Conjurar ","Passar"],"times":-1}}.
+ * {@code prefer} casa por prefixo do rotulo, ou um destes: {@code @primeira}, {@code @padrao},
+ * {@code @alvoOponente} (opcao cujo {@code players} tem outro assento), {@code @pares}
+ * (ataque/bloqueio par a par em vez de indice). {@code times} = quantas vezes a regra vale
+ * (-1 ou ausente = sempre). Sem regra que case: o padrao seguro da propria pergunta.
+ *
+ * <p>Sai 0 se a partida terminou ({@code done} com status ok) E o roteiro exercitou mulligan,
+ * terreno, conjurar, atacar, bloquear e alvo; 3 se faltou exercitar algo.
+ */
+final class Roteiro {
+    static final int SAIDA_NAO_EXERCITOU = 3;
+    static final List<String> EXIGIDOS = List.of("mulligan", "londres", "terreno", "conjurar", "atacar", "bloquear", "alvo");
+
+    private record Regra(String kind, List<String> prefer, int[] vezes) { }
+
+    private final List<Regra> regras = new ArrayList<>();
+    private final BlockingQueue<Object> fila = new LinkedBlockingQueue<>();
+    private final Map<Long, Quadro.Ask> perguntas = new ConcurrentHashMap<>();
+    private final Map<String, Integer> asksPorTipo = new TreeMap<>();
+    private final Map<String, Integer> exercitado = new LinkedHashMap<>();
+    private final Set<Long> jaRecusadas = new HashSet<>();
+    private int recusas;
+    private int avisos;
+
+    private Roteiro() {
+        for (String e : EXIGIDOS) {
+            exercitado.put(e, 0);
+        }
+    }
+
+    static int rodar(Fio fio, Path arquivo) {
+        final List<String> linhas;
+        try {
+            linhas = Files.readAllLines(arquivo, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            fio.enviar(new Quadro.Erro("nao consegui ler o roteiro " + arquivo + ": " + e.getMessage()));
+            return 2;
+        }
+        final List<String> uteis = new ArrayList<>();
+        for (String l : linhas) {
+            if (!l.isBlank() && !l.trim().startsWith("//")) {
+                uteis.add(l);
+            }
+        }
+        if (uteis.isEmpty()) {
+            fio.enviar(new Quadro.Erro("roteiro vazio: a 1a linha tem de ser o start"));
+            return 2;
+        }
+        final Roteiro r = new Roteiro();
+        for (String l : uteis.subList(1, uteis.size())) {
+            r.regras.add(regra(JsonParser.parseString(l).getAsJsonObject()));
+        }
+        final int[] codigo = {1};
+        final CountDownLatch fim = new CountDownLatch(1);
+        final Sessao sessao = new Sessao(fio, c -> {
+            codigo[0] = c;
+            fim.countDown();
+        });
+        fio.aoEnviar(q -> {
+            if (q instanceof Quadro.Ask || q instanceof Quadro.Rejeitada || q instanceof Quadro.Aviso
+                    || q instanceof Quadro.Done || q instanceof Quadro.Erro || q instanceof Quadro.ErroDeBaralho) {
+                r.fila.offer(q);
+            }
+        });
+        final Thread humano = new Thread(() -> r.responder(sessao), "roteiro");
+        humano.setDaemon(true);
+        humano.start();
+        sessao.receber(Comando.ler(uteis.get(0)));
+        if (sessao.partida() == null) {
+            return 2; // start recusado: o error ja saiu no fio
+        }
+        try {
+            fim.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        fio.aoEnviar(null);
+        System.err.println("[roteiro] asks por tipo: " + r.asksPorTipo + " recusas=" + r.recusas + " avisos=" + r.avisos);
+        System.err.println("[roteiro] exercitado: " + r.exercitado);
+        final List<String> faltou = new ArrayList<>();
+        r.exercitado.forEach((k, v) -> {
+            if (v == 0) {
+                faltou.add(k);
+            }
+        });
+        if (!faltou.isEmpty()) {
+            System.err.println("[roteiro] NAO exercitou: " + faltou);
+            return codigo[0] == 0 ? SAIDA_NAO_EXERCITOU : codigo[0];
+        }
+        return codigo[0];
+    }
+
+    private static Regra regra(JsonObject o) {
+        final List<String> prefer = new ArrayList<>();
+        final JsonElement p = o.get("prefer");
+        if (p != null && p.isJsonArray()) {
+            for (JsonElement e : (JsonArray) p) {
+                prefer.add(e.getAsString());
+            }
+        } else if (p != null) {
+            prefer.add(p.getAsString());
+        }
+        final int vezes = o.has("times") ? o.get("times").getAsInt() : -1;
+        return new Regra(o.has("kind") ? o.get("kind").getAsString() : "*", prefer, new int[] {vezes});
+    }
+
+    /** O "lado Rust": uma thread que le o fio e responde por linha JSON. */
+    private void responder(Sessao sessao) {
+        try {
+            while (true) {
+                final Object q = fila.take();
+                if (q instanceof Quadro.Done || q instanceof Quadro.Erro || q instanceof Quadro.ErroDeBaralho) {
+                    return;
+                }
+                if (q instanceof Quadro.Aviso) {
+                    avisos++;
+                    continue;
+                }
+                if (q instanceof Quadro.Rejeitada rj) {
+                    recusas++;
+                    final Quadro.Ask a = perguntas.get(rj.seq());
+                    System.err.println("[roteiro] recusada seq " + rj.seq() + ": " + rj.message());
+                    if (a != null && jaRecusadas.add(rj.seq())) {
+                        sessao.receber(Comando.ler(resposta(a.seq(), a.defaultIndex())));
+                    }
+                    continue;
+                }
+                final Quadro.Ask a = (Quadro.Ask) q;
+                perguntas.put(a.seq(), a);
+                asksPorTipo.merge(a.kind(), 1, Integer::sum);
+                sessao.receber(Comando.ler(decidir(a)));
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** A linha JSON da resposta, como o Rust escreveria. */
+    String decidir(Quadro.Ask a) {
+        for (Regra r : regras) {
+            if (!("*".equals(r.kind()) || r.kind().equals(a.kind())) || r.vezes()[0] == 0) {
+                continue;
+            }
+            for (String p : r.prefer()) {
+                final String linha = aplicar(p, a);
+                if (linha != null) {
+                    if (r.vezes()[0] > 0) {
+                        r.vezes()[0]--;
+                    }
+                    return linha;
+                }
+            }
+        }
+        anotar(a, a.options().get(Math.max(0, Math.min(a.defaultIndex(), a.options().size() - 1))));
+        return resposta(a.seq(), a.defaultIndex());
+    }
+
+    private String aplicar(String p, Quadro.Ask a) {
+        switch (p) {
+            case "@primeira":
+                anotar(a, a.options().get(0));
+                return resposta(a.seq(), 0);
+            case "@padrao":
+                anotar(a, a.options().get(a.defaultIndex()));
+                return resposta(a.seq(), a.defaultIndex());
+            case "@alvoOponente":
+                for (Opcao o : a.options()) {
+                    if (o.players().stream().anyMatch(s -> s != a.player())) {
+                        anotar(a, o);
+                        return resposta(a.seq(), o.index());
+                    }
+                }
+                return null;
+            case "@pares":
+                return pares(a);
+            default:
+                for (Opcao o : a.options()) {
+                    if (o.label().startsWith(p)) {
+                        anotar(a, o);
+                        return resposta(a.seq(), o.index());
+                    }
+                }
+                return null;
+        }
+    }
+
+    /** Ataque: toda criatura que o cardapio oferece contra o defensor principal. Bloqueio: um par por bloqueador. */
+    private String pares(Quadro.Ask a) {
+        final JsonArray pares = new JsonArray();
+        final int oponente = a.player() == 0 ? 1 : 0;
+        if ("attack".equals(a.kind())) {
+            for (Opcao o : a.options()) {
+                if (o.label().startsWith("Atacar com ") && !o.label().equals("Atacar com tudo") && o.objects().size() == 1) {
+                    final JsonArray par = new JsonArray();
+                    par.add(o.objects().get(0));
+                    final JsonObject d = new JsonObject();
+                    d.addProperty("Player", oponente);
+                    par.add(d);
+                    pares.add(par);
+                }
+            }
+            if (pares.isEmpty()) {
+                return null;
+            }
+            exercitar("atacar");
+            return "{\"type\":\"attack\",\"seq\":" + a.seq() + ",\"assignments\":" + pares + "}";
+        }
+        if ("block".equals(a.kind())) {
+            final Set<Long> usados = new HashSet<>();
+            for (Opcao o : a.options()) {
+                if (o.label().startsWith("Bloquear ") && o.objects().size() == 2 && usados.add(o.objects().get(0))) {
+                    final JsonArray par = new JsonArray();
+                    par.add(o.objects().get(0));
+                    par.add(o.objects().get(1));
+                    pares.add(par);
+                }
+            }
+            if (pares.isEmpty()) {
+                return null;
+            }
+            exercitar("bloquear");
+            return "{\"type\":\"block\",\"seq\":" + a.seq() + ",\"assignments\":" + pares + "}";
+        }
+        return null;
+    }
+
+    private void anotar(Quadro.Ask a, Opcao o) {
+        final String l = o.label();
+        switch (a.kind()) {
+            case "mulligan" -> {
+                if (l.equals("Mulligan")) {
+                    exercitar("mulligan");
+                }
+            }
+            case "pickMany" -> {
+                if (l.startsWith("Devolver ")) {
+                    exercitar("londres");
+                }
+            }
+            case "priority" -> {
+                if (l.startsWith("Jogar ")) {
+                    exercitar("terreno");
+                } else if (l.startsWith("Conjurar ")) {
+                    exercitar("conjurar");
+                }
+            }
+            case "attack" -> {
+                if (l.startsWith("Atacar")) {
+                    exercitar("atacar");
+                }
+            }
+            case "block" -> {
+                if (l.startsWith("Bloquear")) {
+                    exercitar("bloquear");
+                }
+            }
+            case "targets" -> {
+                if (l.startsWith("Alvo:")) {
+                    exercitar("alvo");
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private void exercitar(String o) {
+        exercitado.merge(o, 1, Integer::sum);
+    }
+
+    static String resposta(long seq, int indice) {
+        return "{\"type\":\"answer\",\"seq\":" + seq + ",\"index\":" + indice + "}";
+    }
+}

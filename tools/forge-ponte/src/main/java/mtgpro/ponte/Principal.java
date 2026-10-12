@@ -27,10 +27,13 @@ import java.util.Properties;
  * <pre>
  *   java -Xmx768m -Djava.awt.headless=true -Dsun.stderr.encoding=UTF-8 -jar forge-ponte.jar \
  *        --assets C:/.../forge/forge-gui [--selftest] [--seed 1] [--observador espectador|onisciente|N] [--prazo 600]
+ *        [--roteiro tools/forge-ponte/roteiros/humano-vermelho-x-ia-verde.jsonl]
  * </pre>
  * stdout = o fio (JSON por linha, UTF-8, {@code '\n'}); stderr = tudo o mais, inclusive o que o
  * Forge imprime em {@code System.out}. Sobe o {@code FModel} em modo eager (a Fase 0 mediu: o
- * lazy e mais lento), emite {@code ready} e, com {@code --selftest}, joga IA x IA ate {@code done}.
+ * lazy e mais lento), emite {@code ready} e entao: com {@code --selftest}, joga IA x IA ate
+ * {@code done}; com {@code --roteiro ARQUIVO}, joga humano simulado x IA ({@link Roteiro}); sem
+ * os dois, le comandos do stdin ({@code start}, respostas) ate EOF.
  */
 public final class Principal {
     private static final int PRAZO_PADRAO_S = 600;
@@ -95,26 +98,33 @@ public final class Principal {
             System.exit(codigo);
             return;
         }
+        if (a.containsKey("roteiro")) {
+            System.exit(Roteiro.rodar(fio, Path.of(a.get("roteiro"))));
+            return;
+        }
         esperarComandos(fio, System.in);
         System.exit(0);
     }
 
     /**
-     * Sem {@code --selftest}: le o stdin ate EOF. O {@code start} (partida pedida pelo Rust)
-     * e o passo 2 da Fase 1; ate la toda linha recebe {@code error} e o EOF encerra a JVM —
-     * que e como o Rust a derruba quando a aba fecha (secao 4.3).
+     * Sem {@code --selftest}: a leitora do stdin (secao 4.4). Uma thread so le e despacha por
+     * {@code seq}; {@code start} sobe a partida em outra thread, que chama {@code System.exit}
+     * depois do {@code done}. EOF (o Rust fechou o pipe: aba fechada ou servidor morto)
+     * encerra a JVM, derrubando a thread de jogo junto (secao 4.3).
      */
     private static void esperarComandos(Fio fio, InputStream entrada) {
+        final Sessao sessao = new Sessao(fio, System::exit);
         try (BufferedReader r = new BufferedReader(new InputStreamReader(entrada, StandardCharsets.UTF_8))) {
             String linha;
             while ((linha = r.readLine()) != null) {
                 if (!linha.isBlank()) {
-                    fio.enviar(new Quadro.Erro("comando ainda nao suportado por esta versao da ponte"));
+                    sessao.receber(Comando.ler(linha));
                 }
             }
         } catch (IOException e) {
             System.err.println("[ponte] stdin fechou com erro: " + e);
         }
+        sessao.encerrar();
     }
 
     /**

@@ -7,6 +7,7 @@ import java.io.OutputStreamWriter;
 import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Consumer;
 
 /**
  * O fio para o Rust: uma mensagem JSON por linha, UTF-8, terminada em {@code '\n'}
@@ -17,9 +18,18 @@ public final class Fio {
     private final Writer saida;
     private long linhas;
     private long bytes;
+    private volatile Consumer<Object> ouvinte;
 
     public Fio(OutputStream destino) {
         this.saida = new BufferedWriter(new OutputStreamWriter(destino, StandardCharsets.UTF_8), 1 << 16);
+    }
+
+    /**
+     * Quem quer ver cada quadro depois de escrito (o {@code --roteiro} faz o papel do Rust
+     * assim). Roda dentro do lock: nao pode bloquear.
+     */
+    public void aoEnviar(Consumer<Object> ouvinte) {
+        this.ouvinte = ouvinte;
     }
 
     public synchronized void enviar(Object quadro) {
@@ -34,6 +44,10 @@ public final class Fio {
         }
         linhas++;
         bytes += texto.getBytes(StandardCharsets.UTF_8).length + 1L;
+        final Consumer<Object> o = ouvinte;
+        if (o != null) {
+            o.accept(quadro);
+        }
     }
 
     public synchronized long linhas() {
