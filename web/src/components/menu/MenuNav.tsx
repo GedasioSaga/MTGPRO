@@ -141,8 +141,18 @@ export function MenuNav({
     [focusAt],
   )
 
+  // Teclado voltou a mandar (Tab, Enter, Espaço, Esc — as setas já passam por
+  // `focusAt`): o realce larga o item sob o ponteiro e volta ao do foco, que é
+  // o que a tecla vai acionar. Só o ponteiro andando o leva de novo.
+  function soltarPonteiroPeloTeclado(): void {
+    if (hoverIndex === null) return
+    setOrigem('teclado')
+    setHoverIndex(null)
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLUListElement>): void {
     if (event.ctrlKey || event.metaKey || event.altKey) return
+    soltarPonteiroPeloTeclado()
     const last = MENU_ITEMS.length - 1
 
     switch (event.key) {
@@ -228,7 +238,13 @@ export function MenuNav({
                   tabIndex={index === focusIndex ? 0 : -1}
                   aria-labelledby={labelId}
                   aria-describedby={subId}
-                  onFocus={() => setFocusIndex(index)}
+                  onFocus={() => {
+                    setFocusIndex(index)
+                    // Foco que chega por Tab num item diferente do que está
+                    // sob o ponteiro. O clique foca o próprio item apontado,
+                    // e aí não há o que soltar.
+                    if (hoverIndex !== index) soltarPonteiroPeloTeclado()
+                  }}
                   onClick={() => activate(item)}
                 >
                   {ativo === index ? (
