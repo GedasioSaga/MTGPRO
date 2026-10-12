@@ -40,17 +40,19 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
         Some(v) => return Err(p.recusa("Secondary", format!("valor '{v}'"))),
     }
     let saida = match modo {
-        "Continuous" => Saida::Estaticas(continua(&mut p, col)?),
-        "CantAttack" | "CantBlock" | "CantAttack,CantBlock" => Saida::Estaticas(proibicao(modo, &mut p, col)?),
+        "Continuous" => Saida::Estaticas(Box::new(continua(&mut p, col)?)),
+        "CantAttack" | "CantBlock" | "CantAttack,CantBlock" => Saida::Estaticas(Box::new(proibicao(modo, &mut p, col)?)),
         "CantBlockBy" => nao_bloqueavel(&mut p, col)?,
-        "ReduceCost" | "RaiseCost" => Saida::Estaticas(custo(modo, &mut p, col)?),
+        "ReduceCost" | "RaiseCost" => Saida::Estaticas(Box::new(custo(modo, &mut p, col)?)),
         _ => return Err(Recusa::sem_regra(format!("S:{modo}")).na_linha(linha)),
     };
     let text = col.texto(p.tomar("Description"));
     p.exigir_tudo_consumido()?;
     Ok(match saida {
         Saida::Palavra(k) => vec![Ability::Keyword(k)],
-        Saida::Estaticas((affects, condition, mods)) => mods
+        Saida::Estaticas(partes) => {
+            let (affects, condition, mods) = *partes;
+            mods
             .into_iter()
             .map(|modification| {
                 Ability::Static(StaticAbility {
@@ -60,14 +62,17 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
                     text: text.clone(),
                 })
             })
-            .collect(),
+            .collect()
+        }
     })
 }
 
 type Partes = (Selector, Condition, Vec<StaticMod>);
 
+/// `Box` porque `Partes` (seletor + condição + lista) é muitas vezes maior
+/// que uma palavra-chave, e o enum teria sempre o tamanho do maior.
 enum Saida {
-    Estaticas(Partes),
+    Estaticas(Box<Partes>),
     Palavra(Keyword),
 }
 
@@ -296,7 +301,7 @@ fn nao_bloqueavel(p: &mut Params, col: &mut Coletor) -> Result<Saida, Recusa> {
         }
     };
     col.peca("S:CantBlockBy");
-    Ok(Saida::Estaticas((affects, Condition::Always, vec![m])))
+    Ok(Saida::Estaticas(Box::new((affects, Condition::Always, vec![m]))))
 }
 
 /// Quem bloqueia é sempre criatura: o tipo não restringe nada.

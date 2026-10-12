@@ -759,12 +759,17 @@ mod tests {
     }
 
     #[test]
-    fn triagem_embutida_e_legivel_e_esta_vazia_depois_do_lote_da_fase_1() {
+    fn triagem_embutida_e_legivel_e_so_tem_as_divergencias_conhecidas() {
         // As 14 divergências do lote 1 eram bugs do compilador e foram
-        // consertadas (12/10/2026): a triagem versionada só guarda o comentário.
-        // Linha nova aqui é divergência nova que ninguém consertou ainda.
+        // consertadas (12/10/2026). As da família F5 (gatilhos e estáticas,
+        // 12/10/2026) ficam: Caltrops é bug do compilador de oráculo, que a
+        // F5 não pode tocar, e Radiant Essence é script do Forge errado.
+        // Linha nova aqui é divergência nova que ninguém consertou ainda: ela
+        // só entra na lista depois de alguém olhar a carta.
         let t = Triagens::embutida().unwrap();
-        assert_eq!(t.len(), 0, "triagem com linha: confira se a carta ainda diverge");
+        let mut nomes: Vec<&str> = t.nomes().map(String::as_str).collect();
+        nomes.sort_unstable();
+        assert_eq!(nomes, vec!["caltrops", "radiant essence"], "triagem com linha nova: confira se a carta ainda diverge");
         let com = Triagens::de_texto("Lava Axe\tValid:Planeswalker\tforge-certo\t2026-10-12\tnota\n").unwrap();
         assert!(matches!(com.de("LAVA AXE"), Some((VereditoTriagem::ForgeCerto, _))), "busca normalizada");
     }

@@ -32,9 +32,12 @@ pub enum Lugar {
 
 /// Subtipos que não são de criatura e que aparecem como base em `ValidCard$`.
 /// Lista curta e explícita: subtipo fora dela recusa (`Valid:<nome>`).
+/// `Adventure` fica de fora de propósito: "Adventure spell" só existe quando a
+/// carta é lançada pela face de aventura, que é carta de duas faces (peça F6);
+/// sem ela, o filtro casaria com nada e o gatilho seria inerte em silêncio.
 const OUTROS_SUBTIPOS: &[&str] = &[
     "Plains", "Island", "Swamp", "Mountain", "Forest", "Desert", "Gate", "Cave", "Town", "Equipment", "Vehicle",
-    "Aura", "Saga", "Shrine", "Curse", "Treasure", "Food", "Clue", "Arcane", "Trap", "Lesson", "Adventure",
+    "Aura", "Saga", "Shrine", "Curse", "Treasure", "Food", "Clue", "Arcane", "Trap", "Lesson",
 ];
 
 /// Peça de toda base que é subtipo (`Sliver`, `Turtle`, `Forest`).
