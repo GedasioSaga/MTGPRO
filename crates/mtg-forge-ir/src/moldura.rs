@@ -43,9 +43,17 @@ pub fn moldura(face: &FaceForge) -> Result<MolduraForge, Recusa> {
     };
     let cores = match face.cores.as_deref() {
         Some(c) => cores(c)?,
+        // Devoid (CR 702.114a) define a característica: a carta não tem cor,
+        // qualquer que seja o custo. O Forge a aplica pela palavra-chave, sem
+        // linha `Colors:`, e o Scryfall já grava a carta sem cor.
+        None if tem_devoid(face) => ColorSet::COLORLESS,
         None => custo.colors(),
     };
     Ok(MolduraForge { nome, custo, tipo, poder, resistencia, lealdade, cores })
+}
+
+fn tem_devoid(face: &FaceForge) -> bool {
+    face.linhas.iter().any(|l| matches!(l.tipo, crate::script::TipoLinha::K) && l.valor.trim() == "Devoid")
 }
 
 /// "1 B B", "X R", "WU" (híbrido), "2R" (mono-híbrido), "BP" (phyrexiano), "no cost".
@@ -197,6 +205,17 @@ mod tests {
         assert_eq!(custo("X C S").unwrap().symbols, vec![ManaSymbol::X, ManaSymbol::Colorless, ManaSymbol::Snow]);
         assert!(custo("WW").is_err(), "híbrido da mesma cor não existe");
         assert!(custo("300").is_err(), "genérico fora de u8 recusa em vez de truncar");
+    }
+
+    #[test]
+    fn devoid_deixa_a_carta_sem_cor() {
+        let face = |extra: &str| {
+            let s = crate::script::parse_script(&format!("Name:Drone\nManaCost:1 B\nTypes:Creature Eldrazi\nPT:1/1\n{extra}"));
+            moldura(&s.faces[0]).unwrap().cores
+        };
+        assert!(face("K:Devoid\n").is_colorless());
+        assert!(!face("K:Flying\n").is_colorless(), "sem Devoid a cor vem do custo");
+        assert!(!face("").is_colorless());
     }
 
     #[test]

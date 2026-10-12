@@ -97,10 +97,11 @@ pub fn protection<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effec
 /// carta), então o efeito é `Nothing` e o alvo continua na lista da
 /// habilidade. Sem elo seguinte não há o que suportar: recusa.
 fn so_escolher_alvo<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Effect, Recusa> {
+    let valid = p.tomar("ValidTgts");
     if p.tomar("SubAbility").is_none() {
-        return Err(p.recusa("NumAtt", "sem bônus de P/T nem palavra-chave, e sem elo seguinte"));
+        return Err(sem_efeito(p, "NumAtt", "sem bônus de P/T nem palavra-chave, e sem elo seguinte"));
     }
-    if let Some(v) = p.tomar("ValidTgts") {
+    if let Some(v) = valid {
         let e = valid::alvo(v, p.tomar("TgtPrompt"), col)?;
         col.novo_alvo(e.kind, e.descricao)?;
     }
@@ -170,9 +171,19 @@ fn pt_base_e_palavras<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>, alvo: ObjRe
         efeitos.push(Effect::GrantKeywords { target: alvo, keywords, duration });
     }
     match efeitos.len() {
-        0 => Err(p.recusa("Power", "sem P/T base nem palavra-chave")),
+        0 => Err(sem_efeito(p, "Power", "sem P/T base nem palavra-chave")),
         1 => Ok(efeitos.pop().unwrap_or(Effect::Nothing)),
         _ => Ok(Effect::Sequence(efeitos)),
+    }
+}
+
+/// Recusa de um elo que não produziu efeito: se sobrou parâmetro sem ler, é
+/// ELE o motivo (`Triggers$`, `Abilities$`, `Colors$`...), e não a falta de
+/// bônus — assim o ranking aponta a peça que de fato falta.
+fn sem_efeito(p: &Params, sufixo: &str, motivo: &str) -> Recusa {
+    match p.exigir_tudo_consumido() {
+        Err(r) => r,
+        Ok(()) => p.recusa(sufixo, motivo),
     }
 }
 
@@ -212,7 +223,7 @@ fn bonus_e_palavras<'s>(
         efeitos.push(Effect::GrantKeywords { target: alvo, keywords, duration });
     }
     match efeitos.len() {
-        0 => Err(p.recusa("NumAtt", "sem bônus de P/T nem palavra-chave")),
+        0 => Err(sem_efeito(p, "NumAtt", "sem bônus de P/T nem palavra-chave")),
         1 => Ok(efeitos.pop().unwrap_or(Effect::Nothing)),
         _ => Ok(Effect::Sequence(efeitos)),
     }
@@ -420,9 +431,11 @@ mod tests {
 
     #[test]
     fn o_que_nao_e_pump_fiel_recusa() {
-        // Pump vazio sem elo seguinte não suporta nada.
+        // Pump vazio sem elo seguinte não suporta nada; parâmetro que sobrou é
+        // o motivo de verdade.
         assert_eq!(elo("SP$ Pump | ValidTgts$ Player").unwrap_err().peca, "API:Pump/NumAtt");
         assert_eq!(elo("SP$ Pump | ValidTgts$ Creature").unwrap_err().peca, "API:Pump/NumAtt");
+        assert_eq!(elo("SP$ Pump | ValidTgts$ Creature | CanBlockAmount$ 1").unwrap_err().peca, "API:Pump/CanBlockAmount");
         // Com efeito, o alvo tem de ser objeto.
         assert_eq!(elo("SP$ Pump | ValidTgts$ Player | NumAtt$ +1").unwrap_err().peca, "API:Pump/ValidTgts");
         assert_eq!(elo("SP$ Pump | ValidTgts$ Creature | NumAtt$ +1 | TargetMax$ 2").unwrap_err().peca, "API:Pump/TargetMax");
@@ -477,7 +490,8 @@ mod tests {
         // Virar criatura, um lado só e nada útil recusam.
         assert_eq!(elo("AB$ Animate | Defined$ Self | Power$ 3 | Toughness$ 3 | Types$ Creature").unwrap_err().peca, "API:Animate/Types");
         assert_eq!(elo("AB$ Animate | Defined$ Self | Power$ 3").unwrap_err().peca, "API:Animate/Power");
-        assert_eq!(elo("AB$ Animate | Defined$ Self | Colors$ Red").unwrap_err().peca, "API:Animate/Power");
+        assert_eq!(elo("AB$ Animate | Defined$ Self | Colors$ Red").unwrap_err().peca, "API:Animate/Colors", "a peça que falta");
+        assert_eq!(elo("AB$ Animate | Defined$ Self").unwrap_err().peca, "API:Animate/Power");
         assert_eq!(elo("AB$ Animate | Defined$ Self | Keywords$ Haste | Triggers$ T").unwrap_err().peca, "API:Animate/Triggers");
     }
 
