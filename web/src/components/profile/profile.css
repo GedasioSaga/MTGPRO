@@ -38,7 +38,7 @@
 }
 
 .perfil-conteudo > .mod-topo {
-  margin-bottom: 12px;
+  margin-bottom: 6px;
 }
 
 /* Quatro números ------------------------------------------------------- */
@@ -123,9 +123,15 @@
 
 /* Por baralho ---------------------------------------------------------- */
 
+/* A tabela vaza 8 px de cada lado: o texto alinha com o título do painel e a
+   faixa de hover da linha ainda tem respiro em volta do nome e do número. */
 .perfil-baralhos {
-  width: 100%;
-  border-collapse: collapse;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  /* `separate` e não `collapse`: no modelo colapsado a célula ignora
+     `border-radius`, e a faixa de hover sairia de quina viva. */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 14.5px;
   color: var(--mod-texto);
 }
@@ -144,13 +150,19 @@
   border-bottom: none;
 }
 
-.perfil-baralhos tbody th {
-  padding-left: 0;
-}
-
+/* Quina redonda só na faixa de hover: parada, ela entortaria a ponta da
+   régua entre as linhas. */
 @media (hover: hover) and (pointer: fine) {
   .perfil-baralhos tbody tr:hover > * {
     background-color: var(--mod-vidro);
+  }
+
+  .perfil-baralhos tbody tr:hover > :first-child {
+    border-radius: var(--mod-raio-seletor-item) 0 0 var(--mod-raio-seletor-item);
+  }
+
+  .perfil-baralhos tbody tr:hover > :last-child {
+    border-radius: 0 var(--mod-raio-seletor-item) var(--mod-raio-seletor-item) 0;
   }
 }
 
@@ -370,11 +382,13 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   min-height: 28px;
-  padding: 0 10px;
+  padding: 3px 10px;
   border: 1px solid var(--mod-borda);
   border-radius: var(--mod-raio-seletor-item);
   background-color: var(--mod-vidro-forte);
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.2;
