@@ -1,0 +1,11 @@
+{
+  "type": "done",
+  "outcome": {
+    "Winner": 1
+  },
+  "turns": 32,
+  "durationMs": 7016,
+  "seed": 1,
+  "winner": "Verde Robusto",
+  "status": "ok"
+}

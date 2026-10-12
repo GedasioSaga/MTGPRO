@@ -58,3 +58,6 @@ tools/olho/
 # Material visual de terceiro largado na raiz.
 "Nova pasta"/
 Nova pasta/
+
+# Build da ponte Java do Forge (jar de 26 MB). Ja cai em `target/`; explicito por clareza.
+tools/forge-ponte/target/

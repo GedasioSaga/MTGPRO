@@ -1,0 +1,10 @@
+{
+  "type": "ready",
+  "forgeCommit": "3a025afacf8f1c522ea528ff9bdeaf6e8324abfe",
+  "forgeCommitReal": "3a025afacf8f1c522ea528ff9bdeaf6e8324abfe",
+  "cards": 33563,
+  "initMs": 5235,
+  "java": "17.0.12",
+  "heapMaxMb": 768,
+  "ponte": "0.1.0"
+}

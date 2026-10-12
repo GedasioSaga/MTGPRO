@@ -1,0 +1,674 @@
+{
+  "type": "events",
+  "events": [
+    {
+      "type": "turnStart",
+      "turn": 3,
+      "player": 1
+    },
+    {
+      "type": "stepChange",
+      "step": "DeclareAttackers",
+      "label": "Declare Attackers"
+    },
+    {
+      "type": "cardMoved",
+      "card": 12,
+      "from": "Library",
+      "to": "Hand",
+      "owner": 0,
+      "reveal": false
+    },
+    {
+      "type": "cardDrawn",
+      "card": 12,
+      "player": 0
+    },
+    {
+      "type": "spellCast",
+      "card": 20,
+      "player": 0,
+      "targets": [
+        31
+      ]
+    },
+    {
+      "type": "spellResolved",
+      "card": 20
+    },
+    {
+      "type": "spellCountered",
+      "card": 21
+    },
+    {
+      "type": "abilityTriggered",
+      "source": 30,
+      "text": "Quando Kitchen Finks entra no campo de batalha, você ganha 2 de vida."
+    },
+    {
+      "type": "tapped",
+      "card": 30
+    },
+    {
+      "type": "untapped",
+      "card": 30
+    },
+    {
+      "type": "attackersDeclared",
+      "attackers": [
+        [
+          30,
+          {
+            "Player": 1
+          }
+        ],
+        [
+          32,
+          {
+            "Planeswalker": 40
+          }
+        ]
+      ]
+    },
+    {
+      "type": "blockersDeclared",
+      "blocks": [
+        [
+          30,
+          [
+            31,
+            33
+          ]
+        ]
+      ]
+    },
+    {
+      "type": "damageDealt",
+      "source": 31,
+      "target": 30,
+      "amount": 2,
+      "lethal": true
+    },
+    {
+      "type": "damageToPlayer",
+      "source": 4294967295,
+      "player": 1,
+      "amount": 3
+    },
+    {
+      "type": "lifeChanged",
+      "player": 1,
+      "delta": -3,
+      "total": 17
+    },
+    {
+      "type": "poisonChanged",
+      "player": 1,
+      "delta": 2,
+      "total": 4
+    },
+    {
+      "type": "countersChanged",
+      "card": 30,
+      "kind": "+1/+1",
+      "delta": 1
+    },
+    {
+      "type": "tokenCreated",
+      "card": 50,
+      "controller": 0
+    },
+    {
+      "type": "died",
+      "card": 31
+    },
+    {
+      "type": "destroyed",
+      "card": 33
+    },
+    {
+      "type": "exiled",
+      "card": 21
+    },
+    {
+      "type": "playerLost",
+      "player": 1,
+      "reason": "vida chegou a zero"
+    },
+    {
+      "type": "gameOver",
+      "outcome": {
+        "Winner": 0
+      }
+    },
+    {
+      "type": "log",
+      "text": "Verde Robusto embaralhou o grimório"
+    }
+  ],
+  "view": {
+    "turn": 7,
+    "step": "DeclareBlockers",
+    "stepLabel": "Declare Blockers",
+    "phase": "Combat",
+    "activePlayer": 0,
+    "priorityPlayer": 1,
+    "outcome": "Ongoing",
+    "players": [
+      {
+        "id": 0,
+        "name": "Vermelho Ágil",
+        "life": 14,
+        "poison": 0,
+        "manaPool": {
+          "colored": [
+            0,
+            0,
+            0,
+            2,
+            0
+          ],
+          "colorless": 1
+        },
+        "handCount": 1,
+        "libraryCount": 40,
+        "graveyardCount": 0,
+        "exileCount": 1,
+        "landsPlayedThisTurn": 1,
+        "maxLandsPerTurn": 1,
+        "hasLost": false,
+        "isActive": true,
+        "hasPriority": false,
+        "commanderDamage": []
+      },
+      {
+        "id": 1,
+        "name": "Verde Robusto",
+        "life": 9,
+        "poison": 3,
+        "manaPool": {
+          "colored": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "colorless": 0
+        },
+        "handCount": 1,
+        "libraryCount": 40,
+        "graveyardCount": 1,
+        "exileCount": 0,
+        "landsPlayedThisTurn": 0,
+        "maxLandsPerTurn": 1,
+        "hasLost": false,
+        "isActive": false,
+        "hasPriority": true,
+        "commanderDamage": [
+          [
+            60,
+            6
+          ]
+        ]
+      }
+    ],
+    "cards": [
+      {
+        "id": 12,
+        "name": "Lightning Bolt",
+        "manaCost": "{R}",
+        "manaValue": 1,
+        "typeLine": "Instant",
+        "oracleText": "Texto de Lightning Bolt",
+        "flavorText": null,
+        "colors": 8,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 0,
+        "owner": 0,
+        "zone": "Hand",
+        "artKey": "Lightning Bolt",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": true,
+        "isCommander": false,
+        "commanderTax": null
+      },
+      {
+        "id": 13,
+        "name": null,
+        "manaCost": null,
+        "manaValue": 0,
+        "typeLine": null,
+        "oracleText": null,
+        "flavorText": null,
+        "colors": 0,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 1,
+        "owner": 1,
+        "zone": "Hand",
+        "artKey": null,
+        "rarity": null,
+        "setCode": null,
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null
+      },
+      {
+        "id": 20,
+        "name": "Lava Axe",
+        "manaCost": "{4}{R}",
+        "manaValue": 5,
+        "typeLine": "Sorcery",
+        "oracleText": "Texto de Lava Axe",
+        "flavorText": null,
+        "colors": 8,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 0,
+        "owner": 0,
+        "zone": "Stack",
+        "artKey": "Lava Axe",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null
+      },
+      {
+        "id": 21,
+        "name": "Shock",
+        "manaCost": "{R}",
+        "manaValue": 1,
+        "typeLine": "Instant",
+        "oracleText": "Texto de Shock",
+        "flavorText": null,
+        "colors": 8,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 0,
+        "owner": 0,
+        "zone": "Exile",
+        "artKey": "Shock",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null
+      },
+      {
+        "id": 30,
+        "name": "Kitchen Finks",
+        "manaCost": "{1}{G/W}{G/W}",
+        "manaValue": 3,
+        "typeLine": "Creature — Ouphe",
+        "oracleText": "Texto de Kitchen Finks",
+        "flavorText": null,
+        "colors": 17,
+        "power": 4,
+        "toughness": 3,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": true,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": {
+          "Player": 1
+        },
+        "blocking": [],
+        "blockedBy": [
+          31
+        ],
+        "counters": [
+          [
+            "+1/+1",
+            1
+          ]
+        ],
+        "keywords": [
+          "Persist"
+        ],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 0,
+        "owner": 0,
+        "zone": "Battlefield",
+        "artKey": "Kitchen Finks",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null
+      },
+      {
+        "id": 31,
+        "name": "Grizzly Bears",
+        "manaCost": "{1}{G}",
+        "manaValue": 2,
+        "typeLine": "Creature — Bear",
+        "oracleText": "Texto de Grizzly Bears",
+        "flavorText": null,
+        "colors": 16,
+        "power": 2,
+        "toughness": 2,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 1,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [
+          30
+        ],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 1,
+        "owner": 1,
+        "zone": "Battlefield",
+        "artKey": "Grizzly Bears",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null
+      },
+      {
+        "id": 33,
+        "name": "Runeclaw Bear",
+        "manaCost": "{1}{G}",
+        "manaValue": 2,
+        "typeLine": "Creature — Bear",
+        "oracleText": "Texto de Runeclaw Bear",
+        "flavorText": null,
+        "colors": 16,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 1,
+        "owner": 1,
+        "zone": "Graveyard",
+        "artKey": "Runeclaw Bear",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null
+      },
+      {
+        "id": 40,
+        "name": "Chandra Nalaar",
+        "manaCost": "{3}{R}{R}",
+        "manaValue": 5,
+        "typeLine": "Legendary Planeswalker — Chandra",
+        "oracleText": "Texto de Chandra Nalaar",
+        "flavorText": null,
+        "colors": 8,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": 6,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [
+          [
+            "Loyalty",
+            6
+          ]
+        ],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 1,
+        "owner": 1,
+        "zone": "Battlefield",
+        "artKey": "Chandra Nalaar",
+        "rarity": "Mythic",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null
+      },
+      {
+        "id": 41,
+        "name": null,
+        "manaCost": null,
+        "manaValue": 0,
+        "typeLine": null,
+        "oracleText": null,
+        "flavorText": null,
+        "colors": 0,
+        "power": 2,
+        "toughness": 2,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": true,
+        "summoningSick": true,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 1,
+        "owner": 1,
+        "zone": "Battlefield",
+        "artKey": null,
+        "rarity": null,
+        "setCode": null,
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null
+      },
+      {
+        "id": 60,
+        "name": "Ruric Thar, the Unbowed",
+        "manaCost": "{4}{R}{G}",
+        "manaValue": 6,
+        "typeLine": "Legendary Creature — Ogre Warrior",
+        "oracleText": "Texto de Ruric Thar, the Unbowed",
+        "flavorText": null,
+        "colors": 24,
+        "power": 6,
+        "toughness": 6,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 0,
+        "owner": 0,
+        "zone": "Command",
+        "artKey": "Ruric Thar, the Unbowed",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": true,
+        "commanderTax": 1
+      }
+    ],
+    "battlefield": [
+      [
+        30
+      ],
+      [
+        31,
+        40,
+        41
+      ]
+    ],
+    "hands": [
+      [
+        12
+      ],
+      [
+        13
+      ]
+    ],
+    "graveyards": [
+      [],
+      [
+        33
+      ]
+    ],
+    "exiles": [
+      [
+        21
+      ],
+      []
+    ],
+    "command": [
+      [
+        60
+      ],
+      []
+    ],
+    "stack": [
+      {
+        "id": 1073741831,
+        "name": "Kitchen Finks",
+        "text": "Quando Kitchen Finks entra no campo de batalha, você ganha 2 de vida.",
+        "controller": 0,
+        "targets": [],
+        "targetPlayers": [],
+        "isAbility": true,
+        "sourceCard": 30,
+        "artKey": "Kitchen Finks"
+      },
+      {
+        "id": 20,
+        "name": "Lava Axe",
+        "text": "Lava Axe deals 5 damage to target player or planeswalker.",
+        "controller": 0,
+        "targets": [],
+        "targetPlayers": [
+          1
+        ],
+        "isAbility": false,
+        "sourceCard": 20,
+        "artKey": "Lava Axe"
+      }
+    ],
+    "prompt": null,
+    "logTail": [
+      "Vermelho Ágil lança Lava Axe",
+      "Verde Robusto bloqueia Kitchen Finks com Grizzly Bears"
+    ]
+  }
+}
