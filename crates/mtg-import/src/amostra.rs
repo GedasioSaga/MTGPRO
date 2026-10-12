@@ -7,6 +7,12 @@
 //! Os campos de exibição do IR (`text`, `description`, `prompt`, `label`)
 //! saem zerados: vêm da descrição do script e se parecem com o oráculo, o
 //! que faria o auditor ler o texto em vez da estrutura.
+//!
+//! Medido na Fase 2: com 32 regras liberadas só 11 cartas NOVAS jogam pelo
+//! Forge — menos que as 40 do plano. [`compor`] põe todas e completa com
+//! sorteio do gabarito cujas peças estão todas liberadas; qual carta é de
+//! qual grupo vai num arquivo de chave à parte ([`markdown_chave`]), para o
+//! auditor seguir cego e quem pediu poder ler os dois grupos separados.
 use mtg_core::card::CardDef;
 use mtg_db::LinhaGabarito;
 use mtg_forge_ir::normaliza::zerar_exibicao;
@@ -54,25 +60,85 @@ fn legivel<T: serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug>(
     }
 }
 
-/// Markdown da amostra. `linhas` em ordem de nome (a ordem faz parte do
-/// sorteio reproduzível). Linha cujo `definition` não desserializa entra com
-/// o aviso no lugar do IR — some da amostra só o que não existe.
-pub fn markdown(linhas: &[LinhaGabarito], n: usize, semente: u64, origem: &str) -> String {
-    let escolhidos = sortear(linhas.len(), n, semente);
+/// De onde veio cada carta da amostra (vai só para a CHAVE, nunca para o
+/// arquivo do auditor).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grupo {
+    /// Joga pelo Forge no sync: o compilador não a compila.
+    Nova,
+    /// Do gabarito, com toda peça liberada: completa a amostra quando não há
+    /// cartas novas suficientes (o compilador também a compila).
+    Gabarito,
+}
+
+impl Grupo {
+    pub fn rotulo(self) -> &'static str {
+        match self {
+            Grupo::Nova => "nova (joga pelo Forge no sync)",
+            Grupo::Gabarito => "gabarito (peças liberadas; o compilador também compila)",
+        }
+    }
+}
+
+/// A amostra composta, em ordem de nome (os grupos ficam misturados).
+pub struct Selecao {
+    pub linhas: Vec<LinhaGabarito>,
+    pub chave: Vec<(String, Grupo)>,
+    pub total_novas: usize,
+    pub total_gabarito: usize,
+}
+
+/// Todas as novas que couberem em `n` (sorteadas se passarem de `n`); se
+/// faltar, completa com sorteio do gabarito liberado (quem chama já tirou a
+/// carta sem peça nenhuma, que não exercita regra). Mesma semente, mesma
+/// amostra: as duas listas entram ordenadas por nome.
+pub fn compor(novas: &[LinhaGabarito], gabarito: &[LinhaGabarito], n: usize, semente: u64) -> Selecao {
+    let mut escolhidas: Vec<(LinhaGabarito, Grupo)> =
+        sortear(novas.len(), n, semente).into_iter().filter_map(|i| novas.get(i)).map(|l| (l.clone(), Grupo::Nova)).collect();
+    let falta = n.saturating_sub(escolhidas.len());
+    let resto: Vec<&LinhaGabarito> = gabarito.iter().filter(|g| !novas.iter().any(|x| x.name == g.name)).collect();
+    escolhidas.extend(
+        sortear(resto.len(), falta, semente ^ 0x6A_B0_A1_70)
+            .into_iter()
+            .filter_map(|i| resto.get(i))
+            .map(|l| ((*l).clone(), Grupo::Gabarito)),
+    );
+    escolhidas.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    Selecao {
+        chave: escolhidas.iter().map(|(l, g)| (l.name.clone(), *g)).collect(),
+        linhas: escolhidas.into_iter().map(|(l, _)| l).collect(),
+        total_novas: novas.len(),
+        total_gabarito: resto.len(),
+    }
+}
+
+/// A chave da amostra (para quem pediu a auditoria, NÃO para o auditor).
+pub fn markdown_chave(sel: &Selecao, semente: u64) -> String {
+    let mut md = format!(
+        "# Chave da auditoria cega (não mandar ao auditor)\n\nSemente `{semente}`. Universo: {} cartas novas \
+         (jogam pelo Forge no sync) e {} do gabarito com ao menos uma peça, todas liberadas.\n\n\
+         | # | Carta | Grupo |\n|---|---|---|\n",
+        sel.total_novas, sel.total_gabarito
+    );
+    for (k, (nome, g)) in sel.chave.iter().enumerate() {
+        md.push_str(&format!("| {} | {nome} | {} |\n", k + 1, g.rotulo()));
+    }
+    md
+}
+
+/// Markdown da amostra (para o auditor). Linha cujo `definition` não
+/// desserializa entra com o aviso no lugar do IR — some da amostra só o que
+/// não existe.
+pub fn markdown(sel: &Selecao, semente: u64) -> String {
     let mut md = String::new();
-    md.push_str(&format!("# Auditoria cega: {} cartas\n\n", escolhidos.len()));
+    md.push_str(&format!("# Auditoria cega: {} cartas\n\n", sel.linhas.len()));
     md.push_str("Para cada carta abaixo há duas coisas: o texto de oráculo (Scryfall) e o comportamento que o motor\n");
     md.push_str("do jogo vai executar (o IR traduzido, com os campos de texto de exibição apagados).\n\n");
     md.push_str("**Pergunta, carta a carta:** o IR faz exatamente o que o texto diz, nem mais nem menos?\n");
     md.push_str("Responda `FIEL` ou `ERRO: <a diferença>`. Custo, tipo e P/T vêm do Scryfall e estão aqui só\n");
     md.push_str("como contexto; julgue o comportamento.\n\n");
-    md.push_str(&format!(
-        "Sorteio: semente `{semente}`, {} de {} cartas em ordem de nome ({origem}).\n\n",
-        escolhidos.len(),
-        linhas.len()
-    ));
-    for (k, i) in escolhidos.iter().enumerate() {
-        let Some(l) = linhas.get(*i) else { continue };
+    md.push_str(&format!("Sorteio com semente `{semente}`; cartas em ordem de nome.\n\n"));
+    for (k, l) in sel.linhas.iter().enumerate() {
         md.push_str(&format!("## {}. {}\n\n", k + 1, l.name));
         match serde_json::from_str::<CardDef>(&l.definition) {
             Ok(d) => {
@@ -81,6 +147,9 @@ pub fn markdown(linhas: &[LinhaGabarito], n: usize, semente: u64, origem: &str) 
                     d.type_line, d.mana_cost.symbols, d.power, d.toughness
                 ));
                 md.push_str("Oráculo:\n\n");
+                if l.oracle_text.trim().is_empty() {
+                    md.push_str("> (sem texto de regras)\n");
+                }
                 for linha in l.oracle_text.lines() {
                     md.push_str(&format!("> {linha}\n"));
                 }
@@ -145,14 +214,48 @@ mod tests {
             definition: serde_json::to_string(&def).unwrap(),
             faces: false,
         };
-        let md = markdown(std::slice::from_ref(&linha), 40, 7, "teste");
+        let sel = compor(std::slice::from_ref(&linha), &[], 40, 7);
+        let md = markdown(&sel, 7);
         assert!(md.contains("## 1. Faisca Inventada"));
         assert!(md.contains("> Faisca Inventada deals 3 damage to target player."));
         assert!(md.contains("DealDamageToPlayer"));
         assert!(!md.contains("TEXTO QUE NAO PODE APARECER"), "{md}");
         assert!(!md.to_lowercase().contains("forge"), "a fonte não vaza para o auditor cego");
+        assert!(!md.contains("gabarito"), "o grupo não vaza para o auditor cego");
+        let mut vazia = linha.clone();
+        vazia.oracle_text = String::new();
+        assert!(markdown(&compor(&[vazia], &[], 1, 7), 7).contains("> (sem texto de regras)"));
         let mut ruim = linha;
         ruim.definition = "{".into();
-        assert!(markdown(&[ruim], 1, 7, "teste").contains("IR ilegível"));
+        assert!(markdown(&compor(&[ruim], &[], 1, 7), 7).contains("IR ilegível"));
+    }
+
+    fn so_nome(nome: &str) -> LinhaGabarito {
+        LinhaGabarito {
+            name: nome.into(),
+            oracle_text: String::new(),
+            behavior_source: String::new(),
+            definition: String::new(),
+            faces: false,
+        }
+    }
+
+    #[test]
+    fn compor_poe_todas_as_novas_e_completa_com_o_gabarito() {
+        let novas: Vec<LinhaGabarito> = ["Nova B", "Nova A"].iter().map(|n| so_nome(n)).collect();
+        let gabarito: Vec<LinhaGabarito> = (0..50).map(|i| so_nome(&format!("Gab {i:02}"))).chain([so_nome("Nova A")]).collect();
+        let sel = compor(&novas, &gabarito, 10, 3);
+        assert_eq!(sel.linhas.len(), 10);
+        assert_eq!(sel.chave.iter().filter(|(_, g)| *g == Grupo::Nova).count(), 2, "toda nova entra");
+        assert!(sel.chave.iter().filter(|(n, _)| n == "Nova A").count() == 1, "nova repetida no gabarito não entra duas vezes");
+        assert!(sel.linhas.windows(2).all(|w| w[0].name <= w[1].name), "em ordem de nome, grupos misturados");
+        assert_eq!(sel.total_gabarito, 50);
+        assert_eq!(compor(&novas, &gabarito, 10, 3).chave, sel.chave, "reproduzível");
+        assert!(markdown_chave(&sel, 3).contains("| Nova A | nova"));
+        // Mais novas que n: só novas, sorteadas.
+        let muitas: Vec<LinhaGabarito> = (0..30).map(|i| so_nome(&format!("Nova {i:02}"))).collect();
+        let s = compor(&muitas, &gabarito, 10, 3);
+        assert!(s.chave.iter().all(|(_, g)| *g == Grupo::Nova));
+        assert_eq!(s.linhas.len(), 10);
     }
 }

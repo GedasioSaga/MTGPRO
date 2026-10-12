@@ -94,8 +94,10 @@ fn run() -> Result<(), ImportError> {
             eprintln!("      do Forge atrás de carta tratada por nome e libera regras por número. --escrever-liberadas");
             eprintln!("      grava mapa/liberadas.txt E mapa/quarentena-java.txt. --fumaca N joga N partidas com");
             eprintln!("      decks das cartas traduzidas.");
-            eprintln!("  mtg-import forge-amostra [--db <arquivo.db>] [--n 40] [--semente S] --saida <arquivo.md>");
-            eprintln!("      Sorteia N cartas que jogam pelo Forge e grava oráculo + IR para auditoria cega.");
+            eprintln!("  mtg-import forge-amostra [--db <arquivo.db>] [--forge-dir <clone>] [--n 40] [--semente S]");
+            eprintln!("      --saida <arquivo.md> [--chave <arquivo.md>]");
+            eprintln!("      Oráculo + IR de N cartas para auditoria cega: toda carta que joga pelo Forge e, se faltar,");
+            eprintln!("      sorteio do gabarito com regras liberadas. A chave (qual é qual) vai num arquivo à parte.");
             eprintln!();
             eprintln!("  --db  arquivo SQLite do catálogo. É o MESMO que o mtg-server lê.");
             eprintln!("        Padrão: ${{{env}}} se definida, senão {default}.",
@@ -562,42 +564,83 @@ fn markdown_fumaca(f: &bancada::Fumaca) -> String {
 }
 
 /// `mtg-import forge-amostra` — amostra para a auditoria cega das cartas que
-/// jogam pelo Forge.
+/// jogam pelo Forge. Toda carta nova entra; se não chegar a `--n`, completa
+/// com cartas do gabarito cuja tradução só usa regras liberadas (a CHAVE diz
+/// qual é qual; o arquivo do auditor não).
 fn forge_amostra(args: &[String]) -> Result<(), ImportError> {
     let mut db = mtg_db::default_db_path();
+    let mut forge_dir = None;
+    let mut indice = None;
     let mut n: usize = 40;
     let mut semente = amostra::SEMENTE_PADRAO;
     let mut saida: Option<PathBuf> = None;
+    let mut chave: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
         let valor = args.get(i + 1).cloned().ok_or_else(|| ImportError::Api(format!("faltou o valor de {flag}")))?;
         match flag {
             "--db" => db = PathBuf::from(valor),
+            "--forge-dir" => forge_dir = Some(PathBuf::from(valor)),
+            "--indice" => indice = Some(PathBuf::from(valor)),
             "--n" => n = valor.parse().map_err(|_| ImportError::Api(format!("--n inválido: {valor}")))?,
             "--semente" => semente = valor.parse().map_err(|_| ImportError::Api(format!("--semente inválida: {valor}")))?,
             "--saida" => saida = Some(PathBuf::from(valor)),
+            "--chave" => chave = Some(PathBuf::from(valor)),
             outra => return Err(ImportError::Api(format!("opção desconhecida: {outra}"))),
         }
         i += 2;
     }
     let saida = saida.ok_or_else(|| ImportError::Api("faltou --saida <arquivo.md>".into()))?;
+    let chave = chave.unwrap_or_else(|| saida.with_extension("chave.md"));
     let store = mtg_db::CardStore::open(&db)?;
-    let linhas = store.jogaveis_da_fonte("forge")?;
-    if linhas.is_empty() {
-        return Err(ImportError::Api(format!(
-            "nenhuma carta joga pelo Forge em {}: rode o sync com o Forge antes",
-            db.display()
-        )));
+    let novas = store.jogaveis_da_fonte("forge")?;
+    let mut gabarito_liberado: Vec<mtg_db::LinhaGabarito> = Vec::new();
+    if novas.len() < n {
+        let dir = forge_dir_escolhido(forge_dir);
+        if !dir.is_dir() {
+            return Err(ImportError::Api(format!(
+                "só {} cartas novas e fonte Forge ausente ({}) para completar a amostra",
+                novas.len(),
+                dir.display()
+            )));
+        }
+        let idx = carregar_forge(&dir, indice)?;
+        let gabarito = store.gabarito_forge()?;
+        let oraculo: std::collections::HashMap<&str, &str> =
+            gabarito.iter().map(|l| (l.name.as_str(), l.oracle_text.as_str())).collect();
+        let res = portao::rodar(&idx, &gabarito, &portao::Triagens::default(), 0);
+        let liberadas: BTreeSet<String> = mtg_forge_ir::liberacao::liberadas().iter().map(|s| s.to_string()).collect();
+        // Carta sem peça nenhuma (criatura baunilha) não exercita regra do
+        // tradutor: entraria na amostra só para diluir a auditoria.
+        let com_regra = res.traduzidas.into_iter().filter(|(_, p)| !p.is_empty() && p.is_subset(&liberadas));
+        for (d, _) in com_regra {
+            gabarito_liberado.push(mtg_db::LinhaGabarito {
+                oracle_text: oraculo.get(d.name.as_str()).copied().unwrap_or_default().to_string(),
+                behavior_source: "gabarito".into(),
+                definition: serde_json::to_string(&d)?,
+                faces: false,
+                name: d.name,
+            });
+        }
+        gabarito_liberado.sort_by(|a, b| a.name.cmp(&b.name));
     }
-    let md = amostra::markdown(&linhas, n, semente, "jogáveis da terceira fonte do banco de medição");
-    gravar(&saida, &md)?;
+    let sel = amostra::compor(&novas, &gabarito_liberado, n, semente);
+    if sel.linhas.is_empty() {
+        return Err(ImportError::Api(format!("nada para auditar em {}: rode o sync com o Forge antes", db.display())));
+    }
+    gravar(&saida, &amostra::markdown(&sel, semente))?;
+    gravar(&chave, &amostra::markdown_chave(&sel, semente))?;
+    let n_novas = sel.chave.iter().filter(|(_, g)| *g == amostra::Grupo::Nova).count();
     println!(
-        "amostra ............... {} de {} cartas (semente {semente}) em {}",
-        n.min(linhas.len()),
-        linhas.len(),
-        saida.display()
+        "amostra ............... {} cartas (semente {semente}): {n_novas} novas de {} + {} do gabarito liberado de {}",
+        sel.linhas.len(),
+        sel.total_novas,
+        sel.linhas.len().saturating_sub(n_novas),
+        sel.total_gabarito
     );
+    println!("    para o auditor .... {}", saida.display());
+    println!("    chave (não enviar)  {}", chave.display());
     Ok(())
 }
 
