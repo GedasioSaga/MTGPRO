@@ -1,57 +1,13 @@
 import { clsx } from 'clsx'
-import { lazy, Suspense, useState } from 'react'
+import { useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode } from 'react'
 import { useRetrato } from '../../state/retratosStore'
-import { posicaoDaImagem } from './retratos'
-import type { ChaveDeRetrato, RetratoVisivel } from './retratos'
+import { ImagemDoRetrato } from './ImagemDoRetrato'
+import type { ChaveDeRetrato } from './retratos'
+import TrocaDeRetrato from './TrocaDeRetrato'
 import './retrato.css'
 
-// O diálogo de troca só carrega quando alguém abre — a mesa e o lobby não
-// pagam a busca de cartas e o enquadrador no primeiro quadro.
-const TrocaDeRetrato = lazy(() => import('./TrocaDeRetrato'))
-
-export interface ImagemDoRetratoProps {
-  retrato: RetratoVisivel | null
-  className?: string
-}
-
-/**
- * A imagem do retrato, cobrindo o pai inteiro por cima do que estiver nele
- * (as iniciais, o número do assento). Sem retrato, ou se a imagem falhar
- * (offline, arte que saiu do CDN), não desenha nada e o pai aparece.
- *
- * O pai precisa de `position: relative` e da forma (círculo, cantos); a
- * imagem herda o arredondamento.
- *
- * Funciona em caixa de qualquer proporção: um quadrado do lado do MAIOR lado
- * da caixa fica centrado nela (`retrato.css`, unidades de contêiner), e a
- * imagem se posiciona dentro do quadrado em porcentagem — então o painel
- * baixo e largo da mesa de 4 mostra o miolo do mesmo enquadramento que o
- * círculo do lobby, sem esticar.
- */
-export function ImagemDoRetrato({ retrato, className }: ImagemDoRetratoProps): ReactElement | null {
-  const [falhou, setFalhou] = useState<string | null>(null)
-  const [pronta, setPronta] = useState<string | null>(null)
-  if (retrato === null || falhou === retrato.src) return null
-  const { src } = retrato
-  return (
-    <span className={clsx('retrato', className)} aria-hidden="true">
-      <span className="retrato__quadro">
-        <img
-          className="retrato__img"
-          src={src}
-          alt=""
-          draggable={false}
-          decoding="async"
-          style={posicaoDaImagem(retrato.aspecto, retrato.enquadramento)}
-          data-pronta={pronta === src ? '' : undefined}
-          onLoad={() => setPronta(src)}
-          onError={() => setFalhou(src)}
-        />
-      </span>
-    </span>
-  )
-}
+export { ImagemDoRetrato }
 
 export interface BotaoDeRetratoProps {
   chave: ChaveDeRetrato
@@ -115,13 +71,15 @@ export interface JanelaDeRetratoProps {
   onFechar: () => void
 }
 
-/** O diálogo de troca, carregado sob demanda. Monte só enquanto estiver aberto. */
+/**
+ * O diálogo de troca. Monte só enquanto estiver aberto.
+ *
+ * Importado direto, não sob demanda: com o diálogo carregando depois do
+ * clique, um Esc apertado nesse intervalo caía na tela de trás (e o perfil
+ * voltava ao menu). São poucos KB.
+ */
 export function JanelaDeRetrato({ chave, contexto, onFechar }: JanelaDeRetratoProps): ReactElement {
-  return (
-    <Suspense fallback={null}>
-      <TrocaDeRetrato chave={chave} contexto={contexto} onFechar={onFechar} />
-    </Suspense>
-  )
+  return <TrocaDeRetrato chave={chave} contexto={contexto} onFechar={onFechar} />
 }
 
 export function IconeLapis(): ReactElement {

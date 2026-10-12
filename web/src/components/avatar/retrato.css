@@ -283,9 +283,16 @@
 }
 
 .retratoTroca__soltarTexto {
+  max-width: 100%;
   margin: 0;
   font-size: 14px;
+  overflow-wrap: anywhere;
   color: var(--mod-texto-suave);
+}
+
+.retratoTroca__soltarTexto strong {
+  font-weight: 500;
+  color: var(--mod-texto-forte);
 }
 
 .retratoTroca__arquivo {
@@ -303,32 +310,6 @@
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--mod-texto-apoio);
-}
-
-.retratoTroca__vazio {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  padding-top: 8px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--mod-texto-apoio);
-}
-
-.retratoTroca__vazio p {
-  max-width: 28ch;
-  margin: 0;
-}
-
-.retratoTroca__vazioDisco {
-  width: 100%;
-  aspect-ratio: 1;
-  border: 1.5px dashed var(--mod-borda);
-  border-radius: 14px;
-  background:
-    radial-gradient(circle closest-side, transparent 98%, rgb(255 255 255 / 0.06) 99%, transparent 100%),
-    var(--mod-poco);
 }
 
 .retratoTroca__rodape {
@@ -453,12 +434,27 @@ html[data-movimento='reduzido'] .retratoTroca__painel {
   pointer-events: none;
 }
 
-.enquadrador__carregando {
+/* Vazia: nada para arrastar, então nem mãozinha nem véu escuro. */
+.enquadrador__janela[data-vazia] {
+  cursor: default;
+  box-shadow: inset 0 0 0 1px var(--mod-borda);
+}
+
+.enquadrador__janela[data-vazia] .enquadrador__circulo {
+  box-shadow: none;
+  outline: 1.5px dashed var(--mod-borda-forte);
+  outline-offset: -8px;
+}
+
+.enquadrador__aviso {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
+  padding: 0 22%;
   font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
   color: var(--mod-texto-apoio);
 }
 

@@ -186,6 +186,8 @@ export default function TrocaDeRetrato({ chave, contexto, onFechar }: TrocaDeRet
   }
 
   const podeSalvar = rascunho !== null && rascunho.aspecto !== null && !salvando
+  /** Nome do arquivo escolhido NESTE diálogo (a foto já salva não tem nome). */
+  const fotoEscolhida = rascunho?.origem === 'foto' && mudou && rascunho.nome !== '' ? rascunho.nome : null
   const apoio =
     contexto === 'mesa'
       ? 'Fica salvo neste computador. A partida continua enquanto você escolhe.'
@@ -252,10 +254,14 @@ export default function TrocaDeRetrato({ chave, contexto, onFechar }: TrocaDeRet
               >
                 <IconeImagem />
                 <p className="retratoTroca__soltarTexto">
-                  {arrastandoArquivo ? 'Solte para usar esta foto' : 'Arraste uma foto para cá, ou'}
+                  {arrastandoArquivo
+                    ? 'Solte para usar esta foto'
+                    : fotoEscolhida !== null
+                      ? <>Enquadrando <strong>{fotoEscolhida}</strong>. Arraste outra para cá, ou</>
+                      : 'Arraste uma foto para cá, ou'}
                 </p>
                 <Botao variante="secundario" onClick={() => arquivoRef.current?.click()}>
-                  Escolher foto…
+                  {fotoEscolhida !== null ? 'Escolher outra foto…' : 'Escolher foto…'}
                 </Botao>
                 <input
                   ref={arquivoRef}
@@ -280,40 +286,31 @@ export default function TrocaDeRetrato({ chave, contexto, onFechar }: TrocaDeRet
             )}
           </section>
 
+          {/* Sempre montado, mesmo vazio: o diálogo não muda de altura (nem
+              pula) quando a primeira imagem chega. */}
           <section className="retratoTroca__ajuste" aria-label="Enquadramento">
-            {rascunho !== null ? (
-              <Enquadrador
-                key={rascunho.src}
-                src={rascunho.src}
-                aspecto={rascunho.aspecto}
-                enquadramento={enquadramento}
-                onEnquadrar={(e) => {
-                  setEnquadramento(e)
-                  setMudou(true)
-                }}
-                onCarregar={(aspecto) => {
-                  setRascunho((r) => (r === null ? r : { ...r, aspecto }))
-                  setEnquadramento((e) => limitarEnquadramento(e, aspecto))
-                }}
-                onFalhar={() => {
-                  setErro(
-                    rascunho.origem === 'foto'
-                      ? 'Não deu para abrir esta imagem. Tente outro arquivo.'
-                      : 'Não deu para carregar esta arte. Sem internet, a arte das cartas não chega.',
-                  )
-                  setRascunho(null)
-                }}
-              />
-            ) : (
-              <div className="retratoTroca__vazio">
-                <span className="retratoTroca__vazioDisco" aria-hidden="true" />
-                <p>
-                  {origem === 'foto'
-                    ? 'Escolha uma foto para enquadrar aqui.'
-                    : 'Escolha a arte de uma carta para enquadrar aqui.'}
-                </p>
-              </div>
-            )}
+            <Enquadrador
+              src={rascunho?.src ?? null}
+              vazio={origem === 'foto' ? 'Escolha uma foto para enquadrar aqui.' : 'Escolha a arte de uma carta.'}
+              aspecto={rascunho?.aspecto ?? null}
+              enquadramento={enquadramento}
+              onEnquadrar={(e) => {
+                setEnquadramento(e)
+                setMudou(true)
+              }}
+              onCarregar={(aspecto) => {
+                setRascunho((r) => (r === null ? r : { ...r, aspecto }))
+                setEnquadramento((e) => limitarEnquadramento(e, aspecto))
+              }}
+              onFalhar={() => {
+                setErro(
+                  rascunho?.origem === 'foto'
+                    ? 'Não deu para abrir esta imagem. Tente outro arquivo.'
+                    : 'Não deu para carregar esta arte. Sem internet, a arte das cartas não chega.',
+                )
+                setRascunho(null)
+              }}
+            />
           </section>
         </div>
 
@@ -349,7 +346,7 @@ function rascunhoInicial(
     return { origem: 'arte', src: salvo.url, nome: salvo.nome, aspecto: salvo.aspecto }
   }
   if (salvo?.tipo === 'foto' && foto !== undefined) {
-    return { origem: 'foto', src: foto, nome: 'foto atual', aspecto: 1 }
+    return { origem: 'foto', src: foto, nome: '', aspecto: 1 }
   }
   return null
 }

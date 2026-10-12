@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactElement } from 'react'
-import { ImagemDoRetrato } from './Retrato'
+import { ImagemDoRetrato } from './ImagemDoRetrato'
 import { ZOOM_MAXIMO, arrastarEnquadramento, mudarZoom, posicaoDaImagem } from './retratos'
 import type { Enquadramento } from './retratos'
 
@@ -11,7 +11,10 @@ const ROLAGEM_POR_ZOOM = 0.0015
 const PASSO_ZOOM_TECLADO = 0.1
 
 export interface EnquadradorProps {
-  src: string
+  /** `null` enquanto nada foi escolhido: a janela vazia segura o lugar. */
+  src: string | null
+  /** O que a janela vazia diz. */
+  vazio: string
   /** `null` até a imagem carregar e dizer o próprio tamanho. */
   aspecto: number | null
   enquadramento: Enquadramento
@@ -29,6 +32,7 @@ export interface EnquadradorProps {
  */
 export function Enquadrador({
   src,
+  vazio,
   aspecto,
   enquadramento,
   onEnquadrar,
@@ -39,7 +43,7 @@ export function Enquadrador({
   const arrasto = useRef<{ id: number; x: number; y: number; inicio: Enquadramento } | null>(null)
   const ajudaId = useId()
   const zoomId = useId()
-  const pronto = aspecto !== null
+  const pronto = src !== null && aspecto !== null
 
   // A roda precisa de `preventDefault` (senão rola o diálogo), e o React
   // registra `wheel` como passivo — por isso o ouvinte é nativo.
@@ -103,14 +107,16 @@ export function Enquadrador({
     }
   }
 
-  const previa = pronto ? { src, aspecto, enquadramento } : null
+  const previa = src !== null && aspecto !== null ? { src, aspecto, enquadramento } : null
 
   return (
     <div className="enquadrador">
       <div
         ref={janelaRef}
         className="enquadrador__janela"
-        tabIndex={0}
+        // Vazia, não há o que enquadrar: fora da ordem do Tab.
+        tabIndex={src === null ? -1 : 0}
+        data-vazia={src === null ? '' : undefined}
         aria-roledescription="área de enquadramento"
         aria-label="Enquadramento do retrato"
         aria-describedby={ajudaId}
@@ -121,21 +127,30 @@ export function Enquadrador({
         onPointerCancel={aoSoltar}
         onKeyDown={aoTeclar}
       >
-        <img
-          className="enquadrador__img"
-          src={src}
-          alt=""
-          draggable={false}
-          style={pronto ? posicaoDaImagem(aspecto, enquadramento) : undefined}
-          onLoad={(e) => {
-            const { naturalWidth: w, naturalHeight: h } = e.currentTarget
-            if (w > 0 && h > 0) onCarregar(w / h)
-            else onFalhar()
-          }}
-          onError={onFalhar}
-        />
+        {src !== null ? (
+          // A chave remonta a `<img>` a cada imagem nova: sem isso o `onLoad`
+          // da anterior ainda podia chegar com o tamanho errado.
+          <img
+            key={src}
+            className="enquadrador__img"
+            src={src}
+            alt=""
+            draggable={false}
+            style={aspecto !== null ? posicaoDaImagem(aspecto, enquadramento) : undefined}
+            onLoad={(e) => {
+              const { naturalWidth: w, naturalHeight: h } = e.currentTarget
+              if (w > 0 && h > 0) onCarregar(w / h)
+              else onFalhar()
+            }}
+            onError={onFalhar}
+          />
+        ) : null}
         <span className="enquadrador__circulo" aria-hidden="true" />
-        {pronto ? null : <span className="enquadrador__carregando">Abrindo a imagem…</span>}
+        {src === null ? (
+          <span className="enquadrador__aviso">{vazio}</span>
+        ) : aspecto === null ? (
+          <span className="enquadrador__aviso">Abrindo a imagem…</span>
+        ) : null}
       </div>
 
       <p id={ajudaId} className="enquadrador__ajuda">
