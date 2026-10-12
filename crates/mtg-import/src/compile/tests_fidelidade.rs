@@ -6,7 +6,7 @@
 //! erro era nosso. Cada teste usa o oráculo real da carta e a porta da frente.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use mtg_core::card::Ability;
-use mtg_core::ir::{Effect, Filter, Keyword, ObjRef, PlayerRef, TargetKind, Value};
+use mtg_core::ir::{Cost, Effect, Filter, Keyword, ObjRef, PlayerRef, TargetKind, Value};
 use mtg_core::types::CardType;
 
 use super::compile_card;
@@ -136,6 +136,89 @@ fn comparacao_de_poder_final_vale_so_para_a_criatura() {
         matches!(&alternativas[2], Filter::And(v) if v.contains(&Filter::HasType(CardType::Creature))),
         "{:?}",
         alternativas[2]
+    );
+}
+
+/// Filtro do custo de sacrifício da primeira habilidade ativada.
+fn filtro_do_sacrificio(out: &super::Compiled) -> Filter {
+    let Some(Ability::Activated(a)) = out.def.abilities.iter().find(|a| matches!(a, Ability::Activated(_))) else {
+        panic!("esperava habilidade ativada: {:?}", out.def.abilities)
+    };
+    fn acha(cost: &Cost) -> Option<Filter> {
+        match cost {
+            Cost::Sacrifice(_, f) => Some(f.clone()),
+            Cost::Composite(v) => v.iter().find_map(acha),
+            _ => None,
+        }
+    }
+    acha(&a.cost).unwrap_or_else(|| panic!("sem custo de sacrifício: {:?}", a.cost))
+}
+
+fn outra(tipo: CardType) -> Filter {
+    Filter::And(vec![Filter::IsOther, Filter::HasType(tipo)])
+}
+
+/// "another" na primeira parcela vale para a lista toda (Acolyte of Aclazotz,
+/// Ahriman, Thraxodemon): "another creature or artifact" não é "another
+/// creature, or any artifact".
+#[test]
+fn another_vale_para_todas_as_alternativas_do_sacrificio() {
+    let out = compile_card(
+        &criatura(
+            "Ahriman",
+            "{3}, Sacrifice another creature or artifact: Draw a card.",
+        ),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        filtro_do_sacrificio(&out),
+        Filter::Or(vec![outra(CardType::Creature), outra(CardType::Artifact)])
+    );
+}
+
+/// Artefato e terreno (Slagdrill Scrapper): a própria fonte é artefato e não
+/// pode se pagar como "another artifact".
+#[test]
+fn another_artefato_ou_terreno_exclui_a_propria_fonte() {
+    let out = compile_card(
+        &criatura("Slagdrill Scrapper", "{2}, {T}, Sacrifice another artifact or land: Draw a card."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        filtro_do_sacrificio(&out),
+        Filter::Or(vec![outra(CardType::Artifact), outra(CardType::Land)])
+    );
+}
+
+/// Ficha na lista (Ice Cream Kitty): "another creature or token" exclui a
+/// fonte também como ficha.
+#[test]
+fn another_criatura_ou_ficha_exclui_a_fonte_nas_duas() {
+    let out = compile_card(
+        &criatura("Ice Cream Kitty", "{2}, Sacrifice another creature or token: Draw a card. Activate only as a sorcery."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        filtro_do_sacrificio(&out),
+        Filter::Or(vec![outra(CardType::Creature), Filter::And(vec![Filter::IsOther, Filter::Token])])
+    );
+}
+
+/// Parcela com artigo próprio ("or AN enchantment") abre sintagma novo e
+/// continua como o compilador sempre leu: o "another" fica na primeira.
+#[test]
+fn another_nao_atravessa_artigo_repetido() {
+    let out = compile_card(
+        &criatura("Skophos Warleader", "{R}, Sacrifice another creature or an enchantment: This creature gains menace until end of turn."),
+        0,
+    );
+    assert!(out.playable, "{:?}", out.reason);
+    assert_eq!(
+        filtro_do_sacrificio(&out),
+        Filter::Or(vec![outra(CardType::Creature), Filter::HasType(CardType::Enchantment)])
     );
 }
 
