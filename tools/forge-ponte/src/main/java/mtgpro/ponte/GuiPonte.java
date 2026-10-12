@@ -85,6 +85,14 @@ public final class GuiPonte extends AbstractGuiGame {
      * vai ao humano.
      */
     private Input respondidoSozinho;
+    /**
+     * A cena em que o humano passou a prioridade por ultimo ({@link Cardapio#cena}). Voltar a
+     * MESMA cena (mesmo passo, mesma pilha, mesmo cardapio) passa sozinho: e a memoria
+     * {@code Cena} do motor MTGPRO ({@code human.rs}). Medido jogando em 12/10/2026: com um
+     * Shock na mao, o Forge devolvia a prioridade duas vezes no mesmo passo de dano e a mesa
+     * perguntava duas vezes a mesma coisa.
+     */
+    private String cenaDoUltimoPasse;
 
     GuiPonte(PlayerControllerHuman controlador, Game jogo, Player humano, Assentos assentos,
              Perguntas perguntas, Runnable antesDePerguntar, Cobertura cobertura, Paradas paradas) {
@@ -155,14 +163,26 @@ public final class GuiPonte extends AbstractGuiGame {
                 feito.await(SEM_PERGUNTA_MS, TimeUnit.MILLISECONDS);
                 continue;
             }
-            if (aberto != respondidoSozinho && Cardapio.seguirSozinho(c, paradaArmadaAgora())) {
+            final boolean armada = paradaArmadaAgora();
+            final String cena = "priority".equals(c.tipo) ? cenaAgora(c) : null;
+            final boolean jaPassouAqui = !armada && cena != null && cena.equals(cenaDoUltimoPasse);
+            if (aberto != respondidoSozinho && (Cardapio.seguirSozinho(c, armada) || jaPassouAqui)) {
                 respondidoSozinho = aberto;
                 if (aplicarSozinho(c, feito)) {
                     continue;
                 }
             }
-            perguntarEAplicar(c, feito);
+            final int escolhida = perguntarEAplicar(c, feito);
+            // So o passe e lembrado: qualquer outra escolha muda o jogo (human.rs, Cena).
+            cenaDoUltimoPasse = cena != null && escolhida == c.padrao ? cena : null;
         }
+    }
+
+    /** A cena da prioridade agora: turno, passo, tamanho da pilha e o cardapio ({@link Cardapio#cena}). */
+    private String cenaAgora(Cardapio c) {
+        final PhaseType fase = jogo.getPhaseHandler().getPhase();
+        return Cardapio.cena(jogo.getPhaseHandler().getTurn(), fase == null ? null : Tradutor.passo(fase),
+                jogo.getStack().size(), c);
     }
 
     /** O passo em que o jogo esta agora tem parada armada pela mesa ({@code armStop}). */
@@ -176,15 +196,18 @@ public final class GuiPonte extends AbstractGuiGame {
      * quando o proprio Forge recusou o clique: ai a pergunta vai ao humano, que ve o porque.
      */
     private boolean aplicarSozinho(Cardapio c, CountDownLatch feito) throws InterruptedException {
+        // Uma opcao so: ela. Cena repetida da prioridade: o padrao, que e "Passar".
+        final int indice = c.opcoes.size() == 1 ? 0 : c.padrao;
         final boolean[] aceito = {true};
-        final Cardapio.Acao acao = c.acoes.get(0);
+        final Cardapio.Acao acao = c.acoes.get(indice);
         FThreads.invokeInEdtAndWait(() -> aceito[0] = acao.executar());
-        feito.await(c.assincronas.contains(0) ? ASSENTAR_ASSINCRONO_MS : ASSENTAR_MS, TimeUnit.MILLISECONDS);
+        feito.await(c.assincronas.contains(indice) ? ASSENTAR_ASSINCRONO_MS : ASSENTAR_MS, TimeUnit.MILLISECONDS);
         cobertura.traduziu("seguiu sozinho: " + c.tipo);
         return aceito[0] || feito.getCount() == 0;
     }
 
-    private void perguntarEAplicar(Cardapio c, CountDownLatch feito) throws InterruptedException {
+    /** Pergunta e reencena a resposta. Devolve o indice escolhido, ou -1 (par a par, ou nada). */
+    private int perguntarEAplicar(Cardapio c, CountDownLatch feito) throws InterruptedException {
         antesDePerguntar.run();
         final Perguntas.Aberta a = c.formaDosPares == null
                 ? perguntas.abrir(assento, c.prompt, c.tipo, c.opcoes, c.padrao)
@@ -194,7 +217,7 @@ public final class GuiPonte extends AbstractGuiGame {
                 Comando r = a.esperar(() -> feito.getCount() == 0 || acabou());
                 if (r == null) {
                     if (feito.getCount() == 0 || acabou()) {
-                        return;
+                        return -1;
                     }
                     r = new Comando.Resposta(a.seq(), c.padrao); // perguntas encerradas: padrao seguro
                 }
@@ -207,7 +230,7 @@ public final class GuiPonte extends AbstractGuiGame {
                     if (!aceito[0] && feito.getCount() > 0) {
                         a.rejeitar("o Forge recusou: " + c.opcoes.get(resp.indice()).label());
                     }
-                    return;
+                    return resp.indice();
                 }
                 final Comando par = r;
                 final String[] erro = {null};
@@ -217,7 +240,7 @@ public final class GuiPonte extends AbstractGuiGame {
                     continue;
                 }
                 feito.await(ASSENTAR_MS, TimeUnit.MILLISECONDS);
-                return;
+                return -1;
             }
         } finally {
             a.fechar();

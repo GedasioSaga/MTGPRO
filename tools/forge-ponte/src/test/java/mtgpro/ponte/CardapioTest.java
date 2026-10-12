@@ -103,6 +103,30 @@ public class CardapioTest {
         assertTrue(Cardapio.seguirSozinho(new Cardapio("p", "confirm"), false));
     }
 
+    /**
+     * A cena da prioridade (a {@code Cena} do human.rs): igual so com o mesmo turno, passo,
+     * pilha e cardapio. Jogando, o Forge devolvia a prioridade duas vezes no mesmo passo de
+     * dano com um Shock na mao, e a mesa perguntava duas vezes a mesma coisa.
+     */
+    @Test
+    public void cenaSoRepeteComTudoIgual() {
+        final Cardapio c = new Cardapio("Sua vez de agir", "priority");
+        c.add("Passar", NADA);
+        c.addDobrando("Conjurar Shock", 24, NADA);
+        final String base = Cardapio.cena(17, Passo.CombatDamage, 0, c);
+        assertEquals(Cardapio.cena(17, Passo.CombatDamage, 0, c), base);
+        assertFalse(base.equals(Cardapio.cena(17, Passo.CombatDamage, 1, c)), "a pilha mudou: alguem conjurou");
+        assertFalse(base.equals(Cardapio.cena(17, Passo.EndCombat, 0, c)), "outro passo");
+        assertFalse(base.equals(Cardapio.cena(19, Passo.CombatDamage, 0, c)), "outro turno");
+        final Cardapio maisUma = new Cardapio("Sua vez de agir", "priority");
+        maisUma.add("Passar", NADA);
+        maisUma.addDobrando("Conjurar Shock", 24, NADA);
+        maisUma.addDobrando("Conjurar Lightning Bolt", 3, NADA);
+        assertFalse(base.equals(Cardapio.cena(17, Passo.CombatDamage, 0, maisUma)), "opcao nova");
+        // Borda: passo nulo (antes do primeiro passo) nao quebra.
+        assertTrue(Cardapio.cena(0, null, 0, c).startsWith("0|null|0|"));
+    }
+
     @Test
     public void paradasArmamDesarmamERecusamPassoInventado() {
         final Paradas p = new Paradas();

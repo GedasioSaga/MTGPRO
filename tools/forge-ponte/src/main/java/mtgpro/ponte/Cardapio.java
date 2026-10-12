@@ -124,4 +124,17 @@ final class Cardapio {
     static boolean seguirSozinho(Cardapio c, boolean paradaArmada) {
         return c.opcoes.size() <= 1 && !paradaArmada;
     }
+
+    /**
+     * A "cena" de uma prioridade, como a {@code Cena} do {@code human.rs}: turno, passo, tamanho
+     * da pilha e os rotulos do cardapio. Se o humano ja passou nesta cena exata, perguntar de
+     * novo e pedir a mesma decisao duas vezes sem nada ter mudado no meio.
+     */
+    static String cena(int turno, Object passo, int pilha, Cardapio c) {
+        final StringBuilder sb = new StringBuilder().append(turno).append('|').append(passo).append('|').append(pilha);
+        for (Opcao o : c.opcoes) {
+            sb.append('|').append(o.label());
+        }
+        return sb.toString();
+    }
 }
