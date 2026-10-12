@@ -273,6 +273,16 @@ fn anular_com_e_sem_custo() {
 fn destruir_tudo_e_mover_tudo() {
     let t = magica("A:SP$ DestroyAll | ValidCards$ Creature | NoRegen$ True");
     assert_eq!(t.spell_effect, Some(Effect::Destroy { target: ObjRef::All(Selector::creatures()), no_regeneration: true }));
+    // "Destroy all Forests": subtipo como base no campo.
+    let t = magica("A:SP$ DestroyAll | ValidCards$ Forest");
+    assert_eq!(
+        t.spell_effect,
+        Some(Effect::Destroy {
+            target: ObjRef::All(Selector::battlefield(Filter::HasSubtype("Forest".into()))),
+            no_regeneration: false
+        })
+    );
+    assert!(t.pecas.contains("Valid:<subtipo>"));
     let t = magica("A:SP$ ChangeZoneAll | ValidTgts$ Player | Origin$ Graveyard | Destination$ Exile | ChangeType$ Card");
     assert_eq!(
         t.spell_effect,

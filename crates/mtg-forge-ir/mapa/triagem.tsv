@@ -11,3 +11,5 @@
 Rathi Assassin	Valid:Permanent[carta]	forge-certo	2026-10-12	"Mercenary permanent card": o compilador lê "permanent card" fora do campo como Any (aceitaria instantâneo/feitiço); a tradução exclui os dois. No N2 a diferença aparece só pela ordem das habilidades (Forge lista a busca primeiro)
 Dune Mover	API:ChangeZone[Library>Library]	tradutor-errado	2026-10-12	"you may search" sem OptionalDecider no script: a tradução procura podendo não achar e embaralha sempre; o compilador faz o gatilho opcional (recusar não embaralha), que é a regra
 Myr Kinsmith	API:ChangeZone[Library>Hand]	tradutor-errado	2026-10-12	mesmo caso de Dune Mover: "you may search" sem OptionalDecider, a tradução embaralha mesmo quando o jogador não quer procurar
+Prayer of Binding	Duration:UntilHostLeavesPlay	tradutor-errado	2026-10-12	o oráculo atual diz "up to one target"; o script ainda pede exatamente um alvo (sem TargetMin 0), e a tradução segue o script
+Rend Spirit	Prop:<subtipo>	tradutor-errado	2026-10-12	"target Spirit" é qualquer permanente com o subtipo (CR 205.3); o script restringe a criatura. Só difere com permanente tribal não-criatura

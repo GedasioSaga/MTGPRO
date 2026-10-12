@@ -101,14 +101,21 @@ pub fn filtro_de_objeto(expr: &str, col: &mut Coletor) -> Result<(Filter, Option
         None => (expr.trim(), None),
     };
     let mut filtros: Vec<Filter> = Vec::new();
+    let mut peca_base = format!("Valid:{base}");
     match base {
         "Permanent" => {}
         b => match tipo_de_carta(b) {
             Some(t) if t != CardType::Battle && !t.is_spell_only() => filtros.push(Filter::HasType(t)),
+            // Subtipo como base ("Destroy all Forests", "Sacrifice a Goblin"):
+            // `HasSubtype`, a forma do compilador; uma peça para todos (F2).
+            None if subtipo(b) => {
+                filtros.push(Filter::HasSubtype(b.to_string()));
+                peca_base = PECA_SUBTIPO_BASE.to_string();
+            }
             _ => return Err(Recusa::sem_regra(format!("Valid:{b}"))),
         },
     }
-    col.peca(format!("Valid:{base}"));
+    col.peca(peca_base);
     let mut dono: Option<PlayerRef> = None;
     for prop in props.into_iter().flat_map(|p| p.split('+')) {
         let prop = prop.trim();
@@ -136,7 +143,8 @@ enum Prop {
     Dono(PlayerRef),
 }
 
-/// Nome da peça no vocabulário do mapeamento: comparações viram `<cmp>N`.
+/// Nome da peça no vocabulário do mapeamento: comparações viram `<cmp>N`;
+/// subtipo e tipo como propriedade viram uma peça só cada (F2).
 fn nome_da_peca(prop: &str) -> String {
     for campo in ["power", "toughness", "cmc"] {
         if let Some(resto) = prop.strip_prefix(campo) {
@@ -144,6 +152,9 @@ fn nome_da_peca(prop: &str) -> String {
                 return format!("Prop:{campo}<cmp>N");
             }
         }
+    }
+    if let Some(peca) = peca_de_tipo_ou_subtipo(prop) {
+        return peca.to_string();
     }
     format!("Prop:{prop}")
 }
@@ -192,6 +203,9 @@ fn outra_propriedade(prop: &str) -> Result<Prop, Recusa> {
         }
     }
     if let Some(f) = comparacao_de_campo(prop)? {
+        return Ok(Prop::Filtro(f));
+    }
+    if let Some(f) = tipo_ou_subtipo_como_propriedade(prop) {
         return Ok(Prop::Filtro(f));
     }
     Err(Recusa::sem_regra(format!("Prop:{prop}")))
@@ -375,8 +389,36 @@ const SUBTIPOS_NAO_CRIATURA: &[&str] = &[
     "Room", "Rune", "Background", "Case", "Role", "Shard", "Arcane", "Trap", "Lesson", "Adventure",
 ];
 
+/// Peça de "não é <subtipo>" como propriedade (`Creature.nonWall`).
+pub const PECA_SUBTIPO_NAO: &str = "Prop:non<subtipo>";
+
 fn subtipo(nome: &str) -> bool {
     mtg_core::types::is_creature_type(nome) || SUBTIPOS_NAO_CRIATURA.contains(&nome)
+}
+
+/// Tipo (`Card.Creature`), subtipo (`Card.Goblin`) ou "não subtipo"
+/// (`Creature.nonWall`) usado como propriedade.
+fn tipo_ou_subtipo_como_propriedade(prop: &str) -> Option<Filter> {
+    if let Some(t) = tipo_de_carta(prop).filter(|t| *t != CardType::Battle) {
+        return Some(Filter::HasType(t));
+    }
+    if subtipo(prop) {
+        return Some(Filter::HasSubtype(prop.to_string()));
+    }
+    let resto = prop.strip_prefix("non")?;
+    subtipo(resto).then(|| Filter::Not(Box::new(Filter::HasSubtype(resto.to_string()))))
+}
+
+/// A peça agregada de [`tipo_ou_subtipo_como_propriedade`], se for o caso.
+fn peca_de_tipo_ou_subtipo(prop: &str) -> Option<&'static str> {
+    if tipo_de_carta(prop).is_some_and(|t| t != CardType::Battle) {
+        return Some(PECA_TIPO_PROP);
+    }
+    if subtipo(prop) {
+        return Some(PECA_SUBTIPO_PROP);
+    }
+    let resto = prop.strip_prefix("non")?;
+    subtipo(resto).then_some(PECA_SUBTIPO_NAO)
 }
 
 /// "permanent card": carta de tipo de permanente. Instantâneo e feitiço
@@ -422,14 +464,12 @@ pub fn filtro_de_carta(expr: &str, col: &mut Coletor) -> Result<(Filter, Option<
     let mut dono: Option<PlayerRef> = None;
     for prop in props.into_iter().flat_map(|p| p.split('+')) {
         let prop = prop.trim();
-        let tipo = tipo_de_carta(prop).filter(|t| *t != CardType::Battle);
-        let (p, peca) = match (prop, tipo) {
-            ("YouOwn", _) => (Prop::Dono(PlayerRef::You), nome_da_peca(prop)),
-            ("OppOwn", _) => (Prop::Dono(PlayerRef::Opponents), nome_da_peca(prop)),
-            (_, Some(t)) => (Prop::Filtro(Filter::HasType(t)), PECA_TIPO_PROP.to_string()),
-            (s, None) if subtipo(s) => (Prop::Filtro(Filter::HasSubtype(s.to_string())), PECA_SUBTIPO_PROP.to_string()),
-            (outra, None) => (propriedade(outra)?, nome_da_peca(prop)),
+        let p = match prop {
+            "YouOwn" => Prop::Dono(PlayerRef::You),
+            "OppOwn" => Prop::Dono(PlayerRef::Opponents),
+            outra => propriedade(outra)?,
         };
+        let peca = nome_da_peca(prop);
         match p {
             Prop::Filtro(f) => filtros.push(f),
             Prop::Dono(d) => {
@@ -523,7 +563,11 @@ mod tests {
     #[test]
     fn o_que_nao_conhece_recusa_com_a_peca() {
         assert_eq!(traduz("Creature.IsRemembered").unwrap_err().peca, "Prop:IsRemembered");
-        assert_eq!(traduz("Wall").unwrap_err().peca, "Valid:Wall");
+        // Subtipo é base válida desde a F2 ("target Wall" é `HasSubtype`);
+        // palavra que não é tipo nem subtipo segue recusando com a peça.
+        assert_eq!(traduz("Wall").unwrap(), obj(Filter::HasSubtype("Wall".into()), None));
+        assert_eq!(traduz("Inventado").unwrap_err().peca, "Valid:Inventado");
+        assert_eq!(traduz("Creature.Inventado").unwrap_err().peca, "Prop:Inventado");
         assert_eq!(traduz("Creature.powerEQ2").unwrap_err().peca, "Prop:power<cmp>N");
         assert_eq!(traduz("Creature.cmcLT0").unwrap_err().peca, "Prop:cmc<cmp>N", "LT 0 não existe em u32");
         assert!(traduz("Creature.YouCtrl,Planeswalker.OppCtrl").is_err(), "dono diferente por alternativa");
