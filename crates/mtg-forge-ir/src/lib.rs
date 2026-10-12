@@ -108,11 +108,7 @@ pub fn traduzir_face(face: &FaceForge) -> Result<Traducao, Recusa> {
                 out.abilities.extend(static_::traduzir(&linha.valor, linha.numero, &mut col)?);
             }
             script::TipoLinha::R => {
-                if e_magica {
-                    return Err(em_magica(cabeca("R", "Event", &linha.valor)).na_linha(linha.numero));
-                }
-                let r = replacement::traduzir(&linha.valor, linha.numero, &mut col)?;
-                out.abilities.push(Ability::Replacement(r));
+                out.abilities.push(replacement::traduzir(&linha.valor, linha.numero, e_magica, &mut col)?);
             }
         }
     }
@@ -141,10 +137,10 @@ fn cabeca(prefixo: &str, chave: &str, valor: &str) -> Recusa {
     Recusa::sem_regra(format!("{prefixo}:{modo}"))
 }
 
-/// Estática/substituição que vale enquanto a mágica está na mão ou na pilha:
-/// o IR só tem as que valem com a carta no campo.
+/// Estática que vale enquanto a mágica está na mão ou na pilha: o IR só tem
+/// as que valem com a carta no campo.
 fn em_magica(r: Recusa) -> Recusa {
-    Recusa::new(format!("{}[em mágica]", r.peca), "estática/substituição em instantâneo/feitiço sem regra ainda")
+    Recusa::new(format!("{}[em mágica]", r.peca), "estática em instantâneo/feitiço sem regra ainda")
 }
 
 /// `A:` — `SP$` é o efeito da mágica, `AB$` é habilidade ativada.

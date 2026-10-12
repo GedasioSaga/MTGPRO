@@ -14,7 +14,7 @@
 //! O que a estática faz além disso (`AddAbility$`, `AddType$`, `SetColor$`,
 //! `AffectedZone$`...) não é lido, e por isso recusa com a peça do parâmetro.
 use mtg_core::card::{Ability, StaticAbility, StaticMod};
-use mtg_core::ir::{Condition, Filter, Keyword, PlayerRef, Selector, Value, ZoneScope};
+use mtg_core::ir::{Cmp, Condition, Filter, Keyword, PlayerRef, Selector, Value, ZoneScope};
 use mtg_core::types::CardType;
 
 use crate::coletor::Coletor;
@@ -41,7 +41,7 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
     }
     let saida = match modo {
         "Continuous" => Saida::Estaticas(continua(&mut p, col)?),
-        "CantAttack" | "CantBlock" => Saida::Estaticas(proibicao(modo, &mut p, col)?),
+        "CantAttack" | "CantBlock" | "CantAttack,CantBlock" => Saida::Estaticas(proibicao(modo, &mut p, col)?),
         "CantBlockBy" => nao_bloqueavel(&mut p, col)?,
         "ReduceCost" | "RaiseCost" => Saida::Estaticas(custo(modo, &mut p, col)?),
         _ => return Err(Recusa::sem_regra(format!("S:{modo}")).na_linha(linha)),
@@ -73,7 +73,7 @@ enum Saida {
 
 /// `S:Mode$ Continuous`: anthem, lorde, aura/equipamento que dá P/T ou
 /// palavra-chave, P/T característico.
-fn continua(p: &mut Params, col: &mut Coletor) -> Result<Partes, Recusa> {
+fn continua<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<Partes, Recusa> {
     let cda = match p.tomar("CharacteristicDefining") {
         None => false,
         Some("True") => true,
@@ -119,6 +119,7 @@ fn continua(p: &mut Params, col: &mut Coletor) -> Result<Partes, Recusa> {
         col.peca("S:Continuous[AddKeyword]");
         mods.push(StaticMod::GrantKeywords(lista));
     }
+    concedidas(p, &affects, col, &mut mods)?;
     if mods.is_empty() {
         // O motivo de verdade é o parâmetro que fala da modificação e que esta
         // regra não lê (`AddAbility$`, `AddType$`...): ele vem primeiro.
@@ -126,6 +127,42 @@ fn continua(p: &mut Params, col: &mut Coletor) -> Result<Partes, Recusa> {
         return Err(p.recusa("Mode", "estática contínua sem modificação"));
     }
     Ok((affects, condition, mods))
+}
+
+/// `AddAbility$`/`AddTrigger$`: "enchanted creature has "<habilidade>"" vira
+/// `GrantAbility`, uma estática por habilidade citada. Só no hospede de
+/// aura/equipamento: é a única forma que o motor lê (`Game::abilities_of`, por
+/// `attached_to`), e o compilador só a escreve assim.
+fn concedidas<'s>(
+    p: &mut Params<'s>,
+    affects: &Selector,
+    col: &mut Coletor<'s>,
+    mods: &mut Vec<StaticMod>,
+) -> Result<(), Recusa> {
+    for chave in ["AddAbility", "AddTrigger"] {
+        let Some(nomes) = p.tomar(chave) else { continue };
+        if *affects != Selector::battlefield(Filter::AttachedHost) {
+            return Err(p.recusa(chave, "habilidade concedida fora do hospede de aura/equipamento"));
+        }
+        for nome in nomes.split(" & ").map(str::trim) {
+            let svar = col
+                .svar(nome)
+                .ok_or_else(|| Recusa::new("Script:SVar", format!("SVar '{nome}' referenciada e ausente")))?;
+            let habilidade = if chave == "AddAbility" {
+                let mut uma = crate::Traducao::default();
+                crate::habilidade(&svar.valor, svar.numero, false, col, &mut uma)?;
+                match (uma.abilities.pop(), uma.spell_effect) {
+                    (Some(h), None) if uma.abilities.is_empty() => h,
+                    _ => return Err(p.recusa(chave, "habilidade concedida que não é UMA ativada")),
+                }
+            } else {
+                Ability::Triggered(crate::trigger::traduzir(&svar.valor, svar.numero, col)?)
+            };
+            mods.push(StaticMod::GrantAbility(Box::new(habilidade)));
+        }
+        col.peca(format!("S:Continuous[{chave}]"));
+    }
+    Ok(())
 }
 
 fn quantidade_ou_zero(v: Option<&str>, col: &mut Coletor) -> Result<Value, Recusa> {
@@ -145,10 +182,12 @@ fn afetados(p: &mut Params, col: &mut Coletor) -> Result<Selector, Recusa> {
                 outro => return Err(p.recusa("AffectedDefined", format!("'{outro}'"))),
             };
             // O tipo ao lado do objeto definido não restringe: a aura só
-            // encanta o que pode, o equipamento só equipa criatura, e a própria
-            // carta é o que é. Qualquer outra restrição recusa.
+            // encanta o que pode ("Enchant land" + `Affected$ Land`), o
+            // equipamento só equipa criatura, e a própria carta é o que é.
+            // Restrição com propriedade (`Creature.attacking`) recusa.
             match restricao {
-                None | Some("Creature" | "Card" | "Permanent") => {}
+                None | Some("Card" | "Permanent") => {}
+                Some(r) if crate::expr::valid::tipo_de_carta(r).is_some() => {}
                 Some(r) => return Err(p.recusa("Affected", format!("restrição '{r}' junto de AffectedDefined$"))),
             }
             col.peca(format!("S:AffectedDefined[{def}]"));
@@ -193,6 +232,13 @@ fn condicao(p: &mut Params, col: &mut Coletor) -> Result<Condition, Recusa> {
             col.peca("Cond:PlayerTurn");
             Some(Condition::IsYourTurn)
         }
+        // Limiar (palavra de habilidade): sete ou mais cartas no SEU cemitério,
+        // na forma que o compilador escreve.
+        Some("Threshold") => {
+            col.peca("Cond:Threshold");
+            let cemiterio = Selector { zone: ZoneScope::Graveyard, filter: Filter::Any, owner_scope: Some(PlayerRef::You), max: None };
+            Some(Condition::Compare(Value::Count(cemiterio), Cmp::Ge, Value::Const(7)))
+        }
         Some(c) => return Err(Recusa::sem_regra(format!("Cond:{c}")).na_linha(p.linha())),
     };
     let presente = match p.tomar("IsPresent") {
@@ -211,11 +257,16 @@ fn condicao(p: &mut Params, col: &mut Coletor) -> Result<Condition, Recusa> {
 }
 
 /// "~ can't attack" / "creatures can't block".
+/// `Mode$ CantAttack,CantBlock` é "can't attack or block": as duas, cada uma
+/// medida pela própria peça.
 fn proibicao(modo: &str, p: &mut Params, col: &mut Coletor) -> Result<Partes, Recusa> {
     let affects = seletor_do_campo(p.exigir("ValidCard")?, col)?;
-    let m = if modo == "CantAttack" { StaticMod::CantAttack } else { StaticMod::CantBlock };
-    col.peca(format!("S:{modo}"));
-    Ok((affects, Condition::Always, vec![m]))
+    let mut mods = Vec::new();
+    for m in modo.split(',') {
+        mods.push(if m == "CantAttack" { StaticMod::CantAttack } else { StaticMod::CantBlock });
+        col.peca(format!("S:{m}"));
+    }
+    Ok((affects, Condition::Always, mods))
 }
 
 /// "~ can't be blocked" / "can't be blocked except by X" / "can't be blocked
@@ -343,6 +394,39 @@ mod tests {
     }
 
     #[test]
+    fn nao_ataca_nem_bloqueia_e_limiar() {
+        let v = estaticas("Mode$ CantAttack,CantBlock | ValidCard$ Creature.EnchantedBy").unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!((&v[0].modification, &v[1].modification), (&StaticMod::CantAttack, &StaticMod::CantBlock));
+        assert!(v.iter().all(|s| s.affects == Selector::battlefield(Filter::AttachedHost)));
+        let v = estaticas("Mode$ Continuous | AffectedDefined$ Self | AddPower$ 1 | Condition$ Threshold").unwrap();
+        let cemiterio =
+            Selector { zone: ZoneScope::Graveyard, filter: Filter::Any, owner_scope: Some(PlayerRef::You), max: None };
+        assert_eq!(v[0].condition, Condition::Compare(Value::Count(cemiterio), Cmp::Ge, Value::Const(7)));
+    }
+
+    #[test]
+    fn aura_concede_habilidade_citada_ao_hospede() {
+        let mut svars = BTreeMap::new();
+        svars.insert(
+            "Dano".to_string(),
+            crate::script::Svar { valor: "AB$ DealDamage | Cost$ T | ValidTgts$ Any | NumDmg$ 1".to_string(), numero: 4 },
+        );
+        let mut c = Coletor::new("Teste", &svars);
+        let v = traduzir("Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Land | AddAbility$ Dano", 1, &mut c)
+            .unwrap();
+        let [Ability::Static(s)] = v.as_slice() else { panic!("{v:?}") };
+        assert_eq!(s.affects, Selector::battlefield(Filter::AttachedHost));
+        let StaticMod::GrantAbility(h) = &s.modification else { panic!("{:?}", s.modification) };
+        assert!(matches!(**h, Ability::Activated(_)), "{h:?}");
+        assert!(c.svar_usada("Dano"));
+        // Fora do hospede o motor não lê a habilidade concedida.
+        let mut c = Coletor::new("Teste", &svars);
+        let r = traduzir("Mode$ Continuous | Affected$ Creature.YouCtrl | AddAbility$ Dano", 1, &mut c);
+        assert_eq!(r.unwrap_err().peca, "S:Continuous/AddAbility");
+    }
+
+    #[test]
     fn anthem_de_outras_criaturas_suas() {
         let v = estaticas("Mode$ Continuous | Affected$ Creature.Other+YouCtrl | AddPower$ 1 | AddToughness$ 1").unwrap();
         assert_eq!(v.len(), 1);
@@ -374,8 +458,8 @@ mod tests {
             v[0].condition,
             Condition::Exists(Selector::battlefield(Filter::HasType(CardType::Artifact)).yours())
         );
-        let r = estaticas("Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Flying | Condition$ Threshold");
-        assert_eq!(r.unwrap_err().peca, "Cond:Threshold");
+        let r = estaticas("Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Flying | Condition$ Hellbent");
+        assert_eq!(r.unwrap_err().peca, "Cond:Hellbent");
     }
 
     #[test]

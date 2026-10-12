@@ -25,7 +25,7 @@
 //! compilador (que não usa `Effect::May` para isso). Condição de disparo extra
 //! (`IsPresent$`, `CheckSVar$`, `Secondary$`...) não é lida, e por isso recusa.
 use mtg_core::card::{TriggerCondition, TriggeredAbility};
-use mtg_core::ir::{Condition, Filter, ObjRef, PlayerRef, Selector, ZoneScope};
+use mtg_core::ir::{Condition, Effect, Filter, ObjRef, PlayerRef, Selector, ZoneScope};
 use mtg_core::types::CardType;
 
 use crate::coletor::{Coletor, RefGatilho};
@@ -56,20 +56,9 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
         return Err(Recusa::new("Script:T", "gatilho sem Mode$").na_linha(linha));
     };
     let mut p = Params::new(format!("T:{modo}"), resto.to_vec(), linha)?;
-    let disparo = match modo {
-        "ChangesZone" => mudanca_de_zona(&mut p, col)?,
-        "Phase" => fase(&mut p)?,
-        "Attacks" => ataca(&mut p, col)?,
-        "Blocks" => bloqueia(&mut p, col)?,
-        "AttackerBlocked" => bloqueado(&mut p, col)?,
-        "DamageDone" => dano_de_combate(&mut p, col)?,
-        "DamageDoneOnce" => dano_sofrido(&mut p, col)?,
-        "SpellCast" => magica_lancada(&mut p, col)?,
-        "Drawn" | "Discarded" | "LandPlayed" => carta_de_jogador(modo, &mut p, col)?,
-        "LifeGained" | "LifeLost" => vida(modo, &mut p)?,
-        "Taps" | "Untaps" => vira(modo, &mut p, col)?,
-        "Sacrificed" => sacrificado(&mut p, col)?,
-        _ => return Err(Recusa::sem_regra(format!("T:{modo}")).na_linha(linha)),
+    let (disparo, primeira_vez) = match modo {
+        "BecomesTarget" => vira_alvo(&mut p, col)?,
+        _ => (disparo_do_modo(modo, &mut p, col)?, false),
     };
     match p.tomar("TriggerZones") {
         None | Some("Battlefield") => {}
@@ -81,7 +70,7 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
         Some(outro) => return Err(p.recusa("OptionalDecider", format!("quem decide é '{outro}'"))),
     };
     // "This ability triggers only once each turn." (CR 603.3)
-    let once_per_turn = match p.tomar("ActivationLimit") {
+    let limite = match p.tomar("ActivationLimit") {
         None => false,
         Some("1") => true,
         Some(n) => return Err(p.recusa("ActivationLimit", format!("limite {n} por turno"))),
@@ -92,6 +81,7 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
         // separadas disparariam duas vezes no mesmo evento duplo.
         return Err(p.recusa("Secondary", "gatilho secundário (metade de \"X ou Y\") sem junção ainda"));
     }
+    let presente = se_presente(&mut p, col)?;
     let execute = p.exigir("Execute")?;
     let descricao = p.tomar("TriggerDescription");
     p.exigir_tudo_consumido()?;
@@ -99,7 +89,17 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
     col.entrar_no_gatilho(disparo.refs);
     let effect = efeito::traduzir_svar(execute, col, 1).map_err(|r| r.na_linha(linha));
     col.sair_do_gatilho();
-    let effect = effect?;
+    let mut effect = effect?;
+    let mut optional = optional;
+    if let Some(cond) = presente {
+        // "..., if you control X, [you may] Y": o compilador põe a condição no
+        // EFEITO (`Conditional`), checada na resolução, e o "você pode" vira
+        // `May` dentro dela — não `optional` do gatilho.
+        let corpo = if optional { Effect::May { do_: Box::new(effect), prompt: String::new() } } else { effect };
+        optional = false;
+        effect = Effect::Conditional { cond, then_do: Box::new(corpo), else_do: None };
+        col.peca("T:IsPresent");
+    }
     for peca in disparo.pecas {
         col.peca(peca);
     }
@@ -109,10 +109,38 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
         targets: col.fechar_habilidade(),
         effect,
         optional,
-        once_per_turn,
+        once_per_turn: limite || primeira_vez,
         triggers_from_graveyard: disparo.do_cemiterio,
         text: col.texto(descricao),
     })
+}
+
+/// Despacho dos modos que só leem o evento (o resto é comum, em [`traduzir`]).
+fn disparo_do_modo(modo: &str, p: &mut Params, col: &mut Coletor) -> Result<Disparo, Recusa> {
+    Ok(match modo {
+        "ChangesZone" => mudanca_de_zona(p, col)?,
+        "Phase" => fase(p)?,
+        "Attacks" => ataca(p, col)?,
+        "Blocks" => bloqueia(p, col)?,
+        "AttackerBlocked" => bloqueado(p, col)?,
+        "DamageDone" => dano_de_combate(p, col)?,
+        "DamageDoneOnce" => dano_sofrido(p, col)?,
+        "SpellCast" => magica_lancada(p, col)?,
+        "Drawn" | "Discarded" | "LandPlayed" => carta_de_jogador(modo, p, col)?,
+        "LifeGained" | "LifeLost" => vida(modo, p)?,
+        "Taps" | "Untaps" => vira(modo, p, col)?,
+        "Sacrificed" => sacrificado(p, col)?,
+        _ => return Err(Recusa::sem_regra(format!("T:{modo}")).na_linha(p.linha())),
+    })
+}
+
+/// `IsPresent$ X` sozinho: "se você controla X" (existe ao menos um no campo).
+/// Contagem (`PresentCompare$`), outra zona (`PresentZone$`) e "não
+/// re-checar na resolução" (`NoResolvingCheck$`) não são lidos, e recusam.
+fn se_presente(p: &mut Params, col: &mut Coletor) -> Result<Option<Condition>, Recusa> {
+    let Some(v) = p.tomar("IsPresent") else { return Ok(None) };
+    let (filtro, dono) = carta::filtro(v, Lugar::Campo, col)?;
+    Ok(Some(Condition::Exists(Selector { zone: ZoneScope::Battlefield, filter: filtro, owner_scope: dono, max: None })))
 }
 
 /// `ValidCard$` de objeto no campo → seletor, e se é a própria fonte.
@@ -313,7 +341,56 @@ fn dano_sofrido(p: &mut Params, col: &mut Coletor) -> Result<Disparo, Recusa> {
     })
 }
 
+/// "Whenever ~ becomes the target of a spell or ability [an opponent
+/// controls]". `FirstTime$`/`Valiant$` ("for the first time each turn") são o
+/// limite de uma vez por turno, lido em [`traduzir`] pelo `once_per_turn` que
+/// esta função devolve.
+fn vira_alvo(p: &mut Params, col: &mut Coletor) -> Result<(Disparo, bool), Recusa> {
+    let alvo = p.exigir("ValidTarget")?;
+    if !carta::e_a_propria(alvo) {
+        return Err(p.recusa("ValidTarget", format!("alvo '{alvo}'")));
+    }
+    let (by, spells_only) = match p.tomar("ValidSource") {
+        None | Some("SpellAbility") => (PlayerRef::Each, false),
+        Some("Spell") => (PlayerRef::Each, true),
+        Some("SpellAbility.OppCtrl") => (PlayerRef::Opponents, false),
+        Some("SpellAbility.YouCtrl") => (PlayerRef::You, false),
+        Some("Spell.OppCtrl") => (PlayerRef::Opponents, true),
+        Some("Spell.YouCtrl") => (PlayerRef::You, true),
+        Some(v) => return Err(p.recusa("ValidSource", format!("fonte '{v}'"))),
+    };
+    let primeira_vez = bandeira(p, "FirstTime")? | bandeira(p, "Valiant")?;
+    col.peca("Prop:Self");
+    let condicao = TriggerCondition::BecomesTarget { targeted: Selector::battlefield(Filter::IsSelf), by, spells_only };
+    Ok((Disparo { condicao, do_cemiterio: false, refs: Vec::new(), pecas: vec!["T:BecomesTarget".to_string()] }, primeira_vez))
+}
+
+/// Heroico: "whenever you cast a spell that targets ~" é, no compilador, a
+/// mesma condição de "~ se torna alvo", só de mágica e de quem lançou.
+fn heroico(alvo: &str, p: &mut Params, col: &mut Coletor) -> Result<Disparo, Recusa> {
+    if !carta::e_a_propria(alvo) {
+        return Err(p.recusa("TargetsValid", format!("alvo '{alvo}'")));
+    }
+    match p.tomar("ValidCard") {
+        None | Some("Card") => {}
+        Some(v) => return Err(p.recusa("ValidCard", format!("mágica '{v}' que alveja"))),
+    }
+    let by = match p.tomar("ValidActivatingPlayer") {
+        None | Some("Player") => PlayerRef::Each,
+        Some("You") => PlayerRef::You,
+        Some("Opponent" | "Player.Opponent") => PlayerRef::Opponents,
+        Some(v) => return Err(p.recusa("ValidActivatingPlayer", format!("jogador '{v}'"))),
+    };
+    col.peca("Prop:Self");
+    let condicao =
+        TriggerCondition::BecomesTarget { targeted: Selector::battlefield(Filter::IsSelf), by, spells_only: true };
+    Ok(Disparo { condicao, do_cemiterio: false, refs: Vec::new(), pecas: vec!["T:SpellCast[TargetsValid]".to_string()] })
+}
+
 fn magica_lancada(p: &mut Params, col: &mut Coletor) -> Result<Disparo, Recusa> {
+    if let Some(alvo) = p.tomar("TargetsValid") {
+        return heroico(alvo, p, col);
+    }
     let valida = p.tomar("ValidCard").unwrap_or("Card");
     if valida.split(',').any(|alt| alt.split(['.', '+']).any(|x| x == "Self")) {
         return Err(p.recusa("ValidCard", "\"quando você lança esta mágica\" sem regra ainda"));
@@ -561,6 +638,65 @@ mod tests {
     }
 
     #[test]
+    fn se_presente_vira_condicional_no_efeito_e_o_voce_pode_entra_nele() {
+        let (t, pecas) = gatilho(
+            "Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | IsPresent$ Permanent.Black+YouCtrl | OptionalDecider$ You | Execute$ TrigX",
+            "DB$ Draw",
+        )
+        .unwrap();
+        let compra = Effect::DrawCards { count: 1.into(), player: PlayerRef::You };
+        let cond = Condition::Exists(Selector {
+            zone: ZoneScope::Battlefield,
+            filter: Filter::HasColor(mtg_core::mana::Color::Black),
+            owner_scope: Some(PlayerRef::You),
+            max: None,
+        });
+        assert_eq!(
+            t.effect,
+            Effect::Conditional {
+                cond,
+                then_do: Box::new(Effect::May { do_: Box::new(compra), prompt: String::new() }),
+                else_do: None
+            }
+        );
+        assert!(!t.optional, "o \"você pode\" já está no May");
+        assert!(pecas.contains(&"T:IsPresent".to_string()));
+    }
+
+    #[test]
+    fn heroico_e_virar_alvo_sao_a_mesma_condicao() {
+        let (t, _) = gatilho(
+            "Mode$ SpellCast | ValidActivatingPlayer$ You | TargetsValid$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigX",
+            "DB$ Draw",
+        )
+        .unwrap();
+        let alvejada = Selector::battlefield(Filter::IsSelf);
+        assert_eq!(
+            t.trigger,
+            TriggerCondition::BecomesTarget { targeted: alvejada.clone(), by: PlayerRef::You, spells_only: true }
+        );
+        let (t, _) = gatilho(
+            "Mode$ BecomesTarget | ValidTarget$ Card.Self | ValidSource$ SpellAbility.OppCtrl | TriggerZones$ Battlefield | Execute$ TrigX",
+            "DB$ Draw",
+        )
+        .unwrap();
+        assert_eq!(
+            t.trigger,
+            TriggerCondition::BecomesTarget { targeted: alvejada.clone(), by: PlayerRef::Opponents, spells_only: false }
+        );
+        assert!(!t.once_per_turn);
+        let (t, _) = gatilho(
+            "Mode$ BecomesTarget | ValidTarget$ Card.Self | FirstTime$ True | TriggerZones$ Battlefield | Execute$ TrigX",
+            "DB$ Draw",
+        )
+        .unwrap();
+        assert_eq!(t.trigger, TriggerCondition::BecomesTarget { targeted: alvejada, by: PlayerRef::Each, spells_only: false });
+        assert!(t.once_per_turn, "pela primeira vez em cada turno");
+        let r = gatilho("Mode$ BecomesTarget | ValidTarget$ Creature.YouCtrl | Execute$ TrigX", "DB$ Draw");
+        assert_eq!(r.unwrap_err().peca, "T:BecomesTarget/ValidTarget");
+    }
+
+    #[test]
     fn hospede_do_equipamento_perde_o_tipo() {
         let (t, _) = gatilho("Mode$ Attacks | ValidCard$ Creature.EquippedBy | Execute$ TrigX", "DB$ Draw").unwrap();
         assert_eq!(t.trigger, TriggerCondition::Attacks(Selector::battlefield(Filter::AttachedHost)));
@@ -570,8 +706,11 @@ mod tests {
     fn modo_secundario_e_condicao_extra_recusam() {
         let r = gatilho("Mode$ Attacks | ValidCard$ Card.Self | Secondary$ True | Execute$ TrigX", "DB$ Draw");
         assert_eq!(r.unwrap_err().peca, "T:Attacks/Secondary");
-        let r = gatilho("Mode$ Attacks | ValidCard$ Card.Self | IsPresent$ Elf.YouCtrl | Execute$ TrigX", "DB$ Draw");
-        assert_eq!(r.unwrap_err().peca, "T:Attacks/IsPresent");
+        let r = gatilho(
+            "Mode$ Attacks | ValidCard$ Card.Self | IsPresent$ Elf.YouCtrl | PresentCompare$ GE2 | Execute$ TrigX",
+            "DB$ Draw",
+        );
+        assert_eq!(r.unwrap_err().peca, "T:Attacks/PresentCompare", "contagem não é \"existe um\"");
         let r = gatilho("Mode$ Phase | Phase$ Upkeep | TriggerZones$ Graveyard | Execute$ TrigX", "DB$ Draw");
         assert_eq!(r.unwrap_err().peca, "T:Phase/TriggerZones");
         let r = gatilho("Mode$ ChaosEnsues | Execute$ TrigX", "DB$ Draw");

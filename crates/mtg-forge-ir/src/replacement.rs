@@ -1,15 +1,20 @@
-//! `R:` → `ReplacementAbility`. Só a construção que o IR já tem e que o
-//! compilador escreve: "~ enters tapped" e "~ enters tapped unless you control
-//! X" (CR 614.1c).
+//! `R:` → a habilidade que o compilador escreve para a mesma regra. Só as
+//! construções que o IR já tem:
 //!
-//! No Forge as duas são `R:Event$ Moved | ValidCard$ Card.Self | Destination$
-//! Battlefield | ReplaceWith$ X` com `SVar:X:DB$ Tap | ETB$ True | Defined$
-//! Self`, e a forma "unless" põe `ConditionPresent$ <filtro> |
-//! ConditionCompare$ EQ0` (vira se NÃO houver nenhum). No IR a substituição é o
-//! próprio evento (`EntersTapped`/`EntersTappedUnless`) e o efeito é `Nothing`,
-//! como no `definition` do gabarito.
-use mtg_core::card::{ReplacementAbility, ReplacementEvent};
-use mtg_core::ir::{Cmp, Condition, Effect, Selector, Value, ZoneScope};
+//! | Forge | IR |
+//! |---|---|
+//! | `Moved` + `DB$ Tap ETB$ True` | `Replacement(EntersTapped)`, efeito `Nothing` |
+//! | idem + `ConditionPresent$ X ConditionCompare$ EQ0` | `Replacement(EntersTappedUnless(existe X))` |
+//! | `Untap` da própria no seu passo de desvirar | `Static(IsSelf, DoesNotUntap)` |
+//! | `Counter` da própria mágica, `Layer$ CantHappen` | `Keyword(CantBeCountered)` |
+//!
+//! "~ enters tapped" (CR 614.1c) é `R:Event$ Moved | ValidCard$ Card.Self |
+//! Destination$ Battlefield | ReplaceWith$ X` com `SVar:X:DB$ Tap | ETB$ True |
+//! Defined$ Self`; a forma "unless" vira se NÃO houver nenhum X. As duas
+//! últimas linhas da tabela são substituições no Forge e estática/palavra-chave
+//! no compilador — o que o motor lê é a forma do compilador.
+use mtg_core::card::{Ability, ReplacementAbility, ReplacementEvent, StaticAbility, StaticMod};
+use mtg_core::ir::{Cmp, Condition, Effect, Filter, Keyword, Selector, Value, ZoneScope};
 
 use crate::coletor::Coletor;
 use crate::expr::carta::{self, Lugar};
@@ -17,19 +22,60 @@ use crate::params::Params;
 use crate::recusa::Recusa;
 use crate::script::pares;
 
-pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Result<ReplacementAbility, Recusa> {
+/// `e_magica`: a face é instantâneo/feitiço. Ali só "não pode ser
+/// anulada" faz sentido (vale na pilha); o resto recusa.
+pub fn traduzir<'s>(valor: &'s str, linha: usize, e_magica: bool, col: &mut Coletor<'s>) -> Result<Ability, Recusa> {
     let ps = pares(valor).map_err(|p| Recusa::new("Script:R", format!("corpo malformado '{p}'")).na_linha(linha))?;
     let Some((("Event", evento), resto)) = ps.split_first().map(|(a, b)| (*a, b)) else {
         return Err(Recusa::new("Script:R", "substituição sem Event$").na_linha(linha));
     };
-    if evento != "Moved" {
-        return Err(Recusa::sem_regra(format!("R:{evento}")).na_linha(linha));
+    let mut p = Params::new(format!("R:{evento}"), resto.to_vec(), linha)?;
+    let habilidade = match (evento, e_magica) {
+        ("Counter", _) => nao_pode_ser_anulada(&mut p)?,
+        ("Moved", false) => Ability::Replacement(entra(&mut p, col)?),
+        ("Untap", false) => nao_desvira(&mut p)?,
+        (_, true) => {
+            return Err(Recusa::new(format!("R:{evento}[em mágica]"), "substituição em instantâneo/feitiço sem regra ainda")
+                .na_linha(linha))
+        }
+        _ => return Err(Recusa::sem_regra(format!("R:{evento}")).na_linha(linha)),
+    };
+    p.exigir_tudo_consumido()?;
+    col.peca("Prop:Self");
+    Ok(habilidade)
+}
+
+/// "This spell can't be countered."
+fn nao_pode_ser_anulada(p: &mut Params) -> Result<Ability, Recusa> {
+    let (valida, sa, camada) = (p.exigir("ValidCard")?, p.tomar("ValidSA"), p.tomar("Layer"));
+    if !carta::e_a_propria(valida) || !matches!(sa, None | Some("Spell")) || camada != Some("CantHappen") {
+        return Err(p.recusa("ValidCard", "anular outra coisa que não esta mágica"));
     }
-    let mut p = Params::new("R:Moved", resto.to_vec(), linha)?;
+    p.tomar("Description");
+    Ok(Ability::Keyword(Keyword::CantBeCountered))
+}
+
+/// "~ doesn't untap during your untap step."
+fn nao_desvira(p: &mut Params) -> Result<Ability, Recusa> {
+    let valida = p.exigir("ValidCard")?;
+    let passo = p.tomar("ValidStepTurnToController");
+    if !carta::e_a_propria(valida) || passo != Some("You") || p.tomar("Layer") != Some("CantHappen") {
+        return Err(p.recusa("ValidCard", "desvirar de outro objeto ou fora do passo de desvirar"));
+    }
+    let text = p.tomar("Description").unwrap_or_default().to_string();
+    Ok(Ability::Static(StaticAbility {
+        condition: Condition::Always,
+        affects: Selector::battlefield(Filter::IsSelf),
+        modification: StaticMod::DoesNotUntap,
+        text,
+    }))
+}
+
+fn entra<'s>(p: &mut Params<'s>, col: &mut Coletor<'s>) -> Result<ReplacementAbility, Recusa> {
     let valida = p.exigir("ValidCard")?;
     let destino = p.exigir("Destination")?;
     if !carta::e_a_propria(valida) || destino != "Battlefield" || p.tomar("Origin").is_some() {
-        return Err(Recusa::sem_regra("R:Moved[*>Battlefield]").na_linha(linha));
+        return Err(Recusa::sem_regra("R:Moved[*>Battlefield]").na_linha(p.linha()));
     }
     match p.tomar("ReplacementResult") {
         None | Some("Updated") => {}
@@ -37,10 +83,10 @@ pub fn traduzir<'s>(valor: &'s str, linha: usize, col: &mut Coletor<'s>) -> Resu
     }
     let nome = p.exigir("ReplaceWith")?;
     let descricao = p.tomar("Description");
+    // A SVar é lida só depois de todo parâmetro da linha ter sido visto: uma
+    // linha com parâmetro estranho recusa por ELE, não pela SVar.
     p.exigir_tudo_consumido()?;
-
     let event = entra_virado(nome, col)?;
-    col.peca("Prop:Self");
     Ok(ReplacementAbility { event, replacement: Effect::Nothing, text: col.texto(descricao) })
 }
 
@@ -85,15 +131,21 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::script::Svar;
-    use mtg_core::ir::Filter;
     use mtg_core::types::{CardType, Supertype};
     use std::collections::BTreeMap;
 
-    fn substituicao(linha: &str, corpo: &str) -> Result<ReplacementAbility, Recusa> {
+    fn habilidade(linha: &str, corpo: &str, e_magica: bool) -> Result<Ability, Recusa> {
         let mut svars = BTreeMap::new();
         svars.insert("ETBTapped".to_string(), Svar { valor: corpo.to_string(), numero: 5 });
         let mut c = Coletor::new("Teste", &svars);
-        traduzir(linha, 1, &mut c)
+        traduzir(linha, 1, e_magica, &mut c)
+    }
+
+    fn substituicao(linha: &str, corpo: &str) -> Result<ReplacementAbility, Recusa> {
+        match habilidade(linha, corpo, false)? {
+            Ability::Replacement(r) => Ok(r),
+            outra => panic!("não é substituição: {outra:?}"),
+        }
     }
 
     const MOVED: &str =
@@ -126,6 +178,24 @@ mod tests {
     }
 
     #[test]
+    fn nao_desvira_e_nao_pode_ser_anulada_sao_a_forma_do_compilador() {
+        let h = habilidade(
+            "Event$ Untap | ValidCard$ Card.Self | ValidStepTurnToController$ You | Layer$ CantHappen | Description$ x",
+            "",
+            false,
+        )
+        .unwrap();
+        let Ability::Static(s) = h else { panic!("{h:?}") };
+        assert_eq!((s.affects, s.modification), (Selector::battlefield(Filter::IsSelf), StaticMod::DoesNotUntap));
+        let anular = "Event$ Counter | ValidCard$ Card.Self | ValidSA$ Spell | Layer$ CantHappen | Description$ x";
+        assert_eq!(habilidade(anular, "", true).unwrap(), Ability::Keyword(Keyword::CantBeCountered));
+        assert_eq!(habilidade(anular, "", false).unwrap(), Ability::Keyword(Keyword::CantBeCountered));
+        // Desvirar no passo de OUTRO jogador não é a mesma regra.
+        let r = habilidade("Event$ Untap | ValidCard$ Card.Self | Layer$ CantHappen", "", false);
+        assert_eq!(r.unwrap_err().peca, "R:Untap/ValidCard");
+    }
+
+    #[test]
     fn outras_formas_recusam() {
         let r = substituicao(MOVED, "DB$ Tap | Defined$ Self | ETB$ True | ConditionPresent$ Land.YouCtrl | ConditionCompare$ GE3");
         assert_eq!(r.unwrap_err().peca, "R:Moved[ETBTapped]/ConditionCompare");
@@ -138,5 +208,7 @@ mod tests {
             "DB$ Tap | Defined$ ReplacedCard | ETB$ True",
         );
         assert_eq!(r.unwrap_err().peca, "R:Moved[*>Battlefield]");
+        let r = habilidade(MOVED, "DB$ Tap | Defined$ Self | ETB$ True", true);
+        assert_eq!(r.unwrap_err().peca, "R:Moved[em mágica]");
     }
 }
