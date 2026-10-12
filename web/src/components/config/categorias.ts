@@ -135,6 +135,6 @@ export function legendaDaPrevia(categoria: CategoriaId, velocidade: number): str
     case 'movimento':
       return 'Passe o ponteiro na mesa: as cartas abrem no ritmo escolhido. Reduzido, nada se desloca.'
     case 'simulacao':
-      return `A mesa abre em ${rotuloVelocidade(velocidade)}. Na partida, Espaço pausa e 1 a 4 trocam a velocidade.`
+      return `A mesa abre em ${rotuloVelocidade(velocidade)}. Na partida, o botão de velocidade do dock troca na hora.`
   }
 }

@@ -43,8 +43,8 @@ export function avisoForaDoMotor(baralho: Baralho): string | null {
   const quantas = nomes.length === 1 ? '1 carta não roda' : `${nomes.length} cartas não rodam`
   return (
     `${quantas} no motor MTGPRO: ${citados}${resto}. ` +
-    'Elas vão jogar pelo motor do Forge quando ele aceitar você na mesa (próxima fase); ' +
-    'até lá o MTGPRO recusa a partida com este baralho.'
+    'O MTGPRO recusa a partida com este baralho; o motor do Forge joga todas elas ' +
+    '(em duelo, fora do Commander).'
   )
 }
 
