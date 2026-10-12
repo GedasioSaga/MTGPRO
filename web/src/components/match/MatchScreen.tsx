@@ -43,8 +43,9 @@ import { useMatchStore } from '../../state/matchStore'
  * `Hud`/`Toast` saíram pelo mesmo motivo: aviso de conexão em balão flutuante
  * sobre o tabuleiro é vocabulário da mesa antiga; no Forge isso é linha de log.
  *
- * O que NÃO saiu: `fx/particles/` continua vivo e é do `MenuScreen`, que o
- * monta sozinho (`menu/MenuScreen.tsx:174`). Apagar o módulo quebraria o menu.
+ * `fx/particles/` e `fx/fxBus.ts` sobreviveram a isso por serem do menu, e
+ * saíram no redesign moderno (11/10/2026): as brasas de hoje são CSS puro
+ * (`design/moderno/Brasas.tsx`), e o canal ficou sem emissor nem ouvinte.
  */
 
 /*

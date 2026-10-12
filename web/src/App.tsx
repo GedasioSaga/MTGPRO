@@ -19,8 +19,8 @@ import './App.css'
  * máquina inteira cabe aqui.
  *
  * `igniting` existe por um motivo funcional, não estético: ela mantém as duas
- * telas montadas para o custo de primeira montagem do `BoardLayout` ser pago
- * DEBAIXO do flash, e não como um engasgo depois dele.
+ * telas montadas para o custo de primeira montagem da mesa (`ForgeMatch`) ser
+ * pago DEBAIXO do menu que se dissolve, e não como um engasgo depois dele.
  *
  * Cada destino do menu tem agora tela própria — o nome do estado é o próprio
  * `MenuId`. Só `encerrada` continua na sala parametrizada, porque a despedida

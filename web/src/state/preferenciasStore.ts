@@ -11,7 +11,8 @@ import { MotionGlobalConfig } from 'motion/react'
  *
  * O que não cabe em CSS tem duas saídas explícitas: `MotionGlobalConfig`, que é
  * a chave global do `motion` para animação instantânea, e a própria store, de
- * onde `ParticleCanvas` e `MatchSetup` leem.
+ * onde as brasas (`design/moderno/Brasas.tsx`), `useMovimentoReduzido`, a
+ * prévia das configurações e `MatchSetup` leem.
  *
  * O módulo aplica o estado guardado JÁ NA IMPORTAÇÃO. A tela de configurações é
  * importada estaticamente pelo `App`, então este arquivo entra no grafo de
@@ -28,7 +29,7 @@ export type Vinheta = 'forte' | 'suave' | 'nenhuma'
 export type Ritmo = 'calmo' | 'padrao' | 'agil'
 
 export interface Preferencias {
-  /** Brasas do menu e faíscas da mesa (`fx/particles`). */
+  /** As brasas da base (`design/moderno/Brasas.tsx`), em toda tela que as monta. */
   particulas: boolean
   /** Ladrilhos de relevo do feltro, do metal e da pedra. */
   texturas: boolean
