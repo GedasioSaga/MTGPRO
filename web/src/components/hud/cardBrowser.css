@@ -1,0 +1,317 @@
+/*
+ * Catálogo de cartas (`CardBrowser.tsx`) no redesign moderno.
+ *
+ * Abre por cima do lobby ("Explorar cartas") e por cima da mesa (biblioteca no
+ * `ForgeMatch`). Por isso nada de aurora, brasas ou parallax aqui — é proibido
+ * na mesa —, e o único movimento próprio é o fade de abertura curto e o
+ * levantar da carta no hover. Tokens de `design/moderno/moderno.css`; este
+ * arquivo não tem camada, então vence a base onde escreve.
+ */
+
+.catalogo {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  color-scheme: dark;
+  /* Abrir o catálogo é ocasional: fade curto, sem deslocamento (também serve
+     por cima da mesa, onde o teto é simples e rápido). */
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Topo e filtros.                                                         */
+/* ---------------------------------------------------------------------- */
+
+.catalogo__topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 24px;
+  padding: 28px 40px 20px;
+  border-bottom: 1px solid var(--mod-borda);
+}
+
+.catalogo__titulos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.catalogo__titulos .mod-rotulo,
+.catalogo__titulos .mod-titulo-tela {
+  margin: 0;
+}
+
+.catalogo__stats {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+.catalogo__voltar {
+  margin-left: auto;
+}
+
+.catalogo__filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px 28px;
+  padding: 18px 40px;
+  border-bottom: 1px solid var(--mod-borda);
+}
+
+.catalogo__busca {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  gap: 8px;
+  min-width: min(280px, 100%);
+}
+
+.catalogo__grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.catalogo__rotulo {
+  font-size: 13px;
+  color: var(--mod-texto-suave);
+}
+
+.catalogo__campo {
+  width: 100%;
+}
+
+.catalogo__cores {
+  display: flex;
+  gap: 6px;
+}
+
+/*
+ * Bolinha de cor: apagada é vidro com a letra; ligada pinta na cor de mana com
+ * letra escura (5,3 a 15:1) — no preto, letra clara (5,3:1). 36 px de desenho,
+ * área de toque esticada a 44 px pelo `::after`.
+ */
+.catalogo__cor {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--mod-borda);
+  border-radius: 50%;
+  background-color: var(--mod-vidro-forte);
+  color: var(--mod-texto-suave);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.catalogo__cor::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.catalogo__cor[aria-pressed='true'] {
+  border-color: var(--mod-ciano-texto);
+  color: var(--mod-tinta-sobre-ciano);
+}
+
+.catalogo__cor--w[aria-pressed='true'] {
+  background-color: var(--mod-mana-w);
+}
+
+.catalogo__cor--u[aria-pressed='true'] {
+  background-color: var(--mod-mana-u);
+}
+
+.catalogo__cor--b[aria-pressed='true'] {
+  background-color: var(--mod-mana-b);
+  color: var(--mod-texto-forte);
+}
+
+.catalogo__cor--r[aria-pressed='true'] {
+  background-color: var(--mod-mana-r);
+}
+
+.catalogo__cor--g[aria-pressed='true'] {
+  background-color: var(--mod-mana-g);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .catalogo__cor:hover:not([aria-pressed='true']) {
+    background-color: var(--mod-vidro-hover);
+    border-color: var(--mod-borda-forte);
+    color: var(--mod-texto-forte);
+  }
+}
+
+.catalogo__contagem {
+  margin: 0 0 10px auto;
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Resultados.                                                             */
+/* ---------------------------------------------------------------------- */
+
+.catalogo__resultados {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 40px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+}
+
+.catalogo__estado {
+  margin: 0;
+  max-width: 65ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mod-texto-suave);
+}
+
+.catalogo__estado--erro {
+  color: var(--mod-derrota-texto);
+}
+
+.catalogo__grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 170px));
+  justify-content: start;
+  gap: 28px 24px;
+}
+
+.catalogo__item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+
+/* A carta (170 px, abaixo do nativo de 488) levanta um fio no hover. */
+.catalogo__carta {
+  padding: 0;
+  border: 0;
+  border-radius: var(--mod-raio-item);
+  background: transparent;
+  cursor: pointer;
+  transition: transform var(--mod-dur-mesa) var(--mod-ease-out);
+}
+
+.catalogo__carta:focus-visible {
+  outline-offset: 4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .catalogo__carta:hover {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+.catalogo__carta:active {
+  transform: scale(0.97);
+}
+
+.catalogo__legenda {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.catalogo__nome {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--mod-texto-forte);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalogo__edicao {
+  font-size: 12px;
+  color: var(--mod-texto-apoio);
+}
+
+.catalogo__jogavel {
+  font-size: 12px;
+  color: var(--mod-sucesso-texto);
+}
+
+.catalogo__semRegras {
+  font-size: 12px;
+  color: var(--mod-texto-apoio);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Paginação.                                                               */
+/* ---------------------------------------------------------------------- */
+
+.catalogo__rodape {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 14px 40px;
+  border-top: 1px solid var(--mod-borda);
+}
+
+.catalogo__pagina {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+}
+
+@media (max-width: 640px) {
+  .catalogo__topo,
+  .catalogo__filtros,
+  .catalogo__resultados,
+  .catalogo__rodape {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  /* A carta tem 170 px fixos: a coluna não encolhe abaixo disso, centraliza. */
+  .catalogo__grade {
+    justify-content: center;
+    gap: 20px 14px;
+  }
+}
+
+/* Movimento reduzido: a carta não sai do lugar no hover nem no aperto. */
+@media (prefers-reduced-motion: reduce) {
+  .catalogo__carta:hover,
+  .catalogo__carta:active {
+    transform: none;
+  }
+}
+
+html[data-movimento='reduzido'] .catalogo__carta:hover,
+html[data-movimento='reduzido'] .catalogo__carta:active {
+  transform: none;
+}
