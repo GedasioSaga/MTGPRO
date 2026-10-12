@@ -1813,6 +1813,13 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   transform: translate(-50%, -50%);
 }
 
+/* Movimento reduzido: a dica só aparece (opacidade), sem o leve crescer. */
+@media (prefers-reduced-motion: reduce) {
+  .editor-texto-soltar__dica {
+    transform: translate(-50%, -50%);
+  }
+}
+
 /* Meus baralhos ------------------------------------------------------------- */
 
 /* A caixa em si mora em `caixaDeBaralho.css`; aqui só a grade e o "+". A
