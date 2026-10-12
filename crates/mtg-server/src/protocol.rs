@@ -95,6 +95,10 @@ pub enum ClientMessage {
         /// "omniscient" existe para analise, mas precisa ser pedido.
         #[serde(default)]
         perspective: Perspective,
+        /// Qual motor roda a partida. Omitido = `mtgpro`, que é o que todo
+        /// cliente publicado antes deste campo existir espera.
+        #[serde(default)]
+        engine: Engine,
     },
     Pause,
     Resume,
@@ -176,6 +180,20 @@ pub enum ClientMessage {
 
 fn default_speed() -> f64 {
     1.0
+}
+
+/// O motor de regras de uma partida (plano da ponte com o Forge, seção 6.4).
+///
+/// `mtgpro` é o motor deste repositório (`mtg-core`). `forge` é o motor do
+/// Forge rodando numa JVM pela ponte de `tools/forge-ponte` (`forge/`). Valor
+/// desconhecido falha a desserialização do `start` inteiro — virar `mtgpro`
+/// em silêncio esconderia do jogador que o motor pedido não existe.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Engine {
+    #[default]
+    Mtgpro,
+    Forge,
 }
 
 /// Quem esta assistindo. O padrao NAO e onisciente de proposito: default que
@@ -333,6 +351,32 @@ pub struct HealthResponse {
     pub status: &'static str,
     pub cards: usize,
     pub decks: usize,
+}
+
+/// `GET /api/engines`: quais motores o lobby pode oferecer agora.
+#[derive(Debug, Clone, Serialize)]
+pub struct EnginesResponse {
+    pub mtgpro: EngineStatus,
+    pub forge: EngineStatus,
+}
+
+/// Se um motor está disponível e, se não está, por quê.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub ok: bool,
+    /// Pronto para a tela; só quando `ok` é falso.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motivo: Option<String>,
+    /// Commit do clone do Forge. Só no motor `forge`, e só quando dá para ler.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forge_commit: Option<String>,
+}
+
+impl EngineStatus {
+    pub fn pronto() -> EngineStatus {
+        EngineStatus { ok: true, motivo: None, forge_commit: None }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

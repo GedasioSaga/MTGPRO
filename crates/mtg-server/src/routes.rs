@@ -34,10 +34,11 @@ use mtg_cards::{DeckList, Format};
 use mtg_format::{validate_with, CatalogLegality, LegalitySource, ScryfallLegality, Violation};
 
 use crate::catalog::DeckInfo;
+use crate::forge::{self, PedidoForge};
 use crate::human::{LigacaoHumana, Resposta};
 use crate::protocol::{
-    ClientMessage, DeckLegality, DeckSummary, EmbeddedCard, FormatSummary, HealthResponse,
-    Perspective, SeatRequest, ServerFrame,
+    ClientMessage, DeckLegality, DeckSummary, EmbeddedCard, Engine, EngineStatus, EnginesResponse,
+    FormatSummary, HealthResponse, Perspective, SeatRequest, ServerFrame,
 };
 use crate::sim::{self, MatchRequest, Seat, TableRequest, MAX_SEATS, MIN_SEATS};
 
@@ -182,6 +183,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/health", get(health))
         .route("/api/decks", get(decks))
         .route("/api/formats", get(formats))
+        .route("/api/engines", get(engines))
         .route("/api/art/:name", get(art))
         .route("/ws/match", get(ws_match))
         .with_state(state)
@@ -232,6 +234,22 @@ fn with_static_files(api: Router) -> Router {
 
 async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok", cards: state.db.cards.len(), decks: state.decks.len() })
+}
+
+/// Quais motores o lobby pode oferecer. O do Forge é conferido a cada
+/// chamada (Java, jar e clone no disco, sem subir JVM): o usuário pode
+/// instalar o Java com o servidor no ar, e um cache diria "indisponível"
+/// até reiniciar. Em `spawn_blocking` porque procurar o Java percorre o
+/// `PATH` inteiro no sistema de arquivos.
+async fn engines() -> Json<EnginesResponse> {
+    let forge = tokio::task::spawn_blocking(forge::estado_do_motor).await.unwrap_or_else(|err| {
+        EngineStatus {
+            ok: false,
+            motivo: Some(format!("falha ao conferir o motor do Forge: {err}")),
+            forge_commit: None,
+        }
+    });
+    Json(EnginesResponse { mtgpro: EngineStatus::pronto(), forge })
 }
 
 // ---------------------------------------------------------------------------
@@ -800,7 +818,16 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     while let Some(Ok(msg)) = ws_rx.next().await {
         let Message::Text(text) = msg else { continue };
         match serde_json::from_str::<ClientMessage>(text.as_str()) {
-            Ok(ClientMessage::Start { deck_a, deck_b, format, seats, seed, speed, perspective }) => {
+            Ok(ClientMessage::Start {
+                deck_a,
+                deck_b,
+                format,
+                seats,
+                seed,
+                speed,
+                perspective,
+                engine,
+            }) => {
                 if playback.as_ref().is_some_and(|h| !h.is_finished()) {
                     send_error(&out_tx, "partida já em andamento nesta conexão").await;
                     continue;
@@ -809,10 +836,32 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 let db = state.db.clone();
                 let (sim_tx, sim_rx) = mpsc::channel::<ServerFrame>(64);
 
-                // Thread bloqueante dedicada nos dois caminhos: o motor roda a
+                // Thread bloqueante dedicada nos três caminhos: o motor roda a
                 // partida inteira numa chamada só e não pode compartilhar a
-                // runtime async.
-                if seats.is_empty() {
+                // runtime async — e a JVM do Forge é lida por pipe bloqueante.
+                if engine == Engine::Forge {
+                    // Fase 1 da ponte: só bots, só duelo, baralhos da própria
+                    // ponte (ver `forge/mesa.rs`). O que esta fase não faz é
+                    // recusado aqui, antes de gastar uma JVM.
+                    let pedido = match PedidoForge::do_start(
+                        &seats,
+                        deck_a.is_some() && deck_b.is_some(),
+                        perspective,
+                        seed,
+                    ) {
+                        Ok(p) => p,
+                        Err(message) => {
+                            send_error(&out_tx, &message).await;
+                            continue;
+                        }
+                    };
+                    if format.is_some() || seats.iter().any(|s| s.deck.is_some() || s.deck_list.is_some()) {
+                        warn!("motor do Forge, fase 1: baralhos e formato do start ignorados; a ponte joga os dela");
+                    }
+                    tokio::task::spawn_blocking(move || forge::run_partida_forge(pedido, sim_tx));
+                    respostas = None;
+                    assento_humano = None;
+                } else if seats.is_empty() {
                     // Forma antiga do frame `start`: duelo por `deckA`/`deckB`.
                     let (Some(deck_a), Some(deck_b)) = (deck_a, deck_b) else {
                         send_error(&out_tx, "start precisa de seats[] ou de deckA e deckB").await;
@@ -1896,6 +1945,39 @@ mod tests {
         assert_eq!(speed, 1.0, "speed omitido tem de cair no padrão");
         assert!(format.is_none());
         assert!(seats.is_empty(), "frame antigo não declara assento");
+    }
+
+    /// Campo `engine` (ponte com o Forge, Fase 1): omitido é `mtgpro`, para
+    /// todo cliente publicado antes dele; valor desconhecido é erro, não
+    /// `mtgpro` em silêncio.
+    #[test]
+    fn start_le_o_motor_e_omitido_cai_no_mtgpro() {
+        let motor = |raw: &str| match serde_json::from_str::<ClientMessage>(raw) {
+            Ok(ClientMessage::Start { engine, .. }) => Ok(engine),
+            Ok(_) => panic!("start virou outra variante"),
+            Err(err) => Err(err.to_string()),
+        };
+        assert_eq!(motor(r#"{"type":"start","deckA":"a","deckB":"b","seed":1}"#), Ok(Engine::Mtgpro));
+        assert_eq!(motor(r#"{"type":"start","seats":[],"seed":1,"engine":"forge"}"#), Ok(Engine::Forge));
+        assert_eq!(motor(r#"{"type":"start","seats":[],"seed":1,"engine":"mtgpro"}"#), Ok(Engine::Mtgpro));
+        let desconhecido = motor(r#"{"type":"start","seats":[],"seed":1,"engine":"xmage"}"#);
+        assert!(desconhecido.is_err_and(|e| e.contains("xmage")));
+    }
+
+    /// `GET /api/engines` responde sem subir JVM, e o MTGPRO está sempre
+    /// pronto. O estado do Forge depende da máquina (Java, jar, clone), então
+    /// aqui só se confere a forma: `ok` falso sempre vem com motivo.
+    #[tokio::test]
+    async fn engines_responde_os_dois_motores() {
+        let Json(resposta) = engines().await;
+        let json = serde_json::to_value(&resposta).unwrap();
+        assert_eq!(json["mtgpro"], serde_json::json!({ "ok": true }));
+        let forge = &json["forge"];
+        match forge["ok"].as_bool() {
+            Some(true) => assert!(forge.get("motivo").is_none(), "{forge}"),
+            Some(false) => assert!(forge["motivo"].as_str().is_some_and(|m| !m.is_empty()), "{forge}"),
+            None => panic!("forge.ok ausente: {forge}"),
+        }
     }
 
     #[test]

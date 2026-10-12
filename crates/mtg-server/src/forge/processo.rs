@@ -1,0 +1,731 @@
+//! A JVM da ponte do Forge como processo filho: achar, subir, ler e matar.
+//!
+//! Seção 4.3 do plano (`data/ponte-forge/plano-motor-forge.md`). Uma JVM por
+//! partida. O `Drop` de [`ProcessoForge`] mata o filho: nenhum caminho de
+//! saída deste módulo — erro, pânico na thread da partida, cliente que fecha
+//! a aba — deixa `java.exe` órfão rodando.
+//!
+//! Duas threads por processo, as duas bloqueantes e fora da runtime async:
+//! - **stdout**: cada linha vira [`QuadroPonte`] e vai por um canal. Linha que
+//!   não desserializa encerra a leitura (contrato quebrado não se tolera).
+//! - **stderr**: tudo o que o Forge imprime. Vai para o `tracing` (alvo
+//!   `forge`, nível `debug`) e as últimas linhas ficam guardadas para a
+//!   mensagem de erro, que sem elas diria "caiu" sem dizer por quê.
+//!
+//! Ler o stdout numa thread à parte, e não direto na thread da partida, é o
+//! que permite um prazo: `read` num pipe não tem timeout, `recv_timeout` tem.
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::fio::{InfoReady, QuadroPonte};
+
+/// Caminho do executável do Java. Sem ela: `JAVA_HOME`, depois o `PATH`.
+pub const ENV_JAVA: &str = "MTG_JAVA";
+/// Caminho do `forge-ponte.jar`.
+pub const ENV_JAR: &str = "MTG_FORGE_JAR";
+/// Pasta `forge-gui` do clone do Forge (a que tem `res/cardsfolder`).
+pub const ENV_ASSETS: &str = "MTG_FORGE_ASSETS";
+/// Raiz do clone do Forge; o `forge-gui` é procurado dentro dela.
+pub const ENV_FORGE_DIR: &str = "MTG_FORGE_DIR";
+
+/// Onde o jar costuma estar, relativo à raiz do repositório: o `mvn package`
+/// de `tools/forge-ponte` (Fase 1) e o destino que o plano previa (4.1).
+const JARS_PADRAO: [&str; 2] =
+    ["tools/forge-ponte/target/forge-ponte.jar", "data/forge-ponte/forge-ponte.jar"];
+
+/// Heap da JVM. Fase 0: pico de heap ~175 MB, `-Xmx512m` sem OOM; 768 é o
+/// provisório de duelo (`fase0-ponte.md`, "Decisões que a Fase 0 manda").
+pub const HEAP_PADRAO_MB: u32 = 768;
+
+/// Prazo do `ready`. Pior caso medido: 14 s com disco frio; 60 s dá 4x.
+pub const PRAZO_READY: Duration = Duration::from_secs(60);
+
+/// Quantas linhas do stderr ficam guardadas para diagnóstico.
+const CAUDA_GUARDADA: usize = 50;
+/// Quantas delas entram na mensagem que vai à tela.
+const CAUDA_NA_MENSAGEM: usize = 8;
+/// Teto de uma linha do stdout. Um `events` de duelo tem ~30 KB (p95 da
+/// Fase 0); 16 MiB é folga de duas ordens de grandeza para a mesa de quatro,
+/// e impede que uma JVM descontrolada sem `'\n'` cresça o buffer sem fim.
+const MAX_LINHA_BYTES: u64 = 16 * 1024 * 1024;
+/// Teto de uma linha do stderr: linha maior é cortada, não é erro.
+const MAX_LINHA_STDERR: u64 = 64 * 1024;
+/// Quanto do texto de uma linha quebrada entra na mensagem de erro.
+const TRECHO_CHARS: usize = 200;
+
+/// Sem esta flag, cada partida abre uma janela de console no app desktop
+/// (`web/src-tauri`), que não tem console próprio para o `java.exe` herdar.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Por que o motor do Forge não pôde jogar. A mensagem vai para a tela
+/// (`ServerFrame::Error`), por isso em português e com a causa.
+#[derive(Debug, thiserror::Error)]
+pub enum ErroForge {
+    #[error("motor do Forge indisponível: {0}")]
+    Indisponivel(String),
+    #[error("não consegui iniciar a JVM do Forge ({programa}): {fonte}")]
+    Spawn {
+        programa: String,
+        #[source]
+        fonte: std::io::Error,
+    },
+    #[error("o motor do Forge não ficou pronto em {segundos} s{cauda}")]
+    SemReady { segundos: u64, cauda: String },
+    #[error("o motor do Forge recusou: {mensagem}{cauda}")]
+    Recusou { mensagem: String, cauda: String },
+    #[error("o motor do Forge saiu antes de terminar a partida{cauda}")]
+    Caiu { cauda: String },
+    #[error("o motor do Forge mandou uma linha fora do contrato ({erro}): {trecho}")]
+    FioQuebrado { erro: String, trecho: String },
+    #[error("o motor do Forge ficou {segundos} s sem mandar nada")]
+    Silencio { segundos: u64 },
+}
+
+// ---------------------------------------------------------------------------
+// Onde estão o Java, o jar e o Forge
+// ---------------------------------------------------------------------------
+
+/// O que é preciso para subir a ponte. Montado por [`ConfigForge::resolver`],
+/// que só devolve `Ok` quando os três caminhos existem de fato.
+#[derive(Debug, Clone)]
+pub struct ConfigForge {
+    pub java: PathBuf,
+    pub jar: PathBuf,
+    pub assets: PathBuf,
+    pub heap_mb: u32,
+}
+
+impl ConfigForge {
+    /// Lê as variáveis do processo, com caminhos relativos à pasta atual —
+    /// a mesma convenção de `MTG_WEB_DIST` (`routes.rs`): o servidor roda da
+    /// raiz do repositório.
+    pub fn do_ambiente() -> Result<ConfigForge, String> {
+        ConfigForge::resolver(|chave| std::env::var_os(chave), Path::new("."))
+    }
+
+    /// Resolve Java, jar e assets. `env` é injetável para teste; `raiz` é de
+    /// onde saem os caminhos padrão do jar.
+    ///
+    /// O `Err` é o motivo pronto para a tela (`GET /api/engines` e o `start`).
+    pub fn resolver(
+        env: impl Fn(&str) -> Option<OsString>,
+        raiz: &Path,
+    ) -> Result<ConfigForge, String> {
+        let java = localizar_java(&env)?;
+        let jar = localizar_jar(&env, raiz)?;
+        let assets = localizar_assets(&env, raiz)?;
+        Ok(ConfigForge { java, jar, assets, heap_mb: HEAP_PADRAO_MB })
+    }
+
+    /// A linha de comando da JVM. `-Dsun.stderr.encoding=UTF-8` porque o
+    /// `System.err` do JDK 17 escreve Cp1252 no Windows (Fase 0, seção 4); o
+    /// stdout a ponte já abre em UTF-8 explícito. O perfil isolado do Forge
+    /// vem do `forge.profile.properties` dentro de `--assets`, conferido em
+    /// [`validar_assets`] e de novo pela própria ponte.
+    pub fn comando(&self, args_ponte: &[String]) -> Command {
+        let mut cmd = Command::new(&self.java);
+        cmd.arg(format!("-Xmx{}m", self.heap_mb))
+            .arg("-Djava.awt.headless=true")
+            .arg("-Dsun.stderr.encoding=UTF-8")
+            .arg("-jar")
+            .arg(&self.jar)
+            .arg("--assets")
+            .arg(&self.assets)
+            .args(args_ponte);
+        cmd
+    }
+}
+
+fn nao_vazio(valor: Option<OsString>) -> Option<OsString> {
+    valor.filter(|v| !v.is_empty())
+}
+
+fn nome_do_java() -> &'static str {
+    if cfg!(windows) {
+        "java.exe"
+    } else {
+        "java"
+    }
+}
+
+fn localizar_java(env: &impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
+    if let Some(valor) = nao_vazio(env(ENV_JAVA)) {
+        let caminho = PathBuf::from(valor);
+        return if caminho.is_file() {
+            Ok(caminho)
+        } else {
+            Err(format!("{ENV_JAVA} aponta para {}, que não existe", caminho.display()))
+        };
+    }
+    if let Some(home) = nao_vazio(env("JAVA_HOME")) {
+        let caminho = PathBuf::from(home).join("bin").join(nome_do_java());
+        if caminho.is_file() {
+            return Ok(caminho);
+        }
+    }
+    nao_vazio(env("PATH"))
+        .and_then(|path| {
+            std::env::split_paths(&path).map(|dir| dir.join(nome_do_java())).find(|p| p.is_file())
+        })
+        .ok_or_else(|| {
+            format!("Java não encontrado: instale o JDK 17, ou defina {ENV_JAVA} ou JAVA_HOME")
+        })
+}
+
+fn localizar_jar(env: &impl Fn(&str) -> Option<OsString>, raiz: &Path) -> Result<PathBuf, String> {
+    if let Some(valor) = nao_vazio(env(ENV_JAR)) {
+        let caminho = PathBuf::from(valor);
+        return if caminho.is_file() {
+            Ok(caminho)
+        } else {
+            Err(format!("{ENV_JAR} aponta para {}, que não existe", caminho.display()))
+        };
+    }
+    JARS_PADRAO.iter().map(|relativo| raiz.join(relativo)).find(|p| p.is_file()).ok_or_else(|| {
+        format!(
+            "jar da ponte não encontrado (procurei {}): rode 'mvn package' em tools/forge-ponte \
+             ou defina {ENV_JAR}",
+            JARS_PADRAO.join(" e ")
+        )
+    })
+}
+
+fn localizar_assets(env: &impl Fn(&str) -> Option<OsString>, raiz: &Path) -> Result<PathBuf, String> {
+    let assets = if let Some(valor) = nao_vazio(env(ENV_ASSETS)) {
+        PathBuf::from(valor)
+    } else if let Some(clone) = nao_vazio(env(ENV_FORGE_DIR)) {
+        PathBuf::from(clone).join("forge-gui")
+    } else {
+        // O clone mora fora do OneDrive desde a Fase 0 (cache e log do Forge
+        // sincronizando a cada partida); `data/forge` era o lugar do plano.
+        let local = nao_vazio(env("LOCALAPPDATA"))
+            .map(|base| PathBuf::from(base).join("mtgpro").join("forge").join("forge-gui"));
+        let candidatos: Vec<PathBuf> =
+            local.into_iter().chain([raiz.join("data").join("forge").join("forge-gui")]).collect();
+        match candidatos.iter().find(|p| p.is_dir()) {
+            Some(achado) => achado.clone(),
+            None => {
+                let lista: Vec<String> = candidatos.iter().map(|p| p.display().to_string()).collect();
+                return Err(format!(
+                    "clone do Forge não encontrado (procurei {}): defina {ENV_ASSETS} ou {ENV_FORGE_DIR}",
+                    lista.join(" e ")
+                ));
+            }
+        }
+    };
+    validar_assets(&assets)?;
+    Ok(assets)
+}
+
+/// As mesmas duas checagens que a ponte faz ao subir (`Principal.validarAssets`),
+/// feitas antes para o lobby saber o motivo sem gastar uma JVM. A ponte
+/// continua conferindo — inclusive se o perfil aponta para o `%APPDATA%\Forge`
+/// do Forge desktop, que ela nunca pode tocar.
+fn validar_assets(assets: &Path) -> Result<(), String> {
+    if !assets.join("res").join("cardsfolder").is_dir() {
+        return Err(format!(
+            "{} não parece a pasta forge-gui do Forge (sem res/cardsfolder)",
+            assets.display()
+        ));
+    }
+    if !assets.join("forge.profile.properties").is_file() {
+        return Err(format!(
+            "falta {} (perfil isolado do Forge, fora do %APPDATA%\\Forge)",
+            assets.join("forge.profile.properties").display()
+        ));
+    }
+    Ok(())
+}
+
+/// O commit do clone do Forge (`.git/HEAD` ao lado de `forge-gui`), sem
+/// chamar o `git`. Mesmo método da ponte (`Principal.VersaoForge.doClone`).
+/// `None` quando não há como saber — é informativo, nunca motivo de recusa.
+pub fn commit_do_clone(assets: &Path) -> Option<String> {
+    let git = assets.parent()?.join(".git");
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let head = head.trim();
+    let Some(referencia) = head.strip_prefix("ref: ") else {
+        return Some(head.to_string());
+    };
+    if let Ok(solto) = std::fs::read_to_string(git.join(referencia)) {
+        return Some(solto.trim().to_string());
+    }
+    let empacotadas = std::fs::read_to_string(git.join("packed-refs")).ok()?;
+    empacotadas.lines().find_map(|linha| {
+        let (hash, nome) = linha.split_once(' ')?;
+        (nome == referencia).then(|| hash.to_string())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// O processo
+// ---------------------------------------------------------------------------
+
+/// O que a thread do stdout entrega. O quadro vai em `Box` porque carrega um
+/// `GameView` inteiro (~300 bytes só de cabeçalhos de `Vec`) e atravessa um
+/// canal; os outros casos são pequenos.
+enum LinhaLida {
+    Quadro(Box<QuadroPonte>),
+    Quebrada { erro: String, trecho: String },
+}
+
+/// Resultado de uma leitura com prazo.
+#[derive(Debug)]
+pub enum Leitura {
+    Quadro(Box<QuadroPonte>),
+    /// O prazo passou sem linha nova. Não é erro: é a hora de conferir se o
+    /// cliente ainda está lá.
+    Nada,
+    /// O stdout fechou: a JVM saiu.
+    Fim,
+}
+
+type Cauda = Arc<Mutex<VecDeque<String>>>;
+
+/// Uma JVM da ponte viva. Morre no `Drop`.
+pub struct ProcessoForge {
+    filho: Child,
+    /// Mantido aberto enquanto a partida corre. Fechar é o sinal de fim para
+    /// a ponte sem `--selftest` (ela sai no EOF, seção 4.3).
+    stdin: Option<ChildStdin>,
+    linhas: Receiver<LinhaLida>,
+    cauda: Cauda,
+}
+
+impl ProcessoForge {
+    /// Sobe a ponte com `args_ponte` depois de `--assets`.
+    pub fn iniciar(cfg: &ConfigForge, args_ponte: &[String]) -> Result<ProcessoForge, ErroForge> {
+        ProcessoForge::de_comando(cfg.comando(args_ponte))
+    }
+
+    /// Sobe qualquer comando que fale o fio. Existe separado de `iniciar`
+    /// para o teste trocar a JVM por um processo que só imprime uma fixture.
+    pub fn de_comando(mut cmd: Command) -> Result<ProcessoForge, ErroForge> {
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let programa = cmd.get_program().to_string_lossy().into_owned();
+        let mut filho = cmd.spawn().map_err(|fonte| ErroForge::Spawn { programa: programa.clone(), fonte })?;
+        let stdout = filho.stdout.take();
+        let stderr = filho.stderr.take();
+        let stdin = filho.stdin.take();
+
+        // A partir daqui o filho está DENTRO da struct: qualquer `return` com
+        // erro abaixo passa pelo `Drop`, que o mata.
+        let (tx, linhas) = mpsc::channel();
+        let cauda: Cauda = Arc::new(Mutex::new(VecDeque::with_capacity(CAUDA_GUARDADA)));
+        let processo = ProcessoForge { filho, stdin, linhas, cauda: Arc::clone(&cauda) };
+
+        let falha_de_pipe = |qual: &str| ErroForge::Spawn {
+            programa: programa.clone(),
+            fonte: std::io::Error::other(format!("{qual} do filho não veio como pipe")),
+        };
+        let stdout = stdout.ok_or_else(|| falha_de_pipe("stdout"))?;
+        let stderr = stderr.ok_or_else(|| falha_de_pipe("stderr"))?;
+        let falha_de_thread = |fonte| ErroForge::Spawn { programa: programa.clone(), fonte };
+        thread::Builder::new()
+            .name("forge-stdout".into())
+            .spawn(move || ler_stdout(stdout, &tx))
+            .map_err(falha_de_thread)?;
+        thread::Builder::new()
+            .name("forge-stderr".into())
+            .spawn(move || ler_stderr(stderr, &cauda))
+            .map_err(falha_de_thread)?;
+        Ok(processo)
+    }
+
+    /// Espera o `ready`, que tem de ser a PRIMEIRA linha. Estourou o prazo:
+    /// mata a JVM e devolve o erro com o fim do stderr.
+    pub fn esperar_ready(&mut self, prazo: Duration) -> Result<InfoReady, ErroForge> {
+        match self.linhas.recv_timeout(prazo) {
+            Ok(LinhaLida::Quadro(quadro)) => match *quadro {
+                QuadroPonte::Ready(info) => Ok(info),
+                QuadroPonte::Error { message } => {
+                    // A ponte sai logo depois de um `error`; esperar um pouco
+                    // deixa o stderr dela chegar à cauda.
+                    self.esperar_saida(Duration::from_secs(2));
+                    Err(ErroForge::Recusou { mensagem: message, cauda: self.cauda_formatada() })
+                }
+                outro => Err(ErroForge::FioQuebrado {
+                    erro: "a primeira linha tem de ser ready".to_string(),
+                    trecho: format!("{outro:?}").chars().take(TRECHO_CHARS).collect(),
+                }),
+            },
+            Ok(LinhaLida::Quebrada { erro, trecho }) => Err(ErroForge::FioQuebrado { erro, trecho }),
+            Err(RecvTimeoutError::Timeout) => {
+                self.matar();
+                Err(ErroForge::SemReady { segundos: prazo.as_secs(), cauda: self.cauda_formatada() })
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                self.esperar_saida(Duration::from_secs(2));
+                Err(ErroForge::Caiu { cauda: self.cauda_formatada() })
+            }
+        }
+    }
+
+    /// A próxima linha, esperando no máximo `espera`.
+    pub fn ler(&mut self, espera: Duration) -> Result<Leitura, ErroForge> {
+        match self.linhas.recv_timeout(espera) {
+            Ok(LinhaLida::Quadro(quadro)) => Ok(Leitura::Quadro(quadro)),
+            Ok(LinhaLida::Quebrada { erro, trecho }) => Err(ErroForge::FioQuebrado { erro, trecho }),
+            Err(RecvTimeoutError::Timeout) => Ok(Leitura::Nada),
+            Err(RecvTimeoutError::Disconnected) => Ok(Leitura::Fim),
+        }
+    }
+
+    /// O fim do stderr, pronto para anexar a uma mensagem de erro.
+    pub fn cauda_formatada(&self) -> String {
+        let linhas: Vec<String> = match self.cauda.lock() {
+            Ok(cauda) => {
+                let pular = cauda.len().saturating_sub(CAUDA_NA_MENSAGEM);
+                cauda.iter().skip(pular).cloned().collect()
+            }
+            // Só as threads deste módulo seguram o lock, e nenhuma entra em
+            // pânico com ele na mão; envenenado, perde-se só o diagnóstico.
+            Err(_) => Vec::new(),
+        };
+        if linhas.is_empty() {
+            String::new()
+        } else {
+            format!("\nÚltimas linhas do Forge:\n{}", linhas.join("\n"))
+        }
+    }
+
+    /// Fim normal: fecha o stdin, dá `carencia` para a JVM sair sozinha e
+    /// mata se ela não sair. Devolve o status, se houve.
+    pub fn encerrar(&mut self, carencia: Duration) -> Option<ExitStatus> {
+        self.stdin = None;
+        if let Some(status) = self.esperar_saida(carencia) {
+            return Some(status);
+        }
+        self.matar();
+        self.filho.try_wait().ok().flatten()
+    }
+
+    fn esperar_saida(&mut self, carencia: Duration) -> Option<ExitStatus> {
+        const PASSO: Duration = Duration::from_millis(50);
+        let limite = Instant::now() + carencia;
+        loop {
+            match self.filho.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) if Instant::now() < limite => thread::sleep(PASSO),
+                Ok(None) | Err(_) => return None,
+            }
+        }
+    }
+
+    /// Mata e recolhe. Erro de `kill` é ignorado de propósito: o caso comum é
+    /// a JVM já ter saído, e aí não há nada a matar; o `wait` recolhe do mesmo
+    /// jeito (e devolve o status guardado se já tiver recolhido antes).
+    fn matar(&mut self) {
+        self.stdin = None;
+        let _ = self.filho.kill();
+        let _ = self.filho.wait();
+    }
+}
+
+impl Drop for ProcessoForge {
+    fn drop(&mut self) {
+        self.matar();
+    }
+}
+
+/// Thread do stdout: uma linha, um quadro. Para no EOF, no primeiro erro
+/// (avisado pelo canal) ou quando ninguém mais escuta.
+fn ler_stdout<R: Read>(fonte: R, saida: &Sender<LinhaLida>) {
+    let mut leitor = BufReader::new(fonte);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let lida = match (&mut leitor).take(MAX_LINHA_BYTES).read_until(b'\n', &mut buf) {
+            Ok(0) => return, // EOF: a JVM fechou o stdout
+            Ok(_) => interpretar(&buf),
+            Err(err) => Some(LinhaLida::Quebrada { erro: format!("falha ao ler o stdout: {err}"), trecho: String::new() }),
+        };
+        let Some(lida) = lida else { continue };
+        let quebrou = matches!(lida, LinhaLida::Quebrada { .. });
+        if saida.send(lida).is_err() || quebrou {
+            return;
+        }
+    }
+}
+
+/// `None` para linha em branco (ignorada), senão o quadro ou o defeito.
+fn interpretar(buf: &[u8]) -> Option<LinhaLida> {
+    let completa = buf.ends_with(b"\n");
+    let estourou = !completa && u64::try_from(buf.len()).map_or(true, |n| n >= MAX_LINHA_BYTES);
+    if estourou {
+        return Some(LinhaLida::Quebrada {
+            erro: format!("linha passou de {MAX_LINHA_BYTES} bytes"),
+            trecho: String::from_utf8_lossy(&buf[..buf.len().min(TRECHO_CHARS)]).into_owned(),
+        });
+    }
+    let texto = match std::str::from_utf8(buf) {
+        Ok(t) => t,
+        Err(err) => {
+            return Some(LinhaLida::Quebrada {
+                erro: format!("linha não é UTF-8 ({err})"),
+                trecho: String::from_utf8_lossy(&buf[..buf.len().min(TRECHO_CHARS)]).into_owned(),
+            })
+        }
+    };
+    if texto.trim().is_empty() {
+        return None;
+    }
+    Some(match QuadroPonte::ler(texto) {
+        Ok(quadro) => LinhaLida::Quadro(Box::new(quadro)),
+        Err(err) => LinhaLida::Quebrada { erro: err.to_string(), trecho: texto.chars().take(TRECHO_CHARS).collect() },
+    })
+}
+
+/// Thread do stderr: log de depuração e cauda para diagnóstico.
+fn ler_stderr<R: Read>(fonte: R, cauda: &Cauda) {
+    let mut leitor = BufReader::new(fonte);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match (&mut leitor).take(MAX_LINHA_STDERR).read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let texto = String::from_utf8_lossy(&buf);
+        let linha = texto.trim_end_matches(['\r', '\n']);
+        if linha.trim().is_empty() {
+            continue;
+        }
+        tracing::debug!(target: "forge", "{linha}");
+        if let Ok(mut guardadas) = cauda.lock() {
+            if guardadas.len() >= CAUDA_GUARDADA {
+                guardadas.pop_front();
+            }
+            guardadas.push_back(linha.to_string());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use std::collections::HashMap;
+    use std::io::Cursor;
+
+    /// Pasta temporária própria do teste, apagada no fim.
+    struct Temp(PathBuf);
+    impl Temp {
+        fn nova(nome: &str) -> Temp {
+            let dir = std::env::temp_dir().join(format!("mtgpro-forge-{nome}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Temp(dir)
+        }
+        fn arquivo(&self, relativo: &str, conteudo: &str) -> PathBuf {
+            let caminho = self.0.join(relativo);
+            std::fs::create_dir_all(caminho.parent().unwrap()).unwrap();
+            std::fs::write(&caminho, conteudo).unwrap();
+            caminho
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn env_de(pares: &[(&str, &PathBuf)]) -> impl Fn(&str) -> Option<OsString> {
+        let mapa: HashMap<String, OsString> =
+            pares.iter().map(|(k, v)| ((*k).to_string(), v.as_os_str().to_owned())).collect();
+        move |chave| mapa.get(chave).cloned()
+    }
+
+    /// Um "Forge" completo de mentira: java, jar e clone com perfil.
+    fn forge_falso(t: &Temp) -> (PathBuf, PathBuf, PathBuf) {
+        let java = t.arquivo(&format!("jdk/bin/{}", nome_do_java()), "");
+        let jar = t.arquivo("repo/tools/forge-ponte/target/forge-ponte.jar", "");
+        t.arquivo("forge/forge-gui/res/cardsfolder/a/abc.txt", "Name:ABC");
+        t.arquivo("forge/forge-gui/forge.profile.properties", "userDir=C:/x/\ncacheDir=C:/y/\n");
+        (java, jar, t.0.join("forge").join("forge-gui"))
+    }
+
+    #[test]
+    fn resolve_com_as_variaveis_e_com_os_padroes() {
+        let t = Temp::nova("resolve");
+        let (java, jar, assets) = forge_falso(&t);
+        let jdk = java.parent().unwrap().parent().unwrap().to_path_buf();
+        let raiz = t.0.join("repo");
+
+        // Tudo por variável explícita.
+        let cfg = ConfigForge::resolver(
+            env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), (ENV_ASSETS, &assets)]),
+            Path::new("/nao/existe"),
+        )
+        .unwrap();
+        assert_eq!((cfg.java, cfg.jar, cfg.assets.clone()), (java.clone(), jar.clone(), assets.clone()));
+        assert_eq!(cfg.heap_mb, HEAP_PADRAO_MB);
+
+        // Padrões: JAVA_HOME, jar relativo à raiz, clone por MTG_FORGE_DIR.
+        let clone = t.0.join("forge");
+        let cfg = ConfigForge::resolver(env_de(&[("JAVA_HOME", &jdk), (ENV_FORGE_DIR, &clone)]), &raiz).unwrap();
+        assert_eq!(cfg.java, java);
+        assert_eq!(cfg.jar, raiz.join(JARS_PADRAO[0]));
+        assert_eq!(cfg.assets, assets);
+
+        // Java pelo PATH, clone pelo LOCALAPPDATA.
+        let bin = java.parent().unwrap().to_path_buf();
+        t.arquivo("local/mtgpro/forge/forge-gui/res/cardsfolder/x.txt", "");
+        t.arquivo("local/mtgpro/forge/forge-gui/forge.profile.properties", "");
+        let local = t.0.join("local");
+        let cfg = ConfigForge::resolver(env_de(&[("PATH", &bin), ("LOCALAPPDATA", &local)]), &raiz).unwrap();
+        assert_eq!(cfg.java, java);
+        assert_eq!(cfg.assets, local.join("mtgpro").join("forge").join("forge-gui"));
+    }
+
+    #[test]
+    fn cada_peca_faltando_vira_motivo_legivel() {
+        let t = Temp::nova("motivos");
+        let (java, jar, assets) = forge_falso(&t);
+        let vazio = t.0.join("vazio");
+        std::fs::create_dir_all(&vazio).unwrap();
+        let fantasma = t.0.join("nao-existe.exe");
+
+        let sem_java = ConfigForge::resolver(env_de(&[("PATH", &vazio)]), &vazio).unwrap_err();
+        assert!(sem_java.contains("Java não encontrado"), "{sem_java}");
+
+        let java_errado = ConfigForge::resolver(env_de(&[(ENV_JAVA, &fantasma)]), &vazio).unwrap_err();
+        assert!(java_errado.contains(ENV_JAVA) && java_errado.contains("não existe"), "{java_errado}");
+
+        let sem_jar = ConfigForge::resolver(env_de(&[(ENV_JAVA, &java)]), &vazio).unwrap_err();
+        assert!(sem_jar.contains("jar da ponte") && sem_jar.contains(ENV_JAR), "{sem_jar}");
+
+        let sem_clone =
+            ConfigForge::resolver(env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar)]), &vazio).unwrap_err();
+        assert!(sem_clone.contains("clone do Forge"), "{sem_clone}");
+
+        // Clone sem o perfil isolado: o Forge cairia no %APPDATA%\Forge.
+        std::fs::remove_file(assets.join("forge.profile.properties")).unwrap();
+        let sem_perfil =
+            ConfigForge::resolver(env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), (ENV_ASSETS, &assets)]), &vazio)
+                .unwrap_err();
+        assert!(sem_perfil.contains("forge.profile.properties"), "{sem_perfil}");
+
+        let sem_cartas = ConfigForge::resolver(
+            env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), (ENV_ASSETS, &vazio)]),
+            &vazio,
+        )
+        .unwrap_err();
+        assert!(sem_cartas.contains("res/cardsfolder"), "{sem_cartas}");
+    }
+
+    #[test]
+    fn comando_leva_heap_encoding_jar_e_assets() {
+        let cfg = ConfigForge {
+            java: PathBuf::from("java"),
+            jar: PathBuf::from("p.jar"),
+            assets: PathBuf::from("fg"),
+            heap_mb: 768,
+        };
+        let cmd = cfg.comando(&["--selftest".to_string()]);
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            args,
+            ["-Xmx768m", "-Djava.awt.headless=true", "-Dsun.stderr.encoding=UTF-8", "-jar", "p.jar", "--assets", "fg", "--selftest"]
+        );
+    }
+
+    #[test]
+    fn commit_do_clone_le_ref_solta_empacotada_e_head_destacado() {
+        let t = Temp::nova("commit");
+        let assets = t.0.join("forge-gui");
+        std::fs::create_dir_all(&assets).unwrap();
+        assert_eq!(commit_do_clone(&assets), None, "sem .git não há commit");
+
+        t.arquivo(".git/HEAD", "ref: refs/heads/master\n");
+        t.arquivo(".git/packed-refs", "# pack-refs with: peeled\nabc123 refs/heads/master\n");
+        assert_eq!(commit_do_clone(&assets).as_deref(), Some("abc123"));
+
+        t.arquivo(".git/refs/heads/master", "def456\n");
+        assert_eq!(commit_do_clone(&assets).as_deref(), Some("def456"), "ref solta ganha da empacotada");
+
+        t.arquivo(".git/HEAD", "0123abcd\n");
+        assert_eq!(commit_do_clone(&assets).as_deref(), Some("0123abcd"));
+    }
+
+    fn ler_tudo(bytes: Vec<u8>) -> Vec<LinhaLida> {
+        let (tx, rx) = mpsc::channel();
+        ler_stdout(Cursor::new(bytes), &tx);
+        drop(tx);
+        rx.into_iter().collect()
+    }
+
+    #[test]
+    fn stdout_apara_crlf_pula_linha_em_branco_e_le_a_ultima_sem_quebra() {
+        let texto = "{\"type\":\"error\",\"message\":\"a\"}\r\n\r\n\n{\"type\":\"error\",\"message\":\"b\"}";
+        let lidas = ler_tudo(texto.as_bytes().to_vec());
+        let mensagens: Vec<String> = lidas
+            .into_iter()
+            .map(|l| match l {
+                LinhaLida::Quadro(q) => match *q {
+                    QuadroPonte::Error { message } => message,
+                    outro => panic!("esperava error, veio {outro:?}"),
+                },
+                LinhaLida::Quebrada { erro, .. } => panic!("linha quebrada: {erro}"),
+            })
+            .collect();
+        assert_eq!(mensagens, ["a", "b"]);
+    }
+
+    #[test]
+    fn stdout_para_na_primeira_linha_quebrada() {
+        let texto = "Exception in thread \"main\" java.lang.Error\n{\"type\":\"error\",\"message\":\"nunca lida\"}\n";
+        let lidas = ler_tudo(texto.as_bytes().to_vec());
+        assert_eq!(lidas.len(), 1, "a leitura tem de parar no defeito");
+        let LinhaLida::Quebrada { trecho, .. } = &lidas[0] else { panic!("esperava Quebrada") };
+        assert!(trecho.starts_with("Exception in thread"), "{trecho}");
+    }
+
+    #[test]
+    fn stdout_recusa_bytes_que_nao_sao_utf8() {
+        // `adversários` em Cp1252: o defeito de encoding que a Fase 0 mediu
+        // no stderr do JDK 17. No fio ele tem de ser erro, não texto torto.
+        let mut bytes = b"{\"type\":\"error\",\"message\":\"advers".to_vec();
+        bytes.push(0xE1);
+        bytes.extend_from_slice(b"rios\"}\n");
+        let lidas = ler_tudo(bytes);
+        assert!(matches!(&lidas[..], [LinhaLida::Quebrada { erro, .. }] if erro.contains("UTF-8")));
+    }
+
+    #[test]
+    fn linha_sem_fim_no_teto_e_recusada_pelo_tamanho() {
+        // `read_until` com `take(MAX)` devolve exatamente o teto quando a
+        // linha não acaba; é esse buffer que `interpretar` recebe.
+        let teto = usize::try_from(MAX_LINHA_BYTES).unwrap();
+        let no_teto = vec![b'x'; teto];
+        assert!(matches!(interpretar(&no_teto), Some(LinhaLida::Quebrada { erro, .. }) if erro.contains("passou de")));
+        // Um byte a menos, sem `'\n'`, é só a última linha do arquivo: o
+        // defeito, se houver, é de JSON, não de tamanho.
+        let quase = vec![b'x'; teto - 1];
+        assert!(matches!(interpretar(&quase), Some(LinhaLida::Quebrada { erro, .. }) if !erro.contains("passou de")));
+    }
+
+    #[test]
+    fn stderr_guarda_so_as_ultimas_linhas() {
+        let cauda: Cauda = Arc::new(Mutex::new(VecDeque::new()));
+        let texto: String = (0..(CAUDA_GUARDADA + 10)).map(|i| format!("linha {i}\r\n")).collect();
+        ler_stderr(Cursor::new(texto.into_bytes()), &cauda);
+        let guardadas = cauda.lock().unwrap();
+        assert_eq!(guardadas.len(), CAUDA_GUARDADA);
+        assert_eq!(guardadas.front().map(String::as_str), Some("linha 10"));
+        assert_eq!(guardadas.back().map(String::as_str), Some(format!("linha {}", CAUDA_GUARDADA + 9).as_str()));
+    }
+}
