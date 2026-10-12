@@ -5,6 +5,7 @@ import {
   acumularCauda,
   cartasCitadas,
   HISTORICO_VAZIO,
+  inicioDaJanela,
   lerLinha,
   linhasNovas,
   nomesCitados,
@@ -216,6 +217,25 @@ test('a sigla do passo só aparece quando o passo muda', () => {
     'T3 Declare Attackers: Raging Goblin ataca Azorius Control',
   ])
   assert.deepEqual(h.entradas.map((e) => e.mostraPasso), [false, true, false, true])
+})
+
+test('inicioDaJanela recua até o marco de turno mais próximo', () => {
+  const linhas = [
+    'T1 Untap: turno 1 — A',
+    'T1 Main 1: joga Mountain',
+    'T2 Untap: turno 2 — B',
+    'T2 Main 1: joga Island',
+    'T2 Main 1: Island produz mana',
+    'T2 Main 1: lança Opt',
+  ]
+  const h = acumular(HISTORICO_VAZIO, linhas)
+  // Janela de 2 começaria em "Island produz mana"; recua ao marco do turno 2.
+  assert.equal(inicioDaJanela(h.entradas, 2), 2)
+  // Janela maior que o histórico começa do zero.
+  assert.equal(inicioDaJanela(h.entradas, 50), 0)
+  // Sem marco por perto, fica onde a conta mandou.
+  const semMarco = acumular(HISTORICO_VAZIO, Array.from({ length: 100 }, (_, i) => `T1 Main 1: linha ${i}`))
+  assert.equal(inicioDaJanela(semMarco.entradas, 10), 90)
 })
 
 test('acumularCauda resolve as cartas da linha uma vez, quando ela chega', () => {

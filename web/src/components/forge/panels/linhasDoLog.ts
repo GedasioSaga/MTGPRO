@@ -280,6 +280,23 @@ export function linhasNovas(entradas: readonly EntradaDoLog[], cauda: readonly s
   return cauda.length
 }
 
+/** Até quantas linhas a janela recua para começar num marco de turno. */
+const RECUO_ATE_O_MARCO = 40
+
+/**
+ * Onde começa a janela das últimas `tamanho` linhas. Recua até o marco de
+ * turno mais próximo (se estiver perto), para a primeira linha visível não
+ * aparecer sem saber de quem era a vez.
+ */
+export function inicioDaJanela(entradas: readonly EntradaDoLog[], tamanho: number): number {
+  const inicio = Math.max(0, entradas.length - tamanho)
+  const limite = Math.max(0, inicio - RECUO_ATE_O_MARCO)
+  for (let i = inicio; i >= limite; i -= 1) {
+    if (entradas[i]?.lida.tipo === 'turno') return i
+  }
+  return inicio
+}
+
 function passoMudou(anterior: EntradaDoLog | undefined, lida: LinhaLida): boolean {
   if (lida.tipo !== 'acao' || lida.passo === null) return false
   if (anterior === undefined || anterior.lida.tipo !== 'acao') return true

@@ -466,6 +466,12 @@
   padding: 0 6px 8px;
 }
 
+/* Marca invisível no topo da janela: quando entra na área visível, o painel
+   monta o lote de linhas anterior. */
+.forgeLog__sentinela {
+  height: 1px;
+}
+
 .forgeLog__list:focus-visible {
   outline: 2px solid var(--mod-ciano-texto);
   outline-offset: -2px;

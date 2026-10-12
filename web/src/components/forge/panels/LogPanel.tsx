@@ -22,14 +22,14 @@
  */
 
 import type { ReactElement } from 'react'
-import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { clsx } from 'clsx'
 import { useCardArtUrl } from '../../card/artLookup'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import type { CardView } from '../../../types/protocol'
 import type { PanelProps } from '../types'
 import { useHistoricoDoLog } from './historicoDoLog'
-import { siglaDoPasso } from './linhasDoLog'
+import { inicioDaJanela, siglaDoPasso } from './linhasDoLog'
 import type { EntradaDoLog } from './linhasDoLog'
 import './panels.css'
 
@@ -37,21 +37,35 @@ import './panels.css'
 const MINIATURAS_POR_LINHA = 2
 /** Distância do fim, em px, que ainda conta como "lendo o fim" — o log segue as linhas novas. */
 const FOLGA_DO_FIM = 24
+/**
+ * Linhas montadas ao abrir a aba; chegar perto do topo traz mais, neste
+ * passo. Medido em mesa de 4 (servidor de desenvolvimento): abrir a aba com
+ * 150 linhas custava uma tarefa de 130-140 ms; com 60, 99 ms; no build de
+ * produção, nenhuma tarefa longa. A aba mostra ~15 linhas por vez.
+ */
+const JANELA = 60
+/** Antecedência, em px, com que a rolagem para cima pede o lote anterior. */
+const ANTECEDENCIA_DO_TOPO = 400
 
 interface Turno {
   chave: string
-  marco: EntradaDoLog | null
+  /** Número e jogador do turno; `jogador` nulo quando o marco ficou fora da janela. */
+  numero: number | null
+  jogador: string | null
   linhas: EntradaDoLog[]
 }
 
 function agruparPorTurno(entradas: readonly EntradaDoLog[]): Turno[] {
   const turnos: Turno[] = []
   for (const entrada of entradas) {
-    if (entrada.lida.tipo === 'turno') {
-      turnos.push({ chave: `t${entrada.seq}`, marco: entrada, linhas: [] })
+    const lida = entrada.lida
+    if (lida.tipo === 'turno') {
+      turnos.push({ chave: `t${entrada.seq}`, numero: lida.turno, jogador: lida.jogador, linhas: [] })
       continue
     }
-    if (turnos.length === 0) turnos.push({ chave: 'inicio', marco: null, linhas: [] })
+    // A janela começou no meio de um turno longo (o marco ficou para trás):
+    // o bloco ainda ganha cabeçalho, com o número que a própria linha traz.
+    if (turnos.length === 0) turnos.push({ chave: 'inicio', numero: lida.turno, jogador: null, linhas: [] })
     turnos[turnos.length - 1].linhas.push(entrada)
   }
   return turnos
@@ -62,10 +76,46 @@ export function LogPanel({ match, onFocus }: PanelProps): ReactElement {
   const listaRef = useRef<HTMLDivElement>(null)
   const noFim = useRef(true)
   const ultimaSeq = useRef<number | null>(null)
+  const sentinelaRef = useRef<HTMLDivElement>(null)
   const [novasAbaixo, setNovasAbaixo] = useState(0)
+  // `null`: a janela acompanha o fim (as últimas `JANELA` linhas). Depois que
+  // o leitor puxa linhas antigas, o começo fica PRESO nesta linha — senão cada
+  // linha nova desmontaria do topo justamente o que ele subiu para ler.
+  const [primeiraSeq, setPrimeiraSeq] = useState<number | null>(null)
   // Linha que já existia quando o painel montou não anima: trocar de aba e
   // voltar não pode fazer o log inteiro "chegar" de novo.
   const [seqNaMontagem] = useState(() => entradas[entradas.length - 1]?.seq ?? -1)
+
+  const inicio =
+    primeiraSeq === null
+      ? inicioDaJanela(entradas, JANELA)
+      : Math.max(0, entradas.findIndex((e) => e.seq >= primeiraSeq))
+  const turnos = useMemo(() => agruparPorTurno(entradas.slice(inicio)), [entradas, inicio])
+  const temMaisAcima = inicio > 0
+
+  // Partida nova (histórico zerado): a janela volta a acompanhar o fim.
+  const vazio = entradas.length === 0
+  useEffect(() => {
+    if (vazio) setPrimeiraSeq(null)
+  }, [vazio])
+
+  // Perto do topo da janela, monta o lote anterior. A ancoragem de rolagem do
+  // navegador (`overflow-anchor`) mantém no lugar a linha que se está lendo.
+  useEffect(() => {
+    const raiz = listaRef.current
+    const alvo = sentinelaRef.current
+    if (!temMaisAcima || raiz === null || alvo === null) return
+    const observador = new IntersectionObserver(
+      (itens) => {
+        if (!itens.some((item) => item.isIntersecting)) return
+        const novoInicio = inicioDaJanela(entradas, entradas.length - inicio + JANELA)
+        setPrimeiraSeq(entradas[novoInicio].seq)
+      },
+      { root: raiz, rootMargin: `${ANTECEDENCIA_DO_TOPO}px 0px 0px 0px` },
+    )
+    observador.observe(alvo)
+    return () => observador.disconnect()
+  }, [temMaisAcima, entradas, inicio])
 
   // O estado ATUAL da carta na hora do hover (virada, com marcadores), e o
   // retrato guardado na linha quando ela já saiu da mesa. Por ref, para que a
@@ -128,7 +178,8 @@ export function LogPanel({ match, onFocus }: PanelProps): ReactElement {
         aria-live="off"
         aria-label="Registro da partida"
       >
-        {agruparPorTurno(entradas).map((turno) => (
+        {temMaisAcima ? <div ref={sentinelaRef} className="forgeLog__sentinela" aria-hidden="true" /> : null}
+        {turnos.map((turno) => (
           <BlocoDoTurno key={turno.chave} turno={turno} seqNaMontagem={seqNaMontagem} focar={focar} />
         ))}
       </div>
@@ -151,15 +202,12 @@ const BlocoDoTurno = memo(
     seqNaMontagem: number
     focar: (carta: CardView | null) => void
   }): ReactElement {
-    const marco = turno.marco
     return (
       <section className="forgeLog__turnoBloco">
-        {marco !== null && marco.lida.tipo === 'turno' ? (
+        {turno.numero !== null ? (
           <div className="forgeLog__marco">
-            <span className="forgeLog__marcoNumero">Turno {marco.lida.turno}</span>
-            {marco.lida.jogador !== null ? (
-              <span className="forgeLog__marcoJogador">{marco.lida.jogador}</span>
-            ) : null}
+            <span className="forgeLog__marcoNumero">Turno {turno.numero}</span>
+            {turno.jogador !== null ? <span className="forgeLog__marcoJogador">{turno.jogador}</span> : null}
           </div>
         ) : null}
         {turno.linhas.map((entrada) => (
@@ -171,7 +219,8 @@ const BlocoDoTurno = memo(
   // O agrupamento refaz os arrays a cada render; o bloco só muda quando
   // ganha linha (a última entrada é outra) ou quando o marco muda.
   (antes, depois) =>
-    antes.turno.marco === depois.turno.marco &&
+    antes.turno.numero === depois.turno.numero &&
+    antes.turno.jogador === depois.turno.jogador &&
     antes.turno.linhas.length === depois.turno.linhas.length &&
     antes.turno.linhas[antes.turno.linhas.length - 1] === depois.turno.linhas[depois.turno.linhas.length - 1] &&
     antes.seqNaMontagem === depois.seqNaMontagem &&
