@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react'
-import { useReducedMotion } from 'motion/react'
 import { MenuScreen } from './components/menu/MenuScreen'
 import { TelaEmObra } from './components/menu/TelaEmObra'
 import type { MenuId } from './components/menu/menuItems'
@@ -8,6 +7,7 @@ import { EditorScreen } from './components/editor/EditorScreen'
 import { ProfileScreen } from './components/profile/ProfileScreen'
 import { ConfigScreen } from './components/config/ConfigScreen'
 import { MaterialDefs } from './design/materials'
+import { useMovimentoReduzido } from './design/moderno'
 import { MIN_DURATION_MS } from './fx/fxMotion'
 import { duration } from './design/tokens'
 import { useMatchStore } from './state/matchStore'
@@ -39,7 +39,10 @@ export default function App() {
   // No menu não há partida, então isto resolve para 0 — âmbar, que é exatamente
   // o acento desta tela. `data-active-player` alimenta `--accent` no tema.
   const activePlayer = useMatchStore((s) => s.view?.activePlayer ?? 0)
-  const reduced = useReducedMotion() === true
+  // Sistema OU preferência "Movimento: Reduzido" — o mesmo critério do menu,
+  // que já encurta a dissolução para 120 ms; esperar os 700 ms cheios aqui
+  // deixava a tela parada depois do fade.
+  const reduced = useMovimentoReduzido()
   // Com `?fixture=` na URL a aplicação abre direto na mesa. É como o portão de
   // validade e o juiz cego chegam sempre à MESMA tela, sem passar pelo menu e
   // sem depender do motor ter subido.
