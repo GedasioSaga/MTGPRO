@@ -150,6 +150,11 @@ public class MesaDeQuatroTest {
         assertTrue(Textos.perguntaDeZonaDeComando(substituicao));
 
         assertEquals(Textos.traduzir("Who would you like to start this game?"), "Quem começa a partida?");
+        // Vistos no roteiro de Commander de 4 (12/10/2026), saindo em ingles.
+        assertEquals(Textos.traduzir("AI can't play these cards well from Forge 1's  Deck: === Main Deck ==="),
+                "A IA do Forge não joga bem estas cartas do baralho de Forge 1");
+        assertEquals(Textos.alvo("Oblivion Ring", "Oblivion Ring (55) - When this enters...\n\nChoose another target nonland permanent"),
+                "Escolha outra permanente alvo que não seja terreno para Oblivion Ring");
         assertFalse(Textos.perguntaDeZonaDeComando("Use triggered ability of Soul Warden?"));
         assertFalse(Textos.perguntaDeZonaDeComando(null));
     }
