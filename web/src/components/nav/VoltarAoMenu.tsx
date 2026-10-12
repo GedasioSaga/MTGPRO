@@ -92,21 +92,30 @@ export function VoltarAoMenu({
       // Perder o foco cancela: pergunta armada fora da atenção do usuário vira
       // armadilha no próximo clique.
       onBlur={() => setArmado(false)}
-      className={clsx(
-        'caps cursor-pointer rounded-lg px-6 py-3.5',
-        'text-[13px] tracking-wide-caps',
-        'transition-[filter,background-color,color] duration-[var(--duration-micro)] ease-standard',
-        // O peso segue a CONSEQUÊNCIA. Voltar é navegação, não ação: em chapa
-        // cheia ele empatava com SALVAR no cabeçalho do editor, e o olho não
-        // tem como saber qual dos dois é o trabalho. Armado ele VIROU decisão
-        // — aí sobe para a chapa, e a mudança de peso é parte da resposta.
-        armado
-          ? 'metal-plate text-accent-bright hover:brightness-125'
-          : 'border border-[var(--color-edge)] bg-transparent text-ink-muted hover:bg-[var(--color-surface-raised)] hover:text-ink',
-        className,
-      )}
+      // O peso segue a CONSEQUÊNCIA. Voltar é navegação, não ação: pílula de
+      // vidro discreta, que não empata com o botão primário da tela. Armado
+      // ele VIROU decisão — aí ganha o tom de perigo (`.mod-voltar[data-armado]`
+      // em `design/moderno/moderno.css`), e a mudança de peso é a resposta.
+      data-armado={armado ? '' : undefined}
+      className={clsx('mod-voltar', className)}
     >
-      <span aria-live="polite">{armado ? confirmacao : 'Voltar ao menu'}</span>
+      {armado ? null : <SetaVoltar />}
+      <span aria-live="polite">{armado ? confirmacao : 'Menu'}</span>
     </button>
+  )
+}
+
+function SetaVoltar(): ReactElement {
+  return (
+    <svg className="mod-voltar__seta" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path
+        d="M13 8H3.5M7.5 3.5 3 8l4.5 4.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   )
 }

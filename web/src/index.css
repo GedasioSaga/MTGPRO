@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 @import './design/theme.css';
+/* Tokens e classes `mod-*` do redesign moderno: globais, para valerem em toda
+   tela, inclusive nas que ainda não importam um componente de lá. */
+@import './design/moderno/moderno.css';
 
 /*
  * Espelho em CSS de `src/design/tokens.ts`. Mudou um, mude o outro.
@@ -121,7 +124,8 @@
   --color-poison: #8bc34a;
 
   /* Tipografia ----------------------------------------------------------- */
-  --font-display: 'Cinzel', 'Palatino Linotype', Georgia, serif;
+  /* Redesign moderno (11/10/2026): Jost em títulos — sai o Cinzel. */
+  --font-display: 'Jost', system-ui, 'Segoe UI', Roboto, sans-serif;
   --font-sans: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 

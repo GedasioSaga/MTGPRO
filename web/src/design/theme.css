@@ -100,7 +100,8 @@
     font-size: 15px;
     line-height: 1.5;
     color: var(--color-ink);
-    background-color: var(--color-surface-void);
+    /* Fundo base do redesign moderno (`design/moderno/moderno.css`). */
+    background-color: var(--mod-fundo);
     /* Rodada 7: luz de cima era quente (rgba(244,214,156)) — um dos pontos
        que empurrava a mesa inteira para o amarelo-parche na medicao de
        `tools/olho/paleta.js`. Vira luz de sala neutra, quase branca, com
@@ -165,11 +166,17 @@
     --vinheta-y: 50%;
   }
 
+  /*
+   * Títulos em Jost (redesign moderno): geométrica, então o tracking fecha um
+   * fio para o título não abrir em tamanho grande. O `font-synthesis-weight`
+   * do `body` garante que o 600 é o corte de verdade, não negrito fabricado.
+   */
   h1,
   h2,
   h3 {
     font-family: var(--font-display);
     font-weight: 600;
+    letter-spacing: -0.01em;
     color: var(--color-ink-strong);
     margin: 0;
   }

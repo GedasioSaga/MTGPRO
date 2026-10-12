@@ -1,0 +1,1020 @@
+/*
+ * Base visual moderna (redesign aprovado em 11/10/2026).
+ *
+ * Fonte da verdade: `docs/design/redesign-moderno.md`. Este arquivo é a única
+ * cópia dos tokens em CSS; os componentes de `design/moderno/*.tsx` e as telas
+ * leem daqui e não repetem valor solto.
+ *
+ * Duas decisões de cascata, e as duas são de propósito:
+ *
+ * 1. Tokens em `:root`, sem camada: valem em qualquer tela, inclusive na mesa,
+ *    mesmo que ela nunca importe um componente desta pasta.
+ * 2. Classes em `@layer components`: um utilitário do Tailwind ou o CSS próprio
+ *    da tela (sem camada) SEMPRE vence a classe base — a tela ajusta sem
+ *    `!important`. E, pela inversão de `!important` entre camadas, as regras de
+ *    movimento reduzido daqui vencem o "zera tudo" sem camada de `theme.css` e
+ *    `config.css`: é isso que transforma a entrada em fade curto em vez de corte
+ *    seco, como a especificação pede.
+ *
+ * Durações derivam de `--duration-*`: a preferência "Ritmo da interface"
+ * reescreve aquelas na raiz (`preferenciasStore.ts`), então ela vale aqui
+ * também. Nos valores padrão: press 170, hover 170, entrada 260, cascata 50.
+ */
+
+:root {
+  /* Fundo e tipografia ---------------------------------------------------- */
+  --mod-fundo: #08080d;
+  --mod-fonte: 'Jost', system-ui, 'Segoe UI', Roboto, sans-serif;
+
+  /* Vidro ------------------------------------------------------------------ */
+  --mod-vidro: rgb(255 255 255 / 0.045);
+  --mod-vidro-forte: rgb(255 255 255 / 0.07);
+  --mod-vidro-hover: rgb(255 255 255 / 0.085);
+  --mod-borda: rgb(255 255 255 / 0.1);
+  --mod-borda-forte: rgb(255 255 255 / 0.18);
+  /* Poço: trilho do seletor, campo de texto. Mais escuro que o painel. */
+  --mod-poco: rgb(0 0 0 / 0.32);
+
+  /* Ciano (primário) ------------------------------------------------------- */
+  --mod-ciano-1: #3fc9ef;
+  --mod-ciano-2: #1ca7dc;
+  --mod-ciano: linear-gradient(180deg, var(--mod-ciano-1), var(--mod-ciano-2));
+  --mod-ciano-texto: #7fdcf5;
+  --mod-ciano-fundo: rgb(63 201 239 / 0.12);
+  --mod-ciano-borda: rgb(63 201 239 / 0.55);
+  /*
+   * Texto SOBRE o ciano. O mock usa branco, mas branco no ciano mede 1,9:1 no
+   * topo do gradiente e 2,8:1 embaixo — reprova até o 3:1 de texto grande.
+   * Tinta escura dá 9,5:1 e 6,7:1.
+   */
+  --mod-tinta-sobre-ciano: #04161f;
+  --mod-brilho-ciano: 0 10px 28px -10px rgb(28 167 220 / 0.7);
+
+  /* Mana ------------------------------------------------------------------- */
+  --mod-mana-w: #f5ecd3;
+  --mod-mana-u: #3d8fd6;
+  --mod-mana-b: #7b5ea7;
+  --mod-mana-r: #e8604f;
+  --mod-mana-g: #3fae6a;
+  --mod-mana-c: #9a968e;
+
+  /* Resultado e estados ---------------------------------------------------- */
+  --mod-vitoria: #f2d27a;
+  --mod-vitoria-fundo: rgb(242 210 122 / 0.12);
+  --mod-derrota: #e8604f;
+  --mod-derrota-texto: #f39a8d;
+  --mod-derrota-fundo: rgb(232 96 79 / 0.13);
+  --mod-sucesso: #3fae6a;
+  --mod-sucesso-texto: #7fd39f;
+  --mod-sucesso-fundo: rgb(63 174 106 / 0.13);
+
+  /* Brasas ----------------------------------------------------------------- */
+  --mod-brasa-ouro: #f2d27a;
+  --mod-brasa-ambar: #f0a94a;
+  --mod-brasa-rubra: #e8604f;
+
+  /*
+   * Texto: hierarquia por opacidade do branco. Medido sobre o vidro em cima do
+   * fundo base: `apoio` (52%) é o mínimo para texto pequeno legível (5,3:1);
+   * `desligado` (40%, 3,7:1) só em controle desabilitado.
+   */
+  --mod-texto-forte: #fff;
+  --mod-texto: rgb(255 255 255 / 0.88);
+  --mod-texto-suave: rgb(255 255 255 / 0.66);
+  --mod-texto-apoio: rgb(255 255 255 / 0.52);
+  --mod-texto-desligado: rgb(255 255 255 / 0.4);
+
+  /* Forma ------------------------------------------------------------------ */
+  --mod-raio-painel: 16px;
+  --mod-raio-item: 12px;
+  --mod-raio-botao: 10px;
+  --mod-raio-seletor: 10px;
+  --mod-raio-seletor-item: 7px;
+  --mod-raio-pilula: 999px;
+  /* Quina de carta circular: 4,7% da largura e o mesmo em px na altura. */
+  --mod-raio-carta: 4.7% / 3.37%;
+
+  /* Sombra ----------------------------------------------------------------- */
+  --mod-sombra-painel: 0 24px 60px rgb(0 0 0 / 0.55);
+  --mod-sombra-carta: 0 22px 44px -12px rgb(0 0 0 / 0.7), 0 2px 6px rgb(0 0 0 / 0.45);
+  --mod-luz-topo: inset 0 1px 0 rgb(255 255 255 / 0.06);
+
+  /* Movimento -------------------------------------------------------------- */
+  --mod-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --mod-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --mod-dur-press: var(--duration-fast);
+  --mod-dur-hover: var(--duration-fast);
+  --mod-dur-entrada: var(--duration-base);
+  --mod-cascata: calc(var(--duration-base) * 0.1923);
+  /* Na mesa: só transform/opacity e no máximo isto. Velocidade é o produto. */
+  --mod-dur-mesa: calc(var(--duration-fast) * 0.88);
+}
+
+@layer components {
+  /* ======================================================================
+   * Tela
+   * ==================================================================== */
+
+  /*
+   * Raiz de toda tela redesenhada. `isolation` cria a pilha onde `FundoAurora`
+   * e `Brasas` (z-index -1) ficam atrás do conteúdo sem que ninguém precise de
+   * z-index; o fundo base pinta embaixo de tudo.
+   */
+  .mod-tela {
+    position: relative;
+    isolation: isolate;
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--mod-fundo);
+    color: var(--mod-texto);
+    font-family: var(--mod-fonte);
+    font-synthesis-weight: none;
+  }
+
+  .mod-tela :focus-visible,
+  .mod-foco:focus-visible {
+    outline: 2px solid var(--mod-ciano-texto);
+    outline-offset: 2px;
+  }
+
+  /* ======================================================================
+   * Tipografia
+   * ==================================================================== */
+
+  .mod-marca {
+    font-family: var(--mod-fonte);
+    font-size: 76px;
+    font-weight: 700;
+    line-height: 0.95;
+    letter-spacing: -0.015em;
+    color: var(--mod-texto-forte);
+  }
+
+  .mod-titulo-tela {
+    font-family: var(--mod-fonte);
+    font-size: 34px;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.01em;
+    color: var(--mod-texto-forte);
+  }
+
+  .mod-titulo-secao {
+    font-family: var(--mod-fonte);
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--mod-texto-forte);
+  }
+
+  .mod-item {
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--mod-texto);
+  }
+
+  .mod-apoio {
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.45;
+    color: var(--mod-texto-apoio);
+  }
+
+  .mod-rotulo {
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--mod-texto-apoio);
+  }
+
+  /* Número grande de estatística: algarismo de largura fixa não dança. */
+  .mod-numero {
+    font-variant-numeric: tabular-nums lining-nums;
+    font-weight: 600;
+    color: var(--mod-texto-forte);
+  }
+
+  /* ======================================================================
+   * Vidro
+   * ==================================================================== */
+
+  /*
+   * Sem `backdrop-filter` de propósito: atrás do vidro está a aurora, que se
+   * move — o desfoque seria refeito a cada quadro numa área de tela inteira, e
+   * sobre manchas já desfocadas ele não muda nada que o olho veja.
+   */
+  .mod-vidro {
+    background-color: var(--mod-vidro);
+    border: 1px solid var(--mod-borda);
+    border-radius: var(--mod-raio-painel);
+    box-shadow: var(--mod-sombra-painel), var(--mod-luz-topo);
+  }
+
+  .mod-vidro--forte {
+    background-color: var(--mod-vidro-forte);
+  }
+
+  /* Item dentro de painel: raio menor, sem a sombra grande. */
+  .mod-vidro--item {
+    border-radius: var(--mod-raio-item);
+    box-shadow: var(--mod-luz-topo);
+  }
+
+  /* Escolhido: assento ativo, baralho marcado, categoria aberta. */
+  .mod-vidro--realce {
+    background-color: var(--mod-ciano-fundo);
+    border-color: var(--mod-ciano-borda);
+  }
+
+  /* Vidro clicável (cartão de baralho, linha de lista). */
+  .mod-vidro--interativo {
+    cursor: pointer;
+    transition:
+      background-color var(--mod-dur-hover) ease,
+      border-color var(--mod-dur-hover) ease,
+      transform var(--mod-dur-press) var(--mod-ease-out);
+  }
+
+  /* ======================================================================
+   * Pressão e hover
+   * ==================================================================== */
+
+  /* Qualquer coisa apertável que não seja `.mod-botao` ganha o mesmo retorno. */
+  .mod-pressionavel {
+    transition: transform var(--mod-dur-press) var(--mod-ease-out);
+  }
+
+  .mod-pressionavel:active:not(:disabled, [aria-disabled='true']),
+  .mod-vidro--interativo:active:not([aria-disabled='true']) {
+    transform: scale(0.97);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .mod-vidro--interativo:hover:not([aria-disabled='true']) {
+      background-color: var(--mod-vidro-hover);
+      border-color: var(--mod-borda-forte);
+    }
+
+    .mod-vidro--interativo.mod-vidro--realce:hover {
+      background-color: rgb(63 201 239 / 0.16);
+      border-color: var(--mod-ciano-borda);
+    }
+  }
+
+  /* ======================================================================
+   * Botão
+   * ==================================================================== */
+
+  .mod-botao {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 18px;
+    border: 1px solid transparent;
+    border-radius: var(--mod-raio-botao);
+    font-family: var(--mod-fonte);
+    font-size: 14.5px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      transform var(--mod-dur-press) var(--mod-ease-out),
+      background-color var(--mod-dur-hover) ease,
+      border-color var(--mod-dur-hover) ease,
+      box-shadow var(--mod-dur-hover) ease,
+      color var(--mod-dur-hover) ease;
+  }
+
+  .mod-botao:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .mod-botao:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+    box-shadow: none;
+  }
+
+  .mod-botao--compacto {
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+
+  .mod-botao--grande {
+    min-height: 56px;
+    padding: 0 28px;
+    font-size: 18px;
+    font-weight: 600;
+    border-radius: 12px;
+  }
+
+  .mod-botao--primario {
+    background-image: var(--mod-ciano);
+    background-color: var(--mod-ciano-2);
+    color: var(--mod-tinta-sobre-ciano);
+    font-weight: 600;
+    box-shadow:
+      var(--mod-brilho-ciano),
+      inset 0 1px 0 rgb(255 255 255 / 0.35);
+  }
+
+  .mod-botao--secundario {
+    background-color: var(--mod-vidro-forte);
+    border-color: var(--mod-borda);
+    color: var(--mod-texto);
+  }
+
+  .mod-botao--perigo {
+    background-color: var(--mod-derrota-fundo);
+    border-color: rgb(232 96 79 / 0.45);
+    color: var(--mod-derrota-texto);
+  }
+
+  /* Ação de texto: "Trocar", "copiar". Sem caixa até o hover. */
+  .mod-botao--fantasma {
+    min-height: 36px;
+    padding: 0 10px;
+    background-color: transparent;
+    color: var(--mod-ciano-texto);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .mod-botao--primario:hover:not(:disabled) {
+      box-shadow:
+        0 12px 32px -8px rgb(28 167 220 / 0.85),
+        inset 0 1px 0 rgb(255 255 255 / 0.45);
+    }
+
+    .mod-botao--secundario:hover:not(:disabled) {
+      background-color: rgb(255 255 255 / 0.1);
+      border-color: var(--mod-borda-forte);
+      color: var(--mod-texto-forte);
+    }
+
+    .mod-botao--perigo:hover:not(:disabled) {
+      background-color: rgb(232 96 79 / 0.2);
+      border-color: rgb(232 96 79 / 0.7);
+    }
+
+    .mod-botao--fantasma:hover:not(:disabled) {
+      background-color: var(--mod-ciano-fundo);
+    }
+  }
+
+  /* ======================================================================
+   * Campo de texto
+   * ==================================================================== */
+
+  .mod-campo {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--mod-borda);
+    border-radius: var(--mod-raio-botao);
+    background-color: var(--mod-poco);
+    color: var(--mod-texto-forte);
+    font-family: var(--mod-fonte);
+    font-size: 15px;
+    transition: border-color var(--mod-dur-hover) ease;
+  }
+
+  .mod-campo::placeholder {
+    color: var(--mod-texto-apoio);
+  }
+
+  .mod-campo:focus-visible {
+    border-color: var(--mod-ciano-borda);
+    outline-offset: 1px;
+  }
+
+  .mod-campo[aria-invalid='true'] {
+    border-color: rgb(232 96 79 / 0.7);
+  }
+
+  /* ======================================================================
+   * Seletor segmentado
+   * ==================================================================== */
+
+  .mod-seletor {
+    position: relative;
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid var(--mod-borda);
+    border-radius: var(--mod-raio-seletor);
+    background-color: var(--mod-poco);
+  }
+
+  .mod-seletor--cheio {
+    display: flex;
+    width: 100%;
+  }
+
+  .mod-seletor[aria-disabled='true'] {
+    opacity: 0.45;
+  }
+
+  /*
+   * Opção real e opção da cópia têm a MESMA caixa e o MESMO peso de fonte: o
+   * recorte é medido na real e aplicado na cópia, então qualquer diferença de
+   * largura desalinha o texto revelado.
+   */
+  .mod-seletor__opcao {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    min-width: 64px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--mod-raio-seletor-item);
+    background: transparent;
+    color: var(--mod-texto-suave);
+    font-family: var(--mod-fonte);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: color var(--mod-dur-hover) ease;
+  }
+
+  .mod-seletor--cheio .mod-seletor__opcao {
+    flex: 1 1 0;
+  }
+
+  .mod-seletor--compacto .mod-seletor__opcao {
+    min-height: 30px;
+    min-width: 44px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+
+  .mod-seletor__opcao:disabled {
+    cursor: not-allowed;
+    color: var(--mod-texto-desligado);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .mod-seletor__opcao:hover:not(:disabled, [aria-checked='true']) {
+      color: var(--mod-texto-forte);
+    }
+  }
+
+  /* A cópia pintada no estado ativo, recortada até a opção marcada. */
+  .mod-seletor__ativo {
+    position: absolute;
+    inset: 0;
+    display: inherit;
+    flex-wrap: inherit;
+    gap: inherit;
+    padding: inherit;
+    border-radius: inherit;
+    background-image: var(--mod-ciano);
+    background-color: var(--mod-ciano-2);
+    pointer-events: none;
+    /* Antes da primeira medida não há o que mostrar. */
+    clip-path: inset(50% 50% 50% 50%);
+    visibility: hidden;
+  }
+
+  .mod-seletor__ativo[data-medido] {
+    visibility: visible;
+  }
+
+  /* Só anima depois da primeira medida, e nunca quando a seta veio do teclado. */
+  .mod-seletor__ativo[data-medido][data-animar] {
+    transition: clip-path 220ms var(--mod-ease-in-out);
+  }
+
+  .mod-seletor__ativo .mod-seletor__opcao {
+    color: var(--mod-tinta-sobre-ciano);
+  }
+
+  /* ======================================================================
+   * Pílula / chip
+   * ==================================================================== */
+
+  .mod-pilula {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--mod-borda);
+    border-radius: var(--mod-raio-pilula);
+    background-color: var(--mod-vidro-forte);
+    color: var(--mod-texto-suave);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .mod-pilula__ponto {
+    width: 7px;
+    height: 7px;
+    flex: none;
+    border-radius: 50%;
+    background-color: currentColor;
+  }
+
+  .mod-pilula--ciano {
+    background-color: var(--mod-ciano-fundo);
+    border-color: var(--mod-ciano-borda);
+    color: var(--mod-ciano-texto);
+  }
+
+  .mod-pilula--vitoria {
+    background-color: var(--mod-vitoria-fundo);
+    border-color: rgb(242 210 122 / 0.4);
+    color: var(--mod-vitoria);
+  }
+
+  .mod-pilula--derrota {
+    background-color: var(--mod-derrota-fundo);
+    border-color: rgb(232 96 79 / 0.4);
+    color: var(--mod-derrota-texto);
+  }
+
+  .mod-pilula--sucesso {
+    background-color: var(--mod-sucesso-fundo);
+    border-color: rgb(63 174 106 / 0.4);
+    color: var(--mod-sucesso-texto);
+  }
+
+  /* ======================================================================
+   * Pontos de mana
+   * ==================================================================== */
+
+  .mod-mana {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    vertical-align: middle;
+  }
+
+  .mod-mana__ponto {
+    width: var(--mod-mana-tam, 10px);
+    height: var(--mod-mana-tam, 10px);
+    flex: none;
+    border-radius: 50%;
+    /* Anel escuro fino: o branco de mana não some em painel claro. */
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+  }
+
+  .mod-mana__ponto--w { background-color: var(--mod-mana-w); }
+  .mod-mana__ponto--u { background-color: var(--mod-mana-u); }
+  .mod-mana__ponto--b { background-color: var(--mod-mana-b); }
+  .mod-mana__ponto--r { background-color: var(--mod-mana-r); }
+  .mod-mana__ponto--g { background-color: var(--mod-mana-g); }
+  .mod-mana__ponto--c { background-color: var(--mod-mana-c); }
+
+  /* ======================================================================
+   * Cabeçalho de tela e pílula de voltar
+   * ==================================================================== */
+
+  .mod-topo {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: 18px;
+  }
+
+  /* A pílula se alinha à linha do título, não ao topo do bloco. */
+  .mod-topo__voltar {
+    margin-top: 1px;
+  }
+
+  .mod-topo__textos {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .mod-topo__subtitulo {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--mod-texto-apoio);
+  }
+
+  .mod-topo__direita {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    align-self: center;
+  }
+
+  .mod-voltar {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 18px 0 14px;
+    border: 1px solid var(--mod-borda);
+    border-radius: var(--mod-raio-pilula);
+    background-color: var(--mod-vidro-forte);
+    color: var(--mod-texto);
+    font-family: var(--mod-fonte);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      transform var(--mod-dur-press) var(--mod-ease-out),
+      background-color var(--mod-dur-hover) ease,
+      border-color var(--mod-dur-hover) ease,
+      color var(--mod-dur-hover) ease;
+  }
+
+  .mod-voltar:active {
+    transform: scale(0.97);
+  }
+
+  .mod-voltar:focus-visible {
+    outline: 2px solid var(--mod-ciano-texto);
+    outline-offset: 2px;
+  }
+
+  .mod-voltar__seta {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+
+  /* Armado, voltar deixou de ser navegação e virou decisão: tom de perigo. */
+  .mod-voltar[data-armado] {
+    border-color: rgb(232 96 79 / 0.6);
+    background-color: var(--mod-derrota-fundo);
+    color: var(--mod-derrota-texto);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .mod-voltar:hover {
+      background-color: rgb(255 255 255 / 0.1);
+      border-color: var(--mod-borda-forte);
+      color: var(--mod-texto-forte);
+    }
+
+    .mod-voltar[data-armado]:hover {
+      background-color: rgb(232 96 79 / 0.2);
+      border-color: rgb(232 96 79 / 0.8);
+      color: var(--mod-derrota-texto);
+    }
+  }
+
+  /* ======================================================================
+   * Entrada em cascata
+   * ==================================================================== */
+
+  /*
+   * Cada item com `style={estiloCascata(i)}` (ou `--i` à mão) entra 50 ms
+   * depois do anterior; depois de `CASCATA_TETO` itens os demais entram juntos.
+   * `both` segura o item invisível durante o próprio atraso. Decorativa: nada
+   * espera por ela, o clique funciona desde o primeiro quadro.
+   */
+  .mod-entrada {
+    animation: mod-entrar var(--mod-dur-entrada) var(--mod-ease-out) both;
+    animation-delay: calc(min(var(--i, 0), 12) * var(--mod-cascata));
+  }
+
+  /* ======================================================================
+   * Fundo de aurora
+   * ==================================================================== */
+
+  .mod-aurora {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+    background-color: var(--mod-fundo);
+  }
+
+  .mod-aurora__camada {
+    position: absolute;
+    /* Sobra nas bordas para o parallax não descobrir o canto. */
+    inset: -40px;
+  }
+
+  /*
+   * Mancha = gradiente radial que já nasce macio. Nada de `filter: blur()`:
+   * desfoque custa por quadro, gradiente custa uma pintura. O tamanho é
+   * moderado (48–64vmax) porque cada mancha vira uma camada de compositor.
+   */
+  .mod-aurora__mancha {
+    position: absolute;
+    width: var(--tam);
+    height: var(--tam);
+    left: var(--x);
+    top: var(--y);
+    border-radius: 50%;
+    background: radial-gradient(closest-side, var(--cor) 0%, transparent 100%);
+    opacity: calc(var(--alfa) * var(--aurora-intensidade, 1));
+    will-change: transform;
+    animation: mod-aurora-deriva var(--dur) var(--mod-ease-in-out) var(--atraso) infinite alternate;
+  }
+
+  .mod-aurora__mancha--w {
+    --cor: var(--mod-mana-w);
+    --tam: 48vmax;
+    --x: 22%;
+    --y: -28%;
+    --alfa: 0.07;
+    --dx: 8vmax;
+    --dy: 6vmax;
+    --escala: 1.12;
+    --dur: 52s;
+    --atraso: -9s;
+  }
+
+  .mod-aurora__mancha--u {
+    --cor: var(--mod-mana-u);
+    --tam: 62vmax;
+    --x: 52%;
+    --y: -24%;
+    --alfa: 0.3;
+    --dx: -10vmax;
+    --dy: 8vmax;
+    --escala: 1.1;
+    --dur: 46s;
+    --atraso: -21s;
+  }
+
+  .mod-aurora__mancha--b {
+    --cor: var(--mod-mana-b);
+    --tam: 58vmax;
+    --x: 64%;
+    --y: 12%;
+    --alfa: 0.34;
+    --dx: -8vmax;
+    --dy: -6vmax;
+    --escala: 1.16;
+    --dur: 58s;
+    --atraso: -33s;
+  }
+
+  .mod-aurora__mancha--r {
+    --cor: var(--mod-mana-r);
+    --tam: 54vmax;
+    --x: 30%;
+    --y: 58%;
+    --alfa: 0.2;
+    --dx: 12vmax;
+    --dy: -5vmax;
+    --escala: 1.08;
+    --dur: 64s;
+    --atraso: -14s;
+  }
+
+  .mod-aurora__mancha--g {
+    --cor: var(--mod-mana-g);
+    --tam: 50vmax;
+    --x: 70%;
+    --y: 60%;
+    --alfa: 0.2;
+    --dx: -9vmax;
+    --dy: -7vmax;
+    --escala: 1.14;
+    --dur: 49s;
+    --atraso: -40s;
+  }
+
+  /*
+   * Véu: escurece a metade esquerda (onde fica texto em quase toda tela) e as
+   * bordas. É o que mantém a aurora como luz de fundo e não como estampa.
+   */
+  .mod-aurora__veu {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(90deg, rgb(8 8 13 / 0.78) 0%, rgb(8 8 13 / 0.35) 45%, transparent 75%),
+      radial-gradient(130% 110% at 60% 40%, transparent 50%, rgb(8 8 13 / 0.7) 100%);
+  }
+
+  /* Grão estático contra faixa de gradiente em 8 bits. Some com "Texturas". */
+  .mod-aurora__grao {
+    position: absolute;
+    inset: 0;
+    background-image: var(--tex-grain);
+    background-size: 120px 120px;
+    opacity: 0.22;
+  }
+
+  .mod-aurora[data-parado] .mod-aurora__mancha {
+    animation: none;
+  }
+
+  /* ======================================================================
+   * Brasas
+   * ==================================================================== */
+
+  .mod-brasas {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  /*
+   * Coluna da altura da camada, nascendo logo ABAIXO dela. Como `translateY`
+   * em % é relativo ao próprio elemento, `-100%` aqui é exatamente a altura da
+   * camada — a subida não precisa medir nada em JS.
+   */
+  .mod-brasas__coluna {
+    position: absolute;
+    top: 100%;
+    left: var(--esq);
+    width: 0;
+    height: 100%;
+    opacity: 0;
+    will-change: transform, opacity;
+    animation: mod-brasa-subir var(--dur) linear var(--atraso) infinite;
+  }
+
+  .mod-brasas__ponto {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--tam);
+    height: var(--tam);
+    border-radius: 50%;
+    background-color: var(--cor);
+    box-shadow: 0 0 calc(var(--tam) * 3) calc(var(--tam) * 0.6) var(--cor);
+    animation: mod-brasa-balancar var(--balanco) ease-in-out var(--atraso) infinite alternate;
+  }
+
+  .mod-brasas[data-pausado] .mod-brasas__coluna,
+  .mod-brasas[data-pausado] .mod-brasas__ponto {
+    animation-play-state: paused;
+  }
+
+  /* ======================================================================
+   * Carta de vitrine
+   * ==================================================================== */
+
+  .mod-carta {
+    position: relative;
+    flex: none;
+    border-radius: var(--mod-raio-carta);
+    /* Segura o lugar enquanto a imagem não chega. */
+    background-color: var(--mod-vidro-forte);
+    box-shadow: var(--mod-sombra-carta);
+  }
+
+  .mod-carta__img,
+  .mod-carta__vazia {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+  }
+
+  .mod-carta__img {
+    object-fit: cover;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  /* Placeholder enquanto carrega e no erro: vidro com o nome da carta. */
+  .mod-carta__vazia {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12%;
+    border: 1px solid var(--mod-borda);
+    background-color: var(--mod-vidro-forte);
+    color: var(--mod-texto-apoio);
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .mod-carta__reflexo {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  .mod-carta__reflexo-luz {
+    position: absolute;
+    inset: -50%;
+    background: radial-gradient(closest-side, rgb(255 255 255 / 0.22), transparent 70%);
+  }
+
+  /* ======================================================================
+   * Movimento reduzido: fade curto, sem deslocamento.
+   * `!important` + camada vence o "zera tudo" sem camada (ver o cabeçalho).
+   * ==================================================================== */
+
+  @media (prefers-reduced-motion: reduce) {
+    .mod-entrada {
+      animation: mod-aparecer 160ms ease-out both !important;
+    }
+
+    .mod-aurora__mancha,
+    .mod-brasas__coluna,
+    .mod-brasas__ponto {
+      animation: none !important;
+    }
+
+    .mod-botao:active,
+    .mod-voltar:active,
+    .mod-pressionavel:active,
+    .mod-vidro--interativo:active {
+      transform: none !important;
+    }
+  }
+
+  html[data-movimento='reduzido'] .mod-entrada {
+    animation: mod-aparecer 160ms ease-out both !important;
+  }
+
+  html[data-movimento='reduzido'] .mod-aurora__mancha,
+  html[data-movimento='reduzido'] .mod-brasas__coluna,
+  html[data-movimento='reduzido'] .mod-brasas__ponto {
+    animation: none !important;
+  }
+
+  html[data-movimento='reduzido'] .mod-botao:active,
+  html[data-movimento='reduzido'] .mod-voltar:active,
+  html[data-movimento='reduzido'] .mod-pressionavel:active,
+  html[data-movimento='reduzido'] .mod-vidro--interativo:active {
+    transform: none !important;
+  }
+}
+
+@keyframes mod-entrar {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mod-aparecer {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mod-aurora-deriva {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(var(--dx), var(--dy), 0) scale(var(--escala));
+  }
+}
+
+/*
+ * Sobe a coluna até `--alcance` da altura, acendendo rápido e apagando devagar.
+ * Linear porque é movimento constante — o acender e o apagar ficam na opacidade.
+ */
+@keyframes mod-brasa-subir {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  12% {
+    opacity: var(--brilho);
+  }
+  65% {
+    opacity: var(--brilho);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, calc(-100% * var(--alcance)), 0);
+  }
+}
+
+@keyframes mod-brasa-balancar {
+  from {
+    transform: translate3d(calc(var(--deriva) * -0.5), 0, 0);
+  }
+  to {
+    transform: translate3d(calc(var(--deriva) * 0.5), 0, 0);
+  }
+}

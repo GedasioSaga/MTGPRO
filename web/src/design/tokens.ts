@@ -536,8 +536,8 @@ export const zIndex = {
 // ---------------------------------------------------------------------------
 
 export const font = {
-  /** Serifa capitular: nome de carta, numero grande, banner de fase. */
-  display: "'Cinzel', 'Palatino Linotype', Georgia, serif",
+  /** Titulo, numero grande, banner de fase. Jost desde o redesign moderno. */
+  display: "'Jost', system-ui, 'Segoe UI', Roboto, sans-serif",
   /** Sans neutra: texto de regra, log, chrome. */
   sans: "'Inter', system-ui, 'Segoe UI', Roboto, sans-serif",
   mono: "ui-monospace, 'Cascadia Mono', Consolas, monospace",
