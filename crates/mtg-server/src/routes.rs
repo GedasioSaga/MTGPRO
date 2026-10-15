@@ -1072,6 +1072,17 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     send_error(&out_tx, "concessão só vale para o seu próprio assento").await;
                 }
             }
+            // A divisão do dano de combate (motor do Forge): igual a
+            // `DeclareAttack`, só encaminha — a regra é da ponte, que devolve
+            // `Rejected` com o motivo quando a divisão não vale.
+            Ok(ClientMessage::AssignCombatDamage { seq, assignments, to_defender }) => {
+                encaminhar_resposta(
+                    &out_tx,
+                    &mut respostas,
+                    Resposta::DanoDeCombate { seq, assignments, to_defender },
+                )
+                .await;
+            }
             Err(err) => {
                 send_error(&out_tx, &format!("mensagem inválida: {err}")).await;
             }

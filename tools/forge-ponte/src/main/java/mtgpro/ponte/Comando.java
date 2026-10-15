@@ -36,6 +36,13 @@ public sealed interface Comando {
 
     record ArmarParada(String passo, boolean armada) implements Comando { }
 
+    /**
+     * A divisao do dano de combate montada na mesa ({@code assignCombatDamage}): quanto vai a
+     * cada bloqueador e quanto ao defensor. Quem confere a regra e a {@link GuiPonte}
+     * ({@link DivisaoDeCombate#problema}); aqui so a forma.
+     */
+    record DanoDeCombate(long seq, List<Par<Long, Integer>> pares, int defensor) implements Comando { }
+
     /** Linha que nao e nenhum dos acima: vira {@code error} no fio, nunca derruba a JVM. */
     record Invalido(String motivo) implements Comando { }
 
@@ -49,6 +56,9 @@ public sealed interface Comando {
         }
         if (c instanceof Bloqueio b) {
             return b.seq();
+        }
+        if (c instanceof DanoDeCombate d) {
+            return d.seq();
         }
         return -1;
     }
@@ -83,6 +93,9 @@ public sealed interface Comando {
                     return new Conceder();
                 case "armStop":
                     return new ArmarParada(o.get("step").getAsString(), o.get("armed").getAsBoolean());
+                case "assignCombatDamage":
+                    return new DanoDeCombate(o.get("seq").getAsLong(), paresDeDano(o.getAsJsonArray("assignments")),
+                            o.has("toDefender") ? o.get("toDefender").getAsInt() : 0);
                 default:
                     return new Invalido("type desconhecido: " + tipo);
             }
@@ -111,6 +124,19 @@ public sealed interface Comando {
         for (JsonElement e : a) {
             final JsonArray par = e.getAsJsonArray();
             out.add(Par.de(par.get(0).getAsLong(), par.get(1).getAsLong()));
+        }
+        return out;
+    }
+
+    /** {@code [[bloqueador, dano], ...]}: o dano e inteiro com sinal aqui; quem recusa negativo e a regra. */
+    private static List<Par<Long, Integer>> paresDeDano(JsonArray a) {
+        final List<Par<Long, Integer>> out = new ArrayList<>();
+        if (a == null) {
+            return out;
+        }
+        for (JsonElement e : a) {
+            final JsonArray par = e.getAsJsonArray();
+            out.add(Par.de(par.get(0).getAsLong(), par.get(1).getAsInt()));
         }
         return out;
     }

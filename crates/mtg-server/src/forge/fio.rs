@@ -23,7 +23,7 @@ use mtg_core::view::{GameView, MatchEvent};
 use serde::{Deserialize, Serialize};
 
 use crate::human::Resposta;
-use crate::protocol::{ChoiceOption, ServerFrame};
+use crate::protocol::{ChoiceOption, DivisaoDeDanoDeCombate, ServerFrame};
 
 /// Quantos nomes de carta desconhecida entram na mensagem da tela. O resto
 /// vira "e mais N": um baralho inteiro de nomes errados não pode virar uma
@@ -75,6 +75,10 @@ pub struct PerguntaPonte {
     /// O que a ponte escolhe sozinha quando o prazo acaba. Só log.
     #[serde(default)]
     pub default_index: Option<usize>,
+    /// Só no `kind` `divideCombatDamage`: o que a mesa precisa para o
+    /// painel de divisão do dano de combate. Vai ao `Choice` sem mudança.
+    #[serde(default)]
+    pub combat_damage: Option<DivisaoDeDanoDeCombate>,
 }
 
 /// O que a ponte informa ao ficar pronta. Tudo opcional menos o que o
@@ -141,6 +145,7 @@ impl QuadroPonte {
                 options: p.options,
                 timeout_ms: p.timeout_ms,
                 kind: p.kind,
+                combat_damage: p.combat_damage,
             }),
             QuadroPonte::Rejected { seq, message } => Some(ServerFrame::Rejected { seq, message }),
             QuadroPonte::Notice { player, message } => Some(ServerFrame::Notice { player, message }),
@@ -193,6 +198,9 @@ pub enum ComandoPonte {
     Concede,
     /// Parada por passo. A ponte aceita e guarda; o efeito é da Fase 3.
     ArmStop { step: Step, armed: bool },
+    /// A divisão do dano de combate: `(bloqueador, dano)` e o que vai ao
+    /// defensor. Quem confere a regra é a ponte (`DivisaoDeCombate.java`).
+    AssignCombatDamage { seq: u64, assignments: Vec<(ObjectId, u32)>, to_defender: u32 },
 }
 
 impl From<Resposta> for ComandoPonte {
@@ -203,6 +211,9 @@ impl From<Resposta> for ComandoPonte {
             Resposta::Bloqueio { seq, assignments } => ComandoPonte::Block { seq, assignments },
             Resposta::Conceder => ComandoPonte::Concede,
             Resposta::ArmarParada { passo, armar } => ComandoPonte::ArmStop { step: passo, armed: armar },
+            Resposta::DanoDeCombate { seq, assignments, to_defender } => {
+                ComandoPonte::AssignCombatDamage { seq, assignments, to_defender }
+            }
         }
     }
 }
@@ -443,7 +454,7 @@ mod tests {
             assert!(!p.options.is_empty(), "{nome}: sem opções");
             kinds.insert(p.kind.clone().unwrap());
             let default_index = p.default_index;
-            let Some(ServerFrame::Choice { seq, player, prompt, options, timeout_ms, kind }) =
+            let Some(ServerFrame::Choice { seq, player, prompt, options, timeout_ms, kind, .. }) =
                 QuadroPonte::Ask(p).para_frame(0)
             else {
                 panic!("{nome}: Ask não virou Choice");
@@ -797,5 +808,58 @@ mod tests {
         obj.remove("sideboard");
         obj.remove("commanders");
         assert_eq!(escrito, bruto);
+    }
+
+    /// A divisão do dano de combate: o `combatDamage` do ask chega ao
+    /// `Choice` sem reinterpretar (reserializa idêntico), as perguntas de
+    /// sempre continuam sem o campo, e a resposta do painel sai no stdin
+    /// como a fixture que o `DivisaoDeCombateTest.java` lê.
+    #[test]
+    fn divisao_de_dano_vai_ao_choice_e_volta_como_assign_combat_damage() {
+        let bruto: serde_json::Value = serde_json::from_str(contrato!("quadro-ask-dividir-dano.json")).unwrap();
+        let Some(frame) = QuadroPonte::ler(contrato!("quadro-ask-dividir-dano.json")).unwrap().para_frame(0) else {
+            panic!("o ask de divisão não virou frame");
+        };
+        let ServerFrame::Choice { ref kind, ref combat_damage, ref options, .. } = frame else {
+            panic!("o ask de divisão não virou Choice");
+        };
+        assert_eq!(kind.as_deref(), Some("divideCombatDamage"));
+        assert_eq!(options.len(), 1, "a distribuição padrão continua como opção 0");
+        let divisao = combat_damage.as_ref().expect("o Choice leva a divisão");
+        assert_eq!(divisao.damage, 7);
+        assert_eq!(divisao.defender, Some(Defender::Player(PlayerId(1))));
+        assert_eq!(divisao.blockers.iter().map(|b| (b.id, b.lethal)).collect::<Vec<_>>(), [(ObjectId(221), 2), (ObjectId(222), 3)]);
+        let saiu = serde_json::to_value(&frame).unwrap();
+        assert_eq!(saiu["combatDamage"], bruto["combatDamage"], "o campo vai à mesa como a ponte escreveu");
+        assert_eq!(saiu["type"], "choice");
+
+        // Um ask comum não ganha o campo nem como `null`.
+        let comum = QuadroPonte::ler(contrato!("quadro-ask-prioridade.json")).unwrap().para_frame(0).unwrap();
+        assert!(serde_json::to_value(&comum).unwrap().get("combatDamage").is_none());
+
+        let resposta = Resposta::DanoDeCombate {
+            seq: 31,
+            assignments: vec![(ObjectId(221), 3), (ObjectId(222), 3)],
+            to_defender: 1,
+        };
+        let escrito: serde_json::Value = serde_json::from_str(&ComandoPonte::from(resposta).linha().unwrap()).unwrap();
+        let esperado: serde_json::Value = serde_json::from_str(contrato!("quadro-answer-dividir-dano.json")).unwrap();
+        assert_eq!(escrito, esperado);
+
+        // O frame do cliente tem a mesma forma: a mesa manda exatamente isto.
+        use crate::protocol::ClientMessage;
+        let msg: ClientMessage = serde_json::from_str(contrato!("quadro-answer-dividir-dano.json")).unwrap();
+        assert!(
+            matches!(msg, ClientMessage::AssignCombatDamage { seq: 31, ref assignments, to_defender: 1 } if assignments.len() == 2),
+            "{msg:?}"
+        );
+        let sem_defensor: ClientMessage =
+            serde_json::from_str(r#"{"type":"assignCombatDamage","seq":2,"assignments":[]}"#).unwrap();
+        assert!(matches!(sem_defensor, ClientMessage::AssignCombatDamage { to_defender: 0, .. }));
+        // Borda: dano negativo não desserializa (u32): nunca chega à ponte.
+        assert!(
+            serde_json::from_str::<ClientMessage>(r#"{"type":"assignCombatDamage","seq":2,"assignments":[[1,-1]]}"#)
+                .is_err()
+        );
     }
 }

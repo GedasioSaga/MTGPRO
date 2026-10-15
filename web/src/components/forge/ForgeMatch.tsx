@@ -38,6 +38,8 @@ import { StatsPanel } from '../hud/StatsPanel'
 import { MENSAGEM_CONEXAO_PERDIDA } from '../../state/partida'
 import { AutoSize } from './AutoSize'
 import { ConexaoPerdida } from './ConexaoPerdida'
+import { concessaoDeixaAMesaSeguindo, oponentesQueSeguem } from './concessao'
+import { SaidaDaPartida } from './SaidaDaPartida'
 import { MatchBooting } from './MatchBooting'
 import { Dock } from './dock/Dock'
 import type { DockHandle, MarcaDeAba } from './dock/Dock'
@@ -84,6 +86,7 @@ import {
   StackPanel,
 } from './panels'
 import type { DockButtonId, EmCombate, TargetingArcsState } from './panels'
+import { DivisaoDeDanoPanel } from './panels/DivisaoDeDanoPanel'
 import { docTitle, fieldDoc, seatOfDoc } from './layout'
 import type { DocId } from './layout'
 import { armazemDoNavegador, chaveDaMesa, layoutInicialDaMesa, layoutPadraoDaMesa } from './layoutSalvo'
@@ -301,6 +304,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const declareBlock = useMatchStore((s) => s.declareBlock)
   const armStop = useMatchStore((s) => s.armStop)
   const concede = useMatchStore((s) => s.concede)
+  const assignCombatDamage = useMatchStore((s) => s.assignCombatDamage)
   const notice = useMatchStore((s) => s.notice)
   const dismissNotice = useMatchStore((s) => s.dismissNotice)
 
@@ -470,6 +474,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // jogador respondeu outra coisa em vez de confirmar, ele mudou de ideia.
   const [concedeArmed, setConcedeArmed] = useState(false)
   useEffect(() => setConcedeArmed(false), [choice])
+  // Você concedeu numa mesa que segue sem você: quantos ficaram (`null` = não
+  // concedeu). Mostra `SaidaDaPartida` até a partida acabar.
+  const [restantesAoSair, setRestantesAoSair] = useState<number | null>(null)
 
   // O motor da máquina: enquanto `skipMode` estiver ligado, toda pergunta que
   // chegar é respondida sozinha com a opção de passar. Sem opção de passar
@@ -638,14 +645,25 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // este assento da partida, os outros três continuando) acontece do lado
   // do servidor, para os assentos que ficam — não depende deste cliente
   // continuar conectado.
+  //
+  // Mesa de 3-4 com dois ou mais oponentes vivos (12/10/2026): conceder NÃO sai
+  // mais da mesa. Sair fechava o socket, o servidor matava a JVM do Forge e os
+  // bots nunca terminavam. Agora o motor tira só você (CR 104.3a/800.4a) e a
+  // tela pergunta: assistir até o fim ou voltar ao menu (`SaidaDaPartida`). No
+  // duelo, conceder continua encerrando com a vitória do outro e indo ao menu.
   const handleConcedeRequest = useCallback(() => {
     if (!concedeArmed) {
       setConcedeArmed(true)
       return
     }
     concede(LOCAL_SEAT)
+    if (view !== null && concessaoDeixaAMesaSeguindo(view.players, LOCAL_SEAT)) {
+      setConcedeArmed(false)
+      setRestantesAoSair(oponentesQueSeguem(view.players, LOCAL_SEAT))
+      return
+    }
     onVoltarAoMenu()
-  }, [concedeArmed, concede, onVoltarAoMenu])
+  }, [concedeArmed, concede, onVoltarAoMenu, view])
 
   // Sem arme/confirmação: `Action::OfferDraw` só existe no cardápio quando o
   // motor já a colocou lá (`offerDrawOption`), e recusar a oferta continua
@@ -1332,6 +1350,16 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     [match, assentosComAlvo],
   )
 
+  /** De quem é cada comandante, nos selos de dano de comandante do campo. */
+  const nomeDoAssento = useCallback(
+    (id: PlayerId): string => {
+      const assento = match?.seats.find((s) => s.id === id)
+      if (assento === undefined) return `Jogador ${id + 1}`
+      return assento.isLocal ? 'você' : assento.name
+    },
+    [match],
+  )
+
   // Sem partida ainda. NÃO devolve `null`: devolver `null` aqui era a "tela
   // preta sem loading" — `MatchSetup` só se desenha em `connection ===
   // 'idle'`, então entre mandar começar e o primeiro `init` chegar do motor
@@ -1431,6 +1459,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
           zonasAcesas={zonasComAcao(match.view, seat, linksDaPergunta)}
           alvoAceso={assentosAcesos.has(seat)}
           onEscolherJogador={() => handlePlayerChoice(seat)}
+          nomeDoAssento={nomeDoAssento}
         >
           <AutoSize>
             {({ width, height }) => (
@@ -1455,6 +1484,20 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
 
     switch (id) {
       case 'REPORT_MESSAGE':
+        // Dividir o dano de combate (motor do Forge): o painel de divisão
+        // ocupa a célula do prompt enquanto a pergunta está aberta.
+        if (choice !== null && choice.combatDamage !== undefined) {
+          return (
+            <DivisaoDeDanoPanel
+              {...painel}
+              choice={{ ...choice, combatDamage: choice.combatDamage }}
+              recebidaEm={choiceRecebidaEm}
+              title={`Turno ${match.view.turn} — ${match.view.stepLabel}`}
+              rejeitado={rejeitadoAtual}
+              onConfirmar={assignCombatDamage}
+            />
+          )
+        }
         return (
           <PromptPanel
             {...painel}
@@ -1565,6 +1608,10 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
 
       {connection === 'lost' ? (
         <ConexaoPerdida mensagem={error ?? MENSAGEM_CONEXAO_PERDIDA} onVoltarAoMenu={onVoltarAoMenu} />
+      ) : null}
+
+      {restantesAoSair !== null && connection !== 'done' && connection !== 'lost' ? (
+        <SaidaDaPartida restantes={restantesAoSair} onVoltarAoMenu={onVoltarAoMenu} />
       ) : null}
     </div>
   )

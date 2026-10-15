@@ -239,9 +239,52 @@ function sameSeat(a: Seat, b: Seat): boolean {
     a.commandCount === b.commandCount &&
     sameManaPool(a.manaPool, b.manaPool) &&
     a.battlefield === b.battlefield &&
-    a.hand === b.hand
+    a.hand === b.hand &&
+    sameDanoDeComandante(a.commanderDamage, b.commanderDamage)
   )
 }
+
+function sameDanoDeComandante(a: Seat['commanderDamage'], b: Seat['commanderDamage']): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  return a.every((x, i) => {
+    const y = b[i]
+    return y !== undefined && x.fonte === y.fonte && x.dano === y.dano && x.nome === y.nome && x.dono === y.dono
+  })
+}
+
+/**
+ * O nome e o dono de cada comandante, guardados da primeira vez que a carta
+ * apareceu no `view`. O comandante nasce na zona de comando (pública), mas
+ * pode voltar para a mão de um oponente — ali a ponte o esconde, e o dano dele
+ * continua contando: sem esta memória a faixa diria "comandante" sem nome.
+ * Zerado com a mesa (`esquecerMesa`).
+ */
+const comandantesVistos = new Map<ObjectId, { nome: string; dono: PlayerId }>()
+
+/**
+ * `PlayerView.commanderDamage` (pares `[comandante, dano]`) na forma que a
+ * faixa do assento desenha: só o que passou de zero, do maior para o menor.
+ * Exportada para teste.
+ */
+export function danoDeComandante(
+  pares: readonly (readonly [ObjectId, number])[] | undefined,
+  byId: Record<ObjectId, CardView>,
+): Seat['commanderDamage'] {
+  if (pares === undefined || pares.length === 0) return SEM_DANO_DE_COMANDANTE
+  const saida: { fonte: ObjectId; nome: string | null; dono: PlayerId | null; dano: number }[] = []
+  for (const [fonte, dano] of pares) {
+    if (!(dano > 0)) continue
+    const carta = byId[fonte]
+    if (carta !== undefined && carta.name !== null) comandantesVistos.set(fonte, { nome: carta.name, dono: carta.owner })
+    const visto = comandantesVistos.get(fonte)
+    saida.push({ fonte, nome: visto?.nome ?? null, dono: visto?.dono ?? carta?.owner ?? null, dano })
+  }
+  if (saida.length === 0) return SEM_DANO_DE_COMANDANTE
+  return saida.sort((x, y) => y.dano - x.dano || x.fonte - y.fonte)
+}
+
+const SEM_DANO_DE_COMANDANTE: Seat['commanderDamage'] = []
 
 /**
  * Cache de identidade entre chamadas de `buildMatchState`.
@@ -284,6 +327,7 @@ export function esquecerMesa(): void {
   cardCache.clear()
   listCache.clear()
   seatCache.clear()
+  comandantesVistos.clear()
 }
 
 /** Devolve a MESMA referência do quadro anterior quando o conteúdo da carta não mudou. */
@@ -359,6 +403,7 @@ export function buildMatchState(
       ] as const,
       battlefield,
       hand,
+      commanderDamage: danoDeComandante(player.commanderDamage, stableById),
     }
     // Mesmo truque de `stableCard`, um nível acima: se nada no assento mudou
     // (nem vida, nem mana, nem as listas — já estáveis pelas duas linhas

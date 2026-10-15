@@ -140,6 +140,7 @@ export const ESTADO_INICIAL = {
   | 'declareBlock'
   | 'armStop'
   | 'concede'
+  | 'assignCombatDamage'
   | 'dismissNotice'
   | 'pause'
   | 'resume'
@@ -543,6 +544,14 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
 
       concede: (seat) => {
         enviar({ type: 'concede', seat })
+      },
+
+      assignCombatDamage: (assignments, toDefender) => {
+        const aberta = get().choice
+        if (aberta === null || aberta.combatDamage === undefined) return
+        set({ rejected: null })
+        const copia: [ObjectId, number][] = assignments.map(([b, n]): [ObjectId, number] => [b, n])
+        enviar({ type: 'assignCombatDamage', seq: aberta.seq, assignments: copia, toDefender })
       },
 
       dismissNotice: () => set({ notice: null }),

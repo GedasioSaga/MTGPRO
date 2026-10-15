@@ -114,6 +114,23 @@ export interface Seat {
   manaPool: readonly [number, number, number, number, number, number]
   battlefield: CardView[]
   hand: CardView[]
+  /**
+   * CR 903.10a — dano de combate que ESTE jogador já recebeu de cada
+   * comandante, só os que passaram de zero, do maior para o menor. Vem do
+   * `PlayerView.commanderDamage` dos dois motores.
+   */
+  commanderDamage: readonly DanoDeComandante[]
+}
+
+/** Dano de combate recebido de um comandante (`Seat.commanderDamage`). */
+export interface DanoDeComandante {
+  /** O objeto do comandante que causou. */
+  fonte: ObjectId
+  /** Nome da carta; `null` se a mesa nunca o viu (a ponte não deixou ver). */
+  nome: string | null
+  /** O assento dono do comandante, quando a carta está no `view`. */
+  dono: PlayerId | null
+  dano: number
 }
 
 /**

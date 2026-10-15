@@ -1,0 +1,196 @@
+/*
+ * O painel de dividir o dano de combate (`DivisaoDeDanoPanel.tsx`), na célula
+ * do prompt. Na mesa de 4 a 1280x720 essa célula tem ~150 px úteis: a linha
+ * de cima diz o que muda a conta (atropelar, toque mortal), a de baixo quem
+ * divide e quanto falta, e o miolo — os bloqueadores — rola sozinho entre
+ * elas e os botões, que nunca saem da vista. Movimento: só a pressão.
+ */
+
+.divisaoDano__passo {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding-bottom: 3px;
+}
+
+/* Botões baixos: com dois bloqueadores e o jogador, as três linhas cabem
+   sem rolar nos ~150 px da célula da mesa de 4. */
+.divisaoDano__acoes {
+  padding-bottom: 6px;
+}
+
+.divisaoDano__acoes .forgePrompt__btn {
+  min-height: 28px;
+}
+
+.divisaoDano__regras {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.divisaoDano__prazo {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.divisaoDano__cabeca {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 0 14px 4px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--mod-ciano-texto);
+}
+
+.divisaoDano__quem {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.divisaoDano__quem strong {
+  color: var(--mod-texto-forte);
+  font-weight: 600;
+}
+
+.divisaoDano__situacao {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-suave);
+}
+
+.divisaoDano__situacao--fechada {
+  color: var(--mod-ciano-texto);
+}
+
+.divisaoDano__recusa {
+  flex: none;
+  margin: 0 10px 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+/* O miolo rola; cabeça e botões ficam. */
+.divisaoDano__corpo {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 10px 2px;
+}
+
+.divisaoDano__linhas {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.divisaoDano__linha {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 1px 2px 1px 8px;
+  border: 1px solid var(--mod-borda);
+  border-radius: 7px;
+  background: var(--mod-vidro);
+}
+
+/* O jogador defensor (atropelar): para onde vai a sobra. O "+" dele só acende
+   depois do letal em todos os bloqueadores. */
+.divisaoDano__linha--defensor {
+  border-style: dashed;
+}
+
+.divisaoDano__nome {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--mod-texto-forte);
+}
+
+.divisaoDano__letal {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--mod-texto-apoio);
+}
+
+.divisaoDano__letal--ok {
+  color: var(--mod-ciano-texto);
+}
+
+.divisaoDano__controle {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.divisaoDano__passoBtn,
+.divisaoDano__controle button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--mod-borda);
+  border-radius: 6px;
+  background: var(--mod-vidro);
+  color: var(--mod-texto-forte);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .divisaoDano__controle button:hover:not(:disabled) {
+    background: var(--mod-vidro-hover);
+    border-color: var(--mod-borda-forte);
+  }
+}
+
+.divisaoDano__controle button:focus-visible {
+  outline: 2px solid var(--mod-ciano-borda);
+  outline-offset: 1px;
+}
+
+.divisaoDano__controle button:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .divisaoDano__controle button:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+.divisaoDano__controle button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.divisaoDano__valor {
+  min-width: 20px;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--mod-texto-forte);
+}

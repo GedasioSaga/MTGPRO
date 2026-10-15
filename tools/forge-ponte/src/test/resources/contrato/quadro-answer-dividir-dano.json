@@ -1,0 +1,15 @@
+{
+  "type": "assignCombatDamage",
+  "seq": 31,
+  "assignments": [
+    [
+      221,
+      3
+    ],
+    [
+      222,
+      3
+    ]
+  ],
+  "toDefender": 1
+}

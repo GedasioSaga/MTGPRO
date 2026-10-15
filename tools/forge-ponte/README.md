@@ -63,8 +63,13 @@ O que a ponte traduz a mais numa mesa de 4:
   `{"Planeswalker":id}` por criatura.
 - "Devolver o comandante à zona de comando?" (CR 903.9a/b) chega como `confirm` em português, com
   **Sim** como padrão do prazo.
-- Dano de combate com vários bloqueadores (`assignCombatDamage`) ainda vai no padrão — letal em
-  ordem (1 com toque mortal), sobra ao defensor com atropelar — com `notice` uma vez.
+- Dano de combate com vários bloqueadores ou com atropelar (`assignCombatDamage`) vira a pergunta
+  `divideCombatDamage`: o `ask` leva `combatDamage` (atacante, dano, bloqueadores com o letal de
+  cada um — 1 com toque mortal —, o defensor quando a sobra pode ir a ele e a divisão padrão), a
+  mesa responde `assignCombatDamage` e a ponte confere pela regra do Forge (`DivisaoDeCombate`):
+  divisão ilegal volta `rejected` com o motivo. A opção 0 e o prazo aplicam a padrão.
+- Mulligan: a pergunta do Londres é a decisão (devolver as N = ficar; "Mulligan de novo"), e a
+  confirmação "Ficar com esta mão?" que o Forge faz depois dela sai respondida pela ponte.
 - O desfazer do Forge fica desligado (D7): ele copiava o jogo inteiro antes de cada prioridade do
   humano. Medido no roteiro de Commander abaixo: pico de RSS 1.027 → 738 MB, vivo no fim 383 → 295 MB.
 
@@ -81,6 +86,7 @@ Roteiro: `--roteiro roteiros/commander-humano-x-3-ia.jsonl` (humano no assento 1
 | `block` | `seq`, `assignments[[bloqueador, atacante]]` |
 | `concede` | — |
 | `armStop` | `step`, `armed` (aceito; efeito na Fase 3) |
+| `assignCombatDamage` | `seq`, `assignments[[bloqueador, dano]]`, `toDefender` (resposta ao `divideCombatDamage`) |
 
 ## O fio, stdout (Java para Rust, UTF-8, uma linha por mensagem, `\n`)
 

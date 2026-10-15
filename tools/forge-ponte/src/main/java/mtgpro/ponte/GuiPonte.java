@@ -23,6 +23,7 @@ import forge.player.PlayerControllerHuman;
 import forge.trackable.TrackableCollection;
 import forge.util.FSerializableFunction;
 import forge.util.ITriggerEvent;
+import mtgpro.ponte.modelo.DivisaoDeDano;
 import mtgpro.ponte.modelo.Opcao;
 
 import java.util.ArrayList;
@@ -658,17 +659,48 @@ public final class GuiPonte extends AbstractGuiGame {
     }
 
     /**
-     * Dano de combate (Fase 3): distribuicao padrao — letal em ordem, sobra no ultimo
-     * bloqueador ou, com atropelar, no defensor (chave {@code null}, como o Forge le).
+     * Dano de combate com varios bloqueadores, ou com atropelar: a pergunta de verdade. O ask
+     * {@code divideCombatDamage} leva a criatura, o dano, os bloqueadores na ordem com o letal de
+     * cada um e o defensor quando a sobra pode ir a ele ({@link DivisaoDeCombate#montar}); a
+     * mesa devolve {@code assignCombatDamage} com a divisao, que a ponte confere pela regra do
+     * Forge ({@link DivisaoDeCombate#problema}) — divisao ilegal vira {@code rejected} com o
+     * motivo e a pergunta continua aberta. A opcao 0 ("Distribuicao padrao") e o prazo aplicam
+     * a padrao: letal em ordem, sobra no ultimo bloqueador ou, com atropelar, no defensor (chave
+     * {@code null}, como o Forge le).
      */
     @Override
     public Map<CardView, Integer> assignCombatDamage(final CardView attacker, final List<CardView> blockers, final int damage,
                                                      final GameEntityView defender, final boolean overrideOrder,
                                                      final boolean maySkip) {
-        if (cobertura.naoTraduziu("atribuir dano de combate")) {
-            avisar("o Forge pediu a distribuicao de dano de combate, que a ponte ainda nao traduz; usei a padrao");
+        final Map<CardView, Integer> padrao = danoPadrao(attacker, blockers, damage, defender);
+        if (blockers == null || blockers.isEmpty() || damage <= 0 || acabou()) {
+            return padrao;
         }
-        return danoPadrao(attacker, blockers, damage, defender);
+        final DivisaoDeDano divisao = DivisaoDeCombate.montar(attacker, blockers, damage, defender, overrideOrder,
+                padrao, assentos::de);
+        cobertura.traduziu("atribuir dano de combate");
+        antesDePerguntar.run();
+        final String prompt = "Divida o dano de combate de " + divisao.attackerName() + " (" + damage + ")";
+        final Perguntas.Aberta a = perguntas.abrirDivisaoDeDano(assento, prompt,
+                List.of(Opcao.simples(0, "Distribuição padrão")), 0, divisao);
+        try {
+            while (true) {
+                final Comando r = a.esperar(this::acabou);
+                if (!(r instanceof Comando.DanoDeCombate d)) {
+                    return padrao; // "Distribuicao padrao", prazo (com notice) ou fim de jogo
+                }
+                final String erro = DivisaoDeCombate.problema(divisao, d.pares(), d.defensor());
+                if (erro == null) {
+                    return DivisaoDeCombate.mapa(blockers, d.pares(), d.defensor());
+                }
+                a.rejeitar(erro);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return padrao;
+        } finally {
+            a.fechar();
+        }
     }
 
     /**

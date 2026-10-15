@@ -1,0 +1,113 @@
+/*
+ * "Você saiu da partida" (`SaidaDaPartida.tsx`): mesma superfície e mesma
+ * entrada da tela de fim (`fimDePartida.css`), menor — é uma escolha de dois
+ * botões, não um resumo. A pílula de "assistindo" fica no rodapé, como a de
+ * "Mostrar resultado".
+ */
+
+.saidaPartida {
+  position: fixed;
+  inset: 0;
+  z-index: 285;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(6 6 9 / 0.62);
+  transition: opacity 200ms var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.saidaPartida__painel {
+  width: min(400px, 100%);
+  padding: 26px 26px 22px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-painel);
+  background: rgb(23 21 29 / 0.98);
+  box-shadow: var(--mod-sombra-painel), var(--mod-luz-topo);
+  color: var(--mod-texto);
+  transition:
+    opacity 220ms var(--mod-ease-out),
+    transform 220ms var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+.saidaPartida__sobre {
+  margin: 0 0 8px;
+}
+
+.saidaPartida__titulo {
+  margin: 0 0 8px;
+  font-family: var(--mod-fonte);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--mod-texto-forte);
+}
+
+.saidaPartida__frase {
+  margin: 0 0 20px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--mod-texto-suave);
+}
+
+.saidaPartida__acoes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* Centrada por `translate` (não `transform`), pelo mesmo motivo da pílula do fim. */
+.saidaPartida__pilula {
+  position: fixed;
+  z-index: 285;
+  bottom: 16px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px 6px 16px;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: var(--mod-raio-pilula);
+  background: rgb(23 21 29 / 0.96);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+  color: var(--mod-texto-suave);
+  font-family: var(--mod-fonte);
+  font-size: 13px;
+  white-space: nowrap;
+  transition:
+    opacity 200ms var(--mod-ease-out),
+    translate 200ms var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    translate: -50% 8px;
+  }
+}
+
+.saidaPartida__pilula strong {
+  color: var(--mod-ciano-texto);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .saidaPartida__painel {
+    @starting-style {
+      transform: none;
+    }
+  }
+
+  .saidaPartida__pilula {
+    @starting-style {
+      translate: -50% 0;
+    }
+  }
+}

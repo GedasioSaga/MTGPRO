@@ -69,6 +69,24 @@ public final class Quadro {
         }
     }
 
+    /**
+     * O {@link Ask} da divisao de dano de combate: o mesmo {@code ask}, com {@code kind}
+     * {@code divideCombatDamage} e o campo {@code combatDamage}. Tipo proprio para os outros
+     * {@code ask} continuarem sem o campo (nem {@code null}) no fio e nas fixtures.
+     */
+    public record AskDano(String type, long seq, int player, String prompt, String kind,
+                          List<Opcao> options, long timeoutMs, int defaultIndex, DivisaoDeDano combatDamage) {
+        public AskDano(long seq, int player, String prompt, String kind, List<Opcao> options,
+                       long timeoutMs, int defaultIndex, DivisaoDeDano combatDamage) {
+            this("ask", seq, player, prompt, kind, List.copyOf(options), timeoutMs, defaultIndex, combatDamage);
+        }
+
+        /** A mesma pergunta sem o campo novo, para quem so le {@link Ask} (o {@code --roteiro}). */
+        public Ask comoAsk() {
+            return new Ask(type, seq, player, prompt, kind, options, timeoutMs, defaultIndex);
+        }
+    }
+
     /** Resposta recusada; a pergunta {@code seq} continua aberta ({@code ServerFrame::Rejected}). */
     public record Rejeitada(String type, long seq, String message) {
         public Rejeitada(long seq, String message) {

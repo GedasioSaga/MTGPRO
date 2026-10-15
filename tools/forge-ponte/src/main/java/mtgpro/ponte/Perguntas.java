@@ -1,5 +1,6 @@
 package mtgpro.ponte;
 
+import mtgpro.ponte.modelo.DivisaoDeDano;
 import mtgpro.ponte.modelo.Opcao;
 import mtgpro.ponte.modelo.Quadro;
 
@@ -61,6 +62,28 @@ public final class Perguntas {
         return a;
     }
 
+    /**
+     * Como {@link #abrir}, para a divisao de dano de combate: o {@code ask} sai com
+     * {@code kind} {@link #TIPO_DIVISAO_DE_DANO} e o campo {@code combatDamage}. Aceita a
+     * resposta por indice (as opcoes, como "Distribuicao padrao") e o
+     * {@link Comando.DanoDeCombate}.
+     */
+    public Aberta abrirDivisaoDeDano(int jogador, String prompt, List<Opcao> opcoes, int padrao,
+                                     DivisaoDeDano divisao) {
+        final long seq = seqs.incrementAndGet();
+        final Aberta a = new Aberta(seq, jogador, TIPO_DIVISAO_DE_DANO, opcoes, padrao, new Forma[0]);
+        abertas.put(seq, a);
+        if (encerradas) {
+            a.futuro.complete(null);
+        } else {
+            saida.accept(new Quadro.AskDano(seq, jogador, prompt, TIPO_DIVISAO_DE_DANO, opcoes, prazoMs, padrao, divisao));
+        }
+        return a;
+    }
+
+    /** O {@code kind} da pergunta de divisao do dano de combate. */
+    public static final String TIPO_DIVISAO_DE_DANO = "divideCombatDamage";
+
     public void avisar(int jogador, String mensagem) {
         saida.accept(new Quadro.Aviso(jogador, mensagem));
     }
@@ -83,6 +106,9 @@ public final class Perguntas {
             return;
         } else if (c instanceof Comando.Bloqueio && !a.aceita(Forma.BLOQUEIO)) {
             saida.accept(new Quadro.Rejeitada(seq, "esta pergunta nao e de bloqueio"));
+            return;
+        } else if (c instanceof Comando.DanoDeCombate && !TIPO_DIVISAO_DE_DANO.equals(a.tipo)) {
+            saida.accept(new Quadro.Rejeitada(seq, "esta pergunta nao e de divisao de dano de combate"));
             return;
         }
         a.futuro.complete(c);

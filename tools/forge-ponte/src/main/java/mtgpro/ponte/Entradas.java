@@ -55,6 +55,16 @@ final class Entradas {
     private final Assentos assentos;
     private final GuiPonte gui;
     private final Cobertura cobertura;
+    /**
+     * O que o humano ja decidiu sobre a mao nova na pergunta do Londres, a espera da
+     * confirmacao que o Forge faz DEPOIS dela. {@code null} = nada decidido; {@code TRUE} =
+     * ficar; {@code FALSE} = mulligan de novo. Escrita na {@code ponte-edt} (o clique) e lida
+     * na thread de jogo (a montagem do cardapio seguinte).
+     */
+    private volatile Boolean decisaoDoLondres;
+    /** A confirmacao que ja recebeu a decisao do Londres (o mesmo Input pode ser montado de novo). */
+    private volatile Input confirmacaoDecidida;
+    private volatile boolean ficarNaConfirmacao;
 
     Entradas(Game jogo, Player humano, Assentos assentos, GuiPonte gui, Cobertura cobertura) {
         this.jogo = jogo;
@@ -73,7 +83,7 @@ final class Entradas {
         if (inp instanceof InputPassPriority p) {
             c = prioridade(p);
         } else if (inp instanceof InputConfirmMulligan m) {
-            c = mulligan(m);
+            c = confirmacaoDoLondres(m);
         } else if (inp instanceof InputLondonMulligan l) {
             c = londres(l);
         } else if (inp instanceof InputAttack a) {
@@ -182,13 +192,56 @@ final class Entradas {
     }
 
     /**
+     * A confirmacao "Ficar com esta mao?" que o Forge faz DEPOIS do Londres. Neste Forge o
+     * {@code LondonMulligan.mulliganDraw} compra as 7 e ja pede as N do fundo, e so entao
+     * pergunta de novo se fica: a mesa perguntava a mesma coisa duas vezes seguidas (relato do
+     * usuario, 12/10/2026). Quando o humano ja decidiu na pergunta do Londres (devolveu as
+     * cartas = ficar; "Mulligan de novo" = outra mao), a confirmacao sai com uma opcao so, a
+     * decidida, e a ponte responde sozinha ({@link Cardapio#seguirSozinho}). Sem decisao (o
+     * primeiro "Ficar?", ou o mulligan gratis da mesa de 3-4, que nao devolve nada) a pergunta e
+     * a de sempre.
+     */
+    private Cardapio confirmacaoDoLondres(InputConfirmMulligan inp) {
+        final Boolean decidida = decisaoDoLondres;
+        if (decidida != null) {
+            decisaoDoLondres = null;
+            confirmacaoDecidida = inp;
+            ficarNaConfirmacao = decidida;
+        }
+        if (inp != confirmacaoDecidida) {
+            return mulligan(inp);
+        }
+        cobertura.traduziu("confirmacao do Londres respondida sozinha");
+        final Cardapio c = new Cardapio("Ficar com esta mão?", "mulligan");
+        if (ficarNaConfirmacao) {
+            c.padrao = c.add("Ficar com a mão", () -> {
+                inp.selectButtonOK();
+                return true;
+            });
+        } else {
+            c.padrao = c.add("Mulligan", () -> {
+                inp.selectButtonCancel();
+                return true;
+            });
+        }
+        return c;
+    }
+
+    /**
      * Londres incremental (secao 6.3): uma opcao por carta da mao; ao chegar em N a ponte
      * aperta OK sozinha. "Escolher automaticamente" e o botao Auto do Forge e o padrao seguro.
+     * Devolver as cartas e a decisao de FICAR com a mao nova; "Mulligan de novo" e a de trocar
+     * outra vez — a confirmacao que o Forge faz em seguida sai respondida
+     * ({@link #confirmacaoDoLondres}), como no Londres de verdade (CR 103.5: ve as 7, decide,
+     * e so quem fica poe cartas no fundo).
      */
     private Cardapio londres(InputLondonMulligan inp) {
         final int devolver = Campos.inteiro(inp, "toReturn", -1);
         final CardCollectionView escolhidas = inp.getSelectedCards();
         final int faltam = devolver - escolhidas.size();
+        if (devolver > 0) {
+            return londresComDecisao(inp, devolver, escolhidas, faltam);
+        }
         final Cardapio c = new Cardapio("Devolver " + devolver + " carta(s) ao fundo do deck", "pickMany");
         if (devolver == 0) {
             // Mulligan gratis da mesa de 3-4 (Commander): nada a devolver. Uma opcao so, e a ponte
@@ -227,6 +280,70 @@ final class Entradas {
             return true;
         });
         return c;
+    }
+
+    /**
+     * O Londres que devolve cartas: a mesma pergunta incremental, e cada saida dela anota a
+     * decisao sobre a mao nova para a confirmacao que vem depois. Devolver as N (clicando, por
+     * "Concluir" ou "Escolher automaticamente") = ficar; "Mulligan de novo" escolhe as N
+     * sozinho (o Forge exige N antes de seguir) e anota trocar de novo. So aparece quando a
+     * confirmacao seguinte vai existir: o Forge so pergunta se N ainda cabe na mao maxima.
+     */
+    private Cardapio londresComDecisao(InputLondonMulligan inp, int devolver, CardCollectionView escolhidas,
+                                       int faltam) {
+        final String prompt = "Mão nova: devolva " + devolver + (devolver == 1 ? " carta" : " cartas")
+                + " ao fundo do deck para ficar com ela";
+        final Cardapio c = new Cardapio(prompt, "pickMany");
+        final Set<String> vistos = new HashSet<>();
+        for (Card carta : humano.getCardsIn(ZoneType.Hand)) {
+            final boolean ja = escolhidas.contains(carta);
+            final String rotulo = ja ? "Manter " + carta.getName() + " na mão"
+                    : "Devolver " + carta.getName() + " ao fundo (" + (escolhidas.size() + 1) + " de " + devolver + ")";
+            if ((!ja && faltam <= 0) || !vistos.add(rotulo)) {
+                continue;
+            }
+            c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> {
+                final boolean ok = inp.selectCard(carta, null, null);
+                if (ok && inp.getSelectedCards().size() == devolver) {
+                    decisaoDoLondres = Boolean.TRUE;
+                    inp.selectButtonOK();
+                }
+                return ok;
+            });
+        }
+        if (faltam <= 0) {
+            c.add("Concluir", () -> {
+                decisaoDoLondres = Boolean.TRUE;
+                inp.selectButtonOK();
+                return true;
+            });
+        }
+        c.padrao = c.add("Escolher automaticamente", () -> {
+            decisaoDoLondres = Boolean.TRUE;
+            completarLondres(inp, devolver);
+            return true;
+        });
+        if (devolver + 1 <= humano.getMaxHandSize()) {
+            c.add("Mulligan de novo (devolverá " + (devolver + 1) + ")", () -> {
+                decisaoDoLondres = Boolean.FALSE;
+                completarLondres(inp, devolver);
+                return true;
+            });
+        }
+        return c;
+    }
+
+    /**
+     * Fecha o Londres com as N cartas: o botao Auto do Forge completa as que faltam. Com as N ja
+     * escolhidas e o OK — o Auto ({@code onCancel}) com zero faltando devolveria a MAO INTEIRA
+     * (o laco dele so para quando o contador bate o que falta, e zero nunca bate).
+     */
+    private static void completarLondres(InputLondonMulligan inp, int devolver) {
+        if (inp.getSelectedCards().size() < devolver) {
+            inp.selectButtonCancel();
+        } else {
+            inp.selectButtonOK();
+        }
     }
 
     // -----------------------------------------------------------------------
