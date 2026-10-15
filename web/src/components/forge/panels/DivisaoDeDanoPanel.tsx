@@ -40,7 +40,7 @@ export interface DivisaoDeDanoPanelProps {
   /** A pergunta aberta; `combatDamage` presente (quem chama confere). */
   choice: ChoiceFrame & { combatDamage: DivisaoDeDanoDeCombate }
   recebidaEm: number | null
-  /** Rótulo da barra de cima, o mesmo do prompt (turno e passo). */
+  /** Turno e passo, o rótulo do prompt; aqui vai no `title` da linha de cima. */
   title: string
   /** Motivo do último `rejected` desta pergunta, ou `null`. */
   rejeitado: string | null
@@ -97,27 +97,53 @@ export function DivisaoDeDanoPanel({
   const nomeDoAtacante = match.byId[d.attacker]?.name ?? d.attackerName ?? 'a criatura'
   const defensor = useMemo(() => rotuloDoDefensor(d, match), [d, match])
 
+  // As regras que mudam a conta, em etiquetas curtas na linha de cima (a célula
+  // do prompt tem ~150 px de altura útil na mesa de 4 a 1280x720: frase
+  // inteira empurrava os bloqueadores para fora da vista). A frase completa
+  // fica no `title`.
   const regras = [
-    d.trample ? 'Atropelar: a sobra vai ao jogador depois do letal em cada bloqueador.' : null,
-    d.deathtouch ? 'Toque mortal: 1 de dano já é letal.' : null,
-    d.anyOrder ? null : 'Letal em ordem: o próximo só recebe depois do letal no anterior.',
-  ].filter((r): r is string => r !== null)
+    d.trample ? { curta: 'atropelar', longa: 'Atropelar: a sobra vai ao jogador depois do letal em cada bloqueador.' } : null,
+    d.deathtouch ? { curta: 'toque mortal', longa: 'Toque mortal: 1 de dano já é letal.' } : null,
+    d.anyOrder ? null : { curta: 'letal em ordem', longa: 'Letal em ordem: o próximo só recebe depois do letal no anterior.' },
+  ].filter((r): r is { curta: string; longa: string } => r !== null)
+  const situacao =
+    falta > 0
+      ? `faltam ${falta}`
+      : falta < 0
+        ? `${-falta} a mais`
+        : problema === null
+          ? `${d.damage}/${d.damage} ✓`
+          : 'não vale'
 
   return (
-    <div className="forgePanel forgePrompt divisaoDano">
-      <p className="forgePrompt__passo">{title}</p>
+    <div className="forgePanel forgePrompt divisaoDano" title={regras.map((r) => r.longa).join(' ')}>
+      <p className="forgePrompt__passo divisaoDano__passo" title={title}>
+        <span className="divisaoDano__regras">
+          {regras.length > 0 ? regras.map((r) => r.curta).join(' · ') : 'Dividir dano de combate'}
+        </span>
+        {prazo !== null ? <span className="divisaoDano__prazo">{prazo}</span> : null}
+      </p>
 
-      <div className="forgePrompt__body">
-        <p className="forgePrompt__instrucao">
-          Divida <strong>{d.damage}</strong> de dano de <strong>{nomeDoAtacante}</strong>
+      <p className="divisaoDano__cabeca">
+        <span className="divisaoDano__quem">
+          <strong>{d.damage}</strong> de <strong>{nomeDoAtacante}</strong>
+        </span>
+        <span
+          className={clsx('divisaoDano__situacao', falta === 0 && problema === null && 'divisaoDano__situacao--fechada')}
+          aria-live="polite"
+          title={problema ?? undefined}
+        >
+          {situacao}
+        </span>
+      </p>
+
+      {rejeitado !== null ? (
+        <p className="forgePrompt__recusa divisaoDano__recusa" role="alert">
+          Recusado: {rejeitado}
         </p>
-        {regras.length > 0 ? <p className="divisaoDano__regras">{regras.join(' ')}</p> : null}
-        {rejeitado !== null ? (
-          <p className="forgePrompt__recusa" role="alert">
-            Recusado: {rejeitado}
-          </p>
-        ) : null}
+      ) : null}
 
+      <div className="divisaoDano__corpo">
         <ul className="divisaoDano__linhas" aria-label="Divisão do dano">
           {d.blockers.map((b) => {
             const carta = match.byId[b.id]
@@ -150,20 +176,10 @@ export function DivisaoDeDanoPanel({
         </ul>
       </div>
 
-      <p className={clsx('divisaoDano__total', falta === 0 && problema === null && 'divisaoDano__total--fechado')} aria-live="polite">
-        {falta > 0
-          ? `Faltam ${falta} de ${d.damage}`
-          : falta < 0
-            ? `Passou ${-falta} do total de ${d.damage}`
-            : problema === null
-              ? `Total fechado: ${d.damage} de ${d.damage}`
-              : problema}
-        {prazo !== null ? <span className="divisaoDano__prazo"> · {prazo}</span> : null}
-      </p>
-
-      <div className="forgePrompt__actions">
+      <div className="forgePrompt__actions divisaoDano__acoes">
         <Botao
           variante="primario"
+          tamanho="compacto"
           className="forgePrompt__btn"
           onClick={confirmar}
           disabled={problema !== null}
@@ -172,6 +188,7 @@ export function DivisaoDeDanoPanel({
           Confirmar
         </Botao>
         <Botao
+          tamanho="compacto"
           className="forgePrompt__btn"
           onClick={() => setValores(divisaoPadrao(d))}
           title="Volta à divisão automática: letal em cada bloqueador, a sobra no último (ou no jogador, com atropelar)"
@@ -227,7 +244,7 @@ function LinhaDaDivisao({
       <span className="divisaoDano__controle">
         <button
           type="button"
-          className="divisaoDano__passo"
+          className="divisaoDano__passoBtn"
           onClick={onMenos}
           disabled={valor <= 0}
           aria-label={`Tirar 1 de ${nome}`}
@@ -239,7 +256,7 @@ function LinhaDaDivisao({
         </span>
         <button
           type="button"
-          className="divisaoDano__passo"
+          className="divisaoDano__passoBtn"
           onClick={onMais}
           disabled={motivoMais !== null}
           title={motivoMais ?? undefined}
