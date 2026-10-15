@@ -229,3 +229,24 @@
     }
   }
 }
+
+/* "Nada a fazer, passando" (`AvisoDePasse`, `ForgeMatch.tsx`): recado de
+   passagem, mais discreto que o do motor — borda neutra, texto de apoio, e
+   nenhum clique (fica por cima da mesa sem tampar jogada). Entra pela mesma
+   transição do `.forge-aviso` (`@starting-style`) e sai só pela opacidade
+   (`--saindo`). Transição e não keyframes: um aviso novo durante a saída
+   devolve a opacidade de onde ela estava, sem piscar. */
+.forge-aviso--passe {
+  padding: 7px 16px;
+  border-color: var(--mod-borda);
+  color: var(--mod-texto-apoio);
+  font-family: var(--mod-fonte);
+  font-size: 12.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.forge-aviso--saindo {
+  opacity: 0;
+}
