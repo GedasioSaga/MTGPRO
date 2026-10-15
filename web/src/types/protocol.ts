@@ -587,6 +587,82 @@ export interface ChoiceFrame {
    * vem dentro da opção de conjurar e o campo não vem.
    */
   kind?: string
+  /** Dividir uma quantia entre alvos (`kind: 'divide'`, motor do Forge). Resposta: `DivideFrame`. */
+  divide?: PedidoDeDivisao
+  /** Reordenar (`kind: 'order'`, motor do Forge). Resposta: `OrderFrame`. */
+  order?: PedidoDeOrdem
+  /** Pagar mana com o modo manual (`kind: 'payMana'`, motor do Forge). Resposta: índice, como sempre. */
+  mana?: PedidoDeMana
+}
+
+// ---------------------------------------------------------------------------
+// Perguntas com forma própria (motor do Forge, Fase 3 da ponte)
+// `crates/mtg-server/src/protocol.rs`, `DetalheDaPergunta`
+// ---------------------------------------------------------------------------
+
+/**
+ * Dividir uma quantia entre alvos já escolhidos: dano dividido (Arc
+ * Lightning), escudos de prevenção, marcadores, mana em qualquer combinação
+ * de cores. A soma é exatamente `total`; cada alvo fica entre `min` e o seu
+ * `max`. Quem confere é o motor — divisão inválida volta `RejectedFrame`.
+ */
+export interface PedidoDeDivisao {
+  total: number
+  min: number
+  /** "dano", "marcadores", "prevenção", "mana". */
+  unit: string
+  source: ObjectId | null
+  targets: AlvoDaDivisao[]
+}
+
+export interface AlvoDaDivisao {
+  label: string
+  objects: ObjectId[]
+  players: number[]
+  max: number
+  /** A quantia da divisão padrão (o prazo e o botão "Padrão"). */
+  suggested: number
+}
+
+/**
+ * Reordenar. `sequence`: uma lista só (Ponder, Brainstorm, gatilhos
+ * simultâneos), a posição 1 é o que `firstLabel` diz. `topBottom`: cada item
+ * vai ao topo ou ao outro grupo (`bottomLabel`: fundo do grimório na
+ * vidência, cemitério na vigilância).
+ */
+export interface PedidoDeOrdem {
+  mode: 'sequence' | 'topBottom'
+  items: ItemDaOrdem[]
+  firstLabel: string
+  topLabel: string | null
+  bottomLabel: string | null
+  /** A ordem dentro do outro grupo conta (vidência sim; cemitério não). */
+  bottomOrdered: boolean
+}
+
+export interface ItemDaOrdem {
+  label: string
+  objects: ObjectId[]
+  /** A carta inteira: ela pode estar no grimório, fora do `view`. */
+  card: CardView | null
+}
+
+/**
+ * O pagamento de mana com o modo manual. Os números são ÍNDICES de
+ * `ChoiceFrame.options` — a mesa responde por índice, como em qualquer outra
+ * pergunta, e não lê rótulo para saber qual opção é qual.
+ */
+export interface PedidoDeMana {
+  /** O que falta pagar, em símbolos ("{1}{R}"). */
+  remaining: string
+  auto: number | null
+  cancel: number | null
+  /** Uma por fonte que ainda paga; a carta está em `objects` da opção. */
+  sources: number[]
+  /** Mana já flutuando, uma por cor. */
+  pool: number[]
+  /** Pagar 2 de vida por um símbolo phyrexiano. */
+  life: number | null
 }
 
 /**
@@ -749,7 +825,31 @@ export interface ConcedeFrame {
   seat: number
 }
 
+/**
+ * Resposta a um `ChoiceFrame` com `divide`: uma quantia por alvo, na ordem de
+ * `divide.targets`. Inválida, o servidor responde `RejectedFrame` com o
+ * motivo e a pergunta continua aberta.
+ */
+export interface DivideFrame {
+  type: 'divide'
+  seq: number
+  amounts: number[]
+}
+
+/**
+ * Resposta a um `ChoiceFrame` com `order`: índices de `order.items`, cada
+ * grupo de cima para baixo. Em `sequence` tudo vai em `top`.
+ */
+export interface OrderFrame {
+  type: 'order'
+  seq: number
+  top: number[]
+  bottom: number[]
+}
+
 export type ClientFrame =
+  | DivideFrame
+  | OrderFrame
   | StartFrame
   | { type: 'pause' }
   | { type: 'resume' }

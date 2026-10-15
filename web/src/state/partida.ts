@@ -135,6 +135,8 @@ export const ESTADO_INICIAL = {
 } satisfies Omit<
   MatchStore,
   | 'start'
+  | 'divide'
+  | 'order'
   | 'answerChoice'
   | 'declareAttack'
   | 'declareBlock'
@@ -535,6 +537,24 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
         set({ rejected: null })
         const copia: [ObjectId, ObjectId][] = assignments.map(([b, a]): [ObjectId, ObjectId] => [b, a])
         enviar({ type: 'declareBlock', seq: aberta.seq, assignments: copia })
+      },
+
+      // Fase 3 da ponte do Forge. Mesma confiança zero de `declareAttack`: a
+      // aceitação NÃO é garantida (o motor confere a divisão/ordem e pode
+      // responder `rejected`), então a pergunta fica aberta até o servidor
+      // mandar o frame seguinte.
+      divide: (amounts) => {
+        const aberta = get().choice
+        if (aberta === null) return
+        set({ rejected: null })
+        enviar({ type: 'divide', seq: aberta.seq, amounts: [...amounts] })
+      },
+
+      order: (top, bottom) => {
+        const aberta = get().choice
+        if (aberta === null) return
+        set({ rejected: null })
+        enviar({ type: 'order', seq: aberta.seq, top: [...top], bottom: [...bottom] })
       },
 
       armStop: (seat, step, armed) => {

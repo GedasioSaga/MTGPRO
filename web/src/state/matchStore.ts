@@ -108,6 +108,17 @@ export interface MatchStore {
 
   start: (setup: TableSetup) => void
   /**
+   * Divisão de uma quantia (`choice.divide`, motor do Forge): uma quantia por
+   * alvo, na ordem de `choice.divide.targets`. Como `declareAttack`, não fecha
+   * a pergunta — o servidor pode recusar (`rejected`) com o motivo.
+   */
+  divide: (amounts: readonly number[]) => void
+  /**
+   * Uma ordem montada na mesa (`choice.order`): índices de
+   * `choice.order.items`, cada grupo de cima para baixo. Mesma regra de `divide`.
+   */
+  order: (top: readonly number[], bottom: readonly number[]) => void
+  /**
    * Responde a pergunta em aberto. `index` é o `ChoiceOption.index` da opção
    * escolhida — a posição da AÇÃO na lista do motor, que NÃO é a posição em
    * `choice.options`: o servidor dobra opções de rótulo igual

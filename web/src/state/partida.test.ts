@@ -257,6 +257,57 @@ test('o prazo da pergunta conta da chegada, nao da revelacao', () => {
   assert.equal(s.choiceRecebidaEm, 1_000, 'a pergunta chegou em 1000, mesmo revelada depois')
 })
 
+// Fase 3 da ponte: a divisão vai como `divide {seq, amounts}` e NÃO fecha a
+// pergunta — o motor pode recusar com o motivo, e o jogador monta de novo.
+test('divisao recusada deixa a pergunta aberta com o motivo; a aceita fecha no frame seguinte', () => {
+  const { store, enviados, servidor } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  servidor({
+    ...pergunta(31),
+    kind: 'divide',
+    options: [{ index: 0, label: 'Divisão padrão', objects: [], players: [] }],
+    divide: {
+      total: 3,
+      min: 1,
+      unit: 'dano',
+      source: 9,
+      targets: [
+        { label: 'Grizzly Bears', objects: [30], players: [], max: 3, suggested: 2 },
+        { label: 'Bot', objects: [], players: [1], max: 3, suggested: 1 },
+      ],
+    },
+  })
+  drenar()
+
+  store.getState().divide([3, 1])
+  assert.deepEqual(enviados.at(-1), { type: 'divide', seq: 31, amounts: [3, 1] })
+  servidor({ type: 'rejected', seq: 31, message: 'a soma precisa ser 3' })
+  drenar()
+  let s = store.getState()
+  assert.equal(s.choice?.seq, 31, 'a pergunta continua aberta depois da recusa')
+  assert.deepEqual(s.rejected, { seq: 31, message: 'a soma precisa ser 3' })
+
+  // Mandar de novo apaga a recusa velha; o frame seguinte do motor fecha a pergunta.
+  store.getState().divide([2, 1])
+  assert.equal(store.getState().rejected, null)
+  servidor({ type: 'events', events: [EVENTO], view: view(1) })
+  drenar()
+  s = store.getState()
+  assert.equal(s.choice, null)
+  assert.deepEqual(enviados.at(-1), { type: 'divide', seq: 31, amounts: [2, 1] })
+})
+
+test('a ordem vai com topo e fundo como o painel montou', () => {
+  const { store, enviados, servidor } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  servidor({ ...pergunta(34), kind: 'order' })
+  drenar()
+  store.getState().order([1], [0])
+  assert.deepEqual(enviados.at(-1), { type: 'order', seq: 34, top: [1], bottom: [0] })
+})
+
 test('conexao perdida depois do init para a mesa e diz por que', () => {
   const { store, servidor, status } = montar()
   store.getState().start(MESA_COM_VOCE)

@@ -299,6 +299,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const rejected = useMatchStore((s) => s.rejected)
   const declareAttack = useMatchStore((s) => s.declareAttack)
   const declareBlock = useMatchStore((s) => s.declareBlock)
+  // Fase 3 da ponte do Forge: dividir e reordenar (o pagamento à mão é por índice).
+  const divide = useMatchStore((s) => s.divide)
+  const order = useMatchStore((s) => s.order)
   const armStop = useMatchStore((s) => s.armStop)
   const concede = useMatchStore((s) => s.concede)
   const notice = useMatchStore((s) => s.notice)
@@ -1474,6 +1477,8 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             emCombate={emCombate}
             onConfirmarCombate={handleConfirmarCombate}
             rejeitado={rejeitadoAtual}
+            onDivide={divide}
+            onOrder={order}
           />
         )
       case 'BUTTON_DOCK':
