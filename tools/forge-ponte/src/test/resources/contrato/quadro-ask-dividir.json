@@ -1,0 +1,43 @@
+{
+  "type": "ask",
+  "seq": 31,
+  "player": 0,
+  "prompt": "Divida 3 de dano de Arc Lightning entre os alvos",
+  "kind": "divide",
+  "options": [
+    {
+      "index": 0,
+      "label": "Divisão padrão",
+      "objects": [],
+      "players": []
+    }
+  ],
+  "timeoutMs": 600000,
+  "defaultIndex": 0,
+  "divide": {
+    "total": 3,
+    "min": 1,
+    "unit": "dano",
+    "source": 9,
+    "targets": [
+      {
+        "label": "Grizzly Bears",
+        "objects": [
+          30
+        ],
+        "players": [],
+        "max": 3,
+        "suggested": 2
+      },
+      {
+        "label": "Forge IA (Verde)",
+        "objects": [],
+        "players": [
+          1
+        ],
+        "max": 3,
+        "suggested": 1
+      }
+    ]
+  }
+}

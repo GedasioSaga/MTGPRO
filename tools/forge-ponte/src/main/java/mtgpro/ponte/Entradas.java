@@ -3,7 +3,13 @@ package mtgpro.ponte;
 import forge.ai.ComputerUtilAbility;
 import forge.ai.ComputerUtilMana;
 import forge.ai.PlayerControllerAi;
+import forge.card.MagicColor;
+import forge.card.mana.ManaAtom;
 import forge.game.Game;
+import forge.game.mana.ManaCostBeingPaid;
+import forge.game.mana.ManaPool;
+import forge.gui.FThreads;
+import mtgpro.ponte.modelo.Pagamento;
 import forge.game.GameEntity;
 import forge.game.card.Card;
 import forge.game.card.CardCollectionView;
@@ -34,6 +40,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * Traduz o {@code Input} aberto do Forge (o "modo clique", secao 6.1) num {@link Cardapio}:
@@ -49,6 +56,10 @@ final class Entradas {
     private static final ZoneType[] ZONAS_DE_ACAO = {
         ZoneType.Hand, ZoneType.Battlefield, ZoneType.Flashback, ZoneType.Command,
     };
+    /** Onde mora fonte de mana do pagamento manual: o campo, e a mao (Elvish Spirit Guide). */
+    private static final ZoneType[] ZONAS_DE_FONTE = {ZoneType.Battlefield, ZoneType.Hand};
+    /** CR 107.4f: cada simbolo phyrexiano pode ser pago com 2 de vida. */
+    private static final int VIDA_POR_PHYREXIANO = 2;
 
     private final Game jogo;
     private final Player humano;
@@ -570,7 +581,10 @@ final class Entradas {
         if (sa != null) {
             for (Player p : jogo.getPlayers()) {
                 if (sa.canTarget(p)) {
-                    c.addAlvo(fonte, null, assento(p), "Alvo: " + nomeDe(p), () -> {
+                    // Jogador ja marcado (alvo multiplo: Arc Lightning nele e numa criatura): o clique
+                    // de novo DESMARCA no Forge, e o rotulo diz isso, como o da carta.
+                    final boolean marcado = com.google.common.collect.Iterables.contains(sa.getTargets().getTargetPlayers(), p);
+                    c.addAlvo(fonte, null, assento(p), (marcado ? "Remover alvo: " : "Alvo: ") + nomeDe(p), () -> {
                         inp.selectPlayer(p, null);
                         return true;
                     });
@@ -581,26 +595,45 @@ final class Entradas {
         return c;
     }
 
+    /**
+     * Pagamento de mana (secao 6.3): "Pagar automaticamente" (o botao Auto do Forge) continua o
+     * primeiro e o botao principal da mesa; Fase 3 acrescenta o modo manual — uma opcao por fonte
+     * que ainda paga parte do custo (a carta em {@code objects}: o clique nela na mesa paga), uma
+     * por cor de mana flutuando, e a vida pelo simbolo phyrexiano. Cada clique abate do custo e a
+     * pergunta volta com o que falta ({@link Pagamento#remaining}); "Cancelar" desfaz o que ja foi
+     * pago (o Forge devolve a mana e desvira as fontes). O padrao do prazo segue o de antes:
+     * cancelar quando da, senao o automatico.
+     */
     private Cardapio pagamento(InputPayMana inp) {
         final SpellAbility sa = Campos.ler(inp, "saPaidFor", SpellAbility.class);
         final Card host = sa == null ? null : sa.getHostCard();
         final Cardapio c = new Cardapio(Textos.pagamento(host == null ? null : nome(host), gui.ultimoPrompt()), "payMana");
         final GuiPonte.Botoes b = gui.botoes();
         int cancelar = -1;
+        Integer auto = null;
         if (b.habilitado1()) {
-            final int auto = c.add("Pagar automaticamente", () -> {
+            auto = c.add("Pagar automaticamente", () -> {
                 inp.selectButtonOK();
                 return true;
             });
             c.assincronas.add(auto);
             c.padrao = auto;
         }
+        final ManaCostBeingPaid custo = Campos.ler(inp, "manaCost", ManaCostBeingPaid.class);
+        final List<Integer> fontes = custo == null ? List.of() : fontesManuais(c, inp);
+        final List<Integer> pool = custo == null ? List.of() : manaFlutuando(c, inp, custo);
+        final Integer vida = custo == null ? null : vidaPhyrexiana(c, inp, custo, sa);
         if (b.habilitado2()) {
             cancelar = c.add("Cancelar", () -> {
                 inp.selectButtonCancel();
                 return true;
             });
             c.padrao = cancelar;
+        }
+        if (custo != null && !c.vazio()) {
+            c.detalhe = new Pagamento(custo.toString(false, humano.getManaPool()), auto,
+                    cancelar >= 0 ? cancelar : null, fontes, pool, vida);
+            cobertura.traduziu("pagamento manual de mana");
         }
         if (c.vazio()) {
             // Sem Auto (custo que a IA nao sabe pagar) e sem Cancel: pagamento manual e Fase 3.
@@ -612,6 +645,64 @@ final class Entradas {
             });
         }
         return c;
+    }
+
+    /**
+     * As fontes de mana do humano que ainda pagam parte do custo — o mesmo filtro que o Forge usa
+     * para acender a carta ({@code getUsefulManaAbilities}: alguma habilidade de mana jogavel agora
+     * e que produz uma cor que o custo aceita). Uma opcao por PERMANENTE, sem dobrar por nome: o
+     * clique na mesa vira esta carta. O efeito roda na thread do Forge e o pagamento continua
+     * aberto, por isso a opcao assenta pela trava do proprio Input ({@code isActivatingManaAbility}),
+     * lida na {@code ponte-edt}, onde o Input a escreve.
+     */
+    @SuppressWarnings("deprecation") // getUsefulManaAbilities: o filtro de "esta fonte paga" do proprio Forge
+    private List<Integer> fontesManuais(Cardapio c, InputPayMana inp) {
+        final List<Integer> out = new ArrayList<>();
+        final BooleanSupplier assentou = () -> {
+            final boolean[] livre = {true};
+            FThreads.invokeInEdtAndWait(() -> livre[0] = !inp.isActivatingManaAbility());
+            return livre[0];
+        };
+        for (ZoneType z : ZONAS_DE_FONTE) {
+            for (Card carta : humano.getCardsIn(z)) {
+                if (inp.getUsefulManaAbilities(carta).isEmpty()) {
+                    continue;
+                }
+                final int i = c.add("Pagar com " + nome(carta), List.of((long) carta.getId()), List.of(),
+                        () -> inp.selectCard(carta, null, null));
+                c.assentaQuando.put(i, assentou);
+                out.add(i);
+            }
+        }
+        return out;
+    }
+
+    /** Mana ja flutuando que paga parte do custo: uma opcao por cor ("Usar {R} do pool"). */
+    private List<Integer> manaFlutuando(Cardapio c, InputPayMana inp, ManaCostBeingPaid custo) {
+        final List<Integer> out = new ArrayList<>();
+        final ManaPool pool = humano.getManaPool();
+        for (final byte cor : ManaAtom.MANATYPES) {
+            if (pool.getAmountOfColor(cor) <= 0 || !custo.isAnyPartPayableWith(cor, pool)) {
+                continue;
+            }
+            final String simbolo = "{" + MagicColor.Color.fromByte(cor).getShortName() + "}";
+            out.add(c.add("Usar " + simbolo + " do pool", () -> {
+                inp.useManaFromPool(cor);
+                return true;
+            }));
+        }
+        return out;
+    }
+
+    /** Simbolo phyrexiano no custo: pagar 2 de vida no lugar (o clique no retrato, no Forge desktop). */
+    private Integer vidaPhyrexiana(Cardapio c, InputPayMana inp, ManaCostBeingPaid custo, SpellAbility sa) {
+        if (!custo.containsPhyrexianMana() || !humano.canPayLife(VIDA_POR_PHYREXIANO, false, sa)) {
+            return null;
+        }
+        return c.add("Pagar " + VIDA_POR_PHYREXIANO + " de vida no lugar de um símbolo phyrexiano", () -> {
+            inp.selectPlayer(humano, null);
+            return true;
+        });
     }
 
     private Cardapio selecao(InputSelectEntitiesFromList<?> inp) {

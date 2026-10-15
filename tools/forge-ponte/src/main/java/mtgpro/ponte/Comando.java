@@ -20,6 +20,7 @@ import java.util.Map;
  *   <li>{@code attack} {@code {seq, assignments:[[objectId, {"Player":1}], ...]}};</li>
  *   <li>{@code block} {@code {seq, assignments:[[bloqueador, atacante], ...]}};</li>
  *   <li>{@code concede}; {@code armStop} {@code {step, armed}} (a ponte pergunta nesse passo mesmo so com "Passar": {@link Paradas}).</li>
+ *   <li>Fase 3: {@code divide} {@code {seq, amounts:[2,1]}} e {@code order} {@code {seq, top:[2,0], bottom:[1]}}.</li>
  * </ul>
  */
 public sealed interface Comando {
@@ -33,6 +34,19 @@ public sealed interface Comando {
     record Bloqueio(long seq, List<Par<Long, Long>> pares) implements Comando { }
 
     record Conceder() implements Comando { }
+
+    /**
+     * {@code divide {seq, amounts:[...]}}: uma quantia por alvo da pergunta de dividir, na ordem
+     * dos {@code targets} dela (Fase 3). Quem confere soma, minimo e teto e a {@code GuiPonte}.
+     */
+    record Dividir(long seq, List<Integer> quantias) implements Comando { }
+
+    /**
+     * {@code order {seq, top:[...], bottom:[...]}}: indices dos itens da pergunta de reordenar,
+     * cada grupo de cima para baixo (Fase 3). Quem confere que cada item aparece uma vez e a
+     * {@code GuiPonte}.
+     */
+    record Ordenar(long seq, List<Integer> topo, List<Integer> fundo) implements Comando { }
 
     record ArmarParada(String passo, boolean armada) implements Comando { }
 
@@ -59,6 +73,12 @@ public sealed interface Comando {
         }
         if (c instanceof DanoDeCombate d) {
             return d.seq();
+        }
+        if (c instanceof Dividir d) {
+            return d.seq();
+        }
+        if (c instanceof Ordenar o) {
+            return o.seq();
         }
         return -1;
     }
@@ -91,6 +111,11 @@ public sealed interface Comando {
                     return new Bloqueio(o.get("seq").getAsLong(), paresDeBloqueio(o.getAsJsonArray("assignments")));
                 case "concede":
                     return new Conceder();
+                case "divide":
+                    return new Dividir(o.get("seq").getAsLong(), inteiros(o.getAsJsonArray("amounts")));
+                case "order":
+                    return new Ordenar(o.get("seq").getAsLong(), inteiros(o.getAsJsonArray("top")),
+                            inteiros(o.getAsJsonArray("bottom")));
                 case "armStop":
                     return new ArmarParada(o.get("step").getAsString(), o.get("armed").getAsBoolean());
                 case "assignCombatDamage":
@@ -137,6 +162,24 @@ public sealed interface Comando {
         for (JsonElement e : a) {
             final JsonArray par = e.getAsJsonArray();
             out.add(Par.de(par.get(0).getAsLong(), par.get(1).getAsInt()));
+        }
+        return out;
+    }
+
+    /** Teto de itens numa lista de {@code divide}/{@code order}: lista maior e entrada hostil, nao jogada. */
+    int MAX_ITENS = 256;
+
+    /** Lista de inteiros do fio; ausente vale vazia. Mais que {@link #MAX_ITENS} e recusada. */
+    private static List<Integer> inteiros(JsonArray a) {
+        final List<Integer> out = new ArrayList<>();
+        if (a == null) {
+            return out;
+        }
+        if (a.size() > MAX_ITENS) {
+            throw new IllegalArgumentException("lista com " + a.size() + " itens (teto " + MAX_ITENS + ")");
+        }
+        for (JsonElement e : a) {
+            out.add(e.getAsInt());
         }
         return out;
     }

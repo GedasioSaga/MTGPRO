@@ -29,7 +29,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { clsx } from 'clsx'
 import { Botao } from '../../../design/moderno'
-import type { ChoiceFrame, ChoiceOption, ObjectId } from '../../../types/protocol'
+import type { CardView, ChoiceFrame, ChoiceOption, ObjectId } from '../../../types/protocol'
 // Uma definição só de "qual das opções é a oferta de empate", compartilhada
 // com o botão do dock (`ForgeMatch`) — duas definições divergiriam na
 // primeira mudança de rótulo.
@@ -38,6 +38,22 @@ import type { PanelProps, MatchState } from '../types'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
 import { SELETOR_CAMADA, SELETOR_CONTROLE, acaoDaTecla, atalhosDaLista, criarOrigemDoFoco } from './tecladoDoPrompt'
+import { PainelDeDivisao, PainelDeOrdem, PainelDePagamento } from './PerguntaRica'
+import type { Ordem } from './perguntasRicas'
+import {
+  ajustarDivisao,
+  divisaoInicial,
+  motivoDaDivisao,
+  moverPara,
+  moverUmaCasa,
+  opcoesDaListaDoPagamento,
+  ordemInicial,
+  ordemMudou,
+  painelDePagamento,
+  respostaDaOrdem,
+  trocarDeGrupo,
+  tudoNoAlvo,
+} from './perguntasRicas'
 import './panels.css'
 
 /** O modo de combate está aberto (defeito 9) — atacantes/bloqueadores sendo
@@ -123,6 +139,28 @@ export interface PromptPanelProps extends PanelProps {
   /** Responde a pergunta. `index` é o `ChoiceOption.index` da opção — não a
    *  posição em `choice.options` (ver `opcaoPeloIndice`). */
   onAnswer: (index: number) => void
+  /** Manda a divisão montada no painel (`choice.divide`, motor do Forge). */
+  onDivide?: (amounts: readonly number[]) => void
+  /** Manda a ordem montada no painel (`choice.order`, motor do Forge). */
+  onOrder?: (top: readonly number[], bottom: readonly number[]) => void
+}
+
+/**
+ * Uma pergunta rica (dividir, reordenar, pagar à mão) toma conta dos dois
+ * botões e da lista: o botão grande (e o Enter) confirma a montagem do painel,
+ * o da direita volta ao padrão ou cancela. Ver `PerguntaRica.tsx`.
+ */
+interface ModoRico {
+  ok: string
+  okDesligado: boolean
+  aoOk: () => void
+  direita: string
+  direitaDesligada: boolean
+  aoDireita: () => void
+  /** As opções com número de atalho (1..9); vazio quando o painel não tem lista de opções. */
+  lista: ChoiceOption[]
+  /** O Esc responde esta opção (cancelar o pagamento), ou nada. */
+  esc: number | null
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -153,7 +191,89 @@ export function PromptPanel({
   emCombate = null,
   onConfirmarCombate,
   rejeitado = null,
+  onDivide,
+  onOrder,
+  onFocus,
 }: PromptPanelProps): ReactElement {
+  // Perguntas ricas do motor do Forge (Fase 3). O que o jogador monta vale só
+  // para a pergunta em que foi montado (`seq`): pergunta nova começa do padrão.
+  const [divisaoMontada, setDivisaoMontada] = useState<{ seq: number; q: number[] } | null>(null)
+  const [ordemMontada, setOrdemMontada] = useState<{ seq: number; o: Ordem } | null>(null)
+  // Mandada e sem resposta ainda: o botão não manda duas vezes. Uma recusa
+  // (`rejeitado`) devolve o botão — a pergunta continua aberta.
+  const [enviadaSeq, setEnviadaSeq] = useState<number | null>(null)
+  const pedidoDivisao = choice?.divide ?? null
+  const pedidoOrdem = choice?.order ?? null
+  const quantias =
+    choice === null || pedidoDivisao === null
+      ? null
+      : divisaoMontada?.seq === choice.seq
+        ? divisaoMontada.q
+        : divisaoInicial(pedidoDivisao)
+  const ordem =
+    choice === null || pedidoOrdem === null
+      ? null
+      : ordemMontada?.seq === choice.seq
+        ? ordemMontada.o
+        : ordemInicial(pedidoOrdem)
+  const pagamento = choice !== null && choice.mana !== undefined ? painelDePagamento(choice, choice.mana) : null
+  const aguardando = choice !== null && enviadaSeq === choice.seq && rejeitado === null
+  const cartaDaMesa = (id: ObjectId): CardView | null => match.view?.cards.find((c) => c.id === id) ?? null
+  const rico: ModoRico | null = (() => {
+    if (choice === null) return null
+    if (pedidoDivisao !== null && quantias !== null) {
+      const padrao = divisaoInicial(pedidoDivisao)
+      return {
+        ok: aguardando ? 'Enviando…' : 'Confirmar divisão',
+        okDesligado: aguardando || motivoDaDivisao(pedidoDivisao, quantias) !== null,
+        aoOk: () => {
+          setEnviadaSeq(choice.seq)
+          onDivide?.(quantias)
+        },
+        // Volta as quantias à divisão que o motor sugeriu; quem confirma é o OK.
+        direita: 'Distribuição padrão',
+        direitaDesligada: quantias.every((q, i) => q === padrao[i]),
+        aoDireita: () => setDivisaoMontada(null),
+        lista: [],
+        esc: null,
+      }
+    }
+    if (pedidoOrdem !== null && ordem !== null) {
+      const { top, bottom } = respostaDaOrdem(ordem)
+      return {
+        ok: aguardando ? 'Enviando…' : 'Confirmar ordem',
+        okDesligado: aguardando,
+        aoOk: () => {
+          setEnviadaSeq(choice.seq)
+          onOrder?.(top, bottom)
+        },
+        direita: 'Ordem original',
+        direitaDesligada: !ordemMudou(pedidoOrdem, ordem),
+        aoDireita: () => setOrdemMontada(null),
+        lista: [],
+        esc: null,
+      }
+    }
+    if (pagamento !== null) {
+      const { auto, cancelar } = pagamento
+      return {
+        ok: auto?.label ?? 'Pague pelas fontes',
+        okDesligado: auto === null,
+        aoOk: () => {
+          if (auto !== null) onAnswer(auto.index)
+        },
+        direita: cancelar?.label ?? 'Cancelar',
+        direitaDesligada: cancelar === null,
+        aoDireita: () => {
+          if (cancelar !== null) onAnswer(cancelar.index)
+        },
+        lista: opcoesDaListaDoPagamento(pagamento),
+        esc: cancelar?.index ?? null,
+      }
+    }
+    return null
+  })()
+
   // Opções que NÃO são a de passar e NÃO tocam nenhuma carta (objects vazio)
   // — essas duas categorias já têm representação própria (o botão da
   // direita e o realce na carta) e repeti-las aqui seria o mesmo menu
@@ -223,7 +343,9 @@ export function PromptPanel({
   const mostraEndTurn = !isBinary && passOption !== null
   // "Muitas opções" (escolher cor, ordenar bloqueadores): sobra pra lista
   // rolável ACIMA dos botões — nunca um painel cobrindo a mesa.
-  const listOptions = !isBinary && panelOptions.length > 1 ? [...panelOptions, ...orfas] : orfas
+  const listaComum = !isBinary && panelOptions.length > 1 ? [...panelOptions, ...orfas] : orfas
+  // Pergunta rica: a lista é a do painel dela (no pagamento, as fontes), ou nenhuma.
+  const listOptions = rico !== null ? rico.lista : listaComum
 
   // Quando OK é só "passar", ele se chama OK — não "Passar".
   //
@@ -251,7 +373,9 @@ export function PromptPanel({
   // prova que o servidor aceita); o que estava quebrado era o NOME dele.
   //
   // Com zero, o nome do botão é a ação que ele executa: não atacar.
-  const okLabel = emCombateAtivo
+  const okLabel = rico !== null
+    ? rico.ok
+    : emCombateAtivo
     ? emCombate.tipo === 'ataque'
       ? emCombate.contagem === 0
         ? 'Não atacar'
@@ -277,7 +401,9 @@ export function PromptPanel({
   // saber qual é o gesto; desabilitado do lado de um "Confirmar", ele ainda
   // parecia um botão quebrado — o padrão que este projeto passou a caçar.
   // Agora ele diz a AÇÃO que falta.
-  const cancelLabelResolved = emCombateAtivo
+  const cancelLabelResolved = rico !== null
+    ? rico.direita
+    : emCombateAtivo
     ? emCombate.tipo === 'ataque'
       ? 'Clique nas criaturas para atacar'
       : 'Clique nas criaturas para bloquear'
@@ -295,12 +421,22 @@ export function PromptPanel({
   // (CR 508.1d), não um estado incompleto como o alvo sem escolha ainda.
   // Escolhendo alvo, só o "Concluir" do Forge (`okDoAlvo`) é OK: a resposta é
   // o clique no alvo, e a primeira opção da lista seria um alvo não escolhido.
-  const okDisabled = emCombateAtivo ? false : escolhendoAlvo ? okDoAlvo === null : okOption === null
+  const okDisabled =
+    rico !== null ? rico.okDesligado : emCombateAtivo ? false : escolhendoAlvo ? okDoAlvo === null : okOption === null
   // Combate: nenhum botão de saída — a pergunta só fecha respondida (ou pelo
   // cardápio de texto que continua na lista abaixo, ou por "Confirmar").
-  const cancelDisabled = emCombateAtivo ? true : !escolhendoAlvo && cancelOption === null && !mostraEndTurn
+  const cancelDisabled =
+    rico !== null
+      ? rico.direitaDesligada
+      : emCombateAtivo
+        ? true
+        : !escolhendoAlvo && cancelOption === null && !mostraEndTurn
 
   function handleOk(): void {
+    if (rico !== null) {
+      if (!rico.okDesligado) rico.aoOk()
+      return
+    }
     if (emCombateAtivo) {
       onConfirmarCombate?.()
       return
@@ -317,6 +453,10 @@ export function PromptPanel({
   }
 
   function handleCancel(): void {
+    if (rico !== null) {
+      if (!rico.direitaDesligada) rico.aoDireita()
+      return
+    }
     // Combate: o botão da direita fica desabilitado (`cancelDisabled` acima),
     // então isto nunca deveria disparar — sobra só como rede de segurança.
     if (emCombateAtivo) return
@@ -415,7 +555,7 @@ export function PromptPanel({
           escolhendoAlvo,
           prazoEsgotado: expirou,
           okDisponivel: !okDisabled,
-          indiceDoEsc: cancelOption === null ? null : cancelOption.index,
+          indiceDoEsc: rico !== null ? rico.esc : cancelOption === null ? null : cancelOption.index,
           atalhos,
         },
       )
@@ -567,7 +707,49 @@ export function PromptPanel({
         )
       ) : null}
 
-      {listOptions.length > 0 ? (
+      {/* Pergunta rica (motor do Forge, Fase 3): o painel dela no lugar da lista. */}
+      {rico !== null && choice !== null && !expirou ? (
+        <div className="forgePrompt__rico">
+          {pedidoDivisao !== null && quantias !== null ? (
+            <PainelDeDivisao
+              pedido={pedidoDivisao}
+              quantias={quantias}
+              cartaDe={cartaDaMesa}
+              onAjustar={(alvo, delta) =>
+                setDivisaoMontada({ seq: choice.seq, q: ajustarDivisao(pedidoDivisao, quantias, alvo, delta) })
+              }
+              onTudo={(alvo) => setDivisaoMontada({ seq: choice.seq, q: tudoNoAlvo(pedidoDivisao, quantias, alvo) })}
+              onFocus={onFocus}
+            />
+          ) : pedidoOrdem !== null && ordem !== null ? (
+            <PainelDeOrdem
+              pedido={pedidoOrdem}
+              ordem={ordem}
+              onMover={(de, delta) =>
+                setOrdemMontada({ seq: choice.seq, o: moverUmaCasa(ordem, de, delta, pedidoOrdem.mode === 'topBottom') })
+              }
+              onSoltar={(de, para) =>
+                setOrdemMontada({ seq: choice.seq, o: moverPara(ordem, de, para, pedidoOrdem.mode === 'topBottom') })
+              }
+              onTrocarGrupo={(de) => setOrdemMontada({ seq: choice.seq, o: trocarDeGrupo(ordem, de) })}
+              onFocus={onFocus}
+            />
+          ) : pagamento !== null ? (
+            <PainelDePagamento
+              pagamento={pagamento}
+              atalhoDe={(index) => {
+                const i = atalhos.indexOf(index)
+                return i < 0 ? null : i + 1
+              }}
+              onPagar={(o) => onAnswer(o.index)}
+              cartaDe={cartaDaMesa}
+              onFocus={onFocus}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {rico === null && listOptions.length > 0 ? (
         <div className="forgePrompt__optionList" role="menu">
           {listOptions.map((option, i) => (
             <button

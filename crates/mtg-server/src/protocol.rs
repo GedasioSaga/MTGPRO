@@ -195,7 +195,33 @@ pub enum ClientMessage {
         #[serde(default)]
         to_defender: u32,
     },
+    /// Resposta a uma pergunta de DIVIDIR (`ServerFrame::Choice` com
+    /// `divide`, motor do Forge): uma quantia por alvo, na ordem de
+    /// `divide.targets`. Mesma confiança zero de `DeclareAttack`: quem
+    /// confere soma, mínimo e teto é o motor (a ponte), e a divisão inválida
+    /// volta como `ServerFrame::Rejected` com o motivo, pergunta aberta.
+    Divide {
+        seq: u64,
+        amounts: Vec<u32>,
+    },
+    /// Resposta a uma pergunta de REORDENAR (`ServerFrame::Choice` com
+    /// `order`): índices de `order.items`, cada grupo de cima para baixo.
+    /// Na ordem simples (`sequence`) tudo vai em `top` e `bottom` vem vazio.
+    /// Cada item exatamente uma vez — o motor recusa com o motivo.
+    Order {
+        seq: u64,
+        #[serde(default)]
+        top: Vec<usize>,
+        #[serde(default)]
+        bottom: Vec<usize>,
+    },
 }
+
+/// Teto de itens numa resposta `Divide`/`Order`. A maior pergunta real é uma
+/// vidência ou uma mesa de quatro com dezenas de alvos; lista maior que isto
+/// é entrada hostil, e não segue para o motor. É o mesmo teto da ponte
+/// (`Comando.MAX_ITENS`).
+pub const MAX_ITENS_POR_RESPOSTA: usize = 256;
 
 fn default_speed() -> f64 {
     1.0
@@ -323,6 +349,12 @@ pub enum ServerFrame {
         /// campo ainda consegue seguir.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         combat_damage: Option<DivisaoDeDanoDeCombate>,
+        /// O detalhe das perguntas com forma própria na mesa (dividir,
+        /// reordenar, pagar com o modo manual), achatado no frame: o JSON leva
+        /// `divide`, `order` ou `mana` ao lado de `options`, e nenhum deles nas
+        /// perguntas de sempre. Hoje só o motor do Forge preenche.
+        #[serde(flatten)]
+        detalhe: DetalheDaPergunta,
     },
     /// Um `ClientMessage::DeclareAttack`/`DeclareBlock` foi recusado pela
     /// validação do motor — id inventado, criatura de outro jogador, criatura
@@ -423,6 +455,139 @@ pub struct BloqueadorNaDivisao {
     #[serde(default)]
     pub name: Option<String>,
     pub lethal: u32,
+}
+
+// ---------------------------------------------------------------------------
+// Perguntas com forma própria (motor do Forge, Fase 3 da ponte)
+// ---------------------------------------------------------------------------
+
+/// O que uma pergunta traz além do cardápio, quando a mesa tem um painel
+/// próprio para ela. No máximo um dos três vem preenchido; nas perguntas de
+/// sempre, nenhum — e aí nada sai no JSON (`skip_serializing_if`), que é o
+/// que mantém o frame idêntico ao de antes para quem não sabe deles.
+///
+/// O cardápio (`options`) continua valendo nas três: a resposta por índice é
+/// o padrão (prazo, cliente antigo). A resposta rica é `ClientMessage::Divide`
+/// / `Order`; o pagamento manual responde por índice mesmo.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetalheDaPergunta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub divide: Option<PedidoDeDivisao>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<PedidoDeOrdem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana: Option<PedidoDeMana>,
+}
+
+impl DetalheDaPergunta {
+    /// Pergunta sem painel próprio.
+    pub fn nenhum() -> DetalheDaPergunta {
+        DetalheDaPergunta::default()
+    }
+
+    pub fn e_vazio(&self) -> bool {
+        self.divide.is_none() && self.order.is_none() && self.mana.is_none()
+    }
+}
+
+/// Dividir uma quantia entre alvos já escolhidos: dano dividido (Arc
+/// Lightning), escudos de prevenção, marcadores, mana em qualquer combinação
+/// de cores. A soma das quantias é exatamente `total`; cada alvo recebe entre
+/// `min` e o seu `max`.
+///
+/// Os números são `i32` como os do Forge (`int`): a ponte nunca manda
+/// negativo, mas um tipo sem sinal faria um valor inesperado derrubar a
+/// pergunta inteira na desserialização — e com ela a partida.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PedidoDeDivisao {
+    pub total: i32,
+    pub min: i32,
+    /// O que se divide, em português ("dano", "marcadores", "prevenção", "mana").
+    pub unit: String,
+    /// A carta que divide, quando a ponte sabe.
+    #[serde(default)]
+    pub source: Option<u32>,
+    pub targets: Vec<AlvoDaDivisao>,
+}
+
+/// Um alvo da divisão: carta (`objects`), jogador (`players`, assento) ou cor
+/// de mana (só o rótulo, com o símbolo).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlvoDaDivisao {
+    pub label: String,
+    #[serde(default)]
+    pub objects: Vec<u32>,
+    #[serde(default)]
+    pub players: Vec<usize>,
+    pub max: i32,
+    /// A quantia da divisão padrão (o prazo e o botão "Padrão").
+    pub suggested: i32,
+}
+
+/// Reordenar: uma lista só (`Sequence`: Ponder, Brainstorm, gatilhos
+/// simultâneos) ou cada item no topo ou no fundo (`TopBottom`: vidência e
+/// vigilância de várias cartas).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PedidoDeOrdem {
+    pub mode: ModoDaOrdem,
+    /// Na ordem em que o motor os deu (a ordem padrão).
+    pub items: Vec<ItemDaOrdem>,
+    /// O que a posição 1 significa ("Mais perto do topo", "Resolve primeiro").
+    pub first_label: String,
+    #[serde(default)]
+    pub top_label: Option<String>,
+    #[serde(default)]
+    pub bottom_label: Option<String>,
+    /// A ordem dentro do grupo de baixo conta (vidência sim; cemitério não).
+    #[serde(default)]
+    pub bottom_ordered: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModoDaOrdem {
+    Sequence,
+    TopBottom,
+}
+
+/// Um item a ordenar. `card` vem inteira porque a carta pode estar no
+/// grimório, fora do `view` — sem ela a mesa não teria nome nem arte.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemDaOrdem {
+    pub label: String,
+    #[serde(default)]
+    pub objects: Vec<u32>,
+    #[serde(default)]
+    pub card: Option<mtg_core::view::CardView>,
+}
+
+/// O pagamento de mana com o modo manual: o que falta, e qual opção do
+/// cardápio é qual (índices de `options`), para a mesa não ler rótulo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PedidoDeMana {
+    /// O que ainda falta pagar, em símbolos ("{1}{R}").
+    pub remaining: String,
+    /// "Pagar automaticamente", o botão principal.
+    #[serde(default)]
+    pub auto: Option<usize>,
+    /// "Cancelar": o motor desfaz o que já foi pago.
+    #[serde(default)]
+    pub cancel: Option<usize>,
+    /// Uma por fonte que ainda paga; a carta está em `objects` da opção.
+    #[serde(default)]
+    pub sources: Vec<usize>,
+    /// Mana já flutuando, uma por cor.
+    #[serde(default)]
+    pub pool: Vec<usize>,
+    /// Pagar 2 de vida por um símbolo phyrexiano.
+    #[serde(default)]
+    pub life: Option<usize>,
 }
 
 // ---------------------------------------------------------------------------

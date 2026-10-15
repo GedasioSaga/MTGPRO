@@ -1,7 +1,10 @@
 package mtgpro.ponte;
 
+import mtgpro.ponte.modelo.Divisao;
 import mtgpro.ponte.modelo.DivisaoDeDano;
 import mtgpro.ponte.modelo.Opcao;
+import mtgpro.ponte.modelo.Ordem;
+import mtgpro.ponte.modelo.Pagamento;
 import mtgpro.ponte.modelo.Quadro;
 
 import java.util.List;
@@ -32,7 +35,7 @@ public final class Perguntas {
     /** De quanto em quanto tempo quem espera confere se a pergunta perdeu o sentido (fim de jogo). */
     static final long INTERVALO_DE_CONFERENCIA_MS = 100;
 
-    public enum Forma { INDICE, ATAQUE, BLOQUEIO }
+    public enum Forma { INDICE, ATAQUE, BLOQUEIO, DIVISAO, ORDEM }
 
     private final Consumer<Object> saida;
     private final long prazoMs;
@@ -81,8 +84,41 @@ public final class Perguntas {
         return a;
     }
 
+    /**
+     * Como {@link #abrir}, com o detalhe das perguntas ricas da Fase 3 no {@code ask}: um
+     * {@link Divisao}, {@link Ordem} ou {@link Pagamento} vira o record de {@code ask} com o campo
+     * a mais ({@link Quadro.AskDividir}, {@link Quadro.AskOrdenar}, {@link Quadro.AskPagar});
+     * {@code null} ou outro tipo sai como o {@link Quadro.Ask} de sempre.
+     */
+    public Aberta abrirDetalhada(int jogador, String prompt, String tipo, List<Opcao> opcoes, int padrao,
+                                 Object detalhe, Forma... extras) {
+        final long seq = seqs.incrementAndGet();
+        final Aberta a = new Aberta(seq, jogador, tipo, opcoes, padrao, extras);
+        abertas.put(seq, a);
+        if (encerradas) {
+            a.futuro.complete(null);
+        } else {
+            saida.accept(quadroComDetalhe(seq, jogador, prompt, tipo, opcoes, padrao, detalhe));
+        }
+        return a;
+    }
+
     /** O {@code kind} da pergunta de divisao do dano de combate. */
     public static final String TIPO_DIVISAO_DE_DANO = "divideCombatDamage";
+
+    private Object quadroComDetalhe(long seq, int jogador, String prompt, String tipo, List<Opcao> opcoes,
+                                    int padrao, Object detalhe) {
+        if (detalhe instanceof Divisao d) {
+            return new Quadro.AskDividir(seq, jogador, prompt, opcoes, prazoMs, padrao, d);
+        }
+        if (detalhe instanceof Ordem o) {
+            return new Quadro.AskOrdenar(seq, jogador, prompt, opcoes, prazoMs, padrao, o);
+        }
+        if (detalhe instanceof Pagamento p) {
+            return new Quadro.AskPagar(seq, jogador, prompt, opcoes, prazoMs, padrao, p);
+        }
+        return new Quadro.Ask(seq, jogador, prompt, tipo, opcoes, prazoMs, padrao);
+    }
 
     public void avisar(int jogador, String mensagem) {
         saida.accept(new Quadro.Aviso(jogador, mensagem));
@@ -109,6 +145,12 @@ public final class Perguntas {
             return;
         } else if (c instanceof Comando.DanoDeCombate && !TIPO_DIVISAO_DE_DANO.equals(a.tipo)) {
             saida.accept(new Quadro.Rejeitada(seq, "esta pergunta nao e de divisao de dano de combate"));
+            return;
+        } else if (c instanceof Comando.Dividir && !a.aceita(Forma.DIVISAO)) {
+            saida.accept(new Quadro.Rejeitada(seq, "esta pergunta não é de dividir"));
+            return;
+        } else if (c instanceof Comando.Ordenar && !a.aceita(Forma.ORDEM)) {
+            saida.accept(new Quadro.Rejeitada(seq, "esta pergunta não é de ordenar"));
             return;
         }
         a.futuro.complete(c);

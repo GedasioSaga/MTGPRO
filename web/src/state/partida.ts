@@ -15,7 +15,9 @@ import type { StateCreator } from 'zustand'
 import type { MatchSocketStatus } from '../net/matchSocket'
 import type { FimDePartida } from '../components/profile/historico'
 import type { MatchStore } from './matchStore'
-import { encerraPerguntaNaTela } from './cardapioDoPrompt.ts'
+import { encerraPerguntaNaTela, findPassOption } from './cardapioDoPrompt.ts'
+import { RASTRO_VAZIO, registrarNoRastro } from './avisoDePasse.ts'
+import type { FatoDoPasse, RastroDoPasse } from './avisoDePasse'
 import { pausaAposEventoMs } from '../types/protocol.ts'
 import type {
   CardView,
@@ -26,6 +28,7 @@ import type {
   GameView,
   MatchEvent,
   ObjectId,
+  PlayerId,
   ServerFrame,
   StartFrame,
 } from '../types/protocol'
@@ -132,9 +135,12 @@ export const ESTADO_INICIAL = {
   choiceRecebidaEm: null,
   rejected: null,
   notice: null,
+  avisoDePasse: null,
 } satisfies Omit<
   MatchStore,
   | 'start'
+  | 'divide'
+  | 'order'
   | 'answerChoice'
   | 'declareAttack'
   | 'declareBlock'
@@ -142,6 +148,7 @@ export const ESTADO_INICIAL = {
   | 'concede'
   | 'assignCombatDamage'
   | 'dismissNotice'
+  | 'dispensarAvisoDePasse'
   | 'pause'
   | 'resume'
   | 'setSpeed'
@@ -172,6 +179,10 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
      *  contarem como recados diferentes para quem exibe (reiniciar o temporizador
      *  de auto-esconder, por exemplo). */
     let noticeSeq = 0
+    /** O que a regra do "Nada a fazer, passando" já viu (`avisoDePasse.ts`). */
+    let rastro: RastroDoPasse = RASTRO_VAZIO
+    /** Fonte do `id` de `MatchStore.avisoDePasse`, como `noticeSeq`. */
+    let avisoDePasseSeq = 0
 
     // -------------------------------------------------------------------------
     // Frames do servidor
@@ -201,8 +212,10 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
             choiceRecebidaEm: null,
             rejected: null,
             notice: null,
+            avisoDePasse: null,
             ...viewPatch(frame.view),
           })
+          contarAoRastro({ tipo: 'mesa', passo: frame.view.step, turnoDe: frame.view.activePlayer })
           break
 
         case 'events': {
@@ -336,6 +349,30 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
       queue = []
       pendingDone = null
       pendingChoice = null
+      rastro = RASTRO_VAZIO
+    }
+
+    /** O assento humano desta mesa, ou `null` (mesa só de bots, demo). */
+    function assentoHumano(): PlayerId | null {
+      const setup = get().setup
+      if (setup === null) return null
+      const assento = setup.seats.findIndex((s) => s.human === true)
+      return assento < 0 ? null : assento
+    }
+
+    /**
+     * Conta um fato à regra do "Nada a fazer, passando" e, se ela mandar,
+     * troca o aviso da vez — um só, nunca uma pilha: o `id` novo reinicia o
+     * relógio de quem mostra.
+     */
+    function contarAoRastro(fato: FatoDoPasse): void {
+      const eu = assentoHumano()
+      if (eu === null) return
+      const depois = registrarNoRastro(rastro, fato, eu)
+      rastro = depois.rastro
+      if (!depois.avisar) return
+      avisoDePasseSeq += 1
+      set({ avisoDePasse: { id: avisoDePasseSeq } })
     }
 
     // -------------------------------------------------------------------------
@@ -388,6 +425,9 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
       if (head.viewAfter !== null) Object.assign(patch, viewPatch(head.viewAfter))
 
       set(patch)
+      // A regra do aviso lê o passo que a mesa ANIMA, não o que chegou no fio.
+      if (head.event.type === 'stepChange') contarAoRastro({ tipo: 'passo', passo: head.event.step })
+      else if (head.event.type === 'turnStart') contarAoRastro({ tipo: 'turno', jogador: head.event.player })
       if (queue.length === 0) {
         finalizeIfDone()
         revelarEscolha()
@@ -410,6 +450,8 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
       pendingChoice = null
       clearTimer()
       set({ choice: pergunta.frame, choiceRecebidaEm: pergunta.recebidaEm, playing: false })
+      // Só janela de prioridade conta: alvo, pagamento e divisão são o meio de uma jogada.
+      if (findPassOption(pergunta.frame) !== null) contarAoRastro({ tipo: 'janela' })
     }
 
     function finalizeIfDone(): void {
@@ -457,6 +499,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
         const { format, seats, seed, speed, engine } = setup
         zerarTransporte()
         noticeSeq = 0
+        avisoDePasseSeq = 0
         conexao?.close()
 
         set({
@@ -480,6 +523,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
           choiceRecebidaEm: null,
           rejected: null,
           notice: null,
+          avisoDePasse: null,
         })
 
         conexao = deps.abrirConexao({ onFrame: handleFrame, onStatus: handleStatus })
@@ -505,6 +549,8 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
         // já marcou a conexão perdida; antes ela sumia em silêncio, como se o
         // motor tivesse recebido a resposta.
         if (!enviar({ type: 'choice', seq: aberta.seq, index })) return
+        const passe = findPassOption(aberta)
+        if (passe !== null) contarAoRastro({ tipo: 'resposta', passou: passe.index === index })
         // `playing: true` NAO e redundante. `revelarEscolha` poe `false` para
         // parar a animacao enquanto voce decide, e `kick` retorna cedo quando
         // `playing` e falso — sem devolver o `true` aqui, responder destravava o
@@ -538,6 +584,24 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
         enviar({ type: 'declareBlock', seq: aberta.seq, assignments: copia })
       },
 
+      // Fase 3 da ponte do Forge. Mesma confiança zero de `declareAttack`: a
+      // aceitação NÃO é garantida (o motor confere a divisão/ordem e pode
+      // responder `rejected`), então a pergunta fica aberta até o servidor
+      // mandar o frame seguinte.
+      divide: (amounts) => {
+        const aberta = get().choice
+        if (aberta === null) return
+        set({ rejected: null })
+        enviar({ type: 'divide', seq: aberta.seq, amounts: [...amounts] })
+      },
+
+      order: (top, bottom) => {
+        const aberta = get().choice
+        if (aberta === null) return
+        set({ rejected: null })
+        enviar({ type: 'order', seq: aberta.seq, top: [...top], bottom: [...bottom] })
+      },
+
       armStop: (seat, step, armed) => {
         enviar({ type: 'armStop', seat, step, armed })
       },
@@ -555,6 +619,8 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
       },
 
       dismissNotice: () => set({ notice: null }),
+
+      dispensarAvisoDePasse: () => set({ avisoDePasse: null }),
 
       // Com você na mesa, `pause` e `step` não fazem nada (`podePausar`): o
       // servidor ignora a pausa (`routes.rs::reproducao_pode_pausar`), e parar

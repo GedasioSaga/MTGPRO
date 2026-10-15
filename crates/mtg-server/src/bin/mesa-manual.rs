@@ -415,6 +415,10 @@ fn converter_mensagem(msg: ClientMessage, assento_manual: usize) -> Option<Respo
         ClientMessage::AssignCombatDamage { seq, assignments, to_defender } => {
             Some(Resposta::DanoDeCombate { seq, assignments, to_defender })
         }
+        // Fase 3 da ponte do Forge; a mesa manual roda o motor MTGPRO, que
+        // recusa as duas com motivo — encaminhar é o que mostra a recusa.
+        ClientMessage::Divide { seq, amounts } => Some(Resposta::Divisao { seq, quantias: amounts }),
+        ClientMessage::Order { seq, top, bottom } => Some(Resposta::Ordem { seq, topo: top, fundo: bottom }),
         ClientMessage::Start { .. } | ClientMessage::Pause | ClientMessage::Resume | ClientMessage::Step => {
             log_evento(json!({
                 "evento": "mensagem_ignorada",
@@ -441,6 +445,8 @@ fn log_resposta_enviada(assento: usize, resposta: &Resposta) {
         Resposta::DanoDeCombate { seq, assignments, to_defender } => {
             json!({"tipo": "dano_de_combate", "seq": seq, "assignments": assignments, "to_defender": to_defender})
         }
+        Resposta::Divisao { seq, quantias } => json!({"tipo": "divisao", "seq": seq, "quantias": quantias}),
+        Resposta::Ordem { seq, topo, fundo } => json!({"tipo": "ordem", "seq": seq, "topo": topo, "fundo": fundo}),
     };
     log_evento(json!({"evento": "resposta_enviada", "assento": assento, "modo": "manual", "corpo": corpo}));
 }

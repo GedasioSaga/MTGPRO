@@ -105,8 +105,27 @@ export interface MatchStore {
    * é um recado NOVO mesmo que o texto se repita.
    */
   notice: { message: string; id: number } | null
+  /**
+   * "Nada a fazer, passando": o motor passou a prioridade do jogador sozinho
+   * porque ele não tinha jogada, e o passo andou sem pergunta (regra em
+   * `avisoDePasse.ts`). Um de cada vez — o novo troca o anterior —, e `id`
+   * (contador local) diz que é um aviso NOVO, para o relógio de esconder
+   * reiniciar.
+   */
+  avisoDePasse: { id: number } | null
 
   start: (setup: TableSetup) => void
+  /**
+   * Divisão de uma quantia (`choice.divide`, motor do Forge): uma quantia por
+   * alvo, na ordem de `choice.divide.targets`. Como `declareAttack`, não fecha
+   * a pergunta — o servidor pode recusar (`rejected`) com o motivo.
+   */
+  divide: (amounts: readonly number[]) => void
+  /**
+   * Uma ordem montada na mesa (`choice.order`): índices de
+   * `choice.order.items`, cada grupo de cima para baixo. Mesma regra de `divide`.
+   */
+  order: (top: readonly number[], bottom: readonly number[]) => void
   /**
    * Responde a pergunta em aberto. `index` é o `ChoiceOption.index` da opção
    * escolhida — a posição da AÇÃO na lista do motor, que NÃO é a posição em
@@ -157,6 +176,8 @@ export interface MatchStore {
   /** Dispensa o recado atual. Quem mostra chama isto ao fechar (clique ou
    *  temporizador) — o servidor não espera resposta nenhuma para `Notice`. */
   dismissNotice: () => void
+  /** Esconde o "Nada a fazer, passando" (quem mostra chama no fim do relógio). */
+  dispensarAvisoDePasse: () => void
   pause: () => void
   resume: () => void
   setSpeed: (speed: number) => void

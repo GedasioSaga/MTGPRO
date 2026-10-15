@@ -1,0 +1,341 @@
+/* --------------------------------------------------------------------- */
+/* Perguntas ricas do motor do Forge (PerguntaRica.tsx): dividir,         */
+/* reordenar, pagar à mão. Moram no painel de prompt, acima dos dois      */
+/* botões, e rolam sozinhas: a célula do prompt tem ~250 px de largura.   */
+/* Movimento só no aperto dos botões (o mesmo do resto da mesa).          */
+/* --------------------------------------------------------------------- */
+
+.forgePrompt__rico {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 62%;
+  overflow-y: auto;
+  padding: 0 10px 8px;
+  overscroll-behavior: contain;
+}
+
+.perguntaRica {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* O total: âmbar enquanto falta, verde quando fecha, vermelho se passou. */
+.perguntaRica__total {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: var(--mod-raio-item);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.perguntaRica__total--falta {
+  background: color-mix(in srgb, var(--mod-brasa-ambar) 16%, transparent);
+  color: var(--mod-brasa-ambar);
+}
+
+.perguntaRica__total--fechou {
+  background: var(--mod-sucesso-fundo);
+  color: var(--mod-sucesso-texto);
+}
+
+.perguntaRica__total--passou {
+  background: var(--mod-derrota-fundo);
+  color: var(--mod-derrota-texto);
+}
+
+.perguntaRica__lista {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.perguntaRica__lista--vazia {
+  min-height: 34px;
+}
+
+.perguntaRica__linha {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 3px 6px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background: var(--mod-vidro);
+  color: var(--mod-texto);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.perguntaRica__linha:focus-visible {
+  border-color: var(--mod-ciano-borda);
+  background: var(--mod-vidro-hover);
+  box-shadow: 0 0 0 1px var(--mod-ciano-borda);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .perguntaRica__linha:hover {
+    background: var(--mod-vidro-hover);
+  }
+}
+
+.perguntaRica__linha--arrastavel {
+  cursor: grab;
+}
+
+.perguntaRica__linha--arrastando {
+  opacity: 0.45;
+}
+
+/* A linha-guia do soltar: um traço ciano entre as linhas, não um vão que
+   empurra a lista (empurrar mudaria o alvo debaixo do ponteiro). */
+.perguntaRica__linha--guiaAntes::before,
+.perguntaRica__linha--guiaDepois::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--mod-ciano);
+  pointer-events: none;
+}
+
+.perguntaRica__linha--guiaAntes::before {
+  top: -4px;
+}
+
+.perguntaRica__linha--guiaDepois::after {
+  bottom: -4px;
+}
+
+.perguntaRica__alca {
+  flex: none;
+  width: 8px;
+  font-size: 10px;
+  letter-spacing: -2px;
+  color: var(--mod-texto-desligado);
+}
+
+.perguntaRica__posicao {
+  flex: none;
+  min-width: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-ciano-texto);
+  text-align: right;
+}
+
+.perguntaRica__mini {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--mod-poco);
+  color: var(--mod-texto-suave);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.perguntaRica__mini img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.perguntaRica__mini--jogador {
+  width: 24px;
+  border-radius: 50%;
+  background: var(--mod-ciano-fundo);
+  color: var(--mod-ciano-texto);
+}
+
+.perguntaRica__nome {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.perguntaRica__passo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.perguntaRica__qtd {
+  min-width: 18px;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-forte);
+  text-align: center;
+}
+
+.perguntaRica__mini-btn,
+.perguntaRica__grupo-btn {
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--mod-borda);
+  border-radius: 6px;
+  background: var(--mod-vidro-forte);
+  color: var(--mod-texto);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.perguntaRica__grupo-btn {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mod-ciano-texto);
+}
+
+.perguntaRica__mini-btn:active:not(:disabled),
+.perguntaRica__grupo-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.perguntaRica__mini-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.perguntaRica__mini-btn:focus-visible,
+.perguntaRica__grupo-btn:focus-visible {
+  outline: 2px solid var(--mod-ciano-borda);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .perguntaRica__mini-btn:hover:not(:disabled),
+  .perguntaRica__grupo-btn:hover {
+    background: var(--mod-vidro-hover);
+  }
+}
+
+.perguntaRica__grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.perguntaRica__grupoTitulo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mod-texto-apoio);
+}
+
+.perguntaRica__grupoConta {
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-suave);
+}
+
+.perguntaRica__vazio {
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px dashed var(--mod-borda-forte);
+  border-radius: var(--mod-raio-item);
+  color: var(--mod-texto-suave);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.perguntaRica__legenda {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.perguntaRica__seta {
+  font-size: 9px;
+  color: var(--mod-ciano-texto);
+}
+
+.perguntaRica__dica {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--mod-texto-suave);
+}
+
+/* Pagar à mão: uma linha por fonte (as de mesmo nome juntas). */
+.perguntaRica__fonte {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background: var(--mod-vidro);
+  color: var(--mod-texto);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.perguntaRica__fonte:active {
+  transform: scale(0.98);
+}
+
+.perguntaRica__fonte:focus-visible {
+  outline: 2px solid var(--mod-ciano-borda);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .perguntaRica__fonte:hover {
+    background: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
+}
+
+.perguntaRica__conta {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-apoio);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .perguntaRica__mini-btn,
+  .perguntaRica__grupo-btn,
+  .perguntaRica__fonte {
+    transition: none;
+  }
+}

@@ -101,6 +101,13 @@ pub enum Resposta {
     /// isso (`kind` `divideCombatDamage`); o motor MTGPRO divide sozinho e
     /// trata esta resposta como ruído de cliente.
     DanoDeCombate { seq: u64, assignments: Vec<(ObjectId, u32)>, to_defender: u32 },
+    /// Divisão de uma quantia entre alvos (`ClientMessage::Divide`). Só o
+    /// motor do Forge pergunta isso; no motor MTGPRO é resposta de forma
+    /// errada, recusada como o ataque fora de combate.
+    Divisao { seq: u64, quantias: Vec<u32> },
+    /// Uma ordem montada pela mesa (`ClientMessage::Order`): índices dos
+    /// itens no grupo de cima e no de baixo. Mesma regra de `Divisao`.
+    Ordem { seq: u64, topo: Vec<usize>, fundo: Vec<usize> },
 }
 
 /// O que `routes.rs` entrega a `sim` para ligar um assento ao socket.
@@ -339,6 +346,15 @@ impl HumanAgent {
                     warn!(seq, "divisão de dano de combate no motor MTGPRO, que não pergunta isso");
                     self.rejeitar(seq, "esta pergunta não é de divisão de dano de combate");
                 }
+                Resposta::Divisao { seq: s, .. } | Resposta::Ordem { seq: s, .. } if s != seq => {
+                    self.avisar_resposta_atrasada(s, seq)
+                }
+                // O motor MTGPRO não pergunta dividir nem reordenar: é o
+                // cliente respondendo com a forma de outra pergunta.
+                Resposta::Divisao { .. } | Resposta::Ordem { .. } => {
+                    warn!(seq, "divisão/ordem numa pergunta do motor MTGPRO");
+                    self.rejeitar(seq, "esta pergunta não é de dividir nem de ordenar");
+                }
             }
         }
     }
@@ -409,6 +425,13 @@ impl HumanAgent {
                 Resposta::DanoDeCombate { .. } => {
                     warn!(seq, "divisão de dano de combate na declaração de combate");
                     self.rejeitar(seq, "esta pergunta não é de divisão de dano de combate");
+                }
+                Resposta::Divisao { seq: s, .. } | Resposta::Ordem { seq: s, .. } if s != seq => {
+                    self.avisar_resposta_atrasada(s, seq)
+                }
+                Resposta::Divisao { .. } | Resposta::Ordem { .. } => {
+                    warn!(seq, "divisão/ordem numa pergunta de combate");
+                    self.rejeitar(seq, "esta pergunta é de combate");
                 }
             }
         }
@@ -724,6 +747,8 @@ impl Agent for HumanAgent {
             // numa pergunta própria: a mesa não precisa do tipo.
             kind: None,
             combat_damage: None,
+            // Dividir/reordenar/pagar à mão só existem no motor do Forge.
+            detalhe: crate::protocol::DetalheDaPergunta::nenhum(),
         };
         if self.saida.blocking_send(quadro).is_err() {
             warn!("humano desconectado antes da pergunta; jogada neutra no lugar dele");
@@ -2337,6 +2362,49 @@ mod tests {
             "depois da recusa, a escolha de cardápio de sempre ainda funciona"
         );
         assert!(matches!(rx.try_recv(), Ok(ServerFrame::Rejected { .. })));
+    }
+
+    /// Fase 3 da ponte: `divide`/`order` são respostas do motor do Forge. No
+    /// motor MTGPRO elas chegam como forma errada — numa pergunta comum e
+    /// numa de combate —, são recusadas com motivo, e a pergunta continua
+    /// aceitando o índice de sempre. Com `seq` velho, só o aviso de atraso.
+    #[test]
+    fn divisao_e_ordem_no_motor_mtgpro_sao_recusadas_e_a_pergunta_segue() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (respondo, respostas) = mpsc::channel::<Resposta>();
+        let mut agente = HumanAgent::new("eu", 0, tx, respostas, Box::new(mtg_core::engine::FirstLegalAgent));
+        for r in [
+            Resposta::Divisao { seq: 1, quantias: vec![1, 2] },
+            Resposta::Ordem { seq: 1, topo: vec![0], fundo: vec![] },
+            Resposta::Divisao { seq: 0, quantias: vec![] },
+            Resposta::Escolha { seq: 1, index: 1 },
+        ] {
+            respondo.send(r).expect("canal de resposta vivo");
+        }
+        assert_eq!(agente.esperar(1, 2), Some(1), "depois das recusas, o índice ainda fecha a pergunta");
+        for _ in 0..2 {
+            match rx.try_recv() {
+                Ok(ServerFrame::Rejected { seq, message }) => {
+                    assert_eq!(seq, 1);
+                    assert!(message.contains("dividir"), "{message}");
+                }
+                outro => panic!("esperava Rejected, veio {outro:?}"),
+            }
+        }
+
+        let (game, a1) = jogo_com_atacante();
+        let request = Request::DeclareAttackers { player: mtg_core::ids::PlayerId::P0, eligible: vec![a1] };
+        let legal = game.legal_actions_for(&request);
+        respondo.send(Resposta::Ordem { seq: 2, topo: vec![], fundo: vec![] }).expect("canal de resposta vivo");
+        respondo.send(Resposta::Escolha { seq: 2, index: 0 }).expect("canal de resposta vivo");
+        assert_eq!(agente.esperar_combate(&game, &request, 2, &legal), Some(legal[0].clone()));
+        let recusas: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|f| match f {
+                ServerFrame::Rejected { message, .. } => Some(message),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(recusas, vec!["esta pergunta é de combate".to_string()]);
     }
 
     // -------------------------------------------------------------------

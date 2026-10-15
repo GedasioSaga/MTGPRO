@@ -1,0 +1,112 @@
+{
+  "type": "ask",
+  "seq": 34,
+  "player": 0,
+  "prompt": "Vidência 2: ordene o topo e mande para o fundo o que não quiser",
+  "kind": "order",
+  "options": [
+    {
+      "index": 0,
+      "label": "Manter esta ordem",
+      "objects": [],
+      "players": []
+    }
+  ],
+  "timeoutMs": 600000,
+  "defaultIndex": 0,
+  "order": {
+    "mode": "topBottom",
+    "items": [
+      {
+        "label": "Island",
+        "objects": [
+          42
+        ],
+        "card": {
+          "id": 42,
+          "name": "Island",
+          "manaCost": "{0}",
+          "manaValue": 0,
+          "typeLine": "Basic Land — Island",
+          "oracleText": "Texto de Island",
+          "flavorText": null,
+          "colors": 0,
+          "power": null,
+          "toughness": null,
+          "basePower": null,
+          "baseToughness": null,
+          "loyalty": null,
+          "damage": 0,
+          "tapped": false,
+          "faceDown": false,
+          "summoningSick": false,
+          "attacking": null,
+          "blocking": [],
+          "blockedBy": [],
+          "counters": [],
+          "keywords": [],
+          "attachedTo": null,
+          "attachments": [],
+          "isToken": false,
+          "controller": 0,
+          "owner": 0,
+          "zone": "Hand",
+          "artKey": "Island",
+          "rarity": "Common",
+          "setCode": "M10",
+          "isLegalTarget": false,
+          "isActionable": false,
+          "isCommander": false,
+          "commanderTax": null
+        }
+      },
+      {
+        "label": "Ponder",
+        "objects": [
+          43
+        ],
+        "card": {
+          "id": 43,
+          "name": "Ponder",
+          "manaCost": "{U}",
+          "manaValue": 1,
+          "typeLine": "Sorcery",
+          "oracleText": "Texto de Ponder",
+          "flavorText": null,
+          "colors": 2,
+          "power": null,
+          "toughness": null,
+          "basePower": null,
+          "baseToughness": null,
+          "loyalty": null,
+          "damage": 0,
+          "tapped": false,
+          "faceDown": false,
+          "summoningSick": false,
+          "attacking": null,
+          "blocking": [],
+          "blockedBy": [],
+          "counters": [],
+          "keywords": [],
+          "attachedTo": null,
+          "attachments": [],
+          "isToken": false,
+          "controller": 0,
+          "owner": 0,
+          "zone": "Hand",
+          "artKey": "Ponder",
+          "rarity": "Common",
+          "setCode": "M10",
+          "isLegalTarget": false,
+          "isActionable": false,
+          "isCommander": false,
+          "commanderTax": null
+        }
+      }
+    ],
+    "firstLabel": "Topo",
+    "topLabel": "Topo do grimório",
+    "bottomLabel": "Fundo do grimório",
+    "bottomOrdered": true
+  }
+}

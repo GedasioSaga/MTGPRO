@@ -40,6 +40,7 @@ use crate::protocol::{
     ClientMessage, DeckLegality, DeckSummary, EmbeddedCard, Engine, EngineStatus, EnginesResponse,
     FormatSummary, HealthResponse, Perspective, SeatRequest, ServerFrame,
 };
+use crate::protocol::MAX_ITENS_POR_RESPOSTA;
 use crate::sim::{self, MatchRequest, Seat, TableRequest, MAX_SEATS, MIN_SEATS};
 
 /// Teto de itens por página. Existe para que um `limit=999999` de cliente
@@ -1041,6 +1042,26 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 )
                 .await;
             }
+            // Fase 3 da ponte do Forge: dividir e reordenar. Mesma regra do
+            // combate — quem confere a jogada é o motor —, mais o teto de
+            // tamanho, que aqui é só forma: lista maior que qualquer pergunta
+            // real não segue para a JVM. Recusa como `Rejected`, não `Error`:
+            // a pergunta continua aberta e o cliente pode mandar de novo.
+            Ok(ClientMessage::Divide { seq, amounts }) => {
+                if amounts.len() > MAX_ITENS_POR_RESPOSTA {
+                    send_frame(&out_tx, &ServerFrame::Rejected { seq, message: lista_longa(amounts.len()) }).await;
+                } else {
+                    encaminhar_resposta(&out_tx, &mut respostas, Resposta::Divisao { seq, quantias: amounts }).await;
+                }
+            }
+            Ok(ClientMessage::Order { seq, top, bottom }) => {
+                if top.len().saturating_add(bottom.len()) > MAX_ITENS_POR_RESPOSTA {
+                    let n = top.len().saturating_add(bottom.len());
+                    send_frame(&out_tx, &ServerFrame::Rejected { seq, message: lista_longa(n) }).await;
+                } else {
+                    encaminhar_resposta(&out_tx, &mut respostas, Resposta::Ordem { seq, topo: top, fundo: bottom }).await;
+                }
+            }
             // Defeito 11: arma/desarma um stop persistente numa fase. Não é
             // resposta a pergunta nenhuma — por isso não passa pelo mesmo
             // caminho de validação de `seq` que os três braços acima usam —
@@ -1838,6 +1859,11 @@ fn unique_name(base: &str, taken: &mut Vec<String>) -> String {
 /// "seat é o assento humano?".
 fn assento_pertence_ao_humano(assento_humano: Option<usize>, seat: usize) -> bool {
     assento_humano == Some(seat)
+}
+
+/// O motivo da recusa de um `divide`/`order` maior que o teto.
+fn lista_longa(n: usize) -> String {
+    format!("resposta com {n} itens; o teto é {MAX_ITENS_POR_RESPOSTA}")
 }
 
 async fn encaminhar_resposta(

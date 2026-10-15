@@ -24,7 +24,8 @@ final class Sessao {
     synchronized void receber(Comando c) {
         if (c instanceof Comando.Start s) {
             iniciar(s.pedido());
-        } else if (c instanceof Comando.Resposta || c instanceof Comando.Ataque || c instanceof Comando.Bloqueio) {
+        } else if (c instanceof Comando.Resposta || c instanceof Comando.Ataque || c instanceof Comando.Bloqueio
+                || c instanceof Comando.Dividir || c instanceof Comando.Ordenar) {
             final Perguntas p = perguntas;
             if (p == null) {
                 fio.enviar(new Quadro.Erro("resposta sem partida em andamento"));

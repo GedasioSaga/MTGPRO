@@ -287,6 +287,26 @@ function NoticeBanner({ message, onDismiss }: { message: string; onDismiss: () =
   )
 }
 
+/** Quanto o "Nada a fazer, passando" fica na tela, contando a saída. */
+const AVISO_DE_PASSE_MS = 2200
+/** A saída (só opacidade, `.forge-aviso--saindo`): cabe a transição de 150 ms do `.forge-aviso`. */
+const SAIDA_DO_AVISO_MS = 200
+
+/**
+ * "Nada a fazer, passando" (decisão do usuário em 12/10/2026): o motor passou a
+ * prioridade sozinho porque você não tinha jogada, e o passo andou sem
+ * pergunta (`state/avisoDePasse.ts`). Sem isto o turno pulava em silêncio e
+ * parecia defeito. Não é botão e não recebe clique (`pointer-events: none` no
+ * CSS): é recado de passagem, e não pode ficar no caminho de uma jogada.
+ */
+function AvisoDePasse({ saindo }: { saindo: boolean }): ReactElement {
+  return (
+    <div role="status" className={`forge-aviso forge-aviso--passe${saindo ? ' forge-aviso--saindo' : ''}`}>
+      Nada a fazer, passando
+    </div>
+  )
+}
+
 export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | null {
   const view = useMatchStore((s) => s.view)
   const cards = useMatchStore((s) => s.cards)
@@ -302,11 +322,16 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const rejected = useMatchStore((s) => s.rejected)
   const declareAttack = useMatchStore((s) => s.declareAttack)
   const declareBlock = useMatchStore((s) => s.declareBlock)
+  // Fase 3 da ponte do Forge: dividir e reordenar (o pagamento à mão é por índice).
+  const divide = useMatchStore((s) => s.divide)
+  const order = useMatchStore((s) => s.order)
   const armStop = useMatchStore((s) => s.armStop)
   const concede = useMatchStore((s) => s.concede)
   const assignCombatDamage = useMatchStore((s) => s.assignCombatDamage)
   const notice = useMatchStore((s) => s.notice)
   const dismissNotice = useMatchStore((s) => s.dismissNotice)
+  const avisoDePasse = useMatchStore((s) => s.avisoDePasse)
+  const dispensarAvisoDePasse = useMatchStore((s) => s.dispensarAvisoDePasse)
 
   // Identidade estável (ver `focusStore.ts`) — passar isto como `onFocus`
   // para baixo não muda de referência entre renders, e ler `setFocus` (sem
@@ -350,6 +375,25 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     const t = window.setTimeout(() => dismissNotice(), 6000)
     return () => window.clearTimeout(t)
   }, [notice, dismissNotice])
+
+  // "Nada a fazer, passando" some sozinho: esmaece no fim e sai da store. O
+  // objeto (com `id`) na dependência, pela mesma razão do `notice` acima: um
+  // aviso novo reinicia o relógio (e desfaz a saída já começada) em vez de
+  // empilhar outro — é sempre o mesmo elemento na tela.
+  const [avisoSaindo, setAvisoSaindo] = useState(false)
+  useEffect(() => {
+    if (avisoDePasse === null) return
+    setAvisoSaindo(false)
+    const sair = window.setTimeout(() => setAvisoSaindo(true), AVISO_DE_PASSE_MS - SAIDA_DO_AVISO_MS)
+    const fim = window.setTimeout(() => {
+      setAvisoSaindo(false)
+      dispensarAvisoDePasse()
+    }, AVISO_DE_PASSE_MS)
+    return () => {
+      window.clearTimeout(sair)
+      window.clearTimeout(fim)
+    }
+  }, [avisoDePasse, dispensarAvisoDePasse])
 
   // Estado do fim de turno.
   //
@@ -1518,6 +1562,8 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             emCombate={emCombate}
             onConfirmarCombate={handleConfirmarCombate}
             rejeitado={rejeitadoAtual}
+            onDivide={divide}
+            onOrder={order}
           />
         )
       case 'BUTTON_DOCK':
@@ -1605,6 +1651,11 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       ) : null}
 
       {notice !== null ? <NoticeBanner message={notice.message} onDismiss={dismissNotice} /> : null}
+      {/* Um recado por vez: o do motor (mana perdida) já explica o mesmo passe e
+          ganha. Com End Turn ou Auto-Pass ligado, passar foi pedido por você. */}
+      {avisoDePasse !== null && notice === null && !skipMode && !autoPass ? (
+        <AvisoDePasse saindo={avisoSaindo} />
+      ) : null}
 
       {connection === 'lost' ? (
         <ConexaoPerdida mensagem={error ?? MENSAGEM_CONEXAO_PERDIDA} onVoltarAoMenu={onVoltarAoMenu} />

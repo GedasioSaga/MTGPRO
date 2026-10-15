@@ -23,7 +23,7 @@ use mtg_core::view::{GameView, MatchEvent};
 use serde::{Deserialize, Serialize};
 
 use crate::human::Resposta;
-use crate::protocol::{ChoiceOption, DivisaoDeDanoDeCombate, ServerFrame};
+use crate::protocol::{ChoiceOption, DetalheDaPergunta, DivisaoDeDanoDeCombate, ServerFrame};
 
 /// Quantos nomes de carta desconhecida entram na mensagem da tela. O resto
 /// vira "e mais N": um baralho inteiro de nomes errados não pode virar uma
@@ -79,6 +79,10 @@ pub struct PerguntaPonte {
     /// painel de divisão do dano de combate. Vai ao `Choice` sem mudança.
     #[serde(default)]
     pub combat_damage: Option<DivisaoDeDanoDeCombate>,
+    /// Fase 3: `divide`, `order` ou `mana`, quando a pergunta tem painel
+    /// próprio na mesa. Vai ao `Choice` como veio.
+    #[serde(flatten)]
+    pub detalhe: DetalheDaPergunta,
 }
 
 /// O que a ponte informa ao ficar pronta. Tudo opcional menos o que o
@@ -146,6 +150,7 @@ impl QuadroPonte {
                 timeout_ms: p.timeout_ms,
                 kind: p.kind,
                 combat_damage: p.combat_damage,
+                detalhe: p.detalhe,
             }),
             QuadroPonte::Rejected { seq, message } => Some(ServerFrame::Rejected { seq, message }),
             QuadroPonte::Notice { player, message } => Some(ServerFrame::Notice { player, message }),
@@ -201,6 +206,10 @@ pub enum ComandoPonte {
     /// A divisão do dano de combate: `(bloqueador, dano)` e o que vai ao
     /// defensor. Quem confere a regra é a ponte (`DivisaoDeCombate.java`).
     AssignCombatDamage { seq: u64, assignments: Vec<(ObjectId, u32)>, to_defender: u32 },
+    /// Fase 3: a divisão da mesa, uma quantia por alvo de `divide.targets`.
+    Divide { seq: u64, amounts: Vec<u32> },
+    /// Fase 3: a ordem da mesa, índices de `order.items` por grupo.
+    Order { seq: u64, top: Vec<usize>, bottom: Vec<usize> },
 }
 
 impl From<Resposta> for ComandoPonte {
@@ -214,6 +223,8 @@ impl From<Resposta> for ComandoPonte {
             Resposta::DanoDeCombate { seq, assignments, to_defender } => {
                 ComandoPonte::AssignCombatDamage { seq, assignments, to_defender }
             }
+            Resposta::Divisao { seq, quantias } => ComandoPonte::Divide { seq, amounts: quantias },
+            Resposta::Ordem { seq, topo, fundo } => ComandoPonte::Order { seq, top: topo, bottom: fundo },
         }
     }
 }
@@ -454,11 +465,12 @@ mod tests {
             assert!(!p.options.is_empty(), "{nome}: sem opções");
             kinds.insert(p.kind.clone().unwrap());
             let default_index = p.default_index;
-            let Some(ServerFrame::Choice { seq, player, prompt, options, timeout_ms, kind, .. }) =
+            let Some(ServerFrame::Choice { seq, player, prompt, options, timeout_ms, kind, detalhe, .. }) =
                 QuadroPonte::Ask(p).para_frame(0)
             else {
                 panic!("{nome}: Ask não virou Choice");
             };
+            assert!(detalhe.e_vazio(), "{nome}: pergunta de sempre não ganha detalhe");
             assert_eq!(serde_json::json!(kind), bruto["kind"], "{nome}: o tipo vai à mesa");
             assert_eq!(serde_json::json!(seq), bruto["seq"], "{nome}");
             assert_eq!(serde_json::json!(player), bruto["player"], "{nome}");
