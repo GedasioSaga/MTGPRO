@@ -58,14 +58,14 @@ import {
   rotuloDaAcaoNaMao,
 } from './input/escolhaMultipla'
 import { useEscDaMesa } from './input/useEscDaMesa'
+import { cliqueNaCarta } from './input/acoesDaCarta'
+import { motivosIndisponiveis } from './panels/perguntasRicas'
 import {
-  abrir,
   alvosCandidatos,
   botoesDaPerguntaDeAlvo,
   cartasAcesas,
   escolher,
   modoAlvoDaPergunta,
-  opcoesComoFonte,
 } from './input/modoAlvo'
 import type { Efeito, ModoAlvo } from './input/modoAlvo'
 import {
@@ -965,31 +965,20 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         setMarcadaNaMao((atual) => (atual === card.id ? null : card.id))
         return
       }
-      if (options.length === 1) {
-        handleAnswer(options[0].index)
+      // Uma ação: responde. Ação com alvo: modo de alvo. Mais de uma ação que
+      // o clique não distingue (as duas "Gerar mana" do Cascading Cataracts):
+      // o cliente NUNCA escolhe sozinho — só abre/fecha o menu da carta.
+      // A regra inteira, com os casos, está em `input/acoesDaCarta.ts`.
+      const clique = cliqueNaCarta(card.id, options)
+      if (clique.tipo === 'responde') {
+        handleAnswer(clique.index)
         return
       }
-      // Mais de uma opção com esta carta como FONTE: é escolha de alvo, e é o
-      // caminho normal de uma mágica com alvo. `opcoesComoFonte` filtra as
-      // opções em que ela é alvo de outra coisa — sem isso, clicar numa
-      // criatura mirada por uma Bolt abriria o modo da Bolt.
-      const comoFonte = opcoesComoFonte(card.id, options)
-      if (comoFonte.length > 0) {
-        const efeito = abrir(card.id, comoFonte)
-        // O modo só serve quando há alvo para acender. Sem alvo (dois caminhos
-        // de conjurar a mesma carta, por exemplo) quem resolve é o menuzinho
-        // de desempate, que continua existindo exatamente para isso.
-        if (efeito.tipo === 'segue' && alvosCandidatos(efeito.modo).length > 0) {
-          setModoAlvo(efeito.modo)
-          return
-        }
-        if (efeito.tipo === 'responde') {
-          handleAnswer(efeito.index)
-          return
-        }
+      if (clique.tipo === 'alvo') {
+        setModoAlvo(clique.modo)
+        return
       }
-      // Mesma carta tocando mais de uma opção sem alvo que as distinga: o
-      // cliente NUNCA escolhe sozinho — só abre/fecha o menuzinho.
+      if (clique.tipo === 'nada') return
       setPickerCardId((current) => (current === card.id ? null : card.id))
     },
     [handleAnswer, modoAlvo, aplicarEfeito, modoCombate, perguntaDaMao],
@@ -1374,6 +1363,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     if (marcadaNaMao !== null) m.set(marcadaNaMao, 0)
     return m
   }, [choice, modoCombate, marcadaNaMao])
+  // Pagamento com fonte que não paga agora (o Leaden Myr com enjoo): a carta
+  // no campo aparece apagada, com o motivo (`PedidoDeMana.unavailable`).
+  const indisponiveis = useMemo(() => motivosIndisponiveis(choice), [choice])
 
   // Pergunta de escolher carta que está numa zona sem lugar na mesa
   // (cemitério, exílio, comando, grimório): a janela da zona abre sozinha.
@@ -1582,6 +1574,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
                 onCardChoice={handleCardChoice}
                 onFecharPicker={fecharPicker}
                 marcas={marcas}
+                indisponiveis={indisponiveis}
               />
             )}
           </AutoSize>

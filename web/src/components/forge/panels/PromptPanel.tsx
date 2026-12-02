@@ -36,7 +36,7 @@ import type { CardView, ChoiceFrame, ChoiceOption, ObjectId } from '../../../typ
 import { opcoesDoPainel, opcoesSemCartaClicavel, orfasDuranteOModoDeAlvo } from '../../../state/matchStore'
 import type { PanelProps, MatchState } from '../types'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
-import { contagemDaEscolha, textoDaContagem } from '../input/escolhaMultipla'
+import { botoesDaEscolha, contagemDaEscolha, textoDaContagem } from '../input/escolhaMultipla'
 import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
 import { SELETOR_CAMADA, SELETOR_CONTROLE, acaoDaTecla, atalhosDaLista, criarOrigemDoFoco } from './tecladoDoPrompt'
 import { PainelDeDivisao, PainelDeOrdem, PainelDePagamento } from './PerguntaRica'
@@ -44,6 +44,7 @@ import type { Ordem } from './perguntasRicas'
 import {
   ajustarDivisao,
   divisaoInicial,
+  ehDivisaoDeMana,
   motivoDaDivisao,
   moverPara,
   moverUmaCasa,
@@ -52,6 +53,7 @@ import {
   ordemMudou,
   painelDePagamento,
   respostaDaOrdem,
+  textoDoPagamento,
   trocarDeGrupo,
   tudoNoAlvo,
 } from './perguntasRicas'
@@ -166,6 +168,8 @@ export interface PromptPanelProps extends PanelProps {
 interface ModoRico {
   ok: string
   okDesligado: boolean
+  /** Por que o OK está desligado ("falta distribuir 2"), para a dica do botão. */
+  okMotivo?: string
   aoOk: () => void
   direita: string
   direitaDesligada: boolean
@@ -237,15 +241,19 @@ export function PromptPanel({
     if (choice === null) return null
     if (pedidoDivisao !== null && quantias !== null) {
       const padrao = divisaoInicial(pedidoDivisao)
+      const motivo = motivoDaDivisao(pedidoDivisao, quantias)
+      const deMana = ehDivisaoDeMana(pedidoDivisao)
       return {
-        ok: aguardando ? 'Enviando…' : 'Confirmar divisão',
-        okDesligado: aguardando || motivoDaDivisao(pedidoDivisao, quantias) !== null,
+        ok: aguardando ? 'Enviando…' : deMana ? 'Confirmar cores' : 'Confirmar divisão',
+        okDesligado: aguardando || motivo !== null,
+        okMotivo: motivo === null ? undefined : motivo.charAt(0).toUpperCase() + motivo.slice(1),
         aoOk: () => {
           setEnviadaSeq(choice.seq)
           onDivide?.(quantias)
         },
-        // Volta as quantias à divisão que o motor sugeriu; quem confirma é o OK.
-        direita: 'Distribuição padrão',
+        // Volta as quantias à divisão inicial; quem confirma é o OK. Na de
+        // mana a inicial é vazia (`divisaoInicial`), então o botão limpa.
+        direita: deMana ? 'Limpar' : 'Distribuição padrão',
         direitaDesligada: quantias.every((q, i) => q === padrao[i]),
         aoDireita: () => setDivisaoMontada(null),
         lista: [],
@@ -337,9 +345,20 @@ export function PromptPanel({
   const todasAsOrfas: ChoiceOption[] = opcoesSemCartaClicavel(choice, passOption, zonaDaCarta)
   const orfas: ChoiceOption[] = alvoDe !== null ? orfasDuranteOModoDeAlvo(todasAsOrfas) : todasAsOrfas
 
+  // Escolher várias (pickMany com a faixa do frame, ou com "Concluir"): o
+  // botão grande é o "Concluir" e só acende com o mínimo alcançado — antes ele
+  // era a primeira opção sem carta, que podia ser um item da lista ou
+  // "Escolher automaticamente". "Cancelar" vai ao da direita; o resto, à
+  // lista. Só fora dos modos que já mandam nos botões (pergunta rica, alvo,
+  // combate, carta que sai da mão).
+  const escolha =
+    rico === null && alvoDe === null && emCombate === null && confirmarNaMao === null
+      ? botoesDaEscolha(choice, panelOptions)
+      : null
+
   // Binário puro: exatamente duas opções, nenhuma delas "passar" — cabem
   // inteiras nos dois botões principais (ex.: mulligan "Ficar"/"Mulligar").
-  const isBinary = passOption === null && panelOptions.length === 2
+  const isBinary = escolha === null && passOption === null && panelOptions.length === 2
   // OK É O BOTÃO DE SEGUIR EM FRENTE.
   //
   // Antes ele era a primeira opção que NÃO fosse passar, e quando a única
@@ -353,11 +372,16 @@ export function PromptPanel({
   // O botão da direita só é uma segunda opção quando a decisão é binária pura
   // (Ficar/Mulligan). Fora disso ele é "End Turn", que NÃO responde a pergunta:
   // ele liga o modo de pular, via `onRequestEndTurn`.
-  const cancelOption = isBinary ? panelOptions[1] : null
-  const mostraEndTurn = !isBinary && passOption !== null
+  const cancelOption = escolha !== null ? escolha.cancelar : isBinary ? panelOptions[1] : null
+  const mostraEndTurn = cancelOption === null && !isBinary && passOption !== null
   // "Muitas opções" (escolher cor, ordenar bloqueadores): sobra pra lista
   // rolável ACIMA dos botões — nunca um painel cobrindo a mesa.
-  const listaComum = !isBinary && panelOptions.length > 1 ? [...panelOptions, ...orfas] : orfas
+  const listaComum =
+    escolha !== null
+      ? [...escolha.lista, ...orfas]
+      : !isBinary && panelOptions.length > 1
+        ? [...panelOptions, ...orfas]
+        : orfas
   // Pergunta rica: a lista é a do painel dela (no pagamento, as fontes), ou nenhuma.
   const listOptions = rico !== null ? rico.lista : listaComum
 
@@ -404,9 +428,11 @@ export function PromptPanel({
       ? (okDoAlvo?.label ?? 'OK')
       : naMao !== null
         ? naMao.rotulo
-        : okEhPassar
-          ? 'OK'
-          : (okOption?.label ?? 'OK')
+        : escolha !== null
+          ? escolha.rotulo
+          : okEhPassar
+            ? 'OK'
+            : (okOption?.label ?? 'OK')
   // A opção de passar usa o rótulo Forge (End Turn/Cancel) que `ForgeMatch`
   // decide; qualquer outra decisão binária usa o texto que o servidor mandou
   // para ELA, que é mais específico que um "Cancel" genérico.
@@ -449,7 +475,9 @@ export function PromptPanel({
           ? okDoAlvo === null
           : naMao !== null
             ? naMao.index === null
-            : okOption === null
+            : escolha !== null
+              ? escolha.ok === null
+              : okOption === null
   // Combate: nenhum botão de saída — a pergunta só fecha respondida (ou pelo
   // cardápio de texto que continua na lista abaixo, ou por "Confirmar").
   const cancelDisabled =
@@ -478,6 +506,10 @@ export function PromptPanel({
     }
     if (naMao !== null) {
       if (naMao.index !== null) onAnswer(naMao.index)
+      return
+    }
+    if (escolha !== null) {
+      if (escolha.ok !== null) onAnswer(escolha.ok.index)
       return
     }
     if (okOption !== null) onAnswer(okOption.index)
@@ -682,7 +714,12 @@ export function PromptPanel({
             anotação do servidor ("(mana: verde)", "(123)"), não lembrete. */}
         {choice !== null ? (
           <p className={classeDaPergunta}>
-            <TextoComSimbolos texto={choice.prompt} lembretes={false} />
+            {/* No pagamento, sem o "(não paga: ...)" que a ponte cola no texto:
+                o painel já lista cada fonte indisponível com o motivo. */}
+            <TextoComSimbolos
+              texto={choice.mana !== undefined ? textoDoPagamento(choice.prompt, choice.mana) : choice.prompt}
+              lembretes={false}
+            />
           </p>
         ) : view.prompt !== null ? (
           <p className={classeDaPergunta}>
@@ -822,7 +859,11 @@ export function PromptPanel({
         <PromptButton
           label={expirou ? "Tempo esgotado" : okLabel}
           tone={naMao !== null ? 'perigo' : 'primary'}
-          motivo={naMao !== null && naMao.index === null ? 'Clique numa carta da mão para marcar' : undefined}
+          motivo={
+            naMao !== null && naMao.index === null
+              ? 'Clique numa carta da mão para marcar'
+              : (escolha?.motivo ?? rico?.okMotivo ?? undefined)
+          }
           onClick={handleOk}
           /* `expirou` desliga os dois botoes: passado o prazo a reserva ja
              decidiu no servidor e esta pergunta fechou la. Deixar clicavel

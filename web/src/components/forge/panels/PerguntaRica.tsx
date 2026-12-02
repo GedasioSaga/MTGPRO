@@ -20,9 +20,10 @@ import type { DragEvent, KeyboardEvent, ReactElement } from 'react'
 import { clsx } from 'clsx'
 import type { CardView, ChoiceOption, PedidoDeDivisao, PedidoDeOrdem } from '../../../types/protocol'
 import { useCardArtUrl } from '../../card/artLookup'
+import { ManaCost } from '../../card/ManaCost'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
-import type { GrupoDeFontes, Ordem, PainelDePagamento as Pagamento, Posicao } from './perguntasRicas'
-import { itemEm, motivoDaDivisao, restanteDaDivisao } from './perguntasRicas'
+import type { GrupoDeFontes, GrupoIndisponivel, Ordem, PainelDePagamento as Pagamento, Posicao } from './perguntasRicas'
+import { corDoAlvo, ehDivisaoDeMana, itemEm, manaDaDivisao, motivoDaDivisao, restanteDaDivisao } from './perguntasRicas'
 import './perguntasRicas.css'
 
 /** A arte pequena da carta (ou a inicial, sem arte). */
@@ -68,15 +69,37 @@ export function PainelDeDivisao({ pedido, quantias, cartaDe, onAjustar, onTudo, 
     onAjustar(alvo, delta)
   }
 
+  // Mana em qualquer combinação de cores (Cascading Cataracts): cada alvo é
+  // uma cor. O símbolo grande no lugar da miniatura, o nome da cor por extenso,
+  // um "Tudo" por linha e a prévia do que vai para o pool.
+  const deMana = ehDivisaoDeMana(pedido)
+  const previa = deMana ? manaDaDivisao(pedido, quantias) : ''
+
   return (
     <div className="perguntaRica">
       <p className={clsx('perguntaRica__total', `perguntaRica__total--${estado}`)} role="status">
         {estado === 'fechou'
-          ? `${pedido.total} de ${pedido.unit} distribuídos`
+          ? deMana
+            ? `${pedido.total} mana escolhidas`
+            : `${pedido.total} de ${pedido.unit} distribuídos`
           : estado === 'passou'
             ? `Passou ${-resta} do total de ${pedido.total}`
-            : `Falta distribuir ${resta} de ${pedido.total}`}
+            : deMana
+              ? `Escolha as cores: falta ${resta} de ${pedido.total}`
+              : `Falta distribuir ${resta} de ${pedido.total}`}
       </p>
+      {deMana ? (
+        <p className="perguntaRica__previa" aria-live="polite">
+          {previa === '' ? (
+            <span className="perguntaRica__previaVazia">Nenhuma cor escolhida ainda</span>
+          ) : (
+            <>
+              <span className="perguntaRica__previaRotulo">Vai para o pool</span>
+              <ManaCost cost={previa} size="15px" />
+            </>
+          )}
+        </p>
+      ) : null}
       <ul className="perguntaRica__lista" aria-label={`Dividir ${pedido.total} de ${pedido.unit}`}>
         {pedido.targets.map((alvo, i) => {
           const q = quantias[i] ?? 0
@@ -84,16 +107,22 @@ export function PainelDeDivisao({ pedido, quantias, cartaDe, onAjustar, onTudo, 
           const carta = id === undefined ? null : cartaDe(id)
           const podeMenos = q > pedido.min
           const podeMais = q < alvo.max && resta > 0
+          const cor = deMana ? corDoAlvo(alvo.label) : null
+          const nome = cor !== null && cor.nome !== '' ? cor.nome : alvo.label
           return (
             <li
               key={`${i}-${alvo.label}`}
-              className="perguntaRica__linha"
+              className={clsx('perguntaRica__linha', cor !== null && q > 0 && 'perguntaRica__linha--comMana')}
               tabIndex={0}
-              aria-label={`${alvo.label}: ${q}`}
+              aria-label={`${nome}: ${q}`}
               onKeyDown={(e) => aoTeclar(e, i)}
               onMouseEnter={() => onFocus(carta)}
             >
-              {alvo.players.length > 0 ? (
+              {cor !== null ? (
+                <span className="perguntaRica__cor" aria-hidden="true">
+                  <ManaCost cost={cor.simbolo} size="20px" />
+                </span>
+              ) : alvo.players.length > 0 ? (
                 <span className="perguntaRica__mini perguntaRica__mini--jogador" aria-hidden="true">
                   {alvo.label.charAt(0)}
                 </span>
@@ -101,13 +130,25 @@ export function PainelDeDivisao({ pedido, quantias, cartaDe, onAjustar, onTudo, 
                 <Miniatura card={carta} rotulo={alvo.label} />
               )}
               <span className="perguntaRica__nome">
-                <TextoComSimbolos texto={alvo.label} lembretes={false} />
+                {cor !== null ? nome : <TextoComSimbolos texto={alvo.label} lembretes={false} />}
               </span>
+              {cor !== null ? (
+                <button
+                  type="button"
+                  className="perguntaRica__grupo-btn"
+                  aria-label={`Todo o resto em ${nome}`}
+                  title={`Todo o resto em ${nome}`}
+                  disabled={!podeMais}
+                  onClick={() => onTudo(i)}
+                >
+                  Tudo
+                </button>
+              ) : null}
               <span className="perguntaRica__passo">
                 <button
                   type="button"
                   className="perguntaRica__mini-btn"
-                  aria-label={`Menos em ${alvo.label}`}
+                  aria-label={`Menos em ${nome}`}
                   disabled={!podeMenos}
                   onClick={() => onAjustar(i, -1)}
                 >
@@ -119,7 +160,7 @@ export function PainelDeDivisao({ pedido, quantias, cartaDe, onAjustar, onTudo, 
                 <button
                   type="button"
                   className="perguntaRica__mini-btn"
-                  aria-label={`Mais em ${alvo.label}`}
+                  aria-label={`Mais em ${nome}`}
                   disabled={!podeMais}
                   onClick={() => onAjustar(i, 1)}
                   // Duplo clique: o que sobra vai todo para este alvo.
@@ -134,7 +175,9 @@ export function PainelDeDivisao({ pedido, quantias, cartaDe, onAjustar, onTudo, 
       </ul>
       <p className="perguntaRica__dica">
         {pedido.min > 0 ? `Cada alvo recebe pelo menos ${pedido.min}. ` : ''}
-        ← → ajustam o alvo com foco · Enter confirma
+        {deMana
+          ? `← → ajustam a cor com foco · Enter confirma quando somar ${pedido.total}`
+          : '← → ajustam o alvo com foco · Enter confirma'}
       </p>
     </div>
   )
@@ -356,6 +399,37 @@ export function PainelDeOrdem({ pedido, ordem, onMover, onSoltar, onTrocarGrupo,
 // Pagar com o modo manual
 // ---------------------------------------------------------------------------
 
+/**
+ * Uma fonte que não paga agora (o Leaden Myr com enjoo): apagada, sem botão —
+ * a ponte não oferece opção para ela, e um botão que não faz nada é o defeito
+ * que isto conserta. O motivo, por extenso, embaixo do nome.
+ */
+function FonteIndisponivel({
+  grupo,
+  cartaDe,
+  onFocus,
+}: {
+  grupo: GrupoIndisponivel
+  cartaDe: (id: number) => CardView | null
+  onFocus: (card: CardView | null) => void
+}): ReactElement {
+  const id = grupo.cartas[0]
+  const carta = id === undefined ? null : cartaDe(id)
+  const motivo = grupo.motivo.charAt(0).toUpperCase() + grupo.motivo.slice(1)
+  return (
+    <li className="perguntaRica__indisponivel" onMouseEnter={() => onFocus(carta)}>
+      {carta !== null ? <Miniatura card={carta} rotulo={grupo.nome} /> : null}
+      <span className="perguntaRica__indisponivelTexto">
+        <span className="perguntaRica__indisponivelNome">
+          {grupo.nome}
+          {grupo.cartas.length > 1 ? <span className="perguntaRica__conta"> ×{grupo.cartas.length}</span> : null}
+        </span>
+        <span className="perguntaRica__indisponivelMotivo">{motivo}</span>
+      </span>
+    </li>
+  )
+}
+
 export interface PainelDePagamentoProps {
   pagamento: Pagamento
   /** Número de atalho (1..9) de cada índice da lista, como o teclado do prompt usa. */
@@ -395,6 +469,22 @@ export function PainelDePagamento({ pagamento, atalhoDe, onPagar, cartaDe, onFoc
       <p className="perguntaRica__total perguntaRica__total--falta">
         Falta pagar <TextoComSimbolos texto={pagamento.falta} lembretes={false} />
       </p>
+      {/* Logo abaixo do que falta, antes das fontes: a célula do prompt é
+          baixa, e depois de cinco fontes esta seção ficava abaixo da dobra —
+          justo a resposta para "por que o Myr não vira?". */}
+      {pagamento.indisponiveis.length > 0 ? (
+        <section className="perguntaRica__grupo" aria-label="Fontes que não pagam agora">
+          <h3 className="perguntaRica__grupoTitulo">Não pagam agora</h3>
+          <ul className="perguntaRica__lista">
+            {pagamento.indisponiveis.map((g) => (
+              <FonteIndisponivel key={`${g.nome}|${g.motivo}`} grupo={g} cartaDe={cartaDe} onFocus={onFocus} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {/* Com a seção de cima, as que pagam ganham título: sem ele a lista
+          parecia continuação das que não pagam. */}
+      {pagamento.indisponiveis.length > 0 ? <h3 className="perguntaRica__grupoTitulo">Pagam</h3> : null}
       {pagamento.fontes.length + pagamento.pool.length > 0 || pagamento.vida !== null ? (
         <ul className="perguntaRica__lista" aria-label="Fontes de mana">
           {pagamento.fontes.map((g) => linha(g.opcoes[0], g.nome, g.opcoes.length, cartaDaFonte(g)))}
@@ -405,7 +495,8 @@ export function PainelDePagamento({ pagamento, atalhoDe, onPagar, cartaDe, onFoc
         <p className="perguntaRica__dica">Nenhuma fonte desvirada paga o que falta.</p>
       )}
       <p className="perguntaRica__dica">
-        Clique numa fonte (aqui ou na mesa) para pagar à mão; fonte de várias cores pergunta a cor. Enter paga no automático.
+        Clique numa fonte (aqui ou na mesa) para pagar à mão; fonte de várias cores pergunta a cor.
+        {pagamento.auto !== null ? ' Enter paga no automático.' : ''}
       </p>
     </div>
   )

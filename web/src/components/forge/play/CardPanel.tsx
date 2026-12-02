@@ -25,6 +25,7 @@ import { useMovimentoReduzido } from '../../../design/moderno'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
 import { soltarFocoDe } from '../focusStore'
 import { DURACAO_MESA_S, EASE_MESA, transformDaVaga } from '../movimentoMesa'
+import { seloDaIndisponivel } from '../panels/perguntasRicas'
 import { CardFace } from './CardFace'
 import { MenuDeDesempate } from './MenuDeDesempate'
 import { desenhaPalavrasChave } from './trilhoDePalavras'
@@ -61,6 +62,12 @@ export interface CardPanelProps {
   onFecharPicker?: () => void
   /** Já escolhida na pergunta em aberto: 0 = check, n = ordem (`escolhaMultipla.ts`). */
   marca?: number
+  /**
+   * Fonte de mana que não paga no pagamento em aberto, com o motivo
+   * (`PedidoDeMana.unavailable`): a carta aparece apagada, com o selo "não
+   * paga" e o motivo na dica. `undefined` fora disso.
+   */
+  indisponivel?: string
 }
 
 /** Fecho que não fecha nada: o padrão quando o dono não passa `onFecharPicker`. */
@@ -85,6 +92,7 @@ function CardPanelComponent({
   onFocus,
   onFecharPicker = semFechar,
   marca,
+  indisponivel,
 }: CardPanelProps): ReactElement {
   // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
   const reduceMotion = useMovimentoReduzido()
@@ -150,7 +158,11 @@ function CardPanelComponent({
   return (
     <motion.div
       ref={slotRef}
-      className={clsx('forgePlaySlot', hospedeiro !== null && 'forgePlaySlot--anexo')}
+      className={clsx(
+        'forgePlaySlot',
+        hospedeiro !== null && 'forgePlaySlot--anexo',
+        indisponivel !== undefined && 'forgePlaySlot--indisponivel',
+      )}
       data-card-id={card.id}
       // `camada` vem do empacotador: numa pilha comum é a mesma conta de
       // antes (`stackSize - stackIndex`); num hospedeiro, ele pinta acima da
@@ -163,7 +175,7 @@ function CardPanelComponent({
       // descrevendo a carta em si (`describe()`). O `title` de dica de
       // clique fica aqui, no wrapper, que é o que a tarefa pede: hover
       // mostra o rótulo da opção em vez do jogador ter que adivinhar.
-      title={pickTitle}
+      title={pickTitle ?? (indisponivel === undefined ? undefined : `Não paga agora: ${indisponivel}`)}
       onPointerEnter={handleFocusEnter}
       onPointerLeave={handleFocusLeave}
       // Chega com escala reduzida e uma leve subida a partir da PRÓPRIA vaga
@@ -213,6 +225,12 @@ function CardPanelComponent({
           aria-hidden="true"
         >
           ×{stackSize}
+        </span>
+      ) : null}
+      {indisponivel !== undefined ? (
+        // Mesma régua do selo de pilha: a letra acompanha a largura da carta.
+        <span className="forgePlaySlot__indisponivel" style={{ fontSize: Math.min(11, Math.max(8, rect.w / 5.5)) }}>
+          {seloDaIndisponivel(indisponivel)}
         </span>
       ) : null}
       {showPicker ? (
@@ -268,6 +286,7 @@ function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps
     anterior.choiceOptions === proximo.choiceOptions &&
     anterior.pickerOpen === proximo.pickerOpen &&
     anterior.marca === proximo.marca &&
+    anterior.indisponivel === proximo.indisponivel &&
     anterior.onCardChoice === proximo.onCardChoice &&
     anterior.onFocus === proximo.onFocus &&
     anterior.onFecharPicker === proximo.onFecharPicker

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { CardView, ChoiceFrame, ChoiceOption } from '../../../types/protocol.ts'
 import {
+  botoesDaEscolha,
   contagemDaEscolha,
   gruposDaPergunta,
   marcasDaPergunta,
@@ -43,7 +45,7 @@ test('pickMany: "Desmarcar X" marca com check, e o contador sai do texto', () =>
   ])
   assert.deepEqual([...marcasDaPergunta(choice)], [[1, 0], [2, 0]])
   const contagem = contagemDaEscolha(choice)
-  assert.deepEqual(contagem, { escolhidas: 2, total: 3 })
+  assert.deepEqual(contagem, { escolhidas: 2, total: 3, minimo: null })
   assert.equal(textoDaContagem(contagem!), 'Escolhidas 2 de 3')
   assert.deepEqual(opcoesDoRodape(choice).map((o) => o.label), ['Concluir (2 selecionados)', 'Cancelar'])
 })
@@ -65,6 +67,115 @@ test('pergunta de uma escolha so nao tem contador', () => {
   assert.equal(totalDoTexto(['Devolver C1 ao fundo (1 de 2)']), 2)
   assert.equal(totalDoTexto(['Descartar 2 carta(s)']), 2)
   assert.equal(totalDoTexto(['Choose target creature card in a graveyard']), null)
+})
+
+function comFaixa(choice: ChoiceFrame, min: number | undefined, max: number | undefined): ChoiceFrame {
+  return { ...choice, ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) }
+}
+
+test('faixa do frame: o max vence o texto, e vale sem número nenhum no texto', () => {
+  // O texto diz 3, o frame diz 2: quem sabe a faixa é a ponte.
+  const choice = comFaixa(
+    pergunta('pickMany', 'Escolha até 3 criaturas', [opcao(0, 'Desmarcar C1', [1]), opcao(1, 'C2', [2]), opcao(2, 'Concluir (1 selecionados)')]),
+    1,
+    2,
+  )
+  assert.deepEqual(contagemDaEscolha(choice), { escolhidas: 1, total: 2, minimo: 1 })
+  assert.equal(textoDaContagem(contagemDaEscolha(choice)!), 'Escolhidas 1 de 2')
+  // Sem número no texto e nada marcado ainda: antes não havia contador.
+  const semNumero = comFaixa(pergunta('pickMany', 'Choose cards to exile', [opcao(0, 'C1', [1]), opcao(1, 'C2', [2])]), 1, 2)
+  assert.equal(textoDaContagem(contagemDaEscolha(semNumero)!), 'Escolhidas 0 de 2 · mínimo 1')
+  // Só o mínimo: sem "de N", mas é pergunta de várias.
+  const soMin = comFaixa(pergunta('pickMany', 'Choose cards', [opcao(0, 'C1', [1])]), 2, undefined)
+  assert.equal(textoDaContagem(contagemDaEscolha(soMin)!), '0 escolhidas · mínimo 2')
+  // Faixa exata (N..N): o mínimo não se repete.
+  const exata = comFaixa(pergunta('pickMany', 'Mão nova', [opcao(0, 'C1', [1])]), 2, 2)
+  assert.equal(textoDaContagem(contagemDaEscolha(exata)!), 'Escolhidas 0 de 2')
+})
+
+test('faixa do frame: o quadro do contrato (pickMany de 1 a 2)', () => {
+  const url = new URL(
+    '../../../../../tools/forge-ponte/src/test/resources/contrato/quadro-ask-escolher-varios-faixa.json',
+    import.meta.url,
+  )
+  // `as`: JSON.parse devolve `any`; a forma é a do quadro do contrato, que o Rust
+  // confere campo a campo — se ela mudar, os asserts caem.
+  const choice = { ...(JSON.parse(readFileSync(url, 'utf8')) as ChoiceFrame), type: 'choice' as const }
+  assert.deepEqual(contagemDaEscolha(choice), { escolhidas: 1, total: 2, minimo: 1 })
+  assert.equal(textoDaContagem(contagemDaEscolha(choice)!), 'Escolhidas 1 de 2')
+  assert.equal(botoesDaEscolha(choice, opcoesDoRodape(choice))!.ok?.label, 'Concluir (1 selecionados)')
+})
+
+test('faixa do frame: 0 é valor válido, e lixo cai no recuo do texto', () => {
+  const zero = comFaixa(pergunta('pickMany', 'Escolha até 3', [opcao(0, 'C1', [1]), opcao(1, 'Concluir (0 selecionados)')]), 0, 0)
+  assert.deepEqual(contagemDaEscolha(zero), { escolhidas: 0, total: 0, minimo: 0 })
+  const lixo = comFaixa(pergunta('pickMany', 'Escolha até 3', [opcao(0, 'Desmarcar C1', [1])]), -1, 1.5)
+  assert.deepEqual(contagemDaEscolha(lixo), { escolhidas: 1, total: 3, minimo: null })
+})
+
+test('escolhidas: o número do "Concluir" vence as opções dobradas por rótulo', () => {
+  // Duas Forests marcadas viram UMA opção "Manter Forest na mão" na ponte.
+  const choice = comFaixa(
+    pergunta('pickMany', 'Mão nova: devolva 2 cartas', [
+      opcao(0, 'Manter Forest na mão', [5]),
+      opcao(1, 'Concluir (2 selecionados)'),
+      opcao(2, 'Escolher automaticamente'),
+    ]),
+    2,
+    2,
+  )
+  assert.equal(contagemDaEscolha(choice)!.escolhidas, 2)
+})
+
+test('botões da escolha: confirmar só acende com o mínimo, Cancelar vai à direita', () => {
+  const abaixo = comFaixa(
+    pergunta('pickMany', 'Choose cards', [opcao(0, 'C1', [1]), opcao(1, 'C2', [2]), opcao(2, 'Escolher automaticamente'), opcao(3, 'Cancelar')]),
+    1,
+    2,
+  )
+  const semCartaAbaixo = opcoesDoRodape(abaixo)
+  const b1 = botoesDaEscolha(abaixo, semCartaAbaixo)!
+  assert.equal(b1.ok, null)
+  assert.equal(b1.rotulo, 'Escolha mais 1')
+  assert.equal(b1.motivo, 'Escolha pelo menos 1')
+  assert.equal(b1.cancelar?.label, 'Cancelar')
+  assert.deepEqual(b1.lista.map((o) => o.label), ['Escolher automaticamente'])
+
+  const pronta = comFaixa(
+    pergunta('pickMany', 'Choose cards', [opcao(0, 'Desmarcar C1', [1]), opcao(1, 'C2', [2]), opcao(2, 'Concluir (1 selecionados)')]),
+    1,
+    2,
+  )
+  const b2 = botoesDaEscolha(pronta, opcoesDoRodape(pronta))!
+  assert.equal(b2.ok?.index, 2)
+  assert.equal(b2.rotulo, 'Concluir (1 selecionados)')
+  assert.equal(b2.motivo, null)
+  assert.deepEqual(b2.lista, [])
+
+  // Mesmo com "Concluir" na lista, abaixo do mínimo o botão não confirma.
+  const incoerente = comFaixa(pergunta('pickMany', 'x', [opcao(0, 'C1', [1]), opcao(1, 'Concluir (0 selecionados)')]), 1, 1)
+  assert.equal(botoesDaEscolha(incoerente, opcoesDoRodape(incoerente))!.ok, null)
+})
+
+test('botões da escolha: sem faixa e sem "Concluir", o Prompt segue como antes', () => {
+  // Itens de texto marcados, sem Concluir nem faixa: nada a confirmar.
+  const choice = pergunta('pickMany', 'Escolha', [opcao(0, 'Desmarcar Branco'), opcao(1, 'Azul')])
+  assert.equal(botoesDaEscolha(choice, opcoesDoRodape(choice)), null)
+  assert.equal(botoesDaEscolha(pergunta('pickOne', 'Escolha', [opcao(0, 'A'), opcao(1, 'B')]), []), null)
+  // Faixa sem mínimo, com Concluir: confirma direto.
+  const semMin = comFaixa(pergunta('pickMany', 'x', [opcao(0, 'C1', [1]), opcao(1, 'Concluir (0 selecionados)')]), undefined, 2)
+  assert.equal(botoesDaEscolha(semMin, opcoesDoRodape(semMin))!.ok?.index, 1)
+})
+
+test('tirar da mão: o max do frame diz quantas, sem precisar do texto', () => {
+  const choice = comFaixa(
+    pergunta('pickMany', 'Discard cards', [opcao(0, 'C1', [1]), opcao(1, 'C2', [2]), opcao(2, 'C3', [3])]),
+    2,
+    2,
+  )
+  const p = perguntaTiraDaMao(choice, [1, 2, 3])!
+  assert.equal(p.total, 2)
+  assert.equal(textoDaFaixa(p), 'Escolha 2 cartas para DESCARTAR')
 })
 
 function mesa(): MesaDaEscolha {

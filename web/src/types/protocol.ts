@@ -600,6 +600,14 @@ export interface ChoiceFrame {
   order?: PedidoDeOrdem
   /** Pagar mana com o modo manual (`kind: 'payMana'`, motor do Forge). Resposta: índice, como sempre. */
   mana?: PedidoDeMana
+  /**
+   * Só na pergunta de escolher várias (`kind: 'pickMany'`, motor do Forge):
+   * quantos itens a resposta pode ter no mínimo e no máximo, para a mesa
+   * mostrar "Escolhidas X de N" (`escolhaMultipla.ts`). Cada um é opcional
+   * — ausente quando a ponte não sabe a faixa —, e 0 é valor válido.
+   */
+  min?: number
+  max?: number
 }
 
 /** Um bloqueador da divisão de dano: id do `view`, nome e o letal que falta nele. */
@@ -698,6 +706,22 @@ export interface PedidoDeMana {
   pool: number[]
   /** Pagar 2 de vida por um símbolo phyrexiano. */
   life: number | null
+  /**
+   * Fontes de mana que NÃO pagam agora, e por quê (hoje: criatura com enjoo
+   * de invocação). Não têm opção no cardápio: servem só para a mesa dizer o
+   * motivo em vez de a carta ficar calada. Só vem quando há alguma.
+   */
+  unavailable?: FonteIndisponivel[]
+}
+
+/** Uma fonte de mana que não paga agora (`protocol.rs::FonteIndisponivel`). */
+export interface FonteIndisponivel {
+  /** O nome da carta. */
+  label: string
+  /** A carta, em ids do `view`, como nas opções. */
+  objects: ObjectId[]
+  /** O motivo, já em português ("entrou neste turno (enjoo de invocação)..."). */
+  reason: string
 }
 
 /**

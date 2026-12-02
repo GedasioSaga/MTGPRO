@@ -50,6 +50,15 @@ if (FIXTURE !== null) {
     respostas.push(index)
     useMatchStore.setState({ choice: null, choiceRecebidaEm: null })
   }
+  // A divisão (`choice.divide`) não passa por `answerChoice`: vai por `divide`
+  // e, sem motor, ficaria aberta para sempre. Anotada à parte, mesma ideia.
+  const divisoes: number[][] = []
+  // `window` não declara o campo de conferência; mesmo padrão das linhas acima.
+  ;(window as unknown as { __DIVISOES_DA_FIXTURE__: number[][] }).__DIVISOES_DA_FIXTURE__ = divisoes
+  const dividir = (amounts: readonly number[]): void => {
+    divisoes.push([...amounts])
+    useMatchStore.setState({ choice: null, choiceRecebidaEm: null })
+  }
   const aplicar = (): void =>
     useMatchStore.setState({
       view: mesa,
@@ -66,7 +75,7 @@ if (FIXTURE !== null) {
       turnsPlayed: mesa.turn,
       ...(pergunta === null
         ? {}
-        : { choice: pergunta, choiceRecebidaEm: Date.now(), answerChoice: responder }),
+        : { choice: pergunta, choiceRecebidaEm: Date.now(), answerChoice: responder, divide: dividir }),
     })
   aplicar()
 

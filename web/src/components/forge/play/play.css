@@ -634,7 +634,27 @@
   }
 }
 
+/* O nome da carta, em cima: os itens embaixo dizem só a ação. */
+.forgePlayPicker__titulo {
+  margin: 0;
+  padding: 4px 12px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mod-texto-suave);
+  white-space: nowrap;
+}
+
+/* Ação em cima, habilidade embaixo: as duas "Gerar mana" do Cascading
+   Cataracts só se distinguem pela segunda linha, e ela pode ser longa —
+   quebra dentro do teto em vez de esticar o menu pela mesa. */
 .forgePlayPicker__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  max-width: min(320px, calc(100vw - 16px));
   min-height: 30px;
   padding: 6px 12px;
   border: 0;
@@ -645,16 +665,80 @@
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.forgePlayPicker__acao {
+  font-weight: 600;
   white-space: nowrap;
 }
 
-.forgePlayPicker__item:hover,
+.forgePlayPicker__detalhe {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--mod-texto-apoio);
+}
+
+.forgePlayPicker__item:active {
+  transform: scale(0.97);
+}
+
 .forgePlayPicker__item:focus-visible {
+  outline: none;
   background: var(--mod-vidro-hover);
   color: var(--mod-texto-forte);
+  box-shadow: inset 0 0 0 1px var(--mod-ciano-borda);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .forgePlayPicker__item:hover {
+    background: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
+}
+
+.forgePlayPicker__item:hover .forgePlayPicker__detalhe,
+.forgePlayPicker__item:focus-visible .forgePlayPicker__detalhe {
+  color: var(--mod-texto);
+}
+
+/*
+ * Fonte de mana que não paga agora (`PedidoDeMana.unavailable`: o Leaden Myr
+ * que entrou neste turno). Apagada e com o motivo, em vez de parecer uma
+ * fonte comum que ignora o clique — o relato de 02/12/2026 era exatamente
+ * "não consegui virar os Myr". Estático: só cor, nada que se mexa.
+ */
+.forgePlaySlot--indisponivel .forgePlayCardFace {
+  filter: grayscale(0.75) brightness(0.62);
+}
+
+.forgePlaySlot__indisponivel {
+  position: absolute;
+  left: 50%;
+  bottom: 6%;
+  z-index: 2;
+  max-width: 92%;
+  padding: 1px 0.55em;
+  overflow: hidden;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: 999px;
+  background: var(--mesa-popover);
+  color: var(--mod-texto-forte);
+  /* O tamanho vem inline, pela largura da carta (`CardPanel.tsx`). */
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .forgePlayPicker__item {
+    transition: none;
+  }
+
   .forgePlayable::after {
     animation: none;
   }

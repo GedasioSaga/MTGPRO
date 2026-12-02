@@ -10,8 +10,9 @@
  * cada clique, e o item já marcado volta com outro rótulo — "Desmarcar X"
  * (`GuiPonte.escolherVarios`, `Entradas.selecao`), "Remover alvo: X"
  * (`Entradas.alvos`), "Manter X na mão" (mulligan de Londres). É esse rótulo,
- * com os `objects` da opção, que diz o que está marcado. O total ("de 3") não
- * vem estruturado; sai do texto quando ele traz um número, senão fica de fora.
+ * com os `objects` da opção, que diz o que está marcado. O total ("de 3") vem
+ * no `max` do frame quando a ponte sabe a faixa (`ChoiceFrame.min`/`max`,
+ * desde 02/12/2026); sem ele, sai do texto quando o texto traz um número.
  *
  * Funções puras, sem React: entra pergunta e mesa, sai dado.
  */
@@ -24,6 +25,17 @@ export type MarcasDeEscolha = Map<ObjectId, number>
 const PREFIXO_DE_ALVO_MARCADO = /^remover alvo\s*:/i
 const PREFIXO_DE_ITEM_MARCADO = /^(desmarcar|manter)\s/i
 const BOTAO_DE_CONCLUIR = /^concluir\b/i
+const BOTAO_DE_CANCELAR = /^cancel(ar)?\b/i
+
+/** Inteiro >= 0 do frame, ou `null` (ausente, ou lixo que não é contagem). */
+function contagemDoFrame(n: number | undefined): number | null {
+  return n !== undefined && Number.isInteger(n) && n >= 0 ? n : null
+}
+
+/** A faixa que o frame traz (`ChoiceFrame.min`/`max`); cada ponta pode faltar. */
+export function faixaDaPergunta(choice: ChoiceFrame): { min: number | null; max: number | null } {
+  return { min: contagemDoFrame(choice.min), max: contagemDoFrame(choice.max) }
+}
 
 function alvoMarcado(opcao: ChoiceOption): boolean {
   return PREFIXO_DE_ALVO_MARCADO.test(opcao.label.trim())
@@ -53,9 +65,15 @@ export function marcasDaPergunta(choice: ChoiceFrame | null): MarcasDeEscolha {
   return marcas
 }
 
-/** Pergunta de várias escolhas: já tem algo marcado, ou oferece "Concluir". */
+/**
+ * Pergunta de várias escolhas: o frame traz a faixa, já tem algo marcado, ou
+ * oferece "Concluir". Com a faixa ela é de várias desde o primeiro quadro —
+ * antes do mínimo a ponte nem oferece "Concluir", e nada está marcado ainda.
+ */
 export function perguntaDeVarias(choice: ChoiceFrame | null): boolean {
   if (choice === null) return false
+  const { min, max } = faixaDaPergunta(choice)
+  if (min !== null || max !== null) return true
   return choice.options.some(
     (opcao) => alvoMarcado(opcao) || itemMarcado(opcao) || BOTAO_DE_CONCLUIR.test(opcao.label.trim()),
   )
@@ -87,19 +105,83 @@ export function totalDoTexto(textos: readonly string[]): number | null {
 export interface ContagemDaEscolha {
   escolhidas: number
   total: number | null
+  /** O mínimo do frame, quando ele traz (`ChoiceFrame.min`). */
+  minimo: number | null
 }
 
-/** "Escolhidas 2 de 3" — ou `null` fora de pergunta de várias escolhas. */
+/** "Concluir (2 selecionados)": o número que a ponte já contou, quando o rótulo traz. */
+const CONTAGEM_DO_CONCLUIR = /^concluir\s*\(\s*(\d+)\s+selecionad/i
+
+/**
+ * Quantas estão escolhidas. O número do "Concluir" vence: a ponte junta itens
+ * de mesmo rótulo numa opção só ("Manter Forest na mão" com duas Forests), e
+ * aí contar opções marcadas — ou cartas, que podem trazer a fonte junto do
+ * alvo — erraria para menos.
+ */
+function quantasEscolhidas(choice: ChoiceFrame): number {
+  for (const opcao of choice.options) {
+    const achado = CONTAGEM_DO_CONCLUIR.exec(opcao.label.trim())
+    if (achado !== null) return Number(achado[1])
+  }
+  return choice.options.filter((opcao) => alvoMarcado(opcao) || itemMarcado(opcao)).length
+}
+
+/**
+ * "Escolhidas 2 de 3" — ou `null` fora de pergunta de várias escolhas. O total
+ * é o `max` do frame quando vem; o texto ("até 3") é só o recuo de quando não vem.
+ */
 export function contagemDaEscolha(choice: ChoiceFrame | null): ContagemDaEscolha | null {
   if (choice === null || !perguntaDeVarias(choice)) return null
-  const escolhidas = marcasDaPergunta(choice).size
+  const escolhidas = quantasEscolhidas(choice)
+  const { min, max } = faixaDaPergunta(choice)
+  if (max !== null) return { escolhidas, total: max, minimo: min }
   const total = totalDoTexto([choice.prompt, ...choice.options.map((opcao) => opcao.label)])
-  return { escolhidas, total: total !== null && total >= escolhidas ? total : null }
+  return { escolhidas, total: total !== null && total >= escolhidas ? total : null, minimo: min }
 }
 
-export function textoDaContagem({ escolhidas, total }: ContagemDaEscolha): string {
-  if (total !== null) return `Escolhidas ${escolhidas} de ${total}`
-  return escolhidas === 1 ? '1 escolhida' : `${escolhidas} escolhidas`
+export function textoDaContagem({ escolhidas, total, minimo }: ContagemDaEscolha): string {
+  const base =
+    total !== null ? `Escolhidas ${escolhidas} de ${total}` : escolhidas === 1 ? '1 escolhida' : `${escolhidas} escolhidas`
+  // Faixa de verdade (mínimo abaixo do total): o piso aparece enquanto não foi alcançado.
+  if (minimo !== null && minimo > escolhidas && minimo !== total) return `${base} · mínimo ${minimo}`
+  return base
+}
+
+/**
+ * Os botões do Prompt numa pergunta de várias escolhas: o grande confirma
+ * ("Concluir (2 selecionados)") e só acende com o mínimo alcançado; "Cancelar"
+ * vai para o da direita; o resto das opções sem carta fica na lista.
+ */
+export interface BotoesDaEscolha {
+  /** A opção que o botão grande responde, ou `null` com ele desligado. */
+  ok: ChoiceOption | null
+  rotulo: string
+  /** Por que o botão grande está desligado; `null` com ele ligado. */
+  motivo: string | null
+  cancelar: ChoiceOption | null
+  lista: ChoiceOption[]
+}
+
+/**
+ * `semCarta`: as opções sem carta que o Prompt já separou (sem passar, empate
+ * nem conceder). `null` fora de pergunta de várias, e também quando nem a faixa
+ * nem um "Concluir" existem — aí não há o que confirmar, e o Prompt segue como
+ * sempre seguiu.
+ */
+export function botoesDaEscolha(choice: ChoiceFrame | null, semCarta: readonly ChoiceOption[]): BotoesDaEscolha | null {
+  const contagem = contagemDaEscolha(choice)
+  if (choice === null || contagem === null) return null
+  const concluir = choice.options.find((opcao) => BOTAO_DE_CONCLUIR.test(opcao.label.trim())) ?? null
+  const { min } = faixaDaPergunta(choice)
+  if (concluir === null && min === null) return null
+  const cancelar = semCarta.find((opcao) => BOTAO_DE_CANCELAR.test(opcao.label.trim())) ?? null
+  const lista = semCarta.filter((opcao) => opcao.index !== concluir?.index && opcao.index !== cancelar?.index)
+  const falta = min === null ? 0 : min - contagem.escolhidas
+  if (falta > 0) {
+    return { ok: null, rotulo: `Escolha mais ${falta}`, motivo: `Escolha pelo menos ${min ?? falta}`, cancelar, lista }
+  }
+  if (concluir === null) return { ok: null, rotulo: 'Concluir', motivo: 'Nada para concluir ainda', cancelar, lista }
+  return { ok: concluir, rotulo: concluir.label, motivo: null, cancelar, lista }
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +346,10 @@ export function perguntaTiraDaMao(choice: ChoiceFrame | null, maoLocal: readonly
     if (!opcoes.has(opcao.objects[0])) opcoes.set(opcao.objects[0], opcao)
   }
   if (opcoes.size === 0) return null
-  const total = choice.kind === 'pickOne' ? 1 : totalDoTexto([choice.prompt, ...choice.options.map((o) => o.label)])
+  const total =
+    choice.kind === 'pickOne'
+      ? 1
+      : (faixaDaPergunta(choice).max ?? totalDoTexto([choice.prompt, ...choice.options.map((o) => o.label)]))
   return { ...verboDoTexto(choice.prompt), total, umaSo: total === 1, opcoes }
 }
 

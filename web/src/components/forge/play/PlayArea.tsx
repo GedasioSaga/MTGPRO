@@ -43,6 +43,8 @@ export interface PlayAreaProps {
   onFecharPicker?: () => void
   /** Cartas já escolhidas na pergunta em aberto (`escolhaMultipla.ts`): 0 = check, n = ordem. */
   marcas?: ReadonlyMap<ObjectId, number>
+  /** Fontes de mana que não pagam o pagamento em aberto, com o motivo (`perguntasRicas.ts`). */
+  indisponiveis?: ReadonlyMap<ObjectId, string>
 }
 
 /**
@@ -70,6 +72,7 @@ export const PlayArea = memo(function PlayArea({
   onFocus,
   onFecharPicker,
   marcas,
+  indisponiveis,
 }: PlayAreaProps): ReactElement {
   const result = useMemo(
     () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping }),
@@ -109,6 +112,7 @@ export const PlayArea = memo(function PlayArea({
               onFocus={onFocus}
               onFecharPicker={onFecharPicker}
               marca={marcas?.get(placed.card.id)}
+              indisponivel={indisponiveis?.get(placed.card.id)}
             />
           ))}
         </AnimatePresence>

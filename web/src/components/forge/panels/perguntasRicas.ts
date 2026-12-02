@@ -10,16 +10,56 @@
  * motivo de lá.
  */
 
-import type { ChoiceFrame, ChoiceOption, PedidoDeDivisao, PedidoDeMana, PedidoDeOrdem } from '../../../types/protocol.ts'
+import type {
+  ChoiceFrame,
+  ChoiceOption,
+  ObjectId,
+  PedidoDeDivisao,
+  PedidoDeMana,
+  PedidoDeOrdem,
+} from '../../../types/protocol.ts'
 import { opcaoPeloIndice } from '../../../state/cardapioDoPrompt.ts'
 
 // ---------------------------------------------------------------------------
 // Dividir
 // ---------------------------------------------------------------------------
 
-/** As quantias da divisão padrão, presas a [min, max] de cada alvo. */
+/** Mana em qualquer combinação de cores (o "{5}, {T}" do Cascading Cataracts): os alvos são as cores. */
+export function ehDivisaoDeMana(p: PedidoDeDivisao): boolean {
+  return p.unit === 'mana'
+}
+
+/**
+ * As quantias com que o painel abre. Na divisão de dano, a padrão do motor,
+ * presa a [min, max] de cada alvo. Na de MANA, vazia (cada cor no mínimo): a
+ * sugestão da ponte põe tudo na primeira cor, e o painel abrindo com "5 em
+ * Branco" parecia uma decisão já tomada — o jogador confirmava sem ver que
+ * escolhia a cor (relato de 02/12/2026).
+ */
 export function divisaoInicial(p: PedidoDeDivisao): number[] {
+  if (ehDivisaoDeMana(p)) return p.targets.map((a) => prender(p.min, p.min, a.max))
   return p.targets.map((a) => prender(a.suggested, p.min, a.max))
+}
+
+/** "{G} Verde" → o símbolo e o nome da cor; `null` quando o rótulo não começa por um símbolo. */
+export function corDoAlvo(rotulo: string): { simbolo: string; nome: string } | null {
+  const achado = /^\s*(\{[^}]+\})\s*(.*)$/.exec(rotulo)
+  if (achado === null) return null
+  return { simbolo: achado[1], nome: achado[2].trim() }
+}
+
+/**
+ * A mana que a divisão monta, em símbolos ("{G}{G}{G}{U}{U}"), na ordem dos
+ * alvos — a prévia do que vai para o pool. Vazio quando nada foi distribuído.
+ */
+export function manaDaDivisao(p: PedidoDeDivisao, quantias: readonly number[]): string {
+  let out = ''
+  p.targets.forEach((alvo, i) => {
+    const simbolo = corDoAlvo(alvo.label)?.simbolo
+    const q = quantias[i] ?? 0
+    if (simbolo !== undefined && q > 0) out += simbolo.repeat(q)
+  })
+  return out
 }
 
 /** Quanto falta distribuir (negativo = passou do total). */
@@ -182,6 +222,13 @@ export interface GrupoDeFontes {
   opcoes: ChoiceOption[]
 }
 
+/** Fontes que não pagam agora, as de mesmo nome e motivo juntas ("Leaden Myr ×2"). */
+export interface GrupoIndisponivel {
+  nome: string
+  motivo: string
+  cartas: ObjectId[]
+}
+
 export interface PainelDePagamento {
   falta: string
   auto: ChoiceOption | null
@@ -189,6 +236,8 @@ export interface PainelDePagamento {
   fontes: GrupoDeFontes[]
   pool: ChoiceOption[]
   vida: ChoiceOption | null
+  /** Sem opção no cardápio: o painel só mostra, apagadas, com o motivo. */
+  indisponiveis: GrupoIndisponivel[]
 }
 
 /**
@@ -213,7 +262,52 @@ export function painelDePagamento(choice: ChoiceFrame, mana: PedidoDeMana): Pain
     fontes,
     pool: mana.pool.map((i) => opcaoPeloIndice(choice, i)).filter((o): o is ChoiceOption => o !== null),
     vida: pega(mana.life),
+    indisponiveis: gruposIndisponiveis(mana),
   }
+}
+
+function gruposIndisponiveis(mana: PedidoDeMana): GrupoIndisponivel[] {
+  const grupos: GrupoIndisponivel[] = []
+  for (const f of mana.unavailable ?? []) {
+    const grupo = grupos.find((g) => g.nome === f.label && g.motivo === f.reason)
+    if (grupo !== undefined) grupo.cartas.push(...f.objects)
+    else grupos.push({ nome: f.label, motivo: f.reason, cartas: [...f.objects] })
+  }
+  return grupos
+}
+
+/**
+ * Por carta, o motivo de ela não pagar o pagamento em aberto — o que a mesa
+ * usa para apagar a fonte no campo. Vazio fora do pagamento.
+ */
+export function motivosIndisponiveis(choice: ChoiceFrame | null): ReadonlyMap<ObjectId, string> {
+  const motivos = new Map<ObjectId, string>()
+  for (const f of choice?.mana?.unavailable ?? []) {
+    for (const id of f.objects) if (!motivos.has(id)) motivos.set(id, f.reason)
+  }
+  return motivos
+}
+
+/**
+ * O selo curto na carta do campo (a carta da mesa de 3-4 tem ~50 px: "Não
+ * paga agora" virava "Não ..."). O motivo inteiro fica na dica e no painel.
+ */
+export function seloDaIndisponivel(motivo: string): string {
+  return /enjoo/i.test(motivo) ? 'Enjoo' : 'Não paga'
+}
+
+/** O fim que a ponte cola no texto do pagamento: " (não paga: Leaden Myr entrou neste turno...)". */
+// Guloso até o último ")": o motivo tem parêntese dentro ("(enjoo de invocação)").
+const SUFIXO_NAO_PAGA = /\s*\(não paga:.*\)\s*$/s
+
+/**
+ * O texto do pagamento sem o motivo que a ponte repete nele: com `unavailable`
+ * o painel já lista cada fonte e o motivo, e o texto dizia o mesmo de novo.
+ * Sem `unavailable`, o texto fica como veio (é o único lugar com o motivo).
+ */
+export function textoDoPagamento(prompt: string, mana: PedidoDeMana): string {
+  if ((mana.unavailable ?? []).length === 0) return prompt
+  return prompt.replace(SUFIXO_NAO_PAGA, '')
 }
 
 /** As opções do pagamento que viram linha da lista (com número de atalho): fontes, mana flutuando e vida. */

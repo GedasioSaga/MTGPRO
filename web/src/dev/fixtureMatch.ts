@@ -731,6 +731,86 @@ export const FIXTURE_FORGE_PALAVRAS: GameView = {
   ],
 }
 
+// --- Mesa do Cascading Cataracts -------------------------------------------
+// O relato de 02/12/2026, num Commander: o Cataracts tem duas habilidades de
+// mana e a segunda ("{5}, {T}: cinco em qualquer combinação") não tinha gesto;
+// e os Myr que entraram no turno não viravam para pagar, sem dizer por quê.
+// As perguntas abaixo são as do roteiro gravado pela ponte
+// (`tools/forge-ponte/.../contrato/roteiro-cataracts-asks.jsonl`), com os ids
+// desta mesa. Declarada por último para não mudar os ids das outras.
+
+const cataracts = card({
+  name: 'Cascading Cataracts', controller: LOCAL, typeLine: 'Land', keywords: ['Indestructible'],
+  oracleText: 'Indestructible\n{T}: Add {C}.\n{5}, {T}: Add five mana in any combination of colors.',
+  setCode: 'AKH', rarity: 'rare',
+})
+
+function myr(nome: string, mana: string, extra: { summoningSick?: boolean } = {}): CardView {
+  return card({
+    name: nome, controller: LOCAL, manaCost: '{2}', manaValue: 2, typeLine: 'Artifact Creature — Myr',
+    power: 1, toughness: 1, basePower: 1, baseToughness: 1, oracleText: `{T}: Add ${mana}.`,
+    setCode: 'MRD', rarity: 'common', ...extra,
+  })
+}
+
+const ironMyr = myr('Iron Myr', '{R}')
+const goldMyr = myr('Gold Myr', '{W}')
+const silverMyr = myr('Silver Myr', '{U}')
+// Entrou neste turno: não vira para pagar (CR 302.6).
+const leadenMyr = myr('Leaden Myr', '{B}', { summoningSick: true })
+const ilhasCataracts = copies(3, {
+  name: 'Island', controller: LOCAL, typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)',
+  setCode: 'AKH', rarity: 'common',
+})
+const dreadmaw = card({
+  name: 'Colossal Dreadmaw', controller: LOCAL, zone: 'Hand', manaCost: '{4}{G}{G}', manaValue: 6, colors: G,
+  typeLine: 'Creature — Dinosaur', power: 6, toughness: 6, basePower: 6, baseToughness: 6,
+  keywords: ['Trample'], oracleText: 'Trample', setCode: 'XLN', rarity: 'common',
+})
+const ilhaNaMao = card({
+  name: 'Island', controller: LOCAL, zone: 'Hand', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)',
+  setCode: 'AKH', rarity: 'common',
+})
+
+const campoLocalCataracts = [cataracts, ironMyr, goldMyr, silverMyr, leadenMyr, ...ilhasCataracts]
+const maoCataracts = [dreadmaw, ilhaNaMao, ...hand.slice(0, 3)]
+const saemDoCataracts = new Set<ObjectId>([...ids(localField), ...ids(hand.slice(3))])
+
+/** A mesa de três com o campo local trocado pelo do Cataracts, na fase principal. */
+export const FIXTURE_FORGE_CATARACTS: GameView = {
+  ...FIXTURE_FORGE_3P,
+  turn: 5,
+  step: 'PrecombatMain',
+  stepLabel: 'Main Phase 1',
+  phase: 'PrecombatMain',
+  players: FIXTURE_FORGE_3P.players.map((p) => (p.id === LOCAL ? { ...p, handCount: maoCataracts.length } : p)),
+  cards: [
+    ...FIXTURE_FORGE_3P.cards.filter((c) => !saemDoCataracts.has(c.id)),
+    ...campoLocalCataracts,
+    dreadmaw,
+    ilhaNaMao,
+  ],
+  battlefield: [ids(campoLocalCataracts), ...FIXTURE_FORGE_3P.battlefield.slice(1)],
+  hands: [ids(maoCataracts), [], []],
+  stack: [],
+  prompt: null,
+}
+
+const MOTIVO_ENJOO = 'entrou neste turno (enjoo de invocação) e ainda não pode virar'
+
+/** "Gerar mana com X: <habilidade>" de cada fonte do campo, como a ponte manda na prioridade. */
+const gerarManaCataracts: [string, CardView][] = [
+  ['Gerar mana com Cascading Cataracts: {T}: Add {C}.', cataracts],
+  ['Gerar mana com Cascading Cataracts: {5}, {T}: Add five mana in any combination of colors.', cataracts],
+  ['Gerar mana com Iron Myr: {T}: Add {R}.', ironMyr],
+  ['Gerar mana com Gold Myr: {T}: Add {W}.', goldMyr],
+  ['Gerar mana com Silver Myr: {T}: Add {U}.', silverMyr],
+  ...ilhasCataracts.map((ilha): [string, CardView] => ['Gerar mana com Island: {T}: Add {U}.', ilha]),
+]
+
+/** As fontes que pagam o Dreadmaw (o Leaden Myr não está: tem enjoo). */
+const fontesDoDreadmaw = [cataracts, ironMyr, goldMyr, silverMyr, ...ilhasCataracts]
+
 /** Prazo longo: a barra não pode esgotar no meio de uma conferência. */
 const PRAZO_DA_FIXTURE_MS = 30 * 60_000
 
@@ -762,6 +842,71 @@ export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
     'Descarte 1 carta(s) para ficar com no máximo 7 na mão',
     maoEscolhas.map((c, i) => ({ index: i, label: c.name ?? '', objects: [c.id] })),
   ),
+  // pickMany com a faixa no frame (1 a 2) e nada marcado: sem número no texto,
+  // e a ponte ainda não oferece "Concluir" (abaixo do mínimo).
+  escolhaFaixa: {
+    ...pergunta('pickMany', 'Escolha criaturas para exilar', [
+      { index: 0, label: goblinSledder.name ?? '', objects: [goblinSledder.id] },
+      { index: 1, label: skirkMarauder.name ?? '', objects: [skirkMarauder.id] },
+      { index: 2, label: goblinTaskmaster.name ?? '', objects: [goblinTaskmaster.id] },
+      { index: 3, label: 'Escolher automaticamente', objects: [] },
+    ]),
+    min: 1,
+    max: 2,
+  },
+  // Prioridade: o Cataracts com as DUAS "Gerar mana", cada Myr e Island com a sua.
+  prioridadeCataracts: pergunta('priority', 'Sua vez de agir', [
+    { index: 0, label: 'Passar', objects: [] },
+    { index: 1, label: 'Conjurar Colossal Dreadmaw', objects: [dreadmaw.id] },
+    { index: 2, label: 'Jogar Island', objects: [ilhaNaMao.id] },
+    ...gerarManaCataracts.map(([label, c], i) => ({ index: 3 + i, label, objects: [c.id] })),
+  ]),
+  // Pagar o Dreadmaw à mão: o Leaden Myr com enjoo vem em `unavailable`, sem opção.
+  pagamentoCataracts: {
+    ...pergunta(
+      'payMana',
+      `Pagar {4}{G}{G} para Colossal Dreadmaw (não paga: Leaden Myr ${MOTIVO_ENJOO})`,
+      [
+        ...fontesDoDreadmaw.map((c, i) => ({ index: i, label: `Pagar com ${c.name ?? ''}`, objects: [c.id] })),
+        { index: fontesDoDreadmaw.length, label: 'Cancelar', objects: [] },
+      ],
+    ),
+    mana: {
+      remaining: '{4}{G}{G}',
+      auto: null,
+      cancel: fontesDoDreadmaw.length,
+      sources: fontesDoDreadmaw.map((_, i) => i),
+      pool: [],
+      life: null,
+      unavailable: [{ label: 'Leaden Myr', objects: [leadenMyr.id], reason: MOTIVO_ENJOO }],
+    },
+  },
+  // Clicar no Cataracts durante o pagamento: a ponte pergunta a habilidade, sem carta em `objects`.
+  habilidadeCataracts: pergunta('pickOne', 'Qual habilidade de Cascading Cataracts?', [
+    { index: 0, label: '{T}: Add {C}.', objects: [] },
+    { index: 1, label: '{5}, {T}: Add five mana in any combination of colors.', objects: [] },
+    { index: 2, label: 'Nenhum', objects: [] },
+  ]),
+  // "{5}, {T}: cinco em qualquer combinação": dividir 5 mana entre as cores.
+  // A sugestão da ponte é tudo em Branco; o painel abre vazio.
+  divisaoManaCataracts: {
+    ...pergunta('divide', 'Divida 5 mana de Cascading Cataracts entre as cores', [
+      { index: 0, label: 'Divisão padrão', objects: [] },
+    ]),
+    divide: {
+      total: 5,
+      min: 0,
+      unit: 'mana',
+      source: cataracts.id,
+      targets: ['{W} Branco', '{U} Azul', '{B} Preto', '{R} Vermelho', '{G} Verde'].map((label, i) => ({
+        label,
+        objects: [],
+        players: [],
+        max: 5,
+        suggested: i === 0 ? 5 : 0,
+      })),
+    },
+  },
 }
 
 /** O nome da fixture que a URL pode pedir. */
@@ -773,7 +918,12 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,
   escolhaDescarte: FIXTURE_FORGE_LIMPEZA,
+  escolhaFaixa: FIXTURE_FORGE_ESCOLHAS,
   palavrasChave: FIXTURE_FORGE_PALAVRAS,
+  prioridadeCataracts: FIXTURE_FORGE_CATARACTS,
+  pagamentoCataracts: FIXTURE_FORGE_CATARACTS,
+  habilidadeCataracts: FIXTURE_FORGE_CATARACTS,
+  divisaoManaCataracts: FIXTURE_FORGE_CATARACTS,
 }
 
 /** A pergunta que a fixture da URL abre, ou `null`. */

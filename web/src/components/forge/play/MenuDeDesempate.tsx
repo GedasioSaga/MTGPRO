@@ -17,9 +17,11 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ReactElement, RefObject } from 'react'
+import type { KeyboardEvent as KeyboardEventReact, ReactElement, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChoiceOption } from '../../../types/protocol'
+import { TextoComSimbolos } from '../../card/TextoComSimbolos'
+import { itemDoMenu } from '../input/acoesDaCarta'
 import { posicaoDoMenu } from './posicaoDoMenu'
 import './play.css'
 
@@ -75,7 +77,12 @@ export function MenuDeDesempate({ ancora, nome, opcoes, onEscolher, onFechar }: 
 
   useEffect(() => {
     function aoTeclar(event: KeyboardEvent): void {
-      if (event.key === 'Escape') onFechar()
+      if (event.key !== 'Escape') return
+      // Fechado pelo teclado de dentro do menu: o foco volta à carta que o
+      // abriu, e não ao fim do `body` (o menu é portal).
+      const voltar = menuRef.current?.contains(document.activeElement) === true
+      onFechar()
+      if (voltar) ancora.current?.querySelector<HTMLElement>('[tabindex="0"], button')?.focus({ preventScroll: true })
     }
     function aoApontar(event: PointerEvent): void {
       const alvo = event.target
@@ -91,6 +98,28 @@ export function MenuDeDesempate({ ancora, nome, opcoes, onEscolher, onFechar }: 
     }
   }, [ancora, onFechar])
 
+  /** ↑↓ andam entre os itens (dando a volta), Home/End vão às pontas. */
+  function andarComSetas(event: KeyboardEventReact<HTMLDivElement>): void {
+    const itens = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
+    if (itens.length === 0) return
+    const achado = itens.findIndex((el) => el === document.activeElement)
+    // Foco fora dos itens: ↓ vai ao primeiro, ↑ ao último.
+    const aqui = achado >= 0 ? achado : event.key === 'ArrowUp' ? 0 : -1
+    const proximo =
+      event.key === 'ArrowDown'
+        ? (aqui + 1) % itens.length
+        : event.key === 'ArrowUp'
+          ? (aqui - 1 + itens.length) % itens.length
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? itens.length - 1
+              : null
+    if (proximo === null) return
+    event.preventDefault()
+    itens[proximo]?.focus({ preventScroll: true })
+  }
+
   return createPortal(
     <div
       ref={menuRef}
@@ -103,18 +132,33 @@ export function MenuDeDesempate({ ancora, nome, opcoes, onEscolher, onFechar }: 
       // Escondido até a primeira medida: o menu precisa existir para ter
       // tamanho, e a conta de posição precisa do tamanho.
       style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos === null ? 'hidden' : undefined }}
+      onKeyDown={andarComSetas}
     >
-      {opcoes.map((opcao) => (
-        <button
-          key={opcao.index}
-          type="button"
-          role="menuitem"
-          className="forgePlayPicker__item"
-          onClick={() => onEscolher(opcao)}
-        >
-          {opcao.label}
-        </button>
-      ))}
+      {/* O nome da carta no topo: os itens dizem só a ação ("Gerar mana",
+          "Jogar") e a habilidade com os símbolos, sem repetir o nome. */}
+      <p className="forgePlayPicker__titulo" aria-hidden="true">
+        {nome}
+      </p>
+      {opcoes.map((opcao) => {
+        const item = itemDoMenu(opcao, nome)
+        return (
+          <button
+            key={opcao.index}
+            type="button"
+            role="menuitem"
+            className="forgePlayPicker__item"
+            title={opcao.label}
+            onClick={() => onEscolher(opcao)}
+          >
+            <span className="forgePlayPicker__acao">{item.acao}</span>
+            {item.detalhe !== null ? (
+              <span className="forgePlayPicker__detalhe">
+                <TextoComSimbolos texto={item.detalhe} lembretes={false} />
+              </span>
+            ) : null}
+          </button>
+        )
+      })}
     </div>,
     document.body,
   )

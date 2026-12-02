@@ -4,7 +4,13 @@ import { test } from 'node:test'
 
 import {
   ajustarDivisao,
+  corDoAlvo,
   divisaoInicial,
+  ehDivisaoDeMana,
+  manaDaDivisao,
+  motivosIndisponiveis,
+  seloDaIndisponivel,
+  textoDoPagamento,
   moverPara,
   moverUmaCasa,
   motivoDaDivisao,
@@ -194,4 +200,101 @@ test('pagar: índice que não existe nas opções some, sem quebrar', () => {
   assert.equal(p.fontes.length, 1)
   assert.deepEqual(p.pool, [])
   assert.equal(p.vida, null)
+  // Sem `unavailable` no frame (o caso de sempre): nenhuma indisponível.
+  assert.deepEqual(p.indisponiveis, [])
+})
+
+/** Uma pergunta do roteiro do Cascading Cataracts gravado pela ponte, pelo `seq`. */
+function doRoteiroCataracts(seq: number): ChoiceFrame {
+  const url = new URL('../../../../../tools/forge-ponte/src/test/resources/contrato/roteiro-cataracts-asks.jsonl', import.meta.url)
+  for (const linha of readFileSync(url, 'utf8').split('\n')) {
+    if (linha.trim() === '') continue
+    // `as`: JSON.parse devolve `any`; a linha é um `ask` da ponte, que o
+    // `ContratoCataractsTest.java` confere — se a forma mudar, os asserts caem.
+    const ask = JSON.parse(linha) as ChoiceFrame
+    if (ask.seq === seq) return { ...ask, type: 'choice' }
+  }
+  throw new Error(`seq ${seq} fora do roteiro`)
+}
+
+test('pagar: o Leaden Myr com enjoo vem apagado, com o motivo, e sai do texto', () => {
+  const c = doRoteiroCataracts(4)
+  assert.ok(c.mana)
+  const p = painelDePagamento(c, c.mana)
+  assert.deepEqual(p.indisponiveis, [
+    { nome: 'Leaden Myr', motivo: 'entrou neste turno (enjoo de invocação) e ainda não pode virar', cartas: [102] },
+  ])
+  // A fonte indisponível não é linha clicável: a lista é só das que pagam.
+  assert.ok(opcoesDaListaDoPagamento(p).every((o) => !o.objects.includes(102)))
+  assert.deepEqual([...motivosIndisponiveis(c)], [[102, 'entrou neste turno (enjoo de invocação) e ainda não pode virar']])
+  // O motivo tem parêntese dentro: o corte vai até o último.
+  assert.equal(textoDoPagamento(c.prompt, c.mana), 'Pagar {4}{G}{G} para Colossal Dreadmaw')
+})
+
+test('pagar: indisponíveis de mesmo nome e motivo juntas; sem `unavailable` o texto fica', () => {
+  const c = fixture('quadro-ask-pagar-manual.json')
+  assert.ok(c.mana)
+  const motivo = 'entrou neste turno (enjoo de invocação) e ainda não pode virar'
+  const mana = {
+    ...c.mana,
+    unavailable: [
+      { label: 'Leaden Myr', objects: [102], reason: motivo },
+      { label: 'Leaden Myr', objects: [103], reason: motivo },
+      { label: 'Llanowar Elves', objects: [104], reason: motivo },
+    ],
+  }
+  assert.deepEqual(
+    painelDePagamento(c, mana).indisponiveis.map((g) => [g.nome, g.cartas]),
+    [
+      ['Leaden Myr', [102, 103]],
+      ['Llanowar Elves', [104]],
+    ],
+  )
+  assert.equal(textoDoPagamento('Pagar {R} (não paga: X)', c.mana), 'Pagar {R} (não paga: X)')
+  assert.equal(motivosIndisponiveis(null).size, 0)
+  assert.equal(motivosIndisponiveis(c).size, 0)
+  // O selo curto da carta no campo: cabe numa carta de ~50 px.
+  assert.equal(seloDaIndisponivel(motivo), 'Enjoo')
+  assert.equal(seloDaIndisponivel('está virada'), 'Não paga')
+})
+
+const CINCO_CORES: PedidoDeDivisao = {
+  total: 5,
+  min: 0,
+  unit: 'mana',
+  source: 95,
+  targets: ['{W} Branco', '{U} Azul', '{B} Preto', '{R} Vermelho', '{G} Verde'].map((label, i) => ({
+    label,
+    objects: [],
+    players: [],
+    max: 5,
+    // A sugestão da ponte: as 5 em Branco.
+    suggested: i === 0 ? 5 : 0,
+  })),
+}
+
+test('dividir mana: começa vazia (não tudo em Branco) e só fecha com as 5', () => {
+  const q0 = divisaoInicial(CINCO_CORES)
+  assert.deepEqual(q0, [0, 0, 0, 0, 0])
+  assert.equal(motivoDaDivisao(CINCO_CORES, q0), 'falta distribuir 5')
+  assert.equal(manaDaDivisao(CINCO_CORES, q0), '')
+  let q = tudoNoAlvo(CINCO_CORES, q0, 4)
+  q = ajustarDivisao(CINCO_CORES, q, 4, -2)
+  q = ajustarDivisao(CINCO_CORES, q, 1, 1)
+  assert.deepEqual(q, [0, 1, 0, 0, 3])
+  assert.equal(motivoDaDivisao(CINCO_CORES, q), 'falta distribuir 1')
+  q = tudoNoAlvo(CINCO_CORES, q, 1)
+  assert.equal(motivoDaDivisao(CINCO_CORES, q), null)
+  assert.equal(manaDaDivisao(CINCO_CORES, q), '{U}{U}{G}{G}{G}')
+  // Passar do total não acontece pelo +.
+  assert.deepEqual(ajustarDivisao(CINCO_CORES, q, 0, 1), q)
+})
+
+test('dividir mana: o rótulo vira símbolo e nome; dano continua no padrão do motor', () => {
+  assert.ok(ehDivisaoDeMana(CINCO_CORES))
+  assert.deepEqual(corDoAlvo('{G} Verde'), { simbolo: '{G}', nome: 'Verde' })
+  assert.deepEqual(corDoAlvo('{C}'), { simbolo: '{C}', nome: '' })
+  assert.equal(corDoAlvo('Goblin Guide'), null)
+  assert.equal(ehDivisaoDeMana(ARC), false)
+  assert.deepEqual(divisaoInicial(ARC), ARC.targets.map((a) => a.suggested))
 })
