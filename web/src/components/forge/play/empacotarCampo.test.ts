@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { CardView } from '../../../types/protocol.ts'
 import { CARD, PLAY_AREA } from '../skin.ts'
 import type { PlayAreaInput, PlayAreaResult } from '../types.ts'
-import { packPlayArea } from './empacotarCampo.ts'
+import { packPlayArea, separarAnexos } from './empacotarCampo.ts'
 
 function card(id: number, overrides: Partial<CardView> = {}): CardView {
   return {
@@ -192,4 +192,109 @@ test('cada carta sabe quem esta na mesma pilha, inclusive as escondidas', () => 
   for (const placed of result.placed) {
     assert.deepEqual([...placed.stackIds].sort((a, b) => a - b), ids)
   }
+})
+
+// --- Anexos (equipamento, aura, fortificação) --------------------------------
+// Relato jogando no motor do Forge: "equipei um equipamento numa criatura e o
+// equipamento não foi anexado visualmente". A ponte já mandava `attachedTo` e
+// `attachments` certos; o campo é que ignorava os dois e dava vaga própria ao
+// equipamento, na ponta da linha.
+
+function equipada(): { goblin: CardView; espada: CardView; adaga: CardView } {
+  const goblin = card(1, {
+    typeLine: 'Creature — Goblin', name: 'Goblin Piledriver', power: 4, toughness: 3,
+    basePower: 1, baseToughness: 2, attachments: [2, 3],
+  })
+  const espada = card(2, { typeLine: 'Artifact — Equipment', name: 'Bonesplitter', attachedTo: 1 })
+  const adaga = card(3, { typeLine: 'Artifact — Equipment', name: 'Short Sword', attachedTo: 1 })
+  return { goblin, espada, adaga }
+}
+
+function placedOf(result: PlayAreaResult, id: number) {
+  const placed = result.placed.find((p) => p.card.id === id)
+  assert.ok(placed, `carta ${id} deveria estar posicionada`)
+  return placed
+}
+
+test('criatura com 2 equipamentos: os anexos saem da fila e ficam presos ao hospedeiro', () => {
+  const { goblin, espada, adaga } = equipada()
+  const terreno = card(4, { typeLine: 'Basic Land — Mountain', name: 'Mountain' })
+
+  const separado = separarAnexos([espada, goblin, adaga, terreno])
+  assert.deepEqual(separado.soltas.map((c) => c.id), [1, 4], 'só hospedeiro e terreno têm vaga própria')
+  assert.deepEqual(separado.anexosDe.get(1)?.map((c) => c.id), [2, 3], 'na ordem de `attachments`')
+
+  const result = packPlayArea(baseInput({ cards: [espada, goblin, adaga, terreno], width: 2000, height: 1200 }))
+  assert.equal(result.placed.length, 4, 'nenhuma carta some')
+
+  const host = placedOf(result, 1)
+  const primeiro = placedOf(result, 2)
+  const segundo = placedOf(result, 3)
+  assert.equal(host.hospedeiro, null)
+  assert.equal(primeiro.hospedeiro, goblin)
+  assert.equal(segundo.hospedeiro, goblin)
+
+  // Mesma coluna do hospedeiro, subindo em escada: o primeiro anexo logo
+  // acima dele, o segundo mais acima ainda — e nenhum ocupa vaga ao lado.
+  assert.equal(primeiro.rect.x, host.rect.x)
+  assert.equal(segundo.rect.x, host.rect.x)
+  assert.ok(primeiro.rect.y < host.rect.y)
+  assert.ok(segundo.rect.y < primeiro.rect.y)
+  assert.equal(host.rect.y - primeiro.rect.y, primeiro.rect.y - segundo.rect.y, 'degraus iguais')
+  // O degrau mostra a moldura do topo, não a carta inteira.
+  assert.ok(host.rect.y - primeiro.rect.y < host.rect.h / 4)
+
+  // Pintura: hospedeiro na frente, depois o anexo mais próximo dele.
+  assert.ok(host.camada > primeiro.camada)
+  assert.ok(primeiro.camada > segundo.camada)
+  assert.ok(segundo.camada >= 1)
+
+  // Ordem da lista (DOM e Tab): o hospedeiro, e então os anexos dele.
+  const ordem = result.placed.map((p) => p.card.id)
+  assert.deepEqual(ordem.slice(ordem.indexOf(1), ordem.indexOf(1) + 3), [1, 2, 3])
+})
+
+test('hospedeiro nunca empilha com as cópias iguais, nem na faixa de terreno', () => {
+  const forest = (id: number, extra: Partial<CardView> = {}): CardView =>
+    card(id, { typeLine: 'Basic Land — Forest', name: 'Forest', ...extra })
+  const sprawl = card(9, { typeLine: 'Enchantment — Aura', name: 'Utopia Sprawl', attachedTo: 2 })
+  const cards = [forest(1), forest(2, { attachments: [9] }), forest(3), sprawl]
+
+  const result = packPlayArea(baseInput({ cards, width: 2000, height: 1200 }))
+  assert.equal(placedOf(result, 2).stackSize, 1, 'a Forest encantada fica sozinha')
+  assert.equal(placedOf(result, 1).stackSize, 2, 'as outras duas continuam empilhadas')
+  assert.equal(placedOf(result, 9).hospedeiro?.id, 2)
+})
+
+test('anexo com hospedeiro fora deste campo continua solto, com vaga própria', () => {
+  // Aura do oponente numa criatura minha: ela mora no campo do oponente, o
+  // hospedeiro (id 50) não está nesta lista.
+  const aura = card(7, { typeLine: 'Enchantment — Aura', name: 'Unhallowed Pact', attachedTo: 50 })
+  const criatura = card(8, { typeLine: 'Creature — Zombie', name: 'Zombie', power: 2, toughness: 2 })
+
+  const separado = separarAnexos([aura, criatura])
+  assert.deepEqual(separado.soltas.map((c) => c.id), [7, 8])
+  assert.equal(separado.anexosDe.size, 0)
+
+  const result = packPlayArea(baseInput({ cards: [aura, criatura], width: 2000, height: 1200 }))
+  const solta = placedOf(result, 7)
+  assert.equal(solta.hospedeiro, null)
+  // Vaga própria de "outros": colada à direita, longe da criatura.
+  assert.notEqual(solta.rect.x, placedOf(result, 8).rect.x)
+})
+
+test('corrente e ciclo de dado ruim: tudo continua no campo', () => {
+  // Aura num equipamento que está numa criatura: os dois atrás da criatura.
+  const criatura = card(1, { typeLine: 'Creature — Goblin', name: 'Goblin', power: 1, toughness: 1, attachments: [2] })
+  const equipamento = card(2, { typeLine: 'Artifact — Equipment', name: 'Bonesplitter', attachedTo: 1, attachments: [3] })
+  const aura = card(3, { typeLine: 'Enchantment — Aura', name: 'Spreading Algae', attachedTo: 2 })
+  const corrente = separarAnexos([criatura, equipamento, aura])
+  assert.deepEqual(corrente.soltas.map((c) => c.id), [1])
+  assert.deepEqual(corrente.anexosDe.get(1)?.map((c) => c.id), [2, 3])
+
+  // A presa em B, B presa em A: nenhum é raiz; o primeiro vira.
+  const a = card(5, { typeLine: 'Artifact', name: 'A', attachedTo: 6 })
+  const b = card(6, { typeLine: 'Artifact', name: 'B', attachedTo: 5 })
+  const result = packPlayArea(baseInput({ cards: [a, b], width: 2000, height: 1200 }))
+  assert.deepEqual(result.placed.map((p) => p.card.id).sort((x, y) => x - y), [5, 6])
 })

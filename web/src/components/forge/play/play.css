@@ -32,6 +32,19 @@
 }
 
 /*
+ * Anexo preso ao hospedeiro (`PlacedCard.hospedeiro`): desenhado atrás dele,
+ * só a moldura do topo à mostra. Com foco de TECLADO ele sobe para a frente,
+ * senão o anel de foco ficaria escondido atrás da criatura e o jogador
+ * apertaria Enter sem ver em quê. Só `:focus-visible`: subir no hover ou no
+ * clique cobriria o hospedeiro debaixo do ponteiro, e não haveria como
+ * voltar a ele sem sair da carta. `!important` porque a camada chega em
+ * `style` inline, calculada pelo empacotador.
+ */
+.forgePlaySlot--anexo:has(:focus-visible) {
+  z-index: 100 !important;
+}
+
+/*
  * `.forgeCardFace` — raiz da carta NOVA (`CardFace.tsx`): imagem impressa do
  * Scryfall (`/png/`, cantos arredondados e fundo transparente já vindos do
  * CDN) com as camadas de jogo por cima. Mesma receita de `--cw`/`--r` que
@@ -171,7 +184,10 @@
   border-radius: 999px;
   font-family: var(--mod-fonte);
   font-weight: 600;
-  font-size: calc(var(--cw) * 0.09);
+  /* Piso de 10px, o mesmo do distintivo de pilha (`CardPanel.tsx`): na mesa
+     cheia a carta desce a ~60px e 9% disso dava 5px — o "quanto ela ficou
+     de poder a mais" do relato jogando não se lia. */
+  font-size: max(10px, calc(var(--cw) * 0.09));
   font-variant-numeric: tabular-nums;
   line-height: 1.6;
   color: var(--mod-texto-forte);
@@ -182,8 +198,27 @@
   pointer-events: none;
 }
 
-.forgeCardFace__pt--mod {
-  color: var(--mod-vitoria);
+/* Por número, não pelo par (`direcaoDoPt`): ganhou é verde, perdeu é
+   vermelho. Antes os dois casos saíam no mesmo dourado, e um -2/-2 parecia
+   bônus. */
+.forgeCardFace__pt--up {
+  color: var(--mod-sucesso-texto);
+}
+
+.forgeCardFace__pt--down {
+  color: var(--mod-derrota-texto);
+}
+
+/* O P/T impresso, antes do atual: pequeno, apagado e riscado — é o "era". */
+.forgeCardFace__ptBase {
+  margin-right: 0.35em;
+  font-size: 0.8em;
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  /* Risco mais apagado que o número: marca o "era" sem tapar o dígito. */
+  text-decoration-color: rgb(255 255 255 / 0.45);
 }
 
 .forgeCardFace__pt--hurt {
@@ -312,14 +347,21 @@
  * Marca de combate: escudo azul em quem bloqueia, espadas laranja em quem
  * ataca — as mesmas cores das setas (`TargetArrows.tsx`, `TONE_COLOR`).
  * Mora na raiz, fora de `__tilt`, então não gira com a carta: o ícone fica de
- * pé. Encostada no meio da borda de cima da carta.
+ * pé.
+ *
+ * Carta em pé: no canto de cima à DIREITA, meio para fora. Antes ficava no
+ * meio da borda de cima, bem em cima do nome — numa carta de ~60px cobria o
+ * nome inteiro e parecia carta quebrada (relato jogando, 01/12/2026, a ficha
+ * Orc Army atacando). O canto direito tapa só o custo, que na mesa já foi
+ * pago; o esquerdo é do distintivo de pilha (×N).
  */
 .forgeCombatBadge {
   --badge: max(18px, calc(var(--cw) * 0.24));
+  --badge-desloc: translate(35%, -35%);
   position: absolute;
   z-index: 2;
   top: 0;
-  left: 50%;
+  right: 0;
   display: grid;
   place-items: center;
   width: var(--badge);
@@ -330,14 +372,14 @@
     0 0 0 2px rgb(8 8 13 / 0.86),
     0 2px 6px rgb(0 0 0 / 0.5);
   pointer-events: none;
-  transform: translate(-50%, -50%);
+  transform: var(--badge-desloc);
   transition:
     opacity var(--mod-dur-mesa) var(--mod-ease-out),
     transform var(--mod-dur-mesa) var(--mod-ease-out);
 
   @starting-style {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.85);
+    transform: var(--badge-desloc) scale(0.85);
   }
 }
 
@@ -360,12 +402,98 @@
  * fica a 0.4·cw do topo da caixa e o meio dela a 0.7·cw da esquerda.
  */
 .forgePlayCardFace.forgeCardFace--tapped .forgeCombatBadge {
+  --badge-desloc: translate(-50%, -50%);
   top: calc(var(--cw) * 0.4);
+  right: auto;
   left: calc(var(--cw) * 0.7);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .forgeCombatBadge {
+    transition: opacity var(--mod-dur-mesa) ease;
+  }
+}
+
+/*
+ * Carta já escolhida numa pergunta de várias (alvos, descartar, escolher da
+ * lista, atacantes do rascunho). Ciano, a cor de "selecionado" do sistema
+ * (`--mod-ciano-*`, a mesma do anel de foco), e PARADO: o verde pulsante diz
+ * "pode clicar", este diz "já está escolhida". Acima do verde quando os dois
+ * valem (escolhida e ainda clicável para desmarcar).
+ */
+.forgeCardFace--escolhida::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  inset: calc(var(--cw) * -0.03);
+  border-radius: calc(var(--r) * 1.3);
+  pointer-events: none;
+  box-shadow:
+    0 0 0 max(2px, calc(var(--cw) * 0.018)) var(--mod-ciano-1),
+    0 0 calc(var(--cw) * 0.14) rgb(63 201 239 / 0.55);
+  transition:
+    opacity var(--mod-dur-mesa) var(--mod-ease-out),
+    transform var(--mod-dur-mesa) var(--mod-ease-out);
+
+  /* Só a opacidade entra: um `transform` aqui viraria um giro na carta já
+     virada, que entra com `rotate(90deg)`. */
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+/* Carta virada: o anel deita junto, como o contorno verde (mesmo pivô). */
+.forgeCardFace--tapped.forgeCardFace--escolhida::before {
+  transform: rotate(90deg);
+}
+
+.forgePlayCardFace.forgeCardFace--tapped.forgeCardFace--escolhida::before {
+  transform-origin: 50% calc(100% - var(--cw) * 0.53);
+}
+
+/* O selo: número da ordem ou check, no canto de cima à esquerda (o direito
+   é da marca de combate). Fica de pé mesmo com a carta virada. */
+.forgeCardFace__marca {
+  --marca: max(18px, calc(var(--cw) * 0.2));
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: var(--marca);
+  height: var(--marca);
+  border-radius: 999px;
+  font-family: var(--mod-fonte);
+  font-weight: 700;
+  font-size: calc(var(--marca) * 0.58);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: #04212b;
+  background: var(--mod-ciano-1);
+  box-shadow:
+    0 0 0 2px rgb(8 8 13 / 0.86),
+    0 2px 6px rgb(0 0 0 / 0.5);
+  pointer-events: none;
+  transform: translate(-30%, -30%);
+  transition:
+    opacity var(--mod-dur-mesa) var(--mod-ease-out),
+    transform var(--mod-dur-mesa) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translate(-30%, -30%) scale(0.85);
+  }
+}
+
+.forgeCardFace__marca svg {
+  width: 62%;
+  height: 62%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .forgeCardFace--escolhida::before,
+  .forgeCardFace__marca {
     transition: opacity var(--mod-dur-mesa) ease;
   }
 }

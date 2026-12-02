@@ -19,6 +19,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { API_BASE } from '../../net/api'
 import type { CardView } from '../../types/protocol'
 import { scryfallArtUrl } from './cardVisuals'
+import { buscaDeFicha, nomeBaseDaFicha, nomeDeFicha } from './buscaDeFicha'
 
 type Estado =
   | { tipo: 'url'; url: string }
@@ -26,6 +27,10 @@ type Estado =
    *  último recurso. É raro (cobertura do catálogo é ~99%), então não reabre
    *  o problema de limite de taxa que o lote existe para evitar. */
   | { tipo: 'fallback'; url: string | null }
+  /** Ficha sem arte (ainda buscando, ou o Scryfall não tem): a carta usa o
+   *  visual de ficha sem arte. Nunca o `fallback` acima — sem o filtro de
+   *  tipo ele devolve carta de outro nome. */
+  | { tipo: 'semArte' }
 
 /**
  * Arte curada para as fichas de `cards/tokens.lua` (Soldier, Drake, Goblin,
@@ -59,6 +64,8 @@ const ART_DE_FICHA: Readonly<Record<string, string>> = {
 
 const cache = new Map<string, Estado>()
 const pendentes = new Set<string>()
+/** Nomes que chegaram de carta com `isToken` (o motor MTGPRO não põe sufixo). */
+const fichasMarcadas = new Set<string>()
 let fila: string[] = []
 let temporizador: ReturnType<typeof setTimeout> | null = null
 const ouvintes = new Set<() => void>()
@@ -78,11 +85,29 @@ function notificar(): void {
   for (const fn of ouvintes) fn()
 }
 
-/** Ficha conhecida vira `url` direto; senão cai no `fallback` de sempre
- *  (Scryfall carta a carta, último recurso pra carta rara fora do catálogo). */
+/**
+ * Nome ausente do catálogo. Três caminhos:
+ *  - ficha do mapa fixo (com ou sem o " Token" do Forge): `url` direto;
+ *  - outra ficha: busca exata de ficha no Scryfall (`buscaDeFicha.ts`), em
+ *    fila e com cache; até voltar, e se não achar, fica sem arte;
+ *  - carta comum: o `fallback` de sempre (Scryfall carta a carta).
+ *
+ * O catálogo é consultado ANTES mesmo para ficha, de propósito: ficha que
+ * copia uma carta (Clone, Embalm) tem o nome da carta, e a arte certa é a dela.
+ */
 function estadoDeAusencia(chave: string): Estado {
-  const arte = ART_DE_FICHA[chave]
-  return arte !== undefined ? { tipo: 'url', url: arte } : { tipo: 'fallback', url: null }
+  const base = nomeBaseDaFicha(chave)
+  const arte = ART_DE_FICHA[base]
+  if (arte !== undefined) return { tipo: 'url', url: arte }
+  if (!nomeDeFicha(chave) && !fichasMarcadas.has(chave)) return { tipo: 'fallback', url: null }
+
+  const conhecida = buscaDeFicha.emCache(base)
+  if (conhecida !== undefined) return conhecida !== null ? { tipo: 'url', url: conhecida } : { tipo: 'semArte' }
+  void buscaDeFicha.resolver(base).then((url) => {
+    cache.set(chave, url !== null ? { tipo: 'url', url } : { tipo: 'semArte' })
+    notificar()
+  })
+  return { tipo: 'semArte' }
 }
 
 async function despachar(nomes: string[]): Promise<void> {
@@ -137,8 +162,9 @@ function agendarDespacho(): void {
 
 /** Enfileira um nome para resolução em lote. Sem efeito se já em cache ou
  *  já pendente — cada nome entra na fila uma única vez por sessão. */
-export function pedirArtePorNome(nome: string): void {
+export function pedirArtePorNome(nome: string, ficha = false): void {
   const chave = normalizar(nome)
+  if (ficha && chave.length > 0) fichasMarcadas.add(chave)
   if (chave.length === 0 || cache.has(chave) || pendentes.has(chave)) return
   pendentes.add(chave)
   fila.push(nome)
@@ -160,6 +186,7 @@ export function urlEmCache(nome: string): string | null {
   const entrada = cache.get(normalizar(nome))
   if (entrada === undefined) return null
   if (entrada.tipo === 'url') return entrada.url
+  if (entrada.tipo === 'semArte') return null
   // Nome confirmadamente ausente do catálogo local: último recurso é o
   // Scryfall direto, que resolve pelo nome exato sem gastar lote nenhum.
   return scryfallArtUrl({ artKey: nome, name: null })
@@ -181,14 +208,17 @@ const SEM_URL = (): string | null => null
  * URL (é o caso do editor de deck e do seletor de tapete, cujo `artKey` já
  * chega pronto do catálogo); nome vira lote contra `/api/cards/lookup`.
  */
-export function useCardArtUrl(card: Pick<CardView, 'artKey' | 'name'>): string | null {
+export function useCardArtUrl(
+  card: Pick<CardView, 'artKey' | 'name'> & { isToken?: boolean },
+): string | null {
   const chave = card.artKey ?? card.name ?? null
   const ehUrlDireta = chave !== null && chave.startsWith('https://')
   const nome = chave !== null && !ehUrlDireta ? chave : null
+  const ficha = card.isToken === true
 
   useEffect(() => {
-    if (nome !== null) pedirArtePorNome(nome)
-  }, [nome])
+    if (nome !== null) pedirArtePorNome(nome, ficha)
+  }, [nome, ficha])
 
   const urlPorNome = useSyncExternalStore(
     assinarArte,
@@ -204,6 +234,7 @@ export function useCardArtUrl(card: Pick<CardView, 'artKey' | 'name'>): string |
 export function limparCacheDeArteParaTeste(): void {
   cache.clear()
   pendentes.clear()
+  fichasMarcadas.clear()
   fila = []
   if (temporizador !== null) {
     clearTimeout(temporizador)

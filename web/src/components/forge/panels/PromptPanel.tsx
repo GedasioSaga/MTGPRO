@@ -36,6 +36,7 @@ import type { CardView, ChoiceFrame, ChoiceOption, ObjectId } from '../../../typ
 import { opcoesDoPainel, opcoesSemCartaClicavel, orfasDuranteOModoDeAlvo } from '../../../state/matchStore'
 import type { PanelProps, MatchState } from '../types'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
+import { contagemDaEscolha, textoDaContagem } from '../input/escolhaMultipla'
 import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
 import { SELETOR_CAMADA, SELETOR_CONTROLE, acaoDaTecla, atalhosDaLista, criarOrigemDoFoco } from './tecladoDoPrompt'
 import { PainelDeDivisao, PainelDeOrdem, PainelDePagamento } from './PerguntaRica'
@@ -62,6 +63,16 @@ export interface EmCombate {
   tipo: 'ataque' | 'bloqueio'
   /** Quantos pares já foram montados — feedback de que o clique "pegou". */
   contagem: number
+}
+
+/**
+ * Pergunta de UMA carta que tira da sua mão (descartar, exilar, pôr no
+ * grimório): o clique na carta só marca, e é este botão que responde. `index`
+ * `null` = nada marcado ainda (o botão aparece desligado, já com o verbo).
+ */
+export interface ConfirmarNaMao {
+  rotulo: string
+  index: number | null
 }
 
 export interface PromptPanelProps extends PanelProps {
@@ -143,6 +154,8 @@ export interface PromptPanelProps extends PanelProps {
   onDivide?: (amounts: readonly number[]) => void
   /** Manda a ordem montada no painel (`choice.order`, motor do Forge). */
   onOrder?: (top: readonly number[], bottom: readonly number[]) => void
+  /** Confirma a carta marcada na mão (ver `ConfirmarNaMao`); `null` fora disso. */
+  confirmarNaMao?: ConfirmarNaMao | null
 }
 
 /**
@@ -194,6 +207,7 @@ export function PromptPanel({
   onDivide,
   onOrder,
   onFocus,
+  confirmarNaMao = null,
 }: PromptPanelProps): ReactElement {
   // Perguntas ricas do motor do Forge (Fase 3). O que o jogador monta vale só
   // para a pergunta em que foi montado (`seq`): pergunta nova começa do padrão.
@@ -362,6 +376,9 @@ export function PromptPanel({
   // divergirem).
   const escolhendoAlvo = alvoDe !== null
   const emCombateAtivo = emCombate !== null
+  // Uma carta que sai da mão: o botão grande é o que confirma a marcada, em
+  // vermelho, com o verbo e o nome ("Descartar Swiftfoot Boots").
+  const naMao = rico === null && !emCombateAtivo && !escolhendoAlvo ? confirmarNaMao : null
   // COM ZERO ESCOLHIDOS O BOTÃO MUDA DE NOME, e isso não é capricho.
   //
   // "Confirmar ataque (0)" é a interface pedindo para confirmar uma coisa que
@@ -385,9 +402,11 @@ export function PromptPanel({
         : `Confirmar bloqueio (${emCombate.contagem})`
     : escolhendoAlvo
       ? (okDoAlvo?.label ?? 'OK')
-      : okEhPassar
-        ? 'OK'
-        : (okOption?.label ?? 'OK')
+      : naMao !== null
+        ? naMao.rotulo
+        : okEhPassar
+          ? 'OK'
+          : (okOption?.label ?? 'OK')
   // A opção de passar usa o rótulo Forge (End Turn/Cancel) que `ForgeMatch`
   // decide; qualquer outra decisão binária usa o texto que o servidor mandou
   // para ELA, que é mais específico que um "Cancel" genérico.
@@ -422,7 +441,15 @@ export function PromptPanel({
   // Escolhendo alvo, só o "Concluir" do Forge (`okDoAlvo`) é OK: a resposta é
   // o clique no alvo, e a primeira opção da lista seria um alvo não escolhido.
   const okDisabled =
-    rico !== null ? rico.okDesligado : emCombateAtivo ? false : escolhendoAlvo ? okDoAlvo === null : okOption === null
+    rico !== null
+      ? rico.okDesligado
+      : emCombateAtivo
+        ? false
+        : escolhendoAlvo
+          ? okDoAlvo === null
+          : naMao !== null
+            ? naMao.index === null
+            : okOption === null
   // Combate: nenhum botão de saída — a pergunta só fecha respondida (ou pelo
   // cardápio de texto que continua na lista abaixo, ou por "Confirmar").
   const cancelDisabled =
@@ -447,6 +474,10 @@ export function PromptPanel({
     // de alvo do Forge, que fecha a escolha com os alvos já marcados.
     if (escolhendoAlvo) {
       if (okDoAlvo !== null) onAnswer(okDoAlvo.index)
+      return
+    }
+    if (naMao !== null) {
+      if (naMao.index !== null) onAnswer(naMao.index)
       return
     }
     if (okOption !== null) onAnswer(okOption.index)
@@ -610,6 +641,7 @@ export function PromptPanel({
   // degrau na hierarquia. Sem eles, a pergunta É a instrução.
   const temAcao = alvoDe !== null || emCombate !== null
   const classeDaPergunta = temAcao ? 'forgePrompt__pergunta' : 'forgePrompt__instrucao'
+  const contagem = contagemDaEscolha(choice)
 
   return (
     <div className="forgePanel forgePrompt">
@@ -655,6 +687,22 @@ export function PromptPanel({
         ) : view.prompt !== null ? (
           <p className={classeDaPergunta}>
             <TextoComSimbolos texto={view.prompt} lembretes={false} />
+          </p>
+        ) : null}
+        {/* Seleção de várias (alvos, escolher da lista, descartar): quantas já
+            foram, de quantas quando o texto diz. O que está escolhido aparece
+            marcado na própria carta (`CardFace`, selo ciano). */}
+        {contagem !== null ? (
+          <p className="forgePrompt__contagem" aria-live="polite">
+            {textoDaContagem(contagem)}
+          </p>
+        ) : null}
+        {/* Uma carta sai da mão: diz que o clique só marca, e onde confirmar. */}
+        {naMao !== null ? (
+          <p className="forgePrompt__mao" aria-live="polite">
+            {naMao.index === null
+              ? 'Clique na carta da mão que vai sair. O clique só marca.'
+              : 'Marcada. Confirme no botão vermelho, ou clique em outra carta para trocar.'}
           </p>
         ) : null}
         {/* Nome em negrito e colorido — MESMAS cores do campo (dourado = de
@@ -773,7 +821,8 @@ export function PromptPanel({
       <div className="forgePrompt__actions">
         <PromptButton
           label={expirou ? "Tempo esgotado" : okLabel}
-          tone="primary"
+          tone={naMao !== null ? 'perigo' : 'primary'}
+          motivo={naMao !== null && naMao.index === null ? 'Clique numa carta da mão para marcar' : undefined}
           onClick={handleOk}
           /* `expirou` desliga os dois botoes: passado o prazo a reserva ja
              decidiu no servidor e esta pergunta fechou la. Deixar clicavel
@@ -806,20 +855,23 @@ function PromptButton({
   tone,
   onClick,
   disabled = false,
+  motivo,
 }: {
   label: string
-  tone: 'primary' | 'secondary'
+  tone: 'primary' | 'secondary' | 'perigo'
   onClick: () => void
   disabled?: boolean
+  /** Por que está desligado, quando não é "nada pendente". */
+  motivo?: string
 }): ReactElement {
   return (
     <Botao
-      variante={tone === 'primary' ? 'primario' : 'secundario'}
+      variante={tone === 'primary' ? 'primario' : tone === 'perigo' ? 'perigo' : 'secundario'}
       tamanho="compacto"
       className="forgePrompt__btn"
       onClick={onClick}
       disabled={disabled}
-      title={disabled ? 'Nenhuma decisão pendente' : undefined}
+      title={disabled ? (motivo ?? 'Nenhuma decisão pendente') : undefined}
     >
       {/* O rótulo pode ser o de uma opção do servidor ("Pagar {2}{R}"). */}
       <TextoComSimbolos texto={label} lembretes={false} />

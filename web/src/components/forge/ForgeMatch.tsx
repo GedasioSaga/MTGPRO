@@ -51,6 +51,14 @@ import type { FieldZoneKey } from './field/PlayerDetailsPanel'
 import { useFocusStore, zerarFoco } from './focusStore'
 import { conteudoDaZona, zonasComAcao } from './field/conteudoDaZona'
 import {
+  gruposDaPergunta,
+  marcasDaPergunta,
+  opcoesDoRodape,
+  perguntaTiraDaMao,
+  rotuloDaAcaoNaMao,
+} from './input/escolhaMultipla'
+import { useEscDaMesa } from './input/useEscDaMesa'
+import {
   abrir,
   alvosCandidatos,
   botoesDaPerguntaDeAlvo,
@@ -85,7 +93,7 @@ import {
   PromptPanel,
   StackPanel,
 } from './panels'
-import type { DockButtonId, EmCombate, TargetingArcsState } from './panels'
+import type { ConfirmarNaMao, DockButtonId, EmCombate, TargetingArcsState } from './panels'
 import { DivisaoDeDanoPanel } from './panels/DivisaoDeDanoPanel'
 import { docTitle, fieldDoc, seatOfDoc } from './layout'
 import type { DocId } from './layout'
@@ -358,6 +366,17 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   useEffect(() => setPickerCardId(null), [choice])
   // Esc ou clique fora do menu. Identidade estável: vai até cada carta, que é memo.
   const fecharPicker = useCallback(() => setPickerCardId(null), [])
+
+  // Pergunta que tira carta da SUA mão (descartar, exilar da mão, pôr no
+  // grimório: `perguntaTiraDaMao`). Relato de 01/12/2026: clicou nas Boots
+  // achando que conjurava, e descartou — a ponte fecha a pergunta de UMA carta
+  // no primeiro clique. Pedindo uma, o clique aqui só MARCA; quem responde é o
+  // botão do Prompt ("Descartar Swiftfoot Boots"). Pedindo várias, cada
+  // clique já é reversível na ponte ("Desmarcar X") e segue direto.
+  const maoLocal = view?.hands[LOCAL_SEAT]
+  const perguntaDaMao = useMemo(() => perguntaTiraDaMao(choice, maoLocal ?? []), [choice, maoLocal])
+  const [marcadaNaMao, setMarcadaNaMao] = useState<ObjectId | null>(null)
+  useEffect(() => setMarcadaNaMao(null), [choice])
 
   // A carta em foco mora num store fora do React (`focusStore.ts`), que não
   // desmonta com a mesa: sem isto a partida seguinte abria mostrando a carta
@@ -941,6 +960,11 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         aplicarEfeito(escolher(modoAlvo, { tipo: 'carta', id: card.id }))
         return
       }
+      // Tira da mão, uma carta só: marca (outra carta troca, a mesma desmarca).
+      if (perguntaDaMao !== null && perguntaDaMao.umaSo && perguntaDaMao.opcoes.has(card.id)) {
+        setMarcadaNaMao((atual) => (atual === card.id ? null : card.id))
+        return
+      }
       if (options.length === 1) {
         handleAnswer(options[0].index)
         return
@@ -968,7 +992,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       // cliente NUNCA escolhe sozinho — só abre/fecha o menuzinho.
       setPickerCardId((current) => (current === card.id ? null : card.id))
     },
-    [handleAnswer, modoAlvo, aplicarEfeito, modoCombate],
+    [handleAnswer, modoAlvo, aplicarEfeito, modoCombate, perguntaDaMao],
   )
 
   /** Clique no avatar de um jogador — só faz sentido escolhendo alvo OU,
@@ -988,14 +1012,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // Esc cancela o modo. É o que o Forge faz (`InputSelectTargets.java:152-156`)
   // e o que qualquer um espera: entrar num modo sem saída visível é pior que
   // não ter o modo.
-  useEffect(() => {
-    if (modoAlvo === null) return
-    const aoTeclar = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') cancelarAlvo()
-    }
-    window.addEventListener('keydown', aoTeclar)
-    return () => window.removeEventListener('keydown', aoTeclar)
-  }, [modoAlvo, cancelarAlvo])
+  // Embaixo de uma janela de zona aberta: o primeiro Esc fecha a janela, só o
+  // segundo chega aqui (`pilhaDoEsc.ts`).
+  useEscDaMesa('pergunta', cancelarAlvo, modoAlvo !== null)
 
   /**
    * O que a mesa acende AGORA.
@@ -1344,6 +1363,32 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     [zonaAberta, match],
   )
 
+  // Já escolhidas na pergunta em aberto, para o selo na carta (campo, mão e
+  // janela de zona): o que a ponte devolve como "Desmarcar X"/"Remover alvo:
+  // X", mais as criaturas do rascunho de ataque ou bloqueio.
+  const marcas = useMemo(() => {
+    const m = marcasDaPergunta(choice)
+    if (modoCombate !== null) {
+      for (const [id] of modoCombate.modo.plano) if (!m.has(id)) m.set(id, 0)
+    }
+    if (marcadaNaMao !== null) m.set(marcadaNaMao, 0)
+    return m
+  }, [choice, modoCombate, marcadaNaMao])
+
+  // Pergunta de escolher carta que está numa zona sem lugar na mesa
+  // (cemitério, exílio, comando, grimório): a janela da zona abre sozinha.
+  // "Fechar" vale para esta pergunta (mesmo tipo e texto); a lista no Prompt
+  // continua de reserva e para o teclado. Fecha sozinha quando a pergunta
+  // muda para outra que não aponta zona nenhuma.
+  const gruposDaJanela = useMemo(
+    () => (match === null ? [] : gruposDaPergunta(choice, match)),
+    [choice, match],
+  )
+  const chaveDaJanela = choice === null ? null : `${choice.kind ?? ''}|${choice.prompt}`
+  const [janelaFechadaPara, setJanelaFechadaPara] = useState<string | null>(null)
+  const mostrarJanelaDaPergunta =
+    gruposDaJanela.length > 0 && zonaAberta === null && chaveDaJanela !== janelaFechadaPara
+
   const title = useCallback(
     (id: DocId): string => {
       if (match === null) return id
@@ -1448,6 +1493,20 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         ? { attackers: modoCombate.modo.plano, blockers: [] }
         : { attackers: [], blockers: modoCombate.modo.plano }
 
+  // O botão que confirma a carta marcada na mão (pergunta de UMA carta que
+  // tira da mão). Sem marca, ele aparece desligado e com o verbo: o jogador vê
+  // o que o clique vai fazer antes de fazer.
+  const marcadaValida = marcadaNaMao === null ? undefined : perguntaDaMao?.opcoes.get(marcadaNaMao)
+  const confirmarNaMao: ConfirmarNaMao | null =
+    perguntaDaMao === null || !perguntaDaMao.umaSo
+      ? null
+      : marcadaValida === undefined || marcadaNaMao === null
+        ? { rotulo: rotuloDaAcaoNaMao(perguntaDaMao, '…').replace(' …', ''), index: null }
+        : {
+            rotulo: rotuloDaAcaoNaMao(perguntaDaMao, match.byId[marcadaNaMao]?.name ?? 'carta'),
+            index: marcadaValida.index,
+          }
+
   const render = (id: DocId): ReactNode => {
     const seat = seatOfDoc(id)
 
@@ -1481,6 +1540,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
                 pickerCardId={pickerCardId}
                 onCardChoice={handleCardChoice}
                 onFecharPicker={fecharPicker}
+                marcas={marcas}
+                tiraDaMao={assento.isLocal ? perguntaDaMao : null}
+                marcadaNaMao={marcadaNaMao}
               />
             )}
           </AutoSize>
@@ -1519,6 +1581,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
                 pickerCardId={pickerCardId}
                 onCardChoice={handleCardChoice}
                 onFecharPicker={fecharPicker}
+                marcas={marcas}
               />
             )}
           </AutoSize>
@@ -1564,6 +1627,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             rejeitado={rejeitadoAtual}
             onDivide={divide}
             onOrder={order}
+            confirmarNaMao={confirmarNaMao}
           />
         )
       case 'BUTTON_DOCK':
@@ -1639,6 +1703,17 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             handleAnswer(index)
           }}
           onClose={fecharZona}
+        />
+      ) : mostrarJanelaDaPergunta && choice !== null ? (
+        <ZoneModal
+          title={choice.prompt}
+          cards={[]}
+          grupos={gruposDaJanela}
+          marcas={marcas}
+          acoes={linksDaPergunta}
+          rodape={opcoesDoRodape(choice)}
+          onAcao={handleAnswer}
+          onClose={() => setJanelaFechadaPara(chaveDaJanela)}
         />
       ) : null}
 

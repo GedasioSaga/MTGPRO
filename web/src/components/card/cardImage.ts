@@ -63,7 +63,9 @@ export function wholeCardImageUrl(artCropUrl: string | null): string | null {
  * imagem do Scryfall (ver `wholeCardImageUrl`) — o consumidor cai na carta
  * montada nesse caso, nunca num buraco.
  */
-export function useCardImageUrl(card: Pick<CardView, 'artKey' | 'name'>): string | null {
+export function useCardImageUrl(
+  card: Pick<CardView, 'artKey' | 'name'> & { isToken?: boolean },
+): string | null {
   const artUrl = useCardArtUrl(card)
   return wholeCardImageUrl(artUrl)
 }

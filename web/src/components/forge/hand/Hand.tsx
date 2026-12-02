@@ -10,6 +10,8 @@ import { CardFace } from '../play/CardFace'
 import { MenuDeDesempate } from '../play/MenuDeDesempate'
 import type { Rect } from '../types'
 import { packHand } from './handArea'
+import { rotuloDaAcaoNaMao, textoDaFaixa } from '../input/escolhaMultipla'
+import type { PerguntaDaMao } from '../input/escolhaMultipla'
 import './hand.css'
 
 export interface HandProps {
@@ -33,6 +35,25 @@ export interface HandProps {
   onCardChoice?: (card: CardView, options: ChoiceOption[]) => void
   /** Fecha o menuzinho de desempate (Esc ou clique fora dele). */
   onFecharPicker?: () => void
+  /** Cartas já escolhidas na pergunta em aberto (`escolhaMultipla.ts`): 0 = check, n = ordem. */
+  marcas?: ReadonlyMap<ObjectId, number>
+  /**
+   * A pergunta em aberto TIRA carta da mão (descartar, exilar, pôr no
+   * grimório): faixa no topo, tom de perigo e o rótulo "descartar X" em cada
+   * carta. Relato de 01/12/2026: a mão parecia a de sempre, e o clique nas
+   * Boots descartou em vez de conjurar.
+   */
+  tiraDaMao?: PerguntaDaMao | null
+  /** Pedindo uma carta só, a que o clique marcou e o Prompt ainda vai confirmar. */
+  marcadaNaMao?: ObjectId | null
+}
+
+/** Altura da faixa da pergunta que tira da mão (px); as cartas descem por ela. */
+const ALTURA_DA_FAIXA = 30
+
+/** "Descartar Swiftfoot Boots" → "descartar Swiftfoot Boots": o verbo, não o nome. */
+function minusculaNoInicio(texto: string): string {
+  return texto.charAt(0).toLowerCase() + texto.slice(1)
 }
 
 /**
@@ -74,11 +95,17 @@ export const Hand = memo(function Hand({
   pickerCardId = null,
   onCardChoice,
   onFecharPicker = semFechar,
+  marcas,
+  tiraDaMao = null,
+  marcadaNaMao = null,
 }: HandProps): ReactElement {
   // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
   const reduceMotion = useMovimentoReduzido()
   const [hoveredId, setHoveredId] = useState<number | null>(null)
-  const { placed } = packHand({ cards, width, height })
+  // A faixa ocupa o topo e as cartas encolhem para caber embaixo dela: por
+  // cima, ela tamparia o nome, que é o que se lê para escolher.
+  const faixa = tiraDaMao === null ? 0 : Math.min(ALTURA_DA_FAIXA, Math.floor(height / 4))
+  const { placed } = packHand({ cards, width, height: height - faixa })
 
   // Identidade estável: o hover muda `hoveredId` e re-renderiza a mão, e um
   // handler novo por render invalidava o memo de TODAS as cartas a cada
@@ -96,7 +123,25 @@ export const Hand = memo(function Hand({
   }, [onFocus])
 
   return (
-    <div className="forge-hand" style={{ width, height }} role="group" aria-label="Mão">
+    <div
+      className={clsx('forge-hand', tiraDaMao !== null && 'forge-hand--perigo')}
+      style={{ width, height }}
+      role="group"
+      aria-label="Mão"
+    >
+      {tiraDaMao !== null ? (
+        <div className="forge-hand__faixa" role="status" style={{ height: faixa }}>
+          <strong className="forge-hand__faixaTexto">{textoDaFaixa(tiraDaMao)}</strong>
+          <span className="forge-hand__faixaDica">
+            {tiraDaMao.umaSo
+              ? marcadaNaMao === null
+                ? 'O clique só marca. Nada sai da mão até você confirmar no painel.'
+                : 'Confirme no painel, ou clique em outra para trocar.'
+              : 'Cada clique marca ou desmarca.'}
+          </span>
+        </div>
+      ) : null}
+      <div className="forge-hand__palco" style={{ top: faixa, width, height: height - faixa }}>
       <AnimatePresence initial={false}>
         {placed.map(({ card, rect, order }) => (
           <CartaDaMao
@@ -112,9 +157,16 @@ export const Hand = memo(function Hand({
             onLeave={handleLeave}
             onCardChoice={onCardChoice}
             onFecharPicker={onFecharPicker}
+            marca={marcas?.get(card.id)}
+            rotulo={
+              tiraDaMao !== null && tiraDaMao.opcoes.has(card.id)
+                ? minusculaNoInicio(rotuloDaAcaoNaMao(tiraDaMao, card.name ?? 'carta'))
+                : undefined
+            }
           />
         ))}
       </AnimatePresence>
+      </div>
     </div>
   )
 })
@@ -132,6 +184,9 @@ interface CartaDaMaoProps {
   onLeave: () => void
   onCardChoice: ((card: CardView, options: ChoiceOption[]) => void) | undefined
   onFecharPicker: () => void
+  marca: number | undefined
+  /** O gesto do clique, para leitor de tela ("descartar Swiftfoot Boots"). */
+  rotulo: string | undefined
 }
 
 /** Uma vaga da mão. Componente próprio para o `handleSelect` ter identidade estável por carta. */
@@ -147,6 +202,8 @@ const CartaDaMao = memo(function CartaDaMao({
   onLeave,
   onCardChoice,
   onFecharPicker,
+  marca,
+  rotulo,
 }: CartaDaMaoProps): ReactElement {
   const cartaRef = useRef<HTMLDivElement | null>(null)
   const playable = opcoes !== undefined && opcoes.length > 0
@@ -215,7 +272,11 @@ const CartaDaMao = memo(function CartaDaMao({
     >
       <div
         ref={cartaRef}
-        className={clsx('forge-hand__card', hovered && 'forge-hand__card--hover')}
+        className={clsx(
+          'forge-hand__card',
+          hovered && 'forge-hand__card--hover',
+          marca !== undefined && 'forge-hand__card--escolhida',
+        )}
         data-card-id={card.id}
         title={pickTitle}
         onPointerEnter={() => onEnter(card)}
@@ -229,6 +290,8 @@ const CartaDaMao = memo(function CartaDaMao({
           className={clsx(playable && 'forgePlayable')}
           interactive={playable}
           onSelect={playable ? handleSelect : undefined}
+          marca={marca}
+          rotuloAcessivel={rotulo}
         />
       </div>
       {showPicker ? (
@@ -262,6 +325,8 @@ function mesmaVaga(a: CartaDaMaoProps, b: CartaDaMaoProps): boolean {
     a.reduceMotion === b.reduceMotion &&
     a.opcoes === b.opcoes &&
     a.pickerAberto === b.pickerAberto &&
+    a.marca === b.marca &&
+    a.rotulo === b.rotulo &&
     a.onEnter === b.onEnter &&
     a.onLeave === b.onLeave &&
     a.onCardChoice === b.onCardChoice &&

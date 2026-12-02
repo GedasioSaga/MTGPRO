@@ -92,6 +92,28 @@
 /* A linha principal: o que fazer agora. 14 px e não os 15-16 do desenho: a
    célula do prompt tem ~250 px de largura em 1300 px de tela, e a instrução
    de ataque inteira precisa caber sem rolar na maior parte das mesas. */
+/* "Escolhidas 2 de 3": pílula ciano, a cor do selo na carta escolhida. */
+.forgePrompt__contagem {
+  display: inline-block;
+  margin: 0 0 10px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-ciano-texto);
+  background: var(--mod-ciano-fundo);
+  box-shadow: inset 0 0 0 1px var(--mod-ciano-borda);
+}
+
+/* Uma carta sai da mão: o clique só marca, e o botão vermelho confirma. */
+.forgePrompt__mao {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--mod-derrota-texto);
+}
+
 .forgePrompt__instrucao {
   margin: 0 0 10px;
   font-size: 14px;

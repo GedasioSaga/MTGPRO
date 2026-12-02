@@ -188,6 +188,15 @@ export const PLAY_AREA = {
   MAX_STACK_DEPTH: 10,
   /** `PlayArea.java:72` — o padrão de `FPref.UI_MAX_STACK_DEPTH`. */
   DEFAULT_STACK_DEPTH: 4,
+  /**
+   * Quanto cada anexo (equipamento, aura, fortificação) aparece acima do
+   * hospedeiro, como fração da ALTURA da carta. 13% mostra a moldura do topo
+   * com o nome e o custo inteiros (a caixa do nome de uma carta impressa vai
+   * de ~4% a ~11% da altura), e o resto do anexo fica atrás do hospedeiro.
+   * Só no eixo vertical, de propósito: o deslocamento em diagonal já
+   * significa "pilha de cartas iguais" (`STACK_SPACING_*` acima).
+   */
+  ANEXO_SPACING_Y: 0.13,
 } as const
 
 /** `CardArea.java:51-58` — a mão. */

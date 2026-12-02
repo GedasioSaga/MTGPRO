@@ -35,7 +35,8 @@ import { CardDetail } from '../../card/CardDetail'
 import { MarcaDoMarcador } from '../../card/MarcaDoMarcador'
 import { useCardImageUrl } from '../../card/cardImage'
 import { useVisualDaCarta } from '../../card/useVisualDaCarta'
-import { counterBadges, ptDisplay } from '../../card/cardVisuals'
+import { counterBadges, direcaoDoPt, ptDisplay } from '../../card/cardVisuals'
+import { impressoCabeNoSelo } from './seloDePt'
 import type { CardSize, PtDisplay } from '../../card/cardVisuals'
 import './play.css'
 
@@ -68,6 +69,19 @@ export interface CardFaceProps {
   interactive?: boolean
   /** `comShift`: o Shift estava apertado no clique (ou no Enter/Espaço). */
   onSelect?: (comShift?: boolean) => void
+  /** Nome do hospedeiro quando esta carta é desenhada presa a ele no campo
+   *  (`CardPanel.tsx`, `PlacedCard.hospedeiro`). Só entra no rótulo
+   *  acessível: na tela, a escada atrás da criatura já diz isso. */
+  anexoDe?: string
+  /** Largura da carta na mesa (px), quando o campo a decide (`CardPanel`):
+   *  em carta pequena o selo de P/T mostra só o atual (`seloDePt.ts`). */
+  larguraNaMesa?: number
+  /** Já escolhida na pergunta em aberto (`escolhaMultipla.ts`): 0 = check,
+   *  n >= 1 = número de ordem. `undefined`: não escolhida. */
+  marca?: number
+  /** O gesto do clique, quando ele não é o de sempre ("descartar Swiftfoot
+   *  Boots"): vira o rótulo acessível no lugar da descrição da carta. */
+  rotuloAcessivel?: string
 }
 
 /**
@@ -96,6 +110,10 @@ export const CardFace = memo(function CardFace({
   style,
   interactive = false,
   onSelect,
+  anexoDe,
+  larguraNaMesa,
+  marca,
+  rotuloAcessivel,
 }: CardFaceProps): ReactElement {
   // Arte e acabamento que o jogador escolheu no Editor, só nas cartas DELE
   // (`card/visualNaMesa.ts`). A arte escolhida vence a do catálogo: o foil
@@ -155,7 +173,27 @@ export const CardFace = memo(function CardFace({
   // A imagem já mostra o P/T impresso — repetir o que ela já diz é ruído.
   // Só aparece distintivo quando o valor atual difere do impresso, ou há
   // dano marcado (que a imagem nunca mostra, impressa ou não).
-  const showPt = pt !== null && (pt.powerChanged || pt.toughnessChanged || pt.damage > 0)
+  //
+  // Terceiro caso, só no campo: base desconhecida (`basePower`/
+  // `baseToughness` nulos). Aí não dá para saber se a imagem está certa —
+  // terreno animado não tem P/T impresso nenhum, criatura equipada teria o
+  // valor velho —, então o distintivo mostra o P/T atual, sem destaque.
+  const baseDesconhecida = card.basePower === null || card.baseToughness === null
+  const showPt =
+    pt !== null &&
+    (pt.powerChanged ||
+      pt.toughnessChanged ||
+      pt.damage > 0 ||
+      (baseDesconhecida && card.zone === 'Battlefield'))
+  const tomPoder = direcaoDoPt(card.power, card.basePower)
+  const tomResistencia = direcaoDoPt(card.toughness, card.baseToughness)
+  const mostrarImpresso =
+    pt !== null &&
+    impressoCabeNoSelo(
+      `${pt.power}/${pt.damage > 0 ? Math.max(0, pt.remaining) : pt.toughness}`,
+      pt.printed,
+      larguraNaMesa,
+    )
   const clickable = interactive || onSelect !== undefined
   const showDetail = detailOnHover && size !== 'large'
 
@@ -183,6 +221,7 @@ export const CardFace = memo(function CardFace({
         fill && 'forgeCardFace--fill',
         card.tapped && 'forgeCardFace--tapped',
         clickable && 'forgeCardFace--interactive',
+        marca !== undefined && 'forgeCardFace--escolhida',
         // O hover/foco desta raiz solta o brilho, que fica parado no resto
         // do tempo (`card/foil.css`): velocidade na mesa vem antes do enfeite.
         acabamento !== null && 'foil-gatilho',
@@ -191,7 +230,13 @@ export const CardFace = memo(function CardFace({
       style={style}
       role={clickable ? 'button' : 'img'}
       tabIndex={clickable ? 0 : undefined}
-      aria-label={describeCardFace(card, pt)}
+      aria-label={
+        rotuloAcessivel === undefined
+          ? describeCardFace(card, pt, anexoDe, marca)
+          : marca === undefined
+            ? rotuloAcessivel
+            : `${rotuloAcessivel}, marcada`
+      }
       onClick={onSelect === undefined ? undefined : (event) => onSelect(event.shiftKey)}
       onKeyDown={handleKeyDown}
       onPointerEnter={openDetail}
@@ -247,12 +292,17 @@ export const CardFace = memo(function CardFace({
 
       {ready && showPt && pt !== null ? (
         <div className="forgeCardFace__pt" aria-hidden="true">
-          <span className={clsx(pt.powerChanged && 'forgeCardFace__pt--mod')}>{pt.power}</span>
+          {/* O impresso, pequeno e riscado, antes do atual: "era 1/2, agora
+              4/3" se lê da esquerda para a direita, sem legenda. */}
+          {mostrarImpresso ? <span className="forgeCardFace__ptBase">{pt.printed}</span> : null}
+          <span className={clsx(tomPoder !== null && `forgeCardFace__pt--${tomPoder}`)}>{pt.power}</span>
           <span>/</span>
           {pt.damage > 0 ? (
             <span className="forgeCardFace__pt--hurt">{Math.max(0, pt.remaining)}</span>
           ) : (
-            <span className={clsx(pt.toughnessChanged && 'forgeCardFace__pt--mod')}>{pt.toughness}</span>
+            <span className={clsx(tomResistencia !== null && `forgeCardFace__pt--${tomResistencia}`)}>
+              {pt.toughness}
+            </span>
           )}
         </div>
       ) : null}
@@ -267,10 +317,26 @@ export const CardFace = memo(function CardFace({
         </span>
       ) : null}
 
+      {/* Escolhida: número da ordem quando a ordem conta (alvos), check
+          quando não conta. Mora na raiz, fora do giro: fica de pé. */}
+      {marca !== undefined ? (
+        <span className="forgeCardFace__marca" aria-hidden="true">
+          {marca > 0 ? marca : <IconeCheck />}
+        </span>
+      ) : null}
+
       {anchor !== null ? <CardDetail card={card} anchor={anchor} /> : null}
     </div>
   )
 })
+
+function IconeCheck(): ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  )
+}
 
 // Marca de combate na própria carta: a seta diz QUEM, a marca diz QUE a carta
 // está no combate, mesmo quando a seta passa por trás de outra carta. Antes
@@ -303,14 +369,19 @@ function IconeEspadas(): ReactElement {
  * `card/Card.tsx` (não exportada de lá, e este componente não pode editar
  * aquele arquivo) — mesmo conteúdo, texto próprio.
  */
-function describeCardFace(card: CardView, pt: PtDisplay | null): string {
+function describeCardFace(card: CardView, pt: PtDisplay | null, anexoDe?: string, marca?: number): string {
   const parts: string[] = [card.name ?? 'carta']
+  if (marca !== undefined) parts.push(marca > 0 ? `escolhida, ${marca}ª` : 'escolhida')
   if (card.isCommander) parts.push('comandante')
   if (card.manaCost) parts.push(card.manaCost)
   if (card.typeLine) parts.push(card.typeLine)
+  if (anexoDe !== undefined) parts.push(`presa a ${anexoDe}`)
   if (pt !== null) {
-    parts.push(`${pt.power}/${pt.toughness}`)
+    parts.push(pt.printed !== null ? `${pt.power}/${pt.toughness} (impresso ${pt.printed})` : `${pt.power}/${pt.toughness}`)
     if (pt.damage > 0) parts.push(`${pt.damage} de dano marcado`)
+  }
+  if (card.attachments.length > 0) {
+    parts.push(card.attachments.length === 1 ? '1 anexo' : `${card.attachments.length} anexos`)
   }
   if (card.tapped) parts.push('virada')
   if (card.summoningSick) parts.push('com enjoo de invocação')

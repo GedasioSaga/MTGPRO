@@ -13,7 +13,7 @@
  */
 
 import { useMatchStore } from '../state/matchStore'
-import { fixtureFromLocation } from './fixtureMatch'
+import { choiceFromLocation, fixtureFromLocation } from './fixtureMatch'
 import { indexCards } from '../components/forge/matchState'
 import { SKIN } from '../components/forge/skin'
 import { normalizarAcabamento } from '../components/card/acabamento'
@@ -38,6 +38,18 @@ if (FIXTURE !== null) {
   ;(window as unknown as { __FORGE_SKIN__: typeof SKIN }).__FORGE_SKIN__ = SKIN
 
   const mesa = FIXTURE
+  // A pergunta da fixture, quando ela abre uma (`FIXTURE_CHOICES`). Sem motor
+  // do outro lado, responder não pode ir para um socket que não existe (a
+  // tela marcaria a conexão perdida): a resposta fica anotada em
+  // `window.__RESPOSTAS_DA_FIXTURE__`, para quem confere de fora ler, e a
+  // pergunta fecha como fecharia de verdade.
+  const pergunta = choiceFromLocation(window.location.search)
+  const respostas: number[] = []
+  ;(window as unknown as { __RESPOSTAS_DA_FIXTURE__: number[] }).__RESPOSTAS_DA_FIXTURE__ = respostas
+  const responder = (index: number): void => {
+    respostas.push(index)
+    useMatchStore.setState({ choice: null, choiceRecebidaEm: null })
+  }
   const aplicar = (): void =>
     useMatchStore.setState({
       view: mesa,
@@ -52,6 +64,9 @@ if (FIXTURE !== null) {
       offline: true,
       outcome: mesa.outcome,
       turnsPlayed: mesa.turn,
+      ...(pergunta === null
+        ? {}
+        : { choice: pergunta, choiceRecebidaEm: Date.now(), answerChoice: responder }),
     })
   aplicar()
 

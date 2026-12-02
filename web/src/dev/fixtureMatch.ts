@@ -21,7 +21,7 @@
  * `?fixture=forge3p`, então não entra no caminho de quem joga.
  */
 
-import type { CardView, GameView, ObjectId, PlayerId } from '../types/protocol'
+import type { CardView, ChoiceFrame, GameView, ObjectId, PlayerId } from '../types/protocol'
 
 /**
  * Bits de `ColorSet`, na ordem de `COLOR_ORDER`.
@@ -358,10 +358,251 @@ export const FIXTURE_FORGE_4P: GameView = {
   command: [...FIXTURE_FORGE_3P.command, []],
 }
 
+// --- Mesa com anexos -------------------------------------------------------
+// Relato jogando no motor do Forge (01/12/2026): "equipei um equipamento numa
+// criatura e o equipamento não foi anexado visualmente, e eu não consegui ver
+// o quanto ela ficou de poder a mais". Esta mesa tem os três casos que o campo
+// precisa desenhar: dois equipamentos na mesma criatura (escada de dois
+// degraus e P/T alterado, 1/2 impresso virando 4/3), um equipamento no campo
+// do oponente (campo espelhado) e uma aura do oponente numa criatura minha —
+// hospedeiro em OUTRO campo, então a aura fica solta no campo de quem a
+// controla. Declarada depois das outras mesas para não mudar os ids delas.
+
+const piledriver = card({
+  name: 'Goblin Piledriver', controller: LOCAL, manaCost: '{1}{R}', manaValue: 2, colors: R,
+  typeLine: 'Creature — Goblin Warrior', power: 4, toughness: 3, basePower: 1, baseToughness: 2,
+  keywords: ['Protection from blue'],
+  oracleText:
+    'Protection from blue\n' +
+    'Whenever Goblin Piledriver attacks, it gets +2/+0 until end of turn for each other attacking Goblin.',
+  setCode: 'ONS', rarity: 'rare',
+})
+
+const bonesplitter = card({
+  name: 'Bonesplitter', controller: LOCAL, manaCost: '{1}', manaValue: 1,
+  typeLine: 'Artifact — Equipment', oracleText: 'Equipped creature gets +2/+0.\nEquip {1}',
+  setCode: 'MRD', rarity: 'common', attachedTo: piledriver.id,
+})
+
+const shortSword = card({
+  name: 'Short Sword', controller: LOCAL, manaCost: '{1}', manaValue: 1,
+  typeLine: 'Artifact — Equipment', oracleText: 'Equipped creature gets +1/+1.\nEquip {1}',
+  setCode: 'DOM', rarity: 'common', attachedTo: piledriver.id,
+})
+
+const bladeOfTheBloodchief = card({
+  name: 'Blade of the Bloodchief', controller: GOSFORD, manaCost: '{1}', manaValue: 1,
+  typeLine: 'Artifact — Equipment', setCode: 'ZEN', rarity: 'rare', attachedTo: hexmage.id,
+  oracleText:
+    'Whenever a creature dies, put a +1/+1 counter on equipped creature. ' +
+    'If equipped creature is a Vampire, put two +1/+1 counters on it instead.\nEquip {1}',
+})
+
+const paralyze = card({
+  name: 'Paralyze', controller: GOSFORD, manaCost: '{B}', manaValue: 1, colors: B,
+  typeLine: 'Enchantment — Aura', setCode: '4ED', rarity: 'common', attachedTo: skirkMarauder.id,
+  oracleText:
+    'Enchant creature\nWhen Paralyze enters, tap enchanted creature.\n' +
+    "Enchanted creature doesn't untap during its controller's untap step.",
+})
+
+const piledriverEquipado: CardView = { ...piledriver, attachments: [bonesplitter.id, shortSword.id] }
+const hexmageEquipado: CardView = { ...hexmage, attachments: [bladeOfTheBloodchief.id] }
+const skirkParalisado: CardView = { ...skirkMarauder, attachments: [paralyze.id] }
+
+/** Troca, pelo id, as cartas que esta mesa altera nas listas da mesa de três. */
+function comAnexos(lista: readonly CardView[]): CardView[] {
+  const trocas = new Map([hexmageEquipado, skirkParalisado].map((c) => [c.id, c]))
+  return lista.map((c) => trocas.get(c.id) ?? c)
+}
+
+// Um equipamento antes e outro depois do hospedeiro na lista do campo, de
+// propósito: o empacotador não pode depender da ordem para achar quem segura
+// quem.
+const localFieldAnexos = [...comAnexos(localField), bonesplitter, piledriverEquipado, shortSword]
+const gosfordFieldAnexos = [...comAnexos(gosfordField), bladeOfTheBloodchief, paralyze]
+
+/** A mesa de três, com anexos nos dois campos visíveis (`?fixture=forgeAnexos`). */
+export const FIXTURE_FORGE_ANEXOS: GameView = {
+  ...FIXTURE_FORGE_3P,
+  cards: [
+    ...comAnexos(allCards),
+    piledriverEquipado, bonesplitter, shortSword, bladeOfTheBloodchief, paralyze,
+  ],
+  battlefield: [ids(localFieldAnexos), ids(gosfordFieldAnexos), ids(ivanField)],
+}
+
+// --- Mesas de escolha -------------------------------------------------------
+// Relatos jogando no motor do Forge (01/12/2026), cada um com a pergunta que o
+// provoca injetada como `choice` (`FIXTURE_CHOICES`), para conferir a tela sem
+// motor: a ficha de Orc Army sem arte e com o P/T cortado numa carta pequena,
+// a seleção de várias sem marca visível, o Reanimate escolhendo no cemitério
+// só por lista de texto, e o descarte de limpeza que levou as Boots por um
+// clique que parecia conjurar. Declaradas depois das outras mesas para não
+// mudar os ids delas.
+
+// 0/0 impressa, 6/6 pelos marcadores, virada e atacando: o selo de P/T tem de
+// caber numa carta pequena (`seloDePt.ts`).
+const orcArmy = card({
+  name: 'Orc Army', controller: LOCAL, isToken: true, colors: B,
+  typeLine: 'Token Creature — Orc Army', power: 6, toughness: 6, basePower: 0, baseToughness: 0,
+  counters: [['+1/+1', 6]], tapped: true, attacking: { Player: GOSFORD }, setCode: 'LTR',
+})
+
+// O campo cheio é o que deixa a carta pequena.
+const multidao = [
+  ...copies(3, {
+    name: 'Goblin Piker', controller: LOCAL, manaCost: '{1}{R}', manaValue: 2, colors: R,
+    typeLine: 'Creature — Goblin Warrior', power: 2, toughness: 1, basePower: 2, baseToughness: 1,
+    oracleText: 'Goblin Piker can’t block.', setCode: 'M10', rarity: 'common',
+  }),
+  ...copies(3, {
+    name: 'Mogg Fanatic', controller: LOCAL, manaCost: '{R}', manaValue: 1, colors: R,
+    typeLine: 'Creature — Goblin', power: 1, toughness: 1, basePower: 1, baseToughness: 1,
+    oracleText: 'Sacrifice Mogg Fanatic: It deals 1 damage to any target.', setCode: 'TMP', rarity: 'common',
+  }),
+  card({
+    name: 'Goblin Warchief', controller: LOCAL, manaCost: '{1}{R}{R}', manaValue: 3, colors: R,
+    typeLine: 'Creature — Goblin Warrior', power: 2, toughness: 2, basePower: 2, baseToughness: 2,
+    oracleText: 'Goblin spells you cast cost {1} less to cast. Goblins you control have haste.',
+    setCode: 'SCG', rarity: 'uncommon',
+  }),
+]
+
+// A oitava carta da mão: a das Boots do relato.
+const swiftfootBoots = card({
+  name: 'Swiftfoot Boots', controller: LOCAL, zone: 'Hand', manaCost: '{2}', manaValue: 2,
+  typeLine: 'Artifact — Equipment', setCode: 'M12', rarity: 'uncommon',
+  oracleText: 'Equipped creature has hexproof and haste. Equip {1}',
+})
+
+// Dois cemitérios, oito cartas, cinco criaturas: o Reanimate só mira criatura.
+const cemiterioLocal = [
+  card({
+    name: 'Gravecrawler', controller: LOCAL, zone: 'Graveyard', manaCost: '{B}', manaValue: 1, colors: B,
+    typeLine: 'Creature — Zombie', power: 2, toughness: 1, basePower: 2, baseToughness: 1,
+    oracleText: 'Gravecrawler can’t block.', setCode: 'DKA', rarity: 'rare',
+  }),
+  card({
+    name: 'Shriekmaw', controller: LOCAL, zone: 'Graveyard', manaCost: '{4}{B}', manaValue: 5, colors: B,
+    typeLine: 'Creature — Elemental', power: 3, toughness: 2, basePower: 3, baseToughness: 2,
+    keywords: ['Fear'], setCode: 'LRW', rarity: 'uncommon',
+  }),
+  card({
+    name: 'Lightning Bolt', controller: LOCAL, zone: 'Graveyard', manaCost: '{R}', manaValue: 1, colors: R,
+    typeLine: 'Instant', oracleText: 'Lightning Bolt deals 3 damage to any target.', setCode: 'M11', rarity: 'common',
+  }),
+  card({
+    name: 'Goblin Bombardment', controller: LOCAL, zone: 'Graveyard', manaCost: '{1}{R}', manaValue: 2, colors: R,
+    typeLine: 'Enchantment', oracleText: 'Sacrifice a creature: Goblin Bombardment deals 1 damage to any target.',
+    setCode: 'TMP', rarity: 'uncommon',
+  }),
+]
+const cemiterioGosford = [
+  graveyard,
+  card({
+    name: 'Vampire Nighthawk', controller: GOSFORD, zone: 'Graveyard', manaCost: '{1}{B}{B}', manaValue: 3, colors: B,
+    typeLine: 'Creature — Vampire Shaman', power: 2, toughness: 3, basePower: 2, baseToughness: 3,
+    keywords: ['Flying', 'Deathtouch', 'Lifelink'], setCode: 'ZEN', rarity: 'uncommon',
+  }),
+  card({
+    name: 'Dark Ritual', controller: GOSFORD, zone: 'Graveyard', manaCost: '{B}', manaValue: 1, colors: B,
+    typeLine: 'Instant', oracleText: 'Add {B}{B}{B}.', setCode: 'TMP', rarity: 'common',
+  }),
+  card({
+    name: 'Ravenous Chupacabra', controller: GOSFORD, zone: 'Graveyard', manaCost: '{2}{B}{B}', manaValue: 4, colors: B,
+    typeLine: 'Creature — Horror', power: 2, toughness: 2, basePower: 2, baseToughness: 2, setCode: 'RIX', rarity: 'uncommon',
+  }),
+]
+
+// A mágica que pergunta: no Forge ela já saiu da mão quando o alvo é pedido.
+const reanimate = card({
+  name: 'Reanimate', controller: LOCAL, zone: 'Stack', manaCost: '{B}', manaValue: 1, colors: B,
+  typeLine: 'Sorcery', setCode: 'TMP', rarity: 'uncommon',
+  oracleText: 'Put target creature card from a graveyard onto the battlefield under your control. You lose life equal to its mana value.',
+})
+
+const localFieldEscolhas = [...localField, orcArmy, ...multidao]
+const maoEscolhas = [...hand, swiftfootBoots]
+
+/** A mesa de três com campo cheio, a ficha de Orc Army, oito na mão e dois cemitérios. */
+export const FIXTURE_FORGE_ESCOLHAS: GameView = {
+  ...FIXTURE_FORGE_3P,
+  players: FIXTURE_FORGE_3P.players.map((p) =>
+    p.id === LOCAL
+      ? { ...p, handCount: maoEscolhas.length, graveyardCount: cemiterioLocal.length }
+      : p.id === GOSFORD
+        ? { ...p, graveyardCount: cemiterioGosford.length }
+        : p,
+  ),
+  cards: [
+    ...allCards.filter((c) => c.id !== graveyard.id),
+    orcArmy, ...multidao, swiftfootBoots, ...cemiterioLocal, ...cemiterioGosford, reanimate,
+  ],
+  battlefield: [ids(localFieldEscolhas), ids(gosfordField), ids(ivanField)],
+  hands: [ids(maoEscolhas), [], []],
+  graveyards: [ids(cemiterioLocal), ids(cemiterioGosford), []],
+}
+
+/** A mesma mesa no fim do turno: é quando o descarte de limpeza pergunta. */
+export const FIXTURE_FORGE_LIMPEZA: GameView = {
+  ...FIXTURE_FORGE_ESCOLHAS,
+  step: 'Cleanup',
+  stepLabel: 'Cleanup Step',
+  phase: 'Ending',
+  stack: [],
+  prompt: null,
+}
+
+/** Prazo longo: a barra não pode esgotar no meio de uma conferência. */
+const PRAZO_DA_FIXTURE_MS = 30 * 60_000
+
+function pergunta(kind: string, prompt: string, options: ChoiceFrame['options']): ChoiceFrame {
+  return { type: 'choice', seq: 1, player: LOCAL, prompt, options, timeoutMs: PRAZO_DA_FIXTURE_MS, kind }
+}
+
+const criaturasNoCemiterio = [...cemiterioLocal, ...cemiterioGosford].filter((c) => c.power !== null)
+
+/** A pergunta que cada fixture abre (`?fixture=<nome>`), quando abre alguma. */
+export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
+  // pickMany com duas já escolhidas: a ponte devolve as marcadas como "Desmarcar X".
+  escolhaVarias: pergunta('pickMany', 'Escolha até 3 criaturas que você controla', [
+    { index: 0, label: `Desmarcar ${goblinSledder.name}`, objects: [goblinSledder.id] },
+    { index: 1, label: `Desmarcar ${skirkMarauder.name}`, objects: [skirkMarauder.id] },
+    { index: 2, label: goblinTaskmaster.name ?? '', objects: [goblinTaskmaster.id] },
+    { index: 3, label: orcArmy.name ?? '', objects: [orcArmy.id] },
+    { index: 4, label: 'Concluir (2 selecionados)', objects: [] },
+    { index: 5, label: 'Cancelar', objects: [] },
+  ]),
+  // Alvo do Reanimate (`Entradas.alvos`): a fonte primeiro em `objects`.
+  escolhaReanimate: pergunta('targets', 'Escolha a carta de criatura alvo num cemitério para Reanimate', [
+    ...criaturasNoCemiterio.map((c, i) => ({ index: i, label: `Alvo: ${c.name}`, objects: [reanimate.id, c.id] })),
+    { index: criaturasNoCemiterio.length, label: 'Cancelar', objects: [] },
+  ]),
+  // Descarte de limpeza (`Entradas.selecao`, max 1): uma opção por carta, sem botão.
+  escolhaDescarte: pergunta(
+    'pickOne',
+    'Descarte 1 carta(s) para ficar com no máximo 7 na mão',
+    maoEscolhas.map((c, i) => ({ index: i, label: c.name ?? '', objects: [c.id] })),
+  ),
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
   forge4p: FIXTURE_FORGE_4P,
+  forgeAnexos: FIXTURE_FORGE_ANEXOS,
+  escolhaOrc: FIXTURE_FORGE_ESCOLHAS,
+  escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
+  escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,
+  escolhaDescarte: FIXTURE_FORGE_LIMPEZA,
+}
+
+/** A pergunta que a fixture da URL abre, ou `null`. */
+export function choiceFromLocation(search: string): ChoiceFrame | null {
+  const name = new URLSearchParams(search).get('fixture')
+  if (name === null) return null
+  return FIXTURE_CHOICES[name] ?? null
 }
 
 /**

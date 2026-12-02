@@ -493,6 +493,17 @@ export function ptDisplay(card: CardView): PtDisplay | null {
   }
 }
 
+/**
+ * Para que lado UM número de P/T mudou em relação ao impresso: `up` (ganhou,
+ * verde), `down` (perdeu, vermelho), `null` (igual, ou sem base para
+ * comparar). Por número e não pelo par: um +2/-1 sobe no poder e desce na
+ * resistência, e pintar os dois da mesma cor mentiria sobre um deles.
+ */
+export function direcaoDoPt(atual: number | null, base: number | null): 'up' | 'down' | null {
+  if (atual === null || base === null || atual === base) return null
+  return atual > base ? 'up' : 'down'
+}
+
 export type CounterTone = 'plus' | 'minus' | 'loyalty' | 'neutral'
 
 export interface CounterBadge {

@@ -47,6 +47,21 @@ export interface PlacedCard {
    * contagem exibida no distintivo esteja certa.
    */
   hidden: boolean
+  /**
+   * Ordem de pintura dentro do campo (o `z-index` da vaga): maior fica na
+   * frente. Sempre >= 1. Numa pilha comum é `stackSize - stackIndex`; num
+   * hospedeiro com anexos, o hospedeiro fica acima de todos eles e o anexo
+   * mais próximo dele acima do seguinte (a escada).
+   */
+  camada: number
+  /**
+   * Hospedeiro a que esta carta está presa no desenho (equipamento, aura,
+   * fortificação com `attachedTo` apontando para uma carta DESTE campo).
+   * `null` para carta com vaga própria — inclusive anexo cujo hospedeiro não
+   * está neste campo (de outro jogador, ou fora do campo de batalha): esse
+   * cai de volta para carta solta, nunca some.
+   */
+  hospedeiro: CardView | null
 }
 
 /** O que o empacotador precisa saber para resolver o campo. */

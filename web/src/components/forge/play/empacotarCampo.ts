@@ -5,7 +5,13 @@
  * FUNÇÃO PURA: (PlayAreaInput) => PlayAreaResult. Sem React, sem DOM, sem
  * efeito colateral. Quem desenha (`PlayArea.tsx`) só aplica o resultado.
  *
- * O algoritmo do Forge em 4 passos, na ordem em que aparecem aqui:
+ * O algoritmo do Forge em 4 passos, na ordem em que aparecem aqui, depois de
+ * um passo 0 que é nosso:
+ *  0. Tira da fila todo anexo (equipamento, aura, fortificação) cujo
+ *     hospedeiro está neste mesmo campo e o pendura no hospedeiro: ele é
+ *     desenhado atrás da carta, subindo em escada, sem vaga própria
+ *     (`separarAnexos`). Relato jogando: "equipei e o equipamento não foi
+ *     anexado visualmente" — ele aparecia solto, na ponta da linha.
  *  1. Classifica cada carta em Land / Token / Creature / Other
  *     (`PlayArea.java:592-604`, `RowType.isGoodFor` em `:1207-1223`).
  *  2. Empilha cartas compatíveis dentro de cada categoria
@@ -41,7 +47,7 @@
 // `PLAY_AREA` são valores de verdade, e o resolvedor ESM nativo do Node não
 // completa extensão sozinho — só o `moduleResolution: "bundler"` do Vite faz
 // isso. Mesmo padrão de `tsconfig.app.json` (`allowImportingTsExtensions`).
-import { isCreature, isLand, type CardView } from '../../../types/protocol.ts'
+import { isCreature, isLand, type CardView, type ObjectId } from '../../../types/protocol.ts'
 import { CARD, PLAY_AREA } from '../skin.ts'
 import type {
   CardGrouping,
@@ -66,6 +72,8 @@ interface Geometry {
   cardSpacingY: number
   stackSpacingX: number
   stackSpacingY: number
+  /** Degrau de cada anexo acima do hospedeiro (`PLAY_AREA.ANEXO_SPACING_Y`). */
+  anexoSpacingY: number
 }
 
 function geometry(cardWidth: number): Geometry {
@@ -75,7 +83,17 @@ function geometry(cardWidth: number): Geometry {
   const cardSpacingY = Math.round(cardHeight * PLAY_AREA.CARD_SPACING_Y)
   const stackSpacingX = Math.round(cardWidth * PLAY_AREA.STACK_SPACING_X)
   const stackSpacingY = Math.round(cardHeight * PLAY_AREA.STACK_SPACING_Y)
-  return { cardWidth, cardHeight, extraCardSpacingX, cardSpacingX, cardSpacingY, stackSpacingX, stackSpacingY }
+  const anexoSpacingY = Math.round(cardHeight * PLAY_AREA.ANEXO_SPACING_Y)
+  return {
+    cardWidth,
+    cardHeight,
+    extraCardSpacingX,
+    cardSpacingX,
+    cardSpacingY,
+    stackSpacingX,
+    stackSpacingY,
+    anexoSpacingY,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -88,6 +106,9 @@ interface Stack {
   /** Pilhas de "Other" ficam sempre coladas à borda direita da linha
    *  (`PlayArea.java:366-379`). */
   alignRight: boolean
+  /** Anexos presos à carta da frente, o mais próximo dela primeiro. Só não
+   *  vazio em pilha de UMA carta: hospedeiro nunca empilha (`buildStacks`). */
+  anexos: CardView[]
 }
 
 function stackFootprint(stack: Stack, geom: Geometry, maxStackDepth: number): { width: number; height: number } {
@@ -95,9 +116,15 @@ function stackFootprint(stack: Stack, geom: Geometry, maxStackDepth: number): { 
   // que passa de `maxStackDepth` fica escondido atrás da última carta e não
   // ocupa espaço extra na linha (`CardStack.getWidth/getHeight`, `:1291-1303`).
   const visualCount = Math.min(stack.cards.length, maxStackDepth)
+  // Cada anexo soma um degrau na altura: a escada sobe acima do hospedeiro,
+  // dentro da vaga dele, e a busca binária já enxerga esse espaço.
   return {
     width: geom.cardWidth + (visualCount - 1) * geom.stackSpacingX + geom.cardSpacingX,
-    height: geom.cardHeight + (visualCount - 1) * geom.stackSpacingY + geom.cardSpacingY,
+    height:
+      geom.cardHeight +
+      (visualCount - 1) * geom.stackSpacingY +
+      stack.anexos.length * geom.anexoSpacingY +
+      geom.cardSpacingY,
   }
 }
 
@@ -118,6 +145,90 @@ function rowsHeight(rows: Stack[][], geom: Geometry, maxStackDepth: number): num
   let height = 0
   for (const row of rows) height += rowHeight(row, geom, maxStackDepth)
   return height - geom.cardSpacingY + PLAY_AREA.GUTTER_Y * 2
+}
+
+// ---------------------------------------------------------------------------
+// Passo 0 — anexos: equipamento, aura, fortificação (nosso, não do Java)
+// ---------------------------------------------------------------------------
+
+export interface CampoSeparado {
+  /** Cartas com vaga própria, na ordem de entrada. */
+  soltas: CardView[]
+  /** Hospedeiro → anexos desenhados presos a ele, o mais próximo primeiro. */
+  anexosDe: Map<ObjectId, CardView[]>
+}
+
+/**
+ * Tira da fila do campo toda carta presa a outra carta DESTE campo e a
+ * pendura no hospedeiro.
+ *
+ * `attachedTo` é a verdade (vem de `Card.getAttachedTo()` na ponte); a lista
+ * `attachments` do hospedeiro só decide a ORDEM da escada. Três regras:
+ *  - Hospedeiro fora deste campo (criatura de outro jogador, carta que saiu
+ *    do campo): o anexo fica solto, com vaga própria. Nunca some.
+ *  - Corrente (aura num equipamento que está numa criatura): tudo vai para
+ *    trás da raiz, a criatura, em profundidade — a criatura é o que tem vaga.
+ *  - Ciclo de dado ruim (A preso em B, B preso em A): o primeiro dos dois,
+ *    na ordem de entrada, vira raiz. De novo: nunca some carta.
+ */
+export function separarAnexos(cards: readonly CardView[]): CampoSeparado {
+  const porId = new Map<ObjectId, CardView>()
+  for (const card of cards) porId.set(card.id, card)
+
+  const hospedeiroDe = (card: CardView): CardView | null => {
+    if (card.attachedTo === null || card.attachedTo === card.id) return null
+    return porId.get(card.attachedTo) ?? null
+  }
+
+  const filhosDe = new Map<ObjectId, CardView[]>()
+  for (const card of cards) {
+    const hospedeiro = hospedeiroDe(card)
+    if (hospedeiro === null) continue
+    const filhos = filhosDe.get(hospedeiro.id)
+    if (filhos) filhos.push(card)
+    else filhosDe.set(hospedeiro.id, [card])
+  }
+  // A ordem em que o motor prendeu (`attachments`); quem não está lá vai para
+  // o fim, na ordem de entrada (`sort` é estável).
+  for (const [hostId, filhos] of filhosDe) {
+    const ordem = porId.get(hostId)?.attachments ?? []
+    const posicao = (card: CardView): number => {
+      const indice = ordem.indexOf(card.id)
+      return indice === -1 ? ordem.length : indice
+    }
+    filhos.sort((a, b) => posicao(a) - posicao(b))
+  }
+
+  const soltas: CardView[] = []
+  const anexosDe = new Map<ObjectId, CardView[]>()
+  const visitadas = new Set<ObjectId>()
+
+  const descer = (card: CardView, destino: CardView[]): void => {
+    for (const filho of filhosDe.get(card.id) ?? []) {
+      if (visitadas.has(filho.id)) continue
+      visitadas.add(filho.id)
+      destino.push(filho)
+      descer(filho, destino)
+    }
+  }
+
+  const pendurar = (raiz: CardView): void => {
+    visitadas.add(raiz.id)
+    soltas.push(raiz)
+    const anexos: CardView[] = []
+    descer(raiz, anexos)
+    if (anexos.length > 0) anexosDe.set(raiz.id, anexos)
+  }
+
+  for (const card of cards) {
+    if (hospedeiroDe(card) === null) pendurar(card)
+  }
+  // Só sobra quem está num ciclo: nenhum deles é raiz, então a volta de cima
+  // não os alcançou.
+  for (const card of cards) {
+    if (!visitadas.has(card.id)) pendurar(card)
+  }
+  return { soltas, anexosDe }
 }
 
 // ---------------------------------------------------------------------------
@@ -191,20 +302,32 @@ function shouldStackCreatures(grouping: CardGrouping): boolean {
 }
 
 /** `keyOf === null` significa "não empilha": cada carta vira sua própria
- *  pilha de 1, como `collectUnstacked` (`:351-364`). */
-function buildStacks(cards: CardView[], keyOf: ((card: CardView) => string) | null, alignRight: boolean): Stack[] {
-  if (keyOf === null) {
-    return cards.map((card) => ({ cards: [card], alignRight }))
-  }
+ *  pilha de 1, como `collectUnstacked` (`:351-364`).
+ *
+ *  Hospedeiro (carta com anexos em `anexosDe`) também nunca empilha, em
+ *  nenhuma faixa: a pilha mostra UMA carta na frente, e a escada de anexos
+ *  ficaria sem dono — uma Forest com Utopia Sprawl não pode sumir dentro da
+ *  pilha das outras Forests. */
+function buildStacks(
+  cards: CardView[],
+  keyOf: ((card: CardView) => string) | null,
+  alignRight: boolean,
+  anexosDe: ReadonlyMap<ObjectId, CardView[]>,
+): Stack[] {
   const stacks: Stack[] = []
   const byKey = new Map<string, Stack>()
   for (const card of cards) {
+    const anexos = anexosDe.get(card.id)
+    if (anexos !== undefined || keyOf === null) {
+      stacks.push({ cards: [card], alignRight, anexos: anexos ?? [] })
+      continue
+    }
     const key = keyOf(card)
     const found = byKey.get(key)
     if (found) {
       found.cards.push(card)
     } else {
-      const stack: Stack = { cards: [card], alignRight }
+      const stack: Stack = { cards: [card], alignRight, anexos: [] }
       byKey.set(key, stack)
       stacks.push(stack)
     }
@@ -388,6 +511,9 @@ function positionAllCards(
       const visible = Math.min(stack.cards.length, ctx.maxStackDepth)
       // Um array só por pilha, dividido por todas as cartas dela.
       const stackIds = stack.cards.map((c) => c.id)
+      // A escada de anexos mora no topo do footprint; a carta desce o mesmo
+      // tanto. Zero em pilha sem anexo — o caminho de sempre.
+      const alturaDosAnexos = stack.anexos.length * ctx.geom.anexoSpacingY
       for (let stackIndex = 0; stackIndex < stack.cards.length; stackIndex += 1) {
         const hidden = stackIndex >= visible
         // stackIndex 0 é a carta da frente (contrato de `PlacedCard` em
@@ -401,7 +527,7 @@ function positionAllCards(
           card: stack.cards[stackIndex],
           rect: toRect(
             stackX + visualOffset * ctx.geom.stackSpacingX,
-            y + visualOffset * ctx.geom.stackSpacingY,
+            y + alturaDosAnexos + visualOffset * ctx.geom.stackSpacingY,
             ctx.geom.cardWidth,
             ctx.geom.cardHeight,
           ),
@@ -409,8 +535,33 @@ function positionAllCards(
           stackSize: stack.cards.length,
           stackIds,
           hidden,
+          camada: stack.cards.length - stackIndex + stack.anexos.length,
+          hospedeiro: null,
         })
       }
+
+      // Anexos DEPOIS do hospedeiro na lista, que é a ordem do DOM e do Tab:
+      // a criatura, e então o que está preso nela. O degrau i sobe (i + 1)
+      // faixas e pinta abaixo do degrau i - 1, então cada um mostra só a
+      // moldura do topo (nome e custo) e o hospedeiro cobre o resto.
+      const hospedeiro = stack.cards[0]
+      stack.anexos.forEach((anexo, degrau) => {
+        placed.push({
+          card: anexo,
+          rect: toRect(
+            stackX,
+            y + alturaDosAnexos - (degrau + 1) * ctx.geom.anexoSpacingY,
+            ctx.geom.cardWidth,
+            ctx.geom.cardHeight,
+          ),
+          stackIndex: 0,
+          stackSize: 1,
+          stackIds: [anexo.id],
+          hidden: false,
+          camada: stack.anexos.length - degrau,
+          hospedeiro,
+        })
+      })
 
       const footprint = stackFootprint(stack, ctx.geom, ctx.maxStackDepth)
       rowBottom = Math.max(rowBottom, y + footprint.height)
@@ -445,14 +596,16 @@ export function packPlayArea(input: PlayAreaInput): PlayAreaResult {
     Math.max(PLAY_AREA.MIN_STACK_DEPTH, rawMaxStackDepth),
   )
 
-  const { lands, tokens, creatures, others } = classify(cards)
-  const landStacks = buildStacks(lands, landStackKey, false)
+  const { soltas, anexosDe } = separarAnexos(cards)
+  const { lands, tokens, creatures, others } = classify(soltas)
+  const landStacks = buildStacks(lands, landStackKey, false, anexosDe)
   const creatureStacks = buildStacks(
     creatures,
     shouldStackCreatures(grouping) ? (card) => creatureStackKey(card, grouping === 'group_all') : null,
     false,
+    anexosDe,
   )
-  const otherStacks = buildStacks(others, grouping === 'group_all' ? otherStackKey : null, true)
+  const otherStacks = buildStacks(others, grouping === 'group_all' ? otherStackKey : null, true, anexosDe)
 
   // Ficha NUNCA ganha faixa própria. `UI_TOKENS_IN_SEPARATE_ROW` tem padrão
   // "false" (`ForgePreferences.java:95`); com a preferência desligada,
@@ -464,7 +617,7 @@ export function packPlayArea(input: PlayAreaInput): PlayAreaResult {
   // forçando a busca binária a escolher uma largura de carta bem menor do
   // que cabia (`larguraCarta` medido em ~76-81px numa célula com espaço para
   // o dobro).
-  const tokenStacks = buildStacks(tokens, tokenStackKey, false)
+  const tokenStacks = buildStacks(tokens, tokenStackKey, false, anexosDe)
   for (const stack of tokenStacks) {
     if (isCreature(stack.cards[0])) {
       creatureStacks.push(stack)

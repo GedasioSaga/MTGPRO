@@ -58,6 +58,8 @@ export interface CardPanelProps {
   onFocus?: (card: CardView | null) => void
   /** Fecha o menuzinho de desempate (Esc ou clique fora dele). */
   onFecharPicker?: () => void
+  /** Já escolhida na pergunta em aberto: 0 = check, n = ordem (`escolhaMultipla.ts`). */
+  marca?: number
 }
 
 /** Fecho que não fecha nada: o padrão quando o dono não passa `onFecharPicker`. */
@@ -81,10 +83,11 @@ function CardPanelComponent({
   onCardChoice,
   onFocus,
   onFecharPicker = semFechar,
+  marca,
 }: CardPanelProps): ReactElement {
   // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
   const reduceMotion = useMovimentoReduzido()
-  const { card, rect, stackIndex, stackSize, hidden } = placed
+  const { card, rect, stackSize, stackIndex, hidden, camada, hospedeiro } = placed
 
   // `--cw-nominal` é o gancho que `card.css` já expõe para escalar a carta
   // por um pixel só (`CardBack.tsx` usa o mesmo padrão; `play.css` repete o
@@ -146,9 +149,14 @@ function CardPanelComponent({
   return (
     <motion.div
       ref={slotRef}
-      className="forgePlaySlot"
+      className={clsx('forgePlaySlot', hospedeiro !== null && 'forgePlaySlot--anexo')}
       data-card-id={card.id}
-      style={{ width: rect.w, height: rect.h, zIndex: stackSize - stackIndex }}
+      // `camada` vem do empacotador: numa pilha comum é a mesma conta de
+      // antes (`stackSize - stackIndex`); num hospedeiro, ele pinta acima da
+      // escada de anexos. Anexo que acaba de ser preso troca de camada na
+      // hora e o `transform` abaixo o leva até a vaga nova — ele desliza
+      // POR BAIXO do hospedeiro, que é o encaixe que se vê.
+      style={{ width: rect.w, height: rect.h, zIndex: camada }}
       // `Card` (components/card/Card.tsx, fora do meu diretório) não expõe
       // `title`/passthrough de `aria-label` — o `aria-label` dela já é fixo,
       // descrevendo a carta em si (`describe()`). O `title` de dica de
@@ -186,6 +194,9 @@ function CardPanelComponent({
         className={clsx('forgePlayCardFace', playable && 'forgePlayable')}
         interactive={playable}
         onSelect={playable ? handleSelect : undefined}
+        anexoDe={hospedeiro?.name ?? undefined}
+        larguraNaMesa={rect.w}
+        marca={marca}
         // O popup de zoom migrou para o dock (`CardPicturePanel`, via
         // `onFocus` acima) — mesma razão de `Hand.tsx`: dois gatilhos de
         // hover no mesmo ponteiro (o popup por dentro do `CardFace` e o
@@ -246,8 +257,12 @@ function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps
     // de membros sem mudar de tamanho — o Shift+clique leria ids velhos.
     a.stackIds.every((id, i) => id === b.stackIds[i]) &&
     a.hidden === b.hidden &&
+    a.camada === b.camada &&
+    // Por referência, como `card`: o hospedeiro também sai de `stableCard`.
+    a.hospedeiro === b.hospedeiro &&
     anterior.choiceOptions === proximo.choiceOptions &&
     anterior.pickerOpen === proximo.pickerOpen &&
+    anterior.marca === proximo.marca &&
     anterior.onCardChoice === proximo.onCardChoice &&
     anterior.onFocus === proximo.onFocus &&
     anterior.onFecharPicker === proximo.onFecharPicker

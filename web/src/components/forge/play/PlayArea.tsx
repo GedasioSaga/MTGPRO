@@ -41,6 +41,8 @@ export interface PlayAreaProps {
   onFocus?: (card: CardView | null) => void
   /** Fecha o menuzinho de desempate (Esc ou clique fora) — repassado a cada `CardPanel`. */
   onFecharPicker?: () => void
+  /** Cartas já escolhidas na pergunta em aberto (`escolhaMultipla.ts`): 0 = check, n = ordem. */
+  marcas?: ReadonlyMap<ObjectId, number>
 }
 
 /**
@@ -67,6 +69,7 @@ export const PlayArea = memo(function PlayArea({
   onCardChoice,
   onFocus,
   onFecharPicker,
+  marcas,
 }: PlayAreaProps): ReactElement {
   const result = useMemo(
     () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping }),
@@ -91,6 +94,7 @@ export const PlayArea = memo(function PlayArea({
               onCardChoice={onCardChoice}
               onFocus={onFocus}
               onFecharPicker={onFecharPicker}
+              marca={marcas?.get(placed.card.id)}
             />
           ))}
         </AnimatePresence>

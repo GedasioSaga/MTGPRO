@@ -28,7 +28,12 @@ import { createPortal } from 'react-dom'
 import { Botao, Pilula } from '../../../design/moderno'
 import { CardFace } from '../play/CardFace'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
+import type { GrupoDaJanela } from '../input/escolhaMultipla'
+import { ATRIBUTO_DA_JANELA, useEscDaMesa } from '../input/useEscDaMesa'
 import './field.css'
+
+/** Rótulo do rodapé que segue em frente: "Concluir (2 selecionados)", "OK". */
+const BOTAO_QUE_CONCLUI = /^(concluir|ok|confirmar|done)\b/i
 
 export interface ZoneModalProps {
   title: string
@@ -53,22 +58,38 @@ export interface ZoneModalProps {
   /** Responde a pergunta com o `ChoiceOption.index`; quem chama fecha o modal. */
   onAcao?: (index: number) => void
   onClose: () => void
+  /**
+   * Janela aberta sozinha por uma pergunta de escolher carta fora da mesa
+   * (`escolhaMultipla.ts::gruposDaPergunta`): uma seção por dono e zona, a
+   * escolhível acesa e clicável, as outras apagadas. No lugar de `cards`.
+   */
+  grupos?: readonly GrupoDaJanela[]
+  /** Já escolhidas: 0 = check, n = ordem. */
+  marcas?: ReadonlyMap<ObjectId, number>
+  /** "Concluir (2 selecionados)", "Cancelar": as opções sem carta, no rodapé. */
+  rodape?: readonly ChoiceOption[]
 }
 
-export function ZoneModal({ title, cards, aviso = null, acoes, onAcao, onClose }: ZoneModalProps): ReactElement {
+export function ZoneModal({
+  title,
+  cards,
+  aviso = null,
+  acoes,
+  onAcao,
+  onClose,
+  grupos,
+  marcas,
+  rodape = [],
+}: ZoneModalProps): ReactElement {
   const painelRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     painelRef.current?.focus()
   }, [])
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  // Esc fecha SÓ a janela, mesmo com o modo de alvo aberto embaixo dela (o
+  // Reanimate abre os dois): o segundo Esc é que cancela (`pilhaDoEsc.ts`).
+  useEscDaMesa('janela', onClose)
 
   // Véu sem `backdrop-filter`: o desfoque de tela inteira seria refeito por
   // cima da mesa a cada quadro em que algo nela se mexesse (regra da mesa).
@@ -79,13 +100,14 @@ export function ZoneModal({ title, cards, aviso = null, acoes, onAcao, onClose }
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
+        {...{ [ATRIBUTO_DA_JANELA]: '' }}
         aria-label={title}
         onClick={(event) => event.stopPropagation()}
         className="forge-zona__painel"
       >
         <header className="forge-zona__topo">
           <h2 className="forge-zona__titulo">{title}</h2>
-          {aviso === null ? (
+          {grupos !== undefined ? null : aviso === null ? (
             <Pilula>{cards.length === 1 ? '1 carta' : `${cards.length} cartas`}</Pilula>
           ) : null}
           <Botao tamanho="compacto" className="forge-zona__fechar" onClick={onClose}>
@@ -94,7 +116,51 @@ export function ZoneModal({ title, cards, aviso = null, acoes, onAcao, onClose }
         </header>
 
         <div className="forge-zona__corpo">
-          {aviso !== null ? (
+          {grupos !== undefined ? (
+            grupos.map((grupo) => (
+              <section key={grupo.chave} className="forge-zona__grupo" aria-label={grupo.titulo}>
+                <h3 className="forge-zona__subtitulo">
+                  {grupo.titulo}
+                  <span className="forge-zona__conta">
+                    {grupo.escolhiveis.size} de {grupo.cartas.length} escolhíveis
+                  </span>
+                </h3>
+                <div className="forge-zona__grade">
+                  {grupo.cartas.map((card) => {
+                    const opcoes = acoes?.get(card.id) ?? []
+                    const escolhivel = grupo.escolhiveis.has(card.id) && opcoes.length > 0
+                    // Uma opção: a carta É o botão. Várias (raro): um botão por opção.
+                    const unica = opcoes.length === 1 ? opcoes[0] : null
+                    return (
+                      <div
+                        key={card.id}
+                        className={escolhivel ? 'forge-zona__item forge-zona__item--acao' : 'forge-zona__item forge-zona__item--apagada'}
+                      >
+                        <CardFace
+                          card={card}
+                          size="medium"
+                          detailOnHover={false}
+                          className={escolhivel && marcas?.get(card.id) === undefined ? 'forgePlayable' : undefined}
+                          interactive={unica !== null}
+                          onSelect={unica !== null ? () => onAcao?.(unica.index) : undefined}
+                          marca={marcas?.get(card.id)}
+                        />
+                        {escolhivel && unica === null ? (
+                          <div className="forge-zona__acoes">
+                            {opcoes.map((opcao) => (
+                              <Botao key={opcao.index} variante="primario" tamanho="compacto" onClick={() => onAcao?.(opcao.index)}>
+                                {opcao.label}
+                              </Botao>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            ))
+          ) : aviso !== null ? (
             <p className="forge-zona__aviso">{aviso}</p>
           ) : cards.length === 0 ? (
             <p className="forge-zona__aviso">Vazia.</p>
@@ -126,6 +192,24 @@ export function ZoneModal({ title, cards, aviso = null, acoes, onAcao, onClose }
             </div>
           )}
         </div>
+
+        {rodape.length > 0 ? (
+          <footer className="forge-zona__rodape">
+            {rodape.map((opcao) => (
+              <Botao
+                key={opcao.index}
+                // Primário só o que conclui. Com "Cancelar" sozinho (alvo do
+                // Reanimate), ele era o botão ciano da janela: desistir da
+                // mágica com cara de seguir em frente.
+                variante={BOTAO_QUE_CONCLUI.test(opcao.label.trim()) ? 'primario' : 'secundario'}
+                tamanho="compacto"
+                onClick={() => onAcao?.(opcao.index)}
+              >
+                {opcao.label}
+              </Botao>
+            ))}
+          </footer>
+        ) : null}
       </div>
     </div>,
     document.body,

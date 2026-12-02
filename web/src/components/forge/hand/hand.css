@@ -19,6 +19,96 @@
   position: absolute;
 }
 
+/* O palco das cartas: desce pela altura da faixa quando ela aparece. */
+.forge-hand__palco {
+  position: absolute;
+  left: 0;
+}
+
+/*
+ * Pergunta que TIRA carta da mão (descartar, exilar, pôr no grimório):
+ * faixa no topo, em tom de perigo. Sem ela a mão parecia a de sempre, com as
+ * cartas acesas de "pode jogar", e o clique nas Boots descartou (01/12/2026).
+ * Entra só com opacidade: aparece uma vez por pergunta, e mexer a faixa
+ * enquanto as cartas encolhem embaixo dela seria movimento demais.
+ */
+.forge-hand__faixa {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: var(--mod-raio-seletor-item);
+  border: 1px solid rgb(232 96 79 / 0.45);
+  background-color: var(--mod-derrota-fundo);
+  color: var(--mod-derrota-texto);
+  font-family: var(--mod-fonte);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.forge-hand__faixaTexto {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.forge-hand__faixaDica {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--mod-texto-suave);
+}
+
+/* As cartas que a pergunta tira acendem em vermelho, não no verde de "jogar",
+   e fracas: com todas acesas igual, a marcada (abaixo) se perdia entre elas. */
+.forge-hand--perigo .forgePlayable::after {
+  box-shadow: 0 0 0 calc(var(--cw) * 0.012) rgb(232 96 79 / 0.6);
+  /* Parado: oito anéis vermelhos pulsando juntos viravam alarme, e o pulso
+     disputava o olho com a única carta que importa, a marcada. A faixa já
+     diz que dá para clicar. */
+  animation: none;
+  opacity: 1;
+}
+
+/* A marcada sai um pouco da fileira: é a que vai deixar a mão. Mesmo
+   `transform` e mesma transição do hover, no mesmo elemento. */
+.forge-hand--perigo .forge-hand__card--escolhida {
+  transform: translateY(-8px);
+}
+
+.forge-hand--perigo .forge-hand__card--escolhida.forge-hand__card--hover {
+  transform: translateY(-14px);
+}
+
+/* Preferência "Movimento: Reduzido" do app (a do sistema está no bloco do
+   fim do arquivo): a marcada continua levantada, mas sem deslizar. */
+html[data-movimento='reduzido'] .forge-hand--perigo .forge-hand__card {
+  transition: none;
+}
+
+/* A marcada (anel e selo) também: vai sair da mão. */
+.forge-hand--perigo .forgeCardFace--escolhida::before {
+  box-shadow:
+    0 0 0 max(2px, calc(var(--cw) * 0.018)) var(--mod-derrota),
+    0 0 calc(var(--cw) * 0.14) rgb(232 96 79 / 0.55);
+}
+
+.forge-hand--perigo .forgeCardFace__marca {
+  color: #2a0c07;
+  background: var(--mod-derrota-texto);
+}
+
 /*
  * O card mora um nível dentro do slot que o `motion` anima. Separar os dois
  * evita conflito de `transform`: `motion` escreve `transform` inline no slot
