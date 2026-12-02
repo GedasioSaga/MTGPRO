@@ -3,7 +3,7 @@ name = "mtgpro-desktop"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-license = "MIT"
+license = "GPL-3.0-or-later"
 description = "MTGPRO — simulador automático de Magic, empacotado para desktop"
 
 # Workspace próprio, de propósito. Este crate arrasta wry, webview2-com e a

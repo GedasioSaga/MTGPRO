@@ -216,7 +216,7 @@ card {
 
 ## Licença e aviso
 
-Código sob licença MIT (`LICENSE`).
+Código sob licença GPL-3.0 ou posterior (`LICENSE`). A partir de 02/12/2026; antes era MIT. A troca acompanha o motor do Forge (GPL-3.0), que o MTGPRO usa pela ponte e de onde o tradutor deriva regras.
 
 Este é um projeto de fã, sem relação com a Wizards of the Coast. *Magic: The
 Gathering*, os nomes das cartas e o texto de regras são propriedade da Wizards
