@@ -1,7 +1,7 @@
 import { clsx } from 'clsx'
 import { useId, useMemo, useState } from 'react'
 import type { MouseEvent, ReactElement, ReactNode, RefObject } from 'react'
-import { Botao, Pilula, estiloCascata } from '../../design/moderno'
+import { Botao, estiloCascata } from '../../design/moderno'
 import type { DeckInfo, FormatInfo } from '../../net/api'
 import { useCardArtUrl } from '../card/artLookup'
 import type { Baralho } from '../editor/deckModel'
@@ -10,6 +10,7 @@ import { CaixaDeDeck } from '../ui/CaixaDeDeck'
 import {
   capaDoDeck,
   fixadosDaGrade,
+  linhaDaLegenda,
   metaDaCaixa,
   rotuloDaCaixa,
   rotuloDoMostrar,
@@ -220,8 +221,13 @@ interface CaixaDoLobbyProps {
  * a partida, pelo atalho do lobby.
  *
  * A arte chega pela URL que o Editor guardou ou, para o catálogo do servidor,
- * pelo nome em lote (`useCardArtUrl`) — enquanto não chega, a janela mostra a
+ * pelo nome em lote (`useCardArtUrl`) — enquanto não chega, a frente mostra a
  * inicial do baralho.
+ *
+ * A legenda embaixo da caixa diz quem comanda e, na segunda linha, a contagem
+ * e de onde o baralho veio ("Meu baralho") — ou, fora do formato, o motivo em
+ * vermelho (`linhaDaLegenda`). A estrela do Editor aparece no canto dela só
+ * como marca: favoritar é coisa do Editor.
  */
 function CaixaDoLobby({ deck, doEditor, formatSlug, escolhido, onEscolher }: CaixaDoLobbyProps): ReactElement {
   const metaId = useId()
@@ -229,6 +235,7 @@ function CaixaDoLobby({ deck, doEditor, formatSlug, escolhido, onEscolher }: Cai
   const porNome = useCardArtUrl({ artKey: capa !== null && capa.arte === null ? capa.nome : null, name: null })
   const arte = capa?.arte ?? porNome
   const meta = metaDaCaixa(deck, formatSlug)
+  const linha = linhaDaLegenda(meta, deck.origin)
   const favorito = doEditor?.favorito === true
 
   return (
@@ -240,39 +247,29 @@ function CaixaDoLobby({ deck, doEditor, formatSlug, escolhido, onEscolher }: Cai
       dicaDaArte={capa === null ? undefined : `Capa: ${capa.nome}`}
       cores={deck.colorIdentity ?? []}
       realce={escolhido}
-      className={clsx('caixaLobby', escolhido && 'caixaLobby--escolhida', !meta.legal && 'caixaLobby--fora')}
-      naTampa={
+      selo="escolhido"
+      fora={!meta.legal}
+      className="caixaLobby"
+      naLegenda={
         favorito ? (
           <span className="caixaLobby__favorito" title="Favorito" aria-hidden="true">
             <IconeEstrela cheia />
           </span>
         ) : null
       }
-      selos={
-        <>
-          <Pilula tom="ciano" className="caixa__selo caixaLobby__escolhido" aria-hidden="true">
-            <IconeVisto />
-            escolhido
-          </Pilula>
-          {deck.origin === 'editor' ? (
-            <span className="caixaLobby__origem" aria-hidden="true">
-              Meu baralho
-            </span>
-          ) : null}
-        </>
-      }
+      metaId={metaId}
       meta={
-        <span id={metaId} className="caixaLobby__meta">
+        <>
           {meta.comandante !== null ? (
             <span className="caixaLobby__comandante">
               <span className="caixaLobby__rotulo">Comandante </span>
               {meta.comandante}
             </span>
           ) : null}
-          {meta.linha !== '' ? (
-            <span className={clsx('caixaLobby__linha', !meta.legal && 'caixaLobby__linha--fora')}>{meta.linha}</span>
+          {linha !== '' ? (
+            <span className={clsx('caixa__linha', !meta.legal && 'caixaLobby__linha--fora')}>{linha}</span>
           ) : null}
-        </span>
+        </>
       }
       acao={
         <button
@@ -287,13 +284,5 @@ function CaixaDoLobby({ deck, doEditor, formatSlug, escolhido, onEscolher }: Cai
         />
       }
     />
-  )
-}
-
-function IconeVisto(): ReactElement {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false" className="caixaLobby__visto">
-      <path d="M3.5 8.5l3 3 6-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
   )
 }

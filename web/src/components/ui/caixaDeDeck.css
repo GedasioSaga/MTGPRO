@@ -1,25 +1,54 @@
 /*
- * A caixa de deck (`ui/CaixaDeDeck.tsx`): a grade "Meus baralhos" do Editor
- * (`editor/CaixaDeBaralho.tsx`) e a grade de baralhos do lobby
+ * A caixa de deck (`ui/CaixaDeDeck.tsx`) em 3/4: a grade "Meus baralhos" do
+ * Editor (`editor/CaixaDeBaralho.tsx`) e a grade de baralhos do lobby
  * (`hud/GradeDeBaralhos.tsx`). O que é só de um dos dois mora no CSS dele.
  *
- * O material é metal escuro escovado: três tons de grafite fazem o volume, um
- * raiado de 3 px faz a escova, e a aresta clara no topo de cada peça faz a luz.
- * O metal é próprio da caixa e não existe na base moderna, por isso os tons
- * moram aqui, como variáveis do componente; o resto (texto, ciano, ouro do
- * favorito, movimento) vem dos tokens `--mod-*`.
+ * Uma cena 3D de CSS: frente com a arte da capa, lombada com o nome em pé,
+ * tampa de quatro faces que gira na dobradiça do fundo e, por dentro, o topo
+ * das cartas e as paredes que a tampa aberta descobre. Medidas da caixa de 100
+ * cartas com capa: frente 70, fundo 44, altura 100, tampa 24 (em u).
  *
- * O único gesto de ousadia é a janela: recorte com chanfro (sombra interna em
- * cima, filete claro embaixo) e o reflexo diagonal do acetato por cima da arte.
+ * As grades do lobby e do Editor são fluidas (`minmax(…, 1fr)`), então nada
+ * aqui é px fixo de geometria: 1u é 1% da largura da caixa, que
+ * `ui/reguaDaCaixa.ts` grava em `--caixa-u` (não `cqw`: a consulta de
+ * contêiner por caixa custava 274 ms por layout da grade). Tudo escala junto,
+ * e a cena reserva a folga da tampa aberta no ângulo máximo — nenhuma face sai
+ * da célula nem cobre a legenda.
+ *
+ * Achatam o 3D, e por isso NÃO podem existir entre `.caixa__solido` e as
+ * faces (nem na tampa): `filter`, `overflow` diferente de `visible`, `opacity`
+ * abaixo de 1, `mix-blend-mode` e `isolation`. Dentro de uma face, à vontade:
+ * ela já é um plano.
+ *
+ * O material é polímero fosco em grafite: os três tons de antes fazem o
+ * volume e um grão de ruído por cima faz a textura impressa. É próprio da
+ * caixa e não existe na base moderna, por isso os tons moram aqui, como
+ * variáveis do componente; o resto (texto, ciano, ouro do favorito, cores de
+ * mana, movimento) vem dos tokens `--mod-*`.
+ *
+ * Movimento: a tampa abre 16° no hover e 40° no destaque, em 170 ms, e fecha
+ * em 120 ms — fecha mais rápido do que abre. Pela ação do teclado nada anima;
+ * com movimento reduzido a tampa não abre (ver o fim do arquivo).
  */
 
 .caixa {
-  --caixa-metal-claro: #474d59;
-  --caixa-metal: #282c34;
-  --caixa-metal-escuro: #121418;
+  --caixa-claro: #474d59;
+  --caixa-medio: #282c34;
+  --caixa-escuro: #121418;
   --caixa-aresta: rgb(255 255 255 / 0.16);
-  --caixa-vinco: rgb(0 0 0 / 0.6);
-  --caixa-escova: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.022) 0 1px, transparent 1px 3px);
+  --caixa-bandeja-alto: #30343d;
+  --caixa-bandeja-baixo: #1c1f25;
+  --caixa-lombada-alto: #1f2229;
+  --caixa-lombada-baixo: #14161a;
+  --caixa-tampa-lado-alto: #2c3038;
+  --caixa-tampa-lado-baixo: #1b1e23;
+  --caixa-oco-fundo: #0b0c0f;
+  --caixa-oco-lado: #15171c;
+  --caixa-oco-tampa: #0e0f12;
+  /* O topo das cartas dentro da caixa: o verso marrom das cartas de Magic. */
+  --caixa-cartas-alto: #6a5846;
+  --caixa-cartas-baixo: #3b3027;
+  --caixa-grao: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.9 0'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>");
 
   display: flex;
   flex-direction: column;
@@ -27,69 +56,425 @@
   height: 100%;
 }
 
-/* Tampa + corpo: a peça que levanta no hover e afunda na pressão. */
-.caixa__caixa {
+/* A peça que o controle esticado cobre: a cena e a legenda. */
+.caixa__peca {
+  /* 1u = 1% da largura da caixa (`ui/reguaDaCaixa.ts`). A reserva é a da
+     coluna mínima do lobby, para o primeiro layout já sair perto do certo. */
+  --u: var(--caixa-u, 1.8px);
+  /* A altura da cena em u: a caixa (100) mais a folga da tampa aberta. */
+  --caixa-altura: 150;
+  --caixa-fs-lombada: calc(var(--u) * 8.4);
+  --caixa-fs-legenda: clamp(12.5px, calc(var(--u) * 5.4), 14px);
+  --caixa-fs-legenda2: clamp(12px, calc(var(--u) * 5), 13px);
+
   position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
-  filter: drop-shadow(0 16px 22px rgb(0 0 0 / 0.55));
-  transition: transform var(--mod-dur-hover) var(--mod-ease-out);
+  gap: calc(var(--u) * 3);
 }
 
-.caixa__caixa:has(.caixa__acao:active) {
-  transform: scale(0.97);
-  transition-duration: var(--mod-dur-press);
-}
+/* ---------------------------------------------------------------- a cena */
 
-/* Tampa: mais larga que o corpo (a aba que encaixa), nome gravado. */
-.caixa__tampa {
-  /* Sem z-index de propósito: com ele a tampa vira contexto de empilhamento e
-     a estrela afunda embaixo do botão de abrir, que cobre a caixa inteira. */
+.caixa__cena {
+  --F: calc(var(--u) * 70);
+  --D: calc(var(--u) * 44);
+  --H: calc(var(--u) * 100);
+  --L: calc(var(--u) * 24);
+  --o: calc(var(--u) * 0.8);
+
   position: relative;
+  flex-shrink: 0;
+  height: calc(var(--u) * var(--caixa-altura));
+  perspective: calc(var(--u) * 620);
+  perspective-origin: 50% 25%;
+  /* A pressão encolhe a caixa em direção à base dela, não ao meio da cena
+     (que é metade folga vazia para a tampa): a caixa afunda na mesa. */
+  transform-origin: 50% 92%;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+/* A pressão: a caixa afunda um pouco enquanto o botão está apertado, e volta
+   no mesmo tempo, como todo `.mod-pressionavel`. */
+.caixa__peca:has(.caixa__acao:active) .caixa__cena {
+  transform: scale(0.97);
+}
+
+/* Giro de 38°: a lombada fica larga o bastante para o nome sem achatar a arte. */
+.caixa__solido {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: translate(calc(var(--u) * 2), calc(var(--u) * 13)) rotateX(-14deg) rotateY(-38deg);
+}
+
+.caixa__face {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  box-sizing: border-box;
+  width: var(--fw);
+  height: var(--fh);
+  margin-top: calc(var(--fh) / -2);
+  margin-left: calc(var(--fw) / -2);
+  backface-visibility: hidden;
+}
+
+.caixa__arte {
+  background-color: var(--caixa-escuro);
+  background-position: 50% 35%;
+  background-size: cover;
+}
+
+/* Grão do polímero por cima do material e da estampa: parece impresso. */
+.caixa__grao::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  background-image: var(--caixa-grao);
+  background-size: 140px;
+  opacity: 0.07;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+
+/* Frente do corpo: a estampa abaixo da tampa; por baixo da tampa, a bandeja. */
+.caixa__frente {
+  --fw: var(--F);
+  --fh: var(--H);
+
+  overflow: hidden;
+  border-radius: 0 0 calc(var(--u) * 3) calc(var(--u) * 3);
+  background: var(--caixa-medio);
+  /* O anel do destaque já existe, transparente: assim o contorno entra e sai
+     no mesmo fade nas quatro faces (lista de sombras do mesmo tamanho). */
+  box-shadow: 0 0 0 2px transparent;
+  transform: translateZ(calc(var(--D) / 2));
+  transition: box-shadow 120ms var(--mod-ease-out);
+}
+
+.caixa__frente .caixa__arte {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(var(--L) 0 0 0);
+  transition: filter 120ms ease;
+}
+
+.caixa__frente::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.07), transparent 28%);
+  box-shadow:
+    inset 0 calc(var(--u) * -3) calc(var(--u) * 4) calc(var(--u) * -2) rgb(0 0 0 / 0.65),
+    inset -1px 0 0 rgb(255 255 255 / 0.2);
+  pointer-events: none;
+}
+
+/* Sem arte ainda (o recorte chegando, ou lista sem capa): a inicial. */
+.caixa__inicial {
+  position: absolute;
+  inset: var(--L) 0 0;
+  display: grid;
+  place-items: center;
+  font-size: calc(var(--u) * 18);
+  font-weight: 600;
+  color: var(--mod-texto-desligado);
+}
+
+/* A bandeja: grafite com a faixa da identidade na emenda, que é o que a tampa
+   descobre primeiro quando abre. */
+.caixa__bandeja {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--L);
+  background: linear-gradient(180deg, var(--caixa-bandeja-alto), var(--caixa-bandeja-baixo));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28);
+}
+
+.caixa__faixa {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  height: calc(var(--u) * 3.4);
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25);
+}
+
+.caixa__faixa > span {
+  flex: 1;
+}
+
+/* A identidade de cor em símbolos oficiais, num poço escuro sobre a arte. */
+.caixa__cores {
+  --sym: max(12px, calc(var(--u) * 7.6));
+
+  position: absolute;
+  z-index: 2;
+  bottom: calc(var(--u) * 5);
+  left: calc(var(--u) * 5);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 1);
+  padding: calc(var(--u) * 1.6) calc(var(--u) * 2.2);
+  border-radius: var(--mod-raio-pilula);
+  background: color-mix(in srgb, var(--mod-fundo) 74%, transparent);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+  line-height: 1;
+}
+
+/* A lombada: o nome de cima para baixo (NBR 12225), centrado na largura. */
+.caixa__lombada {
+  --fw: var(--D);
+  --fh: var(--H);
+  --caixa-sombra-lombada:
+    inset 1px 0 0 rgb(255 255 255 / 0.1),
+    inset 0 calc(var(--u) * -3) calc(var(--u) * 4) calc(var(--u) * -2) rgb(0 0 0 / 0.7);
+
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  min-height: 60px;
-  margin: 0 -4px;
-  padding: 11px 8px 12px 14px;
-  border-radius: 11px 11px 5px 5px;
-  background:
-    linear-gradient(180deg, rgb(255 255 255 / 0.1), transparent 45%),
-    linear-gradient(0deg, rgb(255 255 255 / 0.07) 0 2px, transparent 2px),
-    var(--caixa-escova),
-    linear-gradient(180deg, var(--caixa-metal-claro) -40%, var(--caixa-metal) 30%, var(--caixa-metal-escuro) 100%);
+  justify-content: center;
+  padding: calc(var(--L) + var(--u) * 6) calc(var(--u) * 4) calc(var(--u) * 6);
+  border-radius: 0 0 calc(var(--u) * 3) calc(var(--u) * 3);
+  background: linear-gradient(180deg, var(--caixa-lombada-alto), var(--caixa-lombada-baixo));
   box-shadow:
-    inset 0 1px 0 var(--caixa-aresta),
-    inset 0 -1px 0 var(--caixa-vinco),
-    0 3px 2px -1px rgb(0 0 0 / 0.75);
+    0 0 0 2px transparent,
+    var(--caixa-sombra-lombada);
+  transform: rotateY(90deg) translateZ(calc(var(--F) / 2));
+  transition: box-shadow 120ms var(--mod-ease-out);
 }
 
 .caixa__nome {
-  display: -webkit-box;
-  flex: 1;
-  min-width: 0;
-  margin: 2px 0 0;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
   overflow: hidden;
-  font-size: 15px;
+  writing-mode: vertical-rl;
+  font-size: var(--caixa-fs-lombada);
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.12;
+  letter-spacing: 0.01em;
   color: var(--mod-texto-forte);
-  text-shadow: 0 1px 0 rgb(0 0 0 / 0.75);
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.8);
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
-.caixa__estrela {
-  position: relative;
+/* Nome mais longo que o do Mr. House (28 letras, `ui/lombada.ts`): a lombada
+   só comporta três colunas, então a letra diminui em vez de cortar. */
+.caixa__nome[data-longo] {
+  font-size: calc(var(--caixa-fs-lombada) * 0.84);
+}
+
+/* Por dentro: o topo das cartas e as paredes que aparecem com a tampa aberta. */
+.caixa__cartas {
+  --fw: calc(var(--F) - var(--u) * 2.4);
+  --fh: calc(var(--D) - var(--u) * 2.4);
+
+  background:
+    repeating-linear-gradient(180deg, rgb(255 255 255 / 0.2) 0 1px, transparent 1px calc(var(--u) * 1.2)),
+    linear-gradient(180deg, var(--caixa-cartas-alto), var(--caixa-cartas-baixo));
+  transform: rotateX(90deg) translateZ(calc(var(--H) / 2 - var(--u) * 3));
+}
+
+.caixa__fundoInterno {
+  --fw: var(--F);
+  --fh: calc(var(--u) * 6);
+
+  background: var(--caixa-oco-fundo);
+  transform: translateY(calc(var(--H) / -2 + var(--u) * 3)) translateZ(calc(var(--D) / -2 + var(--u) * 0.6));
+}
+
+.caixa__ladoInterno {
+  --fw: var(--D);
+  --fh: calc(var(--u) * 6);
+
+  background: var(--caixa-oco-lado);
+  transform: translateY(calc(var(--H) / -2 + var(--u) * 3)) translateX(calc(var(--F) / -2 + var(--u) * 0.6))
+    rotateY(90deg);
+}
+
+/* A tampa: gira na dobradiça do fundo, em cima. Fecha mais rápido do que abre. */
+.caixa__tampa {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform-origin: 50% calc(50% - var(--H) / 2 - var(--o)) calc(var(--D) / -2 - var(--o));
+  transition: transform 120ms var(--mod-ease-out);
+}
+
+/* A mesma estampa da frente, alinhada: a emenda corta a arte. */
+.caixa__tFrente {
+  --fw: calc(var(--F) + var(--o) * 2);
+  --fh: calc(var(--L) + var(--o));
+
+  overflow: hidden;
+  border-radius: calc(var(--u) * 2) calc(var(--u) * 2) calc(var(--u) * 1) calc(var(--u) * 1);
+  background: var(--caixa-medio);
+  box-shadow: 0 0 0 2px transparent;
+  transform: translateY(calc((var(--L) - var(--H) - var(--o)) / 2)) translateZ(calc(var(--D) / 2 + var(--o)));
+  transition: box-shadow 120ms var(--mod-ease-out);
+}
+
+.caixa__tFrente .caixa__arte {
+  position: absolute;
+  top: var(--o);
+  left: var(--o);
+  width: var(--F);
+  height: var(--H);
+  transition: filter 120ms ease;
+}
+
+.caixa__tFrente::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mod-fundo) 50%, transparent),
+    color-mix(in srgb, var(--mod-fundo) 15%, transparent)
+  );
+  box-shadow:
+    inset 0 1px 0 var(--caixa-aresta),
+    inset 0 -1px 0 rgb(0 0 0 / 0.7),
+    inset 0 calc(var(--u) * -1.5) calc(var(--u) * 1) calc(var(--u) * -1) rgb(0 0 0 / 0.55);
+}
+
+.caixa__tLado {
+  --fw: calc(var(--D) + var(--o) * 2);
+  --fh: calc(var(--L) + var(--o));
+  --caixa-sombra-tampa:
+    inset 0 -1px 0 rgb(0 0 0 / 0.75),
+    inset 1px 0 0 rgb(255 255 255 / 0.12);
+
+  background: linear-gradient(180deg, var(--caixa-tampa-lado-alto), var(--caixa-tampa-lado-baixo));
+  box-shadow:
+    0 0 0 2px transparent,
+    var(--caixa-sombra-tampa);
+  transform: translateY(calc((var(--L) - var(--H) - var(--o)) / 2)) rotateY(90deg)
+    translateZ(calc(var(--F) / 2 + var(--o)));
+  transition: box-shadow 120ms var(--mod-ease-out);
+}
+
+.caixa__tTopo {
+  --fw: calc(var(--F) + var(--o) * 2);
+  --fh: calc(var(--D) + var(--o) * 2);
+
+  border-radius: calc(var(--u) * 2);
+  background: linear-gradient(160deg, var(--caixa-claro), var(--caixa-medio) 75%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  transform: rotateX(90deg) translateZ(calc(var(--H) / 2 + var(--o)));
+}
+
+/* A face de baixo da tampa: aparece quando ela passa da linha do olhar. */
+.caixa__tInterno {
+  --fw: calc(var(--F) + var(--o) * 2);
+  --fh: calc(var(--D) + var(--o) * 2);
+
+  background: var(--caixa-oco-tampa);
+  transform: rotateX(-90deg) translateZ(calc((var(--H) / 2 + var(--o) - var(--u) * 0.6) * -1));
+}
+
+/* Sombra de contato: dá peso sem sombra grande (nem `filter`, que achata). */
+.caixa__chao {
+  position: absolute;
+  right: 8%;
+  bottom: calc(var(--u) * 1);
+  left: 16%;
+  height: calc(var(--u) * 8);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(0 0 0 / 0.65), transparent);
+}
+
+/* O selo do destaque ("escolhido", "aberto"): camada 2D por cima da cena.
+   Revela da esquerda para a direita e sai mais rápido do que entra. */
+.caixa__selo {
+  position: absolute;
   z-index: 2;
+  top: calc(var(--u) * 74);
+  left: calc(var(--u) * 6);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--mod-raio-pilula);
+  background: var(--mod-ciano-1);
+  color: var(--mod-tinta-sobre-ciano);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.45);
+  opacity: 0;
+  clip-path: inset(0 100% 0 0 round var(--mod-raio-pilula));
+  pointer-events: none;
+  transition:
+    clip-path 120ms var(--mod-ease-out),
+    opacity 120ms var(--mod-ease-out);
+}
+
+.caixa__visto {
+  width: 12px;
+  height: 12px;
+}
+
+/* ------------------------------------------------------------- a legenda */
+
+.caixa__legenda {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 2px;
+}
+
+/* Com algo no canto (a estrela), a primeira linha abre espaço para ele. */
+.caixa[data-canto] .caixa__legenda > :first-child {
+  padding-right: 24px;
+}
+
+.caixa__linha {
+  overflow: hidden;
+  font-size: var(--caixa-fs-legenda2);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  color: var(--mod-texto-suave);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* O canto da legenda, por cima do controle esticado: a estrela. Não pega o
+   ponteiro — só o botão dentro dele pega —, então uma marca que não é botão
+   (a estrela do lobby) deixa o clique chegar à caixa. */
+.caixa__canto {
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--u) * (var(--caixa-altura) + 3) - 8px);
+  /* Rente à borda da peça: passar dela abriria rolagem lateral no miolo. */
+  right: -6px;
   display: grid;
-  flex-shrink: 0;
   place-items: center;
   width: 32px;
   height: 32px;
-  margin: -4px 0 0;
+  pointer-events: none;
+}
+
+.caixa__canto button {
+  pointer-events: auto;
+}
+
+.caixa__estrela {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: 0;
   border-radius: 8px;
   background-color: transparent;
@@ -110,117 +495,101 @@
   color: var(--mod-vitoria);
 }
 
-/* Corpo: o metal mais claro no alto da diagonal, onde a luz bate. */
-.caixa__corpo {
-  position: relative;
-  display: grid;
-  flex: 1;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto 1fr;
-  gap: 10px 9px;
-  padding: 13px 10px 12px 12px;
-  border-radius: 4px 4px 12px 12px;
-  background:
-    linear-gradient(100deg, transparent 18%, rgb(255 255 255 / 0.06) 30%, transparent 42%),
-    var(--caixa-escova),
-    linear-gradient(160deg, var(--caixa-metal-claro) 0%, var(--caixa-metal) 34%, var(--caixa-metal-escuro) 100%);
-  box-shadow:
-    inset 1px 0 0 rgb(255 255 255 / 0.09),
-    inset -1px 0 0 rgb(0 0 0 / 0.45),
-    inset 0 -2px 0 rgb(0 0 0 / 0.5);
-}
-
-/* Janela em retrato, como a da caixa de verdade. A arte recortada do Scryfall
-   (626 × 457) entra com `cover`: perde as laterais, nunca é esticada. */
-.caixa__janela {
-  position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 1 / 1.08;
-  overflow: hidden;
-  border-radius: 8px;
-  background-color: var(--caixa-metal-escuro);
-  background-position: center 28%;
-  background-size: cover;
-  box-shadow:
-    inset 0 0 0 1px rgb(0 0 0 / 0.75),
-    inset 0 9px 14px -5px rgb(0 0 0 / 0.8),
-    0 1px 0 rgb(255 255 255 / 0.16);
-}
-
-/* O acetato da janela: um reflexo diagonal, parado. */
-.caixa__janela::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(118deg, rgb(255 255 255 / 0.17) 0%, rgb(255 255 255 / 0.04) 30%, transparent 46%);
-  pointer-events: none;
-}
-
-.caixa__inicial {
-  font-size: 30px;
-  font-weight: 600;
-  color: var(--mod-texto-desligado);
-}
-
-.caixa__selo {
-  position: absolute;
-  top: 7px;
-  left: 7px;
-  z-index: 1;
-  min-height: 22px;
-  background-color: color-mix(in srgb, var(--mod-fundo) 70%, var(--mod-ciano-2));
-}
-
-/* A coluna de cor, gravada na lateral da caixa. */
-.caixa__cores {
-  --sym: 20px;
-
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 0;
-}
-
-.caixa__meta {
-  grid-column: 1 / -1;
-  align-self: end;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-  color: var(--mod-texto-suave);
-  text-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
-}
-
-/* O "link esticado": cobre tampa e corpo, por baixo da estrela. É o abrir do
-   Editor e o rádio do lobby. */
+/* O "link esticado": cobre a cena e a legenda, por baixo da estrela. É o
+   abrir do Editor e o rádio do lobby. Só passa da peça embaixo, para o foco
+   não colar na última linha da legenda: o anel do foco fica a 4 px da peça nos
+   lados e em cima e a 6 px embaixo, dentro do respiro que as grades reservam
+   (e que a contenção de pintura da casca do lobby não corta). */
 .caixa__acao {
   position: absolute;
-  inset: 0 -4px;
-  z-index: 1;
+  inset: 0 0 -2px;
+  z-index: 3;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: 14px;
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
 
+/* Foco do teclado em branco, por fora do contorno ciano do destaque: dá para
+   ver ao mesmo tempo onde o foco está e qual caixa está em destaque. */
 .caixa__acao:focus-visible {
-  outline: 2px solid var(--mod-ciano-1);
-  outline-offset: 3px;
+  outline: 2px solid var(--mod-texto-forte);
+  outline-offset: 2px;
 }
 
+/* ------------------------------------------------------------- os estados */
+
+/* Destaque: a tampa fica aberta (as cartas à mostra), a caixa ganha o
+   contorno ciano de 2 px, sem brilho, e o selo aparece. */
 .caixa[data-realce] .caixa__tampa {
-  box-shadow:
-    inset 0 1px 0 var(--mod-ciano-borda),
-    inset 0 -1px 0 var(--caixa-vinco),
-    0 2px 0 -1px rgb(0 0 0 / 0.7);
+  transform: rotateX(40deg);
+  transition-duration: var(--mod-dur-hover);
 }
+
+.caixa[data-realce] :is(.caixa__frente, .caixa__tFrente) {
+  box-shadow: 0 0 0 2px var(--mod-ciano-1);
+}
+
+.caixa[data-realce] .caixa__lombada {
+  box-shadow:
+    0 0 0 2px var(--mod-ciano-1),
+    var(--caixa-sombra-lombada);
+}
+
+.caixa[data-realce] .caixa__tLado {
+  box-shadow:
+    0 0 0 2px var(--mod-ciano-1),
+    var(--caixa-sombra-tampa);
+}
+
+.caixa[data-realce] .caixa__selo {
+  opacity: 1;
+  clip-path: inset(0 0 0 0 round var(--mod-raio-pilula));
+  transition:
+    clip-path 200ms var(--mod-ease-out),
+    opacity 160ms var(--mod-ease-out);
+}
+
+/* Fora do formato: continua escolhível (o painel de legalidade explica), mas
+   fala mais baixo. */
+.caixa[data-fora] .caixa__arte {
+  filter: grayscale(0.7) brightness(0.7);
+}
+
+.caixa[data-fora] .caixa__nome {
+  color: var(--mod-texto-suave);
+}
+
+.caixa[data-fora] :is(.caixa__cores, .caixa__faixa) {
+  opacity: 0.55;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .caixa:not([data-realce]) .caixa__peca:hover .caixa__tampa {
+    transform: rotateX(16deg);
+    transition-duration: var(--mod-dur-hover);
+  }
+
+  .caixa__estrela:hover {
+    background-color: rgb(255 255 255 / 0.08);
+    color: var(--mod-vitoria);
+  }
+
+  .caixa__jogar:hover {
+    background-color: color-mix(in srgb, var(--mod-ciano-fundo) 60%, var(--mod-ciano-2));
+    color: var(--mod-texto-forte);
+  }
+
+  .caixa__apagar:hover:not([data-armado]) {
+    border-color: var(--mod-borda-forte);
+    color: var(--mod-texto-forte);
+  }
+}
+
+/* ---------------------------------------------------------------- rodapé */
 
 /* Ações fora da caixa: Jogar é a principal do cartão, Apagar fica discreto. */
 .caixa__acoes {
@@ -280,39 +649,76 @@
   outline-offset: 2px;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .caixa__caixa:has(.caixa__acao:hover) {
-    transform: translateY(-3px);
-  }
+/* ------------------------------------------- teclado e movimento reduzido */
 
-  .caixa__estrela:hover {
-    background-color: rgb(255 255 255 / 0.07);
-    color: var(--mod-vitoria);
-  }
-
-  .caixa__jogar:hover {
-    background-color: color-mix(in srgb, var(--mod-ciano-fundo) 60%, var(--mod-ciano-2));
-    color: var(--mod-texto-forte);
-  }
-
-  .caixa__apagar:hover:not([data-armado]) {
-    border-color: var(--mod-borda-forte);
-    color: var(--mod-texto-forte);
-  }
+/* Ação vinda do teclado (`[data-teclado]`, que o lobby põe no formulário):
+   muda na hora, sem animação — a escolha por Enter/Espaço abre a tampa já
+   aberta. */
+[data-teclado] .caixa :is(
+    .caixa__cena,
+    .caixa__tampa,
+    .caixa__selo,
+    .caixa__frente,
+    .caixa__lombada,
+    .caixa__tFrente,
+    .caixa__tLado,
+    .caixa__arte
+  ) {
+  transition: none !important;
 }
 
-/* Sistema OU a preferência "Movimento: Reduzido" das configurações: a caixa
-   não levanta nem afunda. */
+/*
+ * Movimento reduzido (o sistema OU a preferência "Movimento: Reduzido" das
+ * configurações): a tampa nunca abre e a caixa não afunda. Hover e destaque
+ * viram só troca de luz: a estampa clareia no hover; o contorno ciano e o
+ * selo, que aparece num fade curto em vez da cortina, marcam o destaque.
+ */
 @media (prefers-reduced-motion: reduce) {
-  .caixa__caixa,
-  .caixa__caixa:has(.caixa__acao:hover),
-  .caixa__caixa:has(.caixa__acao:active) {
-    transform: none;
+  .caixa .caixa__tampa {
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .caixa .caixa__cena {
+    transform: none !important;
+    transition: none;
+  }
+
+  .caixa .caixa__selo {
+    clip-path: none;
   }
 }
 
-html[data-movimento='reduzido'] .caixa__caixa,
-html[data-movimento='reduzido'] .caixa__caixa:has(.caixa__acao:hover),
-html[data-movimento='reduzido'] .caixa__caixa:has(.caixa__acao:active) {
-  transform: none;
+html[data-movimento='reduzido'] .caixa .caixa__tampa {
+  transform: none !important;
+  transition: none !important;
+}
+
+html[data-movimento='reduzido'] .caixa .caixa__cena {
+  transform: none !important;
+  transition: none;
+}
+
+html[data-movimento='reduzido'] .caixa .caixa__selo {
+  clip-path: none;
+}
+
+@media (prefers-reduced-motion: reduce) and (hover: hover) and (pointer: fine) {
+  .caixa:not([data-fora]) .caixa__peca:hover .caixa__arte {
+    filter: brightness(1.16);
+  }
+
+  .caixa[data-fora] .caixa__peca:hover .caixa__arte {
+    filter: grayscale(0.7) brightness(0.85);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html[data-movimento='reduzido'] .caixa:not([data-fora]) .caixa__peca:hover .caixa__arte {
+    filter: brightness(1.16);
+  }
+
+  html[data-movimento='reduzido'] .caixa[data-fora] .caixa__peca:hover .caixa__arte {
+    filter: grayscale(0.7) brightness(0.85);
+  }
 }

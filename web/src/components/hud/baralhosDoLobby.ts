@@ -170,6 +170,21 @@ export function metaDaCaixa(deck: DeckInfo, formatSlug: string): MetaDaCaixa {
 }
 
 /**
+ * A segunda linha da legenda, embaixo da caixa: a contagem e de onde o baralho
+ * veio ("100 cartas · Meu baralho"). Fora do formato, só o motivo — é ele que
+ * vai em vermelho, e "Meu baralho" ali disputaria as duas linhas com ele.
+ *
+ * Sem contagem (as listas embutidas de fallback), sobra só a origem; sem as
+ * duas, a linha fica vazia e quem desenha não a mostra.
+ */
+export function linhaDaLegenda(meta: MetaDaCaixa, origem: DeckInfo['origin']): string {
+  if (!meta.legal) return meta.linha
+  const partes = [meta.linha]
+  if (origem === 'editor') partes.push('Meu baralho')
+  return partes.filter((parte) => parte !== '').join(' · ')
+}
+
+/**
  * O nome do rádio para o leitor de tela. A caixa é desenho; o que ela diz em
  * selos (meu baralho, favorito) precisa estar aqui também.
  */

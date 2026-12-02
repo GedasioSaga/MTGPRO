@@ -6,6 +6,7 @@ import type { Baralho, CartaCatalogo, EntradaDeck } from '../editor/deckModel.ts
 import {
   capaDoDeck,
   fixadosDaGrade,
+  linhaDaLegenda,
   metaDaCaixa,
   rotuloDaCaixa,
   rotuloDoMostrar,
@@ -217,6 +218,20 @@ test('metaDaCaixa: comandante e contagem quando serve; a primeira violação qua
   })
   // Sem contagem nem veredito, a base não inventa nada.
   assert.equal(metaDaCaixa({ id: 'x', name: 'X' }, 'casual').linha, '')
+})
+
+test('linhaDaLegenda: contagem e origem quando serve; só o motivo quando está fora do formato', () => {
+  // No baralho do Editor a contagem já inclui o comandante (`totalDeCartas`).
+  const meuEmmara: DeckInfo = { ...EMMARA, id: 'editor:emmara', origin: 'editor', cardCount: 100 }
+  assert.equal(linhaDaLegenda(metaDaCaixa(EMMARA, 'commander'), EMMARA.origin), '100 cartas')
+  assert.equal(linhaDaLegenda(metaDaCaixa(meuEmmara, 'commander'), 'editor'), '100 cartas · Meu baralho')
+  assert.equal(linhaDaLegenda(metaDaCaixa(meuEmmara, 'commander'), 'catalogo'), '100 cartas')
+  // Fora do formato: o motivo sozinho, mesmo sendo do Editor — é ele que vai em vermelho.
+  const meusGoblins: DeckInfo = { ...GOBLINS, id: 'editor:goblins', origin: 'editor' }
+  assert.equal(linhaDaLegenda(metaDaCaixa(meusGoblins, 'commander'), 'editor'), 'formato exige comandante')
+  // Sem contagem: sobra a origem; sem as duas, a linha some.
+  assert.equal(linhaDaLegenda(metaDaCaixa({ id: 'x', name: 'X' }, 'casual'), 'editor'), 'Meu baralho')
+  assert.equal(linhaDaLegenda(metaDaCaixa({ id: 'x', name: 'X' }, 'casual'), undefined), '')
 })
 
 test('rotuloDaCaixa leva os selos para o leitor de tela', () => {

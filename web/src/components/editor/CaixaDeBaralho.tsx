@@ -1,6 +1,5 @@
 import { useId } from 'react'
 import type { ReactElement } from 'react'
-import { Pilula } from '../../design/moderno'
 import { CaixaDeDeck } from '../ui/CaixaDeDeck'
 import { arteDaCapa, entradaDeCapa } from './capaDoBaralho'
 import type { Baralho } from './deckModel'
@@ -23,7 +22,8 @@ export interface CaixaDeBaralhoProps {
 /**
  * Um baralho salvo na grade "Meus baralhos": a caixa de deck comum
  * (`ui/CaixaDeDeck.tsx`) com o que só o Editor faz com ela — a caixa inteira
- * abre o baralho, a estrela favorita, e embaixo Jogar e Apagar.
+ * abre o baralho, a estrela no canto da legenda favorita, e embaixo Jogar e
+ * Apagar. O baralho aberto agora fica com a tampa aberta e o selo "aberto".
  */
 export function CaixaDeBaralho({
   baralho,
@@ -48,7 +48,8 @@ export function CaixaDeBaralho({
       dicaDaArte={capa === null ? undefined : `Capa: ${capa.carta.nome}`}
       cores={identidadeDoBaralho(baralho)}
       realce={aberto}
-      naTampa={
+      selo="aberto"
+      naLegenda={
         <button
           type="button"
           aria-pressed={favorito}
@@ -60,14 +61,7 @@ export function CaixaDeBaralho({
           <IconeEstrela cheia={favorito} />
         </button>
       }
-      selos={
-        aberto ? (
-          <Pilula tom="ciano" className="caixa__selo">
-            aberto
-          </Pilula>
-        ) : null
-      }
-      meta={`${baralho.formato} · ${tamanho} ${tamanho === 1 ? 'carta' : 'cartas'}`}
+      meta={<span className="caixa__linha">{`${baralho.formato} · ${tamanho} ${tamanho === 1 ? 'carta' : 'cartas'}`}</span>}
       acao={
         <button
           type="button"
