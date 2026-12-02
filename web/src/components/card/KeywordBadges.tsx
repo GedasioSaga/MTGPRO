@@ -28,7 +28,7 @@ export function KeywordBadges({ keywords }: KeywordBadgesProps): ReactElement | 
   return (
     <div className="mtgc__kws">
       {shown.map((badge) => (
-        <span key={badge.icon} className="mtgc__kw" title={badge.label} aria-label={badge.label}>
+        <span key={badge.icon} className="mtgc__kw" title={badge.titulo} aria-label={badge.label}>
           <i className={clsx('ms', classeDaPalavraChave(badge.icon))} aria-hidden="true" />
         </span>
       ))}

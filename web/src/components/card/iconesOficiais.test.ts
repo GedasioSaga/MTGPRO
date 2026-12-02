@@ -4,6 +4,7 @@ import { test } from 'node:test'
 
 import { counterBadges, counterKind, keywordBadges } from './cardVisuals.ts'
 import type { KeywordIcon } from './cardVisuals.ts'
+import { ICONES_DE_PALAVRA_CHAVE } from './palavrasChave.ts'
 import { COLECOES_DO_KEYRUNE, VERSAO_DO_KEYRUNE } from './colecoesKeyrune.ts'
 import {
   classeDaColecao,
@@ -41,18 +42,8 @@ function marcador(rawKind: string, count = 1) {
 }
 
 test('cada palavra-chave com badge tem o glifo oficial na Mana font', () => {
-  const icones: KeywordIcon[] = [
-    'flying',
-    'haste',
-    'vigilance',
-    'trample',
-    'deathtouch',
-    'lifelink',
-    'firstStrike',
-    'doubleStrike',
-    'menace',
-    'defender',
-  ]
+  const icones: readonly KeywordIcon[] = ICONES_DE_PALAVRA_CHAVE
+  assert.equal(icones.length, 17)
   for (const icone of icones) {
     const classe = classeDaPalavraChave(icone)
     assert.match(classe, /^ms-ability-/, icone)

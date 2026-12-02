@@ -655,52 +655,11 @@ export function explainKeywords(keywords: string[]): KeywordEntry[] {
 // Palavras-chave com ícone
 // ---------------------------------------------------------------------------
 
-export type KeywordIcon =
-  | 'flying'
-  | 'haste'
-  | 'vigilance'
-  | 'trample'
-  | 'deathtouch'
-  | 'lifelink'
-  | 'firstStrike'
-  | 'doubleStrike'
-  | 'menace'
-  | 'defender'
-
-export interface KeywordBadge {
-  icon: KeywordIcon
-  label: string
-}
-
-const KEYWORD_ICONS: Record<string, KeywordBadge> = {
-  flying: { icon: 'flying', label: 'Voar' },
-  haste: { icon: 'haste', label: 'Pressa' },
-  vigilance: { icon: 'vigilance', label: 'Vigilância' },
-  trample: { icon: 'trample', label: 'Atropelar' },
-  deathtouch: { icon: 'deathtouch', label: 'Toque mortal' },
-  lifelink: { icon: 'lifelink', label: 'Vínculo com a vida' },
-  firststrike: { icon: 'firstStrike', label: 'Primeiro golpe' },
-  doublestrike: { icon: 'doubleStrike', label: 'Golpe duplo' },
-  menace: { icon: 'menace', label: 'Ameaçar' },
-  defender: { icon: 'defender', label: 'Defensor' },
-}
-
-/**
- * Só as palavras-chave que viram badge. As demais continuam no texto de regras:
- * um círculo mudo por termo raro polui a mesa em vez de informar.
- */
-export function keywordBadges(keywords: string[]): KeywordBadge[] {
-  const seen = new Set<KeywordIcon>()
-  const badges: KeywordBadge[] = []
-  for (const keyword of keywords) {
-    const key = keyword.toLowerCase().replace(/[^a-z]/g, '')
-    const badge = KEYWORD_ICONS[key]
-    if (badge === undefined || seen.has(badge.icon)) continue
-    seen.add(badge.icon)
-    badges.push(badge)
-  }
-  return badges
-}
+// O mapeamento mora em `palavrasChave.ts` (parâmetro do Ward e da proteção,
+// ordem na carta, memória por array); reexportado aqui para quem já importava
+// daqui não mudar.
+export type { KeywordBadge, KeywordIcon } from './palavrasChave.ts'
+export { keywordBadges } from './palavrasChave.ts'
 
 // ---------------------------------------------------------------------------
 // Arte procedural, usada quando o Scryfall não responde

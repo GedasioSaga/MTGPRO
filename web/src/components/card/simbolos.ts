@@ -210,6 +210,13 @@ const CLASSE_DA_PALAVRA_CHAVE: Readonly<Record<KeywordIcon, string>> = {
   doubleStrike: 'ms-ability-double-strike',
   menace: 'ms-ability-menace',
   defender: 'ms-ability-defender',
+  infect: 'ms-ability-infect',
+  indestructible: 'ms-ability-indestructible',
+  hexproof: 'ms-ability-hexproof',
+  shroud: 'ms-ability-shroud',
+  ward: 'ms-ability-ward',
+  protection: 'ms-ability-protection',
+  reach: 'ms-ability-reach',
 }
 
 export function classeDaPalavraChave(icone: KeywordIcon): string {

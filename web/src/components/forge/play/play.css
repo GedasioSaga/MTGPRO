@@ -415,6 +415,93 @@
 }
 
 /*
+ * Coluna de palavras-chave (`TrilhoDePalavrasChave.tsx`): voar, toque
+ * mortífero, indestrutível... na borda DIREITA, entre a faixa do nome e o selo
+ * de P/T — o perfil de combate da carta se lê num lugar só. Mesmo fundo e
+ * mesmo fio do selo de P/T e dos marcadores: é cromo da mesa, não da carta.
+ *
+ * Mora na raiz, fora de `__tilt`: o glifo fica sempre de pé. Posição por
+ * `transform` a partir do canto, para deslizar junto com a carta quando ela
+ * vira (mesmo tempo e curva de `__tilt`) sem mexer em layout.
+ *
+ * As contas são as de `trilhoDePalavras.ts`, que decide quantos ícones cabem:
+ *  - em pé, x = 97,5% da largura menos a coluna; y = 11,5% da altura
+ *    (0,161·cw), com piso de 9,7px para a marca de combate cobrir só o
+ *    respiro;
+ *  - deitada, a faixa do nome vira a ponta direita (começa em 0,885 da
+ *    altura = 1,239·cw) e o topo da carta desce para 0,4·cw: a coluna fica em
+ *    pé logo antes do nome, 2px abaixo do topo.
+ * `--kw-lado` (lado do ícone) chega do componente: o mesmo número que a conta
+ * de capacidade usou.
+ */
+.forgeKw {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* `RESPIRO_PX` */
+  padding: 2px;
+  border-radius: 999px;
+  color: var(--mod-texto-forte);
+  background: rgb(8 8 13 / 0.86);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.14),
+    0 1px 3px rgb(0 0 0 / 0.5);
+  transform: translate(calc(var(--cw) * 0.975 - 100%), max(calc(var(--cw) * 0.161), 9.7px));
+  transition:
+    opacity var(--mod-dur-mesa) var(--mod-ease-out),
+    transform var(--mod-dur-mesa) var(--mod-ease-out);
+
+  /* Entra só pela opacidade (palavra concedida no meio da partida, imagem que
+     acabou de baixar): um `transform` aqui brigaria com o `translate` acima. */
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.forgePlayCardFace.forgeCardFace--tapped .forgeKw {
+  transform: translate(calc(var(--cw) * 1.239 - 2px - 100%), calc(var(--cw) * 0.4 + 2px));
+}
+
+.forgeKw__item {
+  display: grid;
+  place-items: center;
+  width: var(--kw-lado);
+  height: var(--kw-lado);
+}
+
+/* Tamanho explícito, não em %: dentro do item de grade a altura em % não
+   resolve e o <svg> cai no padrão de 150px (o glifo saía embaixo da carta). */
+.forgeKw__glifo {
+  display: block;
+  width: calc(var(--kw-lado) * 0.88);
+  height: calc(var(--kw-lado) * 0.88);
+}
+
+/* "+N": o que não coube, mais apagado que os ícones — é resumo, não ícone. */
+.forgeKw__mais {
+  width: auto;
+  min-width: var(--kw-lado);
+  font-family: var(--mod-fonte);
+  font-weight: 600;
+  font-size: calc(var(--kw-lado) * 0.62);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--mod-texto-suave);
+}
+
+/* Sem deslize (a carta também vira seco, ver o fim do arquivo); o fade fica. */
+@media (prefers-reduced-motion: reduce) {
+  .forgeKw {
+    transition: opacity var(--mod-dur-mesa) ease;
+  }
+}
+
+/*
  * Carta já escolhida numa pergunta de várias (alvos, descartar, escolher da
  * lista, atacantes do rascunho). Ciano, a cor de "selecionado" do sistema
  * (`--mod-ciano-*`, a mesma do anel de foco), e PARADO: o verde pulsante diz

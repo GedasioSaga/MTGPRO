@@ -554,6 +554,183 @@ export const FIXTURE_FORGE_LIMPEZA: GameView = {
   prompt: null,
 }
 
+// --- Mesa de palavras-chave ------------------------------------------------
+// A coluna de ícones da carta no campo (`forge/play/TrilhoDePalavrasChave.tsx`):
+// as 17 palavras com ícone, uma criatura com seis ícones (Akroma), uma com
+// palavras concedidas por outra carta (o Demônio: ameaçar, vínculo e ímpeto
+// vêm de fora, voar é impresso), cartas viradas com e sem selo de P/T, uma
+// palavra sem ícone (Annihilator) e a pilha de cem fichas de Krenko, onde só a
+// da frente desenha. Mesa de quatro: é a de carta menor. Declarada depois das
+// outras mesas para não mudar os ids delas.
+
+const W = 1 << 0
+
+const akroma = card({
+  name: 'Akroma, Angel of Wrath', controller: LOCAL, manaCost: '{5}{W}{W}{W}', manaValue: 8, colors: W,
+  typeLine: 'Legendary Creature — Angel', power: 7, toughness: 7, basePower: 6, baseToughness: 6,
+  counters: [['+1/+1', 1]],
+  keywords: ['Flying', 'First Strike', 'Vigilance', 'Trample', 'Haste', 'Protection from black', 'Protection from red'],
+  oracleText: 'Flying, first strike, vigilance, trample, haste, protection from black and from red',
+  setCode: 'TSB', rarity: 'special',
+})
+
+// Virada, atacando e com o P/T mexido: coluna deitada ao lado do selo.
+const nighthawk = card({
+  name: 'Vampire Nighthawk', controller: LOCAL, manaCost: '{1}{B}{B}', manaValue: 3, colors: B,
+  typeLine: 'Creature — Vampire Shaman', power: 3, toughness: 4, basePower: 2, baseToughness: 3,
+  counters: [['+1/+1', 1]], tapped: true, attacking: { Player: GOSFORD },
+  keywords: ['Flying', 'Deathtouch', 'Lifelink'],
+  oracleText: 'Flying\nDeathtouch\nLifelink', setCode: 'ZEN', rarity: 'uncommon',
+})
+
+// Voar é impresso; ameaçar, vínculo com a vida e ímpeto chegam de "Demônios
+// que você controla têm..." — o motor manda as quatro no mesmo `keywords`.
+const demonio = card({
+  name: 'Archfiend of Despair', controller: LOCAL, manaCost: '{6}{B}{B}', manaValue: 8, colors: B,
+  typeLine: 'Creature — Demon', power: 6, toughness: 6, basePower: 6, baseToughness: 6,
+  keywords: ['Flying', 'Menace', 'Lifelink', 'Haste'],
+  oracleText: "Flying\nYour opponents can't gain life.\nAt the beginning of each end step, each opponent loses life equal to the life they lost this turn.",
+  setCode: 'CMR', rarity: 'mythic',
+})
+
+const colosso = card({
+  name: 'Darksteel Colossus', controller: LOCAL, manaCost: '{11}', manaValue: 11,
+  typeLine: 'Artifact Creature — Golem', power: 11, toughness: 11, basePower: 11, baseToughness: 11,
+  tapped: true, keywords: ['Trample', 'Indestructible'],
+  oracleText: 'Trample\nIndestructible', setCode: 'DST', rarity: 'rare',
+})
+
+const arqueiro = card({
+  name: 'Thornweald Archer', controller: LOCAL, manaCost: '{1}{G}', manaValue: 2, colors: G,
+  typeLine: 'Creature — Elf Archer', power: 2, toughness: 1, basePower: 2, baseToughness: 1,
+  keywords: ['Reach', 'Deathtouch'], oracleText: 'Reach\nDeathtouch', setCode: 'FUT', rarity: 'common',
+})
+
+const agente = card({
+  name: 'Blighted Agent', controller: LOCAL, manaCost: '{1}{U}', manaValue: 2, colors: U,
+  typeLine: 'Creature — Phyrexian Human Rogue', power: 1, toughness: 1, basePower: 1, baseToughness: 1,
+  keywords: ['Infect'], oracleText: "Infect\nBlighted Agent can't be blocked.", setCode: 'NPH', rarity: 'common',
+})
+
+const iymrith = card({
+  name: 'Iymrith, Desert Doom', controller: LOCAL, manaCost: '{3}{U}{U}', manaValue: 5, colors: U,
+  typeLine: 'Legendary Creature — Dragon', power: 5, toughness: 5, basePower: 5, baseToughness: 5,
+  keywords: ['Flying', 'Ward {4}'], oracleText: 'Flying\nIymrith, Desert Doom has ward {4} as long as it’s untapped.',
+  setCode: 'AFR', rarity: 'mythic',
+})
+
+const sigarda = card({
+  name: 'Sigarda, Host of Herons', controller: LOCAL, manaCost: '{2}{G}{W}{W}', manaValue: 5, colors: G | W,
+  typeLine: 'Legendary Creature — Angel', power: 5, toughness: 5, basePower: 5, baseToughness: 5,
+  keywords: ['Flying', 'Hexproof'], setCode: 'AVR', rarity: 'mythic',
+  oracleText: "Flying, hexproof\nSpells and abilities your opponents control can't cause you to sacrifice permanents.",
+})
+
+const encantadora = card({
+  name: 'Argothian Enchantress', controller: LOCAL, manaCost: '{1}{G}', manaValue: 2, colors: G,
+  typeLine: 'Creature — Human Druid', power: 0, toughness: 1, basePower: 0, baseToughness: 1,
+  keywords: ['Shroud'], oracleText: 'Shroud\nWhenever you cast an enchantment spell, draw a card.',
+  setCode: 'USG', rarity: 'rare',
+})
+
+const muralha = card({
+  name: 'Wall of Omens', controller: LOCAL, manaCost: '{1}{W}', manaValue: 2, colors: W,
+  typeLine: 'Creature — Wall', power: 0, toughness: 4, basePower: 0, baseToughness: 4,
+  keywords: ['Defender'], oracleText: 'Defender\nWhen Wall of Omens enters, draw a card.', setCode: 'ROE', rarity: 'uncommon',
+})
+
+const esgrimista = card({
+  name: 'Fencing Ace', controller: LOCAL, manaCost: '{1}{W}', manaValue: 2, colors: W,
+  typeLine: 'Creature — Human Soldier', power: 1, toughness: 1, basePower: 1, baseToughness: 1,
+  keywords: ['Double Strike'], oracleText: 'Double strike', setCode: 'GRN', rarity: 'uncommon',
+})
+
+// Palavra sem ícone: nada na coluna, nem genérico.
+const esmagador = card({
+  name: "Ulamog's Crusher", controller: LOCAL, manaCost: '{8}', manaValue: 8,
+  typeLine: 'Creature — Eldrazi', power: 8, toughness: 8, basePower: 8, baseToughness: 8,
+  keywords: ['Annihilator 2'], oracleText: 'Annihilator 2\nUlamog’s Crusher attacks each combat if able.',
+  setCode: 'ROE', rarity: 'common',
+})
+
+const krenko = card({
+  name: 'Krenko, Mob Boss', controller: LOCAL, manaCost: '{2}{R}{R}', manaValue: 4, colors: R,
+  typeLine: 'Legendary Creature — Goblin Warrior', power: 3, toughness: 3, basePower: 3, baseToughness: 3,
+  keywords: ['Haste'], setCode: 'M13', rarity: 'rare',
+  oracleText: '{T}: Create X 1/1 red Goblin creature tokens, where X is the number of Goblins you control.',
+})
+
+const chefeGoblin = card({
+  name: 'Goblin Warchief', controller: LOCAL, manaCost: '{1}{R}{R}', manaValue: 3, colors: R,
+  typeLine: 'Creature — Goblin Warrior', power: 2, toughness: 2, basePower: 2, baseToughness: 2,
+  keywords: ['Haste'], setCode: 'SCG', rarity: 'uncommon',
+  oracleText: 'Goblin spells you cast cost {1} less to cast.\nGoblins you control have haste.',
+})
+
+// Cem fichas e mais um pouco: a pilha que o Krenko faz numa partida longa.
+const fichasDeKrenko = Array.from({ length: 120 }, () =>
+  card({
+    name: 'Goblin', controller: LOCAL, colors: R, isToken: true,
+    typeLine: 'Token Creature — Goblin', power: 1, toughness: 1, basePower: 1, baseToughness: 1,
+    keywords: ['Haste'],
+  }),
+)
+
+const terrasDePalavras = [
+  ...copies(3, {
+    name: 'Mountain', controller: LOCAL, typeLine: 'Basic Land — Mountain',
+    oracleText: '({T}: Add {R}.)', setCode: 'ONS', rarity: 'common',
+  }),
+  ...copies(2, {
+    name: 'Plains', controller: LOCAL, typeLine: 'Basic Land — Plains',
+    oracleText: '({T}: Add {W}.)', setCode: 'ONS', rarity: 'common',
+  }),
+]
+
+// O oponente visível, espelhado: proteção que não sei traduzir (contra
+// Demônios e Dragões) e uma carta virada sem selo.
+const serra = card({
+  name: 'Serra Angel', controller: GOSFORD, manaCost: '{3}{W}{W}', manaValue: 5, colors: W,
+  typeLine: 'Creature — Angel', power: 4, toughness: 4, basePower: 4, baseToughness: 4,
+  tapped: true, keywords: ['Flying', 'Vigilance'], oracleText: 'Flying, vigilance', setCode: 'M10', rarity: 'uncommon',
+})
+
+const baneslayer = card({
+  name: 'Baneslayer Angel', controller: GOSFORD, manaCost: '{3}{W}{W}', manaValue: 5, colors: W,
+  typeLine: 'Creature — Angel', power: 5, toughness: 5, basePower: 5, baseToughness: 5,
+  keywords: ['Flying', 'First Strike', 'Lifelink', 'Protection from Demons', 'Protection from Dragons'],
+  oracleText: 'Flying, first strike, lifelink, protection from Demons and from Dragons',
+  setCode: 'M10', rarity: 'mythic',
+})
+
+const campoLocalPalavras = [
+  akroma, nighthawk, demonio, colosso, arqueiro, agente, iymrith, sigarda, encantadora, muralha,
+  esgrimista, esmagador, krenko, chefeGoblin, ...fichasDeKrenko, ...terrasDePalavras,
+]
+const campoGosfordPalavras = [...swamps, serra, baneslayer, ...zombieTokens]
+
+// Os pântanos e os zumbis de Gosford ficam; o resto dos dois campos antigos sai.
+const ficamDePalavras = new Set<ObjectId>(ids(campoGosfordPalavras))
+const saemDePalavras = new Set<ObjectId>(
+  [...ids(localField), ...ids(gosfordField)].filter((id) => !ficamDePalavras.has(id)),
+)
+
+/** A mesa de quatro com os campos visíveis trocados pela mesa de palavras-chave (`?fixture=palavrasChave`). */
+export const FIXTURE_FORGE_PALAVRAS: GameView = {
+  ...FIXTURE_FORGE_4P,
+  cards: [
+    ...FIXTURE_FORGE_4P.cards.filter((c) => !saemDePalavras.has(c.id)),
+    ...campoLocalPalavras,
+    serra,
+    baneslayer,
+  ],
+  battlefield: [
+    ids(campoLocalPalavras),
+    ids(campoGosfordPalavras),
+    ...FIXTURE_FORGE_4P.battlefield.slice(2),
+  ],
+}
+
 /** Prazo longo: a barra não pode esgotar no meio de uma conferência. */
 const PRAZO_DA_FIXTURE_MS = 30 * 60_000
 
@@ -596,6 +773,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,
   escolhaDescarte: FIXTURE_FORGE_LIMPEZA,
+  palavrasChave: FIXTURE_FORGE_PALAVRAS,
 }
 
 /** A pergunta que a fixture da URL abre, ou `null`. */

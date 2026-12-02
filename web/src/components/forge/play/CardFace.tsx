@@ -36,7 +36,9 @@ import { MarcaDoMarcador } from '../../card/MarcaDoMarcador'
 import { useCardImageUrl } from '../../card/cardImage'
 import { useVisualDaCarta } from '../../card/useVisualDaCarta'
 import { counterBadges, direcaoDoPt, ptDisplay } from '../../card/cardVisuals'
+import { keywordBadges } from '../../card/palavrasChave'
 import { impressoCabeNoSelo } from './seloDePt'
+import { TrilhoDePalavrasChave } from './TrilhoDePalavrasChave'
 import type { CardSize, PtDisplay } from '../../card/cardVisuals'
 import './play.css'
 
@@ -82,6 +84,9 @@ export interface CardFaceProps {
   /** O gesto do clique, quando ele não é o de sempre ("descartar Swiftfoot
    *  Boots"): vira o rótulo acessível no lugar da descrição da carta. */
   rotuloAcessivel?: string
+  /** Coluna de ícones de palavra-chave na borda direita. Só o campo liga, e
+   *  só na carta da frente da pilha (`CardPanel.tsx`); exige `larguraNaMesa`. */
+  mostrarPalavrasChave?: boolean
 }
 
 /**
@@ -114,6 +119,7 @@ export const CardFace = memo(function CardFace({
   larguraNaMesa,
   marca,
   rotuloAcessivel,
+  mostrarPalavrasChave = false,
 }: CardFaceProps): ReactElement {
   // Arte e acabamento que o jogador escolheu no Editor, só nas cartas DELE
   // (`card/visualNaMesa.ts`). A arte escolhida vence a do catálogo: o foil
@@ -307,6 +313,12 @@ export const CardFace = memo(function CardFace({
         </div>
       ) : null}
 
+      {/* Depois da imagem pronta, como os marcadores e o P/T: enquanto a
+          carta montada está no lugar, ela desenha os próprios badges. */}
+      {ready && mostrarPalavrasChave && larguraNaMesa !== undefined && card.zone === 'Battlefield' ? (
+        <TrilhoDePalavrasChave keywords={card.keywords} largura={larguraNaMesa} />
+      ) : null}
+
       {card.zone === 'Battlefield' && card.blocking.length > 0 ? (
         <span className="forgeCombatBadge forgeCombatBadge--block" aria-hidden="true">
           <IconeEscudo />
@@ -380,6 +392,8 @@ function describeCardFace(card: CardView, pt: PtDisplay | null, anexoDe?: string
     parts.push(pt.printed !== null ? `${pt.power}/${pt.toughness} (impresso ${pt.printed})` : `${pt.power}/${pt.toughness}`)
     if (pt.damage > 0) parts.push(`${pt.damage} de dano marcado`)
   }
+  // As mesmas da coluna de ícones, na mesma ordem (lembrado por array, não recalcula).
+  for (const badge of keywordBadges(card.keywords)) parts.push(badge.label.toLowerCase())
   if (card.attachments.length > 0) {
     parts.push(card.attachments.length === 1 ? '1 anexo' : `${card.attachments.length} anexos`)
   }

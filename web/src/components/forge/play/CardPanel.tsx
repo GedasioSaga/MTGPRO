@@ -27,6 +27,7 @@ import { soltarFocoDe } from '../focusStore'
 import { DURACAO_MESA_S, EASE_MESA, transformDaVaga } from '../movimentoMesa'
 import { CardFace } from './CardFace'
 import { MenuDeDesempate } from './MenuDeDesempate'
+import { desenhaPalavrasChave } from './trilhoDePalavras'
 import type { PlacedCard } from '../types'
 import './play.css'
 
@@ -197,6 +198,8 @@ function CardPanelComponent({
         anexoDe={hospedeiro?.name ?? undefined}
         larguraNaMesa={rect.w}
         marca={marca}
+        // Só a carta da frente: numa pilha de cem fichas iguais, uma coluna.
+        mostrarPalavrasChave={desenhaPalavrasChave(placed)}
         // O popup de zoom migrou para o dock (`CardPicturePanel`, via
         // `onFocus` acima) — mesma razão de `Hand.tsx`: dois gatilhos de
         // hover no mesmo ponteiro (o popup por dentro do `CardFace` e o
