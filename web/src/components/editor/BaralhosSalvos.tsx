@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Botao, estiloCascata } from '../../design/moderno'
 import { CaixaDeBaralho } from './CaixaDeBaralho'
+import { ImportarDoForge } from './ImportarDoForge'
+import { useImportacaoDoForge } from './useImportacaoDoForge'
 import { CabecalhoDoModal, ModalVidro } from './ModalVidro'
 import type { Baralho } from './deckModel'
 import { baralhoVazio } from './deckModel'
@@ -14,6 +16,8 @@ export interface BaralhosSalvosProps {
   nomeAtual: string
   /** O baralho aberto tem alterações que ainda não foram salvas. */
   naoSalvo: boolean
+  /** Começa trazendo os decks do Forge — a oferta do baralho vazio. */
+  importarDoForgeAoAbrir?: boolean
   onAbrir: (baralho: Baralho) => void
   /** Sai do editor para o duelo, com este baralho no Jogador 1. */
   onJogar: (baralho: Baralho) => void
@@ -57,6 +61,7 @@ export function BaralhosSalvos({
   idAtual,
   nomeAtual,
   naoSalvo,
+  importarDoForgeAoAbrir = false,
   onAbrir,
   onJogar,
   onSalvarAtual,
@@ -67,6 +72,15 @@ export function BaralhosSalvos({
   const [armado, setArmado] = useState<string | null>(null)
   const [pedido, setPedido] = useState<Pedido | null>(null)
   const [falha, setFalha] = useState<string | null>(null)
+  const reler = useCallback(() => setBaralhos(listarBaralhos()), [])
+  const forge = useImportacaoDoForge(reler)
+  const { importar: importarDoForge } = forge
+
+  // O hook ignora o segundo pedido em curso, então o efeito dobrado do modo
+  // estrito não importa duas vezes.
+  useEffect(() => {
+    if (importarDoForgeAoAbrir) importarDoForge()
+  }, [importarDoForgeAoAbrir, importarDoForge])
 
   useEffect(() => {
     function aoTeclar(evento: KeyboardEvent): void {
@@ -147,7 +161,7 @@ export function BaralhosSalvos({
             <h2 className="editor-modal__titulo">Meus baralhos</h2>
             <p className="editor-modal__apoio">
               {baralhos.length === 0
-                ? 'Nenhum baralho salvo ainda. Comece por um novo baralho abaixo.'
+                ? 'Nenhum baralho salvo ainda. Traga os seus decks do Forge ou comece um novo abaixo.'
                 : `${baralhos.length} salvo(s) neste navegador, em ${window.location.host}`}
             </p>
           </div>
@@ -179,6 +193,14 @@ export function BaralhosSalvos({
           {falha}
         </p>
       ) : null}
+
+      {/* Sem baralho nenhum, trazer os do Forge é a ação principal da grade. */}
+      <ImportarDoForge
+        estado={forge.estado}
+        onImportar={importarDoForge}
+        primario={baralhos.length === 0}
+        className="editor-forge--modal"
+      />
 
       <div className="editor-modal__rolagem">
         {/* A cascata mora numa casca por item: o `fill-mode` da entrada

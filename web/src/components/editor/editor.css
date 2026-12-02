@@ -991,6 +991,19 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   color: var(--editor-aviso);
 }
 
+/* Carta que o catálogo não conhece: sem arte nem custo, a etiqueta escrita é
+   o que explica a linha vazia. Não encolhe — o nome é que trunca. */
+.editor-nome__fora {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--editor-aviso) 45%, transparent);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--editor-aviso);
+}
+
 /*
  * "Esta carta tem outras impressões, e este botão as mostra."
  *

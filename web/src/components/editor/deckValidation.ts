@@ -137,6 +137,12 @@ export function validarBaralho(baralho: Baralho, regras: RegrasDoFormato): Viola
         chave: null,
         mensagem: 'formato exige comandante e a lista não declara nenhum',
       })
+    } else if (comandante.carta.foraDoCatalogo === true) {
+      // Comandante que o catálogo não conhece: tipo, identidade e legalidade
+      // são desconhecidos, não errados. Medir o resto contra uma identidade
+      // vazia acusaria toda carta colorida — fica sem conferência de cor, e o
+      // aviso sai por `cartasForaDoCatalogo`.
+      identidade = null
     } else {
       if (!ehCriaturaLendaria(comandante.carta)) {
         saida.push({
@@ -216,6 +222,11 @@ export function validarBaralho(baralho: Baralho, regras: RegrasDoFormato): Viola
       }
     }
 
+    // Fora do catálogo: cópias contam (o número é sabido), o resto é
+    // "legalidade desconhecida" — aviso de `cartasForaDoCatalogo`, nunca
+    // reprovação. Sem isto o Pauper a recusaria por raridade vazia.
+    if (carta.foraDoCatalogo === true) continue
+
     if (regras.checaLegalidade && !legalNoFormato(carta, regras.slug)) {
       const veredito = carta.legalities[regras.slug]
       saida.push({
@@ -263,4 +274,22 @@ export function cartasSemRegras(baralho: Baralho): EntradaDeck[] {
       ? [...baralho.principal]
       : [baralho.comandante, ...baralho.principal]
   return examinadas.filter((e) => !e.carta.playable)
+}
+
+/**
+ * Aviso, não violação: cartas que o catálogo não conhece, uma vez cada, na
+ * ordem do baralho (comandante primeiro). A legalidade delas é desconhecida —
+ * o formato não as reprova, e quem joga sabe que ali há o que conferir.
+ */
+export function cartasForaDoCatalogo(baralho: Baralho): EntradaDeck[] {
+  const examinadas =
+    baralho.comandante === null
+      ? [...baralho.principal, ...baralho.reserva]
+      : [baralho.comandante, ...baralho.principal, ...baralho.reserva]
+  const vistas = new Set<string>()
+  return examinadas.filter((e) => {
+    if (e.carta.foraDoCatalogo !== true || vistas.has(e.carta.chave)) return false
+    vistas.add(e.carta.chave)
+    return true
+  })
 }

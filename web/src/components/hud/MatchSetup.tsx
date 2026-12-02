@@ -227,6 +227,8 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
   // acabou de salvar. `listarBaralhos` nunca lança — baralho corrompido no
   // `localStorage` já sai filtrado de lá.
   const [baralhosEditor, setBaralhosEditor] = useState<readonly Baralho[]>(() => listarBaralhos())
+  /** "Importar do Forge" no estado vazio da grade gravou: relê os baralhos. */
+  const relerBaralhosEditor = useCallback(() => setBaralhosEditor(listarBaralhos()), [])
   // "Jogar" numa caixa do Editor: o Jogador 1 já nasce com aquele baralho, e o
   // lobby abre no formato dele (`pedidoDeBaralho.ts`).
   const [pedido] = useState(lerPedidoDeBaralho)
@@ -788,6 +790,7 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
                         onEscolher={escolherBaralho}
                         abrindo={abrindo}
                         onAbrirEditor={onAbrirEditor}
+                        onBaralhosImportados={relerBaralhosEditor}
                         exemplosOcultos={!mostrarExemplos}
                         gradeRef={gradeRef}
                       />

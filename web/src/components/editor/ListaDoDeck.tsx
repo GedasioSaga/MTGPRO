@@ -10,7 +10,7 @@ import { ManaCost } from '../card/ManaCost'
 import { opcaoDoAcabamento } from '../card/acabamento'
 import type { CardSummary } from '../../net/api'
 import type { Baralho, CartaCatalogo, EntradaDeck, Zona } from './deckModel'
-import { agruparPorTipo, totalDaZona } from './deckModel'
+import { MOTIVO_FORA_DO_CATALOGO, agruparPorTipo, totalDaZona } from './deckModel'
 import { TIPO_CATALOGO, aceitaTipo, cargaAtual, encerrarArraste, iniciarArraste } from './arrastarCarta'
 import { criarAnuncioDeAdicao, direcaoDaMudanca, rotuloDoGrupo, textoDoTotal } from './editorVisual'
 import { IconeCapa, IconeMais, IconeMenos } from './icones'
@@ -42,6 +42,8 @@ export interface ListaDoDeckProps {
   /** Ações do estado vazio: as mesmas "Texto" e "Meus baralhos" da barra. */
   onAbrirTexto?: () => void
   onAbrirSalvos?: () => void
+  /** Oferta do estado vazio quando não há baralho salvo nenhum; ausente esconde. */
+  onImportarDoForge?: () => void
   /** Chave da carta que está na capa da caixa do baralho agora. */
   capa?: string | null
   /** "Usar como capa" numa linha; ausente esconde o botão. */
@@ -114,6 +116,7 @@ export const ListaDoDeck = memo(function ListaDoDeck({
   ultimaAdicao = null,
   onAbrirTexto,
   onAbrirSalvos,
+  onImportarDoForge,
   capa = null,
   onUsarComoCapa,
   className,
@@ -179,7 +182,11 @@ export const ListaDoDeck = memo(function ListaDoDeck({
       {modo === 'grade' ? (
         <div className="editor-rolagem editor-vista" key="grade">
           {grupos.length === 0 && baralho.comandante === null ? (
-            <EstadoVazio onAbrirTexto={onAbrirTexto} onAbrirSalvos={onAbrirSalvos} />
+            <EstadoVazio
+              onAbrirTexto={onAbrirTexto}
+              onAbrirSalvos={onAbrirSalvos}
+              onImportarDoForge={onImportarDoForge}
+            />
           ) : (
             <GradeDoDeck
               baralho={baralho}
@@ -236,7 +243,11 @@ export const ListaDoDeck = memo(function ListaDoDeck({
           </AnimatePresence>
 
           {baralho.principal.length === 0 ? (
-            <EstadoVazio onAbrirTexto={onAbrirTexto} onAbrirSalvos={onAbrirSalvos} />
+            <EstadoVazio
+              onAbrirTexto={onAbrirTexto}
+              onAbrirSalvos={onAbrirSalvos}
+              onImportarDoForge={onImportarDoForge}
+            />
           ) : null}
         </motion.div>
       )}
@@ -422,7 +433,13 @@ function Linha({
           {/* O acabamento na lista: só a amostra, porque a linha não tem largura
               para o nome dele; o nome inteiro está no `title` e no rótulo. */}
           <AmostraDeFoil acabamento={entrada.acabamento} />
-          {carta.playable ? null : (
+          {carta.foraDoCatalogo === true ? (
+            // Escrito, não só o ⚠: é carta que nem imagem tem, e o jogador
+            // precisa saber que é o catálogo que não a conhece, não o motor.
+            <span className="editor-nome__fora" title={MOTIVO_FORA_DO_CATALOGO}>
+              fora do catálogo
+            </span>
+          ) : carta.playable ? null : (
             <span className="editor-nome__aviso" title={carta.unsupportedReason ?? 'sem regras'}>
               ⚠
             </span>
@@ -550,6 +567,7 @@ function Quantidade({ valor, reduzido }: { valor: number; reduzido: boolean }): 
 interface EstadoVazioProps {
   onAbrirTexto?: () => void
   onAbrirSalvos?: () => void
+  onImportarDoForge?: () => void
 }
 
 /**
@@ -557,7 +575,7 @@ interface EstadoVazioProps {
  * atalhos que já existem na barra (colar uma lista, abrir um salvo). As três
  * cartas em silhueta se abrem em leque quando uma carta é arrastada para cá.
  */
-function EstadoVazio({ onAbrirTexto, onAbrirSalvos }: EstadoVazioProps): ReactElement {
+function EstadoVazio({ onAbrirTexto, onAbrirSalvos, onImportarDoForge }: EstadoVazioProps): ReactElement {
   return (
     <div className="editor-vazio">
       <div className="editor-vazio__cartas" aria-hidden="true">
@@ -569,8 +587,15 @@ function EstadoVazio({ onAbrirTexto, onAbrirSalvos }: EstadoVazioProps): ReactEl
       <p className="editor-vazio__texto">
         Busque uma carta à esquerda e clique em <strong>+</strong>, ou arraste a linha para cá.
       </p>
-      {onAbrirTexto !== undefined || onAbrirSalvos !== undefined ? (
+      {onAbrirTexto !== undefined || onAbrirSalvos !== undefined || onImportarDoForge !== undefined ? (
         <div className="editor-vazio__acoes">
+          {/* Só aparece sem baralho salvo nenhum: é a primeira visita de quem
+              já tem os decks montados no Forge. */}
+          {onImportarDoForge !== undefined ? (
+            <Botao variante="primario" tamanho="compacto" onClick={onImportarDoForge}>
+              Importar do Forge
+            </Botao>
+          ) : null}
           {onAbrirTexto !== undefined ? (
             <Botao tamanho="compacto" onClick={onAbrirTexto}>
               Colar uma lista

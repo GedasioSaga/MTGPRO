@@ -16,7 +16,7 @@
  * que não faz sentido vira erro com o número da linha, e quantidade absurda é
  * recusada, não truncada (`docs/DECK_EDITOR.md`).
  */
-import type { Baralho, EntradaDeck, Zona } from './deckModel'
+import type { Baralho, CartaCatalogo, EntradaDeck, Zona } from './deckModel'
 // Extensão explícita só no import de VALOR, para `node --test
 // --experimental-strip-types` resolver sem o bundler.
 import { MAX_COPIAS_ABSOLUTO } from './deckModel.ts'
@@ -64,7 +64,23 @@ const SECOES: readonly { chaves: readonly string[]; destino: Destino }[] = [
   { chaves: ['companion', 'companheiro'], destino: 'reserva' },
   { chaves: ['commander', 'commanders', 'comandante'], destino: 'comandante' },
   {
-    chaves: ['maybeboard', 'maybe', 'considering', 'tokens', 'token', 'about', 'metadata', 'avatar', 'planes', 'schemes'],
+    chaves: [
+      'maybeboard',
+      'maybe',
+      'considering',
+      'tokens',
+      'token',
+      'about',
+      'metadata',
+      'avatar',
+      'planes',
+      'schemes',
+      // Seções do `.dck` do Forge com cartas que não são do baralho.
+      'attractions',
+      'contraptions',
+      'conspiracy',
+      'dungeon',
+    ],
     destino: 'fora',
   },
 ]
@@ -92,6 +108,9 @@ const ANOTACOES = /\s*(?:\*[^*]*\*|#!?[^\s#]+)\s*$/
 
 /** Código de coleção do `.dck` do Forge, depois da barra vertical. */
 const CODIGO_DE_COLECAO = /^[A-Za-z0-9_]{2,6}$/
+
+/** O `+` de foil que o Forge cola no fim do nome (`Arcane Signet+|C21|[234]`). */
+const MARCA_DE_FOIL_DO_FORGE = /\s*\+$/
 
 /** Teto de sideboard construído (CR 100.4a): bloco maior que isso não é reserva. */
 const MAX_RESERVA = 15
@@ -194,12 +213,16 @@ function lerLinhaDeCarta(numero: number, linha: string, corpo: string): CartaLid
 }
 
 function secaoDe(linha: string): Destino | null {
-  const semColchete = /^\[(.+)\]$/.exec(linha)?.[1] ?? linha
-  const limpa = semColchete.replace(/[:：]\s*$/, '').trim().toLowerCase()
+  const entreColchetes = /^\[(.+)\]$/.exec(linha)?.[1]
+  const limpa = (entreColchetes ?? linha).replace(/[:：]\s*$/, '').trim().toLowerCase()
   for (const secao of SECOES) {
     if (secao.chaves.includes(limpa)) return secao.destino
   }
-  return null
+  // `[Qualquer Coisa]` sozinho na linha é cabeçalho de seção do `.dck`, nunca
+  // carta. Lido como carta, o cabeçalho desconhecido virava uma carta
+  // "[Attractions]" e as cartas de baixo caíam na seção anterior — no
+  // Mr. House do Forge, 12 comandantes (02/12/2026).
+  return entreColchetes === undefined ? null : 'fora'
 }
 
 /**
@@ -222,6 +245,11 @@ export function separarImpressao(bruto: string): { nome: string; colecao: string
     nome = campos[0]
     if (campos[1] !== undefined && CODIGO_DE_COLECAO.test(campos[1])) colecao = campos[1].toUpperCase()
   }
+  // `Desperate Ritual+|MMA|[110]`: o `+` colado no fim do nome é a marca de
+  // foil do `.dck` do Forge (9 dos 25 decks reais da pasta commander a usam).
+  // Nenhuma carta tem nome terminado em `+`; deixá-lo fazia o nome não casar
+  // com o catálogo e a carta sumir da importação.
+  nome = nome.replace(MARCA_DE_FOIL_DO_FORGE, '').trim()
 
   let anterior = ''
   // Duas passadas resolvem "Nome (M10) 133 *F*", em que uma anotação esconde a
@@ -393,6 +421,106 @@ export function exportarTexto(baralho: Baralho): string {
     partes.push('', ROTULO.reserva, ...linhasDe(baralho.reserva))
   }
   return `${partes.join('\n')}\n`
+}
+
+/**
+ * O baralho no `.dck` do Forge: `[metadata]` com `Name=`, `[Main]`,
+ * `[Sideboard]` e `[Commander]`, na ordem em que o próprio Forge grava. Sai
+ * determinístico como `exportarTexto`, e `analisarTexto` o lê de volta igual.
+ *
+ * Carta de duas faces sai com o nome que o Forge usa (`nomeNoForge`): a
+ * frente, menos a dividida (`Fire // Ice`), que sai inteira. Na volta,
+ * `analisarTexto` lê a frente e a resolução (`resolverImportacao.ts`) acha o
+ * `A // B` do catálogo por ela. Sem `|SET`: a arte escolhida aqui é do
+ * Scryfall, e o código de coleção do Forge nem sempre é o mesmo.
+ */
+export function exportarDck(baralho: Baralho): string {
+  const partes: string[] = [
+    '[metadata]',
+    `Name=${nomeEmUmaLinha(baralho.nome)}`,
+    '[Main]',
+    ...linhasDoForge(baralho.principal),
+  ]
+  if (baralho.reserva.length > 0) partes.push('[Sideboard]', ...linhasDoForge(baralho.reserva))
+  if (baralho.comandante !== null) partes.push('[Commander]', `1 ${nomeNoForge(baralho.comandante.carta)}`)
+  return `${partes.join('\n')}\n`
+}
+
+function linhasDoForge(entradas: readonly EntradaDeck[]): string[] {
+  return entradas
+    .map((e) => ({ nome: nomeNoForge(e.carta), quantidade: e.quantidade }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'en'))
+    .map((e) => `${e.quantidade} ${e.nome}`)
+}
+
+/** Tipo de metade de carta dividida: instantâneo, feitiço (aftermath incluso) ou porta de Room. */
+const METADE_DE_DIVIDIDA = /\b(?:instant|sorcery|room)\b/
+/** Tipo que tira a face de dividida: aventura e presságio têm frente criatura; o resto é permanente de dupla face. */
+const NAO_E_METADE = /\b(?:adventure|omen|creature|land|artifact|planeswalker|battle)\b/
+
+/**
+ * O nome com que o Forge guarda a carta: o espelho de `Partida.nomeNoForge`
+ * (`tools/forge-ponte`). O Forge só guarda inteira (`A // B`) a carta que o
+ * script dele marca `AlternateMode:Split` (Fire // Ice, Commit // Memory, as
+ * Rooms); dupla face, modal, aventura e flip ficam pela FRENTE ("Agadeem's
+ * Awakening", como nos `.dck` reais).
+ *
+ * A ponte pergunta ao banco do Forge; aqui não há banco nem `layout` no
+ * catálogo, então a dividida é reconhecida pelo texto de regras, que guarda
+ * cada face como `Nome {custo}\nTipo\n…` separada por `\n//\n`: dividida é
+ * quando TODA face é metade de dividida. Sem texto (carta salva antes de
+ * `oracleText`, ou fora do catálogo) vale a frente, que é o caso comum.
+ */
+export function nomeNoForge(carta: CartaCatalogo): string {
+  const corte = carta.nome.indexOf(' // ')
+  if (corte < 0) return carta.nome
+  return ehCartaDividida(carta.oracleText) ? carta.nome : carta.nome.slice(0, corte)
+}
+
+function ehCartaDividida(oracleText: string): boolean {
+  const faces = oracleText.split(/\r?\n\/\/\r?\n/)
+  if (faces.length < 2) return false
+  return faces.every((face) => {
+    // Segunda linha da face é a de tipo: `Instant`, `Enchantment — Room`.
+    const tipo = (face.split(/\r?\n/)[1] ?? '').toLowerCase()
+    return METADE_DE_DIVIDIDA.test(tipo) && !NAO_E_METADE.test(tipo)
+  })
+}
+
+/** O `Name=` do `[metadata]` de um `.dck`; `null` quando não há. */
+export function nomeDoDck(texto: string): string | null {
+  const achado = /^\s*Name\s*=(.*)$/m.exec(texto)
+  const nome = achado === null ? '' : achado[1].trim()
+  return nome.length > 0 ? nome : null
+}
+
+/** Quebra de linha no nome do baralho abriria uma linha nova no `.dck`. */
+function nomeEmUmaLinha(nome: string): string {
+  const limpo = nome.replace(/[\r\n]+/g, ' ').trim()
+  return limpo.length > 0 ? limpo : NOME_DE_ARQUIVO_PADRAO
+}
+
+const NOME_DE_ARQUIVO_PADRAO = 'baralho'
+/** Folga abaixo do limite de 255 do Windows, que conta o caminho em alguns lugares. */
+const MAIOR_NOME_DE_ARQUIVO = 80
+/** Nomes que o Windows reserva para dispositivo, com ou sem extensão. */
+const RESERVADO_NO_WINDOWS = /^(?:con|prn|aux|nul|com\d|lpt\d)$/i
+
+/**
+ * Nome de arquivo para baixar o baralho: o nome dele, sem o que o Windows ou o
+ * macOS recusam (`<>:"/\|?*`, controle, ponto ou espaço no fim) e sem nome
+ * reservado (`CON`, `NUL`…). Vazio vira `baralho`.
+ */
+export function nomeDeArquivoDoBaralho(nome: string, extensao: 'txt' | 'dck'): string {
+  let base = nome
+    .replace(/[<>:"/\\|?*\p{Cc}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAIOR_NOME_DE_ARQUIVO)
+    .replace(/[. ]+$/, '')
+  if (base.length === 0) base = NOME_DE_ARQUIVO_PADRAO
+  if (RESERVADO_NO_WINDOWS.test(base)) base = `${base}_`
+  return `${base}.${extensao}`
 }
 
 function linhasDe(entradas: readonly EntradaDeck[]): string[] {

@@ -21,7 +21,7 @@
  * próxima gravação; JSON ilegível é copiado para `CHAVE_DE_RESGATE` antes de
  * ser substituído.
  */
-import type { Baralho, EntradaDeck } from './deckModel'
+import type { Baralho, EntradaDeck, OrigemDaImportacao } from './deckModel'
 // Extensão explícita: import de VALOR, e `node --test --experimental-strip-types`
 // resolve arquivo sem bundler (mesmo padrão de `hud/deckEmbutido.ts`).
 import { normalizarAcabamento } from '../card/acabamento.ts'
@@ -172,7 +172,26 @@ function normalizarBaralho(id: string, valor: unknown): Baralho | null {
     atualizadoEm: typeof r.atualizadoEm === 'string' ? r.atualizadoEm : new Date(0).toISOString(),
     favorito: r.favorito === true,
     capa: typeof r.capa === 'string' ? r.capa : null,
+    ...origemDaImportacao(r.importacao),
   }
+}
+
+/**
+ * O carimbo da importação do Forge. Estragado conta como ausente: o baralho
+ * abre normal, e a próxima importação o trata como "não sei se você mexeu".
+ */
+function origemDaImportacao(valor: unknown): { importacao?: OrigemDaImportacao } {
+  if (typeof valor !== 'object' || valor === null) return {}
+  const r = valor as Record<string, unknown>
+  if (
+    r.origem !== 'forge' ||
+    typeof r.arquivo !== 'string' ||
+    typeof r.assinatura !== 'string' ||
+    typeof r.importadoEm !== 'string'
+  ) {
+    return {}
+  }
+  return { importacao: { origem: 'forge', arquivo: r.arquivo, assinatura: r.assinatura, importadoEm: r.importadoEm } }
 }
 
 function normalizarEntradas(valor: unknown): EntradaDeck[] {
@@ -207,6 +226,9 @@ function normalizarEntradas(valor: unknown): EntradaDeck[] {
         power: inteiroOuNulo(c.power),
         toughness: inteiroOuNulo(c.toughness),
         legalities: mapaDeTexto(c.legalities),
+        // Só presente quando verdadeiro: baralho do catálogo continua com a
+        // mesma forma de antes, campo a campo.
+        ...(c.foraDoCatalogo === true ? { foraDoCatalogo: true } : {}),
       },
       quantidade,
       printingId: typeof r.printingId === 'string' ? r.printingId : null,

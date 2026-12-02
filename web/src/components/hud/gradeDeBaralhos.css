@@ -53,6 +53,11 @@
   color: var(--mod-texto);
 }
 
+/* "Importar do Forge" e o resumo: linha inteira, abaixo do texto e do atalho. */
+.gradeDeBaralhos__forge {
+  flex: 1 1 100%;
+}
+
 .gradeDeBaralhos__grupo {
   display: flex;
   flex-direction: column;

@@ -4,6 +4,8 @@ import type { MouseEvent, ReactElement, ReactNode, RefObject } from 'react'
 import { Botao, estiloCascata } from '../../design/moderno'
 import type { DeckInfo, FormatInfo } from '../../net/api'
 import { useCardArtUrl } from '../card/artLookup'
+import { ImportarDoForge } from '../editor/ImportarDoForge'
+import { useImportacaoDoForge } from '../editor/useImportacaoDoForge'
 import type { Baralho } from '../editor/deckModel'
 import { IconeEstrela } from '../editor/icones'
 import { CaixaDeDeck } from '../ui/CaixaDeDeck'
@@ -62,6 +64,8 @@ export interface GradeDeBaralhosProps {
   abrindo: boolean
   /** O atalho do estado vazio: monta o baralho que falta. */
   onAbrirEditor: () => void
+  /** "Importar do Forge" gravou baralhos: quem tem a lista a relê. */
+  onBaralhosImportados: () => void
   /** Os decks de exemplo estão fora da grade (preferência): o estado vazio diz como trazê-los. */
   exemplosOcultos: boolean
   /** O grupo de rádios, para o "Trocar" do assento levar o foco até ele. */
@@ -86,12 +90,26 @@ export function GradeDeBaralhos({
   onEscolher,
   abrindo,
   onAbrirEditor,
+  onBaralhosImportados,
   exemplosOcultos,
   gradeRef,
 }: GradeDeBaralhosProps): ReactElement {
   const tituloId = useId()
   const foraId = useId()
   const [mostrarFora, setMostrarFora] = useState(lerMostrarFora)
+  const forge = useImportacaoDoForge(onBaralhosImportados)
+  // A oferta vale para quem não tem baralho nenhum do Editor; depois de usada
+  // fica, para o resumo não sumir junto com o estado vazio.
+  const semBaralhoSeu = baralhosDoEditor.size === 0
+  const blocoForge =
+    semBaralhoSeu || forge.estado.fase !== 'parado' ? (
+      <ImportarDoForge
+        estado={forge.estado}
+        onImportar={forge.importar}
+        primario={semBaralhoSeu}
+        className="gradeDeBaralhos__forge"
+      />
+    ) : null
   // Quem fica na grade principal mesmo fora do formato (`fixadosDaGrade`).
   // Ajustado durante o render, o padrão do React para estado que depende do
   // render anterior: sem efeito, a grade nunca pinta um quadro com o fixado
@@ -141,8 +159,11 @@ export function GradeDeBaralhos({
           <Botao tamanho="compacto" onClick={onAbrirEditor}>
             Abrir o Editor de Deck
           </Botao>
+          {blocoForge}
         </div>
-      ) : null}
+      ) : blocoForge === null ? null : (
+        <div className="mod-vidro mod-vidro--item gradeDeBaralhos__vazio">{blocoForge}</div>
+      )}
 
       <div
         ref={gradeRef}

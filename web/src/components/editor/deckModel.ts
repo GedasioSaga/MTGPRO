@@ -50,6 +50,62 @@ export interface CartaCatalogo {
   toughness?: number | null
   /** Veredito do Scryfall por formato: `legal`, `not_legal`, `banned`… */
   legalities: Readonly<Record<string, string>>
+  /**
+   * A carta veio de uma lista (texto colado, `.dck` do Forge) e o catálogo
+   * ainda não a conhece. Fica no baralho PELO NOME, sem imagem nem texto, e
+   * conta no tamanho: carta nova sempre chega antes do catálogo, e descartá-la
+   * em silêncio entregava deck de 99 (achado de 02/12/2026). O Forge a joga
+   * pelo nome; o MTGPRO a recusa como carta sem regras (`playable: false`).
+   * Ausente é "do catálogo". Ver `cartaForaDoCatalogo`.
+   */
+  foraDoCatalogo?: boolean
+}
+
+/** Prefixo da chave da carta fora do catálogo: não colide com `oracle_id` nem com nome de carta curada. */
+const PREFIXO_FORA_DO_CATALOGO = 'fora-do-catalogo:'
+
+/** O motivo que aparece onde a tela já explica carta sem regras. */
+export const MOTIVO_FORA_DO_CATALOGO = 'fora do catálogo: o MTGPRO ainda não conhece esta carta'
+
+/**
+ * A carta que o catálogo não conhece, só com o nome. Sem custo, cor, tipo nem
+ * legalidade — a validação lê isso como "não sei", nunca como "ilegal"
+ * (`deckValidation.ts`).
+ */
+export function cartaForaDoCatalogo(nome: string): CartaCatalogo {
+  return {
+    chave: `${PREFIXO_FORA_DO_CATALOGO}${nome.toLowerCase()}`,
+    oracleId: null,
+    nome,
+    manaCost: '',
+    manaValue: 0,
+    colors: [],
+    colorIdentity: [],
+    typeLine: '',
+    rarity: '',
+    setCode: '',
+    playable: false,
+    unsupportedReason: MOTIVO_FORA_DO_CATALOGO,
+    imageArtCrop: null,
+    imageNormal: null,
+    oracleText: '',
+    legalities: {},
+    foraDoCatalogo: true,
+  }
+}
+
+/**
+ * De onde o baralho foi importado e como ele era ao chegar. É o que deixa uma
+ * nova importação substituir só o que o jogador não mexeu
+ * (`planoDoForge.ts`).
+ */
+export interface OrigemDaImportacao {
+  origem: 'forge'
+  /** O arquivo `.dck` de onde veio, como a rota o nomeou. */
+  arquivo: string
+  /** `assinaturaDoBaralho` do baralho como foi gravado na importação. */
+  assinatura: string
+  importadoEm: string
 }
 
 /** Onde a carta está no baralho. */
@@ -94,6 +150,8 @@ export interface Baralho {
    * do baralho) cai na regra padrão de `capaDoBaralho.ts`.
    */
   capa?: string | null
+  /** Ausente em baralho montado aqui; presente no que veio do Forge. */
+  importacao?: OrigemDaImportacao
 }
 
 /** Teto de cópias que a interface aceita digitar; acima disso é engano. */

@@ -214,6 +214,17 @@ export async function fetchEngines(signal?: AbortSignal): Promise<EnginesInfo> {
 }
 
 /**
+ * `GET /api/forge/decks` — os `.dck` da pasta de decks do Forge, crus. Devolve
+ * o corpo sem ler: quem importa (`editor/planoDoForge.ts`) o passa por
+ * `lerRespostaDosDecksDoForge` (`forgeDecks.ts`), que é testável sem
+ * navegador. Lança em resposta não-2xx, inclusive o 404 de servidor anterior
+ * à rota.
+ */
+export async function fetchForgeDecks(signal?: AbortSignal): Promise<unknown> {
+  return getJson('/api/forge/decks', signal)
+}
+
+/**
  * `GET /api/catalog` — o catálogo curado, como array de `CardDef`.
  *
  * Não é `/api/cards`: aquela rota virou busca paginada quando o catálogo do

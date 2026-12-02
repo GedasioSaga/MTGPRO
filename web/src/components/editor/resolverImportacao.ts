@@ -15,7 +15,7 @@
 import type { Baralho, CartaCatalogo } from './deckModel'
 import type { LinhaDeDeck } from './deckText'
 // Extensão explícita só no import de VALOR, para o `node --test`.
-import { adicionar, escolherImpressao, trocarFormato } from './deckModel.ts'
+import { adicionar, cartaForaDoCatalogo, escolherImpressao, trocarFormato } from './deckModel.ts'
 import { dobrarNome, frenteDoNome } from './deckText.ts'
 
 export interface ImpressaoEscolhida {
@@ -74,9 +74,20 @@ class Indice {
   }
 }
 
+export interface OpcoesDeResolucao {
+  /**
+   * Faz a 3ª passada (a arte de `(SET) 123`). Desligada na importação em lote
+   * do Forge: todo `.dck` traz coleção em toda linha, e 25 decks viravam
+   * ~2.500 consultas de impressão para uma arte que o Forge escolheu, não o
+   * jogador.
+   */
+  impressoes?: boolean
+}
+
 export async function resolverLinhas(
   linhas: readonly LinhaDeDeck[],
   deps: DependenciasDeResolucao,
+  opcoes: OpcoesDeResolucao = {},
 ): Promise<ResultadoDaResolucao> {
   const indice = new Indice()
   const nomes = [...new Set(linhas.map((l) => l.nome))]
@@ -110,6 +121,8 @@ export async function resolverLinhas(
     if (carta === null) naoAchadas.push(linha)
     else resolvidas.push({ linha, carta, impressao: null })
   }
+
+  if (opcoes.impressoes === false) return { resolvidas, naoAchadas }
 
   // 3ª passada — a arte pedida por `(SET) 123`. Uma consulta por combinação.
   const pedidos = new Map<string, LinhaResolvida[]>()
@@ -154,6 +167,25 @@ async function nomeNaBusca(nome: string, deps: DependenciasDeResolucao): Promise
     if (achado !== undefined) return achado
   }
   return null
+}
+
+/**
+ * Toda linha lida com a sua carta, na ordem do texto: a do catálogo quando a
+ * resolução achou, e uma carta fora do catálogo (`cartaForaDoCatalogo`, só o
+ * nome) quando não achou.
+ *
+ * É o que impede a carta nova de sumir: antes, linha não achada ficava fora do
+ * baralho e só aparecia no relatório — um `.dck` de 100 virava deck de 99.
+ */
+export function linhasComCartas(
+  linhas: readonly LinhaDeDeck[],
+  resultado: ResultadoDaResolucao,
+): LinhaResolvida[] {
+  const porLinha = new Map<LinhaDeDeck, LinhaResolvida>()
+  for (const r of resultado.resolvidas) porLinha.set(r.linha, r)
+  return linhas.map(
+    (linha) => porLinha.get(linha) ?? { linha, carta: cartaForaDoCatalogo(linha.nome), impressao: null },
+  )
 }
 
 export function consultasPara(nome: string): string[] {

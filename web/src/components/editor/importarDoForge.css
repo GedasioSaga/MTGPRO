@@ -1,0 +1,72 @@
+/*
+ * "Importar do Forge": botão e resumo. Arquivo próprio, e não `editor.css`,
+ * porque o mesmo bloco aparece no estado vazio do lobby, que não carrega a
+ * folha do Editor. Só tokens `--mod-*`, que valem nas duas telas.
+ */
+.editor-forge {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Dentro de "Meus baralhos": alinhada com a grade, que tem 24px de lado. */
+.editor-forge--modal {
+  margin: 0 24px 14px;
+}
+
+.editor-forge__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.editor-forge__resumo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mod-texto-suave);
+}
+
+.editor-forge__frase,
+.editor-forge__aviso,
+.editor-forge__titulo,
+.editor-forge__falha {
+  margin: 0;
+}
+
+.editor-forge__frase {
+  font-size: 13.5px;
+  color: var(--mod-texto);
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-forge__pasta {
+  color: var(--mod-texto-apoio);
+  overflow-wrap: anywhere;
+}
+
+.editor-forge__aviso,
+.editor-forge__titulo {
+  color: var(--mod-brasa-ambar);
+}
+
+.editor-forge__falha {
+  font-size: 13.5px;
+  color: var(--mod-derrota-texto);
+}
+
+.editor-forge__lista {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.editor-forge__lista--erro {
+  color: var(--mod-derrota-texto);
+}

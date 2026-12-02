@@ -31,9 +31,9 @@ import {
   usarComoCapa,
 } from './deckModel'
 import { entradaDeCapa } from './capaDoBaralho'
-import { salvarBaralho } from './deckStorage'
+import { listarBaralhos, salvarBaralho } from './deckStorage'
 import type { TextoAnalisado } from './deckText'
-import { aplicarImportacao, resolverLinhas } from './resolverImportacao'
+import { aplicarImportacao, linhasComCartas, resolverLinhas } from './resolverImportacao'
 import { regrasDoFormato, validarBaralho } from './deckValidation'
 import {
   GRAVACAO_EM_DIA,
@@ -75,7 +75,8 @@ const SEMENTE_DAS_BRASAS = 31
 type Sobreposicao =
   | { tipo: 'nenhuma' }
   | { tipo: 'texto' }
-  | { tipo: 'salvos' }
+  /** `importarDoForge`: a grade abre já trazendo os decks do Forge. */
+  | { tipo: 'salvos'; importarDoForge?: boolean }
   | { tipo: 'arte'; zona: Zona; entrada: EntradaDeck }
 
 export interface EditorScreenProps {
@@ -105,6 +106,11 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
   /** A última carta que entrou, para a linha dela deslizar e brilhar. */
   const [ultimaAdicao, setUltimaAdicao] = useState<UltimaAdicao | null>(null)
   const marcaRef = useRef(0)
+  /**
+   * Há baralho salvo neste navegador. Sem nenhum, o baralho vazio oferece
+   * trazer os decks do Forge — é a primeira coisa que quem joga no Forge quer.
+   */
+  const [temSalvos, setTemSalvos] = useState(() => listarBaralhos().length > 0)
 
   /**
    * Cartas já resolvidas com `legalities` e `color_identity`. Sem o cache, cada
@@ -218,8 +224,12 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
       }
       if (analisado.linhas.length === 0) return vazio
 
-      const { resolvidas, naoAchadas } = await resolverLinhas(analisado.linhas, dependenciasDeResolucao)
+      const resultado = await resolverLinhas(analisado.linhas, dependenciasDeResolucao)
+      const { resolvidas, naoAchadas } = resultado
       for (const r of resolvidas) cacheDeCartas.current.set(r.carta.chave, r.carta)
+      // As não achadas entram também, pelo nome e fora do catálogo: carta nova
+      // chega antes do catálogo, e sumir com ela entregava deck de 99.
+      const todas = linhasComCartas(analisado.linhas, resultado)
 
       const opcoes = {
         exigeComandante: regras.exigeComandante,
@@ -228,8 +238,8 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
       // O relatório sai de uma aplicação FORA do atualizador de estado: em modo
       // estrito o React roda o atualizador duas vezes, e o que se conta lá
       // dentro sairia em dobro. A função é pura, então as duas dão o mesmo.
-      const previa = aplicarImportacao(baralhoRef.current, resolvidas, opcoes)
-      alterar((atual) => aplicarImportacao(atual, resolvidas, opcoes).baralho)
+      const previa = aplicarImportacao(baralhoRef.current, todas, opcoes)
+      alterar((atual) => aplicarImportacao(atual, todas, opcoes).baralho)
       return {
         ...vazio,
         naoAchadas,
@@ -251,9 +261,14 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
     setFoco((atual) => proximaCartaEmFoco(atual, carta === null ? null : deCatalogo(carta, entrada)))
   }, [])
 
-  const fecharSobreposicao = useCallback(() => setSobreposicao({ tipo: 'nenhuma' }), [])
+  const fecharSobreposicao = useCallback(() => {
+    setSobreposicao({ tipo: 'nenhuma' })
+    // A grade pode ter importado ou apagado: a oferta do Forge segue o que ficou.
+    setTemSalvos(listarBaralhos().length > 0)
+  }, [])
   const abrirTexto = useCallback(() => setSobreposicao({ tipo: 'texto' }), [])
   const abrirSalvos = useCallback(() => setSobreposicao({ tipo: 'salvos' }), [])
+  const importarDoForge = useCallback(() => setSobreposicao({ tipo: 'salvos', importarDoForge: true }), [])
   const escolherArte = useCallback(
     (zona: Zona, entrada: EntradaDeck) => setSobreposicao({ tipo: 'arte', zona, entrada }),
     [],
@@ -263,6 +278,7 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
     const resultado = salvarBaralho(baralho)
     marcaRef.current += 1
     setGravacao(gravacaoAposSalvar(resultado, baralho.nome, marcaRef.current))
+    if (resultado.ok) setTemSalvos(true)
     return resultado.ok
   }
 
@@ -421,6 +437,7 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
           ultimaAdicao={ultimaAdicao}
           onAbrirTexto={abrirTexto}
           onAbrirSalvos={abrirSalvos}
+          onImportarDoForge={temSalvos ? undefined : importarDoForge}
           capa={chaveDaCapa}
           onUsarComoCapa={usarCapa}
           className="mod-entrada"
@@ -454,6 +471,7 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
             idAtual={baralho.id}
             nomeAtual={baralho.nome}
             naoSalvo={!gravacao.salvo}
+            importarDoForgeAoAbrir={sobreposicao.importarDoForge === true}
             onAbrir={abrir}
             onJogar={(escolhido) => onJogar?.(escolhido)}
             onSalvarAtual={salvar}

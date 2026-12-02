@@ -13,8 +13,11 @@ import {
   tamanhoDoDeck,
 } from './deckModel'
 import type { RegrasDoFormato, Violacao } from './deckValidation'
-import { cartasSemRegras } from './deckValidation'
+import { cartasForaDoCatalogo, cartasSemRegras } from './deckValidation'
 import { fracaoDaBarra, fracaoDoMedidor } from './editorVisual'
+
+/** Quantos nomes fora do catálogo o aviso cita antes do "e mais N". */
+const NOMES_FORA_CITADOS = 6
 
 export interface PainelDeAnaliseProps {
   baralho: Baralho
@@ -60,6 +63,7 @@ export function PainelDeAnalise({
   const identidade = identidadeDoBaralho(baralho)
   const { jogaveis, total } = contagemJogavel(baralho)
   const semRegras = cartasSemRegras(baralho)
+  const foraDoCatalogo = cartasForaDoCatalogo(baralho)
   const media = custoMedio(baralho.principal)
 
   const tamanho = tamanhoDoDeck(baralho)
@@ -225,6 +229,17 @@ export function PainelDeAnalise({
             Nenhuma carta é problema — falta só o tamanho, no medidor acima.
           </p>
         )}
+        {foraDoCatalogo.length > 0 ? (
+          <p className="editor-analise__frase editor-tom-aviso" data-testid="editor-fora-do-catalogo">
+            Legalidade desconhecida de {foraDoCatalogo.length} carta(s) fora do catálogo:{' '}
+            {foraDoCatalogo
+              .slice(0, NOMES_FORA_CITADOS)
+              .map((e) => e.carta.nome)
+              .join(', ')}
+            {foraDoCatalogo.length > NOMES_FORA_CITADOS ? ` e mais ${foraDoCatalogo.length - NOMES_FORA_CITADOS}` : ''}.
+            Não reprova o baralho; confira você.
+          </p>
+        ) : null}
         <p className="editor-analise__rodape">
           Conferência do cliente, espelhando <code>mtg-format</code>. O veredito que libera a
           partida é o do servidor, em <code>GET /api/decks</code>.

@@ -4,11 +4,21 @@ import type { ChangeEvent, DragEvent, KeyboardEvent as ReactKeyboardEvent, React
 import { Botao } from '../../design/moderno'
 import { CabecalhoDoModal, ModalVidro } from './ModalVidro'
 import type { Baralho } from './deckModel'
-import { analisarTexto, ehLinkDoMoxfield, exportarTexto, pareceDek } from './deckText'
+import {
+  analisarTexto,
+  ehLinkDoMoxfield,
+  exportarDck,
+  exportarTexto,
+  nomeDeArquivoDoBaralho,
+  pareceDek,
+} from './deckText'
 import type { ErroDeLinha, LinhaDeDeck, TextoAnalisado } from './deckText'
 
 export interface RelatorioDeImportacao {
-  /** Linhas que nenhuma busca achou no catálogo, na ordem do texto. */
+  /**
+   * Linhas que nenhuma busca achou no catálogo, na ordem do texto. Entraram no
+   * baralho assim mesmo, pelo nome (`cartaForaDoCatalogo`).
+   */
   naoAchadas: readonly LinhaDeDeck[]
   /** Linhas que não deram para ler. */
   erros: readonly ErroDeLinha[]
@@ -41,6 +51,26 @@ const ACEITA = '.txt,.dek,.dck,text/plain,text/xml,application/xml'
 
 /** Arquivo de deck tem poucos KB; acima disto é engano de arquivo. */
 const MAIOR_ARQUIVO_BYTES = 2_000_000
+
+/** Quanto o "copiado" fica à mostra. */
+const DURACAO_DO_RECADO_MS = 2400
+
+/**
+ * Baixa o texto como arquivo, por `Blob` — sem servidor e sem `data:` URL
+ * (que tem teto de tamanho em alguns navegadores). A URL é revogada depois
+ * do clique: revogar na hora cancela o download no Firefox.
+ */
+function baixarArquivo(conteudo: string, nome: string): void {
+  const url = URL.createObjectURL(new Blob([conteudo], { type: 'text/plain;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = nome
+  link.rel = 'noopener'
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+}
 
 /**
  * O `.dek` é XML: colar o XML na caixa funcionaria, mas o jogador não lê XML.
@@ -82,10 +112,19 @@ export function TextoDoDeck({ baralho, onImportar, onFechar }: TextoDoDeckProps)
   const [alvoDeArquivo, setAlvoDeArquivo] = useState(false)
   const areaRef = useRef<HTMLTextAreaElement | null>(null)
   const seletorRef = useRef<HTMLInputElement | null>(null)
+  /** O retorno de Copiar/Baixar na aba Exportar; some sozinho. */
+  const [recado, setRecado] = useState<string | null>(null)
 
   useEffect(() => {
     areaRef.current?.focus()
+    setRecado(null)
   }, [aba])
+
+  useEffect(() => {
+    if (recado === null) return
+    const relogio = window.setTimeout(() => setRecado(null), DURACAO_DO_RECADO_MS)
+    return () => window.clearTimeout(relogio)
+  }, [recado])
 
   useEffect(() => {
     function aoTeclar(evento: KeyboardEvent): void {
@@ -177,7 +216,25 @@ export function TextoDoDeck({ baralho, onImportar, onFechar }: TextoDoDeckProps)
     setAba(ABAS[destino].valor)
   }
 
-  const problemas = relatorio === null ? 0 : relatorio.naoAchadas.length + relatorio.erros.length
+  const problemas = relatorio === null ? 0 : relatorio.erros.length
+  const foraDoCatalogo = relatorio === null ? 0 : relatorio.naoAchadas.length
+
+  async function copiar(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(saida)
+      setRecado('copiado')
+    } catch {
+      // Sem permissão de área de transferência (página fora de contexto
+      // seguro, navegador que recusa): o texto fica selecionado na caixa.
+      areaRef.current?.select()
+      setRecado('selecionado — use Ctrl+C')
+    }
+  }
+
+  function baixar(extensao: 'txt' | 'dck'): void {
+    baixarArquivo(extensao === 'txt' ? saida : exportarDck(baralho), nomeDeArquivoDoBaralho(baralho.nome, extensao))
+    setRecado(`${nomeDeArquivoDoBaralho(baralho.nome, extensao)} baixado`)
+  }
 
   return (
     <ModalVidro rotulo="Importar e exportar em texto">
@@ -280,6 +337,7 @@ export function TextoDoDeck({ baralho, onImportar, onFechar }: TextoDoDeckProps)
               <span className="editor-texto-relatorio" data-testid="editor-relatorio" role="status">
                 {relatorio.adicionadas} carta(s) adicionada(s)
                 {relatorio.artes > 0 ? ` · ${relatorio.artes} com a arte pedida` : ''}
+                {foraDoCatalogo > 0 ? ` · ${foraDoCatalogo} fora do catálogo` : ''}
                 {problemas > 0 ? ` · ${problemas} problema(s)` : ''}
               </span>
             ) : arquivo !== null ? (
@@ -302,22 +360,24 @@ export function TextoDoDeck({ baralho, onImportar, onFechar }: TextoDoDeckProps)
             </ul>
           ) : null}
 
+          {relatorio !== null && foraDoCatalogo > 0 ? (
+            <div className="editor-texto-erros" data-testid="editor-nao-achadas">
+              <p className="editor-texto-erros__titulo">
+                Fora do catálogo ({foraDoCatalogo}) — entraram pelo nome, sem imagem nem texto. O Forge
+                joga essas cartas; o MTGPRO não:
+              </p>
+              <ul className="editor-texto-avisos">
+                {relatorio.naoAchadas.map((linha) => (
+                  <li key={`ausente-${linha.numero}`}>
+                    linha {linha.numero}: {linha.quantidade}× <code>{linha.nome}</code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           {relatorio !== null && problemas > 0 ? (
-            <div className="editor-caixa-erro editor-texto-erros" data-testid="editor-nao-achadas">
-              {relatorio.naoAchadas.length > 0 ? (
-                <>
-                  <p className="editor-texto-erros__titulo">
-                    Não achadas no catálogo ({relatorio.naoAchadas.length}) — nada delas entrou:
-                  </p>
-                  <ul className="editor-lista-erro">
-                    {relatorio.naoAchadas.map((linha) => (
-                      <li key={`ausente-${linha.numero}`}>
-                        linha {linha.numero}: {linha.quantidade}× <code>{linha.nome}</code>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              ) : null}
+            <div className="editor-caixa-erro editor-texto-erros">
               {relatorio.erros.length > 0 ? (
                 <>
                   <p className="editor-texto-erros__titulo">Linhas que não deram para ler:</p>
@@ -341,8 +401,9 @@ export function TextoDoDeck({ baralho, onImportar, onFechar }: TextoDoDeckProps)
           className="editor-modal__corpo"
         >
           <p className="editor-modal__texto">
-            Cole isto em qualquer editor de deck. Exportar duas vezes o mesmo baralho dá dois
-            textos idênticos.
+            Cole isto em qualquer editor de deck, ou baixe o arquivo: <code>.txt</code> para o
+            Moxfield, o Arena e o MTGO, <code>.dck</code> para o Forge. Exportar duas vezes o mesmo
+            baralho dá dois arquivos idênticos.
           </p>
           <textarea
             ref={areaRef}
@@ -353,6 +414,18 @@ export function TextoDoDeck({ baralho, onImportar, onFechar }: TextoDoDeckProps)
             onFocus={(evento) => evento.currentTarget.select()}
             className="mod-campo editor-texto-area"
           />
+          <div className="editor-texto-acoes">
+            <Botao variante="primario" onClick={() => void copiar()}>
+              Copiar
+            </Botao>
+            <Botao onClick={() => baixar('txt')}>Baixar .txt</Botao>
+            <Botao onClick={() => baixar('dck')}>Baixar .dck</Botao>
+            {recado !== null ? (
+              <span className="editor-texto-relatorio" role="status">
+                {recado}
+              </span>
+            ) : null}
+          </div>
         </div>
       )}
     </ModalVidro>
