@@ -13,7 +13,9 @@ import forge.game.GameType;
 import forge.game.Match;
 import forge.game.event.GameEvent;
 import forge.game.event.GameEventGameOutcome;
+import forge.game.event.GameEventPlayerPriority;
 import forge.game.event.GameEventTurnPhase;
+import forge.game.phase.PhaseHandler;
 import forge.game.phase.PhaseType;
 import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.game.player.GameLossReason;
@@ -150,12 +152,24 @@ final class Partida {
         }
     }
 
-    /** Desistencia do humano: fecha as perguntas abertas e concede na {@code ponte-edt}, como a tela do Forge. */
+    /**
+     * Desistencia do humano: fecha as perguntas abertas e marca o jogador como quem concedeu.
+     *
+     * <p>So MARCA ({@code Player.concede}, um campo): quem tira o jogador da mesa e a propria
+     * thread de jogo, na proxima checagem de acoes de estado ({@code checkGameOverCondition}).
+     * Antes a ponte chamava {@code PlayerControllerHuman.concede} na {@code ponte-edt}, como a
+     * tela do Forge, e ele mesmo roda o {@code checkGameOverCondition}: numa mesa de 3-4 a partida
+     * SEGUE, e a saida do jogador ({@code onPlayerLost}, gatilhos de quem sai) corria na edt ao
+     * mesmo tempo que a thread de jogo — {@code ConcurrentModificationException} no
+     * {@code TriggerHandler} e a partida morria no meio (roteiro commander-conceder-no-meio,
+     * 12/10/2026). Se o humano estiver com uma pergunta aberta, a {@link GuiPonte} solta o Input
+     * dele ({@code foraDaMesa}) e a thread de jogo segue ate a checagem.
+     */
     void conceder() {
         perguntas.encerrar();
         final PlayerControllerHuman h = humano;
         if (h != null) {
-            FThreads.invokeInEdtLater(h::concede);
+            FThreads.invokeInEdtLater(() -> h.getPlayer().concede());
         }
     }
 
@@ -198,6 +212,7 @@ final class Partida {
         ligarHumano(jogo, assentos, ouvinte, avisos);
         jogo.subscribeToEvents(new FimDeJogo(this));
         jogo.subscribeToEvents(new ParadaPorPasso(this));
+        jogo.subscribeToEvents(new PrioridadeSemQuemSaiu(jogo));
         jogoAtual = jogo;
 
         final ExecutorService exec = Executors.newSingleThreadExecutor(r -> new Thread(r, NOME_DA_THREAD));
@@ -352,6 +367,46 @@ final class Partida {
         public void receber(GameEvent ev) {
             if (ev instanceof GameEventTurnPhase f) {
                 partida.aplicarParadaNoForge(f.phase());
+            }
+        }
+    }
+
+    /**
+     * Quem saiu da mesa nao pode ser o "primeiro a ter prioridade" da rodada de passes.
+     *
+     * <p>O {@code PhaseHandler} do Forge fecha o passo quando a prioridade volta a
+     * {@code pFirstPriority}; se esse jogador saiu (concedeu, ou perdeu numa mesa de 3-4), a
+     * prioridade gira entre os que ficaram para sempre, sem evento novo — o Forge so corrige o
+     * caso do jogador ATIVO que concede com a prioridade na mao, e so se a marca chegar antes do
+     * passe. Medido no roteiro commander-conceder-no-meio (15/10/2026): o humano concedeu na
+     * propria compra, os 3 bots passaram em roda ate o prazo da partida e o {@code done} saiu
+     * com {@code prazo}. Aqui, a cada prioridade (o {@code EventBus} e sincrono: thread de jogo,
+     * depois das acoes de estado que tiram o jogador da mesa), o primeiro vira o proximo em
+     * jogo depois dele, que e quem a roda alcanca primeiro.
+     */
+    public static final class PrioridadeSemQuemSaiu {
+        private final Game jogo;
+        private boolean avisou;
+
+        PrioridadeSemQuemSaiu(Game jogo) {
+            this.jogo = jogo;
+        }
+
+        @Subscribe
+        public void receber(GameEvent ev) {
+            if (!(ev instanceof GameEventPlayerPriority)) {
+                return;
+            }
+            final PhaseHandler ph = jogo.getPhaseHandler();
+            final Player primeiro = Campos.ler(ph, "pFirstPriority", Player.class);
+            if (primeiro == null || jogo.getPlayers().contains(primeiro)) {
+                return;
+            }
+            final Player proximo = jogo.getNextPlayerAfter(primeiro);
+            if (proximo != null && Campos.escrever(ph, "pFirstPriority", proximo) && !avisou) {
+                avisou = true;
+                System.err.println("[ponte] " + primeiro.getName() + " saiu da mesa sendo o primeiro da rodada de"
+                        + " prioridade; a rodada passa a fechar em " + proximo.getName());
             }
         }
     }

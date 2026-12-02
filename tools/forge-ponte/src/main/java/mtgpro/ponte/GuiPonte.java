@@ -72,6 +72,8 @@ public final class GuiPonte extends AbstractGuiGame {
 
     private final PlayerControllerHuman controlador;
     private final Game jogo;
+    /** O jogador humano, para saber se ele ja saiu da mesa ({@link #foraDaMesa}). */
+    private final Player humano;
     private final Assentos assentos;
     private final int assento;
     private final Perguntas perguntas;
@@ -105,6 +107,7 @@ public final class GuiPonte extends AbstractGuiGame {
              Perguntas perguntas, Runnable antesDePerguntar, Cobertura cobertura, Paradas paradas) {
         this.controlador = controlador;
         this.jogo = jogo;
+        this.humano = humano;
         this.assentos = assentos;
         this.assento = assentos.de(humano.getView());
         this.perguntas = perguntas;
@@ -152,6 +155,27 @@ public final class GuiPonte extends AbstractGuiGame {
         return jogo.isGameOver();
     }
 
+    /**
+     * O humano saiu da mesa (concedeu, ou perdeu numa mesa de 3-4) e a partida segue entre os
+     * bots. Medido jogando em 12/10/2026: conceder com o descarte do fim de turno aberto deixava
+     * a thread de jogo presa para sempre nesse Input — as cartas da mao ja tinham saido do jogo
+     * (CR 800.4a), o cardapio ficava vazio e ninguem mais ia responder.
+     */
+    private boolean foraDaMesa() {
+        return humano.hasLost() || humano.getOutcome() != null && !humano.getOutcome().hasWon();
+    }
+
+    /**
+     * Solta o Input de quem saiu como o Forge solta no fim de jogo ({@code InputQueue.onGameOver}):
+     * a thread de jogo segue com a resposta vazia, e o Forge, que ja tirou o jogador da mesa,
+     * nao pergunta mais nada a ele.
+     */
+    private void soltarInputsDeQuemSaiu(CountDownLatch feito) {
+        controlador.getInputQueue().onGameOver(true);
+        feito.countDown();
+        cobertura.traduziu("input de quem saiu da mesa solto");
+    }
+
     // -----------------------------------------------------------------------
     // Modo Input
     // -----------------------------------------------------------------------
@@ -164,6 +188,10 @@ public final class GuiPonte extends AbstractGuiGame {
             // prompt, botoes e selecionaveis antes de ler.
             FThreads.invokeInEdtAndWait(() -> { });
             if (feito.getCount() == 0 || acabou()) {
+                return;
+            }
+            if (foraDaMesa()) {
+                soltarInputsDeQuemSaiu(feito);
                 return;
             }
             final Input aberto = inputAberto();

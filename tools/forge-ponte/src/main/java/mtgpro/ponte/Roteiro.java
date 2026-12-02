@@ -261,6 +261,10 @@ final class Roteiro {
                 return dividirDano(a, true);
             case "@silencio":
                 return SILENCIO;
+            case "@conceder":
+                // Desiste no meio, com a pergunta aberta (ela fica sem resposta: a ponte encerra).
+                exercitar("conceder");
+                return "{\"type\":\"concede\"}";
             case "@dividir":
                 return dividir(a, false);
             case "@dividirErrado":

@@ -48,6 +48,7 @@ public final class Principal {
         final PrintStream erro = new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8);
         System.setErr(erro);
         System.setOut(erro);
+        Falha.instalar();
         final Fio fio = new Fio(new FileOutputStream(FileDescriptor.out));
         // O Forge desktop liga isso: alguns comparadores dele violam o contrato do TimSort.
         System.setProperty("java.util.Arrays.useLegacyMergeSort", "true");

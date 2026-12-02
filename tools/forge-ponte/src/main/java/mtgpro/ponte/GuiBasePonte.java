@@ -54,7 +54,21 @@ final class GuiBasePonte implements IGuiBase {
     @Override public String getCurrentVersion() { return "mtgpro-ponte"; }
 
     @Override public void invokeInEdtNow(Runnable r) { r.run(); }
-    @Override public void invokeInEdtLater(Runnable r) { edt.submit(r); }
+    /**
+     * Ninguem le o {@code Future} do {@code submit}: sem o relato, o que quebrasse aqui (o
+     * {@code concede}, um clique do humano) sumia sem uma linha no stderr. Relata e relanca; a
+     * {@code ponte-edt} segue viva para o proximo.
+     */
+    @Override public void invokeInEdtLater(Runnable r) {
+        edt.submit(() -> {
+            try {
+                r.run();
+            } catch (RuntimeException | Error e) {
+                Falha.relatar("a tarefa da ponte-edt morreu", e);
+                throw e;
+            }
+        });
+    }
     @Override public void invokeInEdtAndWait(Runnable r) {
         if (isGuiThread()) {
             r.run();

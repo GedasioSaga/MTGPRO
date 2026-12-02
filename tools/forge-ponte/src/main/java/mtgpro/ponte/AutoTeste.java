@@ -74,7 +74,7 @@ final class AutoTeste {
             status = "interrompido";
         } catch (Exception e) {
             status = "erro: " + e.getCause();
-            e.printStackTrace(System.err);
+            Falha.relatar("a thread de jogo morreu", e);
         }
         exec.shutdownNow();
         if (!jogo.isGameOver()) {

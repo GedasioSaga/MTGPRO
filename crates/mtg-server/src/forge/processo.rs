@@ -9,8 +9,9 @@
 //! - **stdout**: cada linha vira [`QuadroPonte`] e vai por um canal. Linha que
 //!   não desserializa encerra a leitura (contrato quebrado não se tolera).
 //! - **stderr**: tudo o que o Forge imprime. Vai para o `tracing` (alvo
-//!   `forge`, nível `debug`) e as últimas linhas ficam guardadas para a
-//!   mensagem de erro, que sem elas diria "caiu" sem dizer por quê.
+//!   `forge`, nível `debug`; o stack trace de thread da ponte que morreu, em
+//!   `error`) e as últimas linhas ficam guardadas para a mensagem de erro,
+//!   que sem elas diria "caiu" sem dizer por quê.
 //!
 //! Ler o stdout numa thread à parte, e não direto na thread da partida, é o
 //! que permite um prazo: `read` num pipe não tem timeout, `recv_timeout` tem.
@@ -57,6 +58,11 @@ const CAUDA_NA_MENSAGEM: usize = 8;
 const MAX_LINHA_BYTES: u64 = 16 * 1024 * 1024;
 /// Teto de uma linha do stderr: linha maior é cortada, não é erro.
 const MAX_LINHA_STDERR: u64 = 64 * 1024;
+/// Começo da linha com que a ponte abre o stack trace de uma thread que
+/// morreu (`Falha.MARCA` em `tools/forge-ponte`); as linhas seguintes do
+/// bloco começam com TAB. O bloco vai ao log em `error`, e não em `debug`:
+/// com o filtro `info` padrão, um crash do Forge chegava sem stack trace.
+const MARCA_FALHA: &str = "[ponte] FALHA";
 /// Quanto do texto de uma linha quebrada entra na mensagem de erro.
 const TRECHO_CHARS: usize = 200;
 
@@ -744,10 +750,13 @@ fn interpretar(buf: &[u8]) -> Option<LinhaLida> {
     })
 }
 
-/// Thread do stderr: log de depuração e cauda para diagnóstico.
+/// Thread do stderr: log de depuração e cauda para diagnóstico. O stack
+/// trace de uma thread da ponte que morreu ([`MARCA_FALHA`] e as linhas com
+/// TAB logo depois) sobe para `error`.
 fn ler_stderr<R: Read>(fonte: R, cauda: &Cauda) {
     let mut leitor = BufReader::new(fonte);
     let mut buf = Vec::new();
+    let mut em_falha = false;
     loop {
         buf.clear();
         match (&mut leitor).take(MAX_LINHA_STDERR).read_until(b'\n', &mut buf) {
@@ -759,7 +768,12 @@ fn ler_stderr<R: Read>(fonte: R, cauda: &Cauda) {
         if linha.trim().is_empty() {
             continue;
         }
-        tracing::debug!(target: "forge", "{linha}");
+        em_falha = linha.starts_with(MARCA_FALHA) || (em_falha && linha.starts_with('\t'));
+        if em_falha {
+            tracing::error!(target: "forge", "{linha}");
+        } else {
+            tracing::debug!(target: "forge", "{linha}");
+        }
         if let Ok(mut guardadas) = cauda.lock() {
             if guardadas.len() >= CAUDA_GUARDADA {
                 guardadas.pop_front();
@@ -1084,5 +1098,61 @@ mod tests {
         assert_eq!(guardadas.len(), CAUDA_GUARDADA);
         assert_eq!(guardadas.front().map(String::as_str), Some("linha 10"));
         assert_eq!(guardadas.back().map(String::as_str), Some(format!("linha {}", CAUDA_GUARDADA + 9).as_str()));
+    }
+
+    /// O log do servidor recebido em memória, com o filtro `info` padrão do `main`.
+    #[derive(Clone, Default)]
+    struct LogEmMemoria(Arc<Mutex<Vec<u8>>>);
+    impl Write for LogEmMemoria {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogEmMemoria {
+        type Writer = LogEmMemoria;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    /// O crash da partida real (arraycopy com length -1 na thread de jogo):
+    /// o bloco da `Falha` da ponte chega ao log inteiro, e o ruído do Forge
+    /// em volta continua fora do `info`.
+    #[test]
+    fn stack_trace_de_thread_que_morreu_chega_ao_log_em_error() {
+        let stderr = "\
+Forge: carregando cartas\r\n\
+[ponte] FALHA a thread de jogo morreu: java.lang.ArrayIndexOutOfBoundsException: arraycopy: length -1 is negative\r\n\
+\tat java.base/java.lang.System.arraycopy(Native Method)\r\n\
+\tat java.base/java.util.ArrayList.remove(ArrayList.java:536)\r\n\
+\tat forge.game.trigger.TriggerHandler.runWaitingTriggers(TriggerHandler.java:300)\r\n\
+\tCaused by: java.lang.IllegalStateException: causa\r\n\
+\tat forge.game.GameAction.checkStateEffects(GameAction.java:1200)\r\n\
+[ponte] partida: eventos do Forge=10\r\n\
+\tat ruido.SemMarca.linha(SemMarca.java:1)\r\n";
+        let log = LogEmMemoria::default();
+        let assinante = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer(log.clone())
+            .finish();
+        let cauda: Cauda = Arc::new(Mutex::new(VecDeque::new()));
+        tracing::subscriber::with_default(assinante, || ler_stderr(Cursor::new(stderr.as_bytes()), &cauda));
+
+        let texto = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let linhas: Vec<&str> = texto.lines().collect();
+        assert_eq!(linhas.len(), 6, "o bloco inteiro e só ele:\n{texto}");
+        assert!(linhas.iter().all(|l| l.contains("ERROR") && l.contains("forge")), "{texto}");
+        assert!(linhas[0].contains("[ponte] FALHA a thread de jogo morreu: java.lang.ArrayIndexOutOfBoundsException"));
+        assert!(texto.contains("at java.base/java.lang.System.arraycopy(Native Method)"));
+        assert!(texto.contains("Caused by: java.lang.IllegalStateException: causa"));
+        assert!(texto.contains("GameAction.checkStateEffects"));
+        assert!(!texto.contains("carregando cartas") && !texto.contains("eventos do Forge") && !texto.contains("SemMarca"));
+        // A cauda guarda tudo, como antes.
+        assert_eq!(cauda.lock().unwrap().len(), 9);
     }
 }
