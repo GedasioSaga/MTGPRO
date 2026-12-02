@@ -1,0 +1,135 @@
+{
+ "header": "Krenko, Mob Boss (Commander)",
+ "container": {
+  "json_dict": {
+   "card": {
+    "name": "Krenko, Mob Boss",
+    "num_decks": 45515
+   },
+   "cardlists": [
+    {
+     "header": "New Cards",
+     "tag": "newcards",
+     "cardviews": [
+      {
+       "name": "The Naked Time",
+       "synergy": -0.0008892282377757892,
+       "num_decks": 25,
+       "potential_decks": 3033
+      },
+      {
+       "name": "Quark's Bar",
+       "synergy": -0.026010481357401437,
+       "num_decks": 23,
+       "potential_decks": 3941
+      }
+     ]
+    },
+    {
+     "header": "Top Cards",
+     "tag": "topcards",
+     "cardviews": [
+      {
+       "name": "Goblin Warchief",
+       "synergy": 0.7275178231071515,
+       "num_decks": 39815,
+       "potential_decks": 45515
+      },
+      {
+       "name": "Skirk Prospector",
+       "synergy": 0.6888559188943773,
+       "num_decks": 39272,
+       "potential_decks": 45515
+      }
+     ]
+    },
+    {
+     "header": "Creatures",
+     "tag": "creatures",
+     "cardviews": [
+      {
+       "name": "Krenko, Tin Street Kingpin",
+       "synergy": 0.48746864243898425,
+       "num_decks": 28372,
+       "potential_decks": 45515
+      },
+      {
+       "name": "Hobgoblin Bandit Lord",
+       "synergy": 0.5298132885807664,
+       "num_decks": 28226,
+       "potential_decks": 45515
+      }
+     ]
+    },
+    {
+     "header": "Instants",
+     "tag": "instants",
+     "cardviews": [
+      {
+       "name": "Chaos Warp",
+       "synergy": -0.08664326622535778,
+       "num_decks": 23769,
+       "potential_decks": 45515
+      },
+      {
+       "name": "Battle Hymn",
+       "synergy": 0.3805511396178419,
+       "num_decks": 23547,
+       "potential_decks": 45515
+      },
+      {
+       "name": "Valakut Awakening",
+       "synergy": -0.10162794419397093,
+       "num_decks": 3907,
+       "potential_decks": 45515,
+       "cards": [
+        {
+         "name": "Valakut Awakening",
+         "url": "valakut-awakening"
+        },
+        {
+         "name": "Valakut Stoneforge",
+         "url": "valakut-awakening"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "header": "Lands",
+     "tag": "lands",
+     "cardviews": [
+      {
+       "name": "Mountain",
+       "synergy": 0.027948575457675262,
+       "num_decks": 44502,
+       "potential_decks": 45515
+      },
+      {
+       "name": "Path of Ancestry",
+       "synergy": 0.21487271817611173,
+       "num_decks": 13271,
+       "potential_decks": 45515
+      },
+      {
+       "name": "Valakut Awakening",
+       "synergy": -0.10162794419397093,
+       "num_decks": 3907,
+       "potential_decks": 45515,
+       "cards": [
+        {
+         "name": "Valakut Awakening",
+         "url": "valakut-awakening"
+        },
+        {
+         "name": "Valakut Stoneforge",
+         "url": "valakut-awakening"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

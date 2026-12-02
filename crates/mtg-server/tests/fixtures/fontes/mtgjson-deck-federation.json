@@ -1,0 +1,41 @@
+{
+ "data": {
+  "name": "Federation Fleet",
+  "code": "TRC",
+  "type": "Commander Deck",
+  "commander": [
+   {
+    "name": "Jean-Luc Picard, Luminary",
+    "count": 1
+   }
+  ],
+  "displayCommander": [],
+  "mainBoard": [
+   {
+    "name": "Captain Janeway, Endgame",
+    "count": 1
+   },
+   {
+    "name": "Ambassador K'Ehleyr",
+    "count": 1
+   },
+   {
+    "name": "Island",
+    "count": 3
+   },
+   {
+    "name": "Island",
+    "count": 2
+   },
+   {
+    "name": "Plains",
+    "count": 2
+   },
+   {
+    "name": "Plains",
+    "count": 2
+   }
+  ],
+  "sideBoard": []
+ }
+}

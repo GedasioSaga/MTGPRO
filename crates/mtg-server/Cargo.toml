@@ -22,6 +22,11 @@ tracing-subscriber.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
 futures-util.workspace = true
+# Mesmo cliente HTTP (e mesmas features padrão: rustls + gzip) que o
+# `mtg-import` usa no Scryfall: as rotas `/api/edhrec/*` e `/api/precons*`
+# (`fontes/`) consultam json.edhrec.com e mtgjson.com e guardam cópia em disco.
+# Bloqueante de propósito: roda em `spawn_blocking`, como o resto do I/O.
+ureq = "3"
 
 [features]
 # Teste de integração com a JVM de verdade (`tests/forge_it.rs`): exige Java 17,

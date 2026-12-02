@@ -1,0 +1,57 @@
+{
+ "meta": {
+  "date": "2026-12-02",
+  "version": "5.3.0+20261202"
+ },
+ "data": [
+  {
+   "code": "TRC",
+   "fileName": "FederationFleet_TRC",
+   "name": "Federation Fleet",
+   "releaseDate": "2026-11-13",
+   "type": "Commander Deck"
+  },
+  {
+   "code": "TRC",
+   "fileName": "FederationFleetCollectorSEdition_TRC",
+   "name": "Federation Fleet Collector's Edition",
+   "releaseDate": "2026-11-13",
+   "type": "Commander Deck"
+  },
+  {
+   "code": "TRC",
+   "fileName": "KlingonFury_TRC",
+   "name": "Klingon Fury",
+   "releaseDate": "2026-11-13",
+   "type": "Commander Deck"
+  },
+  {
+   "code": "DSC",
+   "fileName": "JumpScare_DSC",
+   "name": "Jump Scare!",
+   "releaseDate": "2024-09-27",
+   "type": "Commander Deck"
+  },
+  {
+   "code": "MIC",
+   "fileName": "CovenCounters_MIC",
+   "name": "Coven Counters",
+   "releaseDate": "2021-09-24",
+   "type": "Commander Deck"
+  },
+  {
+   "code": "10E",
+   "fileName": "ArcanisSGuile_10E",
+   "name": "Arcanis's Guile",
+   "releaseDate": "2007-07-13",
+   "type": "Theme Deck"
+  },
+  {
+   "code": "SLD",
+   "fileName": "DandânDeck_SLD",
+   "name": "Dandân Deck",
+   "releaseDate": "2026-03-17",
+   "type": "Dandan Deck"
+  }
+ ]
+}

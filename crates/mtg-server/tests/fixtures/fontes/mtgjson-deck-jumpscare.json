@@ -1,0 +1,41 @@
+{
+ "data": {
+  "name": "Jump Scare!",
+  "code": "DSC",
+  "type": "Commander Deck",
+  "commander": [
+   {
+    "name": "Zimone, Mystery Unraveler",
+    "count": 1
+   }
+  ],
+  "displayCommander": [],
+  "mainBoard": [
+   {
+    "name": "Kianne, Corrupted Memory",
+    "count": 1
+   },
+   {
+    "name": "Glitch Interpreter",
+    "count": 1
+   },
+   {
+    "name": "They Came from the Pipes",
+    "count": 1
+   },
+   {
+    "name": "Experimental Lab // Staff Room",
+    "count": 1,
+    "faceName": "Experimental Lab",
+    "side": "a"
+   },
+   {
+    "name": "Beanstalk Giant // Fertile Footsteps",
+    "count": 1,
+    "faceName": "Beanstalk Giant",
+    "side": "a"
+   }
+  ],
+  "sideBoard": []
+ }
+}

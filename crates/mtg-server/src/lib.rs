@@ -24,6 +24,10 @@ pub mod human;
 // `private_interfaces`.
 pub mod catalog;
 mod decks_forge;
+// EDHREC e MTGJSON com cópia no PC (`/api/edhrec/*`, `/api/precons*`).
+// Público pelo teste `tests/fontes.rs`, que exercita leitura, cache e queda
+// de rede com um buscador falso, sem internet.
+pub mod fontes;
 // Público pelo teste de integração `tests/forge_it.rs` (feature `forge-it`),
 // que roda uma partida com a JVM de verdade sem passar pelo WebSocket.
 pub mod forge;

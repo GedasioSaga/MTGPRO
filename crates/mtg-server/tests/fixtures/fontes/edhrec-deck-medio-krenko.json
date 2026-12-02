@@ -1,0 +1,67 @@
+{
+ "header": "Average Deck for Krenko, Mob Boss",
+ "deck": {
+  "commander": [
+   "Krenko, Mob Boss"
+  ],
+  "cards": {
+   "Land": [
+    [
+     "Arena of Glory",
+     1
+    ],
+    [
+     "Castle Embereth",
+     1
+    ],
+    [
+     "Den of the Bugbear",
+     1
+    ],
+    [
+     "Mountain",
+     30
+    ],
+    [
+     "Path of Ancestry",
+     1
+    ],
+    [
+     "Three Tree City",
+     1
+    ]
+   ],
+   "Creature": [
+    [
+     "Battle Cry Goblin",
+     1
+    ],
+    [
+     "Beetleback Chief",
+     1
+    ],
+    [
+     "Conspicuous Snoop",
+     1
+    ]
+   ],
+   "Instant": [
+    [
+     "Abrade",
+     1
+    ],
+    [
+     "Battle Hymn",
+     1
+    ]
+   ]
+  }
+ },
+ "container": {
+  "json_dict": {
+   "card": {
+    "name": "Krenko, Mob Boss"
+   }
+  }
+ }
+}

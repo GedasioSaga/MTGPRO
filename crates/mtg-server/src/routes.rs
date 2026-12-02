@@ -184,6 +184,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     // o resto do estado dele (as rodadas) é só dele.
     let laboratorio = crate::laboratorio::rotas::rotas(Arc::clone(&state));
 
+    // EDHREC e MTGJSON com cópia em `data/cache` (ver `fontes`). Estado
+    // próprio: a pasta do cache e o cliente HTTP, nada do `AppState`.
+    let fontes = crate::fontes::rotas(Arc::new(crate::fontes::Fontes::do_ambiente()));
+
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/decks", get(decks))
@@ -194,7 +198,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/ws/match", get(ws_match))
         .with_state(state)
         .merge(catalog_api)
-        .merge(laboratorio);
+        .merge(laboratorio)
+        .merge(fontes);
 
     // Vite roda em porta separada durante o desenvolvimento — libera
     // qualquer porta de localhost/127.0.0.1 em vez de fixar uma.

@@ -1,0 +1,35 @@
+{
+ "header": "Thrasios, Triton Hero // Tymna the Weaver (Commander)",
+ "container": {
+  "json_dict": {
+   "card": {
+    "name": "Thrasios, Triton Hero // Tymna the Weaver",
+    "names": [
+     "Thrasios, Triton Hero",
+     "Tymna the Weaver"
+    ],
+    "num_decks": 11607
+   },
+   "cardlists": [
+    {
+     "header": "Creatures",
+     "tag": "creatures",
+     "cardviews": [
+      {
+       "name": "Noble Hierarch",
+       "synergy": 0.5210672441242272,
+       "num_decks": 9248,
+       "potential_decks": 11607
+      },
+      {
+       "name": "Thassa's Oracle",
+       "synergy": 0.621046658210857,
+       "num_decks": 9247,
+       "potential_decks": 11607
+      }
+     ]
+    }
+   ]
+  }
+ }
+}
