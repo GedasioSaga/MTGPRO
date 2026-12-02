@@ -388,7 +388,14 @@ pub fn run_table_blocking(
     }
 
     let duration_ms = start.elapsed().as_millis() as u64;
-    let _ = tx.blocking_send(ServerFrame::Done { outcome, turns: game.state.turn, duration_ms });
+    // Sem resumo nem status: os dois só existem no `done` da ponte do Forge.
+    let _ = tx.blocking_send(ServerFrame::Done {
+        outcome,
+        turns: game.state.turn,
+        duration_ms,
+        summary: None,
+        status: None,
+    });
 }
 
 /// Atalho de duelo, que é o que `routes.rs` chama hoje.

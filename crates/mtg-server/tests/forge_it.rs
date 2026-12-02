@@ -180,7 +180,7 @@ fn forge_ia_x_ia() {
         assert_eq!(players.len(), 2);
         assert_eq!(view.players.len(), 2);
 
-        let Some(ServerFrame::Done { outcome, turns, duration_ms }) = frames.last() else {
+        let Some(ServerFrame::Done { outcome, turns, duration_ms, .. }) = frames.last() else {
             panic!("seed {seed}: o último frame não é done");
         };
         assert!(matches!(outcome, GameOutcome::Winner(_)), "seed {seed}: sem vencedor: {outcome:?}");

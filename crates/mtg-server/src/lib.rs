@@ -27,6 +27,9 @@ mod decks_forge;
 // Público pelo teste de integração `tests/forge_it.rs` (feature `forge-it`),
 // que roda uma partida com a JVM de verdade sem passar pelo WebSocket.
 pub mod forge;
+// Público pelo mesmo motivo de `forge`: `tests/laboratorio_it.rs` conduz uma
+// rodada com o motor de verdade sem passar pelo HTTP.
+pub mod laboratorio;
 pub mod protocol;
 mod routes;
 pub mod sim;

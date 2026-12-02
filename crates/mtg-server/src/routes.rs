@@ -180,6 +180,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/stats", get(stats))
         .with_state(catalog);
 
+    // O Laboratório monta cada mesa com os decks e o catálogo do `AppState`;
+    // o resto do estado dele (as rodadas) é só dele.
+    let laboratorio = crate::laboratorio::rotas::rotas(Arc::clone(&state));
+
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/decks", get(decks))
@@ -189,7 +193,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/art/:name", get(art))
         .route("/ws/match", get(ws_match))
         .with_state(state)
-        .merge(catalog_api);
+        .merge(catalog_api)
+        .merge(laboratorio);
 
     // Vite roda em porta separada durante o desenvolvimento — libera
     // qualquer porta de localhost/127.0.0.1 em vez de fixar uma.
@@ -376,18 +381,46 @@ struct LookupResponse {
 /// duas precisam de `legalities` e `color_identity`, que `GET /api/cards` não
 /// devolve, e nenhuma das duas pode pagar uma requisição por linha. É POST
 /// porque cem nomes de carta não cabem numa query string.
+///
+/// Nome que não casa inteiro tenta a face da frente (`find_by_front_faces`):
+/// `"Agadeem's Awakening"`, como o `.dck` do Forge escreve, volta em `items`
+/// como a carta inteira `"Agadeem's Awakening // Agadeem, the Undercrypt"` e
+/// sai de `missing`. Quem chamou liga o pedido à carta pela frente do nome.
 async fn lookup_cards(
     State(state): State<Arc<CatalogState>>,
     Json(body): Json<LookupBody>,
 ) -> Result<Json<LookupResponse>, ApiFailure> {
     let pedidos = normalize_lookup_names(body.names)?;
     let consulta = pedidos.clone();
-    let items = blocking_query(state, move |store| store.find_by_names(&consulta)).await?;
+    let (items, pela_frente) = blocking_query(state, move |store| {
+        let mut items = store.find_by_names(&consulta)?;
+        let exatos: HashSet<String> = items.iter().map(|c| c.summary.name.to_lowercase()).collect();
+        let sobra: Vec<String> = consulta.into_iter().filter(|n| !exatos.contains(&n.to_lowercase())).collect();
+        let pares = store.find_by_front_faces(&sobra)?;
+        let mut pela_frente: HashSet<String> = HashSet::new();
+        let mut ja_na_lista = exatos;
+        for (pedido, carta) in pares {
+            pela_frente.insert(pedido.to_lowercase());
+            // Duas grafias da mesma frente trazem a mesma carta uma vez só.
+            if ja_na_lista.insert(carta.summary.name.to_lowercase()) {
+                items.push(carta);
+            }
+        }
+        // A ordem alfabética que o lookup exato já devolvia.
+        items.sort_by(|a, b| a.summary.name.cmp(&b.summary.name));
+        Ok((items, pela_frente))
+    })
+    .await?;
 
     let achados: HashSet<String> =
         items.iter().map(|c| c.summary.name.to_lowercase()).collect();
-    let missing =
-        pedidos.into_iter().filter(|n| !achados.contains(&n.to_lowercase())).collect();
+    let missing = pedidos
+        .into_iter()
+        .filter(|n| {
+            let chave = n.to_lowercase();
+            !achados.contains(&chave) && !pela_frente.contains(&chave)
+        })
+        .collect();
     Ok(Json(LookupResponse { items, missing }))
 }
 
@@ -1212,10 +1245,12 @@ async fn playback_loop(
 /// qualquer frame que não seja `Done` passa igual.
 fn com_duracao_de_parede(frame: ServerFrame, inicio: Option<Instant>) -> ServerFrame {
     match (frame, inicio) {
-        (ServerFrame::Done { outcome, turns, .. }, Some(inicio)) => ServerFrame::Done {
+        (ServerFrame::Done { outcome, turns, summary, status, .. }, Some(inicio)) => ServerFrame::Done {
             outcome,
             turns,
             duration_ms: u64::try_from(inicio.elapsed().as_millis()).unwrap_or(u64::MAX),
+            summary,
+            status,
         },
         (frame, _) => frame,
     }
@@ -1392,7 +1427,7 @@ fn relatar_problemas(mut problems: Vec<String>) -> String {
 /// nosso catálogo (`UnknownCard`), o que anularia o motor; em Commander a
 /// ponte confere pelo próprio Forge (`DeckFormat.Commander`) e avisa o
 /// humano por `notice`, sem recusar.
-fn montar_partida_forge(
+pub(crate) fn montar_partida_forge(
     state: &AppState,
     seats: &[SeatRequest],
     deck_a: Option<&str>,
@@ -3066,6 +3101,8 @@ mod tests {
             outcome: mtg_core::state::GameOutcome::Draw,
             turns: 1,
             duration_ms: 0,
+            summary: None,
+            status: None,
         };
         sim_tx.send(fim).await.expect("canal da simulação vivo");
         drop(sim_tx);
@@ -3300,7 +3337,13 @@ mod tests {
     /// assistida por ~1 min. Com `inicio`, o `Done` leva o tempo de parede.
     #[test]
     fn done_do_forge_leva_a_duracao_de_parede() {
-        let done = ServerFrame::Done { outcome: mtg_core::state::GameOutcome::Draw, turns: 7, duration_ms: 6_000 };
+        let done = ServerFrame::Done {
+            outcome: mtg_core::state::GameOutcome::Draw,
+            turns: 7,
+            duration_ms: 6_000,
+            summary: None,
+            status: None,
+        };
         let inicio = Instant::now().checked_sub(Duration::from_secs(60)).expect("relógio com folga de 60 s");
         let ServerFrame::Done { duration_ms, turns, .. } = com_duracao_de_parede(done.clone(), Some(inicio)) else {
             panic!("Done tem de continuar Done");

@@ -6,6 +6,7 @@
 //! assim um campo novo em `CardDef` nunca é perdido por esquecimento de
 //! coluna. O schema evita sintaxe exclusiva do SQLite (além de
 //! AUTOINCREMENT) para poder migrar para PostgreSQL depois.
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use mtg_core::{CardDatabase, CardDef, CardType, Color, ColorSet, FaceSet, ManaSymbol, Rarity};
@@ -872,17 +873,79 @@ impl CardStore {
              WHERE name COLLATE NOCASE IN ({placeholders}) ORDER BY name"
         );
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(names.iter()), |row| {
-            Ok(CardBrief {
-                summary: row_to_summary(row)?,
-                legalities: row.get(SUMMARY_COLUMN_COUNT)?,
-                color_identity: row.get(SUMMARY_COLUMN_COUNT + 1)?,
-            })
-        })?;
+        let rows = stmt.query_map(params_from_iter(names.iter()), row_to_brief)?;
 
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Resolve pela face da frente os nomes que [`find_by_names`] não achou:
+    /// `"Agadeem's Awakening"` devolve a carta `"Agadeem's Awakening //
+    /// Agadeem, the Undercrypt"`. É como o `.dck` do Forge e o Arena escrevem
+    /// carta de duas faces, e sem isto cada uma caía numa busca por texto
+    /// (~1,2 s cada, medido em 02/12/2026).
+    ///
+    /// Devolve `(nome pedido, carta)` só para o que achou; o resto não é erro.
+    ///
+    /// Duas passadas, a barata primeiro:
+    /// 1. faixa `name >= 'X // ' AND name < 'X //!'`, que usa `idx_cards_name`
+    ///    (`!` é o caractere logo depois do espaço, então a faixa é exatamente
+    ///    "começa com `X // `"). Acha o nome escrito com a caixa do banco;
+    /// 2. o que sobrou, numa varredura só com `COLLATE NOCASE` — a mesma
+    ///    comparação de [`find_by_names`], para `"agadeem's awakening"` achar
+    ///    também. A varredura só roda quando a faixa não bastou.
+    ///
+    /// [`find_by_names`]: CardStore::find_by_names
+    pub fn find_by_front_faces(&self, fronts: &[String]) -> Result<Vec<(String, CardBrief)>, DbError> {
+        let pedidos: Vec<&str> = fronts.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
+        let mut out: Vec<(String, CardBrief)> = Vec::new();
+        if pedidos.is_empty() {
+            return Ok(out);
+        }
+
+        let mut pela_faixa = self.conn.prepare(&format!(
+            "SELECT {SUMMARY_COLUMNS}, legalities, color_identity FROM cards \
+             WHERE name >= ?1 AND name < ?2 ORDER BY name LIMIT 1"
+        ))?;
+        let mut sobra: Vec<&str> = Vec::new();
+        for frente in &pedidos {
+            let inicio = format!("{frente}{SEPARADOR_DE_FACES}");
+            let fim = format!("{frente}{FIM_DA_FAIXA_DE_FACES}");
+            let achada = pela_faixa.query_row(params![inicio, fim], row_to_brief).optional()?;
+            match achada {
+                Some(carta) => out.push(((*frente).to_string(), carta)),
+                None => sobra.push(frente),
+            }
+        }
+        if sobra.is_empty() {
+            return Ok(out);
+        }
+
+        // Um placeholder por nome — nenhum valor entra na SQL por concatenação.
+        let placeholders = vec!["?"; sobra.len()].join(",");
+        let frente_sql = "substr(name, 1, instr(name, ' // ') - 1)";
+        let mut pela_varredura = self.conn.prepare(&format!(
+            "SELECT {SUMMARY_COLUMNS}, legalities, color_identity FROM cards \
+             WHERE instr(name, ' // ') > 0 AND {frente_sql} COLLATE NOCASE IN ({placeholders}) \
+             ORDER BY name"
+        ))?;
+        let candidatas = pela_varredura.query_map(params_from_iter(sobra.iter()), row_to_brief)?;
+        let mut resolvidos: HashSet<String> = HashSet::new();
+        for candidata in candidatas {
+            let carta = candidata?;
+            let frente_da_carta = carta.summary.name.split(SEPARADOR_DE_FACES).next().unwrap_or_default();
+            // `NOCASE` do SQLite só dobra ASCII; `eq_ignore_ascii_case` é a
+            // mesma regra, então o pareamento aqui casa com o que a SQL achou.
+            for pedido in sobra.iter().filter(|p| p.eq_ignore_ascii_case(frente_da_carta)) {
+                // `ORDER BY name`: com duas cartas na mesma frente, fica a
+                // primeira, como na faixa (`LIMIT 1`).
+                if resolvidos.insert(pedido.to_ascii_lowercase()) {
+                    out.push(((*pedido).to_string(), carta.clone()));
+                }
+            }
         }
         Ok(out)
     }
@@ -1304,6 +1367,25 @@ const SUMMARY_COLUMNS: &str = "oracle_id, name, mana_cost_text, mana_value, colo
      type_line_text, power, toughness, rarity, set_code, oracle_text, playable, \
      unsupported_reason, unsupported_pattern, image_art_crop, image_normal";
 const SUMMARY_COLUMN_COUNT: usize = 16;
+
+/// Como o catálogo (e o Scryfall) separa as faces no nome: `"A // B"`.
+const SEPARADOR_DE_FACES: &str = " // ";
+
+/// O teto exclusivo da faixa de [`CardStore::find_by_front_faces`]: igual ao
+/// separador com o espaço final trocado por `!`, o caractere seguinte em
+/// qualquer collation binária. `name < 'X //!'` corta tudo que não começa
+/// com `X // `.
+const FIM_DA_FAIXA_DE_FACES: &str = " //!";
+
+/// Uma linha `SELECT {SUMMARY_COLUMNS}, legalities, color_identity` como
+/// `CardBrief`.
+fn row_to_brief(row: &rusqlite::Row<'_>) -> rusqlite::Result<CardBrief> {
+    Ok(CardBrief {
+        summary: row_to_summary(row)?,
+        legalities: row.get(SUMMARY_COLUMN_COUNT)?,
+        color_identity: row.get(SUMMARY_COLUMN_COUNT + 1)?,
+    })
+}
 
 /// Colunas extras de `find_by_oracle_id`, lidas em bloco. Existe para o
 /// `query_row` não devolver uma tupla de sete elementos, cuja posição ninguém
@@ -1728,6 +1810,80 @@ mod tests {
 
         // Lote vazio não vira SQL malformada ("IN ()") nem varredura inteira.
         assert!(store.find_by_names(&[]).expect("lote vazio").is_empty());
+    }
+
+    /// O catálogo de [`find_by_front_faces`]: duas cartas de duas faces e
+    /// vizinhas de nome que a faixa não pode pegar.
+    fn store_com_duas_faces() -> CardStore {
+        let store = CardStore::open_in_memory().expect("abrir banco em memória");
+        let mut db = CardDatabase::new(vec![
+            land("Agadeem's Awakening // Agadeem, the Undercrypt"),
+            creature("Fire // Ice", vec![ManaSymbol::Colored(Color::Red)], vec![Color::Red], 1, 1),
+            creature("Fireball", vec![ManaSymbol::Colored(Color::Red)], vec![Color::Red], 1, 1),
+            creature("Fire Giant", vec![ManaSymbol::Colored(Color::Red)], vec![Color::Red], 1, 1),
+            land("Forest"),
+        ]);
+        db.reindex();
+        store.seed_from(&db).expect("seed");
+        store
+    }
+
+    #[test]
+    fn find_by_front_faces_devolve_a_carta_inteira_pela_frente() {
+        let store = store_com_duas_faces();
+        let pedidos = vec!["Agadeem's Awakening".to_string(), "Fire".to_string()];
+        let achadas = store.find_by_front_faces(&pedidos).expect("lote");
+        let pares: Vec<(&str, &str)> =
+            achadas.iter().map(|(p, c)| (p.as_str(), c.summary.name.as_str())).collect();
+        assert_eq!(
+            pares,
+            vec![
+                ("Agadeem's Awakening", "Agadeem's Awakening // Agadeem, the Undercrypt"),
+                // `Fireball` e `Fire Giant` começam com "Fire" mas não com "Fire // ".
+                ("Fire", "Fire // Ice"),
+            ]
+        );
+        // A carta vem completa, como no lookup exato.
+        assert_eq!(achadas[1].1.summary.mana_value, 1);
+        assert_eq!(achadas[1].1.summary.oracle_text, "Fire // Ice entra no campo de batalha.");
+    }
+
+    #[test]
+    fn find_by_front_faces_ignora_caixa_como_o_lookup_exato() {
+        let store = store_com_duas_faces();
+        let pedidos = vec!["AGADEEM'S AWAKENING".to_string(), "fire".to_string()];
+        let achadas = store.find_by_front_faces(&pedidos).expect("lote");
+        let pares: Vec<(&str, &str)> =
+            achadas.iter().map(|(p, c)| (p.as_str(), c.summary.name.as_str())).collect();
+        assert_eq!(
+            pares,
+            vec![
+                ("AGADEEM'S AWAKENING", "Agadeem's Awakening // Agadeem, the Undercrypt"),
+                ("fire", "Fire // Ice"),
+            ]
+        );
+    }
+
+    #[test]
+    fn find_by_front_faces_nao_casa_prefixo_nem_nome_inteiro_nem_curinga() {
+        let store = store_com_duas_faces();
+        let pedidos = vec![
+            // Prefixo da frente, sem o separador logo depois.
+            "Agadeem".to_string(),
+            // A segunda face não é a frente.
+            "Ice".to_string(),
+            // Nome inteiro é trabalho do lookup exato, não deste.
+            "Fire // Ice".to_string(),
+            // Sem LIKE: `%` e `_` são letras, não curinga.
+            "Fi%".to_string(),
+            "Fir_".to_string(),
+            // Carta de uma face só.
+            "Forest".to_string(),
+            String::new(),
+            "   ".to_string(),
+        ];
+        assert!(store.find_by_front_faces(&pedidos).expect("lote").is_empty());
+        assert!(store.find_by_front_faces(&[]).expect("lote vazio").is_empty());
     }
 
     #[test]

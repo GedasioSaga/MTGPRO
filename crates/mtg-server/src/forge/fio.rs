@@ -23,7 +23,7 @@ use mtg_core::view::{GameView, MatchEvent};
 use serde::{Deserialize, Serialize};
 
 use crate::human::Resposta;
-use crate::protocol::{ChoiceOption, DetalheDaPergunta, DivisaoDeDanoDeCombate, ServerFrame};
+use crate::protocol::{ChoiceOption, DetalheDaPergunta, DivisaoDeDanoDeCombate, ResumoPartida, ServerFrame};
 
 /// Quantos nomes de carta desconhecida entram na mensagem da tela. O resto
 /// vira "e mais N": um baralho inteiro de nomes errados não pode virar uma
@@ -137,6 +137,30 @@ pub struct FimDaPartida {
     pub winner: Option<String>,
     /// `ok`, `prazo`, `interrompido`, `erro: ...` ou `falhas de traducao: ...`.
     pub status: Option<String>,
+    /// O resumo da partida (ponte do commit 2186b44 em diante). Ausente em
+    /// ponte antiga; malformado também vira ausente ([`resumo_tolerante`]).
+    #[serde(default, deserialize_with = "resumo_tolerante")]
+    pub summary: Option<ResumoPartida>,
+}
+
+/// O `summary` do `done`, ou `None` se não veio ou não casa com o tipo.
+///
+/// Tolerante de propósito: o resumo é estatística do Laboratório, e o `done`
+/// é o fim de TODA partida do Forge. Um campo novo ou um número fora da faixa
+/// no resumo não pode virar "a ponte mandou linha inválida" e matar a mesa de
+/// quem está jogando.
+fn resumo_tolerante<'de, D>(d: D) -> Result<Option<ResumoPartida>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let bruto: Option<serde_json::Value> = Option::deserialize(d)?;
+    Ok(bruto.and_then(|valor| match serde_json::from_value::<ResumoPartida>(valor) {
+        Ok(resumo) => Some(resumo),
+        Err(err) => {
+            tracing::warn!(%err, "o summary do done não casa com ResumoPartida; descartado");
+            None
+        }
+    }))
 }
 
 impl QuadroPonte {
@@ -180,6 +204,8 @@ impl QuadroPonte {
                 outcome: fim.outcome,
                 turns: fim.turns,
                 duration_ms: fim.duration_ms,
+                summary: fim.summary,
+                status: fim.status,
             }),
             QuadroPonte::Error { unknown_cards: Some(cartas), .. } if !cartas.is_empty() => {
                 Some(ServerFrame::Error { message: tela_de_cartas_desconhecidas(&cartas) })
@@ -383,13 +409,19 @@ mod tests {
 
     #[test]
     fn done_de_vitoria_e_de_empate() {
-        let Some(ServerFrame::Done { outcome, turns, duration_ms }) =
+        let Some(ServerFrame::Done { outcome, turns, duration_ms, summary, status }) =
             QuadroPonte::ler(contrato!("quadro-done-vitoria.json")).unwrap().para_frame(1)
         else {
             panic!("done de vitória não virou ServerFrame::Done");
         };
         assert_eq!(outcome, GameOutcome::Winner(PlayerId(1)));
         assert_eq!((turns, duration_ms), (32, 7016));
+        // Ponte antiga, sem `summary`: o frame segue igual e sem o campo.
+        assert!(summary.is_none());
+        let frame = ServerFrame::Done { outcome, turns, duration_ms, summary, status };
+        let json = serde_json::to_value(&frame).unwrap();
+        assert!(json.get("summary").is_none(), "summary ausente não vai ao JSON: {json}");
+        assert!(json.get("status").is_none(), "status nunca vai ao cliente: {json}");
 
         let QuadroPonte::Done(fim) = QuadroPonte::ler(contrato!("quadro-done-empate.json")).unwrap() else {
             panic!("done de empate não virou Done");
@@ -397,6 +429,44 @@ mod tests {
         assert_eq!(fim.outcome, GameOutcome::Draw);
         assert_eq!(fim.status.as_deref(), Some("prazo"));
         assert!(fim.winner.is_none(), "winner null tem de virar None, não erro");
+    }
+
+    /// O golden do resumo (`quadro-done-resumo.json`, o mesmo que o Java
+    /// confere) chega tipado e sai no `Done` com os MESMOS nomes de campo:
+    /// o JSON do `summary` que vai ao cliente é igual ao da ponte.
+    #[test]
+    fn done_com_resumo_repassa_o_summary_igual_ao_da_ponte() {
+        let bruto: serde_json::Value = serde_json::from_str(contrato!("quadro-done-resumo.json")).unwrap();
+        let Some(ServerFrame::Done { summary: Some(resumo), status, .. }) =
+            QuadroPonte::ler(contrato!("quadro-done-resumo.json")).unwrap().para_frame(5)
+        else {
+            panic!("done com resumo não trouxe o summary");
+        };
+        assert_eq!(status.as_deref(), Some("ok"));
+        assert_eq!(resumo.winner_seat, Some(2));
+        assert_eq!(resumo.seats.len(), 4);
+        assert_eq!(resumo.seats[0].final_life, -2);
+        assert_eq!(resumo.seats[2].commander_cast_turns, vec![5]);
+        assert_eq!(serde_json::to_value(&resumo).unwrap(), bruto["summary"]);
+    }
+
+    /// Resumo que não casa com o tipo vira ausente, e o `done` continua
+    /// valendo: é o fim da partida de quem está jogando.
+    #[test]
+    fn resumo_malformado_nao_derruba_o_done() {
+        let mut bruto: serde_json::Value = serde_json::from_str(contrato!("quadro-done-resumo.json")).unwrap();
+        bruto["summary"]["turns"] = serde_json::json!("muitos");
+        let QuadroPonte::Done(fim) = QuadroPonte::ler(&bruto.to_string()).unwrap() else {
+            panic!("done com resumo malformado não virou Done");
+        };
+        assert!(fim.summary.is_none());
+        assert_eq!(fim.turns, 27);
+
+        bruto["summary"] = serde_json::Value::Null;
+        let QuadroPonte::Done(fim) = QuadroPonte::ler(&bruto.to_string()).unwrap() else {
+            panic!("done com summary null não virou Done");
+        };
+        assert!(fim.summary.is_none());
     }
 
     #[test]

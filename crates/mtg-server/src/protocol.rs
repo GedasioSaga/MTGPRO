@@ -4,6 +4,8 @@
 //! `docs/ENGINE_CONTRACT.md`, seção "Protocolo de rede") — mudar um nome
 //! quebra o cliente sem aviso de compilador, então não renomeie por conta
 //! própria.
+use std::collections::BTreeMap;
+
 use mtg_core::event::{Defender, Step};
 use mtg_core::ids::ObjectId;
 use mtg_core::state::GameOutcome;
@@ -290,6 +292,51 @@ impl Perspective {
     }
 }
 
+/// O resumo de uma partida do Forge, como a ponte o manda no `done`
+/// (`tools/forge-ponte/.../modelo/Resumo.java`; golden em
+/// `src/test/resources/contrato/quadro-done-resumo.json`). Os nomes do JSON
+/// são os do Java, nos dois sentidos: o Laboratório repassa este tipo ao
+/// navegador sem traduzir nada.
+///
+/// Tipado, e não `serde_json::Value`: são catorze campos planos, e o tipo é
+/// o que prova o contrato no teste contra o golden. A leitura é tolerante
+/// (`fio::resumo_tolerante`): resumo que não casa com o tipo vira ausente,
+/// nunca derruba o `done`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumoPartida {
+    /// Assento do vencedor; `null` no empate.
+    pub winner_seat: Option<u32>,
+    pub turns: u32,
+    pub rounds: u32,
+    pub seats: Vec<ResumoAssento>,
+}
+
+/// Um assento do [`ResumoPartida`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumoAssento {
+    pub seat: u32,
+    pub name: String,
+    pub won: bool,
+    /// `life`, `commanderDamage`, `conceded`... `null` para quem venceu.
+    pub loss_reason: Option<String>,
+    /// `int` no Java, e negativa quando o assento morreu por vida.
+    pub final_life: i32,
+    pub mulligans: u32,
+    pub opening_hand: Vec<String>,
+    pub lands_in_opening_hand: u32,
+    pub lands_by_turn: Vec<u32>,
+    pub commander_cast_turns: Vec<u32>,
+    /// Carta → quantas vezes. `BTreeMap` para a ordem do JSON ser estável.
+    pub drawn: BTreeMap<String, u32>,
+    pub cast: BTreeMap<String, u32>,
+    pub lands_played: BTreeMap<String, u32>,
+    /// `int` no Java; com sinal para não recusar o resumo inteiro por um
+    /// valor que a ponte calcule por diferença.
+    pub damage_dealt: i64,
+}
+
 /// Frame enviado ao cliente em `/ws/match`.
 ///
 /// `Init`, `Events` e `Done` são o contrato. `Error` é extensão nossa: sem
@@ -313,6 +360,16 @@ pub enum ServerFrame {
         outcome: GameOutcome,
         turns: u32,
         duration_ms: u64,
+        /// O resumo da partida que a ponte do Forge manda no `done` (desde a
+        /// ponte do commit 2186b44). Ausente no motor MTGPRO e em ponte
+        /// antiga — e então fora do JSON, para o cliente de hoje não mudar.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        summary: Option<ResumoPartida>,
+        /// O `status` do `done` da ponte (`ok`, `prazo`, ...). Só para quem
+        /// consome o frame dentro do processo (o Laboratório distingue o
+        /// empate por prazo do empate de regra); nunca vai ao cliente.
+        #[serde(skip)]
+        status: Option<String>,
     },
     Error {
         message: String,
