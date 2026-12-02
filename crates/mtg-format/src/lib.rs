@@ -8,6 +8,7 @@
 //!
 //! Camadas:
 //!   `format`   — o que cada formato exige
+//!   `copies`   — o limite de cópias que a própria carta declara no texto
 //!   `identity` — identidade de cor (CR 903.4)
 //!   `legality` — o contrato de consulta e os provedores em memória/catálogo
 //!   `scryfall_legality` — o provedor real, alimentado pelo banco do Scryfall
@@ -15,6 +16,7 @@
 //!   `validate` — a checagem, que devolve **todas** as violações de uma vez
 #![forbid(unsafe_code)]
 
+pub mod copies;
 pub mod deck;
 pub mod format;
 pub mod identity;
@@ -22,6 +24,7 @@ pub mod legality;
 pub mod scryfall_legality;
 pub mod validate;
 
+pub use copies::{copy_limit_from_oracle, CopyLimit};
 pub use deck::DeckList;
 pub use format::Format;
 pub use identity::color_identity;

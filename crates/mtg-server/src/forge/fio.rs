@@ -76,13 +76,33 @@ pub struct PerguntaPonte {
     #[serde(default)]
     pub default_index: Option<usize>,
     /// Só no `kind` `divideCombatDamage`: o que a mesa precisa para o
-    /// painel de divisão do dano de combate. Vai ao `Choice` sem mudança.
+    /// painel de divisão do dano de combate. Vai ao `Choice` sem mudança (em
+    /// `Box` pelo mesmo motivo de lá: grande e raro, ver `ServerFrame::Choice`).
     #[serde(default)]
-    pub combat_damage: Option<DivisaoDeDanoDeCombate>,
+    pub combat_damage: Option<Box<DivisaoDeDanoDeCombate>>,
+    /// Só no `pickMany`: a faixa de quantos itens a resposta pode ter
+    /// (`GuiPonte.escolherVarios`, Londres, seleção do Forge). Vai ao `Choice`
+    /// como veio. Ausente quando a ponte não sabe; valor fora de `u32` (a
+    /// ponte nunca manda negativo) também vira ausente, em vez de derrubar a
+    /// pergunta inteira — e com ela a partida — por um rótulo de contagem.
+    #[serde(default, deserialize_with = "faixa_opcional")]
+    pub min: Option<u32>,
+    #[serde(default, deserialize_with = "faixa_opcional")]
+    pub max: Option<u32>,
     /// Fase 3: `divide`, `order` ou `mana`, quando a pergunta tem painel
     /// próprio na mesa. Vai ao `Choice` como veio.
     #[serde(flatten)]
     pub detalhe: DetalheDaPergunta,
+}
+
+/// `min`/`max` do `ask`: o `Integer` do Java quando cabe em `u32`; ausente,
+/// `null`, negativo ou grande demais viram `None` (ver `PerguntaPonte::min`).
+fn faixa_opcional<'de, D>(d: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let bruto: Option<i64> = Option::deserialize(d)?;
+    Ok(bruto.and_then(|v| u32::try_from(v).ok()))
 }
 
 /// O que a ponte informa ao ficar pronta. Tudo opcional menos o que o
@@ -150,6 +170,8 @@ impl QuadroPonte {
                 timeout_ms: p.timeout_ms,
                 kind: p.kind,
                 combat_damage: p.combat_damage,
+                min: p.min,
+                max: p.max,
                 detalhe: p.detalhe,
             }),
             QuadroPonte::Rejected { seq, message } => Some(ServerFrame::Rejected { seq, message }),
@@ -873,5 +895,51 @@ mod tests {
             serde_json::from_str::<ClientMessage>(r#"{"type":"assignCombatDamage","seq":2,"assignments":[[1,-1]]}"#)
                 .is_err()
         );
+    }
+
+    /// "Escolhidas X de N": a faixa do `pickMany` (fixture que o
+    /// `ContratoPerguntasTest.java` grava) vai ao `Choice` como veio — o JSON
+    /// da mesa é o da ponte com `type` trocado e sem `defaultIndex`. As
+    /// perguntas sem faixa continuam sem os campos, nem como `null`.
+    #[test]
+    fn faixa_do_escolher_varios_vai_a_mesa() {
+        let texto = contrato!("quadro-ask-escolher-varios-faixa.json");
+        let mut esperado: serde_json::Value = serde_json::from_str(texto).unwrap();
+        let frame = QuadroPonte::ler(texto).unwrap().para_frame(0).unwrap();
+        let ServerFrame::Choice { min, max, kind, .. } = &frame else {
+            panic!("o pickMany com faixa não virou Choice");
+        };
+        assert_eq!((*min, *max, kind.as_deref()), (Some(1), Some(2), Some("pickMany")));
+        let obj = esperado.as_object_mut().unwrap();
+        obj.insert("type".into(), "choice".into());
+        obj.remove("defaultIndex");
+        let saiu = serde_json::to_value(&frame).unwrap();
+        assert_eq!((saiu["min"].clone(), saiu["max"].clone()), (serde_json::json!(1), serde_json::json!(2)));
+        assert_eq!(saiu, esperado);
+
+        for (nome, texto) in ASKS {
+            let saiu = serde_json::to_value(QuadroPonte::ler(texto).unwrap().para_frame(0).unwrap()).unwrap();
+            assert!(saiu.get("min").is_none() && saiu.get("max").is_none(), "{nome}: {saiu}");
+        }
+    }
+
+    /// Borda da faixa: zero é faixa; `null`, negativo e maior que `u32` viram
+    /// ausência sem derrubar a pergunta (a ponte nunca manda, mas o tipo do
+    /// Java deixa) — a partida não pode morrer por um rótulo de contagem.
+    #[test]
+    fn faixa_fora_de_u32_vira_ausente_sem_derrubar_a_pergunta() {
+        for (bruto, esperado) in [("0", Some(0)), ("7", Some(7)), ("null", None), ("-1", None), ("4294967296", None)] {
+            let linha = format!(
+                r#"{{"type":"ask","seq":1,"player":0,"prompt":"p","kind":"pickMany","options":[{{"index":0,"label":"a","objects":[],"players":[]}}],"timeoutMs":1,"min":{bruto},"max":{bruto}}}"#
+            );
+            let QuadroPonte::Ask(p) = QuadroPonte::ler(&linha).unwrap_or_else(|e| panic!("{bruto}: {e}")) else {
+                panic!("{bruto}: não virou Ask");
+            };
+            assert_eq!((p.min, p.max), (esperado, esperado), "{bruto}");
+        }
+        // Só um lado.
+        let linha = r#"{"type":"ask","seq":1,"player":0,"prompt":"p","options":[],"timeoutMs":1,"max":3}"#;
+        let QuadroPonte::Ask(p) = QuadroPonte::ler(linha).unwrap() else { panic!("não virou Ask") };
+        assert_eq!((p.min, p.max), (None, Some(3)));
     }
 }

@@ -380,6 +380,9 @@ final class Entradas {
         final String prompt = "Mão nova: devolva " + devolver + (devolver == 1 ? " carta" : " cartas")
                 + " ao fundo do deck para ficar com ela";
         final Cardapio c = new Cardapio(prompt, "pickMany");
+        // Exatamente N (CR 103.5): a faixa da mesa e N..N.
+        c.min = devolver;
+        c.max = devolver;
         final Set<String> vistos = new HashSet<>();
         for (Card carta : humano.getCardsIn(ZoneType.Hand)) {
             final boolean ja = escolhidas.contains(carta);
@@ -806,9 +809,14 @@ final class Entradas {
     }
 
     private Cardapio selecao(InputSelectEntitiesFromList<?> inp) {
-        final int max = Campos.inteiro(inp, "max", 1);
+        final Integer maxLido = Campos.ler(inp, "max", Integer.class);
+        final int max = maxLido == null ? 1 : maxLido;
         final Collection<?> escolhidas = inp.getSelected();
         final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt(inp)), max > 1 ? "pickMany" : "pickOne");
+        if (max > 1) {
+            // InputSelectManyBase.min/max; o teto corta no numero de itens (Forge usa MAX_VALUE).
+            c.faixa(Campos.ler(inp, "min", Integer.class), maxLido, inp.getValidChoices().size());
+        }
         for (Object v : inp.getValidChoices()) {
             final boolean ja = escolhidas.contains(v);
             if (v instanceof Card carta) {

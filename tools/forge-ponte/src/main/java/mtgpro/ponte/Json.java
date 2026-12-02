@@ -5,14 +5,18 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import mtgpro.ponte.modelo.Defensor;
 import mtgpro.ponte.modelo.Evento;
 import mtgpro.ponte.modelo.Pagamento;
 import mtgpro.ponte.modelo.Par;
+import mtgpro.ponte.modelo.Quadro;
 import mtgpro.ponte.modelo.Resultado;
 
 import java.lang.reflect.RecordComponent;
+import java.util.List;
+import java.util.function.BiPredicate;
 
 /**
  * O Gson configurado para falar o dialeto do serde do lado Rust.
@@ -64,24 +68,31 @@ public final class Json {
                 }
                 return o;
             })
-            // Pagamento: campo a campo, e "unavailable" so quando ha fonte indisponivel — o lado Rust
-            // (PedidoDeMana) ainda nao tem o campo e compara o fixture inteiro na volta.
-            .registerTypeAdapter(Pagamento.class, (JsonSerializer<Pagamento>) (p, t, ctx) -> {
-                JsonObject o = new JsonObject();
-                for (RecordComponent c : Pagamento.class.getRecordComponents()) {
-                    try {
-                        final Object v = c.getAccessor().invoke(p);
-                        if ("unavailable".equals(c.getName()) && ((java.util.List<?>) v).isEmpty()) {
-                            continue;
-                        }
-                        o.add(c.getName(), ctx.serialize(v));
-                    } catch (ReflectiveOperationException ex) {
-                        throw new IllegalStateException("pagamento sem acesso ao campo " + c.getName(), ex);
-                    }
-                }
-                return o;
-            })
+            // Pagamento: campo a campo, e "unavailable" so quando ha fonte indisponivel — os fixtures
+            // de pagamento sem ela continuam iguais (o lado Rust, PedidoDeMana, tambem a omite vazia).
+            .registerTypeAdapter(Pagamento.class, (JsonSerializer<Pagamento>) (p, t, ctx) ->
+                    campoACampo(p, ctx, (nome, v) -> "unavailable".equals(nome) && ((List<?>) v).isEmpty()))
+            // Ask: "min"/"max" so quando a ponte sabe a faixa do pickMany. Com serializeNulls, toda
+            // pergunta de sempre ganharia dois null no fio e nos fixtures.
+            .registerTypeAdapter(Quadro.Ask.class, (JsonSerializer<Quadro.Ask>) (a, t, ctx) ->
+                    campoACampo(a, ctx, (nome, v) -> v == null && ("min".equals(nome) || "max".equals(nome))))
             .create();
+
+    /** O record campo a campo, na ordem dos componentes, sem os que {@code omitir} recusar. */
+    private static JsonObject campoACampo(Record r, JsonSerializationContext ctx, BiPredicate<String, Object> omitir) {
+        final JsonObject o = new JsonObject();
+        for (RecordComponent c : r.getClass().getRecordComponents()) {
+            try {
+                final Object v = c.getAccessor().invoke(r);
+                if (!omitir.test(c.getName(), v)) {
+                    o.add(c.getName(), ctx.serialize(v));
+                }
+            } catch (ReflectiveOperationException ex) {
+                throw new IllegalStateException(r.getClass().getSimpleName() + " sem acesso ao campo " + c.getName(), ex);
+            }
+        }
+        return o;
+    }
 
     public static Gson gson() {
         return GSON;

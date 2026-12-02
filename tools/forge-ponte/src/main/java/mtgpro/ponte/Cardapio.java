@@ -38,6 +38,12 @@ final class Cardapio {
      */
     Object detalhe;
     /**
+     * A faixa do escolher-varios ({@code pickMany}): quantos itens a resposta pode ter, no
+     * {@code min}/{@code max} do {@code ask}. {@code null} quando nao se sabe (e nos outros tipos).
+     */
+    Integer min;
+    Integer max;
+    /**
      * Opcoes cujo efeito termina em outra thread SEM fechar o Input — ativar uma fonte de mana no
      * pagamento manual: o custo baixa e o pagamento continua aberto. Esperar o teto assincrono
      * inteiro ali seria parar 10 s a cada terreno; a ponte espera ate a condicao valer.
@@ -64,6 +70,17 @@ final class Cardapio {
 
     int add(String rotulo, Acao acao) {
         return add(rotulo, List.of(), List.of(), acao);
+    }
+
+    /**
+     * A faixa do escolher-varios cortada como a de {@code GuiPonte.escolherVarios}: o teto nao passa
+     * do numero de itens (o Forge usa {@code Integer.MAX_VALUE} para "quantos quiser"; negativo e
+     * "todos") e o piso fica entre 0 e o teto. Lado lido {@code null} (campo do Forge que sumiu)
+     * fica {@code null}: sem faixa daquele lado, em vez de um numero inventado.
+     */
+    void faixa(Integer minimo, Integer maximo, int itens) {
+        max = maximo == null ? null : maximo < 0 ? itens : Math.min(maximo, itens);
+        min = minimo == null ? null : Math.max(0, max == null ? minimo : Math.min(minimo, max));
     }
 
     /**

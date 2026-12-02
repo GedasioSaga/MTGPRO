@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 // `unwrap`/`expect` em teste e idiomatico: o teste PRECISA explodir quando a
 // premissa falha, e a mensagem de panico E o relatorio. O gate de clippy do
 // projeto liga `unwrap_used`/`expect_used`, que sao lints da categoria
@@ -6,8 +7,8 @@
 //
 // Precisa estar AQUI e nao no lib.rs: teste de integracao em tests/ e crate
 // separado, compilado sem cfg(test) ativo no crate da lib, entao
-// #![cfg_attr(test, allow(...))] no lib.rs nao alcanca este arquivo.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+// #![cfg_attr(test, allow(...))] no lib.rs nao alcanca este arquivo. E na
+// PRIMEIRA linha, que e a regra do gate do projeto.
 
 //! Um teste por linha da tabela de formatos, mais os três casos que a tabela
 //! não diz em voz alta: terreno básico isento do limite de cópias, identidade
@@ -116,21 +117,51 @@ fn basic(name: &str, subtype: &str, color: Color) -> CardDef {
     card
 }
 
+/// Uma carta com o texto de regras dado — o que `copies` lê.
+fn com_texto(mut card: CardDef, oracle: &str) -> CardDef {
+    card.oracle_text = oracle.to_string();
+    card
+}
+
 /// Catálogo mínimo, o mesmo para todos os testes.
 fn db() -> CardDatabase {
     let mut db = CardDatabase::new(vec![
             basic("Plains", "Plains", Color::White),
             basic("Forest", "Forest", Color::Green),
             basic("Island", "Island", Color::Blue),
+            basic("Swamp", "Swamp", Color::Black),
+            basic("Mountain", "Mountain", Color::Red),
             creature("Grizzly Bears", Rarity::Common, &[g(1), c(Color::Green)]),
             creature("Serra Angel", Rarity::Uncommon, &[g(3), c(Color::White), c(Color::White)]),
             instant("Lightning Bolt", Rarity::Common, &[c(Color::Red)]),
             instant("Counterspell", Rarity::Common, &[c(Color::Blue), c(Color::Blue)]),
-            base("Sol Ring", Rarity::Uncommon, line(&[], &[CardType::Artifact], &[]), cost(&[g(1)])),
+            com_texto(
+                base("Sol Ring", Rarity::Uncommon, line(&[], &[CardType::Artifact], &[]), cost(&[g(1)])),
+                "{T}: Add {C}{C}.",
+            ),
             legend("Emmara", Rarity::Rare, &[g(1), c(Color::Green), c(Color::White)]),
+            // Comandante BR, para as três cartas abaixo caberem na identidade.
+            legend("Rakdos", Rarity::Rare, &[c(Color::Black), c(Color::Red)]),
+            // Texto de regras como o do Scryfall (o que `data/catalog.db` guarda).
+            com_texto(
+                creature("Nazgûl", Rarity::Uncommon, &[g(2), c(Color::Black)]),
+                "Deathtouch\nWhen this creature enters, the Ring tempts you.\n\
+                 Whenever the Ring tempts you, put a +1/+1 counter on each Wraith you control.\n\
+                 A deck can have up to nine cards named Nazgûl.",
+            ),
+            com_texto(
+                creature("Relentless Rats", Rarity::Uncommon, &[g(1), c(Color::Black), c(Color::Black)]),
+                "This creature gets +1/+1 for each other creature on the battlefield named Relentless Rats.\n\
+                 A deck can have any number of cards named Relentless Rats.",
+            ),
+            com_texto(
+                creature("Seven Dwarves", Rarity::Common, &[g(1), c(Color::Red), c(Color::Red)]),
+                "This creature gets +1/+1 for each other creature named Seven Dwarves you control.\n\
+                 A deck can have up to seven cards named Seven Dwarves.",
+            ),
         ]);
     db.reindex();
-    assert!(db.len() >= 9, "catálogo de teste incompleto: {}", db.len());
+    assert!(db.len() >= 15, "catálogo de teste incompleto: {}", db.len());
     db
 }
 
@@ -505,6 +536,79 @@ fn validate_devolve_todas_as_violacoes_de_uma_vez() {
     // Determinismo: a mesma lista tem de dar exatamente a mesma sequência.
     let de_novo = validate_with(&deck, &db, Format::Commander, &tudo_legal(&db));
     assert_eq!(de_novo, Err(violations));
+}
+
+// ---------------------------------------------------------------------------
+// Limite de cópias que a própria carta declara (`copies`)
+// ---------------------------------------------------------------------------
+
+/// Commander de 100 com o comandante BR: `n` cópias de `carta` e o resto em
+/// Swamp/Mountain, para que a única violação possível seja a de cópias.
+fn commander_com(carta: &str, n: u8) -> DeckList {
+    let resto = 99 - n;
+    let swamps = resto / 2;
+    let montanhas = resto - swamps;
+    let deck = lista(Format::Commander, Some("Rakdos"), &[("Swamp", swamps), ("Mountain", montanhas), (carta, n)]);
+    assert_eq!(deck.size(), 100, "{carta} x{n}: o deck de teste não fecha 100");
+    deck
+}
+
+#[test]
+fn nazgul_vai_ate_nove_no_commander() {
+    let db = db();
+    assert_eq!(violacoes(&commander_com("Nazgûl", 9), &db, Format::Commander), Vec::new(), "9 Nazgûl");
+    assert_eq!(
+        violacoes(&commander_com("Nazgûl", 10), &db, Format::Commander),
+        vec![Violation::TooManyCopies { card: "Nazgûl".into(), count: 10, max: 9 }],
+        "10 Nazgûl"
+    );
+}
+
+#[test]
+fn relentless_rats_nao_tem_limite() {
+    let db = db();
+    assert_eq!(violacoes(&commander_com("Relentless Rats", 30), &db, Format::Commander), Vec::new());
+    // Fora do singleton também: 56 numa lista de 60 do Modern.
+    let modern = lista(Format::Modern, None, &[("Swamp", 4), ("Relentless Rats", 56)]);
+    assert_eq!(violacoes(&modern, &db, Format::Modern), Vec::new());
+}
+
+#[test]
+fn seven_dwarves_vai_ate_sete() {
+    let db = db();
+    assert_eq!(violacoes(&commander_com("Seven Dwarves", 7), &db, Format::Commander), Vec::new(), "7 no Commander");
+    assert_eq!(
+        violacoes(&commander_com("Seven Dwarves", 8), &db, Format::Commander),
+        vec![Violation::TooManyCopies { card: "Seven Dwarves".into(), count: 8, max: 7 }],
+        "8 no Commander"
+    );
+    // O número da carta vale no lugar dos quatro do Modern, nos dois sentidos.
+    let sete = lista(Format::Modern, None, &[("Mountain", 53), ("Seven Dwarves", 7)]);
+    assert_eq!(violacoes(&sete, &db, Format::Modern), Vec::new(), "7 no Modern");
+    let oito = lista(Format::Modern, None, &[("Mountain", 52), ("Seven Dwarves", 8)]);
+    assert_eq!(
+        violacoes(&oito, &db, Format::Modern),
+        vec![Violation::TooManyCopies { card: "Seven Dwarves".into(), count: 8, max: 7 }],
+        "8 no Modern"
+    );
+}
+
+#[test]
+fn carta_sem_a_frase_continua_singleton() {
+    let db = db();
+    assert_eq!(
+        violacoes(&commander_com("Sol Ring", 2), &db, Format::Commander),
+        vec![Violation::NotSingleton { card: "Sol Ring".into(), count: 2 }]
+    );
+    assert_eq!(violacoes(&commander_com("Sol Ring", 1), &db, Format::Commander), Vec::new());
+}
+
+#[test]
+fn casual_continua_sem_limite_mesmo_com_a_frase() {
+    // O "up to seven" é exceção à regra de quatro; no Casual ela não existe.
+    let db = db();
+    let deck = lista(Format::Casual, None, &[("Mountain", 20), ("Seven Dwarves", 20)]);
+    assert_eq!(violacoes(&deck, &db, Format::Casual), Vec::new());
 }
 
 // ---------------------------------------------------------------------------

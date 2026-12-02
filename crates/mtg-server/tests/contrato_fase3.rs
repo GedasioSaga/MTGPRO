@@ -5,7 +5,7 @@
 
 use mtg_server::forge::fio::{ComandoPonte, QuadroPonte};
 use mtg_server::human::Resposta;
-use mtg_server::protocol::{ClientMessage, ModoDaOrdem, ServerFrame};
+use mtg_server::protocol::{ClientMessage, FonteIndisponivel, ModoDaOrdem, ServerFrame};
 
 macro_rules! contrato {
     ($arquivo:literal) => {
@@ -104,6 +104,57 @@ fn pagar_manual_aponta_cada_indice_para_a_opcao_certa() {
     }
     assert!(options[m.pool[0]].objects.is_empty());
     assert!(m.life.is_none());
+    assert!(m.unavailable.is_empty(), "o fixture não tem fonte indisponível");
+}
+
+/// Fonte de mana que não paga agora (`unavailable`), no pagamento REAL da
+/// partida da Cascading Cataracts (Leaden Myr com enjoo de invocação): chega
+/// ao `Choice` da mesa exatamente como a ponte escreveu. Antes o serde a
+/// descartava em silêncio.
+#[test]
+fn fonte_indisponivel_vai_a_mesa_como_a_ponte_mandou() {
+    let linha = contrato!("roteiro-cataracts-asks.jsonl")
+        .split('\n')
+        .find(|l| l.contains("\"unavailable\""))
+        .expect("a partida da Cataracts tem um pagamento com fonte indisponível");
+    let mut esperado: serde_json::Value = serde_json::from_str(linha).unwrap();
+    let frame = QuadroPonte::ler(linha).unwrap().para_frame(0).unwrap();
+    let ServerFrame::Choice { kind, detalhe, .. } = &frame else {
+        panic!("o pagamento não virou Choice");
+    };
+    assert_eq!(kind.as_deref(), Some("payMana"));
+    let m = detalhe.mana.as_ref().expect("mana");
+    assert_eq!(m.unavailable.len(), 1, "{:?}", m.unavailable);
+    let FonteIndisponivel { label, objects, reason } = &m.unavailable[0];
+    assert_eq!((label.as_str(), objects.as_slice()), ("Leaden Myr", &[102u32][..]));
+    assert!(reason.contains("enjoo"), "{reason}");
+
+    let obj = esperado.as_object_mut().unwrap();
+    obj.insert("type".into(), "choice".into());
+    obj.remove("defaultIndex");
+    assert_eq!(serde_json::to_value(&frame).unwrap(), esperado, "ida e volta sem perder campo");
+}
+
+/// Sem fonte indisponível o campo não sai, nem como `[]` — o frame das
+/// perguntas de sempre fica idêntico ao de antes. `[]` explícito e item sem
+/// `objects` também desserializam (a ponte nunca manda, o tipo deixa).
+#[test]
+fn sem_fonte_indisponivel_o_campo_nao_sai() {
+    let frame = QuadroPonte::ler(contrato!("quadro-ask-pagar-manual.json")).unwrap().para_frame(0).unwrap();
+    let saiu = serde_json::to_value(&frame).unwrap();
+    assert!(saiu["mana"].is_object() && saiu["mana"].get("unavailable").is_none(), "{saiu}");
+
+    let mut bruto: serde_json::Value = serde_json::from_str(contrato!("quadro-ask-pagar-manual.json")).unwrap();
+    bruto["mana"]["unavailable"] = serde_json::json!([]);
+    let frame = QuadroPonte::ler(&bruto.to_string()).unwrap().para_frame(0).unwrap();
+    assert!(serde_json::to_value(&frame).unwrap()["mana"].get("unavailable").is_none(), "[] some na volta");
+
+    bruto["mana"]["unavailable"] = serde_json::json!([{"label": "Llanowar Elves", "reason": "x"}]);
+    let Some(ServerFrame::Choice { detalhe, .. }) = QuadroPonte::ler(&bruto.to_string()).unwrap().para_frame(0) else {
+        panic!("não virou Choice");
+    };
+    let m = detalhe.mana.expect("mana");
+    assert_eq!(m.unavailable, vec![FonteIndisponivel { label: "Llanowar Elves".into(), objects: vec![], reason: "x".into() }]);
 }
 
 /// O que o servidor escreve no stdin é o MESMO JSON das fixtures que o Java lê.

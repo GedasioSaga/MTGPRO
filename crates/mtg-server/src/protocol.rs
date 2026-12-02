@@ -347,8 +347,21 @@ pub enum ServerFrame {
         /// `ClientMessage::AssignCombatDamage`; as `options` continuam valendo
         /// (a 0 é a distribuição padrão), então um cliente que não conhece o
         /// campo ainda consegue seguir.
+        ///
+        /// Em `Box` porque é grande (~100 bytes) e raro: inline, ele sozinho
+        /// deixava `Choice` mais de 200 bytes maior que o resto do enum
+        /// (`clippy::large_enum_variant`), e todo frame paga o maior. O JSON
+        /// é o mesmo.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        combat_damage: Option<DivisaoDeDanoDeCombate>,
+        combat_damage: Option<Box<DivisaoDeDanoDeCombate>>,
+        /// Só na pergunta de escolher várias (`kind` `pickMany`, motor do
+        /// Forge): quantos itens a resposta pode ter no mínimo e no máximo,
+        /// para a mesa mostrar "Escolhidas X de N". Ausentes quando a ponte
+        /// não sabe a faixa; o motor MTGPRO não manda. Cliente antigo não lê.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u32>,
         /// O detalhe das perguntas com forma própria na mesa (dividir,
         /// reordenar, pagar com o modo manual), achatado no frame: o JSON leva
         /// `divide`, `order` ou `mana` ao lado de `options`, e nenhum deles nas
@@ -588,6 +601,25 @@ pub struct PedidoDeMana {
     /// Pagar 2 de vida por um símbolo phyrexiano.
     #[serde(default)]
     pub life: Option<usize>,
+    /// Fontes de mana que NÃO pagam agora, e por quê (hoje: criatura com
+    /// enjoo de invocação). Não têm opção no cardápio: servem só para a mesa
+    /// dizer o motivo em vez de a carta sumir calada. A ponte omite o campo
+    /// quando não há nenhuma (`Json.java`), e aqui ele sai do JSON nas mesmas
+    /// condições — o frame das perguntas de sempre não muda.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<FonteIndisponivel>,
+}
+
+/// Uma fonte de mana que não paga agora (`Pagamento.Indisponivel` da ponte):
+/// o nome, a carta em `objects` (ids do `view`, como nas opções) e o motivo,
+/// já em português.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FonteIndisponivel {
+    pub label: String,
+    #[serde(default)]
+    pub objects: Vec<u32>,
+    pub reason: String,
 }
 
 // ---------------------------------------------------------------------------

@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
 
 /**
@@ -111,6 +112,15 @@ public class ContratoPerguntasTest {
                     o(0, "Desmarcar Gray Ogre", List.of(21L), List.of()),
                     o(1, "Lightning Bolt", List.of(4L), List.of()),
                     o(2, "Blaze", List.of(10L), List.of())), PRAZO, 0)},
+            // O escolher-varios com a faixa (GuiPonte.escolherVarios: piso 1, teto 2, um ja marcado,
+            // Concluir aberto). Escrito a mao; e o unico ask com min/max — nos outros sao null e o
+            // campo nem sai (Json.java), por isso os fixtures acima nao mudaram.
+            {"quadro-ask-escolher-varios-faixa.json", new Quadro.Ask(16, 0, "Escolha de 1 a 2 cartas para exilar",
+                    "pickMany", List.of(
+                    o(0, "Desmarcar Gray Ogre", List.of(21L), List.of()),
+                    o(1, "Lightning Bolt", List.of(4L), List.of()),
+                    o(2, "Blaze", List.of(10L), List.of()),
+                    o(3, "Concluir (1 selecionados)")), PRAZO, 3, 1, 2)},
             {"quadro-ask-numero.json", new Quadro.Ask(5, 0, "Escolha X para Blaze", "number", List.of(
                     o(0, "0"), o(1, "1"), o(2, "2"), o(3, "3"), o(4, "4")), PRAZO, 0)},
             {"quadro-ask-ordenar.json", new Quadro.Ask(27, 0,
@@ -138,6 +148,28 @@ public class ContratoPerguntasTest {
         assertEquals(gerado, fixture, "o JSON de " + arquivo + " mudou; se foi de proposito, regrave");
         assertTrue(!Json.linha(quadro).contains("\n"));
         assertEquals(JsonParser.parseString(Json.linha(quadro)), fixture);
+    }
+
+    /**
+     * {@code min}/{@code max} so saem quando a ponte sabe (um lado sai sozinho); os outros campos nulos
+     * continuam saindo como {@code null} ({@code serializeNulls}), como antes do adaptador do Ask.
+     */
+    @Test
+    public void faixaDoAskSoSaiQuandoSeSabe() {
+        final List<Opcao> uma = List.of(o(0, "a"));
+        final JsonObject sem = JsonParser.parseString(Json.linha(
+                new Quadro.Ask(1, 0, "p", "pickMany", uma, PRAZO, 0))).getAsJsonObject();
+        assertFalse(sem.has("min") || sem.has("max"), sem.toString());
+        final JsonObject soTeto = JsonParser.parseString(Json.linha(
+                new Quadro.Ask(1, 0, "p", "pickMany", uma, PRAZO, 0, null, 3))).getAsJsonObject();
+        assertFalse(soTeto.has("min"), soTeto.toString());
+        assertEquals(soTeto.get("max").getAsInt(), 3);
+        final JsonObject zero = JsonParser.parseString(Json.linha(
+                new Quadro.Ask(1, 0, "p", "pickMany", uma, PRAZO, 0, 0, 0))).getAsJsonObject();
+        assertEquals(zero.get("min").getAsInt(), 0, "zero e faixa, nao ausencia");
+        final JsonObject semKind = JsonParser.parseString(Json.linha(
+                new Quadro.Ask(1, 0, "p", null, uma, PRAZO, 0))).getAsJsonObject();
+        assertTrue(semKind.has("kind") && semKind.get("kind").isJsonNull(), semKind.toString());
     }
 
     /** Cada {@code ask} tem os campos que o {@code ServerFrame::Choice} precisa, e o padrao aponta para uma opcao. */

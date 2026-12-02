@@ -747,6 +747,9 @@ impl Agent for HumanAgent {
             // numa pergunta própria: a mesa não precisa do tipo.
             kind: None,
             combat_damage: None,
+            // A faixa do escolher-várias só vem do Forge (`pickMany` da ponte).
+            min: None,
+            max: None,
             // Dividir/reordenar/pagar à mão só existem no motor do Forge.
             detalhe: crate::protocol::DetalheDaPergunta::nenhum(),
         };

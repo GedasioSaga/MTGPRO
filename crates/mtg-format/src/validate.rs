@@ -7,6 +7,7 @@ use mtg_core::card::{CardDatabase, CardDef};
 use mtg_core::mana::{Color, ColorSet};
 use mtg_core::types::{CardType, Rarity, Supertype};
 
+use crate::copies::{copy_limit_from_oracle, CopyLimit};
 use crate::deck::DeckList;
 use crate::format::Format;
 use crate::identity::{color_identity, colors_of};
@@ -130,17 +131,7 @@ pub fn validate_with<L: LegalitySource + ?Sized>(
         // CR 100.2a e CR 903.5b — terreno básico não tem limite de cópias, em
         // formato nenhum.
         if !is_basic_land(card) {
-            match format.max_copies() {
-                Some(1) if *count > 1 => {
-                    out.push(Violation::NotSingleton { card: card.name.clone(), count: *count })
-                }
-                Some(max) if *count > max => out.push(Violation::TooManyCopies {
-                    card: card.name.clone(),
-                    count: *count,
-                    max,
-                }),
-                _ => {}
-            }
+            check_copies(card, *count, format, &mut out);
         }
 
         check_legality(card, format, legality, &mut out);
@@ -181,6 +172,34 @@ fn check_legality<L: LegalitySource + ?Sized>(
 ) {
     if format.checks_legality() && !legality.legal_in(&card.name, format) {
         out.push(Violation::NotLegalInFormat { card: card.name.clone(), format });
+    }
+}
+
+/// CR 100.2a / CR 903.5b — o limite de cópias do formato, a menos que a carta
+/// declare o dela no texto ("any number of cards named X", "up to N cards
+/// named X"; ver `copies`). O da carta vale no lugar do do formato, inclusive
+/// no singleton: nove Nazgûl em Commander, sete Seven Dwarves em Modern.
+///
+/// Formato sem limite (Casual) continua sem: a frase da carta é exceção à
+/// regra de quatro/singleton, e onde essa regra não existe não há o que
+/// excetuar.
+fn check_copies(card: &CardDef, count: u8, format: Format, out: &mut Vec<Violation>) {
+    let Some(do_formato) = format.max_copies() else {
+        return;
+    };
+    let max = match copy_limit_from_oracle(&card.name, &card.oracle_text) {
+        Some(CopyLimit::Unlimited) => return,
+        Some(CopyLimit::UpTo(da_carta)) => da_carta,
+        None if do_formato == 1 => {
+            if count > 1 {
+                out.push(Violation::NotSingleton { card: card.name.clone(), count });
+            }
+            return;
+        }
+        None => do_formato,
+    };
+    if count > max {
+        out.push(Violation::TooManyCopies { card: card.name.clone(), count, max });
     }
 }
 

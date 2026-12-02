@@ -50,6 +50,24 @@ public class PerguntasTest {
         assertEquals(p.quantasAbertas(), 0);
     }
 
+    /** {@code abrir} sai sem faixa; {@code abrirComFaixa} leva min/max ao ask, com os extras de sempre. */
+    @Test
+    public void abrirComFaixaLevaMinEMaxAoAsk() {
+        final Perguntas p = nova(PRAZO_LONGO);
+        p.abrir(0, "x", "priority", DUAS, 0).fechar();
+        final Quadro.Ask sem = (Quadro.Ask) saida.get(0);
+        assertNull(sem.min());
+        assertNull(sem.max());
+        final Perguntas.Aberta a = p.abrirComFaixa(0, "Escolha", "pickMany", DUAS, 1, 1, 2, Perguntas.Forma.ATAQUE);
+        final Quadro.Ask com = (Quadro.Ask) saida.get(1);
+        assertEquals(com.kind(), "pickMany");
+        assertEquals(com.min(), Integer.valueOf(1));
+        assertEquals(com.max(), Integer.valueOf(2));
+        assertEquals(com.seq(), 2);
+        assertTrue(a.aceita(Perguntas.Forma.ATAQUE), "os extras continuam valendo");
+        a.fechar();
+    }
+
     @Test
     public void respostaChegaPorOutraThread() throws Exception {
         final Perguntas p = nova(PRAZO_LONGO);

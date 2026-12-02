@@ -292,8 +292,8 @@ public final class GuiPonte extends AbstractGuiGame {
         final Perguntas.Aberta a = c.detalhe != null
                 ? perguntas.abrirDetalhada(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.detalhe)
                 : c.formaDosPares == null
-                ? perguntas.abrir(assento, c.prompt, c.tipo, c.opcoes, c.padrao)
-                : perguntas.abrir(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.formaDosPares);
+                ? perguntas.abrirComFaixa(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.min, c.max)
+                : perguntas.abrirComFaixa(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.min, c.max, c.formaDosPares);
         try {
             while (true) {
                 Comando r = a.esperar(() -> feito.getCount() == 0 || acabou());
@@ -396,8 +396,15 @@ public final class GuiPonte extends AbstractGuiGame {
      * do Forge (en-US) passa por {@link Textos#traduzir}: linha conhecida sai em portugues.
      */
     private int perguntar(String texto, String tipo, List<Opcao> opcoes, int padrao, boolean[] estourou) {
+        return perguntar(texto, tipo, opcoes, padrao, estourou, null, null);
+    }
+
+    /** Como o de cima, com a faixa do {@code pickMany} ({@code min}/{@code max} do {@code ask}). */
+    private int perguntar(String texto, String tipo, List<Opcao> opcoes, int padrao, boolean[] estourou,
+                          Integer min, Integer max) {
         antesDePerguntar.run();
-        final Perguntas.Aberta a = perguntas.abrir(assento, Textos.traduzir(texto), tipo, opcoes, padrao);
+        final Perguntas.Aberta a = perguntas.abrirComFaixa(assento, Textos.traduzir(texto), tipo, opcoes, padrao,
+                min, max);
         try {
             final Comando r = a.esperar(this::acabou);
             if (r instanceof Comando.Resposta resp) {
@@ -511,7 +518,8 @@ public final class GuiPonte extends AbstractGuiGame {
                 opcoes.add(Opcao.simples(concluir, "Concluir (" + escolhidos.size() + " selecionados)"));
             }
             final boolean[] estourou = {false};
-            final int i = perguntar(texto, "pickMany", opcoes, concluir >= 0 ? concluir : 0, estourou);
+            // A faixa efetiva (piso/teto ja cortados pelo numero de itens): o "de N" da mesa.
+            final int i = perguntar(texto, "pickMany", opcoes, concluir >= 0 ? concluir : 0, estourou, piso, teto);
             if (estourou[0]) {
                 return completar(escolhidos, itens, piso);
             }

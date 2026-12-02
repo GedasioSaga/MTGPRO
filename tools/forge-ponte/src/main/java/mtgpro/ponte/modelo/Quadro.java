@@ -60,12 +60,22 @@ public final class Quadro {
      * Pergunta ao assento humano (secao 4.3): vira {@code ServerFrame::Choice}. {@code kind}
      * e informativo ate a Fase 3; {@code defaultIndex} e o que a ponte escolhe sozinha
      * quando {@code timeoutMs} estoura.
+     *
+     * <p>{@code min}/{@code max}: so no {@code pickMany}, quantos itens a resposta pode ter
+     * (a mesa mostra "Escolhidas X de N"). {@code null} quando a ponte nao sabe a faixa, e ai o
+     * campo nem sai no JSON ({@link mtgpro.ponte.Json}): as perguntas de sempre nao mudam.
      */
     public record Ask(String type, long seq, int player, String prompt, String kind,
-                      List<Opcao> options, long timeoutMs, int defaultIndex) implements Pergunta {
+                      List<Opcao> options, long timeoutMs, int defaultIndex, Integer min, Integer max)
+            implements Pergunta {
         public Ask(long seq, int player, String prompt, String kind, List<Opcao> options,
                    long timeoutMs, int defaultIndex) {
-            this("ask", seq, player, prompt, kind, List.copyOf(options), timeoutMs, defaultIndex);
+            this(seq, player, prompt, kind, options, timeoutMs, defaultIndex, null, null);
+        }
+
+        public Ask(long seq, int player, String prompt, String kind, List<Opcao> options,
+                   long timeoutMs, int defaultIndex, Integer min, Integer max) {
+            this("ask", seq, player, prompt, kind, List.copyOf(options), timeoutMs, defaultIndex, min, max);
         }
     }
 

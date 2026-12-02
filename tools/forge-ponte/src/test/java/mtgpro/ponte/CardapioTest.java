@@ -8,6 +8,7 @@ import java.util.List;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
 /**
@@ -17,6 +18,31 @@ import static org.testng.Assert.assertTrue;
  */
 public class CardapioTest {
     private static final Cardapio.Acao NADA = () -> true;
+
+    /** A faixa do pickMany da selecao do Forge, cortada como a do escolherVarios. */
+    @Test
+    public void faixaDaSelecaoCortaNoNumeroDeItens() {
+        final Cardapio c = new Cardapio("p", "pickMany");
+        assertNull(c.min, "sem faixa ate alguem por");
+        c.faixa(1, 3, 5);
+        assertEquals(c.min, Integer.valueOf(1));
+        assertEquals(c.max, Integer.valueOf(3));
+        c.faixa(0, Integer.MAX_VALUE, 4); // "quantos quiser" do Forge: N = os itens que ha
+        assertEquals(c.max, Integer.valueOf(4));
+        assertEquals(c.min, Integer.valueOf(0));
+        c.faixa(6, 9, 4); // piso maior que os itens: cai para o teto
+        assertEquals(c.min, Integer.valueOf(4));
+        assertEquals(c.max, Integer.valueOf(4));
+        c.faixa(-2, -1, 3); // teto negativo = todos (como escolherVarios); piso negativo = 0
+        assertEquals(c.max, Integer.valueOf(3));
+        assertEquals(c.min, Integer.valueOf(0));
+        c.faixa(null, null, 3); // campo do Forge ilegivel: sem faixa, sem numero inventado
+        assertNull(c.min);
+        assertNull(c.max);
+        c.faixa(2, null, 0); // so o piso lido
+        assertEquals(c.min, Integer.valueOf(2));
+        assertNull(c.max);
+    }
 
     /**
      * Defeito 1: "Ficar com a mao" levava as sete cartas em objects; a mesa tira dos botoes

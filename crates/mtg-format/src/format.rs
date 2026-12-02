@@ -75,6 +75,8 @@ impl Format {
 
     /// Máximo de cópias de uma carta que não seja terreno básico.
     /// CR 100.2a para o limite de quatro, CR 903.5b para o singleton.
+    /// Carta que declara o próprio limite no texto ("any number", "up to
+    /// nine") troca este número pelo dela na validação (`copies`).
     pub fn max_copies(self) -> Option<u8> {
         match self {
             Format::Standard | Format::Modern | Format::Pauper => Some(4),

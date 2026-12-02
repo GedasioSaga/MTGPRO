@@ -54,13 +54,23 @@ public final class Perguntas {
 
     /** Abre a pergunta e emite o {@code ask}. {@code padrao} e o indice do padrao seguro. */
     public Aberta abrir(int jogador, String prompt, String tipo, List<Opcao> opcoes, int padrao, Forma... extras) {
+        return abrirComFaixa(jogador, prompt, tipo, opcoes, padrao, null, null, extras);
+    }
+
+    /**
+     * Como {@link #abrir}, com a faixa do escolher-varios ({@code pickMany}): quantos itens a resposta
+     * pode ter, no {@code min}/{@code max} do {@code ask}. {@code null} = a ponte nao sabe, e o campo
+     * nao sai no fio.
+     */
+    public Aberta abrirComFaixa(int jogador, String prompt, String tipo, List<Opcao> opcoes, int padrao,
+                                Integer min, Integer max, Forma... extras) {
         final long seq = seqs.incrementAndGet();
         final Aberta a = new Aberta(seq, jogador, tipo, opcoes, padrao, extras);
         abertas.put(seq, a);
         if (encerradas) {
             a.futuro.complete(null); // ninguem mais responde: nao adianta perguntar
         } else {
-            saida.accept(new Quadro.Ask(seq, jogador, prompt, tipo, opcoes, prazoMs, padrao));
+            saida.accept(new Quadro.Ask(seq, jogador, prompt, tipo, opcoes, prazoMs, padrao, min, max));
         }
         return a;
     }
