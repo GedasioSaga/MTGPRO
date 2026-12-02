@@ -38,7 +38,7 @@ use crate::forge::{self, AssentoForge, LinhaPonte, PedidoForge};
 use crate::human::{LigacaoHumana, Resposta};
 use crate::protocol::{
     ClientMessage, DeckLegality, DeckSummary, EmbeddedCard, Engine, EngineStatus, EnginesResponse,
-    FormatSummary, HealthResponse, Perspective, SeatRequest, ServerFrame,
+    ForgeDecksResponse, FormatSummary, HealthResponse, Perspective, SeatRequest, ServerFrame,
 };
 use crate::protocol::MAX_ITENS_POR_RESPOSTA;
 use crate::sim::{self, MatchRequest, Seat, TableRequest, MAX_SEATS, MIN_SEATS};
@@ -185,6 +185,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/decks", get(decks))
         .route("/api/formats", get(formats))
         .route("/api/engines", get(engines))
+        .route("/api/forge/decks", get(forge_decks))
         .route("/api/art/:name", get(art))
         .route("/ws/match", get(ws_match))
         .with_state(state)
@@ -251,6 +252,22 @@ async fn engines() -> Json<EnginesResponse> {
         }
     });
     Json(EnginesResponse { mtgpro: EngineStatus::pronto(), forge })
+}
+
+/// `GET /api/forge/decks` — os `.dck` do Forge de mesa, para a tela importar
+/// com um botão. Sem parâmetro DE PROPÓSITO: a pasta é decidida pelo servidor
+/// (`decks_forge::resolver_pasta`), nunca pelo pedido. Pasta ausente responde
+/// 200 com lista vazia e `aviso`; ver `decks_forge::ler_decks`.
+///
+/// Em `spawn_blocking` pelo mesmo motivo de `art`: ler do disco direto no
+/// handler travaria uma thread do executor.
+async fn forge_decks() -> Result<Json<ForgeDecksResponse>, ApiFailure> {
+    tokio::task::spawn_blocking(|| {
+        crate::decks_forge::ler_decks_do_forge(|chave| std::env::var_os(chave))
+    })
+    .await
+    .map(Json)
+    .map_err(|err| ApiFailure::Internal(format!("falha ao ler os decks do Forge: {err}")))
 }
 
 // ---------------------------------------------------------------------------

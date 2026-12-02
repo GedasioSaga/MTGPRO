@@ -23,6 +23,7 @@ pub mod human;
 // de `AppState` e das rotas: mantê-los privados num crate de biblioteca dispara
 // `private_interfaces`.
 pub mod catalog;
+mod decks_forge;
 // Público pelo teste de integração `tests/forge_it.rs` (feature `forge-it`),
 // que roda uma partida com a JVM de verdade sem passar pelo WebSocket.
 pub mod forge;

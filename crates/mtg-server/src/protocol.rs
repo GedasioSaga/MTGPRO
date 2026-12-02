@@ -660,6 +660,44 @@ impl EngineStatus {
     }
 }
 
+/// `GET /api/forge/decks`: os `.dck` que o usuário tem no Forge de mesa, para
+/// a tela importar com um botão. Ver `decks_forge`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForgeDecksResponse {
+    /// Caminho absoluto da pasta lida (ou da que se tentou ler).
+    pub pasta: String,
+    /// Ordenados por `grupo` e depois por `arquivo`.
+    pub decks: Vec<ForgeDeckArquivo>,
+    /// Pasta inexistente ou ilegível, ou mais arquivos que o teto de leitura.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aviso: Option<String>,
+    /// Arquivos `.dck` que existem mas não deu para ler, com o motivo.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignorados: Vec<ForgeDeckIgnorado>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForgeDeckArquivo {
+    /// Só o nome do arquivo, com extensão (`Krenko.dck`).
+    pub arquivo: String,
+    /// Subpasta direta de `decks/` (`commander`, `constructed`...); `""` para
+    /// arquivo solto na raiz.
+    pub grupo: String,
+    /// Conteúdo do arquivo; byte fora de UTF-8 vira U+FFFD e o BOM sai.
+    pub texto: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForgeDeckIgnorado {
+    /// Caminho relativo à pasta de decks, com `/` (`commander/Krenko.dck`).
+    pub arquivo: String,
+    /// Pronto para a tela.
+    pub motivo: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeckSummary {
