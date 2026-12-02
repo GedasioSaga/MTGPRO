@@ -217,7 +217,8 @@ final class Partida {
         jogoAtual = jogo;
 
         final ExecutorService exec = Executors.newSingleThreadExecutor(r -> new Thread(r, NOME_DA_THREAD));
-        final Future<?> f = exec.submit(() -> partida.startGame(jogo));
+        final Runnable cenario = cenario(jogo);
+        final Future<?> f = exec.submit(() -> partida.startGame(jogo, cenario));
         String status = "ok";
         try {
             f.get(pedido.prazoPartidaS(), TimeUnit.SECONDS);
@@ -254,6 +255,26 @@ final class Partida {
                 + " linhas=" + fio.linhas() + " bytes=" + fio.bytes());
         System.err.println("[ponte] cobertura: " + cobertura.resumo());
         return "ok".equals(status) ? 0 : 1;
+    }
+
+    /**
+     * O {@code scenario} do {@code start} (so teste e roteiro): o estado de jogo pronto do Forge
+     * ({@code GameState}, o mesmo dos puzzles e do modo dev), aplicado no gancho de inicio — depois
+     * do mulligan, antes do 1o turno, na thread de jogo — como o {@code CSubmenuPuzzleSolve} faz.
+     * {@code null} sem cenario. As chaves {@code human}/{@code ai} sao os assentos 0 e 1
+     * ({@code p0}..{@code p3} na mesa de 3-4); o GameState limpa toda zona, entao o cenario traz o
+     * grimorio de cada um.
+     */
+    private Runnable cenario(Game jogo) {
+        if (pedido.cenario().isEmpty()) {
+            return null;
+        }
+        final forge.game.GameState estado = new forge.game.GameState();
+        estado.parse(pedido.cenario());
+        return () -> {
+            estado.applyToGame(jogo);
+            System.err.println("[ponte] cenario aplicado: " + pedido.cenario().size() + " linhas");
+        };
     }
 
     /**

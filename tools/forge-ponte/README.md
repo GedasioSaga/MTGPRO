@@ -76,6 +76,18 @@ O que a ponte traduz a mais numa mesa de 4:
 Roteiro: `--roteiro roteiros/commander-humano-x-3-ia.jsonl` (humano no assento 1 com Adeliz contra
 3 IAs; exige terreno, conjurar, alvo, atacar e ataque espalhado por mais de um oponente).
 
+## Mana na prioridade e cenário fixo (02/12/2026)
+
+- A prioridade traz `Gerar mana com <carta>: <habilidade>` (a carta em `objects`), como clicar no
+  terreno no Forge de mesa: a mana vai ao pool. Só mana não faz a ponte perguntar (segue sozinha como
+  antes). Habilidade de mana com custo de mana pede o pagamento como qualquer custo.
+- O `payMana` com fonte que não paga por enjoo de invocação diz o motivo no prompt
+  (`(não paga: Leaden Myr entrou neste turno ...)`) e em `mana.unavailable`
+  (`[{label, objects, reason}]`, só presente quando há alguma).
+- `start` aceita `scenario` (só teste): linhas do `GameState` do Forge (`humanbattlefield=...`,
+  `activephase=UPKEEP`...), aplicadas depois do mulligan. `--roteiro roteiros/cascading-cataracts.jsonl`
+  usa isso para o relato do Cascading Cataracts e sai 0 só com as duas Dreadmaws no campo.
+
 ## O fio, stdin (Rust para Java)
 
 | `type` | Campos |

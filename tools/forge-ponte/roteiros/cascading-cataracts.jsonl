@@ -1,0 +1,25 @@
+{"type":"start","format":"constructed","seed":11,"timeoutMs":3000,"matchTimeoutS":300,"seats":[{"name":"Você","human":true,"cards":[{"name":"Island","count":40}]},{"name":"Forge IA","human":false,"aiProfile":"Default","cards":[{"name":"Forest","count":40}]}],"scenario":["turn=3","activeplayer=human","activephase=UPKEEP","humanlife=20","ailife=20","humanbattlefield=Cascading Cataracts;Iron Myr;Gold Myr;Silver Myr;Island;Island;Island;Leaden Myr|SummonSick","humanhand=Colossal Dreadmaw;Colossal Dreadmaw","humanlibrary=Island;Island;Island;Island;Island;Island;Island;Island;Island;Island;Island;Island","aibattlefield=Forest;Forest","aihand=","ailibrary=Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest"]}
+// Bug do relato (Commander, 02/12/2026): com Cascading Cataracts e 3 Myr de mana, o humano nao conseguia
+// usar "{5}, {T}: Add five mana in any combination of colors." Cenario fixo do GameState do Forge (sem
+// sorteio; "scenario" no start, so para teste): verde so sai do Cataracts, entao cada Colossal Dreadmaw
+// ({4}{G}{G}) EXIGE a segunda habilidade dele. Comeca no upkeep do turno 3 (no MAIN1 direto o Forge
+// pula a prioridade do humano: a IA, que comecou, passa e a fase fecha).
+// (a) turno 3: conjurar a 1a Dreadmaw e pagar com o Cataracts DENTRO do pagamento: escolher a habilidade
+//     {5} e pagar o {5} com os 3 Myr e 2 Islands (pagamento aninhado, em outra thread de jogo).
+//     Leaden Myr entrou neste turno: o pagamento tem de dizer por que ele nao paga.
+// (b) turno 5: gerar mana com o Cataracts na PRIORIDADE (pagar o {5}, escolher as 5 cores: tudo verde),
+//     e so depois conjurar a 2a Dreadmaw com o pool.
+// Humano lento de proposito: prazo de 3 s por pergunta e 1 s para cada fonte; os 5 passos do {5}
+// aninhado passam do teto que a thread de fora espera o clique assentar (antes ela perguntava de novo
+// o pagamento aninhado, e a pergunta duplicada saia no fio).
+// Passa quando as duas Dreadmaws estiveram no campo juntas.
+{"require":["conjurar","cataractsNoPagamento","habilidadeDoCombo","motivoIndisponivel","gerarMana","coresDoCombo","campo:Colossal Dreadmaw=2"]}
+{"kind":"mulligan","prefer":["Ficar com a mão"]}
+{"kind":"priority","prefer":["Conjurar Colossal Dreadmaw"],"times":1}
+{"kind":"priority","prefer":["Gerar mana com Cascading Cataracts: {5}","Conjurar Colossal Dreadmaw","Passar"]}
+{"kind":"payMana","prefer":["Pagar com Cascading Cataracts"],"times":1,"mark":"cataractsNoPagamento"}
+{"kind":"pickOne","prefer":["{5}"],"mark":"habilidadeDoCombo"}
+{"kind":"payMana","delayMs":1000,"prefer":["Pagar com Iron Myr","Pagar com Gold Myr","Pagar com Silver Myr","Pagar com Island","Usar {G} do pool","Usar "]}
+{"kind":"divide","prefer":["@dividirEm:{G}"],"mark":"coresDoCombo"}
+{"kind":"attack","prefer":["Atacar com tudo"]}
+{"kind":"*","prefer":["@padrao"]}

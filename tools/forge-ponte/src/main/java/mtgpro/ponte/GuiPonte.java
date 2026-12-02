@@ -84,15 +84,19 @@ public final class GuiPonte extends AbstractGuiGame {
     /** Dividir, reordenar e a videncia/vigilancia num passo so (Fase 3). */
     private final PerguntasRicas ricas;
 
+    /** O ultimo prompt publicado por qualquer Input (os dialogos e o Input sem registro proprio). */
     private volatile String prompt = "";
     private volatile Botoes botoes = Botoes.NENHUM;
-    private final List<CardView> selecionaveis = Collections.synchronizedList(new ArrayList<>());
     /**
-     * O ultimo Input que a ponte respondeu sozinha. Se o MESMO Input continuar aberto depois
-     * disso, a resposta sozinha nao o fechou, e repeti-la seria um laco sem fim: a pergunta
-     * vai ao humano.
+     * Prompt e botoes POR Input: cada Input publica os seus quando esta no topo da fila. Um
+     * pagamento pode abrir outro dentro dele (a fonte "{5}, {T}: Add five mana..." do Cascading
+     * Cataracts paga o proprio custo num InputPayMana aninhado, em outra thread de jogo), e os
+     * campos unicos acima ficavam com os botoes do aninhado quando a thread de fora montava o seu
+     * cardapio (relato de 02/12/2026). Fraco: o Input fechado sai sozinho.
      */
-    private Input respondidoSozinho;
+    private final Map<Input, String> promptPorInput = Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private final Map<Input, Botoes> botoesPorInput = Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private final List<CardView> selecionaveis = Collections.synchronizedList(new ArrayList<>());
     /**
      * A cena em que o humano passou a prioridade por ultimo ({@link Cardapio#cena}). Voltar a
      * MESMA cena (mesmo passo, mesma pilha, mesmo cardapio) passa sozinho: e a memoria
@@ -100,7 +104,7 @@ public final class GuiPonte extends AbstractGuiGame {
      * Shock na mao, o Forge devolvia a prioridade duas vezes no mesmo passo de dano e a mesa
      * perguntava duas vezes a mesma coisa.
      */
-    private String cenaDoUltimoPasse;
+    private volatile String cenaDoUltimoPasse;
     private boolean avisouDesfazer;
 
     GuiPonte(PlayerControllerHuman controlador, Game jogo, Player humano, Assentos assentos,
@@ -128,13 +132,17 @@ public final class GuiPonte extends AbstractGuiGame {
         ativa = this;
     }
 
-    String ultimoPrompt() {
-        final String p = prompt;
+    /** O prompt que {@code inp} publicou; sem registro dele, o ultimo publicado. */
+    String ultimoPrompt(Input inp) {
+        final String doInput = inp == null ? null : promptPorInput.get(inp);
+        final String p = doInput != null ? doInput : prompt;
         return p == null || p.isBlank() ? "Escolha" : p.trim();
     }
 
-    Botoes botoes() {
-        return botoes;
+    /** Os botoes que {@code inp} publicou; sem registro dele, os ultimos publicados. */
+    Botoes botoes(Input inp) {
+        final Botoes doInput = inp == null ? null : botoesPorInput.get(inp);
+        return doInput != null ? doInput : botoes;
     }
 
     List<CardView> selecionaveis() {
@@ -183,6 +191,14 @@ public final class GuiPonte extends AbstractGuiGame {
     @Override
     public void awaitInput(final CountDownLatch feito) throws InterruptedException {
         FThreads.assertExecutedByEdt(false);
+        // O Input desta espera: o InputSyncronizedBase.showAndWait o pos no topo da fila logo antes
+        // de chamar aqui. Esta thread so pergunta por ELE. Outro Input por cima e de outra thread de
+        // jogo (o pagamento aninhado de uma fonte com custo de mana) e quem pergunta e ela; antes, as
+        // duas threads montavam cardapio do mesmo Input do topo.
+        final Input meu = inputAberto();
+        // O Input que esta espera ja respondeu sozinha: se ele continuar aberto, a resposta sozinha
+        // nao o fechou, e repeti-la seria um laco sem fim (a pergunta vai ao humano).
+        boolean respondeuSozinha = false;
         while (feito.getCount() > 0 && !acabou()) {
             // showMessageInitial do Input roda na ponte-edt (InputProxy.update); espera ele publicar
             // prompt, botoes e selecionaveis antes de ler.
@@ -195,6 +211,10 @@ public final class GuiPonte extends AbstractGuiGame {
                 return;
             }
             final Input aberto = inputAberto();
+            if (meu != null && aberto != meu && aberto != null) {
+                feito.await(SEM_PERGUNTA_MS, TimeUnit.MILLISECONDS); // aninhado por cima: e da outra thread
+                continue;
+            }
             if (aberto instanceof InputPassPriority) {
                 semDesfazer();
             }
@@ -206,8 +226,8 @@ public final class GuiPonte extends AbstractGuiGame {
             final boolean armada = paradaArmadaAgora();
             final String cena = "priority".equals(c.tipo) ? cenaAgora(c) : null;
             final boolean jaPassouAqui = !armada && cena != null && cena.equals(cenaDoUltimoPasse);
-            if (aberto != respondidoSozinho && (Cardapio.seguirSozinho(c, armada) || jaPassouAqui)) {
-                respondidoSozinho = aberto;
+            if (!respondeuSozinha && (Cardapio.seguirSozinho(c, armada) || jaPassouAqui)) {
+                respondeuSozinha = true;
                 if (aplicarSozinho(c, feito)) {
                     continue;
                 }
@@ -313,7 +333,9 @@ public final class GuiPonte extends AbstractGuiGame {
      * condicao ({@link Cardapio#assentaQuando}, a fonte do pagamento manual) espera ate ela valer,
      * com o prazo de uma pergunta de teto — no meio pode haver uma pergunta (a cor de uma fonte de
      * varias cores) e o humano tem esse prazo para responder; assincrona sem condicao (pagar
-     * automaticamente) espera ate o Input fechar ou o teto; sincrona, so o assentar curto.
+     * automaticamente) espera ate o Input fechar ou o teto; sincrona, so o assentar curto. Passado o
+     * teto com um pagamento aninhado ainda aberto, o laco de {@link #awaitInput} continua esperando
+     * sem perguntar: o aninhado e de outra thread.
      */
     private void assentar(Cardapio c, int indice, CountDownLatch feito) throws InterruptedException {
         final BooleanSupplier pronto = c.assentaQuando.get(indice);
@@ -330,12 +352,21 @@ public final class GuiPonte extends AbstractGuiGame {
     @Override
     public void showPromptMessage(final PlayerView playerView, final String message, final CardView card) {
         prompt = message;
+        final Input topo = inputAberto();
+        if (topo != null && message != null) {
+            promptPorInput.put(topo, message);
+        }
     }
 
     @Override
     public void updateButtons(final PlayerView owner, final String label1, final String label2,
                               final boolean enable1, final boolean enable2, final boolean focus1) {
-        botoes = new Botoes(label1, label2, enable1, enable2);
+        final Botoes b = new Botoes(label1, label2, enable1, enable2);
+        botoes = b;
+        final Input topo = inputAberto();
+        if (topo != null) {
+            botoesPorInput.put(topo, b);
+        }
     }
 
     @Override
@@ -694,7 +725,14 @@ public final class GuiPonte extends AbstractGuiGame {
         if (abilities.size() == 1) {
             return abilities.get(0);
         }
-        final int i = escolherUm("Qual habilidade de " + rotuloDe(hostCard) + "?", abilities, null, true, 0);
+        // Opcoes SEM a carta em objects: todas seriam a mesma carta (a fonte), e a mesa faz de opcao
+        // com carta um clique nela, nao um botao — as duas habilidades do Cascading Cataracts viravam
+        // um clique so no terreno, sem como escolher "{5}, {T}: Add five mana..." (02/12/2026).
+        final List<String> rotulos = new ArrayList<>();
+        for (SpellAbilityView sav : abilities) {
+            rotulos.add(rotuloDe(sav));
+        }
+        final int i = escolherUm("Qual habilidade de " + rotuloDe(hostCard) + "?", rotulos, s -> s, true, 0);
         return i < 0 ? null : abilities.get(i);
     }
 

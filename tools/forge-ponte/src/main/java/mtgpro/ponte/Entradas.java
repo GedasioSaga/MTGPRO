@@ -127,7 +127,8 @@ final class Entradas {
             return true;
         });
         final Set<String> vistas = new HashSet<>();
-        for (SpellAbility sa : jogaveis()) {
+        final List<SpellAbility> mana = new ArrayList<>();
+        for (SpellAbility sa : jogaveis(mana)) {
             final Card carta = sa.getHostCard();
             final String rotulo = rotuloDeAcao(sa);
             // Quatro Mountains na mao sao uma opcao so, com as quatro em objects (a dobra de
@@ -142,29 +143,45 @@ final class Entradas {
                 c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> inp.selectAbility(sa));
             }
         }
+        // Gerar mana na prioridade, como clicar no terreno no Forge de mesa: a mana vai ao pool e
+        // a prioridade volta. Habilidade de mana com custo de mana ({5}, {T}: do Cascading
+        // Cataracts) pede o pagamento como qualquer custo, na thread de jogo.
+        for (SpellAbility sa : mana) {
+            final Card carta = sa.getHostCard();
+            final String rotulo = "Gerar mana com " + nome(carta) + ": " + curto(sa.toString());
+            if (vistas.add(rotulo + "#" + carta.getId())) {
+                c.soMana.add(c.add(rotulo, List.of((long) carta.getId()), List.of(), () -> inp.selectAbility(sa)));
+            }
+        }
         return c;
     }
 
     /**
-     * O que o humano pode fazer agora, fora habilidade de mana pura (mesma decisao de
-     * {@code human.rs::cardapio_so_mana}). Mesmo criterio do {@code AvailableActions} do Forge:
+     * O que o humano pode fazer agora. Mesmo criterio do {@code AvailableActions} do Forge:
      * jogavel, pagavel e com alvo possivel, avaliado sob um controlador de IA para que custo
-     * com X nao abra pergunta no meio da varredura.
+     * com X nao abra pergunta no meio da varredura. As habilidades de mana ativaveis vao para
+     * {@code mana}, fora da lista devolvida (viram "Gerar mana com X", que nao conta para
+     * perguntar: {@link Cardapio#soMana}).
      */
-    private List<SpellAbility> jogaveis() {
+    private List<SpellAbility> jogaveis(List<SpellAbility> mana) {
         final List<SpellAbility> out = new ArrayList<>();
         humano.runWithController(() -> {
+            final ManaPossivel possivel = manaPossivel();
             for (ZoneType z : ZONAS_DE_ACAO) {
                 for (Card carta : humano.getCardsIn(z)) {
                     for (SpellAbility sa : carta.getAllPossibleAbilities(humano, true)) {
                         if (sa.isManaAbility()) {
+                            if (manaAtivavel(sa, possivel)) {
+                                mana.add(sa);
+                            }
                             continue;
                         }
                         // Custo com X fica de fora do filtro: a conta da IA escolhe o X por conta
                         // propria e recusava Blaze com terra de sobra; o pagamento do Forge decide.
                         final boolean pagavel = sa.getPayCosts() == null || !sa.getPayCosts().hasManaCost()
                                 || sa.getPayCosts().getTotalMana().countX() > 0
-                                || ComputerUtilMana.canPayManaCost(sa, humano, 0, false);
+                                || ComputerUtilMana.canPayManaCost(sa, humano, 0, false)
+                                || possivel.cabe(sa);
                         if (pagavel && ComputerUtilAbility.isFullyTargetable(sa)) {
                             out.add(sa);
                         }
@@ -173,6 +190,64 @@ final class Entradas {
             }
         }, new PlayerControllerAi(jogo, humano, humano.getOriginalLobbyPlayer()));
         return out;
+    }
+
+    /**
+     * Quanta mana o humano ainda faz, por carta, contando o pool. Existe por causa da IA: o
+     * {@code ComputerUtilMana} so enxerga habilidade de mana com custo de mana se for um filtro
+     * simples ({@code getAIPlayableMana} pula "{5}, {T}: Add five mana in any combination of
+     * colors"). Com uma dessas no campo, o "pagavel" da IA escondia a magica que so ela paga
+     * (Colossal Dreadmaw sem fonte verde alem do Cascading Cataracts; relato de 02/12/2026).
+     *
+     * @param porCarta o liquido de cada fonte: o maior "gera menos o que custa" das habilidades
+     *                 dela ativaveis agora (no minimo 0)
+     * @param ignoradaPelaIa alguma habilidade de mana ativavel tem custo de mana
+     */
+    private record ManaPossivel(java.util.Map<Card, Integer> porCarta, int pool, boolean ignoradaPelaIa) {
+        int total(Card sem) {
+            int t = pool;
+            for (java.util.Map.Entry<Card, Integer> e : porCarta.entrySet()) {
+                if (e.getKey() != sem) {
+                    t += e.getValue();
+                }
+            }
+            return t;
+        }
+
+        /** So a quantidade (cor e com o Forge): vale quando a IA nao enxerga uma das fontes. */
+        boolean cabe(SpellAbility sa) {
+            return ignoradaPelaIa && total(null) >= sa.getPayCosts().getTotalMana().getCMC();
+        }
+    }
+
+    private ManaPossivel manaPossivel() {
+        final java.util.Map<Card, Integer> porCarta = new java.util.HashMap<>();
+        boolean ignorada = false;
+        for (ZoneType z : ZONAS_DE_FONTE) {
+            for (Card carta : humano.getCardsIn(z)) {
+                int melhor = -1;
+                for (SpellAbility ma : carta.getManaAbilities()) {
+                    ma.setActivatingPlayer(humano);
+                    if (!ma.canPlay()) {
+                        continue;
+                    }
+                    final int custo = ComputerUtilMana.getGenericCostToActivate(ma);
+                    ignorada |= custo > 0;
+                    melhor = Math.max(melhor, Math.max(0, ma.amountOfManaGenerated(true) - custo));
+                }
+                if (melhor >= 0) {
+                    porCarta.put(carta, melhor);
+                }
+            }
+        }
+        return new ManaPossivel(porCarta, humano.getManaPool().totalMana(), ignorada);
+    }
+
+    /** Ativavel agora; com custo de mana, as OUTRAS fontes (e o pool) cobrem o custo. */
+    private static boolean manaAtivavel(SpellAbility sa, ManaPossivel possivel) {
+        final int custo = sa.getPayCosts() == null || !sa.getPayCosts().hasManaCost()
+                ? 0 : sa.getPayCosts().getTotalMana().getCMC();
+        return custo == 0 || possivel.total(sa.getHostCard()) >= custo;
     }
 
     private String rotuloDeAcao(SpellAbility sa) {
@@ -562,7 +637,7 @@ final class Entradas {
         final SpellAbility sa = Campos.ler(inp, "sa", SpellAbility.class);
         final Card host = sa == null ? null : sa.getHostCard();
         final Long fonte = host == null ? null : (long) host.getId();
-        final Cardapio c = new Cardapio(Textos.alvo(host == null ? null : nome(host), gui.ultimoPrompt()), "targets");
+        final Cardapio c = new Cardapio(Textos.alvo(host == null ? null : nome(host), gui.ultimoPrompt(inp)), "targets");
         final Set<Card> marcados = new HashSet<>();
         if (sa != null) {
             marcados.addAll(sa.getTargets().getTargetCards());
@@ -607,8 +682,11 @@ final class Entradas {
     private Cardapio pagamento(InputPayMana inp) {
         final SpellAbility sa = Campos.ler(inp, "saPaidFor", SpellAbility.class);
         final Card host = sa == null ? null : sa.getHostCard();
-        final Cardapio c = new Cardapio(Textos.pagamento(host == null ? null : nome(host), gui.ultimoPrompt()), "payMana");
-        final GuiPonte.Botoes b = gui.botoes();
+        final ManaCostBeingPaid custo = Campos.ler(inp, "manaCost", ManaCostBeingPaid.class);
+        final List<Pagamento.Indisponivel> indisponiveis = custo == null ? List.of() : fontesComEnjoo();
+        final Cardapio c = new Cardapio(Textos.pagamento(host == null ? null : nome(host), gui.ultimoPrompt(inp))
+                + Textos.fontesIndisponiveis(indisponiveis), "payMana");
+        final GuiPonte.Botoes b = gui.botoes(inp);
         int cancelar = -1;
         Integer auto = null;
         if (b.habilitado1()) {
@@ -619,7 +697,6 @@ final class Entradas {
             c.assincronas.add(auto);
             c.padrao = auto;
         }
-        final ManaCostBeingPaid custo = Campos.ler(inp, "manaCost", ManaCostBeingPaid.class);
         final List<Integer> fontes = custo == null ? List.of() : fontesManuais(c, inp);
         final List<Integer> pool = custo == null ? List.of() : manaFlutuando(c, inp, custo);
         final Integer vida = custo == null ? null : vidaPhyrexiana(c, inp, custo, sa);
@@ -632,7 +709,7 @@ final class Entradas {
         }
         if (custo != null && !c.vazio()) {
             c.detalhe = new Pagamento(custo.toString(false, humano.getManaPool()), auto,
-                    cancelar >= 0 ? cancelar : null, fontes, pool, vida);
+                    cancelar >= 0 ? cancelar : null, fontes, pool, vida, indisponiveis);
             cobertura.traduziu("pagamento manual de mana");
         }
         if (c.vazio()) {
@@ -677,6 +754,29 @@ final class Entradas {
         return out;
     }
 
+    /**
+     * Fontes de mana do humano que o Forge tira da lista em silencio por enjoo de invocacao: a
+     * criatura que entrou neste turno, desvirada, com habilidade de mana que vira ({T}). O
+     * {@code getUsefulManaAbilities} so diz "nao"; sem isto o Myr conjurado no turno sumia do
+     * pagamento sem explicacao (relato de 02/12/2026).
+     */
+    private List<Pagamento.Indisponivel> fontesComEnjoo() {
+        final List<Pagamento.Indisponivel> out = new ArrayList<>();
+        for (Card carta : humano.getCardsIn(ZoneType.Battlefield)) {
+            if (!carta.isUntapped() || !carta.isAbilitySick()) {
+                continue;
+            }
+            for (SpellAbility ma : carta.getManaAbilities()) {
+                if (ma.getPayCosts() != null && ma.getPayCosts().hasTapCost()) {
+                    out.add(new Pagamento.Indisponivel(nome(carta), List.of((long) carta.getId()),
+                            Textos.MOTIVO_ENJOO));
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
     /** Mana ja flutuando que paga parte do custo: uma opcao por cor ("Usar {R} do pool"). */
     private List<Integer> manaFlutuando(Cardapio c, InputPayMana inp, ManaCostBeingPaid custo) {
         final List<Integer> out = new ArrayList<>();
@@ -708,7 +808,7 @@ final class Entradas {
     private Cardapio selecao(InputSelectEntitiesFromList<?> inp) {
         final int max = Campos.inteiro(inp, "max", 1);
         final Collection<?> escolhidas = inp.getSelected();
-        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt()), max > 1 ? "pickMany" : "pickOne");
+        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt(inp)), max > 1 ? "pickMany" : "pickOne");
         for (Object v : inp.getValidChoices()) {
             final boolean ja = escolhidas.contains(v);
             if (v instanceof Card carta) {
@@ -726,13 +826,13 @@ final class Entradas {
     }
 
     private Cardapio confirmacao(InputConfirm inp) {
-        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt()), "confirm");
-        final GuiPonte.Botoes b = gui.botoes();
+        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt(inp)), "confirm");
+        final GuiPonte.Botoes b = gui.botoes(inp);
         botoes(c, inp, Textos.botao(b.rotulo1()), Textos.botao(b.rotulo2()));
         // Comandante indo para cemiterio/exilio (CR 903.9a, acao de estado) ou mao/grimorio
         // (903.9b, substituicao): o padrao seguro e DEVOLVER a zona de comando. O "Nao" de sempre
         // perderia o comandante a um prazo estourado — e e o que a IA do Forge escolhe.
-        if (Textos.perguntaDeZonaDeComando(gui.ultimoPrompt()) && b.habilitado1()) {
+        if (Textos.perguntaDeZonaDeComando(gui.ultimoPrompt(inp)) && b.habilitado1()) {
             c.padrao = 0;
         }
         return c;
@@ -747,14 +847,14 @@ final class Entradas {
         avisarSemTraducao("Input " + nomeDoInput, "o Forge pediu " + nomeDoInput
                 + ", que a ponte traduz so pelo generico (cartas selecionaveis e botoes)");
         final List<CardView> sel = gui.selecionaveis();
-        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt()), sel.isEmpty() ? "confirm" : "pickOne");
+        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt(inp)), sel.isEmpty() ? "confirm" : "pickOne");
         for (CardView cv : sel) {
             final Card carta = jogo.findByView(cv);
             if (carta != null) {
                 c.add(nome(carta), List.of((long) carta.getId()), List.of(), () -> inp.selectCard(carta, null, null));
             }
         }
-        final GuiPonte.Botoes b = gui.botoes();
+        final GuiPonte.Botoes b = gui.botoes(inp);
         botoes(c, inp, Textos.botao(b.rotulo1()), Textos.botao(b.rotulo2()));
         if (c.vazio()) {
             c.padrao = c.add("Continuar", () -> {
@@ -770,7 +870,7 @@ final class Entradas {
      * segundo (Cancelar/Nao) quando existe; senao o primeiro.
      */
     private void botoes(Cardapio c, Input inp, String rotulo1, String rotulo2) {
-        final GuiPonte.Botoes b = gui.botoes();
+        final GuiPonte.Botoes b = gui.botoes(inp);
         int padrao = -1;
         if (b.habilitado1()) {
             padrao = c.add(vazioOu(rotulo1, "OK"), () -> {

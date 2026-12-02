@@ -44,7 +44,12 @@ import java.util.concurrent.LinkedBlockingQueue;
  * com topo e fundo, o 1o item vai ao fundo) e {@code @fonte} (paga com a primeira fonte manual).
  * {@code times} = quantas vezes a regra vale (-1 ou ausente = sempre). Sem
  * regra que case: o padrao seguro da propria pergunta. Uma linha {@code {"require":[...]}}
- * troca o que o roteiro tem de exercitar ({@link #EXIGIDOS} ou {@code kind:<tipo>}).
+ * troca o que o roteiro tem de exercitar ({@link #EXIGIDOS}, {@code kind:<tipo>}, ou
+ * {@code campo:<Nome>=N}: N copias de Nome no campo de alguem ao mesmo tempo, lido do {@code view}).
+ * Extras por regra: {@code "mark":"x"} exercita x quando a regra decide; {@code "delayMs":n} espera
+ * n ms antes de responder (humano lento). {@code @dividirEm:<prefixo>} poe o total inteiro no alvo da
+ * divisao cujo rotulo comeca com o prefixo ({@code @dividirEm:{G}}: as manas de um combo em verde).
+ * O {@code start} pode levar {@code scenario} (o GameState do Forge; ver {@link PedidoDePartida}).
  *
  * <p>Sai 0 se a partida terminou ({@code done} com status ok) E o roteiro exercitou tudo o
  * exigido; 3 se faltou exercitar algo.
@@ -55,7 +60,15 @@ final class Roteiro {
     static final long TETO_DE_PERGUNTAS = 2_000;
     static final List<String> EXIGIDOS = List.of("mulligan", "londres", "terreno", "conjurar", "atacar", "bloquear", "alvo");
 
-    private record Regra(String kind, List<String> prefer, int[] vezes) { }
+    /** {@code marca}: o que a regra exercita quando dispara ({@code "mark"} na linha), ou {@code null}. */
+    private record Regra(String kind, List<String> prefer, int[] vezes, String marca, long esperaMs) { }
+
+    /**
+     * Quanto a regra que decidiu a ultima pergunta manda esperar antes de responder
+     * ({@code "delayMs"}): o humano lento, para a resposta passar do teto que a ponte espera um
+     * clique assentar. So a thread do roteiro le e escreve.
+     */
+    private long esperaDaUltima;
 
     /** Marca de "nao responder" (comparada por identidade). */
     private static final String SILENCIO = new String("@silencio");
@@ -66,6 +79,8 @@ final class Roteiro {
     private final Map<String, Integer> asksPorTipo = new TreeMap<>();
     private final Map<String, Integer> exercitado = new LinkedHashMap<>();
     private final Set<Long> jaRecusadas = new HashSet<>();
+    /** Nome da carta -> o maior numero de copias dela visto no campo de um mesmo assento. */
+    private final Map<String, Integer> noCampo = new ConcurrentHashMap<>();
     private List<String> exigidos = EXIGIDOS;
     private int recusas;
     private int avisos;
@@ -113,6 +128,9 @@ final class Roteiro {
             fim.countDown();
         });
         fio.aoEnviar(q -> {
+            if (q instanceof Quadro.Events ev) {
+                r.contarNoCampo(ev.view());
+            }
             if (q instanceof Quadro.Pergunta || q instanceof Quadro.Rejeitada || q instanceof Quadro.Aviso
                     || q instanceof Quadro.Done || q instanceof Quadro.Erro || q instanceof Quadro.ErroDeBaralho) {
                 r.fila.offer(q);
@@ -134,10 +152,12 @@ final class Roteiro {
         System.err.println("[roteiro] asks por tipo: " + r.asksPorTipo + " recusas=" + r.recusas
                 + " avisos=" + r.avisos + " silencios=" + r.silencios);
         System.err.println("[roteiro] exercitado: " + r.exercitado);
+        System.err.println("[roteiro] no campo (maximo visto): " + r.noCampo);
         final List<String> faltou = new ArrayList<>();
         for (String e : r.exigidos) {
             final boolean ok = e.startsWith("kind:")
                     ? r.asksPorTipo.containsKey(e.substring("kind:".length()))
+                    : e.startsWith("campo:") ? r.viuNoCampo(e.substring("campo:".length()))
                     : r.exercitado.getOrDefault(e, 0) > 0;
             if (!ok) {
                 faltou.add(e);
@@ -161,7 +181,9 @@ final class Roteiro {
             prefer.add(p.getAsString());
         }
         final int vezes = o.has("times") ? o.get("times").getAsInt() : -1;
-        return new Regra(o.has("kind") ? o.get("kind").getAsString() : "*", prefer, new int[] {vezes});
+        return new Regra(o.has("kind") ? o.get("kind").getAsString() : "*", prefer, new int[] {vezes},
+                o.has("mark") ? o.get("mark").getAsString() : null,
+                o.has("delayMs") ? o.get("delayMs").getAsLong() : 0L);
     }
 
     /** O "lado Rust": uma thread que le o fio e responde por linha JSON. */
@@ -190,11 +212,18 @@ final class Roteiro {
                 }
                 final Quadro.Pergunta a = (Quadro.Pergunta) q;
                 perguntas.put(a.seq(), a);
+                if (a instanceof Quadro.AskPagar p && !p.mana().unavailable().isEmpty()) {
+                    exercitar("motivoIndisponivel");
+                }
                 asksPorTipo.merge(a.kind(), 1, Integer::sum);
+                esperaDaUltima = 0;
                 final String linha = decidir(a);
                 if (linha == null) {
                     silencios++;
                 } else {
+                    if (esperaDaUltima > 0) {
+                        Thread.sleep(esperaDaUltima);
+                    }
                     sessao.receber(Comando.ler(linha));
                 }
             }
@@ -218,6 +247,10 @@ final class Roteiro {
                     if (r.vezes()[0] > 0) {
                         r.vezes()[0]--;
                     }
+                    if (r.marca() != null) {
+                        exercitar(r.marca());
+                    }
+                    esperaDaUltima = r.esperaMs();
                     return linha == SILENCIO ? null : linha;
                 }
             }
@@ -227,6 +260,9 @@ final class Roteiro {
     }
 
     private String aplicar(String p, Quadro.Pergunta a) {
+        if (p.startsWith("@dividirEm:")) {
+            return dividirEm(a, p.substring("@dividirEm:".length()));
+        }
         switch (p) {
             case "@primeira":
                 // A primeira que nao desfaz: "Desmarcar X" voltaria a selecao incremental para tras.
@@ -398,6 +434,29 @@ final class Roteiro {
     }
 
     /**
+     * Tudo no alvo cujo rotulo comeca com {@code prefixo} ({@code @dividirEm:{G}}: as 5 manas do
+     * Cascading Cataracts em verde). {@code null} se nenhum alvo casa ou o teto dele nao cabe.
+     */
+    private String dividirEm(Quadro.Pergunta a, String prefixo) {
+        if (!(a instanceof Quadro.AskDividir d)) {
+            return null;
+        }
+        final List<mtgpro.ponte.modelo.Divisao.AlvoDaDivisao> alvos = d.divide().targets();
+        final JsonArray quantias = new JsonArray();
+        boolean casou = false;
+        for (mtgpro.ponte.modelo.Divisao.AlvoDaDivisao alvo : alvos) {
+            final boolean este = !casou && alvo.label().startsWith(prefixo) && alvo.max() >= d.divide().total();
+            casou |= este;
+            quantias.add(este ? d.divide().total() : 0);
+        }
+        if (!casou) {
+            return null;
+        }
+        exercitar("dividirEm");
+        return "{\"type\":\"divide\",\"seq\":" + a.seq() + ",\"amounts\":" + quantias + "}";
+    }
+
+    /**
      * Fase 3, reordenar: a ordem invertida (o padrao e a do Forge). Com topo e fundo, o primeiro
      * item vai para o fundo e o resto fica no topo, invertido.
      */
@@ -448,6 +507,8 @@ final class Roteiro {
                     exercitar("terreno");
                 } else if (l.startsWith("Conjurar ")) {
                     exercitar("conjurar");
+                } else if (l.startsWith("Gerar mana com ")) {
+                    exercitar("gerarMana");
                 }
             }
             case "attack" -> {
@@ -467,6 +528,35 @@ final class Roteiro {
             }
             default -> { }
         }
+    }
+
+    /** Conta as copias de cada carta no campo de cada assento, pelo {@code view} do {@code events}. */
+    private void contarNoCampo(mtgpro.ponte.modelo.Visao v) {
+        if (v == null) {
+            return;
+        }
+        final Map<Long, String> nomes = new java.util.HashMap<>();
+        for (mtgpro.ponte.modelo.CartaVisao c : v.cards) {
+            nomes.put(c.id, c.name);
+        }
+        for (List<Long> campo : v.battlefield) {
+            final Map<String, Integer> conta = new java.util.HashMap<>();
+            for (Long id : campo) {
+                final String n = nomes.get(id);
+                if (n != null) {
+                    conta.merge(n, 1, Integer::sum);
+                }
+            }
+            conta.forEach((n, q) -> noCampo.merge(n, q, Math::max));
+        }
+    }
+
+    /** {@code require} "campo:Nome=N": alguem teve N copias de Nome no campo ao mesmo tempo. */
+    private boolean viuNoCampo(String exigencia) {
+        final int igual = exigencia.lastIndexOf('=');
+        final String nome = igual < 0 ? exigencia : exigencia.substring(0, igual);
+        final int quantas = igual < 0 ? 1 : Integer.parseInt(exigencia.substring(igual + 1).trim());
+        return noCampo.getOrDefault(nome.trim(), 0) >= quantas;
     }
 
     private void exercitar(String o) {

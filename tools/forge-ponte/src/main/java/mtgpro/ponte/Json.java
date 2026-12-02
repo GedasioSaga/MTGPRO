@@ -8,6 +8,7 @@ import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializer;
 import mtgpro.ponte.modelo.Defensor;
 import mtgpro.ponte.modelo.Evento;
+import mtgpro.ponte.modelo.Pagamento;
 import mtgpro.ponte.modelo.Par;
 import mtgpro.ponte.modelo.Resultado;
 
@@ -59,6 +60,23 @@ public final class Json {
                         o.add(c.getName(), ctx.serialize(c.getAccessor().invoke(e)));
                     } catch (ReflectiveOperationException ex) {
                         throw new IllegalStateException("evento sem acesso ao campo " + c.getName(), ex);
+                    }
+                }
+                return o;
+            })
+            // Pagamento: campo a campo, e "unavailable" so quando ha fonte indisponivel — o lado Rust
+            // (PedidoDeMana) ainda nao tem o campo e compara o fixture inteiro na volta.
+            .registerTypeAdapter(Pagamento.class, (JsonSerializer<Pagamento>) (p, t, ctx) -> {
+                JsonObject o = new JsonObject();
+                for (RecordComponent c : Pagamento.class.getRecordComponents()) {
+                    try {
+                        final Object v = c.getAccessor().invoke(p);
+                        if ("unavailable".equals(c.getName()) && ((java.util.List<?>) v).isEmpty()) {
+                            continue;
+                        }
+                        o.add(c.getName(), ctx.serialize(v));
+                    } catch (ReflectiveOperationException ex) {
+                        throw new IllegalStateException("pagamento sem acesso ao campo " + c.getName(), ex);
                     }
                 }
                 return o;

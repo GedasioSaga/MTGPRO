@@ -345,6 +345,25 @@ final class Textos {
         return nomeDaCarta == null || nomeDaCarta.isBlank() ? "Pagar " + custo : "Pagar " + custo + " para " + nomeDaCarta;
     }
 
+    /** Por que uma criatura com habilidade de mana nao paga agora (CR 302.6). */
+    static final String MOTIVO_ENJOO = "entrou neste turno (enjoo de invocação) e ainda não pode virar";
+
+    /**
+     * O que vai no fim da pergunta de pagamento quando ha fonte que nao paga agora: a mesa de hoje
+     * mostra o prompt, e o campo {@code unavailable} do detalhe ainda nao chega a ela. Vazio sem
+     * fonte indisponivel ("Pagar {R} para Shock" continua igual).
+     */
+    static String fontesIndisponiveis(List<mtgpro.ponte.modelo.Pagamento.Indisponivel> fontes) {
+        if (fontes.isEmpty()) {
+            return "";
+        }
+        final List<String> partes = new ArrayList<>();
+        for (mtgpro.ponte.modelo.Pagamento.Indisponivel f : fontes) {
+            partes.add(f.label() + " " + f.reason());
+        }
+        return " (não paga: " + String.join("; ", partes) + ")";
+    }
+
     private static String ultimaLinha(String texto) {
         if (texto == null) {
             return "";

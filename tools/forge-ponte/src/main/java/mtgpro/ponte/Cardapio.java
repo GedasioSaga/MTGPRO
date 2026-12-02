@@ -4,8 +4,10 @@ import mtgpro.ponte.modelo.Opcao;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
@@ -41,6 +43,12 @@ final class Cardapio {
      * inteiro ali seria parar 10 s a cada terreno; a ponte espera ate a condicao valer.
      */
     final Map<Integer, BooleanSupplier> assentaQuando = new HashMap<>();
+    /**
+     * Opcoes "Gerar mana com X" da prioridade. Nao contam para {@link #seguirSozinho}: so mana
+     * nao e motivo para perguntar (a decisao de {@code human.rs::cardapio_so_mana}), mas quando a
+     * pergunta sai elas estao la, como clicar no terreno no Forge de mesa.
+     */
+    final Set<Integer> soMana = new HashSet<>();
 
     Cardapio(String prompt, String tipo) {
         this.prompt = prompt;
@@ -136,7 +144,7 @@ final class Cardapio {
      * para parar naquele passo, e ve a pergunta mesmo sendo so "Passar".
      */
     static boolean seguirSozinho(Cardapio c, boolean paradaArmada) {
-        return c.opcoes.size() <= 1 && !paradaArmada;
+        return c.opcoes.size() - c.soMana.size() <= 1 && !paradaArmada;
     }
 
     /**

@@ -25,7 +25,7 @@ import java.util.function.Predicate;
  * </pre>
  */
 public record PedidoDePartida(String formato, long semente, long prazoRespostaMs, int prazoPartidaS,
-                              String observador, List<Assento> assentos) {
+                              String observador, List<Assento> assentos, List<String> cenario) {
 
     public static final long PRAZO_RESPOSTA_PADRAO_MS = 600_000L;
     public static final int PRAZO_PARTIDA_PADRAO_S = 3_600;
@@ -56,6 +56,13 @@ public record PedidoDePartida(String formato, long semente, long prazoRespostaMs
 
     public PedidoDePartida {
         assentos = List.copyOf(assentos);
+        cenario = cenario == null ? List.of() : List.copyOf(cenario);
+    }
+
+    /** Sem cenario: a partida de sempre, do embaralhar ao fim. */
+    public PedidoDePartida(String formato, long semente, long prazoRespostaMs, int prazoPartidaS,
+                           String observador, List<Assento> assentos) {
+        this(formato, semente, prazoRespostaMs, prazoPartidaS, observador, assentos, List.of());
     }
 
     public boolean comandante() {
@@ -97,7 +104,10 @@ public record PedidoDePartida(String formato, long semente, long prazoRespostaMs
                     linhas(s.get("sideboard")),
                     nomes(s.get("commanders"))));
         }
-        return new PedidoDePartida(formato, semente, prazo, prazoPartida, observador, assentos);
+        // "scenario" (so para teste e roteiro; a mesa nunca manda): linhas do GameState do Forge, o
+        // formato dos puzzles e do modo dev ("humanbattlefield=Forest;Iron Myr", "activephase=MAIN1").
+        // Aplicado depois do mulligan, antes do 1o turno, como o Puzzle faz (Partida#rodar).
+        return new PedidoDePartida(formato, semente, prazo, prazoPartida, observador, assentos, nomes(o.get("scenario")));
     }
 
     /** Problemas de forma (nao de carta): lista vazia = pode montar. */
