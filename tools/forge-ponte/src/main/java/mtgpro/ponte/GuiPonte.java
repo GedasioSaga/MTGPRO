@@ -531,7 +531,12 @@ public final class GuiPonte extends AbstractGuiGame {
     private <T> void revelar(String message, List<T> itens) {
         final List<String> nomes = new ArrayList<>();
         for (T t : itens) {
-            nomes.add(rotuloDe(t));
+            final String rotulo = rotuloDe(t);
+            // Cabecalho de secao do baralho ("=== Main Deck ===") nao e carta: no aviso da IA
+            // sobre o baralho de um bot ele vinha no meio dos nomes.
+            if (!rotulo.startsWith("===")) {
+                nomes.add(rotulo);
+            }
         }
         cobertura.traduziu("revelar->notice");
         avisar(Textos.traduzir(message).replace('\n', ' ') + ": " + String.join(", ", nomes));

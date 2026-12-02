@@ -7,10 +7,12 @@ import forge.card.CardTypeView;
 import forge.card.ColorSet;
 import forge.card.mana.ManaCost;
 import forge.card.mana.ManaCostShard;
+import forge.game.Game;
 import forge.game.GameEntityView;
 import forge.game.GameLogEntry;
 import forge.game.GameOutcome;
 import forge.game.GameView;
+import forge.game.card.Card;
 import forge.game.card.CardView;
 import forge.game.card.CardView.CardStateView;
 import forge.game.card.CounterEnumType;
@@ -124,6 +126,28 @@ public final class Tradutor {
         this.assentos = assentos;
         this.observador = observador;
         this.motivoDe = motivoDe;
+    }
+
+    /**
+     * A carta do modelo por id, para o P/T de antes dos bonus ({@code basePower}): o
+     * {@code CardStateView} so traz o P/T final, e sem a base a mesa nao mostra quanto um
+     * equipamento ou aura deu (relato jogando, 01/12/2026). Sem jogo ligado, a base fica nula.
+     */
+    private IntFunction<int[]> baseDe = id -> null;
+
+    /** Liga o {@link Game} da partida: a partir dai {@code basePower}/{@code baseToughness} saem. */
+    public Tradutor comCartasDe(Game jogo) {
+        return comBase(id -> {
+            final Card carta = jogo.findById(id);
+            // getCurrentPower ja respeita "a base vira X/Y" (CR 613.4b): o resto e bonus.
+            return carta == null ? null : new int[] {carta.getCurrentPower(), carta.getCurrentToughness()};
+        });
+    }
+
+    /** {poder, resistencia} de base por id de carta; {@code null} = nao sei. Aberto para o teste. */
+    Tradutor comBase(IntFunction<int[]> baseDe) {
+        this.baseDe = baseDe;
+        return this;
     }
 
     public Integer prioridade() {
@@ -356,6 +380,13 @@ public final class Tradutor {
             if (criatura) {
                 v.power = e.getPower();
                 v.toughness = e.getToughness();
+                // Base = P/T antes de equipamento, aura, marcador e efeito ate o fim do turno.
+                // De face para baixo fica nula (o 2/2 do morph nao e "bonus").
+                final int[] base = noCampo && !c.isFaceDown() ? baseDe.apply(c.getId()) : null;
+                if (base != null) {
+                    v.basePower = base[0];
+                    v.baseToughness = base[1];
+                }
             }
             if (e.isPlaneswalker()) {
                 v.loyalty = inteiro(e.getLoyalty());

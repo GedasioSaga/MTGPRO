@@ -156,6 +156,9 @@ public class MesaDeQuatroTest {
         // Vistos no roteiro de Commander de 4 (12/10/2026), saindo em ingles.
         assertEquals(Textos.traduzir("AI can't play these cards well from Forge 1's  Deck: === Main Deck ==="),
                 "A IA do Forge não joga bem estas cartas do baralho de Forge 1");
+        // Como chega pelo "revelar" (01/12/2026): sem o ":" — a ponte junta ": " e os nomes depois.
+        assertEquals(Textos.traduzir("AI can't play these cards well from Conclave of Emmara's  Deck"),
+                "A IA do Forge não joga bem estas cartas do baralho de Conclave of Emmara");
         assertEquals(Textos.traduzir("Goblin Grenade (94)\nSelect Goblin to sacrifice (1 left)"),
                 "Goblin Grenade (94)\nEscolha Goblin para sacrificar (falta(m) 1)");
         assertEquals(Textos.alvo("Oblivion Ring", "Oblivion Ring (55) - When this enters...\n\nChoose another target nonland permanent"),

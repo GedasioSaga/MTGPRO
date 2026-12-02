@@ -53,8 +53,9 @@ final class Textos {
             regra("^Apply replacement effect of (.+) to (.+)\\?$", "Aplicar o efeito de substituição de $1 a $2?"),
             regra("^Apply replacement effect of (.+)\\?$", "Aplicar o efeito de substituição de $1?"),
             // Aviso do Forge sobre o baralho de um bot (Match: cartas marcadas RemAIDeck), que chega
-            // ao humano como "revelar"; numa mesa de 4 saia tres vezes em ingles.
-            regra("^AI can't play these cards well from (.+?)'s\\s+Deck:.*$", "A IA do Forge não joga bem estas cartas do baralho de $1"),
+            // ao humano como "revelar"; numa mesa de 4 saia tres vezes em ingles. Pelo "revelar" a
+            // frase chega SEM o ":" (a ponte poe ": " e os nomes depois), por isso o ":" e opcional.
+            regra("^AI can't play these cards well from (.+?)'s\\s+Deck(?::.*)?$", "A IA do Forge não joga bem estas cartas do baralho de $1"),
             // lblDoyouWantShuffleTheLibrary / lblPutCardOnTopOrBottomLibrary
             regra("^Do you want to shuffle the library\\?$", "Quer embaralhar o grimório?"),
             regra("^Put (.+) on the top or bottom of your library\\?$", "Colocar $1 no topo ou no fundo do grimório?"),
@@ -117,7 +118,13 @@ final class Textos {
             regra("^Select target land$", "Escolha o terreno alvo"),
             regra("^Select target permanent$", "Escolha a permanente alvo"),
             regra("^Select target spell$", "Escolha a mágica alvo"),
-            regra("^Select target card in a graveyard$", "Escolha a carta alvo num cemitério"),
+            regra("^(?:Select|Choose) target card in (?:a|any) graveyard$", "Escolha a carta alvo num cemitério"),
+            regra("^(?:Select|Choose) target card in your graveyard$", "Escolha a carta alvo no seu cemitério"),
+            // Reanimate e parentes (relato jogando, 01/12/2026: saiu em ingles).
+            regra("^(?:Select|Choose) target creature card in (?:a|any) graveyard$", "Escolha a carta de criatura alvo num cemitério"),
+            regra("^(?:Select|Choose) target creature card in your graveyard$", "Escolha a carta de criatura alvo no seu cemitério"),
+            regra("^(?:Select|Choose) target creature card in an opponent's graveyard$",
+                    "Escolha a carta de criatura alvo no cemitério de um oponente"),
             regra("^Select target artifact, enchantment, or land$", "Escolha o artefato, encantamento ou terreno alvo"),
             regra("^Choose another target nonland permanent$", "Escolha outra permanente alvo que não seja terreno"));
 

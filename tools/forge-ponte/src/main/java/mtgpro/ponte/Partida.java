@@ -203,7 +203,8 @@ final class Partida {
         final long t0 = System.currentTimeMillis();
         final Game jogo = partida.createGame();
         final Assentos assentos = Assentos.deJogo(jogo, ordem, nomes);
-        final Tradutor tradutor = new Tradutor(assentos, observador(), motivosDaDerrota(jogo, assentos));
+        final Tradutor tradutor = new Tradutor(assentos, observador(), motivosDaDerrota(jogo, assentos))
+                .comCartasDe(jogo);
         final OuvinteDePartida ouvinte = new OuvinteDePartida(tradutor, fio, jogo.getView(), nomes);
         jogo.subscribeToEvents(ouvinte);
         for (String aviso : avisos) {
@@ -229,7 +230,7 @@ final class Partida {
             status = "interrompido";
         } catch (Exception e) {
             status = "erro: " + e.getCause();
-            e.printStackTrace(System.err);
+            Falha.relatar("a thread de jogo morreu", e);
         }
         exec.shutdownNow();
         perguntas.encerrar();

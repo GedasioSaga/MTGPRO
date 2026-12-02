@@ -6,8 +6,8 @@
 {"kind":"payMana","prefer":["Pagar automaticamente"]}
 {"kind":"attack","prefer":["@pares"]}
 {"kind":"block","prefer":["@pares"]}
-{"kind":"divideCombatDamage","prefer":["@dividirErrado"],"times":1}
-{"kind":"divideCombatDamage","prefer":["@dividir"]}
+{"kind":"divideCombatDamage","prefer":["@dividirDanoErrado"],"times":1}
+{"kind":"divideCombatDamage","prefer":["@dividirDano"]}
 {"kind":"confirm","prefer":["@padrao"]}
 {"kind":"pickOne","prefer":["@primeira"]}
 {"kind":"pickMany","prefer":["@padrao"]}

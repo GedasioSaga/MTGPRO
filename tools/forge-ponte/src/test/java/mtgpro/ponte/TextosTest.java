@@ -27,6 +27,18 @@ public class TextosTest {
     }
 
     @Test
+    public void alvoNoCemiterioViraPortugues() {
+        // Reanimate, jogando em 01/12/2026: o corpo da pergunta saiu em ingles.
+        assertEquals(Textos.traduzir("Choose target creature card in a graveyard"),
+                "Escolha a carta de criatura alvo num cemitério");
+        assertEquals(Textos.traduzir("Select target creature card in your graveyard"),
+                "Escolha a carta de criatura alvo no seu cemitério");
+        assertEquals(Textos.traduzir("Choose target creature card in an opponent's graveyard"),
+                "Escolha a carta de criatura alvo no cemitério de um oponente");
+        assertEquals(Textos.traduzir("Select target card in a graveyard"), "Escolha a carta alvo num cemitério");
+    }
+
+    @Test
     public void linhaDesconhecidaSaiEmInglesInteira() {
         assertEquals(Textos.traduzir("Exile target nonland permanent until Banisher Priest leaves."),
                 "Exile target nonland permanent until Banisher Priest leaves.");
