@@ -1,0 +1,234 @@
+/*
+ * Atualização do app de mesa: o cartão "Versão X pronta" e o "Procurar
+ * atualização" do rodapé. Só existem dentro do exe (`AvisoDeAtualizacao.tsx`).
+ *
+ * Sem camada, como `menu.css`: ajusta por cima da base moderna sem
+ * `!important`. Nenhuma cor solta: tudo é `var(--mod-*)`.
+ */
+
+/* --------------------------------------------------------------------------
+ * Cartão
+ * ----------------------------------------------------------------------- */
+
+/*
+ * Canto inferior direito do palco, logo acima do rodapé (44 px): por cima da
+ * vitrine, que é decorativa, e longe da coluna do menu. Aparece raramente
+ * (uma vez por versão), então a entrada pode existir: sobe 8 px e acende em
+ * 220 ms, com a curva forte de saída da base.
+ */
+.menu-atualizacao {
+  position: absolute;
+  right: clamp(16px, 3vw, 40px);
+  bottom: calc(44px + 16px);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(340px, calc(100% - 32px));
+  padding: 16px 18px;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 220ms var(--mod-ease-out),
+    transform 220ms var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Movimento reduzido: só o acender, sem deslocamento. */
+.menu-tela[data-reduzido='true'] .menu-atualizacao {
+  transform: none;
+  transition: opacity 150ms ease;
+
+  @starting-style {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+/* Na ignição do Duelo o menu inteiro se dissolve; o cartão não pode ficar
+   clicável por cima da mesa que monta embaixo. */
+.menu-tela[data-igniting='true'] .menu-atualizacao {
+  pointer-events: none;
+}
+
+.menu-atualizacao__rotulo {
+  margin: 0;
+  color: var(--mod-ciano-texto);
+}
+
+.menu-atualizacao__titulo {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--mod-texto-forte);
+  text-wrap: balance;
+}
+
+/* Notas da release: no máximo 4 linhas; o resto está na página do GitHub. */
+.menu-atualizacao__notas {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mod-texto-suave);
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.menu-atualizacao__acoes {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.menu-atualizacao__estado {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+}
+
+/* --------------------------------------------------------------------------
+ * Barra de progresso
+ * ----------------------------------------------------------------------- */
+
+.menu-atualizacao__progresso {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.menu-atualizacao__trilho {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--mod-raio-pilula);
+  background-color: var(--mod-borda);
+}
+
+/* Anda por `scaleX` a partir da esquerda: só composição. Movimento constante
+   pede `linear`; 120 ms costura os saltos de 1% sem atrasar o número. */
+.menu-atualizacao__preenchido {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--mod-ciano);
+  transform: scaleX(var(--progresso, 0));
+  transform-origin: left center;
+  transition: transform 120ms linear;
+}
+
+/* Sem tamanho anunciado: um trecho de 30% corre o trilho. */
+.menu-atualizacao__trilho[data-indeterminado='true'] .menu-atualizacao__preenchido {
+  right: auto;
+  width: 30%;
+  transform: translateX(-100%);
+  animation: menu-atualizacao-corre 1.1s linear infinite;
+}
+
+@keyframes menu-atualizacao-corre {
+  to {
+    transform: translateX(340%);
+  }
+}
+
+.menu-tela[data-reduzido='true'] .menu-atualizacao__trilho[data-indeterminado='true'] .menu-atualizacao__preenchido {
+  width: 100%;
+  opacity: 0.45;
+  transform: none;
+  animation: none;
+}
+
+/* --------------------------------------------------------------------------
+ * Rodapé: "Procurar atualização"
+ * ----------------------------------------------------------------------- */
+
+.menu-atualizacao__procurar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.menu-atualizacao__resposta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--mod-texto-suave);
+}
+
+.menu-atualizacao__resposta:empty {
+  display: none;
+}
+
+.menu-atualizacao__resposta[data-aviso='true'] {
+  color: var(--mod-derrota-texto);
+}
+
+/* Ação de texto do tamanho do rodapé (12 px), com alvo de 32 px de altura. */
+.menu-atualizacao__botao {
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--mod-raio-botao);
+  background-color: transparent;
+  font: inherit;
+  font-weight: 500;
+  color: var(--mod-ciano-texto);
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.menu-atualizacao__botao:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.menu-atualizacao__botao:disabled {
+  cursor: default;
+  color: var(--mod-texto-apoio);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .menu-atualizacao__botao:hover:not(:disabled) {
+    background-color: var(--mod-ciano-fundo);
+  }
+}
+
+/* Abaixo de 1180 px o `menu.css` esconde a assinatura do rodapé; o botão de
+   atualizar, que mora no mesmo lugar dentro do exe, continua. */
+@media (max-width: 1180px) {
+  .menu-rodape__marca.menu-rodape__marca--atualizacao {
+    display: flex;
+    flex: none;
+    justify-content: flex-end;
+  }
+}
+
+/* Janela estreita: o cartão ocupa a largura toda, acima do rodapé. */
+@media (max-width: 880px) {
+  .menu-atualizacao {
+    right: 16px;
+    left: 16px;
+    width: auto;
+  }
+}
+
+@media (forced-colors: active) {
+  .menu-atualizacao__preenchido {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}

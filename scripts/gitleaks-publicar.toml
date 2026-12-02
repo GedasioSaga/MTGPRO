@@ -1,0 +1,19 @@
+# Regras do gitleaks para a guarda do publicar-versao.cjs: as padrão, menos
+# dois falsos positivos medidos em 02/12/2026 (490 achados, todos destes dois
+# tipos). Cada exceção casa o TRECHO achado inteiro, nunca um arquivo: uma
+# chave de verdade no mesmo arquivo continua bloqueando.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Falsos positivos conhecidos do MTGPRO"
+regexTarget = "match"
+regexes = [
+  # Parâmetro de script do Forge (`API:DealDamage/DividedAsYouChoose`,
+  # `API:Pump/ConditionPresent2`): nome em letras, barra, nome em letras com
+  # no máximo um dígito no fim — uma chave de API de verdade não tem essa forma.
+  '''^API:\s*[A-Za-z]+(/[A-Za-z]+[0-9]?)?["`\t]?$''',
+  # A chave de exemplo da RFC 6455 ("the sample nonce"), usada nos testes do handshake.
+  '''Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==''',
+]

@@ -27,8 +27,18 @@ use std::time::{Duration, Instant};
 
 use super::fio::{InfoReady, QuadroPonte};
 
-/// Caminho do executável do Java. Sem ela: `JAVA_HOME`, depois o `PATH`.
+/// Caminho do executável do Java. Sem ela: `JAVA_HOME`, o `PATH` e, por
+/// último, os JDK 17 das pastas de instalação padrão ([`PASTAS_DE_JDK`]).
 pub const ENV_JAVA: &str = "MTG_JAVA";
+/// Menor versão do Java em que o Forge roda.
+pub const JAVA_MINIMO: u32 = 17;
+/// Onde os instaladores do JDK costumam pôr o Java, dentro de `%ProgramFiles%`.
+/// Último recurso: o JDK 17 pode estar instalado sem que nada aponte para ele
+/// (um `JAVA_HOME` de sistema num Java 8 é o caso real que motivou isto), e o
+/// app instalado não tem PowerShell para alguém definir variável antes.
+const PASTAS_DE_JDK: [&str; 2] = ["Java", "Eclipse Adoptium"];
+/// Prefixo das pastas de JDK aceitas em [`PASTAS_DE_JDK`].
+const PREFIXO_DO_JDK: &str = "jdk-17";
 /// Caminho do `forge-ponte.jar`.
 pub const ENV_JAR: &str = "MTG_FORGE_JAR";
 /// Pasta `forge-gui` do clone do Forge (a que tem `res/cardsfolder`).
@@ -160,9 +170,14 @@ impl ConfigForge {
     /// `raiz`, e com o Java trocado pelo executável de verdade por trás de
     /// um lançador ([`java_de_verdade`]). Roda o Java uma vez (~0,2 s) na
     /// primeira chamada; as seguintes saem do cache.
+    ///
+    /// O Java é o primeiro candidato ([`candidatos_de_java`]) que roda e é
+    /// [`JAVA_MINIMO`] ou mais novo; um `JAVA_HOME` velho não esconde o JDK 17
+    /// instalado na pasta padrão.
     pub fn do_ambiente_em(raiz: &Path) -> Result<ConfigForge, String> {
-        let mut cfg = ConfigForge::resolver(|chave| std::env::var_os(chave), raiz)?;
-        cfg.java = java_de_verdade(&cfg.java)?;
+        let env = |chave: &str| std::env::var_os(chave);
+        let mut cfg = ConfigForge::resolver(env, raiz)?;
+        cfg.java = escolher_java(&candidatos_de_java(&env)?, inspecionar_java)?;
         Ok(cfg)
     }
 
@@ -211,34 +226,99 @@ fn nome_do_java() -> &'static str {
     }
 }
 
+/// O primeiro candidato, sem rodar nada: é o Java de [`ConfigForge::resolver`].
 fn localizar_java(env: &impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
+    candidatos_de_java(env)?.into_iter().next().ok_or_else(java_nao_encontrado)
+}
+
+fn java_nao_encontrado() -> String {
+    format!("Java não encontrado: instale o JDK {JAVA_MINIMO}, ou defina {ENV_JAVA} ou JAVA_HOME")
+}
+
+/// Os `java` que existem, na ordem de preferência: `MTG_JAVA` (sozinho — quem
+/// escolheu, escolheu), `JAVA_HOME`, `PATH` e os `jdk-17*` de
+/// `%ProgramFiles%\Java` e `%ProgramFiles%\Eclipse Adoptium`, o mais novo
+/// primeiro. Nenhum: o motivo pronto para a tela.
+fn candidatos_de_java(env: &impl Fn(&str) -> Option<OsString>) -> Result<Vec<PathBuf>, String> {
     if let Some(valor) = nao_vazio(env(ENV_JAVA)) {
         let caminho = PathBuf::from(valor);
         return if caminho.is_file() {
-            Ok(caminho)
+            Ok(vec![caminho])
         } else {
             Err(format!("{ENV_JAVA} aponta para {}, que não existe", caminho.display()))
         };
     }
+    let mut achados: Vec<PathBuf> = Vec::new();
     if let Some(home) = nao_vazio(env("JAVA_HOME")) {
-        let caminho = PathBuf::from(home).join("bin").join(nome_do_java());
-        if caminho.is_file() {
-            return Ok(caminho);
+        achados.push(PathBuf::from(home).join("bin").join(nome_do_java()));
+    }
+    if let Some(path) = nao_vazio(env("PATH")) {
+        achados.extend(std::env::split_paths(&path).map(|dir| dir.join(nome_do_java())).find(|p| p.is_file()));
+    }
+    if let Some(programas) = nao_vazio(env("ProgramFiles")) {
+        achados.extend(jdks_instalados(Path::new(&programas)));
+    }
+    let mut vistos = std::collections::HashSet::new();
+    achados.retain(|p| p.is_file() && vistos.insert(p.clone()));
+    if achados.is_empty() {
+        Err(java_nao_encontrado())
+    } else {
+        Ok(achados)
+    }
+}
+
+/// `bin/java` de cada `jdk-17*` nas [`PASTAS_DE_JDK`], em ordem decrescente
+/// de nome (só para ser determinístico: qualquer 17 serve).
+fn jdks_instalados(programas: &Path) -> Vec<PathBuf> {
+    let mut achados = Vec::new();
+    for pasta in PASTAS_DE_JDK {
+        let Ok(entradas) = std::fs::read_dir(programas.join(pasta)) else { continue };
+        let mut nomes: Vec<PathBuf> = entradas
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(PREFIXO_DO_JDK))
+            .map(|e| e.path().join("bin").join(nome_do_java()))
+            .collect();
+        nomes.sort_by(|a, b| b.cmp(a));
+        achados.extend(nomes);
+    }
+    achados
+}
+
+/// O que rodar um `java` revelou: o executável de verdade e a versão.
+#[derive(Debug, Clone)]
+struct JavaAchado {
+    real: PathBuf,
+    /// `None` quando a saída não disse; aí o Java é aceito, como antes.
+    versao: Option<u32>,
+}
+
+/// O primeiro candidato que roda e tem [`JAVA_MINIMO`] ou mais. `inspecionar`
+/// é injetável para teste; em produção é [`inspecionar_java`].
+fn escolher_java(
+    candidatos: &[PathBuf],
+    inspecionar: impl Fn(&Path) -> Result<JavaAchado, String>,
+) -> Result<PathBuf, String> {
+    let mut recusados = Vec::new();
+    for candidato in candidatos {
+        match inspecionar(candidato) {
+            Ok(JavaAchado { versao: Some(v), .. }) if v < JAVA_MINIMO => {
+                recusados.push(format!("Java {v} em {}", candidato.display()));
+            }
+            Ok(achado) => return Ok(achado.real),
+            Err(motivo) => recusados.push(motivo),
         }
     }
-    nao_vazio(env("PATH"))
-        .and_then(|path| {
-            std::env::split_paths(&path).map(|dir| dir.join(nome_do_java())).find(|p| p.is_file())
-        })
-        .ok_or_else(|| {
-            format!("Java não encontrado: instale o JDK 17, ou defina {ENV_JAVA} ou JAVA_HOME")
-        })
+    Err(format!(
+        "Java {JAVA_MINIMO} ou mais novo não encontrado ({}): instale o JDK {JAVA_MINIMO}, \
+         ou defina {ENV_JAVA} ou JAVA_HOME",
+        recusados.join("; ")
+    ))
 }
 
 /// Já resolvidos nesta execução do servidor: lançador -> java de verdade.
 /// Só sucesso entra: um Java que não rodou pode ser instalado com o servidor
 /// no ar, e o erro guardado diria "indisponível" até reiniciar.
-static JAVA_REAL: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+static JAVA_REAL: OnceLock<Mutex<HashMap<PathBuf, JavaAchado>>> = OnceLock::new();
 
 /// O `java.exe` de verdade por trás de `java`.
 ///
@@ -253,9 +333,14 @@ static JAVA_REAL: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
 /// Também é a prova de que o Java roda: `Err` vira o motivo no
 /// `/api/engines`, em vez de a falha só aparecer no `start`.
 pub fn java_de_verdade(java: &Path) -> Result<PathBuf, String> {
+    inspecionar_java(java).map(|achado| achado.real)
+}
+
+/// [`java_de_verdade`] com a versão que a própria JVM declarou.
+fn inspecionar_java(java: &Path) -> Result<JavaAchado, String> {
     let cache = JAVA_REAL.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(real) = cache.lock().ok().and_then(|c| c.get(java).cloned()) {
-        return Ok(real);
+    if let Some(achado) = cache.lock().ok().and_then(|c| c.get(java).cloned()) {
+        return Ok(achado);
     }
     let mut cmd = Command::new(java);
     cmd.args(["-XshowSettings:properties", "-version"]);
@@ -277,10 +362,19 @@ pub fn java_de_verdade(java: &Path) -> Result<PathBuf, String> {
         .map(|home| home.join("bin").join(nome_do_java()))
         .filter(|p| p.is_file())
         .unwrap_or_else(|| java.to_path_buf());
+    let achado = JavaAchado { real, versao: versao_da_saida(&texto) };
     if let Ok(mut c) = cache.lock() {
-        c.insert(java.to_path_buf(), real.clone());
+        c.insert(java.to_path_buf(), achado.clone());
     }
-    Ok(real)
+    Ok(achado)
+}
+
+/// A versão principal em `java.specification.version` (`17`; `1.8` vira 8).
+fn versao_da_saida(texto: &str) -> Option<u32> {
+    let valor = texto.lines().find_map(|l| l.trim().strip_prefix("java.specification.version = "))?.trim();
+    let valor = valor.strip_prefix("1.").unwrap_or(valor);
+    let digitos: String = valor.chars().take_while(char::is_ascii_digit).collect();
+    digitos.parse().ok()
 }
 
 /// Roda `cmd` até o fim, com prazo. `Ok(None)`: estourou, e o processo (com
@@ -935,6 +1029,68 @@ mod tests {
         let saida = "Property settings:\r\n    file.encoding = Cp1252\r\n    java.home = C:\\Program Files\\Java\\jdk-17\r\n    java.vendor = Oracle\r\n";
         assert_eq!(java_home_da_saida(saida), Some(PathBuf::from("C:\\Program Files\\Java\\jdk-17")));
         assert_eq!(java_home_da_saida("java version \"17\"\n"), None);
+    }
+
+    #[test]
+    fn versao_sai_da_especificacao_do_show_settings() {
+        let saida = "Property settings:\r\n    java.specification.version = 17\r\n    java.version = 17.0.12\r\n";
+        assert_eq!(versao_da_saida(saida), Some(17));
+        assert_eq!(versao_da_saida("    java.specification.version = 1.8\n"), Some(8));
+        assert_eq!(versao_da_saida("    java.specification.version = 21\n"), Some(21));
+        assert_eq!(versao_da_saida("java version \"17\"\n"), None);
+    }
+
+    /// O `JAVA_HOME` de sistema num Java 8 e o JDK 17 instalado na pasta
+    /// padrão, sem nada apontando para ele: o 17 entra como candidato.
+    #[test]
+    fn jdk_17_da_pasta_padrao_entra_depois_de_java_home_e_path() {
+        let t = Temp::nova("jdks");
+        let java8 = t.arquivo(&format!("jre8/bin/{}", nome_do_java()), "");
+        let oracle = t.arquivo(&format!("pf/Java/jdk-17.0.12/bin/{}", nome_do_java()), "");
+        t.arquivo(&format!("pf/Java/jdk1.8.0_401/bin/{}", nome_do_java()), "");
+        t.arquivo(&format!("pf/Java/jdk-21/bin/{}", nome_do_java()), "");
+        let adoptium = t.arquivo(&format!("pf/Eclipse Adoptium/jdk-17.0.9.9-hotspot/bin/{}", nome_do_java()), "");
+        std::fs::create_dir_all(t.0.join("pf/Java/jdk-17-sem-bin")).unwrap();
+        let jre8 = t.0.join("jre8");
+        let pf = t.0.join("pf");
+
+        let candidatos = candidatos_de_java(&env_de(&[("JAVA_HOME", &jre8), ("ProgramFiles", &pf)])).unwrap();
+        assert_eq!(candidatos, vec![java8.clone(), oracle.clone(), adoptium.clone()]);
+
+        // O mesmo java por dois caminhos entra uma vez só.
+        let bin8 = java8.parent().unwrap().to_path_buf();
+        let candidatos =
+            candidatos_de_java(&env_de(&[("JAVA_HOME", &jre8), ("PATH", &bin8), ("ProgramFiles", &pf)])).unwrap();
+        assert_eq!(candidatos, vec![java8.clone(), oracle.clone(), adoptium]);
+
+        // MTG_JAVA é escolha explícita: nada mais entra.
+        let so = candidatos_de_java(&env_de(&[(ENV_JAVA, &java8), ("ProgramFiles", &pf)])).unwrap();
+        assert_eq!(so, vec![java8]);
+    }
+
+    #[test]
+    fn escolhe_o_primeiro_java_17_e_explica_os_velhos() {
+        let velho = PathBuf::from("velho/java");
+        let quebrado = PathBuf::from("quebrado/java");
+        let novo = PathBuf::from("novo/java");
+        let inspecionar = |p: &Path| -> Result<JavaAchado, String> {
+            match p.to_str().unwrap() {
+                "velho/java" => Ok(JavaAchado { real: p.to_path_buf(), versao: Some(8) }),
+                "quebrado/java" => Err("o Java em quebrado/java não roda".to_string()),
+                _ => Ok(JavaAchado { real: PathBuf::from("real/java"), versao: Some(17) }),
+            }
+        };
+        let escolhido = escolher_java(&[velho.clone(), quebrado.clone(), novo], inspecionar).unwrap();
+        assert_eq!(escolhido, PathBuf::from("real/java"), "o executável de verdade, não o lançador");
+
+        let motivo = escolher_java(&[velho, quebrado], inspecionar).unwrap_err();
+        assert!(motivo.contains("Java 17 ou mais novo não encontrado"), "{motivo}");
+        assert!(motivo.contains("Java 8 em velho"), "{motivo}");
+        assert!(motivo.contains("não roda"), "{motivo}");
+
+        // Versão desconhecida é aceita, como sempre foi.
+        let sem_versao = |p: &Path| Ok(JavaAchado { real: p.to_path_buf(), versao: None });
+        assert_eq!(escolher_java(&[PathBuf::from("x/java")], sem_versao).unwrap(), PathBuf::from("x/java"));
     }
 
     /// Um "java" que não é executável: o motivo diz que o Java não roda, e o

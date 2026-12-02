@@ -14,9 +14,110 @@ cd web && npm run dev                   # http://localhost:5173, com proxy para 
 cd web && npm run build                 # precisa existir web/dist
 cd web/src-tauri && cargo run
 
-# Instalador Windows (.exe NSIS)
-cd web && npx tauri build
+# Instalador Windows (.exe NSIS), assinado para o updater
+node scripts/publicar-versao.cjs --sem-jar   # ou sem --sem-jar para refazer o forge-ponte.jar
 ```
+
+`npx tauri build` direto também gera o instalador, mas sem
+`TAURI_SIGNING_PRIVATE_KEY` o `createUpdaterArtifacts` falha: use o script.
+
+## Instalador
+
+NSIS **por usuário** (`installMode: currentUser`): instala em
+`%LOCALAPPDATA%\MTGPRO`, sem pedir administrador. A tela final do instalador
+traz "Criar atalho na Área de Trabalho" marcado (mecanismo padrão do NSIS do
+Tauri, que usa a pasta Área de Trabalho do Windows, inclusive a redirecionada
+para o OneDrive). Nas atualizações em modo `passive` o atalho é mantido.
+
+O que vai junto, por `bundle.resources`:
+
+| No repositório | No app instalado | Para quê |
+|---|---|---|
+| `web/dist` | `web-dist/` | a interface |
+| `tools/forge-ponte/target/forge-ponte.jar` | `forge/forge-ponte.jar` | a ponte do Forge; o app define `MTG_FORGE_JAR` |
+| `data/catalog.db` | `dados/catalog.db` | o catálogo do Scryfall (modelo da cópia de trabalho) |
+
+O jar e o banco passam antes por `web/src-tauri/target/recursos/` (é de lá que
+o `bundle.resources` lê). Motivo: com o `mtg-server` rodando, o `makensis` não
+consegue abrir o `data/catalog.db` ("failed opening file"), e copiar o arquivo
+não basta porque ele é WAL (as últimas escritas moram no `-wal`). O script tira
+uma foto consistente com `VACUUM INTO` numa conexão só de leitura (`node:sqlite`,
+Node 22.13+), confere com `integrity_check` e copia o jar. Por isso
+`cargo build`/`cargo run` em `web/src-tauri` pede essa pasta: rode o script
+uma vez antes.
+
+O que **não** vai: o Java e os assets do Forge (`forge-gui`, centenas de MB).
+O app procura os assets pelo padrão de sempre (`MTG_FORGE_ASSETS`,
+`MTG_FORGE_DIR\forge-gui`, `%LOCALAPPDATA%\mtgpro\forge\forge-gui`). O Java é o
+primeiro, nesta ordem, que roda e é 17 ou mais novo: `MTG_JAVA` (sozinho),
+`JAVA_HOME`, `PATH`, e os `jdk-17*` de `C:\Program Files\Java` e
+`C:\Program Files\Eclipse Adoptium` — um `JAVA_HOME` de sistema num Java 8 não
+esconde o JDK 17 instalado. Faltando qualquer peça, o lobby mostra o Forge
+indisponível com o motivo (`GET /api/engines`), por exemplo "Java 17 ou mais
+novo não encontrado (Java 8 em ...)" ou "clone do Forge não encontrado
+(procurei ...)".
+
+## Atualização automática
+
+O app procura versão nova **ao abrir** (em silêncio) e pelo botão **Procurar
+atualização** no rodapé do menu. Achando, o menu mostra "Versão X pronta" com
+**Atualizar agora** / **Depois**. Fora do exe (navegador, `npm run dev`) nada
+disso aparece.
+
+- Endpoint: `https://github.com/GedasioSaga/MTGPRO/releases/latest/download/latest.json`
+  (`plugins.updater` em `tauri.conf.json`). Release sem `latest.json`, ou rascunho,
+  deixa os apps em silêncio: não quebram, só não atualizam.
+- O pacote só é aceito se a assinatura bater com a `pubkey` do `tauri.conf.json`.
+  A chave privada mora em `%USERPROFILE%\.tauri\mtgpro.key` (sem senha), **fora
+  do repo**. Perder a chave = nenhum app instalado aceita mais atualização
+  (reinstalação manual). Guarde uma cópia de segurança.
+- **Nunca no meio de uma partida.** Baixar e instalar são dois passos: o
+  download corre enquanto a pessoa mexe no menu; instalar (que fecha o app) só
+  acontece com o menu na tela. Se a pessoa entrar num Duelo durante o download,
+  a versão fica baixada e o aviso "Versão X baixada — Instalar agora" volta
+  quando o menu voltar.
+- O instalador roda em modo `passive` (só a barra de progresso) e reabre o app.
+
+### Por que a página não fala com o plugin direto
+
+A janela carrega `http://127.0.0.1:<porta>`, que para o Tauri é conteúdo
+**remoto**. Em vez de dar à página as permissões do plugin `updater` numa
+capability `remote` para `http://127.0.0.1:*` (qualquer porta do loopback, com
+as opções que o JS do plugin aceita — inclusive `allowDowngrades`), o app expõe
+**três comandos próprios** (`web/src-tauri/src/atualizacao.rs`):
+`atualizacao_procurar`, `atualizacao_baixar`, `atualizacao_instalar`, sem
+parâmetro nenhum vindo da página além do canal de progresso. A capability é
+criada em tempo de execução (`app.add_capability`) para a **porta exata** desta
+execução e só para a janela `main`. Os comandos ainda recusam outra janela.
+O lado web está em `web/src/atualizacao/` (lógica pura testada com
+`node --experimental-strip-types --test web/src/atualizacao/logica.test.ts`) e
+`web/src/components/menu/` (aviso e botão).
+
+### Publicar uma versão
+
+O repo é público: cada envio é decisão do usuário, versão a versão.
+
+1. Suba a versão em `web/src-tauri/tauri.conf.json` **e** em
+   `web/src-tauri/Cargo.toml` (as duas iguais). Commit e `git push`.
+2. Escreva as notas (o que muda para quem joga) num arquivo, por exemplo
+   `notas-0.3.0.md` fora do repo.
+3. Rascunho (builda, confere a assinatura, roda a guarda do repo público e
+   cria a release como **rascunho**, invisível para os apps):
+   `node scripts/publicar-versao.cjs --rascunho --notas notas-0.3.0.md`
+4. Confira o rascunho no GitHub (Releases). Se quiser, baixe o setup dele e
+   teste numa máquina.
+5. Publicar (não builda; confere que o rascunho tem setup, `.sig` e
+   `latest.json` desta versão e o marca como "latest"):
+   `node scripts/publicar-versao.cjs --publicar`
+
+A guarda do repo público (passo 3) recusa: arquivo rastreado com nome de
+segredo (`.env`, `.key`, `.pem`, `.pfx`, `.p12`, `.dpapi`), conteúdo de chave
+privada do `tauri signer` rastreado, e achado do `gitleaks` nos commits desde
+a última tag (regras padrão menos dois falsos positivos medidos, em
+`scripts/gitleaks-publicar.toml`: a sintaxe `API:Nome/Param` dos scripts do
+Forge e a chave de exemplo da RFC 6455 nos testes do WebSocket). Para rodar só
+a guarda, sem buildar nem enviar nada:
+`node -e "require('./scripts/publicar-versao.cjs').conferirRepoPublico()"`.
 
 ## O desenho, e por que este e não o outro
 
@@ -85,13 +186,23 @@ vez, e não no caminho de quem mexe no motor.
 
 ## Banco do Scryfall
 
-`data/catalog.db` tem 84 MB e **não** vai no instalador: é dado de terceiro que
-muda todo dia. Sem ele o app roda com o catálogo curado em Lua (embutido no
-binário por `mtg-cards`) e a legalidade cai para `CatalogLegality`, que valida
-tamanho, cópias, singleton, identidade de cor e raridade, mas **não banimento** —
-o mesmo degrade que `mtg-server` já faz hoje, documentado em `AppState::violations`.
+Desde a 0.2.0, `data/catalog.db` (~163 MB) **vai** no instalador, como
+`dados/catalog.db`: o app instalado precisa jogar sem o repositório. Ordem de
+busca: `MTG_DB_PATH` → banco embutido → `data/catalog.db` do repositório →
+`%APPDATA%\com.mtgpro.desktop\catalog.db`.
 
-Para apontar o app para um banco existente, use `MTG_DB_PATH`.
+O banco embutido **não** é aberto na pasta de instalação. Ele é o modelo de uma
+cópia de trabalho em `%LOCALAPPDATA%\com.mtgpro.desktop\catalog.db`
+(`web/src-tauri/src/recursos.rs`), refeita quando a versão do app ou o arquivo
+embutido mudam. Motivo: o banco é WAL e o servidor escreve nele ao subir; o
+updater encerra o app com `process::exit`, sem fechar o SQLite, e um `-wal`
+velho ao lado de um `.db` novo trocado pelo instalador seria aplicado em cima
+dele. A cópia apaga o `-wal`/`-shm` do banco anterior antes de entrar.
+
+Sem banco nenhum o app roda com o catálogo curado em Lua (embutido no binário
+por `mtg-cards`) e a legalidade cai para `CatalogLegality`, que valida tamanho,
+cópias, singleton, identidade de cor e raridade, mas **não banimento** — o
+mesmo degrade que `mtg-server` já faz hoje, documentado em `AppState::violations`.
 
 ## Ícone
 

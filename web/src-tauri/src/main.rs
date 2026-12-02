@@ -16,6 +16,9 @@
 // porque é onde o log do servidor aparece.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod atualizacao;
+mod recursos;
+
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
@@ -32,12 +35,25 @@ const PREFERRED_PORT: u16 = 8787;
 /// Casa com a chave `bundle.resources` de `tauri.conf.json`.
 const BUNDLED_WEB_DIR: &str = "web-dist";
 
+// Ponto de entrada: se o runtime do Tauri não sobe, não há o que recuperar,
+// então abortar com mensagem é o comportamento correto.
+#[allow(clippy::expect_used)]
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .init();
 
     tauri::Builder::default()
+        // Atualização pelo GitHub: o plugin só aceita pacote assinado pela
+        // chave cuja metade pública está em tauri.conf.json. Quem decide
+        // QUANDO é a tela do menu, pelos comandos de `atualizacao.rs`.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(atualizacao::EstadoDaAtualizacao::default())
+        .invoke_handler(tauri::generate_handler![
+            atualizacao::atualizacao_procurar,
+            atualizacao::atualizacao_baixar,
+            atualizacao::atualizacao_instalar
+        ])
         .setup(|app| {
             let dist = resolve_web_dist(app.handle());
             match &dist {
@@ -55,6 +71,7 @@ fn main() {
             }
 
             resolve_catalog_db(app.handle());
+            recursos::apontar_jar_do_forge(app.handle());
 
             let state = mtg_server::load_state()?;
             tracing::info!(
@@ -77,11 +94,14 @@ fn main() {
                 }
             });
 
-            let url = format!("http://127.0.0.1:{port}")
-                .parse()
-                .expect("URL de loopback é sempre válida");
+            let origem = atualizacao::origem_da_pagina(port);
+            let url = origem.parse()?;
 
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            // Antes da janela: a primeira procura de atualização da página não
+            // pode chegar antes da permissão. Só esta porta, só esta janela.
+            app.add_capability(atualizacao::capacidade_da_pagina(port))?;
+
+            WebviewWindowBuilder::new(app, atualizacao::JANELA, WebviewUrl::External(url))
                 .title("MTGPRO")
                 .inner_size(1600.0, 900.0)
                 .min_inner_size(1280.0, 720.0)
@@ -121,15 +141,20 @@ async fn bind_local() -> Result<TcpListener, std::io::Error> {
 /// Não achar banco nenhum é um estado legítimo — o app roda com o catálogo
 /// curado e a legalidade cai na estrutural, com o aviso que `mtg-server` já
 /// emite. O que não pode é achar e não usar.
+///
+/// Ordem: o banco que veio no instalador (via cópia de trabalho, ver
+/// `recursos::banco_embutido`) antes do repositório — o app instalado é
+/// autossuficiente e não muda de banco conforme a máquina tem ou não o repo.
 fn resolve_catalog_db(app: &tauri::AppHandle) {
     if std::env::var_os(mtg_db::DB_PATH_ENV).is_some() {
         return; // Escolha explícita de quem rodou ganha.
     }
 
+    let embutido = recursos::banco_embutido(app);
     let repo = repo_root().map(|root| root.join(mtg_db::DEFAULT_DB_PATH));
     let installed = app.path().app_data_dir().ok().map(|dir| dir.join("catalog.db"));
 
-    match [repo, installed].into_iter().flatten().find(|path| path.is_file()) {
+    match [embutido, repo, installed].into_iter().flatten().find(|path| path.is_file()) {
         Some(path) => {
             tracing::info!(path = %path.display(), "banco do Scryfall encontrado");
             std::env::set_var(mtg_db::DB_PATH_ENV, path);

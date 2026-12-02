@@ -1,6 +1,6 @@
 [package]
 name = "mtgpro-desktop"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
 license = "GPL-3.0-or-later"
@@ -16,7 +16,15 @@ description = "MTGPRO — simulador automático de Magic, empacotado para deskto
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# `~2.11`: a CLI recusa o build com o crate numa versão menor diferente da do
+# `@tauri-apps/api` do web/package.json (2.11). Subir os dois juntos.
+tauri = { version = "~2.11", features = [] }
+# Atualização pelo GitHub Releases. Só o Rust fala com o plugin (comandos em
+# `src/atualizacao.rs`); a página não recebe nenhuma permissão dele.
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+# O `generate_context!` emite `serde_json::` ao embutir a capability/ACL do app.
+serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

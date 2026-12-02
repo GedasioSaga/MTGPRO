@@ -2,7 +2,9 @@ import { clsx } from 'clsx'
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Brasas, FundoAurora, estiloCascata, useMovimentoReduzido } from '../../design/moderno'
+import { AvisoDeAtualizacao, BotaoProcurarAtualizacao } from './AvisoDeAtualizacao'
 import { MenuNav } from './MenuNav'
+import { useAtualizacao } from './useAtualizacao'
 import { MenuStatus } from './MenuStatus'
 import { VitrineDeCartas } from './VitrineDeCartas'
 import type { MenuId } from './menuItems'
@@ -59,6 +61,9 @@ export function MenuScreen({
   // um fade curto e não há troca de fonte para esconder.
   const [entrou, setEntrou] = useState(reduzido)
   const [chosen, setChosen] = useState<MenuId | null>(null)
+  // Só dentro do exe. A ignição do Duelo conta como partida: instalar agora
+  // fecharia o app com a mesa montando.
+  const atualizacao = useAtualizacao(igniting)
 
   useEffect(() => {
     if (entrou) return
@@ -119,10 +124,18 @@ export function MenuScreen({
         <VitrineDeCartas entrou={entrou} parado={igniting} cascata={CASCATA_LEGENDA} />
       </div>
 
+      <AvisoDeAtualizacao atualizacao={atualizacao} />
+
       <footer className={clsx('menu-rodape', entrada)} style={estiloCascata(CASCATA_RODAPE)}>
         <span className="menu-rodape__dica">↑↓ navegar · Enter escolher</span>
         <MenuStatus />
-        <span className="menu-rodape__marca">MTGPRO · motor Rust</span>
+        {atualizacao.disponivel ? (
+          <span className="menu-rodape__marca menu-rodape__marca--atualizacao">
+            <BotaoProcurarAtualizacao atualizacao={atualizacao} />
+          </span>
+        ) : (
+          <span className="menu-rodape__marca">MTGPRO · motor Rust</span>
+        )}
       </footer>
     </div>
   )
