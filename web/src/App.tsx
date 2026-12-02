@@ -15,7 +15,14 @@ import { MIN_DURATION_MS } from './fx/fxMotion'
 import { duration } from './design/tokens'
 import { useMatchStore } from './state/matchStore'
 import { FIXTURE } from './dev/applyFixture'
+import { FIXTURE_LAB, fonteDaFixtureDoLab } from './dev/fixtureLaboratorio'
+import { LaboratorioScreen } from './components/laboratorio/LaboratorioScreen'
+import type { FonteDoLab } from './components/laboratorio/useLaboratorio'
 import './App.css'
+
+// `?fixture=laboratorio[-pronto|-rodando|-perdida]` abre o Laboratório com
+// baralhos e servidor falsos — como `?fixture=` abre a mesa sem o motor.
+const FONTE_DO_LAB: FonteDoLab | undefined = FIXTURE_LAB === null ? undefined : fonteDaFixtureDoLab(FIXTURE_LAB)
 
 /**
  * Seis telas, nenhum roteador: os destinos não justificam uma dependência, e a
@@ -36,6 +43,7 @@ type Screen =
   | { kind: 'editor' }
   | { kind: 'profile' }
   | { kind: 'config' }
+  | { kind: 'laboratorio' }
   | { kind: 'encerrada' }
 
 export default function App() {
@@ -50,7 +58,7 @@ export default function App() {
   // validade e o juiz cego chegam sempre à MESMA tela, sem passar pelo menu e
   // sem depender do motor ter subido.
   const [screen, setScreen] = useState<Screen>(
-    FIXTURE === null ? { kind: 'menu' } : { kind: 'match' },
+    FIXTURE_LAB !== null ? { kind: 'laboratorio' } : FIXTURE === null ? { kind: 'menu' } : { kind: 'match' },
   )
   const [lastChosen, setLastChosen] = useState<MenuId | null>(null)
 
@@ -111,6 +119,9 @@ export default function App() {
       {screen.kind === 'editor' ? <EditorScreen onBack={voltarAoMenu} onJogar={jogarComBaralho} /> : null}
       {screen.kind === 'profile' ? <ProfileScreen onBack={voltarAoMenu} /> : null}
       {screen.kind === 'config' ? <ConfigScreen onBack={voltarAoMenu} /> : null}
+      {screen.kind === 'laboratorio' ? (
+        <LaboratorioScreen onBack={voltarAoMenu} onAbrirEditor={abrirEditor} fonte={FONTE_DO_LAB} />
+      ) : null}
       {screen.kind === 'encerrada' ? <TelaEmObra onBack={voltarAoMenu} /> : null}
     </div>
   )

@@ -49,9 +49,10 @@ const CATALOGO: readonly CartaCatalogo[] = [
   carta('Goblin Bombardment'),
 ]
 
-/** Lookup exato sem caixa e busca por substring, como o servidor. */
+/** Lookup sem caixa pelo nome inteiro ou pela face da frente (`A // B`), como o servidor. */
 function catalogo(registro: string[] = []): DependenciasDeResolucao {
-  const igual = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+  const igual = (a: string, b: string): boolean =>
+    a.toLowerCase() === b.toLowerCase() || b.toLowerCase().startsWith(`${a.toLowerCase()} // `)
   return {
     async buscarPorNomes(nomes) {
       registro.push(`lookup:${nomes.length}`)
@@ -59,10 +60,6 @@ function catalogo(registro: string[] = []): DependenciasDeResolucao {
         cartas: CATALOGO.filter((c) => nomes.some((n) => igual(n, c.nome))),
         ausentes: nomes.filter((n) => !CATALOGO.some((c) => igual(n, c.nome))),
       }
-    },
-    async buscarPorTexto(texto) {
-      registro.push(`busca:${texto}`)
-      return CATALOGO.filter((c) => c.nome.toLowerCase().includes(texto.toLowerCase())).map((c) => c.nome)
     },
     async buscarImpressao() {
       registro.push('impressao')
@@ -178,7 +175,12 @@ test('o catálogo aprendeu a carta: o deck intocado é atualizado e ela ganha os
     async buscarPorNomes(nomes) {
       const todas = [...CATALOGO, carta('Kindred Judgment')]
       return {
-        cartas: todas.filter((c) => nomes.some((n) => n.toLowerCase() === c.nome.toLowerCase())),
+        cartas: todas.filter((c) =>
+          nomes.some(
+            (n) =>
+              n.toLowerCase() === c.nome.toLowerCase() || c.nome.toLowerCase().startsWith(`${n.toLowerCase()} // `),
+          ),
+        ),
         ausentes: [],
       }
     },

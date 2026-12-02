@@ -1,0 +1,1428 @@
+/*
+ * Laboratório — porta do protótipo aprovado em 02/12/2026.
+ *
+ * Tokens e classes `mod-*` são da base moderna (`design/moderno/moderno.css`);
+ * aqui só mora o que é desta tela (`lab-*`). Nada se move sozinho: a aurora
+ * fica como o app a desenha, a entrada em cascata é a `mod-entrada`, e os
+ * botões e as vagas apertam a 0,97/0,94 como o resto do app.
+ */
+
+.lab {
+  /* Novos, só do Laboratório. O vidro do painel sobre o fundo: cor dos
+     anéis e dos vãos de 2 px das marcas. */
+  --lab-superficie: #121319;
+  /* Diferença a favor e contra na tabela de cartas: o par passou no
+     validador de paleta (faixa de luz, croma, daltonismo, contraste) no
+     modo escuro, que é o único da base moderna. */
+  --lab-pos: var(--mod-ciano-2);
+  --lab-neg: #d9893a;
+  --lab-neg-fundo: rgb(217 137 58 / 0.14);
+  --lab-neg-borda: rgb(217 137 58 / 0.45);
+  --lab-neg-texto: #f2c48e;
+  --lab-grade: rgb(255 255 255 / 0.07);
+  --lab-contexto: rgb(255 255 255 / 0.34);
+  --lab-dica-fundo: #171a22;
+  --lab-dialogo-fundo: #10121a;
+  --lab-tinta-sobre-vitoria: #2b2005;
+
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+/* Mesma casca do lobby: 1440 no máximo, topo fixo, miolo que rola sozinho. */
+.lab__casca {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 28px;
+  height: 100%;
+  width: min(1440px, 100%);
+  margin-inline: auto;
+  padding: 32px 56px 28px;
+}
+
+.lab__corpo {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: 32px;
+  min-height: 0;
+}
+
+.lab__rolagem {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+}
+
+/* ------------------------------------------------------------ o trilho */
+
+.lab__trilho {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+  margin: -4px;
+}
+
+.lab__caixa {
+  width: 176px;
+  margin-left: 6px;
+}
+
+/* A primeira linha da legenda da caixa (o comandante) fala um tom acima. */
+.lab .caixa__linha--forte {
+  font-size: var(--caixa-fs-legenda);
+  font-weight: 500;
+  color: var(--mod-texto);
+}
+
+.lab__versao {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mod-texto-apoio);
+}
+
+.lab__versao strong {
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+}
+
+.lab__trocar,
+.lab__rodar {
+  width: 100%;
+}
+
+.lab__divisa {
+  height: 1px;
+  margin: 2px 0;
+  border: 0;
+  background: var(--mod-borda);
+}
+
+.lab__rodar[data-armado] {
+  border-color: rgb(232 96 79 / 0.7);
+  background-color: rgb(232 96 79 / 0.22);
+  color: var(--mod-derrota-texto);
+}
+
+.lab__dica-rodar,
+.lab__motivo {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+.lab__motivo {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.lab__dica-rodar strong {
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+}
+
+/* ------------------------------------------------------------ o miolo */
+
+.lab__centro {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 8px 48px 6px;
+  margin: -4px -8px 0 -6px;
+  container: centro / inline-size;
+}
+
+.lab-painel {
+  padding: 18px 22px 20px;
+}
+
+.lab-cabeca {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.lab-cabeca__titulo {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--mod-texto-forte);
+}
+
+.lab-cabeca__meta {
+  font-size: 13.5px;
+  color: var(--mod-texto-suave);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-leitura {
+  margin: 4px 0 0;
+  max-width: 68ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mod-texto-suave);
+}
+
+.lab-leitura strong {
+  font-weight: 500;
+  color: var(--mod-texto-forte);
+}
+
+.lab-sub {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mod-texto);
+}
+
+.lab-nota {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+/* ------------------------------------------- a fileira das partidas */
+
+.lab-fileira {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lab-slot {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1.5px solid var(--mod-borda-forte);
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.03);
+  color: var(--mod-texto-desligado);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--mod-dur-hover) ease,
+    border-color var(--mod-dur-hover) ease,
+    color var(--mod-dur-hover) ease,
+    transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+/* O alvo de toque cresce sem crescer o círculo: 32 px visíveis, 44 de dedo. */
+@media (pointer: coarse) {
+  .lab-slot {
+    position: relative;
+  }
+
+  .lab-slot::before {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+}
+
+.lab-slot:active {
+  transform: scale(0.94);
+}
+
+/* Venceu: disco cheio, ouro de vitória do app, número em tinta escura. */
+.lab-slot[data-r='v'] {
+  border-color: var(--mod-vitoria);
+  background-color: var(--mod-vitoria);
+  color: var(--lab-tinta-sobre-vitoria);
+  font-weight: 600;
+}
+
+/* Perdeu: anel vazio. A diferença é de forma, não só de cor. */
+.lab-slot[data-r='d'] {
+  border-color: rgb(255 255 255 / 0.5);
+  background-color: transparent;
+  color: var(--mod-texto-suave);
+}
+
+/* Empatou: anel tracejado. Nem vitória nem derrota. */
+.lab-slot[data-r='e'] {
+  border-style: dashed;
+  border-color: rgb(255 255 255 / 0.5);
+  background-color: transparent;
+  color: var(--mod-texto-suave);
+}
+
+/* Jogando: anel ciano com um ponto no centro. Parado, sem girar. */
+.lab-slot[data-r='j'] {
+  position: relative;
+  border-color: var(--mod-ciano-1);
+  background-color: var(--mod-ciano-fundo);
+  color: transparent;
+}
+
+.lab-slot[data-r='j']::after {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mod-ciano-1);
+}
+
+.lab-slot[data-r='f'] {
+  border-color: var(--mod-derrota);
+  background-color: var(--mod-derrota-fundo);
+  color: var(--mod-derrota-texto);
+  font-weight: 700;
+}
+
+/* Não jogada (rodada cancelada antes de chegar nela). */
+.lab-slot[data-r='x'] {
+  border-style: dotted;
+  opacity: 0.6;
+}
+
+.lab-slot[aria-pressed='true'] {
+  outline: 2px solid var(--mod-texto-forte);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lab-slot:hover:not([data-r='v'], [data-r='j'], [data-r='f']) {
+    border-color: rgb(255 255 255 / 0.72);
+    color: var(--mod-texto);
+  }
+}
+
+.lab-chaves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.lab-chave {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.lab-chave__marca {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--mod-borda-forte);
+  border-radius: 50%;
+}
+
+.lab-chave__marca[data-r='v'] {
+  border-color: var(--mod-vitoria);
+  background: var(--mod-vitoria);
+}
+
+.lab-chave__marca[data-r='d'] {
+  border-color: rgb(255 255 255 / 0.5);
+}
+
+.lab-chave__marca[data-r='e'] {
+  border-style: dashed;
+  border-color: rgb(255 255 255 / 0.5);
+}
+
+.lab-chave__marca[data-r='j'] {
+  border-color: var(--mod-ciano-1);
+}
+
+.lab-chave__marca[data-r='j']::after {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--mod-ciano-1);
+}
+
+.lab-chave__marca[data-r='f'] {
+  border-color: var(--mod-derrota);
+}
+
+.lab-chave__marca[data-r='x'] {
+  border-style: dotted;
+}
+
+.lab-detalhe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-height: 46px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--mod-poco);
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--mod-texto-suave);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-detalhe strong {
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.lab-mesa {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.lab-mesa__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.lab-retrato {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background-color: var(--mod-vidro-forte);
+  background-position: 50% 30%;
+  background-size: cover;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
+  color: var(--mod-texto-suave);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.lab-retrato--grande {
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+}
+
+.lab-retrato--voce {
+  box-shadow:
+    0 0 0 2px var(--lab-superficie),
+    0 0 0 3.5px var(--mod-ciano-1);
+}
+
+/* ------------------------------------------------ partidas em andamento */
+
+.lab-vivos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.lab-vivo {
+  padding: 14px 16px;
+  border: 1px solid var(--mod-ciano-borda);
+  border-radius: var(--mod-raio-item);
+  background: rgb(63 201 239 / 0.05);
+}
+
+.lab-vivo__topo {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 13.5px;
+  color: var(--mod-texto-suave);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-vivo__topo strong {
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.lab-vivo__turno {
+  margin-left: auto;
+  font-weight: 500;
+  color: var(--mod-ciano-texto);
+}
+
+.lab-assentos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lab-assento {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.lab-assento__nome {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--mod-texto-suave);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------ avisos de falha e de erro */
+
+.lab-alerta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid rgb(232 96 79 / 0.45);
+  border-radius: var(--mod-raio-item);
+  background: var(--mod-derrota-fundo);
+}
+
+.lab-alerta--solto {
+  margin-top: 0;
+}
+
+.lab-alerta__icone {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--mod-derrota-texto);
+}
+
+.lab-alerta__texto {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--mod-texto);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-alerta__texto strong {
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.lab-alerta__acao {
+  color: var(--mod-derrota-texto);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lab-alerta__acao:hover:not(:disabled) {
+    background-color: rgb(232 96 79 / 0.16);
+  }
+}
+
+.lab-registro {
+  grid-column: 2 / -1;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.35);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--mod-texto-suave);
+  white-space: pre-wrap;
+}
+
+.lab-contato {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--mod-derrota-texto);
+}
+
+/* ------------------------------------------------ taxa de vitória */
+
+.lab-taxa {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 8px 32px;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.lab-taxa__numero {
+  font-size: 64px;
+  font-weight: 600;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  color: var(--mod-texto-forte);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.lab-taxa__de {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--mod-texto-suave);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-regua {
+  position: relative;
+  min-width: 0;
+  height: 96px;
+}
+
+.lab-taxa__explica {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px 32px;
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--mod-borda);
+}
+
+/* ------------------------------------------------ grade de seções */
+
+.lab-aviso-parcial {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--mod-texto-suave);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-aviso-parcial svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.lab-grade {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.lab-grade > .lab-cheia {
+  grid-column: 1 / -1;
+}
+
+.lab-grafico {
+  position: relative;
+  min-width: 0;
+  margin-top: 16px;
+  user-select: none;
+}
+
+.lab-grafico svg {
+  display: block;
+  overflow: visible;
+}
+
+.lab-grafico[tabindex]:focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+.g-grade {
+  stroke: var(--lab-grade);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.g-base {
+  stroke: var(--mod-borda-forte);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.g-eixo {
+  fill: var(--mod-texto-apoio);
+  font-family: var(--mod-fonte);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.g-eixo--forte {
+  fill: var(--mod-texto-suave);
+  font-weight: 500;
+}
+
+.g-valor {
+  fill: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.g-mira {
+  stroke: var(--mod-texto-desligado);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.g-alvo {
+  fill: transparent;
+}
+
+/* Marcas: cor sempre por token. Anel de 2 px da cor da superfície em todo ponto. */
+.g-ponto {
+  fill: var(--mod-ciano-1);
+  stroke: var(--lab-superficie);
+  stroke-width: 2;
+}
+
+.g-ponto--mira {
+  stroke: var(--mod-texto-forte);
+}
+
+.g-ponto--contexto {
+  fill: rgb(255 255 255 / 0.7);
+}
+
+.g-vitoria {
+  fill: var(--mod-vitoria);
+  stroke: var(--lab-superficie);
+  stroke-width: 2;
+}
+
+.g-derrota {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.6);
+  stroke-width: 1.6;
+}
+
+.g-empate {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.6);
+  stroke-width: 1.6;
+  stroke-dasharray: 2.4 2;
+}
+
+.g-coluna {
+  fill: var(--mod-ciano-2);
+}
+
+.g-linha {
+  fill: none;
+  stroke: var(--mod-ciano-1);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.g-faixa {
+  fill: rgb(63 201 239 / 0.14);
+}
+
+.g-intervalo {
+  fill: rgb(63 201 239 / 0.2);
+  stroke: var(--mod-ciano-borda);
+  stroke-width: 1;
+}
+
+.g-intervalo--contexto {
+  fill: rgb(255 255 255 / 0.1);
+  stroke: rgb(255 255 255 / 0.22);
+}
+
+.g-acaso {
+  stroke: rgb(255 255 255 / 0.62);
+  stroke-width: 1.5;
+}
+
+.g-ref {
+  stroke: rgb(255 255 255 / 0.24);
+  stroke-width: 1;
+}
+
+.g-pos {
+  fill: var(--lab-pos);
+}
+
+.g-neg {
+  fill: var(--lab-neg);
+}
+
+/* ------------------------------------------------ listas com medidor */
+
+.lab-medidores {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(60px, 1fr) auto;
+  align-items: center;
+  gap: 9px 12px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lab-medidores li {
+  display: contents;
+}
+
+.lab-medidor__nome {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--mod-texto-suave);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lab-medidor__nome > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lab-medidor__trilho {
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--mod-raio-pilula);
+  background: rgb(255 255 255 / 0.06);
+}
+
+.lab-medidor__cheio {
+  display: block;
+  height: 100%;
+  border-radius: var(--mod-raio-pilula);
+  background: var(--lab-contexto);
+}
+
+.lab-medidor__cheio--forte {
+  background: var(--mod-ciano-2);
+}
+
+.lab-medidor__fig {
+  font-size: 13px;
+  color: var(--mod-texto-suave);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lab-medidores li[data-zero] > * {
+  opacity: 0.5;
+}
+
+/* Dois blocos lado a lado num painel largo; um embaixo do outro no estreito. */
+.lab-duas {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 40px;
+  margin-top: 14px;
+}
+
+/* Painel de mana: o texto à esquerda, a curva à direita. */
+.lab-lado {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.8fr) minmax(0, 2fr);
+  gap: 12px 40px;
+  align-items: start;
+}
+
+.lab-lado .lab-grafico {
+  margin-top: 4px;
+}
+
+/* ------------------------------------------------ tabela de cartas */
+
+.lab-cartas__topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  margin-top: 14px;
+}
+
+.lab-cuidado {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 70ch;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+.lab-cuidado svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+
+.lab-tabela {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13.5px;
+}
+
+.lab-tabela th {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  padding: 0;
+  border-bottom: 1px solid var(--mod-borda-forte);
+  background: var(--lab-superficie);
+  font-weight: 500;
+  text-align: right;
+  vertical-align: bottom;
+}
+
+.lab-tabela th:first-child {
+  text-align: left;
+}
+
+.lab-ordenar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--mod-texto-apoio);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: right;
+  cursor: pointer;
+  transition: color var(--mod-dur-hover) ease;
+}
+
+th:first-child .lab-ordenar {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.lab-ordenar svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+}
+
+th[aria-sort] .lab-ordenar {
+  color: var(--mod-texto-forte);
+}
+
+th[aria-sort] .lab-ordenar svg {
+  opacity: 1;
+}
+
+th[aria-sort='ascending'] .lab-ordenar svg {
+  transform: rotate(180deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lab-ordenar:hover {
+    color: var(--mod-texto-forte);
+  }
+
+  .lab-ordenar:hover svg {
+    opacity: 0.6;
+  }
+
+  .lab-tabela tbody tr:hover td {
+    background: rgb(255 255 255 / 0.03);
+  }
+}
+
+.lab-tabela td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.06);
+  color: var(--mod-texto);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lab-tabela td:first-child {
+  max-width: 300px;
+  text-align: left;
+  white-space: normal;
+}
+
+.lab-carta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.lab-carta__nome {
+  color: var(--mod-texto-forte);
+}
+
+.lab-pct small {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.lab-vazio-cel {
+  color: var(--mod-texto-desligado);
+}
+
+/* Pouca amostra: a linha fala mais baixo. O nome continua legível. */
+.lab-tabela tr[data-fraca] td:not(:first-child) {
+  opacity: 0.5;
+}
+
+.lab-pilula-corte {
+  min-height: 22px;
+  padding: 0 8px;
+  border-color: var(--lab-neg-borda);
+  background-color: var(--lab-neg-fundo);
+  color: var(--lab-neg-texto);
+  font-size: 11.5px;
+}
+
+.lab-dif {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.lab-dif__num {
+  min-width: 3.2ch;
+}
+
+.lab-mais {
+  margin-top: 10px;
+}
+
+.lab-tabela-vazia {
+  padding: 22px 10px;
+  color: var(--mod-texto-apoio);
+  text-align: center;
+}
+
+/* ------------------------------------------------ mão inicial */
+
+.lab-numeros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 22px;
+  margin-top: 12px;
+}
+
+.lab-numero {
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--mod-texto-forte);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-numero-rotulo {
+  margin-left: 8px;
+  font-size: 13px;
+  color: var(--mod-texto-suave);
+}
+
+.lab-quebra {
+  font-size: 13px;
+  color: var(--mod-texto-apoio);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------ histórico */
+
+.lab-historico {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1.2fr) minmax(220px, 1fr) 84px 86px;
+  align-items: center;
+  column-gap: 18px;
+  margin-top: 14px;
+}
+
+.lab-historico__cab {
+  display: contents;
+  font-size: 12px;
+  color: var(--mod-texto-apoio);
+}
+
+.lab-historico__cab > span {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--mod-borda-forte);
+}
+
+.lab-historico__cab > .lab-historico__num {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.lab-historico__linha {
+  display: contents;
+}
+
+.lab-historico__linha > * {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgb(255 255 255 / 0.06);
+}
+
+.lab-historico__versao {
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--mod-texto-forte);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-historico__versao small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--mod-texto-apoio);
+}
+
+.lab-historico__linha > .lab-historico__mudou {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.lab-historico__mudou {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mod-texto-suave);
+}
+
+.lab-historico__mudou span {
+  display: block;
+}
+
+.lab-historico__num {
+  justify-content: flex-end;
+  font-size: 13.5px;
+  color: var(--mod-texto);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.lab-historico__num small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.lab-historico__linha[data-atual] > * {
+  background: rgb(63 201 239 / 0.045);
+}
+
+.lab-historico__linha[data-atual] > :first-child {
+  padding-left: 10px;
+  box-shadow: inset 2px 0 0 var(--mod-ciano-1);
+}
+
+.lab-historico svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.lab-historico__faixa {
+  min-width: 0;
+}
+
+/* ------------------------------------------------ estado vazio */
+
+.lab-vazio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  padding: 28px 30px 30px;
+}
+
+.lab-vazio__titulo {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--mod-texto-forte);
+}
+
+.lab-vazio__texto {
+  max-width: 62ch;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--mod-texto-suave);
+}
+
+.lab-vazio__lista {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lab-vazio__item {
+  display: flex;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background: rgb(255 255 255 / 0.025);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mod-texto-apoio);
+}
+
+.lab-vazio__item strong {
+  display: block;
+  margin-bottom: 2px;
+  font-weight: 500;
+  color: var(--mod-texto);
+}
+
+.lab-vazio__item svg {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+
+.lab-vazio__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* ------------------------------------------------ dica dos gráficos */
+
+.lab-dica {
+  position: fixed;
+  z-index: 150;
+  max-width: 260px;
+  padding: 8px 10px;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: 8px;
+  background: var(--lab-dica-fundo);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.55);
+  pointer-events: none;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--mod-texto-suave);
+}
+
+.lab-dica strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------ diálogo de troca */
+
+.lab-dialogo {
+  width: min(900px, calc(100vw - 32px));
+  max-height: min(760px, calc(100vh - 48px));
+  padding: 0;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: var(--mod-raio-painel);
+  background: var(--lab-dialogo-fundo);
+  color: var(--mod-texto);
+  box-shadow: var(--mod-sombra-painel), var(--mod-luz-topo);
+  font-family: var(--mod-fonte);
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 200ms var(--mod-ease-out),
+    transform 200ms var(--mod-ease-out);
+}
+
+.lab-dialogo::backdrop {
+  background: rgb(4 5 8 / 0.72);
+}
+
+@starting-style {
+  .lab-dialogo[open] {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.lab-dialogo__corpo {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 24px 20px;
+}
+
+.lab-dialogo__grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 22px 18px;
+  margin: -6px;
+  padding: 6px;
+}
+
+.lab-dialogo__rodape {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ------------------------------------------------ aviso curto */
+
+.lab-aviso {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 160;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: 12px;
+  background: var(--lab-dica-fundo);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.6);
+  font-size: 13.5px;
+  color: var(--mod-texto);
+  transform: translateX(-50%);
+  transition:
+    opacity 200ms var(--mod-ease-out),
+    transform 200ms var(--mod-ease-out);
+}
+
+.lab-aviso[data-escondido] {
+  opacity: 0;
+  transform: translate(-50%, 12px);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* ------------------------------------------------ largura menor */
+
+/* Fica depois de todas as grades: com a mesma especificidade, a ordem decide. */
+@container centro (width < 820px) {
+  .lab-grade,
+  .lab-duas,
+  .lab-lado {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Estreito: a tabela rola de lado dentro do painel (o cabeçalho deixa de
+     grudar no topo, que é o preço de não vazar a página). */
+  .lab-tabela-rolagem,
+  .lab-historico {
+    overflow-x: auto;
+  }
+
+  .lab-taxa,
+  .lab-taxa__explica {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1100px) {
+  .lab__casca {
+    padding: 24px 24px 20px;
+  }
+}
+
+@media (max-width: 760px) {
+  /* No celular a casca inteira rola, em vez de duas colunas rolando cada uma. */
+  .lab__casca {
+    display: block;
+    overflow-y: auto;
+    padding: 24px 16px 24px;
+  }
+
+  .lab__casca > .mod-topo {
+    margin-bottom: 24px;
+  }
+
+  .lab__corpo {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 24px;
+  }
+
+  .lab__trilho,
+  .lab__centro {
+    overflow: visible;
+  }
+
+  .lab-historico {
+    grid-template-columns: 70px minmax(0, 1fr) 70px;
+  }
+
+  .lab-historico__mudou,
+  .lab-historico__cab > :nth-child(2),
+  .lab-historico__turno,
+  .lab-historico__cab > :nth-child(5) {
+    display: none !important;
+  }
+
+  .lab-tabela td:nth-child(2),
+  .lab-tabela th:nth-child(2),
+  .lab-tabela td:nth-child(5),
+  .lab-tabela th:nth-child(5) {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------ movimento reduzido */
+
+@media (prefers-reduced-motion: reduce) {
+  .lab-slot:active {
+    transform: none;
+  }
+
+  .lab-dialogo,
+  .lab-aviso {
+    transition: opacity 160ms ease-out;
+  }
+
+  @starting-style {
+    .lab-dialogo[open] {
+      transform: none;
+    }
+  }
+}

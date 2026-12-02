@@ -1,12 +1,12 @@
 /**
- * Os cinco itens do menu como DADO, e o texto da despedida.
+ * Os seis itens do menu como DADO, e o texto da despedida.
  *
  * Contrato único entre a navegação, a tela de destino e o `App`: nenhum dos
  * três repete rótulo, texto de apoio ou inicial de atalho. Mudou aqui, mudou na
  * tela inteira.
  */
 
-export type MenuId = 'duelo' | 'editor' | 'profile' | 'config' | 'sair'
+export type MenuId = 'duelo' | 'editor' | 'laboratorio' | 'profile' | 'config' | 'sair'
 
 /**
  * `live` tem tela própria, `exit` fecha o programa. Nenhum deles é `disabled` —
@@ -34,7 +34,7 @@ export interface MenuItem {
   readonly label: string
   /** A segunda linha, permanente. É onde a tela diz a verdade sobre o item. */
   readonly subline: string
-  /** Inicial do typeahead de uma letra. As cinco são únicas de propósito. */
+  /** Inicial do typeahead de uma letra. As seis são únicas de propósito. */
   readonly initial: string
   readonly kind: MenuKind
   readonly rank: MenuRank
@@ -59,6 +59,14 @@ export const MENU_ITEMS: readonly MenuItem[] = [
     // A coleção mora aqui dentro, e a sublinha é o único lugar honesto de dizer.
     subline: 'Monte baralhos e navegue a coleção.',
     initial: 'E',
+    kind: 'live',
+    rank: 'normal',
+  },
+  {
+    id: 'laboratorio',
+    label: 'Laboratório',
+    subline: 'Teste um baralho em 20 mesas contra os seus outros baralhos.',
+    initial: 'L',
     kind: 'live',
     rank: 'normal',
   },

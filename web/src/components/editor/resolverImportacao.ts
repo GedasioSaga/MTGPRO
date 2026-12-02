@@ -1,13 +1,20 @@
 /**
  * Das linhas lidas (`deckText.ts`) às cartas do catálogo, e às artes pedidas.
  *
- * Três passadas, da mais barata para a mais cara:
- * 1. **nome exato em lote** (`POST /api/cards/lookup`) — resolve quase tudo;
- * 2. **busca pela frente** (`GET /api/cards?q=`) — para o que o exato não
- *    acha: só a face da frente (`Urabrask`, como o Arena exporta) e nome sem
- *    acento (`Lim-Dul's Vault`), comparados sem caixa e sem acento;
- * 3. **impressão** (`GET /api/cards/:id/printings?set=`) — só para linha que
+ * Duas passadas:
+ * 1. **nome em lote** (`POST /api/cards/lookup`) — o nome inteiro e, quando
+ *    ele não casa, a face da frente (`Urabrask`, `Agadeem's Awakening`, como o
+ *    Arena e o `.dck` do Forge escrevem): o servidor devolve a carta inteira
+ *    `A // B`, e o índice daqui liga o nome pedido a ela pela frente;
+ * 2. **impressão** (`GET /api/cards/:id/printings?set=`) — só para linha que
  *    trouxe `(SET) 123`, e só depois de a carta estar resolvida.
+ *
+ * Não há mais busca por texto (`GET /api/cards?q=`) para o que o lookup não
+ * acha: custava ~1,2 s por nome, e 64 frentes de dupla face levavam a
+ * importação dos 25 decks do Forge a ~50 s (medido em 02/12/2026). Nome que o
+ * lookup não acha vira carta fora do catálogo (`linhasComCartas`) — inclusive
+ * nome escrito sem o acento do catálogo (`Lim-Dul's Vault`), que só a busca
+ * por texto achava.
  *
  * As chamadas de rede chegam por injeção (`DependenciasDeResolucao`): é o que
  * deixa o teste rodar com um catálogo falso, sem servidor.
@@ -24,9 +31,12 @@ export interface ImpressaoEscolhida {
 }
 
 export interface DependenciasDeResolucao {
+  /**
+   * O lookup em lote. Para o nome que não casa inteiro, devolve a carta cuja
+   * face da frente casa (`Urabrask` → `Urabrask // The Great Work`), como
+   * `POST /api/cards/lookup` faz.
+   */
   buscarPorNomes(nomes: readonly string[]): Promise<{ cartas: CartaCatalogo[]; ausentes: string[] }>
-  /** Nomes de carta que a busca larga devolve para o texto. */
-  buscarPorTexto(texto: string): Promise<readonly string[]>
   buscarImpressao(carta: CartaCatalogo, colecao: string, coletor: string | null): Promise<ImpressaoEscolhida | null>
 }
 
@@ -42,11 +52,8 @@ export interface ResultadoDaResolucao {
   naoAchadas: LinhaDeDeck[]
 }
 
-/** Requisições simultâneas na 2ª e 3ª passadas — o servidor é local, mas é um só. */
+/** Requisições simultâneas na passada de impressão — o servidor é local, mas é um só. */
 const EM_PARALELO = 6
-
-/** Palavra curta demais casa com metade do catálogo e não ajuda a achar nada. */
-const MENOR_PALAVRA_UTIL = 4
 
 /** Índice do catálogo por nome inteiro e pela face da frente, os dois dobrados. */
 class Indice {
@@ -93,38 +100,22 @@ export async function resolverLinhas(
   const nomes = [...new Set(linhas.map((l) => l.nome))]
   if (nomes.length === 0) return { resolvidas: [], naoAchadas: [] }
 
-  // 1ª passada — nome exato, em lote.
-  const exato = await deps.buscarPorNomes(nomes)
-  for (const carta of exato.cartas) indice.guardar(carta)
-
-  // 2ª passada — o que sobrou, pela busca larga.
-  const pendentes = nomes.filter((nome) => indice.achar(nome) === null)
-  const achadosNaBusca = await emLotes(pendentes, (nome) => nomeNaBusca(nome, deps))
-  const novos = [...new Set(achadosNaBusca.filter((n): n is string => n !== null))]
-  if (novos.length > 0) {
-    const completos = await deps.buscarPorNomes(novos)
-    for (const carta of completos.cartas) indice.guardar(carta)
-  }
-  // O nome achado na busca responde pelo nome pedido, que não casa sozinho
-  // (é o caso de `Urabrask` ou de `Lim-Dul's Vault`).
-  const apelidos = new Map<string, CartaCatalogo>()
-  pendentes.forEach((pedido, i) => {
-    const achado = achadosNaBusca[i]
-    const carta = achado === null ? null : indice.achar(achado)
-    if (carta !== null) apelidos.set(pedido, carta)
-  })
+  // 1ª passada — nome inteiro ou face da frente, em lote. A carta de dupla
+  // face volta como `A // B`; o índice a acha pela frente do nome pedido.
+  const lote = await deps.buscarPorNomes(nomes)
+  for (const carta of lote.cartas) indice.guardar(carta)
 
   const resolvidas: LinhaResolvida[] = []
   const naoAchadas: LinhaDeDeck[] = []
   for (const linha of linhas) {
-    const carta = indice.achar(linha.nome) ?? apelidos.get(linha.nome) ?? null
+    const carta = indice.achar(linha.nome)
     if (carta === null) naoAchadas.push(linha)
     else resolvidas.push({ linha, carta, impressao: null })
   }
 
   if (opcoes.impressoes === false) return { resolvidas, naoAchadas }
 
-  // 3ª passada — a arte pedida por `(SET) 123`. Uma consulta por combinação.
+  // 2ª passada — a arte pedida por `(SET) 123`. Uma consulta por combinação.
   const pedidos = new Map<string, LinhaResolvida[]>()
   for (const r of resolvidas) {
     if (r.linha.colecao === null) continue
@@ -144,32 +135,6 @@ export async function resolverLinhas(
 }
 
 /**
- * O nome do catálogo que a busca larga devolve para o nome pedido, ou `null`.
- *
- * Tenta a frente inteira primeiro e, se nada casar, a maior palavra só de
- * letras simples — é ela que acha `Lim-Dûl's Vault` a partir de `Vault`, já
- * que o `LIKE` do banco não ignora acento.
- */
-async function nomeNaBusca(nome: string, deps: DependenciasDeResolucao): Promise<string | null> {
-  const alvoInteiro = dobrarNome(nome)
-  const alvoFrente = dobrarNome(frenteDoNome(nome))
-  for (const consulta of consultasPara(nome)) {
-    let candidatos: readonly string[]
-    try {
-      candidatos = await deps.buscarPorTexto(consulta)
-    } catch {
-      continue
-    }
-    const achado = candidatos.find((candidato) => {
-      const inteiro = dobrarNome(candidato)
-      return inteiro === alvoInteiro || dobrarNome(frenteDoNome(candidato)) === alvoFrente
-    })
-    if (achado !== undefined) return achado
-  }
-  return null
-}
-
-/**
  * Toda linha lida com a sua carta, na ordem do texto: a do catálogo quando a
  * resolução achou, e uma carta fora do catálogo (`cartaForaDoCatalogo`, só o
  * nome) quando não achou.
@@ -186,17 +151,6 @@ export function linhasComCartas(
   return linhas.map(
     (linha) => porLinha.get(linha) ?? { linha, carta: cartaForaDoCatalogo(linha.nome), impressao: null },
   )
-}
-
-export function consultasPara(nome: string): string[] {
-  const frente = frenteDoNome(nome)
-  const consultas = [frente]
-  const palavras = frente
-    .split(/[^A-Za-z]+/)
-    .filter((p) => p.length >= MENOR_PALAVRA_UTIL)
-    .sort((a, b) => b.length - a.length)
-  if (palavras.length > 0 && palavras[0] !== frente) consultas.push(palavras[0])
-  return consultas
 }
 
 export interface OpcoesDeAplicacao {

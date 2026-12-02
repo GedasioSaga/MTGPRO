@@ -293,18 +293,16 @@ const COMMANDER: Baralho = {
   atualizadoEm: '2026-12-02T00:00:00.000Z',
 }
 
-/** Imita o servidor: lookup exato sem caixa e busca larga por substring do nome. */
+/** Imita o servidor: lookup sem caixa pelo nome inteiro ou pela face da frente (`A // B`). */
 function catalogoFalso(cartas: readonly CartaCatalogo[]): DependenciasDeResolucao {
-  const igual = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+  const igual = (a: string, b: string): boolean =>
+    a.toLowerCase() === b.toLowerCase() || b.toLowerCase().startsWith(`${a.toLowerCase()} // `)
   return {
     async buscarPorNomes(nomes) {
       return {
         cartas: cartas.filter((c) => nomes.some((n) => igual(n, c.nome))),
         ausentes: nomes.filter((n) => !cartas.some((c) => igual(n, c.nome))),
       }
-    },
-    async buscarPorTexto(texto) {
-      return cartas.filter((c) => c.nome.toLowerCase().includes(texto.toLowerCase())).map((c) => c.nome)
     },
     async buscarImpressao() {
       return null

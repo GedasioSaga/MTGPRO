@@ -7,26 +7,20 @@
  * dizer se o deck é legal nem qual é a identidade do comandante. Pedir carta a
  * carta funcionaria e custaria uma requisição por linha de decklist.
  */
-import { API_BASE, fetchCardPage, fetchPrintings } from '../../net/api'
+import { API_BASE, fetchPrintings } from '../../net/api'
 import type { CardSummary } from '../../net/api'
 import type { CartaCatalogo } from './deckModel'
 import { chaveDaCarta } from './deckModel'
 import type { DependenciasDeResolucao, ImpressaoEscolhida } from './resolverImportacao'
 
-/** Teto de candidatas da busca larga da importação — é o `MAX_PAGE_LIMIT` da rota. */
-const CANDIDATAS_DA_BUSCA = 200
-
 /**
- * As três consultas que a importação faz, ligadas às rotas de verdade. Ficam
+ * As duas consultas que a importação faz, ligadas às rotas de verdade. Ficam
  * aqui, e não em `resolverImportacao.ts`, para aquele módulo continuar puro e
- * testável sem servidor.
+ * testável sem servidor. O lookup já resolve a face da frente no servidor;
+ * a busca por texto que fazia isso aqui saiu (ver `resolverImportacao.ts`).
  */
 export const dependenciasDeResolucao: DependenciasDeResolucao = {
   buscarPorNomes: (nomes) => buscarCartasPorNome(nomes),
-  async buscarPorTexto(texto) {
-    const pagina = await fetchCardPage({ text: texto, limit: CANDIDATAS_DA_BUSCA, offset: 0 })
-    return pagina.items.map((c) => c.name)
-  },
   buscarImpressao,
 }
 

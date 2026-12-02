@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { CartaCatalogo } from './deckModel.ts'
 import { baralhoVazio } from './deckModel.ts'
 import { analisarTexto } from './deckText.ts'
-import { aplicarImportacao, consultasPara, resolverLinhas } from './resolverImportacao.ts'
+import { aplicarImportacao, resolverLinhas } from './resolverImportacao.ts'
 import type { DependenciasDeResolucao } from './resolverImportacao.ts'
 
 function carta(nome: string): CartaCatalogo {
@@ -45,13 +45,12 @@ function servidorFalso(registro: string[] = []): DependenciasDeResolucao {
   return {
     async buscarPorNomes(nomes) {
       registro.push(`lookup:${nomes.join('|')}`)
-      const cartas = CATALOGO.filter((c) => nomes.some((n) => n.toLowerCase() === c.nome.toLowerCase()))
-      const ausentes = nomes.filter((n) => !CATALOGO.some((c) => c.nome.toLowerCase() === n.toLowerCase()))
+      // Nome inteiro ou, como o servidor (`find_by_front_faces`), a frente seguida de ` // `.
+      const casa = (n: string, c: CartaCatalogo): boolean =>
+        n.toLowerCase() === c.nome.toLowerCase() || c.nome.toLowerCase().startsWith(`${n.toLowerCase()} // `)
+      const cartas = CATALOGO.filter((c) => nomes.some((n) => casa(n, c)))
+      const ausentes = nomes.filter((n) => !CATALOGO.some((c) => casa(n, c)))
       return { cartas, ausentes }
-    },
-    async buscarPorTexto(texto) {
-      registro.push(`busca:${texto}`)
-      return CATALOGO.filter((c) => c.nome.toLowerCase().includes(texto.toLowerCase())).map((c) => c.nome)
     },
     async buscarImpressao(c, colecao, coletor) {
       registro.push(`impressao:${c.nome}|${colecao}|${coletor ?? ''}`)
@@ -84,15 +83,15 @@ test('só a face da frente (como o Arena exporta) acha a carta de duas faces', a
     'Shatterskull Smashing // Shatterskull, the Hammer Pass',
     'Valakut Awakening // Valakut Stoneforge',
   ])
-  // `Urabrask the Hidden` também casa por substring e NÃO pode ser escolhida.
-  assert.ok(registro.some((r) => r === 'busca:Urabrask'))
+  // Uma consulta só: a frente sai do lookup, sem busca por texto depois.
+  assert.deepEqual(registro, ['lookup:Urabrask|Shatterskull Smashing|valakut awakening'])
 })
 
-test('sem acento e em outra caixa ainda acha', async () => {
+test('outra caixa acha; sem o acento do catálogo vira não achada (não há mais busca por texto)', async () => {
   const linhas = analisarTexto("1 LIM-DUL'S VAULT\n4 lightning bolt").linhas
   const { resolvidas, naoAchadas } = await resolverLinhas(linhas, servidorFalso())
-  assert.deepEqual(naoAchadas, [])
-  assert.deepEqual(resolvidas.map((r) => r.carta.nome), ["Lim-Dûl's Vault", 'Lightning Bolt'])
+  assert.deepEqual(naoAchadas.map((l) => l.nome), ["LIM-DUL'S VAULT"])
+  assert.deepEqual(resolvidas.map((r) => r.carta.nome), ['Lightning Bolt'])
 })
 
 test('o que não existe volta na lista de não achadas, com a linha', async () => {
@@ -117,9 +116,4 @@ test('aplicar: comandante troca o formato, parceiro vai ao principal com aviso, 
   assert.equal(feito.artes, 1)
   assert.equal(feito.avisos.length, 2)
   assert.match(feito.avisos[1], /parceiro/)
-})
-
-test('busca larga cai na maior palavra simples quando a frente inteira não casa', () => {
-  assert.deepEqual(consultasPara("Lim-Dul's Vault"), ["Lim-Dul's Vault", 'Vault'])
-  assert.deepEqual(consultasPara('Urabrask // The Great Work'), ['Urabrask'])
 })

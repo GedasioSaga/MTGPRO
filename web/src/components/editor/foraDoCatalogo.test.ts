@@ -138,9 +138,6 @@ test('importação por texto: a não achada entra pelo nome, na ordem do texto',
         ausentes: nomes.filter((n) => !conhecidas.some((c) => c.nome === n)),
       }
     },
-    async buscarPorTexto() {
-      return []
-    },
     async buscarImpressao() {
       return null
     },
