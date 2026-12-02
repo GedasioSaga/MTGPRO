@@ -1,0 +1,185 @@
+package mtgpro.ponte;
+
+import forge.card.CardRules;
+import forge.game.player.GameLossReason;
+import mtgpro.ponte.modelo.Resumo;
+import org.testng.annotations.Test;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
+
+/**
+ * A agregacao do resumo da partida ({@link ResumoDePartida}) com eventos sinteticos, sem Forge
+ * rodando: o que conta, o que nao conta e o que sai no fim.
+ */
+public class ResumoDePartidaTest {
+    private static final List<String> MESA = List.of("Você", "Forge", "Forge", "Forge 4");
+
+    private static Resumo fechar(ResumoDePartida r, Integer vencedor, Map<Integer, GameLossReason> motivos) {
+        return r.fechar(vencedor, r.turno(), motivos::get, a -> 40 - a);
+    }
+
+    /** Uma partida curta de 4: mulligan, mao, compras, magicas, terrenos, dano, fim. */
+    @Test
+    public void partidaDeQuatroAgregaPorAssento() {
+        final ResumoDePartida r = new ResumoDePartida(MESA);
+        r.mulligan(2);
+        r.mulligan(2);
+        r.comprou(0, "Forest"); // ainda no mulligan: nao conta
+        r.maoInicial(0, List.of("Forest", "Sol Ring", "Forest"), 2);
+        r.maoInicial(2, List.of("Island"), 1);
+
+        r.inicioDeTurno(1, 1); // o assento 1 joga primeiro
+        r.jogouTerreno(1, "Swamp");
+        r.fimDeTurno(1, 1);
+        r.inicioDeTurno(2, 2);
+        r.comprou(2, "Delver of Secrets // Insectile Aberration");
+        r.fimDeTurno(2, 0);
+        r.inicioDeTurno(3, 3);
+        r.fimDeTurno(3, 0);
+        r.inicioDeTurno(4, 0);
+        r.comprou(0, "Forest");
+        r.comprou(0, "Forest");
+        r.jogouTerreno(0, "Forest");
+        r.conjurou(0, "Sol Ring", false);
+        r.conjurou(0, "Adeliz, the Cinder Wind", true);
+        r.dano(0, 1, 3);
+        r.dano(0, 0, 2);  // dano em si mesmo nao conta
+        r.dano(-1, 1, 5); // fonte sem dono na mesa: ignora
+        r.fimDeTurno(0, 1);
+        r.inicioDeTurno(5, 1); // 2a rodada
+        r.fimDeTurno(1, 2);
+        r.inicioDeTurno(6, 2);
+        r.inicioDeTurno(7, 3);
+        r.inicioDeTurno(8, 0);
+        r.conjurou(0, "Adeliz, the Cinder Wind", true);
+
+        final Map<Integer, GameLossReason> motivos = new HashMap<>();
+        motivos.put(1, GameLossReason.CommanderDamage);
+        motivos.put(2, GameLossReason.Milled);
+        motivos.put(3, GameLossReason.Conceded);
+        final Resumo s = fechar(r, 0, motivos);
+
+        assertEquals(s.winnerSeat(), Integer.valueOf(0));
+        assertEquals(s.turns(), 8);
+        assertEquals(s.rounds(), 2);
+        assertEquals(s.seats().size(), 4);
+
+        final Resumo.Assento v = s.seats().get(0);
+        assertEquals(v.seat(), 0);
+        assertEquals(v.name(), "Você");
+        assertTrue(v.won());
+        assertNull(v.lossReason());
+        assertEquals(v.finalLife(), 40);
+        assertEquals(v.openingHand(), List.of("Forest", "Sol Ring", "Forest"));
+        assertEquals(v.landsInOpeningHand(), 2);
+        assertEquals(v.drawn(), Map.of("Forest", 2));
+        assertEquals(v.cast(), Map.of("Sol Ring", 1, "Adeliz, the Cinder Wind", 2));
+        assertEquals(v.landsPlayed(), Map.of("Forest", 1));
+        assertEquals(v.commanderCastTurns(), List.of(4, 8));
+        assertEquals(v.landsByTurn(), List.of(1));
+        assertEquals(v.damageDealt(), 3);
+
+        assertEquals(s.seats().get(1).lossReason(), "commanderDamage");
+        assertEquals(s.seats().get(1).landsByTurn(), List.of(1, 2));
+        assertEquals(s.seats().get(1).landsPlayed(), Map.of("Swamp", 1));
+        assertEquals(s.seats().get(1).finalLife(), 39);
+        assertEquals(s.seats().get(2).mulligans(), 2);
+        assertEquals(s.seats().get(2).lossReason(), "emptyLibrary");
+        assertEquals(s.seats().get(2).drawn(), Map.of("Delver of Secrets // Insectile Aberration", 1));
+        assertEquals(s.seats().get(3).lossReason(), "conceded");
+        assertEquals(s.seats().get(3).openingHand(), List.of());
+        // Assentos com o mesmo nome continuam separados pelo indice.
+        assertEquals(s.seats().get(1).name(), s.seats().get(2).name());
+        assertEquals(s.seats().stream().filter(Resumo.Assento::won).count(), 1);
+    }
+
+    /** Empate (ou prazo): ninguem venceu, e quem nao perdeu fica sem motivo. */
+    @Test
+    public void empateNaoTemVencedorNemMotivoDeQuemFicou() {
+        final ResumoDePartida r = new ResumoDePartida(List.of("A", "B"));
+        r.inicioDeTurno(1, 0);
+        final Resumo s = fechar(r, null, Map.of());
+        assertNull(s.winnerSeat());
+        assertEquals(s.rounds(), 1);
+        for (Resumo.Assento a : s.seats()) {
+            assertFalse(a.won());
+            assertNull(a.lossReason());
+            assertTrue(a.drawn().isEmpty() && a.cast().isEmpty() && a.landsByTurn().isEmpty());
+        }
+    }
+
+    /** Assento fora da mesa nunca derruba a partida: o fato e ignorado. */
+    @Test
+    public void assentoForaDaMesaEIgnorado() {
+        final ResumoDePartida r = new ResumoDePartida(List.of("A", "B"));
+        r.inicioDeTurno(1, 0);
+        r.comprou(-1, "X");
+        r.comprou(7, "X");
+        r.conjurou(-1, "X", true);
+        r.jogouTerreno(5, "X");
+        r.fimDeTurno(-1, 3);
+        r.mulligan(9);
+        r.dano(0, -1, 4); // alvo sem assento (nao deveria acontecer): conta para quem causou
+        final Resumo s = fechar(r, 1, Map.of(0, GameLossReason.LifeReachedZero));
+        assertEquals(s.seats().get(0).damageDealt(), 4);
+        assertEquals(s.seats().get(0).lossReason(), "life");
+        assertTrue(s.seats().get(1).won());
+        assertTrue(s.seats().get(1).drawn().isEmpty());
+    }
+
+    /** Partida que nao acabou pelas regras sai sem vencedor no resumo, mesmo que o Forge aponte um. */
+    @Test
+    public void soPartidaQueTerminouSozinhaTemVencedor() {
+        assertTrue(Partida.terminouSozinha("ok"));
+        assertTrue(Partida.terminouSozinha("falhas de traducao: 1 (1a: x)"));
+        assertFalse(Partida.terminouSozinha("prazo"));
+        assertFalse(Partida.terminouSozinha("interrompido"));
+        assertFalse(Partida.terminouSozinha("erro: java.lang.IllegalStateException"));
+    }
+
+    @Test
+    public void codigoDoMotivoDaDerrota() {
+        assertNull(ResumoDePartida.codigo(null));
+        assertEquals(ResumoDePartida.codigo(GameLossReason.LifeReachedZero), "life");
+        assertEquals(ResumoDePartida.codigo(GameLossReason.Poisoned), "poison");
+        assertEquals(ResumoDePartida.codigo(GameLossReason.CommanderDamage), "commanderDamage");
+        assertEquals(ResumoDePartida.codigo(GameLossReason.Milled), "emptyLibrary");
+        assertEquals(ResumoDePartida.codigo(GameLossReason.Conceded), "conceded");
+        assertEquals(ResumoDePartida.codigo(GameLossReason.SpellEffect), "other");
+        assertEquals(ResumoDePartida.codigo(GameLossReason.OpponentWon), "other");
+    }
+
+    /** O nome do catalogo: "Frente // Verso" para as de duas faces; dividida como o Forge ja escreve. */
+    @Test
+    public void nomeDoCatalogoJuntaAsDuasFaces() {
+        assertEquals(ColetorDeResumo.nomeDoCatalogo(regras(
+                "Name:Bonecrusher Giant", "ManaCost:2 R", "Types:Creature Giant", "PT:4/3", "AlternateMode:Adventure",
+                "ALTERNATE", "Name:Stomp", "ManaCost:1 R", "Types:Instant Adventure")),
+                "Bonecrusher Giant // Stomp");
+        assertEquals(ColetorDeResumo.nomeDoCatalogo(regras(
+                "Name:Delver of Secrets", "ManaCost:U", "Types:Creature Human Wizard", "PT:1/1", "AlternateMode:DoubleFaced",
+                "ALTERNATE", "Name:Insectile Aberration", "ManaCost:no cost", "Types:Creature Human Insect", "PT:3/2")),
+                "Delver of Secrets // Insectile Aberration");
+        assertEquals(ColetorDeResumo.nomeDoCatalogo(regras(
+                "Name:Valakut Awakening", "ManaCost:2 R", "Types:Instant", "AlternateMode:Modal",
+                "ALTERNATE", "Name:Valakut Stoneforge", "ManaCost:no cost", "Types:Land")),
+                "Valakut Awakening // Valakut Stoneforge");
+        assertEquals(ColetorDeResumo.nomeDoCatalogo(regras(
+                "Name:Fire", "ManaCost:1 R", "Types:Instant", "AlternateMode:Split",
+                "ALTERNATE", "Name:Ice", "ManaCost:1 U", "Types:Instant")),
+                "Fire // Ice");
+        assertEquals(ColetorDeResumo.nomeDoCatalogo(regras(
+                "Name:Sol Ring", "ManaCost:1", "Types:Artifact")), "Sol Ring");
+    }
+
+    private static CardRules regras(String... linhas) {
+        return CardRules.fromScript(List.of(linhas));
+    }
+}

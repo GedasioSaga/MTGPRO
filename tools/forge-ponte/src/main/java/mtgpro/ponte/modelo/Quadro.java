@@ -32,10 +32,19 @@ public final class Quadro {
         }
     }
 
+    /**
+     * {@code summary}: o {@link Resumo} da partida (Laboratorio); {@code null} = o campo nem sai
+     * no JSON ({@link mtgpro.ponte.Json}), e os fixtures e o {@code --selftest} de antes nao mudam.
+     */
     public record Done(String type, Resultado outcome, int turns, long durationMs,
-                       long seed, String winner, String status) {
+                       long seed, String winner, String status, Resumo summary) {
         public Done(Resultado outcome, int turns, long durationMs, long seed, String winner, String status) {
-            this("done", outcome, turns, durationMs, seed, winner, status);
+            this(outcome, turns, durationMs, seed, winner, status, null);
+        }
+
+        public Done(Resultado outcome, int turns, long durationMs, long seed, String winner, String status,
+                    Resumo summary) {
+            this("done", outcome, turns, durationMs, seed, winner, status, summary);
         }
     }
 

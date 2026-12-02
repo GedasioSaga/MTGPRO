@@ -1,0 +1,148 @@
+{
+  "type": "done",
+  "outcome": {
+    "Winner": 2
+  },
+  "turns": 27,
+  "durationMs": 41250,
+  "seed": 5,
+  "winner": "Forge",
+  "status": "ok",
+  "summary": {
+    "winnerSeat": 2,
+    "turns": 27,
+    "rounds": 2,
+    "seats": [
+      {
+        "seat": 0,
+        "name": "Você",
+        "won": false,
+        "lossReason": "life",
+        "finalLife": -2,
+        "mulligans": 0,
+        "openingHand": [
+          "Command Tower",
+          "Sol Ring",
+          "Forest",
+          "Llanowar Elves",
+          "Cultivate",
+          "Swamp",
+          "Duress"
+        ],
+        "landsInOpeningHand": 3,
+        "landsByTurn": [
+          1
+        ],
+        "commanderCastTurns": [],
+        "drawn": {
+          "Bonecrusher Giant // Stomp": 1
+        },
+        "cast": {
+          "Sol Ring": 1
+        },
+        "landsPlayed": {
+          "Command Tower": 1
+        },
+        "damageDealt": 0
+      },
+      {
+        "seat": 1,
+        "name": "Forge",
+        "won": false,
+        "lossReason": "commanderDamage",
+        "finalLife": 19,
+        "mulligans": 1,
+        "openingHand": [
+          "Island",
+          "Island",
+          "Counterspell",
+          "Brainstorm",
+          "Ponder",
+          "Delver of Secrets // Insectile Aberration"
+        ],
+        "landsInOpeningHand": 2,
+        "landsByTurn": [
+          1
+        ],
+        "commanderCastTurns": [],
+        "drawn": {
+          "Island": 1
+        },
+        "cast": {
+          "Delver of Secrets // Insectile Aberration": 1
+        },
+        "landsPlayed": {
+          "Island": 1
+        },
+        "damageDealt": 0
+      },
+      {
+        "seat": 2,
+        "name": "Forge",
+        "won": true,
+        "lossReason": null,
+        "finalLife": 23,
+        "mulligans": 0,
+        "openingHand": [
+          "Mountain",
+          "Lightning Bolt",
+          "Mountain",
+          "Shock",
+          "Valakut Awakening // Valakut Stoneforge",
+          "Plains",
+          "Swords to Plowshares"
+        ],
+        "landsInOpeningHand": 3,
+        "landsByTurn": [
+          1,
+          2
+        ],
+        "commanderCastTurns": [
+          5
+        ],
+        "drawn": {
+          "Valakut Awakening // Valakut Stoneforge": 1
+        },
+        "cast": {
+          "Krenko, Mob Boss": 1,
+          "Lightning Bolt": 1
+        },
+        "landsPlayed": {
+          "Mountain": 1,
+          "Valakut Awakening // Valakut Stoneforge": 1
+        },
+        "damageDealt": 3
+      },
+      {
+        "seat": 3,
+        "name": "Forge 4",
+        "won": false,
+        "lossReason": "conceded",
+        "finalLife": 40,
+        "mulligans": 0,
+        "openingHand": [
+          "Forest",
+          "Forest",
+          "Forest",
+          "Forest",
+          "Grizzly Bears",
+          "Giant Growth",
+          "Rampant Growth"
+        ],
+        "landsInOpeningHand": 4,
+        "landsByTurn": [
+          1
+        ],
+        "commanderCastTurns": [],
+        "drawn": {
+          "Forest": 1
+        },
+        "cast": {},
+        "landsPlayed": {
+          "Forest": 1
+        },
+        "damageDealt": 0
+      }
+    ]
+  }
+}

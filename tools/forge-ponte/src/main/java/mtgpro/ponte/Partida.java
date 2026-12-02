@@ -31,6 +31,7 @@ import mtgpro.ponte.PedidoDePartida.Assento;
 import mtgpro.ponte.PedidoDePartida.Linha;
 import mtgpro.ponte.modelo.Quadro;
 import mtgpro.ponte.modelo.Resultado;
+import mtgpro.ponte.modelo.Resumo;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -207,6 +208,8 @@ final class Partida {
                 .comCartasDe(jogo);
         final OuvinteDePartida ouvinte = new OuvinteDePartida(tradutor, fio, jogo.getView(), nomes);
         jogo.subscribeToEvents(ouvinte);
+        final ColetorDeResumo coletor = new ColetorDeResumo(jogo, assentos);
+        jogo.subscribeToEvents(coletor);
         for (String aviso : avisos) {
             System.err.println("[ponte] " + aviso);
         }
@@ -249,12 +252,37 @@ final class Partida {
                 ? Resultado.EMPATE : Resultado.vencedor(assentos.de(o.getWinningPlayer()));
         fio.enviar(new Quadro.Done(resultado, jogo.getPhaseHandler().getTurn(),
                 System.currentTimeMillis() - t0, pedido.semente(),
-                vencedor == null ? null : vencedor.getName(), status));
+                vencedor == null ? null : vencedor.getName(), status,
+                resumo(coletor, terminouSozinha(status) ? resultado : Resultado.EMPATE)));
         System.err.println("[ponte] partida: eventos do Forge=" + ouvinte.eventosDoForge()
                 + " nossos=" + ouvinte.eventosNossos() + " quadros events=" + ouvinte.quadros()
                 + " linhas=" + fio.linhas() + " bytes=" + fio.bytes());
         System.err.println("[ponte] cobertura: " + cobertura.resumo());
         return "ok".equals(status) ? 0 : 1;
+    }
+
+    /**
+     * A partida acabou pelas regras (e nao pelo prazo, interrupcao ou erro da thread de jogo). So
+     * entao o resumo tem vencedor: no prazo o {@code setGameOver(Draw)} do Forge ainda pode apontar
+     * um "vencedor" (medido: mesa de 4 IA, seed 5, prazo 300 s, {@code outcome} Winner 3), e o
+     * Laboratorio contaria vitoria de partida que nao terminou.
+     */
+    static boolean terminouSozinha(String status) {
+        return !("prazo".equals(status) || "interrompido".equals(status) || status.startsWith("erro"));
+    }
+
+    /** O resumo para o {@code done}; se ele mesmo falhar, o {@code done} sai sem {@code summary}. */
+    private static Resumo resumo(ColetorDeResumo coletor, Resultado resultado) {
+        try {
+            final Resumo r = coletor.fechar(resultado);
+            if (coletor.falhas() > 0) {
+                System.err.println("[ponte] resumo: " + coletor.falhas() + " evento(s) com falha; o resumo pode faltar dado");
+            }
+            return r;
+        } catch (RuntimeException e) {
+            Falha.relatar("o resumo da partida falhou", e);
+            return null;
+        }
     }
 
     /**

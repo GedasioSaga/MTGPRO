@@ -76,6 +76,9 @@ public final class Json {
             // pergunta de sempre ganharia dois null no fio e nos fixtures.
             .registerTypeAdapter(Quadro.Ask.class, (JsonSerializer<Quadro.Ask>) (a, t, ctx) ->
                     campoACampo(a, ctx, (nome, v) -> v == null && ("min".equals(nome) || "max".equals(nome))))
+            // Done: "summary" so quando a partida tem resumo; os done de sempre continuam iguais.
+            .registerTypeAdapter(Quadro.Done.class, (JsonSerializer<Quadro.Done>) (d, t, ctx) ->
+                    campoACampo(d, ctx, (nome, v) -> v == null && "summary".equals(nome)))
             .create();
 
     /** O record campo a campo, na ordem dos componentes, sem os que {@code omitir} recusar. */

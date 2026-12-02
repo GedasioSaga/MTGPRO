@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import forge.game.player.GameLossReason;
 import mtgpro.ponte.modelo.CartaVisao;
 import mtgpro.ponte.modelo.Defensor;
 import mtgpro.ponte.modelo.Evento;
@@ -13,6 +14,7 @@ import mtgpro.ponte.modelo.Par;
 import mtgpro.ponte.modelo.Passo;
 import mtgpro.ponte.modelo.Quadro;
 import mtgpro.ponte.modelo.Resultado;
+import mtgpro.ponte.modelo.Resumo;
 import mtgpro.ponte.modelo.Visao;
 import mtgpro.ponte.modelo.Zona;
 import org.testng.annotations.DataProvider;
@@ -25,6 +27,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -55,6 +58,7 @@ public class ContratoJsonTest {
             {"quadro-events.json", new Quadro.Events(todosOsEventos(), visaoDeExemplo())},
             {"quadro-done-vitoria.json", new Quadro.Done(Resultado.vencedor(1), 32, 7016, 1, "Verde Robusto", "ok")},
             {"quadro-done-empate.json", new Quadro.Done(Resultado.EMPATE, 40, 600000, 7, null, "prazo")},
+            {"quadro-done-resumo.json", new Quadro.Done(Resultado.vencedor(2), 27, 41250, 5, "Forge", "ok", resumoDeExemplo())},
             {"quadro-error.json", new Quadro.Erro("falta --assets <pasta forge-gui do clone do Forge>")},
         };
     }
@@ -313,6 +317,47 @@ public class ContratoJsonTest {
         v.prompt = null;
         v.logTail.addAll(List.of("Vermelho Ágil lança Lava Axe", "Verde Robusto bloqueia Kitchen Finks com Grizzly Bears"));
         return v;
+    }
+
+    /**
+     * O {@code summary} do {@code done} (Laboratorio): mesa de 4 com dois assentos de mesmo nome,
+     * vencedor pelo indice, dupla face pelo nome do catalogo. Mapas em ordem alfabetica.
+     */
+    private static Resumo resumoDeExemplo() {
+        final ResumoDePartida r = new ResumoDePartida(List.of("Você", "Forge", "Forge", "Forge 4"));
+        r.mulligan(1);
+        r.maoInicial(0, List.of("Command Tower", "Sol Ring", "Forest", "Llanowar Elves", "Cultivate", "Swamp", "Duress"), 3);
+        r.maoInicial(1, List.of("Island", "Island", "Counterspell", "Brainstorm", "Ponder", "Delver of Secrets // Insectile Aberration"), 2);
+        r.maoInicial(2, List.of("Mountain", "Lightning Bolt", "Mountain", "Shock", "Valakut Awakening // Valakut Stoneforge", "Plains", "Swords to Plowshares"), 3);
+        r.maoInicial(3, List.of("Forest", "Forest", "Forest", "Forest", "Grizzly Bears", "Giant Growth", "Rampant Growth"), 4);
+        r.inicioDeTurno(1, 2);
+        r.jogouTerreno(2, "Mountain");
+        r.conjurou(2, "Lightning Bolt", false);
+        r.dano(2, 0, 3);
+        r.fimDeTurno(2, 1);
+        r.inicioDeTurno(2, 3);
+        r.comprou(3, "Forest");
+        r.jogouTerreno(3, "Forest");
+        r.fimDeTurno(3, 1);
+        r.inicioDeTurno(3, 0);
+        r.comprou(0, "Bonecrusher Giant // Stomp");
+        r.jogouTerreno(0, "Command Tower");
+        r.conjurou(0, "Sol Ring", false);
+        r.fimDeTurno(0, 1);
+        r.inicioDeTurno(4, 1);
+        r.comprou(1, "Island");
+        r.jogouTerreno(1, "Island");
+        r.conjurou(1, "Delver of Secrets // Insectile Aberration", false);
+        r.fimDeTurno(1, 1);
+        r.inicioDeTurno(5, 2);
+        r.comprou(2, "Valakut Awakening // Valakut Stoneforge");
+        r.jogouTerreno(2, "Valakut Awakening // Valakut Stoneforge");
+        r.conjurou(2, "Krenko, Mob Boss", true);
+        r.fimDeTurno(2, 2);
+        final Map<Integer, GameLossReason> motivos = Map.of(0, GameLossReason.LifeReachedZero,
+                1, GameLossReason.CommanderDamage, 3, GameLossReason.Conceded);
+        final Map<Integer, Integer> vidas = Map.of(0, -2, 1, 19, 2, 23, 3, 40);
+        return r.fechar(2, 27, motivos::get, vidas::get);
     }
 
     private static JogadorVisao jogador(int id, String nome, int vida, int veneno, boolean ativo, boolean prioridade) {
