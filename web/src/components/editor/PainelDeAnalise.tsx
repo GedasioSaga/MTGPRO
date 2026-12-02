@@ -1,5 +1,5 @@
 import { clsx } from 'clsx'
-import type { CSSProperties, ReactElement } from 'react'
+import type { CSSProperties, ReactElement, ReactNode } from 'react'
 import { Pilula, PontosDeMana } from '../../design/moderno'
 import type { Baralho } from './deckModel'
 import {
@@ -23,6 +23,8 @@ export interface PainelDeAnaliseProps {
   baralho: Baralho
   regras: RegrasDoFormato
   violacoes: readonly Violacao[]
+  /** Seletor Análise / EDHREC no lugar do título, quando o baralho tem comandante. */
+  abas?: ReactNode
   className?: string
   style?: CSSProperties
 }
@@ -54,6 +56,7 @@ export function PainelDeAnalise({
   baralho,
   regras,
   violacoes,
+  abas,
   className,
   style,
 }: PainelDeAnaliseProps): ReactElement {
@@ -80,7 +83,7 @@ export function PainelDeAnalise({
       aria-label="Análise do baralho"
     >
       <header className="editor-painel__topo">
-        <h2 className="editor-painel__titulo">Análise</h2>
+        {abas ?? <h2 className="editor-painel__titulo">Análise</h2>}
         <Pilula
           tom={violacoes.length === 0 ? 'sucesso' : 'derrota'}
           ponto

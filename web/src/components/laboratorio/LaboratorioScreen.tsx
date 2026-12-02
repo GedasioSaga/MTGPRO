@@ -10,11 +10,14 @@
  * A lógica mora fora daqui: `useLaboratorio` (servidor e armazenamento),
  * `estatisticas` (as contas, puras) e `rodadaNaTela` (a fileira).
  */
+import { AnimatePresence } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, RefObject } from 'react'
 import { Botao, FundoAurora, TopoDeTela } from '../../design/moderno'
 import { API_BASE } from '../../net/api'
 import { CaixaDeDeck } from '../ui/CaixaDeDeck'
+import { ModalDeOponentes } from '../editor/AdicionarOponentes'
+import type { AbaDeOponentes } from '../editor/AdicionarOponentes'
 import { arteDaCapa, entradaDeCapa } from '../editor/capaDoBaralho'
 import type { Baralho } from '../editor/deckModel'
 import { ehTerreno, identidadeDoBaralho, tamanhoDoDeck } from '../editor/deckModel'
@@ -22,7 +25,14 @@ import { listarBaralhos } from '../editor/deckStorage'
 import type { CartaDoDeck, OponenteDaMesa } from './estatisticas'
 import { estatisticas } from './estatisticas'
 import type { RodadaGuardada, VersaoGuardada } from './historicoLab'
-import { armazenamentoDoNavegador, versaoDaLista, versoesDe } from './historicoLab'
+import {
+  armazenamentoDoNavegador,
+  mediaDeDuracaoMs,
+  partidasDoGrupo,
+  rodadasDoGrupo,
+  versaoDaLista,
+  versoesDe,
+} from './historicoLab'
 import { clienteHttp } from './labApi'
 import type { ContextoDoLab } from './paineis'
 import {
@@ -37,11 +47,11 @@ import {
   PainelDasDerrotas,
   PainelDoHistorico,
   PainelDosTurnos,
-  TEMPO_DA_RODADA,
 } from './paineis'
 import { IconeAlerta, IconeCuidado, ProvedorDeDica } from './graficos'
-import { dataCurta, vagasDaRodada } from './rodadaNaTela'
-import { OPONENTES_POR_MESA, PARTIDAS_POR_RODADA } from './sorteio'
+import { dataCurta, textoDoTempoDaRodada, vagasDaRodada } from './rodadaNaTela'
+import type { GrupoDeOponentes } from './sorteio'
+import { GRUPOS_DE_OPONENTES, OPONENTES_POR_MESA, PARTIDAS_POR_RODADA } from './sorteio'
 import { TrocaDeBaralho } from './TrocaDeBaralho'
 import type { FonteDoLab, Laboratorio } from './useLaboratorio'
 import { useLaboratorio } from './useLaboratorio'
@@ -50,6 +60,22 @@ import './laboratorio.css'
 
 /** O segundo clique em "Cancelar rodada" vale por este tempo. */
 const ARMADO_MS = 4000
+
+/** O nome de cada grupo na escolha de oponentes. */
+const NOME_DO_GRUPO: Readonly<Record<GrupoDeOponentes, string>> = {
+  seus: 'Seus baralhos',
+  precon: 'Decks prontos',
+  medio: 'Decks médios do EDHREC',
+  misturado: 'Misturado',
+}
+
+/** O grupo no meio da frase: "Versões deste baralho, contra decks prontos". */
+const CONTRA_O_GRUPO: Readonly<Record<GrupoDeOponentes, string>> = {
+  seus: 'contra os seus baralhos',
+  precon: 'contra decks prontos',
+  medio: 'contra decks médios do EDHREC',
+  misturado: 'contra os três grupos misturados',
+}
 
 export interface LaboratorioScreenProps {
   onBack: () => void
@@ -85,8 +111,12 @@ export function LaboratorioScreen({ onBack, onAbrirEditor, fonte }: LaboratorioS
   // A fonte é fixada na montagem: trocar de cliente no meio da rodada não existe.
   const [fonteFixa] = useState<FonteDoLab>(() => fonte ?? fontePadrao())
   const lab = useLaboratorio(fonteFixa)
-  const { baralho, dados, ativa, resposta, elegiveis, escolherBaralho } = lab
+  const { baralho, dados, ativa, resposta, elegiveis, escolherBaralho, grupo } = lab
   const [trocando, setTrocando] = useState(false)
+  const [adicionando, setAdicionando] = useState<AbaDeOponentes | null>(null)
+  const fecharAdicionar = useCallback(() => setAdicionando(null), [])
+  // A média de duração só muda quando entra partida nova (aí `dados` troca).
+  const mediaGuardadaMs = useMemo(() => mediaDeDuracaoMs(dados), [dados])
   const botaoTrocar = useRef<HTMLButtonElement>(null)
 
   const versoes = useMemo(() => (baralho === null ? [] : versoesDe(dados, baralho.id)), [dados, baralho])
@@ -98,15 +128,18 @@ export function LaboratorioScreen({ onBack, onAbrirEditor, fonte }: LaboratorioS
     [dados, baralho, hashMostrado, lab.linhas],
   )
   const versao: VersaoGuardada | null = proposta?.guardada ?? null
+  // Rodadas contra outro grupo de oponentes são outra série: a tela mostra só
+  // as do grupo escolhido (o da rodada em andamento, quando há uma).
   const rodada: RodadaGuardada | null = useMemo(() => {
     if (versao === null) return null
     if (ativa !== null) return versao.rodadas.find((r) => r.id === ativa.id) ?? null
-    return versao.rodadas[versao.rodadas.length - 1] ?? null
-  }, [versao, ativa])
+    const doGrupo = rodadasDoGrupo(versao, grupo)
+    return doGrupo[doGrupo.length - 1] ?? null
+  }, [versao, ativa, grupo])
   const rodando = ativa !== null && rodada !== null && rodada.id === ativa.id
 
   const cartasDoDeck = useMemo(() => cartasDoBaralho(baralho), [baralho])
-  const partidas = versao?.partidas
+  const partidas = useMemo(() => (versao === null ? undefined : partidasDoGrupo(versao, grupo)), [versao, grupo])
   const tabela = versao?.cartas
   // A conta pesada da tela: só refaz quando chega partida nova (a lista de
   // partidas da versão troca de identidade só aí).
@@ -160,11 +193,11 @@ export function LaboratorioScreen({ onBack, onAbrirEditor, fonte }: LaboratorioS
             <PainelDasDerrotas s={s} cascata={5} />
             <PainelDasCartas s={s} cascata={6} />
             <PainelDaMana s={s} cascata={7} />
-            <PainelDoHistorico versoes={versoes} hashAtual={hashMostrado} parcial={rodando} versaoNova={null} cascata={8} />
+            <PainelDoHistorico versoes={versoes} hashAtual={hashMostrado} parcial={rodando} versaoNova={null} grupo={grupo} rotuloDoGrupo={CONTRA_O_GRUPO[grupo]} cascata={8} />
           </div>
         </>
       ),
-    [s, rodando, desta, versoes, hashMostrado],
+    [s, rodando, desta, versoes, hashMostrado, grupo],
   )
 
   return (
@@ -179,12 +212,12 @@ export function LaboratorioScreen({ onBack, onAbrirEditor, fonte }: LaboratorioS
               subtitulo="Teste um baralho em 20 mesas de quatro contra os seus outros baralhos, jogadas pela IA do Forge."
               onVoltar={onBack}
               focoVoltar
-              atalhoEsc={!trocando}
+              atalhoEsc={!trocando && adicionando === null}
               className="mod-entrada"
             />
             <div className="lab__corpo">
               {baralho !== null ? (
-                <Trilho lab={lab} versao={proposta} rodando={rodando} temRodada={(partidas?.length ?? 0) > 0} jogos={partidas?.length ?? 0} botaoTrocar={botaoTrocar} onTrocar={() => setTrocando(true)} onAbrirEditor={onAbrirEditor} />
+                <Trilho lab={lab} versao={proposta} rodando={rodando} temRodada={(partidas?.length ?? 0) > 0} jogos={partidas?.length ?? 0} mediaGuardadaMs={mediaGuardadaMs} botaoTrocar={botaoTrocar} onTrocar={() => setTrocando(true)} onAbrirEditor={onAbrirEditor} onAdicionar={setAdicionando} />
               ) : (
                 <span />
               )}
@@ -219,7 +252,13 @@ export function LaboratorioScreen({ onBack, onAbrirEditor, fonte }: LaboratorioS
                 ) : rodada === null ? (
                   <>
                     <EstadoVazio
-                      titulo={proposta !== null && proposta.numero > 1 ? `Nenhuma rodada com a versão ${proposta.numero} ainda` : 'Nenhuma rodada com este baralho ainda'}
+                      titulo={
+                        proposta !== null && proposta.numero > 1
+                          ? `Nenhuma rodada com a versão ${proposta.numero}${grupo === 'seus' ? '' : ` ${CONTRA_O_GRUPO[grupo]}`} ainda`
+                          : grupo === 'seus'
+                            ? 'Nenhuma rodada com este baralho ainda'
+                            : `Nenhuma rodada ${CONTRA_O_GRUPO[grupo]} ainda`
+                      }
                       texto={
                         proposta !== null && proposta.numero > 1
                           ? `Você mudou a lista depois da última rodada. Rode ${PARTIDAS_POR_RODADA} partidas para ver se a versão ${proposta.numero} vence mais que a ${proposta.numero - 1}: o histórico abaixo compara as duas.`
@@ -227,11 +266,11 @@ export function LaboratorioScreen({ onBack, onAbrirEditor, fonte }: LaboratorioS
                       }
                       cascata={1}
                     />
-                    <PainelDoHistorico versoes={versoes} hashAtual={hashMostrado} parcial={false} versaoNova={proposta?.numero ?? null} cascata={2} />
+                    <PainelDoHistorico versoes={versoes} hashAtual={hashMostrado} parcial={false} versaoNova={proposta?.numero ?? null} grupo={grupo} rotuloDoGrupo={CONTRA_O_GRUPO[grupo]} cascata={2} />
                   </>
                 ) : (
                   <>
-                    <PainelDaRodada rodada={rodada} vagas={vagas} rodando={rodando} semContato={lab.semContato} agora={new Date()} cascata={1} />
+                    <PainelDaRodada rodada={rodada} vagas={vagas} rodando={rodando} semContato={lab.semContato} agora={new Date()} mediaGuardadaMs={mediaGuardadaMs} cascata={1} />
                     {s === null ? (
                       <p className="lab-aviso-parcial mod-entrada">
                         <IconeCuidado />
@@ -246,6 +285,11 @@ export function LaboratorioScreen({ onBack, onAbrirEditor, fonte }: LaboratorioS
             </div>
           </div>
           <TrocaDeBaralho aberto={trocando} baralhos={elegiveis} emTeste={baralho?.id ?? null} rodadasDe={rodadasDe} onEscolher={escolher} onFechar={fecharTroca} />
+          <AnimatePresence>
+            {adicionando !== null ? (
+              <ModalDeOponentes key="oponentes" abaInicial={adicionando} onImportados={lab.relerBaralhos} onFechar={fecharAdicionar} />
+            ) : null}
+          </AnimatePresence>
         </ProvedorDoLab>
       </ProvedorDeDica>
       <div
@@ -283,12 +327,58 @@ interface TrilhoProps {
   rodando: boolean
   temRodada: boolean
   jogos: number
+  /** Duração média guardada; `null` sem medição (a estimativa cai nos 40 min). */
+  mediaGuardadaMs: number | null
   botaoTrocar: RefObject<HTMLButtonElement | null>
   onTrocar: () => void
   onAbrirEditor: () => void
+  /** Abre "Adicionar oponentes" na aba pedida. */
+  onAdicionar: (aba: AbaDeOponentes) => void
 }
 
-function Trilho({ lab, versao, rodando, temRodada, jogos, botaoTrocar, onTrocar, onAbrirEditor }: TrilhoProps): ReactElement | null {
+/** Quem é sorteado, na frase do botão de rodar. */
+function fraseDosSorteados(grupo: GrupoDeOponentes, n: number): string {
+  if (grupo === 'seus') return `${OPONENTES_POR_MESA} dos seus outros ${n} baralhos são sorteados`
+  if (grupo === 'precon') return `${OPONENTES_POR_MESA} dos ${n} decks prontos são sorteados`
+  if (grupo === 'medio') return `${OPONENTES_POR_MESA} dos ${n} decks médios do EDHREC são sorteados`
+  return `${OPONENTES_POR_MESA} entre ${n} baralhos (seus, prontos e médios) são sorteados`
+}
+
+/** Por que não dá para rodar com este grupo. */
+function motivoSemOponentes(grupo: GrupoDeOponentes, n: number): string {
+  const tem = n === 0 ? 'Você ainda não tem nenhum.' : `Você tem ${n}.`
+  if (grupo === 'seus') return `Cada mesa precisa de ${OPONENTES_POR_MESA} outros baralhos de Commander com comandante para sortear os oponentes. ${tem}`
+  if (grupo === 'precon') return `Este grupo precisa de ${OPONENTES_POR_MESA} decks prontos de Commander. ${tem}`
+  if (grupo === 'medio') return `Este grupo precisa de ${OPONENTES_POR_MESA} decks médios do EDHREC. ${tem}`
+  return `O grupo misturado precisa de ${OPONENTES_POR_MESA} baralhos entre os seus, os prontos e os médios. ${tem}`
+}
+
+/**
+ * Contra quem a rodada joga. Rádio nativo em coluna, e não o seletor
+ * segmentado: quatro nomes não cabem lado a lado nos 236 px do trilho, e a
+ * contagem de cada grupo já diz se ele serve antes do clique.
+ */
+function EscolhaDoGrupo({ lab, rodando }: { lab: Laboratorio; rodando: boolean }): ReactElement {
+  return (
+    <fieldset className="lab-grupos" disabled={rodando}>
+      <legend className="mod-rotulo lab-grupos__titulo">Oponentes</legend>
+      {GRUPOS_DE_OPONENTES.map((g) => {
+        const n = lab.oponentesPorGrupo[g].length
+        return (
+          <label key={g} className="lab-grupo" data-marcado={lab.grupo === g ? '' : undefined}>
+            <input type="radio" name="lab-grupo" className="lab-grupo__radio" checked={lab.grupo === g} onChange={() => lab.escolherGrupo(g)} />
+            <span className="lab-grupo__nome">{NOME_DO_GRUPO[g]}</span>
+            <span className="lab-grupo__n" data-pouco={n < OPONENTES_POR_MESA ? '' : undefined} aria-label={`${n} disponíveis`}>
+              {n}
+            </span>
+          </label>
+        )
+      })}
+    </fieldset>
+  )
+}
+
+function Trilho({ lab, versao, rodando, temRodada, jogos, mediaGuardadaMs, botaoTrocar, onTrocar, onAbrirEditor, onAdicionar }: TrilhoProps): ReactElement | null {
   const { baralho } = lab
   const [armado, setArmado] = useState(false)
   const timer = useRef(0)
@@ -365,20 +455,26 @@ function Trilho({ lab, versao, rodando, temRodada, jogos, botaoTrocar, onTrocar,
         {semOponentes ? (
           <>
             <p className="lab__motivo" id="lab-dica-rodar">
-              Cada mesa precisa de {OPONENTES_POR_MESA} outros baralhos de Commander com comandante para sortear os oponentes.{' '}
-              {outros === 0 ? 'Você ainda não tem nenhum.' : `Você tem ${outros}.`}
+              {motivoSemOponentes(lab.grupo, outros)}
             </p>
-            <Botao variante="fantasma" tamanho="compacto" onClick={onAbrirEditor}>
-              Abrir o Editor
-            </Botao>
+            {lab.grupo === 'seus' ? (
+              <Botao variante="fantasma" tamanho="compacto" onClick={onAbrirEditor}>
+                Abrir o Editor
+              </Botao>
+            ) : (
+              <Botao variante="fantasma" tamanho="compacto" onClick={() => onAdicionar(lab.grupo === 'medio' ? 'medio' : 'precon')}>
+                {lab.grupo === 'medio' ? 'Adicionar decks médios' : lab.grupo === 'precon' ? 'Adicionar decks prontos' : 'Adicionar oponentes'}
+              </Botao>
+            )}
           </>
         ) : temRodada ? (
           <p className="lab__dica-rodar" id="lab-dica-rodar">
-            Soma às {jogos} desta versão e <strong>estreita a faixa</strong> da taxa de vitória. Leva {TEMPO_DA_RODADA}.
+            Soma às {jogos} desta versão {CONTRA_O_GRUPO[lab.grupo]} e <strong>estreita a faixa</strong> da taxa de vitória. Leva{' '}
+            {textoDoTempoDaRodada(mediaGuardadaMs)}.
           </p>
         ) : (
           <p className="lab__dica-rodar" id="lab-dica-rodar">
-            <strong>Leva {TEMPO_DA_RODADA}.</strong> Em cada uma, {OPONENTES_POR_MESA} dos seus outros {outros} baralhos são sorteados como
+            <strong>Leva {textoDoTempoDaRodada(mediaGuardadaMs)}.</strong> Em cada uma, {fraseDosSorteados(lab.grupo, outros)} como
             oponentes, e o seu lugar na mesa também.
           </p>
         )}
@@ -444,6 +540,7 @@ function Trilho({ lab, versao, rodando, temRodada, jogos, botaoTrocar, onTrocar,
         </p>
       ) : null}
       <hr className="lab__divisa" />
+      <EscolhaDoGrupo lab={lab} rodando={rodando} />
       {acao}
     </aside>
   )

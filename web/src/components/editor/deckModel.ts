@@ -100,8 +100,9 @@ export function cartaForaDoCatalogo(nome: string): CartaCatalogo {
  * (`planoDoForge.ts`).
  */
 export interface OrigemDaImportacao {
-  origem: 'forge'
-  /** O arquivo `.dck` de onde veio, como a rota o nomeou. */
+  /** `.dck` do Forge, deck pronto de Commander ou deck médio do EDHREC. */
+  origem: 'forge' | 'precon' | 'edhrec'
+  /** O arquivo `.dck` (ou do deck pronto, ou o slug do EDHREC) de onde veio. */
   arquivo: string
   /** `assinaturaDoBaralho` do baralho como foi gravado na importação. */
   assinatura: string

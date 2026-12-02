@@ -17,8 +17,10 @@ import type { ClienteDoLab } from './labApi'
 import { ErroDoLab } from './labApi'
 import type { AssentoDoLab, PedidoDeRodada, RodadaApi } from './labTipos'
 import type { DadosDoLab, RodadaAtiva } from './historicoLab'
-import { encerrarAtiva, gravarLab, incorporarResposta, lerLab, registrarInicio } from './historicoLab'
-import { PARTIDAS_POR_RODADA, PARTIDAS_SIMULTANEAS, podeSortear, sortearMesas } from './sorteio'
+import { encerrarAtiva, gravarLab, grupoDaRodada, incorporarResposta, lerLab, registrarInicio } from './historicoLab'
+import type { GrupoDeOponentes } from './sorteio'
+import { PARTIDAS_POR_RODADA, PARTIDAS_SIMULTANEAS, oponentesDoGrupo, podeSortear, sortearMesas } from './sorteio'
+import { origemDoBaralho } from '../editor/origemDoBaralho'
 import { linhasDaVersao, hashDaVersao } from './versaoDoBaralho'
 
 /** Intervalo da consulta, decidido com o servidor (contrato de 02/12/2026). */
@@ -68,7 +70,10 @@ function mensagemDe(erro: unknown): string {
 
 export function useLaboratorio(fonte: FonteDoLab) {
   const { cliente, armazenamento, semente } = fonte
-  const [todos] = useState<Baralho[]>(() => fonte.lerBaralhos())
+  const [todos, setTodos] = useState<Baralho[]>(() => fonte.lerBaralhos())
+  const { lerBaralhos } = fonte
+  // Depois de "Adicionar oponentes" gravar decks prontos ou médios.
+  const relerBaralhos = useCallback(() => setTodos(lerBaralhos()), [lerBaralhos])
   const elegiveis = useMemo(() => todos.filter(serveNoLab), [todos])
   const [dados, setDados] = useState<DadosDoLab>(() => lerLab(armazenamento))
   const dadosRef = useRef(dados)
@@ -106,13 +111,38 @@ export function useLaboratorio(fonte: FonteDoLab) {
   useEffect(() => () => window.clearTimeout(timerDoAviso.current), [])
 
   // O baralho em teste: o da rodada em andamento, o último escolhido, ou o
-  // primeiro que serve (favoritos primeiro, como o Editor ordena).
+  // primeiro que serve (favoritos primeiro, como o Editor ordena) — dos do
+  // jogador antes dos decks prontos e médios, que entram como os mais recentes.
   const ativa = dados.ativa
   const idEmTeste = ativa?.deckId ?? dados.baralhoEmTeste
-  const baralho = elegiveis.find((b) => b.id === idEmTeste) ?? elegiveis[0] ?? null
-  const oponentesPossiveis = useMemo(
-    () => (baralho === null ? [] : elegiveis.filter((b) => b.id !== baralho.id)),
-    [elegiveis, baralho],
+  const baralho =
+    elegiveis.find((b) => b.id === idEmTeste) ??
+    elegiveis.find((b) => origemDoBaralho(b.id) === 'seu') ??
+    elegiveis[0] ??
+    null
+  // O grupo da rodada em andamento manda (rodada de antes dos grupos era
+  // contra os do jogador); parado, o último escolhido. `grupoDaRodada` confere
+  // o valor: a rodada ativa sai do armazenamento sem validação de campo
+  // (`lerLab`), e um grupo estragado deixaria `oponentesPorGrupo[grupo]` undefined.
+  const grupo: GrupoDeOponentes = ativa !== null ? grupoDaRodada(ativa) : dados.grupoDeOponentes ?? 'seus'
+  const idDoTeste = baralho?.id ?? null
+  const oponentesPorGrupo = useMemo(
+    (): Record<GrupoDeOponentes, Baralho[]> => ({
+      seus: oponentesDoGrupo(elegiveis, 'seus', idDoTeste),
+      precon: oponentesDoGrupo(elegiveis, 'precon', idDoTeste),
+      medio: oponentesDoGrupo(elegiveis, 'medio', idDoTeste),
+      misturado: oponentesDoGrupo(elegiveis, 'misturado', idDoTeste),
+    }),
+    [elegiveis, idDoTeste],
+  )
+  const oponentesPossiveis = baralho === null ? [] : oponentesPorGrupo[grupo]
+
+  const escolherGrupo = useCallback(
+    (g: GrupoDeOponentes) => {
+      if (dadosRef.current.ativa !== null) return
+      atualizar((d) => ({ ...d, grupoDeOponentes: g }))
+    },
+    [atualizar],
   )
   const linhas = useMemo(() => (baralho === null ? [] : linhasDaVersao(baralho)), [baralho])
   const hashAtual = useMemo(() => (baralho === null ? '' : hashDaVersao(baralho)), [baralho])
@@ -241,12 +271,12 @@ export function useLaboratorio(fonte: FonteDoLab) {
       setEnviando(false)
       return
     }
-    const nova: RodadaAtiva = { id, deckId: baralho.id, hash: hashAtual, iniciadaEm: new Date().toISOString(), mesas, nomes }
+    const nova: RodadaAtiva = { id, deckId: baralho.id, hash: hashAtual, iniciadaEm: new Date().toISOString(), mesas, nomes, grupo }
     atualizar((d) => registrarInicio(d, { ativa: nova, linhas, editadaEm: baralho.atualizadoEm, total: PARTIDAS_POR_RODADA }))
     setResposta(null)
     setEnviando(false)
     setAnuncio(`Rodada começou: ${PARTIDAS_SIMULTANEAS} partidas jogando.`)
-  }, [baralho, oponentesPossiveis, semente, cliente, hashAtual, linhas, atualizar, enviando])
+  }, [baralho, oponentesPossiveis, semente, cliente, hashAtual, linhas, atualizar, enviando, grupo])
 
   const cancelar = useCallback(async () => {
     const atual = dadosRef.current.ativa
@@ -277,6 +307,10 @@ export function useLaboratorio(fonte: FonteDoLab) {
     totalDeBaralhos: todos.length,
     baralho,
     oponentesPossiveis,
+    oponentesPorGrupo,
+    grupo,
+    escolherGrupo,
+    relerBaralhos,
     linhas,
     hashAtual,
     dados,

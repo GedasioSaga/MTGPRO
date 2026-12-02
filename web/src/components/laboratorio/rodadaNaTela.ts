@@ -7,7 +7,7 @@ import type { RodadaAtiva, RodadaGuardada } from './historicoLab.ts'
 import type { MotivoDaDerrota, RodadaApi } from './labTipos.ts'
 import { voltaDoTurnoGlobal } from './estatisticas.ts'
 import { oponentesDaPartida } from './historicoLab.ts'
-import { PARTIDAS_SIMULTANEAS } from './sorteio.ts'
+import { PARTIDAS_POR_RODADA, PARTIDAS_SIMULTANEAS } from './sorteio.ts'
 
 /**
  * v venceu, d perdeu, e empatou, j jogando agora, q na fila, f falhou,
@@ -114,17 +114,110 @@ export function vagasDaRodada({ rodada, partidas, resposta, ativa }: FontesDaRod
   return vagas
 }
 
-/** Uma partida de Commander de quatro do Forge: de 4 a 5 min (medido na ponte, 02/12/2026). */
-export const DURACAO_TIPICA_MS = 4.5 * 60_000
+/**
+ * Uma partida de Commander de quatro do Forge antes de haver medição nesta
+ * máquina. Numa rodada real (02/12/2026) as partidas levaram de 5 a 9 min,
+ * média ~6; a conta antiga, de 4,5 min, prometia meia hora e dava 40 min.
+ */
+export const DURACAO_TIPICA_MS = 6 * 60_000
+/** A rodada inteira sem medição: 7 levas de 3 partidas de ~6 min, arredondado. */
+export const MINUTOS_DA_RODADA_SEM_MEDICAO = 40
+const MINUTO_MS = 60_000
 
-/** Minutos que faltam, pela duração média das que já terminaram. */
-export function minutosQueFaltam(vagas: readonly Vaga[], simultaneas: number = PARTIDAS_SIMULTANEAS): number {
-  const feitas = vagas.filter((v) => v.partida !== null && v.duracaoMs !== null)
-  const mediaMs = feitas.length > 0 ? feitas.reduce((t, v) => t + (v.duracaoMs ?? 0), 0) / feitas.length : DURACAO_TIPICA_MS
+export interface AndamentoDaRodada {
+  agoraMs: number
+  /** Quando a rodada começou (ISO). */
+  iniciadaEm: string
+  /** A média guardada no histórico (`mediaDeDuracaoMs`); `null` sem medição. */
+  mediaGuardadaMs: number | null
+  simultaneas?: number
+}
+
+/** A duração que vale agora: as partidas desta rodada, senão o histórico, senão a típica. */
+export function mediaDaRodadaMs(vagas: readonly Vaga[], mediaGuardadaMs: number | null): number {
+  const medidas = vagas
+    .map((v) => (v.partida === null ? null : v.duracaoMs))
+    .filter((ms): ms is number => ms !== null && ms > 0)
+  if (medidas.length > 0) return medidas.reduce((t, ms) => t + ms, 0) / medidas.length
+  return mediaGuardadaMs !== null && mediaGuardadaMs > 0 ? mediaGuardadaMs : DURACAO_TIPICA_MS
+}
+
+/** As cadeiras da mesa recebem as partidas da fila, cada uma na que vagar primeiro. */
+function encaixarNaFila(cadeiras: number[], naFila: number, mediaMs: number): number {
+  for (let i = 0; i < naFila; i++) {
+    let menor = 0
+    for (let c = 1; c < cadeiras.length; c++) if (cadeiras[c] < cadeiras[menor]) menor = c
+    cadeiras[menor] += mediaMs
+  }
+  return cadeiras.length === 0 ? 0 : Math.max(...cadeiras)
+}
+
+/**
+ * Milissegundos que faltam, pelo andamento real: cada partida em jogo leva a
+ * média menos o que já jogou, e as da fila entram nas cadeiras que vagarem,
+ * `simultaneas` por vez. Muda a cada consulta, não só quando uma partida
+ * termina (era o defeito do "Faltam uns 32 min" parado).
+ *
+ * O servidor não diz quando cada partida em jogo começou (a duração só chega
+ * no fim), então isso se deduz: a rodada abre `simultaneas` cadeiras no
+ * início, cada partida que termina abre outra, e as em jogo são as que
+ * pegaram as cadeiras mais recentes.
+ */
+export function msQueFaltam(vagas: readonly Vaga[], andamento: AndamentoDaRodada): number {
+  const simultaneas = Math.max(1, andamento.simultaneas ?? PARTIDAS_SIMULTANEAS)
+  const media = mediaDaRodadaMs(vagas, andamento.mediaGuardadaMs)
+  const inicio = new Date(andamento.iniciadaEm).getTime()
+  const comeco = Number.isNaN(inicio) ? andamento.agoraMs : inicio
+  const fins = vagas
+    .map((v) => (v.partida === null ? Number.NaN : new Date(v.partida.terminadaEm).getTime()))
+    .filter((ms) => !Number.isNaN(ms))
+  const aberturas = [...Array.from({ length: simultaneas }, () => comeco), ...fins].sort((a, b) => a - b)
+
+  const jogando = vagas.filter((v) => v.estado === 'j').length
+  const cadeiras = Array.from({ length: jogando }, (_, k) => {
+    const abertura = aberturas[Math.min(aberturas.length - 1, fins.length + k)]
+    return Math.max(0, media - Math.max(0, andamento.agoraMs - abertura))
+  })
+  while (cadeiras.length < simultaneas) cadeiras.push(0)
+
+  const naFila = partidasNaFila(vagas)
+  if (jogando + naFila === 0) return 0
+  return encaixarNaFila(cadeiras, naFila, media)
+}
+
+/** Na fila, mais as que falharam e ainda não ganharam substituta (o servidor vai refazê-las). */
+function partidasNaFila(vagas: readonly Vaga[]): number {
   const falhasSemSubstituta = vagas.filter((v) => v.estado === 'f' && !vagas.some((o) => o.substitutaDe === v.indice)).length
-  const restantes = vagas.filter((v) => v.estado === 'q' || v.estado === 'j').length + falhasSemSubstituta
-  if (restantes === 0) return 0
-  return Math.max(1, Math.round((Math.ceil(restantes / Math.max(1, simultaneas)) * mediaMs) / 60_000))
+  return vagas.filter((v) => v.estado === 'q').length + falhasSemSubstituta
+}
+
+/** "Faltam uns N min": 0 só quando não falta partida nenhuma. */
+export function minutosQueFaltam(vagas: readonly Vaga[], andamento: AndamentoDaRodada): number {
+  const faltam = vagas.filter((v) => v.estado === 'j').length + partidasNaFila(vagas)
+  if (faltam === 0) return 0
+  return Math.max(1, Math.round(msQueFaltam(vagas, andamento) / MINUTO_MS))
+}
+
+/** Minutos de uma rodada inteira com esta média; acima de 15, de 5 em 5 ("uns 40 min"). */
+export function minutosDaRodada(
+  mediaGuardadaMs: number | null,
+  partidas: number = PARTIDAS_POR_RODADA,
+  simultaneas: number = PARTIDAS_SIMULTANEAS,
+): number {
+  if (mediaGuardadaMs === null || mediaGuardadaMs <= 0) return MINUTOS_DA_RODADA_SEM_MEDICAO
+  const cadeiras = Array.from({ length: Math.max(1, simultaneas) }, () => 0)
+  const minutos = encaixarNaFila(cadeiras, partidas, mediaGuardadaMs) / MINUTO_MS
+  return minutos < 15 ? Math.max(1, Math.round(minutos)) : Math.round(minutos / 5) * 5
+}
+
+/** O "Leva …" do botão de rodar: a estimativa e de onde ela vem. */
+export function textoDoTempoDaRodada(mediaGuardadaMs: number | null): string {
+  const total = minutosDaRodada(mediaGuardadaMs)
+  if (mediaGuardadaMs === null || mediaGuardadaMs <= 0) {
+    return `uns ${total} min: ${PARTIDAS_SIMULTANEAS} partidas por vez, de 5 a 9 min cada`
+  }
+  const cada = Math.max(1, Math.round(mediaGuardadaMs / MINUTO_MS))
+  return `uns ${total} min: ${PARTIDAS_SIMULTANEAS} partidas por vez, uns ${cada} min cada nesta máquina`
 }
 
 // ---------------------------------------------------------------------------

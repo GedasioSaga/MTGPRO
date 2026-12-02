@@ -6,6 +6,39 @@
  * reproduz a mesma rodada. O servidor recebe a mesa já sorteada; ele não
  * sorteia nada, só joga.
  */
+// Extensão explícita só no import de VALOR, para o `node --test`.
+import { origemDoBaralho } from '../editor/origemDoBaralho.ts'
+
+/**
+ * De onde saem os oponentes: os baralhos do jogador (o padrão de sempre), os
+ * decks prontos de Commander, os decks médios do EDHREC, ou os três juntos.
+ * Rodadas de grupos diferentes são séries separadas: não somam.
+ */
+export type GrupoDeOponentes = 'seus' | 'precon' | 'medio' | 'misturado'
+
+export const GRUPOS_DE_OPONENTES: readonly GrupoDeOponentes[] = ['seus', 'precon', 'medio', 'misturado']
+
+export function ehGrupoDeOponentes(valor: unknown): valor is GrupoDeOponentes {
+  return typeof valor === 'string' && (GRUPOS_DE_OPONENTES as readonly string[]).includes(valor)
+}
+
+/**
+ * Os oponentes possíveis do grupo, sem o baralho em teste. "Seus" exclui os
+ * `precon-` e `medio-`, como era antes de eles existirem; "misturado" junta
+ * todos.
+ */
+export function oponentesDoGrupo<T extends { id: string }>(
+  baralhos: readonly T[],
+  grupo: GrupoDeOponentes,
+  idDoTeste: string | null,
+): T[] {
+  return baralhos.filter((b) => {
+    if (b.id === idDoTeste) return false
+    if (grupo === 'misturado') return true
+    const origem = origemDoBaralho(b.id)
+    return grupo === 'seus' ? origem === 'seu' : origem === grupo
+  })
+}
 
 /** Partidas que uma rodada joga. */
 export const PARTIDAS_POR_RODADA = 20

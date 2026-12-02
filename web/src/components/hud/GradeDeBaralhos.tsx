@@ -8,6 +8,7 @@ import { ImportarDoForge } from '../editor/ImportarDoForge'
 import { useImportacaoDoForge } from '../editor/useImportacaoDoForge'
 import type { Baralho } from '../editor/deckModel'
 import { IconeEstrela } from '../editor/icones'
+import { ORIGENS_DO_BARALHO, ROTULO_DA_ORIGEM, TITULO_DO_GRUPO, origemDoBaralho, separarPorOrigem } from '../editor/origemDoBaralho'
 import { CaixaDeDeck } from '../ui/CaixaDeDeck'
 import {
   capaDoDeck,
@@ -123,6 +124,15 @@ export function GradeDeBaralhos({
     [decks, format.slug, fixadosAgora.ids],
   )
   const nomeDoFormato = formatLabel(format)
+  // Decks prontos e médios do EDHREC ficam em grupos próprios, depois dos do
+  // jogador (e dos exemplos). Sem nenhum deles, a grade fica sem títulos.
+  const grupos = useMemo(
+    () => separarPorOrigem(grade.principais, (deck) => baralhosDoEditor.get(deck.id)?.id ?? ''),
+    [grade.principais, baralhosDoEditor],
+  )
+  const comGrupos = grupos.precon.length + grupos.medio.length > 0
+  const tituloDosSeus = grupos.seu.every((deck) => deck.origin === 'editor') ? TITULO_DO_GRUPO.seu : 'Seus baralhos e exemplos'
+  let passo = PASSO_DA_PRIMEIRA_CAIXA
 
   const alternarFora = (): void => {
     const proximo = !mostrarFora
@@ -171,15 +181,22 @@ export function GradeDeBaralhos({
         role="radiogroup"
         aria-label={`Baralho do jogador ${assento + 1}`}
       >
-        {grade.principais.length > 0 ? (
-          <div className="gradeDeBaralhos__grade">
-            {grade.principais.map((deck, index) => (
-              <EntradaEmCascata key={deck.id} indice={PASSO_DA_PRIMEIRA_CAIXA + index} abrindo={abrindo}>
-                {caixa(deck)}
-              </EntradaEmCascata>
-            ))}
-          </div>
-        ) : null}
+        {ORIGENS_DO_BARALHO.map((origem) =>
+          grupos[origem].length === 0 ? null : (
+            <div key={origem} className="gradeDeBaralhos__secao">
+              {comGrupos ? (
+                <p className="gradeDeBaralhos__foraTitulo">{origem === 'seu' ? tituloDosSeus : TITULO_DO_GRUPO[origem]}</p>
+              ) : null}
+              <div className="gradeDeBaralhos__grade">
+                {grupos[origem].map((deck) => (
+                  <EntradaEmCascata key={deck.id} indice={passo++} abrindo={abrindo}>
+                    {caixa(deck)}
+                  </EntradaEmCascata>
+                ))}
+              </div>
+            </div>
+          ),
+        )}
 
         {mostrarFora && grade.foraDoFormato.length > 0 ? (
           <div id={foraId} className="gradeDeBaralhos__fora">
@@ -257,7 +274,8 @@ function CaixaDoLobby({ deck, doEditor, formatSlug, escolhido, onEscolher }: Cai
   const porNome = useCardArtUrl({ artKey: capa !== null && capa.arte === null ? capa.nome : null, name: null })
   const arte = capa?.arte ?? porNome
   const meta = metaDaCaixa(deck, formatSlug)
-  const linha = linhaDaLegenda(meta, deck.origin)
+  const origem = ROTULO_DA_ORIGEM[origemDoBaralho(doEditor?.id ?? '')]
+  const linha = linhaDaLegenda(meta, deck.origin, origem)
   const favorito = doEditor?.favorito === true
 
   return (
@@ -298,7 +316,7 @@ function CaixaDoLobby({ deck, doEditor, formatSlug, escolhido, onEscolher }: Cai
           type="button"
           role="radio"
           aria-checked={escolhido}
-          aria-label={rotuloDaCaixa(deck, favorito)}
+          aria-label={rotuloDaCaixa(deck, favorito, origem)}
           aria-describedby={metaId}
           title={meta.legal ? undefined : meta.motivos}
           className="caixa__acao"

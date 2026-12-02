@@ -177,12 +177,16 @@ function zonas(baralho: Baralho): [Zona, readonly EntradaDeck[]][] {
   ]
 }
 
-interface Decisao {
+export interface Decisao {
   situacao: SituacaoDoDeck
   gravar: boolean
 }
 
-function decidir(salvo: Baralho | undefined, novo: Baralho, assinaturaNova: string): Decisao {
+/**
+ * Novo, atualizado, igual ou editado — a regra da importação, também usada
+ * pelos decks prontos e médios (`planoDeOponentes.ts`).
+ */
+export function decidir(salvo: Baralho | undefined, novo: Baralho, assinaturaNova: string): Decisao {
   if (salvo === undefined) return { situacao: 'novo', gravar: true }
   if (salvo.importacao !== undefined) {
     const carimbo = salvo.importacao.assinatura

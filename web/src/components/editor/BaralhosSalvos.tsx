@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Botao, estiloCascata } from '../../design/moderno'
+import { AdicionarOponentes } from './AdicionarOponentes'
 import { CaixaDeBaralho } from './CaixaDeBaralho'
 import { ImportarDoForge } from './ImportarDoForge'
 import { useImportacaoDoForge } from './useImportacaoDoForge'
@@ -8,6 +9,8 @@ import { CabecalhoDoModal, ModalVidro } from './ModalVidro'
 import type { Baralho } from './deckModel'
 import { baralhoVazio } from './deckModel'
 import { apagarBaralho, listarBaralhos, marcarFavorito } from './deckStorage'
+import { listaAbertaNoAlvo } from './listaAberta'
+import { ORIGENS_DO_BARALHO, TITULO_DO_GRUPO, separarPorOrigem } from './origemDoBaralho'
 
 export interface BaralhosSalvosProps {
   /** Para marcar qual está aberto — abrir o mesmo de novo perderia edições. */
@@ -72,6 +75,8 @@ export function BaralhosSalvos({
   const [armado, setArmado] = useState<string | null>(null)
   const [pedido, setPedido] = useState<Pedido | null>(null)
   const [falha, setFalha] = useState<string | null>(null)
+  /** "Adicionar oponentes" troca a grade dentro do mesmo modal; Esc ou "Voltar" desfazem. */
+  const [vista, setVista] = useState<'grade' | 'oponentes'>('grade')
   const reler = useCallback(() => setBaralhos(listarBaralhos()), [])
   const forge = useImportacaoDoForge(reler)
   const { importar: importarDoForge } = forge
@@ -84,9 +89,13 @@ export function BaralhosSalvos({
 
   useEffect(() => {
     function aoTeclar(evento: KeyboardEvent): void {
-      if (evento.key !== 'Escape') return
+      if (evento.key !== 'Escape' || listaAbertaNoAlvo(evento)) return
       evento.preventDefault()
       evento.stopPropagation()
+      if (vista === 'oponentes') {
+        setVista('grade')
+        return
+      }
       if (pedido !== null) {
         setPedido(null)
         return
@@ -99,7 +108,7 @@ export function BaralhosSalvos({
     }
     window.addEventListener('keydown', aoTeclar, true)
     return () => window.removeEventListener('keydown', aoTeclar, true)
-  }, [onFechar, armado, pedido])
+  }, [onFechar, armado, pedido, vista])
 
   function executar(acao: Acao, baralho: Baralho | null): void {
     if (acao === 'novo') onAbrir(baralhoVazio(FORMATO_DO_BARALHO_NOVO))
@@ -153,6 +162,38 @@ export function BaralhosSalvos({
     setBaralhos((atual) => atual.map((b) => (b.id === baralho.id ? { ...b, favorito: proximo } : b)))
   }
 
+  if (vista === 'oponentes') {
+    return (
+      <ModalVidro rotulo="Adicionar oponentes" largura="larga">
+        <CabecalhoDoModal
+          titulo={
+            <div className="editor-modal__titulos">
+              <h2 className="editor-modal__titulo">Adicionar oponentes</h2>
+              <p className="editor-modal__apoio">
+                Entram como baralhos seus, num grupo à parte, e servem de oponentes no Laboratório.
+              </p>
+            </div>
+          }
+          meio={
+            <Botao tamanho="compacto" variante="fantasma" onClick={() => setVista('grade')}>
+              Voltar aos baralhos
+            </Botao>
+          }
+          onFechar={onFechar}
+        />
+        <div className="editor-modal__corpo">
+          <AdicionarOponentes onImportados={reler} />
+        </div>
+      </ModalVidro>
+    )
+  }
+
+  const grupos = separarPorOrigem(baralhos, (b) => b.id)
+  // Só com decks prontos ou médios a grade ganha títulos de grupo; sem eles
+  // fica como sempre foi.
+  const comGrupos = grupos.precon.length + grupos.medio.length > 0
+  let passo = 1
+
   return (
     <ModalVidro rotulo="Meus baralhos" largura="larga">
       <CabecalhoDoModal
@@ -195,55 +236,70 @@ export function BaralhosSalvos({
       ) : null}
 
       {/* Sem baralho nenhum, trazer os do Forge é a ação principal da grade. */}
-      <ImportarDoForge
-        estado={forge.estado}
-        onImportar={importarDoForge}
-        primario={baralhos.length === 0}
-        className="editor-forge--modal"
-      />
+      <div className="op-acoes">
+        <ImportarDoForge
+          estado={forge.estado}
+          onImportar={importarDoForge}
+          primario={baralhos.length === 0}
+          className="editor-forge--modal"
+        />
+        <Botao tamanho="compacto" onClick={() => setVista('oponentes')}>
+          Adicionar oponentes
+        </Botao>
+      </div>
 
       <div className="editor-modal__rolagem">
-        {/* A cascata mora numa casca por item: o `fill-mode` da entrada
-            seguraria `transform: none` e mataria o `scale` da pressão se os
-            dois estivessem no mesmo elemento. */}
-        <div className="editor-grade-baralhos">
-          <div className="mod-entrada" style={estiloCascata(0)}>
-            <button
-              type="button"
-              onClick={() => pedir('novo', null)}
-              className="editor-baralho--novo mod-pressionavel"
-            >
-              <span className="editor-baralho__sinal" aria-hidden="true">
-                <svg viewBox="0 0 20 20" focusable="false">
-                  <path
-                    d="M10 4v12M4 10h12"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </span>
-              <span className="editor-baralho__novo-rotulo">Baralho novo</span>
-            </button>
-          </div>
-
-          {baralhos.map((baralho, i) => (
-            <div key={baralho.id} className="mod-entrada" style={estiloCascata(i + 1)}>
-              <CaixaDeBaralho
-                baralho={baralho}
-                aberto={baralho.id === idAtual}
-                armadoParaApagar={armado === baralho.id}
-                onAbrir={() => pedir('abrir', baralho)}
-                onJogar={() => pedir('jogar', baralho)}
-                onFavoritar={() => favoritar(baralho)}
-                onApagar={() => apagar(baralho.id)}
-                onDesarmar={() => setArmado(null)}
-              />
-            </div>
-          ))}
-        </div>
+        {ORIGENS_DO_BARALHO.map((origem) => {
+          const doGrupo = grupos[origem]
+          if (origem !== 'seu' && doGrupo.length === 0) return null
+          return (
+            <section key={origem} className="op-grupo" aria-label={TITULO_DO_GRUPO[origem]}>
+              {comGrupos ? (
+                <h3 className="op-grupo__titulo">
+                  {TITULO_DO_GRUPO[origem]}
+                  <span className="op-grupo__conta">{doGrupo.length}</span>
+                </h3>
+              ) : null}
+              {/* A cascata mora numa casca por item: o `fill-mode` da entrada
+                  seguraria `transform: none` e mataria o `scale` da pressão se os
+                  dois estivessem no mesmo elemento. */}
+              <div className="editor-grade-baralhos">
+                {origem === 'seu' ? <TileDoNovo onNovo={() => pedir('novo', null)} /> : null}
+                {doGrupo.map((baralho) => (
+                  <div key={baralho.id} className="mod-entrada" style={estiloCascata(passo++)}>
+                    <CaixaDeBaralho
+                      baralho={baralho}
+                      aberto={baralho.id === idAtual}
+                      armadoParaApagar={armado === baralho.id}
+                      onAbrir={() => pedir('abrir', baralho)}
+                      onJogar={() => pedir('jogar', baralho)}
+                      onFavoritar={() => favoritar(baralho)}
+                      onApagar={() => apagar(baralho.id)}
+                      onDesarmar={() => setArmado(null)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )
+        })}
       </div>
     </ModalVidro>
+  )
+}
+
+/** O tile "+" que abre um baralho novo; primeiro da grade dos seus baralhos. */
+function TileDoNovo({ onNovo }: { onNovo: () => void }): ReactElement {
+  return (
+    <div className="mod-entrada" style={estiloCascata(0)}>
+      <button type="button" onClick={onNovo} className="editor-baralho--novo mod-pressionavel">
+        <span className="editor-baralho__sinal" aria-hidden="true">
+          <svg viewBox="0 0 20 20" focusable="false">
+            <path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        </span>
+        <span className="editor-baralho__novo-rotulo">Baralho novo</span>
+      </button>
+    </div>
   )
 }

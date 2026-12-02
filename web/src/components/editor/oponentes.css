@@ -1,0 +1,387 @@
+/*
+ * "Adicionar oponentes" (`AdicionarOponentes.tsx`), os grupos de "Meus
+ * baralhos" e o painel do EDHREC (`PainelEdhrec.tsx`). Só tokens `--mod-*`:
+ * o modal também abre no Laboratório, que não está dentro de `.editor-tela`.
+ */
+
+/* Fora do Editor a cor opaca do modal não existe: a mesma conta de `editor.css`. */
+.op-modal {
+  --editor-modal: color-mix(in srgb, var(--mod-texto-forte) 7%, var(--mod-fundo));
+}
+
+.op {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.op__topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.op__apoio {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mod-texto-apoio);
+}
+
+.op__aba {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.op__aba[hidden] {
+  display: none;
+}
+
+.op__campo {
+  width: 100%;
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.op__busca .op__campo {
+  padding-left: 14px;
+}
+
+.op__lista {
+  flex: 1 1 0;
+  min-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--mod-borda);
+  border-radius: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mod-borda-forte) transparent;
+}
+
+.op__itens {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+}
+
+.op__item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'marca nome ja'
+    'marca meta ja';
+  align-items: center;
+  column-gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.op__item:focus-within {
+  outline: 2px solid var(--mod-ciano-1);
+  outline-offset: -2px;
+}
+
+.op__item--marcado {
+  background-color: color-mix(in srgb, var(--mod-ciano-1) 12%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .op__item:not(.op__item--fixo):not(.op__item--marcado):hover {
+    background-color: var(--mod-vidro-forte);
+  }
+}
+
+.op__item--fixo {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: 'nome ja tirar';
+  cursor: default;
+}
+
+.op__item--fixo:focus-within {
+  outline: none;
+}
+
+.op__marca {
+  grid-area: marca;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--mod-ciano-1);
+}
+
+.op__nome {
+  grid-area: nome;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--mod-texto-forte);
+  overflow-wrap: anywhere;
+}
+
+.op__meta {
+  grid-area: meta;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+  overflow-wrap: anywhere;
+}
+
+.op__ja {
+  grid-area: ja;
+}
+
+.op__tirar {
+  grid-area: tirar;
+}
+
+.op__estado {
+  margin: 0;
+  padding: 20px 16px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--mod-texto-apoio);
+}
+
+.op__estado--erro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--mod-derrota-texto);
+}
+
+.op__estado--erro p {
+  margin: 0;
+}
+
+.op__rodape {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.op__conta {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-apoio);
+}
+
+/* Autocompletar: sem animação de abrir — abre a cada tecla, e ação de teclado não anima. */
+.op__combo {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.op__rotulo {
+  font-size: 13px;
+  color: var(--mod-texto-suave);
+}
+
+.op__sugestoes {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  max-height: 260px;
+  margin: 4px 0 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--mod-borda-forte);
+  border-radius: 10px;
+  background-color: var(--editor-modal, var(--mod-fundo));
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+}
+
+.op__sugestoes[hidden] {
+  display: none;
+}
+
+.op__sugestao {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--mod-texto);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.op__sugestao--realce {
+  background-color: color-mix(in srgb, var(--mod-ciano-1) 16%, transparent);
+  color: var(--mod-texto-forte);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .op__sugestao:hover {
+    background-color: var(--mod-vidro-forte);
+  }
+}
+
+.op__resumo {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 160px;
+  margin: 0;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mod-texto-suave);
+}
+
+.op__resumo--andando {
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto);
+}
+
+.op__resumo--erro,
+.op__erro {
+  margin: 0;
+  color: var(--mod-derrota-texto);
+}
+
+.op__frase {
+  margin: 0;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto);
+}
+
+.op__aviso {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mod-brasa-ambar);
+}
+
+.op__fora {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+ * Painel do EDHREC (no lugar da Análise, mesmas classes de painel)
+ * ======================================================================== */
+
+.op-edhrec__primeiro {
+  margin-top: 8px;
+}
+
+.op-edhrec__parceiro,
+.op-edhrec__aviso {
+  margin: 4px 0 0;
+}
+
+.op-edhrec__falha {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.op-edhrec__categoria {
+  margin: 12px 0 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mod-texto-apoio);
+}
+
+.op-edhrec__lista {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.op-edhrec__linha {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  border-bottom: 1px solid var(--editor-linha, var(--mod-borda));
+  font-size: 13.5px;
+  color: var(--mod-texto);
+}
+
+.op-edhrec__linha--rara {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.op-edhrec__nome {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.op-edhrec__pct {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-apoio);
+}
+
+.op-edhrec__mais {
+  min-width: 30px;
+  padding: 0 8px;
+  font-size: 16px;
+}
+
+/* ==========================================================================
+ * Grupos de "Meus baralhos"
+ * ======================================================================== */
+
+.op-grupo + .op-grupo {
+  margin-top: 26px;
+}
+
+.op-grupo__titulo {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 4px 12px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--mod-texto-suave);
+}
+
+.op-grupo__conta {
+  font-size: 12.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-apoio);
+}
+
+.op-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 14px;
+  margin: 0 24px 14px;
+}
+
+.op-acoes .editor-forge--modal {
+  margin: 0;
+}

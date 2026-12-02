@@ -195,10 +195,15 @@ export function metaDaCaixa(deck: DeckInfo, formatSlug: string): MetaDaCaixa {
  * Sem contagem (as listas embutidas de fallback), sobra só a origem; sem as
  * duas, a linha fica vazia e quem desenha não a mostra.
  */
-export function linhaDaLegenda(meta: MetaDaCaixa, origem: DeckInfo['origin']): string {
+export function linhaDaLegenda(
+  meta: MetaDaCaixa,
+  origem: DeckInfo['origin'],
+  /** Como dizer a origem do baralho do Editor: "Deck pronto", "Deck médio do EDHREC"… */
+  rotuloDoEditor = 'Meu baralho',
+): string {
   if (!meta.legal) return meta.linha
   const partes = [meta.linha]
-  if (origem === 'editor') partes.push('Meu baralho')
+  if (origem === 'editor') partes.push(rotuloDoEditor)
   return partes.filter((parte) => parte !== '').join(' · ')
 }
 
@@ -206,9 +211,9 @@ export function linhaDaLegenda(meta: MetaDaCaixa, origem: DeckInfo['origin']): s
  * O nome do rádio para o leitor de tela. A caixa é desenho; o que ela diz em
  * selos (meu baralho, favorito) precisa estar aqui também.
  */
-export function rotuloDaCaixa(deck: DeckInfo, favorito: boolean): string {
+export function rotuloDaCaixa(deck: DeckInfo, favorito: boolean, rotuloDoEditor = 'Meu baralho'): string {
   const partes = [deck.name]
-  if (deck.origin === 'editor') partes.push('meu baralho')
+  if (deck.origin === 'editor') partes.push(rotuloDoEditor.toLowerCase())
   if (favorito) partes.push('favorito')
   return partes.join(', ')
 }

@@ -17,9 +17,10 @@
 import type { Armazenamento, ResultadoDeGravacao } from '../editor/deckStorage.ts'
 import type { OponenteDaMesa, PartidaResumida } from './estatisticas.ts'
 import type { RodadaApi } from './labTipos.ts'
-import type { MesaSorteada } from './sorteio.ts'
+import type { GrupoDeOponentes, MesaSorteada } from './sorteio.ts'
 import type { Mudanca } from './versaoDoBaralho.ts'
 import { resumirPartida } from './estatisticas.ts'
+import { GRUPOS_DE_OPONENTES, ehGrupoDeOponentes } from './sorteio.ts'
 import { diferencaDeListas } from './versaoDoBaralho.ts'
 
 export const CHAVE_DO_LAB = 'mtgpro.laboratorio.v1'
@@ -47,6 +48,8 @@ export interface RodadaGuardada {
   total: number
   falhas: FalhaGuardada[]
   erro: string | null
+  /** Contra quem a rodada jogou. Ausente: rodada de antes dos grupos, contra os baralhos do jogador. */
+  grupo?: GrupoDeOponentes
 }
 
 export interface TotaisPodados {
@@ -70,7 +73,13 @@ export interface VersaoGuardada {
   cartas: string[]
   partidas: PartidaResumida[]
   rodadas: RodadaGuardada[]
+  /** Totais das partidas podadas, de todos os grupos juntos. */
   podadas: TotaisPodados | null
+  /**
+   * Os mesmos totais, por grupo de oponentes. Ausente com `podadas`: poda de
+   * antes dos grupos, que só conhecia os baralhos do jogador.
+   */
+  podadasPorGrupo?: Partial<Record<GrupoDeOponentes, TotaisPodados>>
 }
 
 export interface RodadaAtiva {
@@ -81,12 +90,16 @@ export interface RodadaAtiva {
   mesas: MesaSorteada[]
   /** Nome de cada baralho sorteado, no momento do sorteio. */
   nomes: Record<string, string>
+  /** Ausente: rodada de antes dos grupos, contra os baralhos do jogador. */
+  grupo?: GrupoDeOponentes
 }
 
 export interface DadosDoLab {
   baralhoEmTeste: string | null
   ativa: RodadaAtiva | null
   baralhos: Record<string, VersaoGuardada[]>
+  /** O grupo de oponentes escolhido por último; ausente é "seus". */
+  grupoDeOponentes?: GrupoDeOponentes
 }
 
 export const LAB_VAZIO: DadosDoLab = { baralhoEmTeste: null, ativa: null, baralhos: {} }
@@ -144,7 +157,19 @@ function versaoValida(v: unknown): VersaoGuardada | null {
     partidas: Array.isArray(v.partidas) ? v.partidas.filter(partidaValida) : [],
     rodadas: Array.isArray(v.rodadas) ? v.rodadas.filter((r): r is RodadaGuardada => ehObjeto(r) && typeof r.id === 'string') : [],
     podadas: ehObjeto(v.podadas) ? (v.podadas as unknown as TotaisPodados) : null,
+    ...podadasPorGrupoValidas(v.podadasPorGrupo),
   }
+}
+
+function podadasPorGrupoValidas(v: unknown): Pick<VersaoGuardada, 'podadasPorGrupo'> {
+  if (!ehObjeto(v)) return {}
+  const saida: Partial<Record<GrupoDeOponentes, TotaisPodados>> = {}
+  for (const [grupo, t] of Object.entries(v)) {
+    if (ehGrupoDeOponentes(grupo) && ehObjeto(t) && typeof t.jogos === 'number' && typeof t.vitorias === 'number' && typeof t.somaTurnoVitoria === 'number') {
+      saida[grupo] = { jogos: t.jogos, vitorias: t.vitorias, somaTurnoVitoria: t.somaTurnoVitoria }
+    }
+  }
+  return { podadasPorGrupo: saida }
 }
 
 /** Lê o que está guardado. Conteúdo ilegível volta como Laboratório vazio. */
@@ -174,6 +199,7 @@ export function lerLab(armazenamento: Armazenamento | null = armazenamentoDoNave
     baralhoEmTeste: typeof cru.baralhoEmTeste === 'string' ? cru.baralhoEmTeste : null,
     ativa,
     baralhos,
+    ...(ehGrupoDeOponentes(cru.grupoDeOponentes) ? { grupoDeOponentes: cru.grupoDeOponentes } : {}),
   }
 }
 
@@ -208,9 +234,30 @@ function totaisDe(partidas: readonly PartidaResumida[], antes: TotaisPodados | n
   return t
 }
 
+/** Os totais por grupo depois de `saem` virarem totais. */
+function podadasPorGrupoCom(v: VersaoGuardada, saem: readonly PartidaResumida[]): Partial<Record<GrupoDeOponentes, TotaisPodados>> {
+  // Poda de antes dos grupos: tudo era contra os baralhos do jogador.
+  const saida: Partial<Record<GrupoDeOponentes, TotaisPodados>> = v.podadasPorGrupo !== undefined
+    ? { ...v.podadasPorGrupo }
+    : v.podadas === null ? {} : { seus: v.podadas }
+  const grupoDe = grupoDaPartidaEm(v)
+  for (const grupo of GRUPOS_DE_OPONENTES) {
+    const doGrupo = saem.filter((p) => grupoDe(p) === grupo)
+    if (doGrupo.length > 0) saida[grupo] = totaisDe(doGrupo, saida[grupo] ?? null)
+  }
+  return saida
+}
+
 /** Partidas detalhadas viram totais: a versão continua na tabela, sem gráficos. */
 function resumirVersao(v: VersaoGuardada): VersaoGuardada {
-  return { ...v, lista: null, cartas: [], partidas: [], podadas: totaisDe(v.partidas, v.podadas) }
+  return {
+    ...v,
+    lista: null,
+    cartas: [],
+    partidas: [],
+    podadas: totaisDe(v.partidas, v.podadas),
+    podadasPorGrupo: podadasPorGrupoCom(v, v.partidas),
+  }
 }
 
 /**
@@ -225,7 +272,13 @@ export function podar(dados: DadosDoLab, limite: number = LIMITE_DE_CARACTERES):
     baralhos[id] = versoes.slice(-MAX_VERSOES_POR_BARALHO).map((v) => {
       if (v.partidas.length <= MAX_PARTIDAS_POR_VERSAO) return v
       const corte = v.partidas.length - MAX_PARTIDAS_POR_VERSAO
-      return { ...v, partidas: v.partidas.slice(corte), podadas: totaisDe(v.partidas.slice(0, corte), v.podadas) }
+      const saem = v.partidas.slice(0, corte)
+      return {
+        ...v,
+        partidas: v.partidas.slice(corte),
+        podadas: totaisDe(saem, v.podadas),
+        podadasPorGrupo: podadasPorGrupoCom(v, saem),
+      }
     })
   }
   let atual: DadosDoLab = { ...dados, baralhos }
@@ -316,6 +369,7 @@ export function registrarInicio(dados: DadosDoLab, inicio: InicioDeRodada): Dado
     total: inicio.total,
     falhas: [],
     erro: null,
+    ...(ativa.grupo !== undefined ? { grupo: ativa.grupo } : {}),
   }
   versoes[i] = { ...versoes[i], rodadas: [...versoes[i].rodadas.filter((r) => r.id !== ativa.id), rodada] }
   return { ...dados, ativa, baralhoEmTeste: ativa.deckId, baralhos: { ...dados.baralhos, [ativa.deckId]: versoes } }
@@ -441,7 +495,63 @@ export function descartarRodada(dados: DadosDoLab, deckId: string, rodadaId: str
   return { ...dados, ativa: dados.ativa?.id === rodadaId ? null : dados.ativa, baralhos }
 }
 
-/** Totais da versão para a tabela de versões: partidas detalhadas mais as podadas. */
-export function totaisDaVersao(v: VersaoGuardada): TotaisPodados {
-  return totaisDe(v.partidas, v.podadas)
+/**
+ * Totais da versão para a tabela de versões: partidas detalhadas mais as
+ * podadas. Com `grupo`, só a série daquele grupo de oponentes — rodadas de
+ * grupos diferentes não somam.
+ */
+export function totaisDaVersao(v: VersaoGuardada, grupo?: GrupoDeOponentes): TotaisPodados {
+  if (grupo === undefined) return totaisDe(v.partidas, v.podadas)
+  const podadas = v.podadasPorGrupo !== undefined
+    ? v.podadasPorGrupo[grupo] ?? null
+    : grupo === 'seus' ? v.podadas : null
+  return totaisDe(partidasDoGrupo(v, grupo), podadas)
+}
+
+// ---------------------------------------------------------------------------
+// Grupos de oponentes
+// ---------------------------------------------------------------------------
+
+/** O grupo da rodada; ausente ou estragado é "seus", o único que existia antes. */
+export function grupoDaRodada(r: Pick<RodadaGuardada, 'grupo'>): GrupoDeOponentes {
+  return ehGrupoDeOponentes(r.grupo) ? r.grupo : 'seus'
+}
+
+/** O grupo de cada partida da versão, pela rodada em que ela jogou. */
+function grupoDaPartidaEm(v: VersaoGuardada): (p: PartidaResumida) => GrupoDeOponentes {
+  const porRodada = new Map(v.rodadas.map((r) => [r.id, grupoDaRodada(r)]))
+  return (p) => porRodada.get(p.rodada) ?? 'seus'
+}
+
+/** As partidas da versão jogadas contra o grupo. Sem partida de outro grupo, devolve a mesma lista. */
+export function partidasDoGrupo(v: VersaoGuardada, grupo: GrupoDeOponentes): PartidaResumida[] {
+  const grupoDe = grupoDaPartidaEm(v)
+  const doGrupo = v.partidas.filter((p) => grupoDe(p) === grupo)
+  return doGrupo.length === v.partidas.length ? v.partidas : doGrupo
+}
+
+export function rodadasDoGrupo(v: VersaoGuardada, grupo: GrupoDeOponentes): RodadaGuardada[] {
+  return v.rodadas.filter((r) => grupoDaRodada(r) === grupo)
+}
+
+/** Quantas partidas recentes entram na média de duração. */
+export const PARTIDAS_NA_MEDIA_DE_DURACAO = 60
+
+/**
+ * A duração média das partidas guardadas, de todos os baralhos: o que importa
+ * é a velocidade desta máquina com o Forge, não o deck. Só as mais recentes
+ * contam, para um computador novo (ou um Forge mais rápido) aparecer logo.
+ * `null` sem partida medida.
+ */
+export function mediaDeDuracaoMs(dados: DadosDoLab, ultimas: number = PARTIDAS_NA_MEDIA_DE_DURACAO): number | null {
+  const medidas = Object.values(dados.baralhos)
+    .flatMap((versoes) => versoes.flatMap((v) => v.partidas))
+    // `terminadaEm` não é conferido na leitura (`partidaValida`): o guardado
+    // por uma versão antiga pode não ter, e aí só vai para o fim da fila.
+    .map((p) => ({ ms: p.duracaoMs, quando: typeof p.terminadaEm === 'string' ? p.terminadaEm : '' }))
+    .filter((m): m is { ms: number; quando: string } => typeof m.ms === 'number' && m.ms > 0)
+    .sort((a, b) => b.quando.localeCompare(a.quando))
+    .slice(0, ultimas)
+  if (medidas.length === 0) return null
+  return medidas.reduce((t, m) => t + m.ms, 0) / medidas.length
 }

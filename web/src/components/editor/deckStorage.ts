@@ -183,15 +183,16 @@ function normalizarBaralho(id: string, valor: unknown): Baralho | null {
 function origemDaImportacao(valor: unknown): { importacao?: OrigemDaImportacao } {
   if (typeof valor !== 'object' || valor === null) return {}
   const r = valor as Record<string, unknown>
+  const origem = r.origem === 'forge' || r.origem === 'precon' || r.origem === 'edhrec' ? r.origem : null
   if (
-    r.origem !== 'forge' ||
+    origem === null ||
     typeof r.arquivo !== 'string' ||
     typeof r.assinatura !== 'string' ||
     typeof r.importadoEm !== 'string'
   ) {
     return {}
   }
-  return { importacao: { origem: 'forge', arquivo: r.arquivo, assinatura: r.assinatura, importadoEm: r.importadoEm } }
+  return { importacao: { origem, arquivo: r.arquivo, assinatura: r.assinatura, importadoEm: r.importadoEm } }
 }
 
 function normalizarEntradas(valor: unknown): EntradaDeck[] {

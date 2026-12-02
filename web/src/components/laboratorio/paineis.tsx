@@ -23,7 +23,8 @@ import {
   quandoTexto,
   rotuloDaVaga,
 } from './rodadaNaTela'
-import { PARTIDAS_POR_RODADA, PARTIDAS_SIMULTANEAS } from './sorteio'
+import type { GrupoDeOponentes } from './sorteio'
+import { PARTIDAS_POR_RODADA } from './sorteio'
 import { linhasDaMudanca } from './versaoDoBaralho'
 import {
   BarrasDeMao,
@@ -208,10 +209,12 @@ export interface PainelDaRodadaProps {
   rodando: boolean
   semContato: boolean
   agora: Date
+  /** Duração média guardada no histórico, para o "faltam" antes da primeira partida terminar. */
+  mediaGuardadaMs: number | null
   cascata: number
 }
 
-export function PainelDaRodada({ rodada, vagas, rodando, semContato, agora, cascata }: PainelDaRodadaProps): ReactElement {
+export function PainelDaRodada({ rodada, vagas, rodando, semContato, agora, mediaGuardadaMs, cascata }: PainelDaRodadaProps): ReactElement {
   const [escolhida, setEscolhida] = useState<number | null>(null)
   const [sob, setSob] = useState<number | null>(null)
   const validas = vagas.filter((v) => v.partida !== null).length
@@ -223,7 +226,7 @@ export function PainelDaRodada({ rodada, vagas, rodando, semContato, agora, casc
   let pilula: ReactElement
   let meta: string
   if (rodando) {
-    const falta = minutosQueFaltam(vagas)
+    const falta = minutosQueFaltam(vagas, { agoraMs: agora.getTime(), iniciadaEm: rodada.iniciadaEm, mediaGuardadaMs })
     pilula = <Pilula tom="ciano" ponto>Rodando</Pilula>
     meta = `${validas} de ${total} partidas terminadas. ${falta > 0 ? `Faltam uns ${falta} min.` : 'Fechando a rodada.'}`
   } else if (rodada.estado === 'cancelada') {
@@ -713,6 +716,8 @@ export function PainelDoHistorico({
   hashAtual,
   parcial,
   versaoNova,
+  grupo,
+  rotuloDoGrupo,
   cascata,
 }: {
   versoes: readonly VersaoGuardada[]
@@ -720,11 +725,15 @@ export function PainelDoHistorico({
   parcial: boolean
   /** Número da versão atual quando ela ainda não rodou (estado vazio). */
   versaoNova: number | null
+  /** A série comparada: rodadas contra outro grupo de oponentes não somam aqui. */
+  grupo: GrupoDeOponentes
+  /** "contra os seus baralhos", "contra decks prontos"… */
+  rotuloDoGrupo: string
   cascata: number
 }): ReactElement | null {
   const linhas: LinhaDoHistorico[] = versoes
     .map((v) => {
-      const t = totaisDaVersao(v)
+      const t = totaisDaVersao(v, grupo)
       return {
         numero: v.numero,
         data: dataCurta(v.criadaEm),
@@ -762,7 +771,7 @@ export function PainelDoHistorico({
   }
 
   return (
-    <Secao id="lab-h-historico" titulo="Versões deste baralho" cheia cascata={cascata}>
+    <Secao id="lab-h-historico" titulo={`Versões deste baralho, ${rotuloDoGrupo}`} cheia cascata={cascata}>
       <p className="lab-leitura">{leitura}</p>
       {linhas.length > 1 || versaoNova !== null ? (
         <div className="lab-historico" role="table" aria-label="Rodadas por versão do baralho">
@@ -889,7 +898,4 @@ export function EstadoVazio({
     </PainelVidro>
   )
 }
-
-/** O tempo de uma rodada, como a tela promete (3 por vez, 4 a 5 min cada). */
-export const TEMPO_DA_RODADA = `uns 30 a 35 min: ${PARTIDAS_SIMULTANEAS} partidas por vez, de 4 a 5 min cada`
 

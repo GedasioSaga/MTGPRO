@@ -3,13 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { fetchFormats } from '../../net/api'
 import type { CardSummary, FormatInfo } from '../../net/api'
-import { Botao, Brasas, FundoAurora, Pilula, estiloCascata } from '../../design/moderno'
+import { Botao, Brasas, FundoAurora, Pilula, Seletor, estiloCascata } from '../../design/moderno'
 import { VoltarAoMenu } from '../nav/VoltarAoMenu'
 import { BaralhosSalvos } from './BaralhosSalvos'
 import { BuscaDeCartas } from './BuscaDeCartas'
 import { ListaDoDeck } from './ListaDoDeck'
 import type { UltimaAdicao } from './ListaDoDeck'
 import { PainelDeAnalise } from './PainelDeAnalise'
+import { PainelEdhrec } from './PainelEdhrec'
 import { PreviaDaCarta } from './PreviaDaCarta'
 import { TextoDoDeck } from './TextoDoDeck'
 import type { RelatorioDeImportacao } from './TextoDoDeck'
@@ -20,6 +21,7 @@ import {
   adicionar,
   atualizarCarta,
   baralhoVazio,
+  cartaForaDoCatalogo,
   chaveDaCarta,
   copiasNoBaralho,
   escolherAcabamento,
@@ -150,6 +152,24 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
   )
   const alvo = Math.max(1, regras.exato ?? regras.minimo)
 
+  // Análise ou EDHREC no mesmo lugar da coluna direita. O EDHREC só existe
+  // para Commander com comandante; sem ele, a Análise volta sozinha.
+  const [painel, setPainel] = useState<'analise' | 'edhrec'>('analise')
+  const podeEdhrec = regras.exigeComandante && baralho.comandante !== null
+  const painelMostrado = podeEdhrec ? painel : 'analise'
+  const abasDoPainel = podeEdhrec ? (
+    <Seletor<'analise' | 'edhrec'>
+      rotulo="Painel da direita"
+      compacto
+      opcoes={[
+        { valor: 'analise', rotulo: 'Análise' },
+        { valor: 'edhrec', rotulo: 'EDHREC', dica: 'Comparar com o EDHREC' },
+      ]}
+      valor={painelMostrado}
+      onEscolher={setPainel}
+    />
+  ) : undefined
+
   const alterar = useCallback((mudar: (atual: Baralho) => Baralho) => {
     setBaralho(mudar)
     setGravacao(gravacaoAposEditar())
@@ -189,6 +209,26 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
       if (conhecida === undefined) void completarCarta(resumo.name, chave)
     },
     [alterar, completarCarta, marcarAdicao],
+  )
+
+  /**
+   * "+" do painel do EDHREC: a carta vem só pelo nome. O lookup traz a carta
+   * inteira; sem catálogo (ou sem servidor) ela entra pelo nome, como na
+   * importação. Nunca rejeita — o painel só espera para liberar o botão.
+   */
+  const adicionarPorNome = useCallback(
+    async (nome: string): Promise<void> => {
+      let carta: CartaCatalogo
+      try {
+        carta = (await buscarUmaCarta(nome)) ?? cartaForaDoCatalogo(nome)
+      } catch {
+        carta = cartaForaDoCatalogo(nome)
+      }
+      if (carta.foraDoCatalogo !== true) cacheDeCartas.current.set(carta.chave, carta)
+      alterar((atual) => adicionar(atual, 'principal', carta))
+      marcarAdicao(carta.chave, 'principal')
+    },
+    [alterar, marcarAdicao],
   )
 
   const adicionarCopia = useCallback(
@@ -445,13 +485,24 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
         />
         <div className="editor-coluna-direita">
           <PreviaDaCarta carta={foco} className="mod-entrada" style={estiloCascata(3)} />
-          <PainelDeAnalise
-            baralho={baralho}
-            regras={regras}
-            violacoes={violacoes}
-            className="mod-entrada"
-            style={estiloCascata(4)}
-          />
+          {painelMostrado === 'edhrec' ? (
+            <PainelEdhrec
+              baralho={baralho}
+              abas={abasDoPainel}
+              onAdicionar={adicionarPorNome}
+              className="mod-entrada"
+              style={estiloCascata(4)}
+            />
+          ) : (
+            <PainelDeAnalise
+              baralho={baralho}
+              regras={regras}
+              violacoes={violacoes}
+              abas={abasDoPainel}
+              className="mod-entrada"
+              style={estiloCascata(4)}
+            />
+          )}
         </div>
       </div>
 

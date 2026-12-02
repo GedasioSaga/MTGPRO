@@ -94,6 +94,82 @@
   width: 100%;
 }
 
+/* Contra quem a rodada joga: rádios nativos em coluna, com a contagem à direita.
+   Sem animação: é escolha de um clique, repetida, e a marca já diz o estado. */
+.lab-grupos {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.lab-grupos__titulo {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.lab-grupo {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: var(--mod-texto-suave);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.lab-grupo[data-marcado] {
+  background-color: color-mix(in srgb, var(--mod-ciano-1) 12%, transparent);
+  color: var(--mod-texto-forte);
+}
+
+/* Só no foco de teclado: o clique já mostra o estado pela marca. */
+.lab-grupo:has(.lab-grupo__radio:focus-visible) {
+  outline: 2px solid var(--mod-ciano-1);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lab-grupo:not([data-marcado]):hover {
+    background-color: var(--mod-vidro-forte);
+  }
+}
+
+.lab-grupos:disabled .lab-grupo {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.lab-grupo__radio {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--mod-ciano-1);
+}
+
+.lab-grupo__nome {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lab-grupo__n {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-apoio);
+}
+
+/* Menos de três no grupo: a contagem avisa antes do clique. */
+.lab-grupo__n[data-pouco] {
+  color: var(--mod-brasa-ambar);
+}
+
 .lab__divisa {
   height: 1px;
   margin: 2px 0;
