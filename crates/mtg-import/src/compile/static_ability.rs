@@ -649,6 +649,38 @@ pub(super) fn cant_be_blocked(lower: &str, original: &str) -> Parsed<Vec<Ability
     Ok(Vec::new())
 }
 
+/// "Slivers can't be blocked except by Slivers." / "Creatures you control
+/// can't be blocked except by Walls." — a mesma evasão de [`cant_be_blocked`],
+/// mas dada a um GRUPO em vez de à própria fonte.
+///
+/// Não precisa de IR novo: `StaticMod::CantBeBlockedExceptBy` já é aplicado pelo
+/// sistema de camadas a qualquer permanente que `affects` selecione, e é por
+/// `affects` que o grupo entra. Só vale quando o sujeito vira um `Selector`
+/// inteiro (`parse_selector_phrase` recusa o que sobra) e o sufixo é o filtro de
+/// bloqueador que `block_restriction_filter` já lê; a forma absoluta ("can't be
+/// blocked" sem "by") fica de fora de propósito, porque nenhuma carta do
+/// catálogo a usa em grupo sem condição junto ("as long as ..."), e uma
+/// condição ignorada em silêncio faria o grupo inteiro evadir sempre.
+pub(super) fn group_cant_be_blocked(lower: &str, original: &str) -> Parsed<Vec<Ability>> {
+    let Some((subject, tail)) = lower.split_once(" can't be blocked") else {
+        return Ok(Vec::new());
+    };
+    if subject.starts_with('~') || subject.contains(" with ") || subject.contains("enchanted") {
+        return Ok(Vec::new());
+    }
+    let restriction = if let Some(by) = tail.strip_prefix(" except by ") {
+        block_restriction_filter(by).map(StaticMod::CantBeBlockedExceptBy)
+    } else if let Some(by) = tail.strip_prefix(" by ") {
+        block_restriction_filter(by).map(|f| StaticMod::CantBeBlockedExceptBy(Filter::Not(Box::new(f))))
+    } else {
+        None
+    };
+    let (Some(restriction), Ok(affects)) = (restriction, parse_selector_phrase(subject)) else {
+        return Ok(Vec::new());
+    };
+    Ok(vec![build(affects, restriction, original)])
+}
+
 /// Sintagma depois de "by"/"except by": cor, subtipo, tipo, marcador de
 /// poder, palavra-chave, ou "and/or"/" or " entre eles.
 ///
@@ -1400,6 +1432,14 @@ fn graveyard_noun_filter(noun: &str) -> Option<Filter> {
     Some(phrase.filter)
 }
 
+fn filter_has_subtype(filter: &Filter) -> bool {
+    match filter {
+        Filter::HasSubtype(_) => true,
+        Filter::And(parts) | Filter::Or(parts) => parts.iter().any(filter_has_subtype),
+        _ => false,
+    }
+}
+
 /// Seletor de "for each <sintagma>": campo de batalha por padrão, cemitério
 /// quando a cauda diz "in your graveyard" — as duas zonas que aparecem no
 /// catálogo real para este bônus.
@@ -1413,7 +1453,24 @@ fn counted_selector(noun: &str) -> Option<Selector> {
             max: None,
         });
     }
+    // "for each other Sliver on the battlefield" (Sliver Legion): o campo de
+    // batalha já é a zona padrão deste contador, então o sufixo só repete o
+    // padrão e não pode derrubar o sintagma.
+    //
+    // "other" aqui é lido pelo motor como "diferente da FONTE", e a carta quer
+    // "diferente de quem recebe o bônus". Os dois coincidem só quando a fonte é
+    // do mesmo grupo que recebe (a Sliver Legion conta Slivers e é Sliver), o
+    // que um subtipo no sintagma garante e "other creature" puro não: uma
+    // fonte que não é criatura contaria uma a mais. Por isso o sufixo só passa
+    // com subtipo.
+    let (noun, no_campo) = match noun.strip_suffix(" on the battlefield") {
+        Some(head) => (head, true),
+        None => (noun, false),
+    };
     let phrase = parse_filter_phrase(noun).ok()?;
+    if no_campo && noun.starts_with("other ") && !filter_has_subtype(&phrase.filter) {
+        return None;
+    }
     Some(Selector { zone: ZoneScope::Battlefield, filter: phrase.filter, owner_scope: phrase.owner, max: None })
 }
 

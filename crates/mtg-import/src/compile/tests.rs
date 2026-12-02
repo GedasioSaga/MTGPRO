@@ -7197,3 +7197,18 @@ fn infection_counter_nao_e_a_mesma_coisa_que_infect_e_continua_fora() {
         out.def.abilities
     );
 }
+
+#[test]
+fn zz_scratch() {
+    let casos = std::fs::read_to_string(std::env::var("ZZ_IN").unwrap()).unwrap();
+    for bloco in casos.split("\n====\n") {
+        let (cab, texto) = bloco.split_once('\n').unwrap();
+        let mut p = cab.split('|');
+        let (nome, tl, mc) = (p.next().unwrap(), p.next().unwrap(), p.next().unwrap());
+        let mut c = card(nome, tl, mc, texto);
+        if tl.contains("Creature") { c.power = Some("1".into()); c.toughness = Some("1".into()); }
+        let out = compile_card(&c, 0);
+        println!("## {nome}: playable={} reason={:?}", out.playable, out.reason);
+        if out.playable { println!("{:#?}", out.def.abilities); }
+    }
+}
