@@ -23,9 +23,10 @@ import type { Baralho, CartaCatalogo, EntradaDeck } from './deckModel.ts'
 // quebrava em `ERR_MODULE_NOT_FOUND` — o comando de teste do projeto nunca
 // tinha exercitado esta cadeia de imports antes de existir teste aqui.
 import {
-  copiasNoBaralho,
+  contarCopiasPorChave,
   ehCriaturaLendaria,
   ehTerrenoBasico,
+  limiteDeCopiasDoTexto,
   tamanhoDoDeck,
 } from './deckModel.ts'
 
@@ -104,6 +105,19 @@ function legalNoFormato(carta: CartaCatalogo, slug: string): boolean {
   return veredito === 'legal' || veredito === 'restricted'
 }
 
+/**
+ * Quantas cópias desta carta o formato aceita; `Infinity` é sem limite.
+ *
+ * CR 100.2a / CR 903.5b: terreno básico não tem limite, e o texto da própria
+ * carta troca o limite do formato — para mais (Relentless Rats, Nazgûl) ou
+ * para menos (Once More with Feeling). Formato sem limite (`Casual`) continua
+ * sem limite: nada é ilegal nele.
+ */
+export function limiteDeCopias(carta: CartaCatalogo, maxDoFormato: number | null): number {
+  if (maxDoFormato === null || ehTerrenoBasico(carta)) return Number.POSITIVE_INFINITY
+  return limiteDeCopiasDoTexto(carta.oracleText) ?? maxDoFormato
+}
+
 function dentroDaIdentidade(carta: CartaCatalogo, identidade: readonly string[]): boolean {
   return carta.colorIdentity.every((cor) => identidade.includes(cor))
 }
@@ -172,24 +186,32 @@ export function validarBaralho(baralho: Baralho, regras: RegrasDoFormato): Viola
       ? [...baralho.principal]
       : [baralho.comandante, ...baralho.principal]
 
+  // A conta usa o baralho inteiro (reserva incluída, CR 100.4a), feita numa
+  // passada só antes do laço.
+  const copiasPorChave = contarCopiasPorChave(baralho)
   const jaContadas = new Set<string>()
   for (const entrada of examinadas) {
     const carta = entrada.carta
 
-    // CR 100.2a e CR 903.5b — terreno básico não tem limite, em formato nenhum.
-    // A conta usa o baralho inteiro (reserva incluída, CR 100.4a) e roda uma
-    // vez por carta: repetir por entrada duplicaria a mesma mensagem.
-    if (!ehTerrenoBasico(carta) && !jaContadas.has(carta.chave)) {
+    // Uma vez por carta: repetir por entrada duplicaria a mesma mensagem.
+    if (!jaContadas.has(carta.chave)) {
       jaContadas.add(carta.chave)
-      const copias = copiasNoBaralho(baralho, carta.chave)
-      if (regras.maxCopias !== null && copias > regras.maxCopias) {
+      // `?? 0` nunca dispara: a contagem vem das mesmas zonas que `examinadas`.
+      const copias = copiasPorChave.get(carta.chave) ?? 0
+      // Uma cópia não passa de limite nenhum (o menor que existe é 1), então
+      // tipo e texto da carta só são lidos a partir da segunda — no Commander,
+      // quase nunca.
+      const limite = copias > 1 ? limiteDeCopias(carta, regras.maxCopias) : copias
+      if (copias > limite) {
         saida.push({
           codigo: 'copias',
           chave: carta.chave,
+          // "singleton" só quando o limite é o do formato; Once More with
+          // Feeling num formato de 4 cópias diz o número.
           mensagem:
-            regras.maxCopias === 1
+            limite === 1 && regras.maxCopias === 1
               ? `${carta.nome}: ${copias} cópias num formato singleton`
-              : `${carta.nome}: ${copias} cópias, máximo é ${regras.maxCopias}`,
+              : `${carta.nome}: ${copias} cópias, máximo é ${limite}`,
         })
       }
     }

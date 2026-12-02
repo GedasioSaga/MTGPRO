@@ -138,6 +138,19 @@ test('problemasEstruturais acusa nome acima de 256 bytes', () => {
   assert.equal(problemas.some((p) => p.includes('passa de 256 bytes')), true)
 })
 
+test('o teto do nome é em bytes UTF-8, não em caracteres', () => {
+  // '€' ocupa 3 bytes: 86 deles são 258 bytes em só 86 caracteres; 85 são 255.
+  const acusa = (nome: string): boolean =>
+    problemasEstruturais(baralho({ principal: [entrada(nome, 1)] })).some((p) =>
+      p.includes('passa de 256 bytes'),
+    )
+  assert.equal(acusa('€'.repeat(86)), true)
+  assert.equal(acusa('€'.repeat(85)), false)
+  // Par substituto: 2 unidades UTF-16, 4 bytes. 65 emojis = 260 bytes.
+  assert.equal(acusa('🐉'.repeat(65)), true)
+  assert.equal(acusa('🐉'.repeat(64)), false)
+})
+
 test('problemasEstruturais acusa comandante com mais de uma cópia', () => {
   const b = baralho({ comandante: entrada('Krenko, Mob Boss', 2) })
   const problemas = problemasEstruturais(b)

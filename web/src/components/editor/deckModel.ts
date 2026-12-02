@@ -157,6 +157,26 @@ export function copiasNoBaralho(baralho: Baralho, chave: string): number {
 }
 
 /**
+ * Cópias de TODAS as cartas do baralho numa passada só — mesma conta de
+ * `copiasNoBaralho` (principal, reserva e comandante), indexada pela chave.
+ *
+ * Existe para a validação: chamar `copiasNoBaralho` uma vez por carta distinta
+ * relia o baralho inteiro a cada carta, e o lobby valida todo baralho salvo em
+ * todo formato ao abrir.
+ */
+export function contarCopiasPorChave(baralho: Baralho): Map<string, number> {
+  const contagem = new Map<string, number>()
+  const somar = (entrada: EntradaDeck): void => {
+    const chave = entrada.carta.chave
+    contagem.set(chave, (contagem.get(chave) ?? 0) + entrada.quantidade)
+  }
+  for (const entrada of baralho.principal) somar(entrada)
+  for (const entrada of baralho.reserva) somar(entrada)
+  if (baralho.comandante !== null) somar(baralho.comandante)
+  return contagem
+}
+
+/**
  * Soma da zona. O comandante conta como uma carta do deck (CR 903.5a: são 100
  * com ele dentro), então `tamanhoDoDeck` o inclui e a reserva fica de fora.
  */
@@ -385,6 +405,51 @@ export function ehTerreno(carta: CartaCatalogo): boolean {
 export function ehTerrenoBasico(carta: CartaCatalogo): boolean {
   const linha = carta.typeLine.toLowerCase()
   return linha.includes('basic') && linha.includes('land')
+}
+
+/** Os números que o texto de regras escreve por extenso no limite de cópias. */
+const NUMERO_POR_EXTENSO: ReadonlyMap<string, number> = new Map([
+  ['one', 1],
+  ['two', 2],
+  ['three', 3],
+  ['four', 4],
+  ['five', 5],
+  ['six', 6],
+  ['seven', 7],
+  ['eight', 8],
+  ['nine', 9],
+  ['ten', 10],
+])
+
+const FRASE_DE_LIMITE = 'A deck can have '
+const LIMITE_QUALQUER_NUMERO = /A deck can have any number of cards named /
+const LIMITE_SO_UMA = /A deck can have only one card named /
+const LIMITE_ATE = /A deck can have up to ([a-z]+) cards named /
+
+/**
+ * O limite de cópias que o PRÓPRIO texto da carta impõe, trocando o do formato
+ * (CR 100.2a: "…unless a card's rules text says otherwise").
+ *
+ * - `Infinity` — "any number of cards named X" (Relentless Rats, Shadowborn
+ *   Apostle, Persistent Petitioners, Dragon's Approach, Rat Colony…);
+ * - o número — "up to nine cards named X" (Nazgûl), "up to seven…" (Seven
+ *   Dwarves), "only one card named X" (Once More with Feeling);
+ * - `null` — o texto não fala de limite, ou fala num número que esta tabela
+ *   não lê. Aí vale o limite do formato: errar para o lado de avisar é melhor
+ *   que liberar cópias que a mesa recusaria.
+ *
+ * Texto vazio (carta salva antes de `oracleText` existir) também dá `null`.
+ */
+export function limiteDeCopiasDoTexto(oracleText: string): number | null {
+  // Filtro barato antes das regex: quase nenhuma carta tem a frase, e a
+  // validação do lobby roda isto para todo baralho em todo formato.
+  if (!oracleText.includes(FRASE_DE_LIMITE)) return null
+  if (LIMITE_QUALQUER_NUMERO.test(oracleText)) return Number.POSITIVE_INFINITY
+  if (LIMITE_SO_UMA.test(oracleText)) return 1
+  const ate = LIMITE_ATE.exec(oracleText)
+  if (ate === null) return null
+  // `?? null`: número por extenso fora da tabela é "não sei ler", não erro.
+  return NUMERO_POR_EXTENSO.get(ate[1]) ?? null
 }
 
 export function ehCriaturaLendaria(carta: CartaCatalogo): boolean {

@@ -82,9 +82,19 @@ const LIMITE_COPIAS = 255
 const LIMITE_NOME_BYTES = 256
 
 const CODIFICADOR = new TextEncoder()
+/** Uma unidade UTF-16 vira no máximo 3 bytes UTF-8 (o par substituto, 2 unidades, vira 4). */
+const MAX_BYTES_POR_UNIDADE = 3
 
-function bytesDoNome(nome: string): number {
-  return CODIFICADOR.encode(nome).length
+/**
+ * `true` quando o nome passa de `LIMITE_NOME_BYTES` em UTF-8.
+ *
+ * Nome curto o bastante para não poder passar nem no pior caso dispensa o
+ * `TextEncoder`: codificar todo nome de todo baralho era ~1/4 do tempo que a
+ * tela Duelo gasta montando a lista ao abrir (profiler, 02/12/2026).
+ */
+function nomePassaDoLimite(nome: string): boolean {
+  if (nome.length * MAX_BYTES_POR_UNIDADE <= LIMITE_NOME_BYTES) return false
+  return CODIFICADOR.encode(nome).length > LIMITE_NOME_BYTES
 }
 
 /**
@@ -117,7 +127,7 @@ export function problemasEstruturais(baralho: Baralho): string[] {
         `${entrada.carta.nome}: quantidade ${entrada.quantidade} fora da faixa 1–${LIMITE_COPIAS}`,
       )
     }
-    if (bytesDoNome(entrada.carta.nome) > LIMITE_NOME_BYTES) {
+    if (nomePassaDoLimite(entrada.carta.nome)) {
       problemas.push(`${entrada.carta.nome}: nome passa de ${LIMITE_NOME_BYTES} bytes`)
     }
   }
@@ -129,7 +139,7 @@ export function problemasEstruturais(baralho: Baralho): string[] {
     if (comandante.quantidade !== 1) {
       problemas.push(`${comandante.carta.nome}: comandante precisa ser uma única cópia`)
     }
-    if (bytesDoNome(comandante.carta.nome) > LIMITE_NOME_BYTES) {
+    if (nomePassaDoLimite(comandante.carta.nome)) {
       problemas.push(`${comandante.carta.nome}: nome do comandante passa de ${LIMITE_NOME_BYTES} bytes`)
     }
   }
