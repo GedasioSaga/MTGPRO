@@ -194,6 +194,33 @@ test('cada carta sabe quem esta na mesma pilha, inclusive as escondidas', () => 
   }
 })
 
+test('pilha de 150 fichas: 4 visiveis, as escondidas atras da ultima visivel e abaixo dela', () => {
+  // `PlayArea` desenha a carta `hidden` como caixa vazia, sem `CardFace`
+  // (`CartaEscondidaNaPilha`), e isso so e invisivel se ela ficar no ponto da
+  // ultima carta visivel, por baixo de todas as visiveis. Virar a pilha inteira
+  // (atacar com tudo) nao pode separar as fichas em pilhas novas.
+  const goblin = (id: number, tapped: boolean): CardView =>
+    card(id, { typeLine: 'Token Creature — Goblin', name: 'Goblin', isToken: true, power: 1, toughness: 1, tapped })
+  const ids = Array.from({ length: 150 }, (_, i) => i + 1)
+  for (const tapped of [false, true]) {
+    const result = packPlayArea(baseInput({ cards: ids.map((id) => goblin(id, tapped)), maxStackDepth: 4 }))
+    const visiveis = result.placed.filter((p) => !p.hidden)
+    const escondidas = result.placed.filter((p) => p.hidden)
+    assert.equal(visiveis.length, 4)
+    assert.equal(escondidas.length, 146)
+    const frente = visiveis.find((p) => p.stackIndex === 0)
+    assert.ok(frente)
+    assert.equal(frente.stackSize, 150, 'o distintivo ×N sai da carta da frente')
+    const ultima = visiveis.find((p) => p.stackIndex === 3)
+    assert.ok(ultima)
+    const camadaMinimaVisivel = Math.min(...visiveis.map((p) => p.camada))
+    for (const p of escondidas) {
+      assert.deepEqual(p.rect, ultima.rect)
+      assert.ok(p.camada < camadaMinimaVisivel)
+    }
+  }
+})
+
 // --- Anexos (equipamento, aura, fortificação) --------------------------------
 // Relato jogando no motor do Forge: "equipei um equipamento numa criatura e o
 // equipamento não foi anexado visualmente". A ponte já mandava `attachedTo` e

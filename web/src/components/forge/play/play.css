@@ -31,6 +31,13 @@
   left: 0;
 }
 
+/* Carta escondida na pilha (`CartaEscondidaNaPilha`): caixa vazia que só
+ * ancora a seta de alvo. Não pega o ponteiro: virada, a carta da frente
+ * deita e deixaria a caixa em pé exposta embaixo dela. */
+.forgePlaySlot--escondida {
+  pointer-events: none;
+}
+
 /*
  * Anexo preso ao hospedeiro (`PlacedCard.hospedeiro`): desenhado atrás dele,
  * só a moldura do topo à mostra. Com foco de TECLADO ele sobe para a frente,

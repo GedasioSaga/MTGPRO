@@ -10,8 +10,8 @@ import { AnimatePresence } from 'motion/react'
 import { memo, useMemo, type ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
-import type { CardGrouping } from '../types'
-import { CardPanel } from './CardPanel'
+import type { CardGrouping, PlacedCard } from '../types'
+import { CardPanel, CartaEscondidaNaPilha } from './CardPanel'
 import { packPlayArea } from './empacotarCampo'
 import './play.css'
 
@@ -75,6 +75,12 @@ export const PlayArea = memo(function PlayArea({
     () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping }),
     [cards, width, height, mirror, maxStackDepth, grouping],
   )
+  const [visiveis, escondidas] = useMemo(() => {
+    const v: PlacedCard[] = []
+    const e: PlacedCard[] = []
+    for (const placed of result.placed) (placed.hidden ? e : v).push(placed)
+    return [v, e]
+  }, [result])
 
   // Se nem a carta mínima coube (`isMinimalSize` em `playArea.ts`),
   // `contentHeight` passa de `height` e a mesa precisa rolar na vertical em
@@ -84,8 +90,16 @@ export const PlayArea = memo(function PlayArea({
   return (
     <div className={clsx('forgePlayArea', className)} style={{ width, height }}>
       <div className="forgePlayArea__canvas" style={{ width, height: canvasHeight }}>
+        {/* Carta escondida na pilha (além de `maxStackDepth`) vira caixa vazia,
+            sem `CardFace` nem animação, e FORA do `AnimatePresence`: lá dentro
+            cada uma ganhava dois embrulhos do motion que redesenham a cada
+            mudança do campo. Ao subir para a frente ela entra como qualquer
+            carta nova. */}
+        {escondidas.map((placed) => (
+          <CartaEscondidaNaPilha key={placed.card.id} placed={placed} />
+        ))}
         <AnimatePresence>
-          {result.placed.map((placed) => (
+          {visiveis.map((placed) => (
             <CardPanel
               key={placed.card.id}
               placed={placed}

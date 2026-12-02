@@ -182,10 +182,9 @@ function CardPanelComponent({
       // valor-alvo e interpolando sozinho, sem `layout` (que é para mudança
       // de layout CSS, não para as coordenadas absolutas que já calculamos).
       transition={reduceMotion ? SEM_TRANSICAO : TRANSICAO_VAGA}
-      // Cartas escondidas atrás do teto de `maxStackDepth` continuam no DOM
-      // (o distintivo de contagem abaixo precisa do total certo) mas ficam
-      // ocultas de leitor de tela — visualmente já ficam encobertas pela
-      // carta da frente, que ocupa o mesmo ponto com z-index maior.
+      // Carta escondida atrás do teto de `maxStackDepth` não chega aqui:
+      // `PlayArea` a desenha como `CartaEscondidaNaPilha`, sem `CardFace`.
+      // Fica a guarda para quem montar `CardPanel` direto com `hidden`.
       aria-hidden={hidden}
     >
       <CardFace
@@ -258,7 +257,10 @@ function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps
     a.stackSize === b.stackSize &&
     // Por valor: o array é novo a cada empacotamento, e uma pilha pode trocar
     // de membros sem mudar de tamanho — o Shift+clique leria ids velhos.
-    a.stackIds.every((id, i) => id === b.stackIds[i]) &&
+    // Só as até 4 cartas visíveis passam aqui (as escondidas são
+    // `CartaEscondidaNaPilha`), então é O(pilha) por carta visível, não por ficha.
+    (a.stackIds === b.stackIds ||
+      (a.stackIds.length === b.stackIds.length && a.stackIds.every((id, i) => id === b.stackIds[i]))) &&
     a.hidden === b.hidden &&
     a.camada === b.camada &&
     // Por referência, como `card`: o hospedeiro também sai de `stableCard`.
@@ -273,3 +275,48 @@ function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps
 }
 
 export const CardPanel = memo(CardPanelComponent, mesmaCartaPosicionada)
+
+export interface CartaEscondidaNaPilhaProps {
+  placed: PlacedCard
+}
+
+/**
+ * Carta de pilha além de `maxStackDepth` (`PlacedCard.hidden`): fica atrás da
+ * última carta visível e nunca aparece, então não monta `CardFace` nem
+ * `motion.div`. Sobra uma caixa vazia no ponto da pilha, só para a seta de
+ * alvo e de combate (`TargetArrows.tsx` ancora em `[data-card-id]`) ainda
+ * achar a carta: atacar com 150 fichas desenha 150 setas.
+ *
+ * Medido com a pilha de Krenko (`?fixture=palavrasChave`, build de produção):
+ * cada carta escondida custava um `CardFace` inteiro e uma animação de
+ * entrada, e era isso que pesava ao entrar ou virar cem fichas de uma vez.
+ */
+function CartaEscondidaNaPilhaComponent({ placed }: CartaEscondidaNaPilhaProps): ReactElement {
+  const { card, rect } = placed
+  // Sem `zIndex`: a caixa é vazia e não pega o ponteiro (`play.css`), então a
+  // camada não muda nada na tela. Com ela, cada ficha nova (que muda a
+  // `camada` da pilha inteira) redesenharia todas as escondidas.
+  return (
+    <div
+      className="forgePlaySlot forgePlaySlot--escondida"
+      data-card-id={card.id}
+      style={{ width: rect.w, height: rect.h, transform: transformDaVaga(rect.x, rect.y, 1) }}
+      aria-hidden
+    />
+  )
+}
+
+/** Só id e geometria: virar, mudar ou empilhar mais fichas não redesenha a escondida. */
+function mesmaEscondida(anterior: CartaEscondidaNaPilhaProps, proximo: CartaEscondidaNaPilhaProps): boolean {
+  const a = anterior.placed
+  const b = proximo.placed
+  return (
+    a.card.id === b.card.id &&
+    a.rect.x === b.rect.x &&
+    a.rect.y === b.rect.y &&
+    a.rect.w === b.rect.w &&
+    a.rect.h === b.rect.h
+  )
+}
+
+export const CartaEscondidaNaPilha = memo(CartaEscondidaNaPilhaComponent, mesmaEscondida)

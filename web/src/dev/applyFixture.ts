@@ -70,6 +70,21 @@ if (FIXTURE !== null) {
     })
   aplicar()
 
+  // Quadro novo vindo "do motor", para medir a mesa sob atualização sem ponte
+  // (`perfilarFichas.cjs`). Recebe o quadro como TEXTO e decodifica aqui, na
+  // mesma tarefa, como o socket faria: todo `CardView` chega como objeto
+  // novo, igual a `viewPatch` em `state/partida.ts`. Atrás do `?fixture=`.
+  // `atual()` devolve o quadro em cena, como texto, para o script montar o próximo.
+  ;(window as unknown as { __QUADRO_DA_FIXTURE__: unknown }).__QUADRO_DA_FIXTURE__ = {
+    aplicar(texto: string): void {
+      const view = JSON.parse(texto) as typeof mesa
+      useMatchStore.setState({ view, cards: indexCards(view.cards), outcome: view.outcome, turnsPlayed: view.turn })
+    },
+    atual(): string {
+      return JSON.stringify(useMatchStore.getState().view)
+    },
+  }
+
   // Em desenvolvimento o `StrictMode` monta, desmonta e remonta cada efeito, e
   // a desmontagem do `MatchScreen` chama `teardown` — que zera a store e
   // apagava a mesa congelada antes do primeiro quadro (a URL caía no lobby).
