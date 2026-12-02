@@ -1,7 +1,7 @@
 # HANDOFF — MTGPRO (simulador de Magic)
 
 **Atualizado:** 2026-10-12, manhã (lista de 12 melhorias entregue; símbolos oficiais; motor do Forge jogável com você na mesa; tradutor do Forge fundido e medido)
-**Diretório:** `C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic`
+**Diretório:** `C:\dev\Jogo Magic` (movido do OneDrive em 16/10/2026)
 **Remoto:** https://github.com/GedasioSaga/MTGPRO — público, MIT, branch `main`
 
 ---
@@ -1440,7 +1440,7 @@ O item 1 decide se existe jogo; os outros três só importam se ele passar.
 ## Como retomar em 60 segundos
 
 ```bash
-cd "C:\Users\gedasio.filho\OneDrive - Vertis Capital\Área de Trabalho\Tudo\Jogo Magic"
+cd "C:\dev\Jogo Magic"
 git log --oneline | head -10
 cargo test --workspace -j 2                # esperado: verde, 0 falhando (998 em 27/08)
 cargo clippy --all-targets -j 2 -- -D warnings -W clippy::unwrap_used -W clippy::expect_used
