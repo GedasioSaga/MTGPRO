@@ -64,6 +64,12 @@ export interface PartidaRegistrada {
   semente: number
   /** Multiplicador de ritmo pedido na mesa. Sem ele `duracaoMs` não compara. */
   velocidade: number
+  /**
+   * Jogada pelo motor do Forge. Só aparece quando foi ele: registro sem o
+   * campo é do MTGPRO (até 02/12/2026 o Forge nem entrava no histórico). Faz
+   * parte da reprodução — a mesma semente em outro motor é outra partida.
+   */
+  motor?: 'forge'
   encerramento: Encerramento
   /** Índice do assento vencedor; `null` em empate e em inconcluso. */
   vencedor: number | null
@@ -187,13 +193,13 @@ export function registrarFimDePartida(
   // o motor não responde, e a semente deles não gera aquele jogo. Deixá-lo
   // entrar seria estatística de um duelo que ninguém simulou.
   if (fim.offline) return null
-  // Motor do Forge, Fase 1 da ponte: ele joga com baralhos de teste dele e
-  // ignora os do lobby. O registro atribuiria vitória e derrota a baralhos que
-  // nem entraram em jogo, e o perfil viraria estatística de partida que não
-  // aconteceu. Volta a contar quando o Forge passar a usar o baralho escolhido.
-  if (fim.setup.engine === 'forge') return null
   if (fim.setup.seats.length === 0) return null
 
+  // O Forge joga com os baralhos do lobby desde a Fase 2 da ponte, e o `done`
+  // dele é o mesmo `ServerFrame::Done` do MTGPRO (`forge/fio.rs`): resultado,
+  // turnos e duração chegam iguais, então a partida conta como qualquer outra.
+  const forge = fim.setup.engine === 'forge'
+  const doMotor: Pick<PartidaRegistrada, 'motor'> = forge ? { motor: 'forge' } : {}
   const vencedor = outcomeWinner(fim.outcome)
   const partida: PartidaRegistrada = {
     id: novoId(fim.setup.seed),
@@ -210,13 +216,16 @@ export function registrarFimDePartida(
       return {
         deck,
         nome: doEditor?.nome ?? fim.playerNames[indice] ?? deck,
-        bot: assento.bot,
+        // A IA do Forge tem um perfil só: o nível que o fio ainda carrega não
+        // jogou, e gravá-lo diria "bot Heurístico" no Perfil.
+        bot: forge ? 'forge' : assento.bot,
         ...(assento.commander ? { commander: assento.commander } : {}),
         ...(assento.human === true ? { humano: true as const } : {}),
       }
     }),
     semente: fim.setup.seed,
     velocidade: fim.setup.speed,
+    ...doMotor,
     encerramento: encerramentoDe(fim.outcome),
     vencedor,
     turnos: fim.turnos,
@@ -266,6 +275,7 @@ function partidaValida(valor: unknown): valor is PartidaRegistrada {
     p.assentos.every(assentoValido) &&
     Number.isFinite(p.semente) &&
     Number.isFinite(p.velocidade) &&
+    (p.motor === undefined || p.motor === 'forge') &&
     (p.encerramento === 'vitoria' ||
       p.encerramento === 'empate' ||
       p.encerramento === 'inconcluso') &&

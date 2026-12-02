@@ -110,6 +110,17 @@ export function resumoDaMesa(seatCount: number, algumHumano: boolean): string {
   return seatCount === 1 ? '1 bot, nenhuma mão humana' : `${seatCount} bots, nenhuma mão humana`
 }
 
+/**
+ * A pílula do topo do lobby. Só fala dos baralhos com os de exemplo à mostra:
+ * ocultos, a grade tem só os do Editor e "baralhos vindos do motor" seria
+ * mentira — sobra o que ainda vale saber, se o motor responde (fora do ar, a
+ * partida cai no replay de demonstração).
+ */
+export function seloDoLobby(conectado: boolean, mostrandoExemplos: boolean): string {
+  if (mostrandoExemplos) return conectado ? 'Baralhos vindos do motor' : 'Motor offline — baralhos embutidos'
+  return conectado ? 'Motor conectado' : 'Motor offline'
+}
+
 /** Quem senta no assento, embaixo do nome: "Você" ou "Bot Heurístico". */
 export function quemSenta(human: boolean, rotuloDoBot: string): string {
   return human ? 'Você' : `Bot ${rotuloDoBot}`

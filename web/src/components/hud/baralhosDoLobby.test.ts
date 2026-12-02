@@ -11,6 +11,7 @@ import {
   rotuloDaCaixa,
   rotuloDoMostrar,
   separarPorFormato,
+  textoDaGradeVazia,
 } from './baralhosDoLobby.ts'
 import type { Fixados } from './baralhosDoLobby.ts'
 
@@ -237,4 +238,14 @@ test('linhaDaLegenda: contagem e origem quando serve; só o motivo quando está 
 test('rotuloDaCaixa leva os selos para o leitor de tela', () => {
   assert.equal(rotuloDaCaixa(GOBLINS, false), 'Goblin Onslaught')
   assert.equal(rotuloDaCaixa({ id: 'editor:b1', name: 'Burn', origin: 'editor' }, true), 'Burn, meu baralho, favorito')
+})
+
+test('textoDaGradeVazia aponta o Editor e, com exemplos ocultos, o interruptor', () => {
+  const oculto = textoDaGradeVazia('Commander', true)
+  assert.match(oculto, /Nenhum baralho seu serve em Commander/)
+  assert.match(oculto, /Editor de Deck/)
+  assert.match(oculto, /Mostrar decks de exemplo/)
+  const visivel = textoDaGradeVazia('Commander', false)
+  assert.match(visivel, /Nenhum baralho é legal em Commander/)
+  assert.doesNotMatch(visivel, /Mostrar decks de exemplo/)
 })

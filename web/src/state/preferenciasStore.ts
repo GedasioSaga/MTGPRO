@@ -14,8 +14,9 @@ import type { Engine } from '../types/protocol'
  * O que não cabe em CSS tem duas saídas explícitas: `MotionGlobalConfig`, que é
  * a chave global do `motion` para animação instantânea, e a própria store, de
  * onde as brasas (`design/moderno/Brasas.tsx`), `useMovimentoReduzido`, a
- * prévia das configurações e `MatchSetup` leem. `velocidade` e `motorPadrao`
- * só têm este segundo destino: não pintam nada, decidem com que o lobby nasce.
+ * prévia das configurações e `MatchSetup` leem. `velocidade`, `motorPadrao` e
+ * `mostrarDecksDeExemplo` só têm este segundo destino: não pintam nada,
+ * decidem com que o lobby nasce e que baralhos ele oferece.
  *
  * O módulo aplica o estado guardado JÁ NA IMPORTAÇÃO. A tela de configurações é
  * importada estaticamente pelo `App`, então este arquivo entra no grafo de
@@ -23,8 +24,19 @@ import type { Engine } from '../types/protocol'
  * partir da primeira visita à tela.
  */
 
-/** Chave versionada: forma nova, chave nova, conteúdo velho ignorado. */
-const CHAVE = 'mtgpro.preferencias.v1'
+/** Chave versionada: forma nova, chave nova. */
+const CHAVE = 'mtgpro.preferencias.v2'
+
+/**
+ * A chave de antes de 02/12/2026, quando o motor padrão era o MTGPRO. É lida
+ * uma vez só, enquanto a v2 não existe, e o 'mtgpro' dela vira 'forge' (decisão
+ * do usuário: o Forge passou a ser o padrão de toda partida). Na v2 o 'mtgpro'
+ * é escolha feita depois da troca, e fica.
+ *
+ * A v1 não é apagada: apagar não ganha nada, e se a gravação da v2 falhar
+ * (armazenamento cheio) a próxima abertura simplesmente migra de novo.
+ */
+const CHAVE_V1 = 'mtgpro.preferencias.v1'
 
 /** Movimento: só SOMA redução; nunca promete devolver movimento ao sistema. */
 export type Movimento = 'automatico' | 'reduzido'
@@ -47,6 +59,11 @@ export interface Preferencias {
    * partida a partida — isto é só o ponto de partida.
    */
   motorPadrao: Engine
+  /**
+   * Os baralhos que vêm do servidor (Conclave of Emmara, Storm of Adeliz...)
+   * aparecem no lobby. Desligado, ele mostra só os do Editor de Deck.
+   */
+  mostrarDecksDeExemplo: boolean
 }
 
 /** As mesmas quatro que a tela de abertura oferece — nem uma a mais. */
@@ -59,9 +76,14 @@ export const PADRAO: Preferencias = {
   movimento: 'automatico',
   ritmo: 'padrao',
   velocidade: 1,
-  // O motor deste repositório: é o que joga com você e com os baralhos que
-  // você escolhe. O do Forge, nesta fase, só assiste bot contra bot.
-  motorPadrao: 'mtgpro',
+  // O Forge joga toda partida desde 02/12/2026 (decisão do usuário): todas as
+  // cartas dele, em duelo e em Commander de até 4, com você na mesa. O MTGPRO
+  // continua no seletor; `motorDaPartida.ts` só cai nele quando o Forge está
+  // indisponível.
+  motorPadrao: 'forge',
+  // Quem joga monta os próprios baralhos no Editor; os de exemplo do servidor
+  // só poluíam a grade do Duelo.
+  mostrarDecksDeExemplo: false,
 }
 
 /** Espelho de `--duration-*` em `index.css`. Mudou um, mude o outro. */
@@ -117,7 +139,19 @@ function umDe<T extends string>(valor: unknown, opcoes: readonly T[], padrao: T)
 function ler(): Preferencias {
   try {
     const bruto = window.localStorage.getItem(CHAVE)
-    if (bruto === null) return PADRAO
+    if (bruto !== null) return validar(bruto)
+    const antigo = window.localStorage.getItem(CHAVE_V1)
+    if (antigo === null) return PADRAO
+    const migradas: Preferencias = { ...validar(antigo), motorPadrao: 'forge' }
+    gravar(migradas)
+    return migradas
+  } catch {
+    return PADRAO
+  }
+}
+
+function validar(bruto: string): Preferencias {
+  try {
     const analisado: unknown = JSON.parse(bruto)
     if (typeof analisado !== 'object' || analisado === null) return PADRAO
     const r = analisado as Record<string, unknown>
@@ -131,6 +165,7 @@ function ler(): Preferencias {
         ? (r.velocidade as number)
         : PADRAO.velocidade,
       motorPadrao: umDe<Engine>(r.motorPadrao, ENGINES, PADRAO.motorPadrao),
+      mostrarDecksDeExemplo: r.mostrarDecksDeExemplo === true,
     }
   } catch {
     return PADRAO
@@ -216,5 +251,6 @@ function extrair(estado: PreferenciasStore): Preferencias {
     ritmo: estado.ritmo,
     velocidade: estado.velocidade,
     motorPadrao: estado.motorPadrao,
+    mostrarDecksDeExemplo: estado.mostrarDecksDeExemplo,
   }
 }

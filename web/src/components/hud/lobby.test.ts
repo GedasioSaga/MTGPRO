@@ -19,6 +19,7 @@ import {
   resumoDaMesa,
   resumoDoAssento,
   rotuloDeCartas,
+  seloDoLobby,
   tamanhoExigido,
   totalDeCartas,
 } from './lobby.ts'
@@ -168,6 +169,13 @@ test('resumoDaMesa acompanha o assento humano', () => {
 test('quemSenta diz Você ou o bot pelo nome', () => {
   assert.equal(quemSenta(true, 'Heurístico'), 'Você')
   assert.equal(quemSenta(false, 'Heurístico'), 'Bot Heurístico')
+})
+
+test('seloDoLobby só fala de baralhos com os de exemplo à mostra', () => {
+  assert.equal(seloDoLobby(true, true), 'Baralhos vindos do motor')
+  assert.equal(seloDoLobby(false, true), 'Motor offline — baralhos embutidos')
+  assert.equal(seloDoLobby(true, false), 'Motor conectado')
+  assert.equal(seloDoLobby(false, false), 'Motor offline')
 })
 
 test('motivoDosJogadores explica as opções apagadas e some quando todas servem', () => {

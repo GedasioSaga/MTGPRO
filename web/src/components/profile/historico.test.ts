@@ -59,10 +59,42 @@ test('replay de demonstração continua fora do histórico', () => {
   assert.equal(registrarFimDePartida({ ...fim(true), offline: true }), null)
 })
 
-test('partida do motor do Forge fica fora: os baralhos do lobby não jogaram', () => {
+test('partida do motor do Forge entra, marcada como dele e com a IA do Forge nos assentos', () => {
+  const base = fim(true)
+  assert.ok(base.setup !== null)
+  const registro = registrarFimDePartida({ ...base, setup: { ...base.setup, engine: 'forge' } })
+  assert.ok(registro !== null)
+  assert.equal(registro.motor, 'forge')
+  assert.equal(registro.vencedor, 0)
+  assert.equal(registro.turnos, 9)
+  assert.equal(registro.duracaoMs, 61_000)
+  assert.equal(registro.semente, 42)
+  assert.ok(registro.assentos.every((a) => a.bot === 'forge'))
+  // Quem sentou continua marcado: é o que deixa o Perfil dizer Vitória.
+  assert.equal(registro.assentos[0].humano, true)
+})
+
+test('partida do MTGPRO não leva o campo motor, e o bot é o nível escolhido', () => {
+  const registro = registrarFimDePartida(fim(false))
+  assert.ok(registro !== null)
+  assert.equal('motor' in registro, false)
+  assert.deepEqual(
+    registro.assentos.map((a) => a.bot),
+    ['heuristic', 'greedy'],
+  )
+})
+
+test('a leitura aceita registro do Forge e derruba motor desconhecido', () => {
   const base = fim(false)
   assert.ok(base.setup !== null)
-  assert.equal(registrarFimDePartida({ ...base, setup: { ...base.setup, engine: 'forge' } }), null)
+  const doForge = registrarFimDePartida({ ...base, setup: { ...base.setup, engine: 'forge' } })
+  assert.ok(doForge !== null)
+  const adulterado = { ...doForge, motor: 'xmage' }
+  comDeposito(JSON.stringify({ v: 1, partidas: [doForge, adulterado] }), () => {
+    const lidas = lerHistorico()
+    assert.equal(lidas.length, 1)
+    assert.equal(lidas[0].motor, 'forge')
+  })
 })
 
 test('a leitura aceita registro antigo sem humano e o novo com humano: true', () => {

@@ -27,12 +27,13 @@ import { PreviaAoVivo } from './PreviaAoVivo'
 import './config.css'
 
 /**
- * Configurações: imagem, movimento, motor padrão e velocidade de simulação.
+ * Configurações: imagem, movimento, motor padrão, velocidade de simulação e os
+ * decks de exemplo do Duelo.
  *
  * A regra que desenhou esta tela: só entra o ajuste que muda alguma coisa de
  * verdade. Cada linha abaixo tem um destino conhecido — uma custom property da
- * raiz, a chave global do `motion`, a store de partículas ou a velocidade com
- * que a mesa abre. Por isso NÃO há controle de som: o projeto não toca som
+ * raiz, a chave global do `motion`, a store de partículas, a velocidade com
+ * que a mesa abre ou os baralhos que o lobby oferece. Por isso NÃO há controle de som: o projeto não toca som
  * nenhum, e um cursor de volume ligado a nada seria mentira na cara do usuário.
  *
  * A assinatura (`onBack` e nada mais) é o contrato com o `App`: a tela não sabe
@@ -73,6 +74,11 @@ const LIGA_DESLIGA: readonly OpcaoSeletor<boolean>[] = [
 const LIGADA_DESLIGADA: readonly OpcaoSeletor<boolean>[] = [
   { valor: true, rotulo: 'Ligada' },
   { valor: false, rotulo: 'Desligada' },
+]
+
+const SIM_NAO: readonly OpcaoSeletor<boolean>[] = [
+  { valor: true, rotulo: 'Sim' },
+  { valor: false, rotulo: 'Não' },
 ]
 
 const VELOCIDADE_OPCOES: readonly OpcaoSeletor<number>[] = VELOCIDADES.map((valor) => ({
@@ -482,7 +488,7 @@ function LinhaDaOpcao({
         <Linha
           notaId={notaId}
           titulo="Motor padrão"
-          nota="MTGPRO é o nosso motor: rápido, com as cartas que já jogamos. Forge é o motor do Forge: todas as cartas dele, por enquanto só em duelo e fora do Commander. A tela da partida nasce com este e deixa trocar na hora."
+          nota="Forge é o motor do Forge: todas as cartas dele, em duelo e em Commander de até 4. MTGPRO é o nosso motor, com os três níveis de bot. A tela da partida lembra o motor da última mesa; trocar aqui vale para a próxima."
         >
           <Seletor
             aria-describedby={notaId}
@@ -499,7 +505,7 @@ function LinhaDaOpcao({
         <Linha
           notaId={notaId}
           titulo="Velocidade inicial"
-          nota="Valor com que a mesa abre. Durante a partida o botão de velocidade do dock troca na hora."
+          nota="A tela da partida lembra a velocidade da última mesa; trocar aqui vale para a próxima. Durante a partida o botão de velocidade do dock troca na hora."
         >
           <Seletor
             aria-describedby={notaId}
@@ -507,6 +513,23 @@ function LinhaDaOpcao({
             opcoes={VELOCIDADE_OPCOES}
             valor={prefs.velocidade}
             onEscolher={(valor) => prefs.definir('velocidade', valor)}
+          />
+        </Linha>
+      )
+
+    case 'decksDeExemplo':
+      return (
+        <Linha
+          notaId={notaId}
+          titulo="Mostrar decks de exemplo"
+          nota="Os baralhos que vêm com o motor, como Conclave of Emmara e Storm of Adeliz. Ocultos, a tela da partida mostra só os seus, do Editor de Deck."
+        >
+          <Seletor
+            aria-describedby={notaId}
+            rotulo="Mostrar decks de exemplo"
+            opcoes={SIM_NAO}
+            valor={prefs.mostrarDecksDeExemplo}
+            onEscolher={(valor) => prefs.definir('mostrarDecksDeExemplo', valor)}
           />
         </Linha>
       )

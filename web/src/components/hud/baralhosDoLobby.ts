@@ -103,6 +103,24 @@ export function fixadosDaGrade(
   return { contexto, ids: [...anterior.ids, escolhido] }
 }
 
+/**
+ * O estado vazio da grade, quando nenhum baralho serve no formato. Com os de
+ * exemplo ocultos, os que faltam são só os do jogador, e o caminho de volta
+ * aos exemplos é o interruptor das Configurações.
+ */
+export function textoDaGradeVazia(nomeDoFormato: string, exemplosOcultos: boolean): string {
+  if (exemplosOcultos) {
+    return (
+      `Nenhum baralho seu serve em ${nomeDoFormato}. Monte um no Editor de Deck, ou ligue ` +
+      '“Mostrar decks de exemplo” nas Configurações.'
+    )
+  }
+  return (
+    `Nenhum baralho é legal em ${nomeDoFormato} ainda. Monte um no Editor de Deck, ou escolha ` +
+    'outro formato à esquerda.'
+  )
+}
+
 /** O texto do controle que revela os baralhos fora do formato. */
 export function rotuloDoMostrar(quantos: number, mostrando: boolean): string {
   return mostrando ? `Ocultar ${quantos} fora do formato` : `Mostrar ${quantos} fora do formato`

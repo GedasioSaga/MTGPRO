@@ -29,6 +29,7 @@ import { chaveDoAssento } from '../avatar/retratos'
 import { useCardImageUrl } from '../card/cardImage'
 import type { Baralho } from '../editor/deckModel'
 import { listarBaralhos } from '../editor/deckStorage'
+import { armazenamentoDoNavegador } from '../editor/modoDoCatalogo'
 import { CardBrowser } from './CardBrowser'
 import { assentoDoEditor, avisoForaDoMotor, baralhoComoDeckInfo, ehBaralhoDeEditor, idDeLobby } from './deckEmbutido'
 import { GradeDeBaralhos } from './GradeDeBaralhos'
@@ -45,8 +46,18 @@ import {
   quemSenta,
   resumoDaMesa,
   resumoDoAssento,
+  seloDoLobby,
 } from './lobby'
 import type { Destaque } from './lobby'
+import {
+  VELOCIDADES_DA_MESA,
+  decksDoLobby,
+  gravarTextoDaMesa,
+  lerTextoDaMesa,
+  restaurarMesa,
+  textoDaMesa,
+} from './mesaDoLobby'
+import type { BotKind, ContextoDaMesa, SeatChoice } from './mesaDoLobby'
 import { decidirMotor, podeIniciar, rotuloDoMotor, situacaoDoForge } from './motorDaPartida'
 import type { SituacaoDoForge } from './motorDaPartida'
 import './matchSetup.css'
@@ -55,7 +66,8 @@ import './matchSetup.css'
  * Os decks de `crates/mtg-cards/src/decks.rs`, com o id no formato que o
  * servidor gera (slug do nome). Só entram em cena se `GET /api/decks` falhar —
  * sem eles a tela de abertura ficaria vazia justamente quando o motor está fora
- * do ar e a partida vai cair no replay de demonstração.
+ * do ar e a partida vai cair no replay de demonstração. São decks de exemplo:
+ * como os do servidor, só aparecem com `mostrarDecksDeExemplo` ligado.
  */
 const FALLBACK_DECKS: readonly DeckInfo[] = [
   { id: 'goblin-onslaught', name: 'Goblin Onslaught', colorIdentity: ['R'], format: 'modern' },
@@ -118,8 +130,6 @@ function fallbackFormat(
 /** Ordem de exibição dos formatos, independente da ordem que o servidor mande. */
 const FORMAT_ORDER: readonly string[] = ['casual', 'commander', 'standard', 'modern', 'pauper']
 
-type BotKind = 'random' | 'heuristic' | 'greedy'
-
 const BOTS: readonly { kind: BotKind; label: string; blurb: string }[] = [
   { kind: 'random', label: 'Aleatório', blurb: 'Sorteia entre as jogadas legais.' },
   { kind: 'heuristic', label: 'Heurístico', blurb: 'Pesa tabuleiro, curva e vida.' },
@@ -134,9 +144,7 @@ const OPCOES_BOT: readonly OpcaoSeletor<BotKind>[] = BOTS.map((bot) => ({
   dica: bot.blurb,
 }))
 
-const SPEEDS: readonly number[] = [0.5, 1, 2, 4]
-
-const OPCOES_VELOCIDADE: readonly OpcaoSeletor<number>[] = SPEEDS.map((speed) => ({
+const OPCOES_VELOCIDADE: readonly OpcaoSeletor<number>[] = VELOCIDADES_DA_MESA.map((speed) => ({
   valor: speed,
   rotulo: `${speed}×`,
 }))
@@ -145,7 +153,6 @@ const OPCOES_VELOCIDADE: readonly OpcaoSeletor<number>[] = SPEEDS.map((speed) =>
 const CONTAGENS_DE_JOGADORES: readonly number[] = [2, 3, 4]
 
 const MAX_SEED = 0x7fffffff
-const MAX_SEATS = 4
 
 /**
  * Quanto tempo depois de abrir a tela um elemento novo ainda entra em cascata.
@@ -169,28 +176,22 @@ const SELETOR_INTERATIVO =
 /** A opção já escolhida de um grupo (baralho, formato, seletor): ali o `Enter` inicia. */
 const SELETOR_ESCOLHA_MARCADA = '[role="radio"][aria-checked="true"]'
 
-/** Escolha de um assento. `commander` vazio = usa o da própria lista. */
-interface SeatChoice {
-  deck: string
-  bot: BotKind
-  commander: string
-  /**
-   * Voce senta aqui. So UM assento por mesa: a conexao e uma so, e duas
-   * respostas chegando por ela nao teriam como ser atribuidas ao assento
-   * certo. O servidor tambem recusa (`build_table`), mas a tela nao deixa
-   * chegar la — marcar o segundo desmarca o primeiro.
-   *
-   * O bot do assento continua escolhido e importa: ele vira a RESERVA que
-   * decide se voce desconectar ou deixar o prazo passar.
-   */
-  human: boolean
-}
-
 /** O que impede um assento de entrar na mesa, já em texto de tela. */
 interface SeatProblem {
   seat: number
   deckName: string
   messages: readonly string[]
+  /**
+   * O assento não tem baralho que resolva (nenhum seu serve no formato, ou o
+   * escolhido sumiu). Trava nos dois motores: não há lista para mandar.
+   */
+  semBaralho: boolean
+}
+
+/** Nome de tela do baralho do assento, inclusive quando ele não resolve. */
+function nomeDoBaralhoDoAssento(deck: DeckInfo | undefined, idEscolhido: string): string {
+  if (deck !== undefined) return deck.name
+  return idEscolhido === '' ? 'Sem baralho' : idEscolhido
 }
 
 function randomSeed(): number {
@@ -240,27 +241,50 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
     return () => window.removeEventListener('storage', aoMudar)
   }, [])
   const [live, setLive] = useState(false)
-  const [formatSlug, setFormatSlug] = useState(() => pedido?.formato ?? 'casual')
-  const [seatCount, setSeatCount] = useState(2)
-  const [seats, setSeats] = useState<readonly SeatChoice[]>(() =>
-    FALLBACK_DECKS.slice(0, MAX_SEATS).map((deck, index) => ({
-      deck: index === 0 && pedido !== null ? pedido.idDeLobby : deck.id,
-      bot: 'heuristic' as BotKind,
-      // O Jogador 1 nasce sendo o usuário (decisão de 12/10/2026, como no
-      // mock): o caso comum é jogar contra a IA, e assistir dois bots continua
-      // a um clique em "Você joga aqui".
-      human: index === 0,
-      commander: '',
-    })),
+  // Os de exemplo (catálogo do servidor, ou os embutidos sem ele) só entram na
+  // grade com a preferência ligada; os do Editor, sempre. Motor e velocidade
+  // das Configurações vão junto da mesa guardada (`textoDaMesa`).
+  const mostrarExemplos = usePreferenciasStore((s) => s.mostrarDecksDeExemplo)
+  const motorPadrao = usePreferenciasStore((s) => s.motorPadrao)
+  const velocidadePadrao = usePreferenciasStore((s) => s.velocidade)
+
+  /**
+   * Os baralhos do Editor, na forma que o resto da tela já sabe desenhar e
+   * validar. `legality` é calculada para TODOS os formatos de uma vez
+   * (`baralhoComoDeckInfo`), então trocar `formatSlug` não recalcula nada
+   * aqui — só troca qual chave `deckIsLegal`/`deckViolations` leem.
+   */
+  const decksEditor = useMemo(
+    () => baralhosEditor.map((baralho) => baralhoComoDeckInfo(baralho, formats)),
+    [baralhosEditor, formats],
   )
+
+  // A mesa com que a tela abre: a última que o jogador montou, revalidada
+  // contra os baralhos de agora, ou a primeira mesa — Commander de 4, você no
+  // assento 1 (`mesaDoLobby.ts`). Lida uma vez: voltar ao lobby remonta a tela
+  // e lê de novo. Usa o `decksEditor` deste mesmo render, para a abertura não
+  // validar os baralhos duas vezes.
+  const [abertura] = useState(() => {
+    const contexto: ContextoDaMesa = {
+      configuracoes: { motor: motorPadrao, velocidade: velocidadePadrao },
+      decks: decksDoLobby(FALLBACK_DECKS, decksEditor, mostrarExemplos),
+      formatos: FALLBACK_FORMATS,
+      pedido,
+    }
+    const bruto = lerTextoDaMesa(armazenamentoDoNavegador())
+    return { bruto, contexto, decksEditor, mostrarExemplos, mesa: restaurarMesa(bruto, contexto) }
+  })
+  const [formatSlug, setFormatSlug] = useState(abertura.mesa.formato)
+  const [seatCount, setSeatCount] = useState(abertura.mesa.jogadores)
+  const [seats, setSeats] = useState<readonly SeatChoice[]>(abertura.mesa.assentos)
   const [seedText, setSeedText] = useState(() => String(randomSeed()))
-  // A velocidade com que a mesa abre e preferencia do usuario, nao constante da
-  // tela: as configuracoes mandam nela. A barra de reproducao segue mandando
-  // depois que a partida comeca.
-  const [speed, setSpeed] = useState(() => usePreferenciasStore.getState().velocidade)
-  // Mesmo raciocinio da velocidade: o motor com que o lobby nasce vem das
-  // configuracoes, e trocar aqui vale so para esta partida.
-  const [motorEscolhido, setMotorEscolhido] = useState<Engine>(() => usePreferenciasStore.getState().motorPadrao)
+  // Velocidade e motor abrem como na última mesa; as Configurações só mandam
+  // quando foram trocadas depois dela (`restaurarMesa`). A barra de reprodução
+  // segue mandando na velocidade depois que a partida começa, e o motor ainda
+  // cai no MTGPRO sem apagar a escolha quando o Forge não responde
+  // (`decidirMotor`).
+  const [speed, setSpeed] = useState(abertura.mesa.velocidade)
+  const [motorEscolhido, setMotorEscolhido] = useState<Engine>(abertura.mesa.motor)
   const [forge, setForge] = useState<SituacaoDoForge>({ tipo: 'consultando' })
   // Navegacao do catalogo amplo (~32 mil cartas do Scryfall). Sobrepoe a tela
   // de abertura em vez de substitui-la: a escolha de baralho continua intacta
@@ -301,18 +325,25 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
         if (cancelled || list.length === 0) return
         setDecks(list)
         setLive(true)
-        // Só troca o assento que ainda está no baralho de fábrica: a lista do
-        // servidor chegando atrasada não pode desfazer a escolha do jogador
-        // (nem o baralho que veio do "Jogar" do Editor). Com formato vindo do
-        // Editor, os bots pegam baralhos legais nele.
-        const legais = pedido === null ? list : list.filter((d) => deckIsLegal(d, pedido.formato))
-        const fonte = legais.length > 0 ? legais : list
+        // Com os de exemplo ocultos, a lista do servidor não muda o que a
+        // grade oferece. À mostra, ela troca os embutidos (que não trazem
+        // legalidade) e pode ter o baralho guardado que só o servidor conhece:
+        // os assentos que o jogador ainda não mexeu são restaurados de novo
+        // contra ela. Os que ele já trocou ficam — a lista chegando atrasada
+        // não desfaz escolha.
+        if (!abertura.mostrarExemplos) return
+        const refeita = restaurarMesa(abertura.bruto, {
+          ...abertura.contexto,
+          decks: decksDoLobby(list, abertura.decksEditor, true),
+        })
         setSeats((current) =>
-          current.map((seat, index) =>
-            seat.deck !== FALLBACK_DECKS[index]?.id
-              ? seat
-              : { ...seat, deck: (fonte[Math.min(index, fonte.length - 1)] ?? fonte[0]).id },
-          ),
+          current.map((seat, index) => {
+            const aberto = abertura.mesa.assentos[index]
+            const novo = refeita.assentos[index]
+            if (aberto === undefined || novo === undefined) return seat
+            const intocado = seat.deck === aberto.deck && seat.commander === aberto.commander
+            return intocado ? { ...seat, deck: novo.deck, commander: novo.commander } : seat
+          }),
         )
       } catch {
         // Servidor fora do ar: a lista embutida sustenta a escolha, e o socket
@@ -350,8 +381,8 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
       cancelled = true
       controller.abort()
     }
-    // `pedido` é estado sem setter: fixo desde a montagem, roda uma vez só.
-  }, [pedido])
+    // `abertura` é estado sem setter: fixo desde a montagem, roda uma vez só.
+  }, [abertura])
 
   const ordered = useMemo(
     () =>
@@ -367,23 +398,16 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
   )
 
   /**
-   * Os baralhos do Editor, na forma que o resto da tela já sabe desenhar e
-   * validar. `legality` é calculada para TODOS os formatos de uma vez
-   * (`baralhoComoDeckInfo`), então trocar `formatSlug` não recalcula nada
-   * aqui — só troca qual chave `deckIsLegal`/`deckViolations` leem.
+   * A lista que a mesa inteira enxerga: os de exemplo primeiro (só com a
+   * preferência ligada), os do Editor depois. É ESTA lista, não `decks`, que
+   * decide o que aparece na tela, o que pode ser escolhido e a contagem por
+   * formato — `decks` continua existindo separado só porque é o que o efeito
+   * de carga (`fetchDecks`) preenche.
    */
-  const decksEditor = useMemo(
-    () => baralhosEditor.map((baralho) => baralhoComoDeckInfo(baralho, formats)),
-    [baralhosEditor, formats],
+  const todosDecks = useMemo(
+    () => decksDoLobby(decks, decksEditor, mostrarExemplos),
+    [decks, decksEditor, mostrarExemplos],
   )
-
-  /**
-   * A lista que a mesa inteira enxerga: catálogo primeiro, Editor depois. É
-   * ESTA lista, não `decks`, que decide o que aparece na tela e o que pode ser
-   * escolhido — `decks` continua existindo separado só porque é o que o efeito
-   * de carga (`fetchDecks`) e o selo "Baralhos vindos do motor" precisam.
-   */
-  const todosDecks = useMemo(() => [...decks, ...decksEditor], [decks, decksEditor])
 
   /**
    * O contador ao lado de cada formato, recontado sobre `todosDecks`.
@@ -454,6 +478,23 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
     )
   }, [])
 
+  // Cada mudança na mesa fica guardada para a próxima abertura. Grava só
+  // quando o texto muda: abrir a tela com a mesa intacta não reescreve nada.
+  const textoDaMesaAtual = useMemo(
+    () =>
+      textoDaMesa(
+        { formato: formatSlug, jogadores: seatCount, motor: motorEscolhido, velocidade: speed, assentos: seats },
+        { motor: motorPadrao, velocidade: velocidadePadrao },
+      ),
+    [formatSlug, seatCount, motorEscolhido, speed, seats, motorPadrao, velocidadePadrao],
+  )
+  const ultimaGravada = useRef(abertura.bruto)
+  useEffect(() => {
+    if (textoDaMesaAtual === ultimaGravada.current) return
+    ultimaGravada.current = textoDaMesaAtual
+    gravarTextoDaMesa(armazenamentoDoNavegador(), textoDaMesaAtual)
+  }, [textoDaMesaAtual])
+
   /** O motor que vai no `start`, se a legalidade trava e a nota sob o seletor. */
   const decisao = useMemo(() => decidirMotor({ escolhido: motorEscolhido, forge }), [motorEscolhido, forge])
 
@@ -462,7 +503,12 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
     activeSeats.forEach((seat, index) => {
       const deck = todosDecks.find((entry) => entry.id === seat.deck)
       if (deck === undefined) {
-        out.push({ seat: index, deckName: seat.deck, messages: ['deck desconhecido'] })
+        out.push({
+          seat: index,
+          deckName: nomeDoBaralhoDoAssento(undefined, seat.deck),
+          messages: [seat.deck === '' ? 'escolha um baralho' : 'deck desconhecido'],
+          semBaralho: true,
+        })
         return
       }
       const messages = deckViolations(deck, formatSlug)
@@ -472,7 +518,7 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
       const editor = baralhosEditorPorId.get(seat.deck)
       const foraDoMotor = editor === undefined ? null : avisoForaDoMotor(editor, decisao.motor)
       const todas = foraDoMotor === null ? messages : [...messages, foraDoMotor]
-      if (todas.length > 0) out.push({ seat: index, deckName: deck.name, messages: todas })
+      if (todas.length > 0) out.push({ seat: index, deckName: deck.name, messages: todas, semBaralho: false })
     })
     return out
   }, [activeSeats, todosDecks, formatSlug, baralhosEditorPorId, decisao.motor])
@@ -481,9 +527,11 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
   const assentoHumano = activeSeats.findIndex((entry) => entry.human)
   const algumHumano = assentoHumano >= 0
 
-  // Legalidade só reprova quando o motor usa os baralhos escolhidos.
-  const problemasQueTravam = decisao.legalidadeTrava ? problems : []
-  const blocked = !podeIniciar(decisao, problems.length)
+  // Legalidade só reprova quando o motor usa os baralhos escolhidos; assento
+  // sem baralho reprova nos dois — com os de exemplo ocultos, é o que sobra
+  // num formato em que nenhum baralho seu serve.
+  const problemasQueTravam = decisao.legalidadeTrava ? problems : problems.filter((problem) => problem.semBaralho)
+  const blocked = !podeIniciar(decisao, problems.length) || problemasQueTravam.length > 0
 
   const handleSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -679,7 +727,7 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
                   atalhoEsc={!browsing}
                   direita={
                     <Pilula tom={live ? 'sucesso' : 'neutro'} ponto>
-                      {live ? 'Baralhos vindos do motor' : 'Motor offline — baralhos embutidos'}
+                      {seloDoLobby(live, mostrarExemplos)}
                     </Pilula>
                   }
                 />
@@ -740,6 +788,7 @@ export function MatchSetup({ onVoltarAoMenu, onAbrirEditor }: MatchSetupProps) {
                         onEscolher={escolherBaralho}
                         abrindo={abrindo}
                         onAbrirEditor={onAbrirEditor}
+                        exemplosOcultos={!mostrarExemplos}
                         gradeRef={gradeRef}
                       />
                     </>
@@ -942,7 +991,9 @@ interface SeatCardProps {
 
 /**
  * Um assento: quem senta, o baralho escolhido (com a carta que o representa),
- * o comandante quando o formato pede e o nível do bot.
+ * o comandante quando o formato pede e, no MTGPRO, o nível do bot. Os três
+ * níveis são bots do motor próprio; a IA do Forge tem um perfil só, então com
+ * ele o seletor some e o assento diz só "Bot do Forge".
  *
  * Qualquer interação dentro do cartão — foco por teclado ou toque do ponteiro —
  * faz dele o assento que a grade de baralhos edita. O caminho explícito é o
@@ -973,9 +1024,11 @@ function SeatCard({
   const nivelId = useId()
   const descricaoNivelId = useId()
   const nivel = BOTS.find((bot) => bot.kind === seat.bot)
-  const resumo = resumoDoAssento(deck, format)
+  const comNivel = motor === 'mtgpro'
+  const resumo =
+    deck === undefined && seat.deck === '' ? { texto: 'escolha um baralho', legal: false } : resumoDoAssento(deck, format)
   const destaque = deck === undefined ? null : destaqueDoBaralho(deck, editorDeck)
-  const nomeDoBaralho = deck?.name ?? seat.deck
+  const nomeDoBaralho = nomeDoBaralhoDoAssento(deck, seat.deck)
   const declared = deck?.commander ?? null
   const foraDoMotor = editorDeck === undefined ? null : avisoForaDoMotor(editorDeck, motor)
 
@@ -1003,7 +1056,9 @@ function SeatCard({
           <h3 id={nomeId} className="matchSetup__assentoNome">
             Jogador {index + 1}
           </h3>
-          <p className="matchSetup__assentoSub">{quemSenta(seat.human, rotuloDoBot(seat.bot))}</p>
+          <p className="matchSetup__assentoSub">
+            {quemSenta(seat.human, comNivel ? rotuloDoBot(seat.bot) : 'do Forge')}
+          </p>
         </div>
 
         {/* Quem senta. Marcado, o bot deixa de ser o adversario e vira a sua
@@ -1063,28 +1118,30 @@ function SeatCard({
         />
       ) : null}
 
-      <div className="matchSetup__campo">
-        <span id={nivelId} className="matchSetup__rotuloCampo">
-          {seat.human ? 'Se você sair do lugar, o bot assume' : 'Nível do bot'}
-        </span>
-        {/* Nome = "Jogador N" + o rótulo visível: o rótulo sozinho não diz de
-            qual assento é o seletor. */}
-        <Seletor
-          rotulo={seat.human ? `Reserva do jogador ${index + 1}` : `Bot do jogador ${index + 1}`}
-          aria-labelledby={`${nomeId} ${nivelId}`}
-          aria-describedby={nivel === undefined ? undefined : descricaoNivelId}
-          opcoes={OPCOES_BOT}
-          valor={seat.bot}
-          onEscolher={(bot) => onPatch(index, { bot })}
-          compacto
-          className="matchSetup__nivel"
-        />
-        {nivel !== undefined ? (
-          <p id={descricaoNivelId} className="matchSetup__nota">
-            {nivel.blurb}
-          </p>
-        ) : null}
-      </div>
+      {comNivel ? (
+        <div className="matchSetup__campo">
+          <span id={nivelId} className="matchSetup__rotuloCampo">
+            {seat.human ? 'Se você sair do lugar, o bot assume' : 'Nível do bot'}
+          </span>
+          {/* Nome = "Jogador N" + o rótulo visível: o rótulo sozinho não diz de
+              qual assento é o seletor. */}
+          <Seletor
+            rotulo={seat.human ? `Reserva do jogador ${index + 1}` : `Bot do jogador ${index + 1}`}
+            aria-labelledby={`${nomeId} ${nivelId}`}
+            aria-describedby={nivel === undefined ? undefined : descricaoNivelId}
+            opcoes={OPCOES_BOT}
+            valor={seat.bot}
+            onEscolher={(bot) => onPatch(index, { bot })}
+            compacto
+            className="matchSetup__nivel"
+          />
+          {nivel !== undefined ? (
+            <p id={descricaoNivelId} className="matchSetup__nota">
+              {nivel.blurb}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </PainelVidro>
   )
 }

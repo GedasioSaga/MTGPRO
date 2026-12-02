@@ -15,6 +15,7 @@ import {
   rotuloDaCaixa,
   rotuloDoMostrar,
   separarPorFormato,
+  textoDaGradeVazia,
 } from './baralhosDoLobby'
 import type { Fixados } from './baralhosDoLobby'
 import { formatLabel, tamanhoExigido } from './lobby'
@@ -61,6 +62,8 @@ export interface GradeDeBaralhosProps {
   abrindo: boolean
   /** O atalho do estado vazio: monta o baralho que falta. */
   onAbrirEditor: () => void
+  /** Os decks de exemplo estão fora da grade (preferência): o estado vazio diz como trazê-los. */
+  exemplosOcultos: boolean
   /** O grupo de rádios, para o "Trocar" do assento levar o foco até ele. */
   gradeRef: RefObject<HTMLDivElement | null>
 }
@@ -83,6 +86,7 @@ export function GradeDeBaralhos({
   onEscolher,
   abrindo,
   onAbrirEditor,
+  exemplosOcultos,
   gradeRef,
 }: GradeDeBaralhosProps): ReactElement {
   const tituloId = useId()
@@ -133,10 +137,7 @@ export function GradeDeBaralhos({
 
       {grade.validos === 0 ? (
         <div className="mod-vidro mod-vidro--item gradeDeBaralhos__vazio mod-entrada" style={estiloCascata(5)}>
-          <p className="gradeDeBaralhos__vazioTexto">
-            Nenhum baralho é legal em {nomeDoFormato} ainda. Monte um no Editor de Deck, ou escolha outro
-            formato à esquerda.
-          </p>
+          <p className="gradeDeBaralhos__vazioTexto">{textoDaGradeVazia(nomeDoFormato, exemplosOcultos)}</p>
           <Botao tamanho="compacto" onClick={onAbrirEditor}>
             Abrir o Editor de Deck
           </Botao>
