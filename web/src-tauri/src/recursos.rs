@@ -30,10 +30,28 @@ pub fn apontar_jar_do_forge(app: &tauri::AppHandle) {
     let embutido = app.path().resource_dir().ok().map(|dir| dir.join(JAR_EMBUTIDO));
     match embutido.filter(|p| p.is_file()) {
         Some(jar) => {
+            let jar = sem_prefixo_verbatim(&jar);
             tracing::info!(path = %jar.display(), "jar da ponte do Forge embutido");
             std::env::set_var(ENV_JAR, jar);
         }
         None => tracing::info!("sem jar embutido: o Forge procura o jar pelos caminhos do repositório"),
+    }
+}
+
+/// Tira o prefixo `\\?\` (caminho "verbatim") que o `resource_dir` do Tauri
+/// devolve no Windows. O Rust abre esses caminhos, mas o `java -jar` não abre:
+/// "An unexpected error occurred while trying to open file \\?\C:\...", e
+/// nenhuma mesa do Forge começava no app instalado.
+fn sem_prefixo_verbatim(caminho: &Path) -> PathBuf {
+    let Some(texto) = caminho.to_str() else {
+        return caminho.to_path_buf();
+    };
+    if let Some(resto) = texto.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{resto}"));
+    }
+    match texto.strip_prefix(r"\\?\") {
+        Some(resto) if resto.as_bytes().get(1) == Some(&b':') => PathBuf::from(resto),
+        _ => caminho.to_path_buf(),
     }
 }
 
@@ -162,6 +180,19 @@ mod tests {
         assert!(!com_sufixo(&destino, "-wal").exists());
         assert!(!com_sufixo(&destino, "-shm").exists());
         assert!(!com_sufixo(&destino, ".copiando").exists());
+    }
+
+    #[test]
+    fn caminho_verbatim_vira_caminho_que_o_java_abre() {
+        let casos = [
+            (r"\\?\C:\Users\x\AppData\Local\mtgpro\forge\forge-ponte.jar", r"C:\Users\x\AppData\Local\mtgpro\forge\forge-ponte.jar"),
+            (r"\\?\UNC\servidor\pasta\forge-ponte.jar", r"\\servidor\pasta\forge-ponte.jar"),
+            (r"C:\Dev\forge-ponte.jar", r"C:\Dev\forge-ponte.jar"),
+            (r"\\?\Volume{abc}\forge-ponte.jar", r"\\?\Volume{abc}\forge-ponte.jar"),
+        ];
+        for (entrada, esperado) in casos {
+            assert_eq!(sem_prefixo_verbatim(Path::new(entrada)), PathBuf::from(esperado), "entrada {entrada}");
+        }
     }
 
     #[test]
