@@ -55,8 +55,12 @@ const GITLEAKS = path.join(
 )
 /** Regras padrão do gitleaks menos os falsos positivos medidos (ver o arquivo). */
 const REGRAS_DO_GITLEAKS = path.join(__dirname, 'gitleaks-publicar.toml')
-/** Começo, em base64, do arquivo de chave PRIVADA do `tauri signer` ("untrusted comment: rsign encrypted secret key"). */
-const ASSINATURA_DE_CHAVE_PRIVADA = 'dW50cnVzdGVkIGNvbW1lbnQ6IHJzaWduIGVuY3J5cHRlZCBzZWNyZXQga2V5'
+/**
+ * Começo, em base64, do arquivo de chave PRIVADA do `tauri signer`. Montado em
+ * tempo de execução: com o base64 escrito aqui, o `git grep` da guarda achava
+ * este próprio script e barrava toda publicação.
+ */
+const ASSINATURA_DE_CHAVE_PRIVADA = Buffer.from('untrusted comment: rsign encrypted secret key').toString('base64')
 /** Nome de arquivo que nunca pode estar rastreado num repo público. */
 const NOME_DE_SEGREDO = /(^|\/)(\.env(\..*)?|.*\.(key|pem|pfx|p12|dpapi))$/i
 const PLATAFORMA = 'windows-x86_64'
