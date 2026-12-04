@@ -1,0 +1,7 @@
+[metadata]
+Code=MTGPROQ
+Name=MTGPRO Quebrada
+Type=Expansion
+
+[cards]
+1 C Mtgpro Urso Valido @Ninguem

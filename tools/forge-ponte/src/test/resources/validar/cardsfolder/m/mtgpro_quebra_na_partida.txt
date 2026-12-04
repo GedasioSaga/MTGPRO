@@ -1,0 +1,8 @@
+Name:Mtgpro Quebra Na Partida
+ManaCost:G
+Types:Creature Elf
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigVida | TriggerDescription$ When CARDNAME enters, you gain some life.
+SVar:TrigVida:DB$ GainLife | Defined$ You | LifeAmount$ X
+SVar:X:Number$Florp
+Oracle:When Mtgpro Quebra Na Partida enters, you gain some life.

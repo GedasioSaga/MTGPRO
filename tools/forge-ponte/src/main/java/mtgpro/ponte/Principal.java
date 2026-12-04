@@ -30,12 +30,14 @@ import java.util.Properties;
  *   java -Xmx768m -Djava.awt.headless=true -Dsun.stderr.encoding=UTF-8 -jar forge-ponte.jar \
  *        --assets C:/.../forge/forge-gui [--selftest] [--seed 1] [--observador espectador|onisciente|N] [--prazo 600]
  *        [--roteiro tools/forge-ponte/roteiros/humano-vermelho-x-ia-verde.jsonl]
+ *        [--validar --novas LISTA --saida JSON [--fumaca SEGUNDOS]]
  * </pre>
  * stdout = o fio (JSON por linha, UTF-8, {@code '\n'}); stderr = tudo o mais, inclusive o que o
  * Forge imprime em {@code System.out}. Sobe o {@code FModel} em modo eager (a Fase 0 mediu: o
  * lazy e mais lento), emite {@code ready} e entao: com {@code --selftest}, joga IA x IA ate
  * {@code done}; com {@code --roteiro ARQUIVO}, joga humano simulado x IA ({@link Roteiro}); sem
- * os dois, le comandos do stdin ({@code start}, respostas) ate EOF.
+ * os dois, le comandos do stdin ({@code start}, respostas) ate EOF. Com {@code --validar}, nao
+ * emite nada no fio: diz quais scripts novos o Forge aceita e sai ({@link Validar}).
  */
 public final class Principal {
     private static final int PRAZO_PADRAO_S = 600;
@@ -76,8 +78,35 @@ public final class Principal {
         }
         final Observador observador = Observador.ler(a.get("observador"));
 
-        GuiBase.setInterface(new GuiBasePonte(assets));
+        if (a.containsKey("validar")) {
+            System.exit(Validar.rodar(assets, a, semente));
+            return;
+        }
+
         final long tInit = System.currentTimeMillis();
+        iniciarForge(assets);
+        final long initMs = System.currentTimeMillis() - tInit;
+        final int cartas = FModel.getMagicDb().getCommonCards().getUniqueCards().size();
+
+        fio.enviar(new Quadro.Ready(VersaoForge.daPonte(), VersaoForge.doClone(assets), cartas, initMs,
+                System.getProperty("java.version"), Runtime.getRuntime().maxMemory() >> 20, VERSAO_PONTE));
+
+        if (a.containsKey("selftest")) {
+            final int codigo = AutoTeste.rodar(fio, semente, observador, prazoS);
+            System.exit(codigo);
+            return;
+        }
+        if (a.containsKey("roteiro")) {
+            System.exit(Roteiro.rodar(fio, Path.of(a.get("roteiro"))));
+            return;
+        }
+        esperarComandos(fio, System.in);
+        System.exit(0);
+    }
+
+    /** Sobe o {@code FModel} com as preferencias fixas do perfil isolado (eager, en-US). */
+    static void iniciarForge(String assets) {
+        GuiBase.setInterface(new GuiBasePonte(assets));
         FModel.initialize(null, prefs -> {
             // Secao 4.5 do plano: preferencias fixadas no perfil isolado.
             // en-US, e nao pt-BR: em pt-BR o Forge traduz o NOME das cartas nas perguntas
@@ -98,23 +127,6 @@ public final class Principal {
             prefs.setPref(FPref.UI_SELECT_FROM_CARD_DISPLAYS, false);
             return null;
         });
-        final long initMs = System.currentTimeMillis() - tInit;
-        final int cartas = FModel.getMagicDb().getCommonCards().getUniqueCards().size();
-
-        fio.enviar(new Quadro.Ready(VersaoForge.daPonte(), VersaoForge.doClone(assets), cartas, initMs,
-                System.getProperty("java.version"), Runtime.getRuntime().maxMemory() >> 20, VERSAO_PONTE));
-
-        if (a.containsKey("selftest")) {
-            final int codigo = AutoTeste.rodar(fio, semente, observador, prazoS);
-            System.exit(codigo);
-            return;
-        }
-        if (a.containsKey("roteiro")) {
-            System.exit(Roteiro.rodar(fio, Path.of(a.get("roteiro"))));
-            return;
-        }
-        esperarComandos(fio, System.in);
-        System.exit(0);
     }
 
     /**

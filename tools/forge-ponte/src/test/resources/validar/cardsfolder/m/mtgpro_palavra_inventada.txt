@@ -1,0 +1,6 @@
+Name:Mtgpro Palavra Inventada
+ManaCost:2 R
+Types:Creature Goblin
+PT:2/2
+K:Florpwalk
+Oracle:Florpwalk
