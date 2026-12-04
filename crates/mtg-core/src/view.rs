@@ -60,6 +60,14 @@ pub struct CardView {
     /// comando este tanto de vezes nesta partida. `None` quando não é
     /// comandante; `Some(0)` é comandante que ainda não pagou taxa.
     pub commander_tax: Option<u32>,
+    /// CR 702.26 — permanente em fase: segue em `battlefield`, mas conta como
+    /// inexistente até voltar. `default` para ponte antiga sem o campo.
+    #[serde(default)]
+    pub phased_out: bool,
+    /// Jogador a que esta aura (maldição) está presa; `attached_to` só cobre
+    /// hospedeiro carta. `default` para ponte antiga sem o campo.
+    #[serde(default)]
+    pub enchanted_player: Option<PlayerId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

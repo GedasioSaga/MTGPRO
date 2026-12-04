@@ -407,6 +407,34 @@ mod tests {
         assert_eq!(serde_json::to_value(&view).unwrap(), bruto["view"]);
     }
 
+    /// Permanente em fase segue na lista do campo, só marcado; maldição presa
+    /// a jogador chega com o assento amaldiçoado e sem carta hospedeira. Ponte
+    /// antiga, sem os dois campos, continua desserializando.
+    #[test]
+    fn carta_em_fase_e_maldicao_em_jogador_chegam_ao_view() {
+        let QuadroPonte::Init { view, .. } = QuadroPonte::ler(contrato!("quadro-init.json")).unwrap() else {
+            panic!("quadro-init.json não virou Init");
+        };
+        let carta = |id: u32| view.cards.iter().find(|c| c.id == ObjectId(id)).unwrap();
+        assert!(carta(40).phased_out, "Chandra em fase");
+        assert!(view.battlefield[1].contains(&ObjectId(40)), "em fase continua no campo");
+        assert!(!carta(31).phased_out);
+        assert_eq!(carta(42).enchanted_player, Some(PlayerId(1)));
+        assert_eq!(carta(42).attached_to, None);
+        assert_eq!(carta(31).enchanted_player, None);
+
+        let mut bruto: serde_json::Value = serde_json::from_str(contrato!("quadro-init.json")).unwrap();
+        for c in bruto["view"]["cards"].as_array_mut().unwrap() {
+            let c = c.as_object_mut().unwrap();
+            c.remove("phasedOut");
+            c.remove("enchantedPlayer");
+        }
+        let QuadroPonte::Init { view, .. } = QuadroPonte::ler(&bruto.to_string()).unwrap() else {
+            panic!("init sem os campos novos não virou Init");
+        };
+        assert!(view.cards.iter().all(|c| !c.phased_out && c.enchanted_player.is_none()));
+    }
+
     #[test]
     fn done_de_vitoria_e_de_empate() {
         let Some(ServerFrame::Done { outcome, turns, duration_ms, summary, status }) =

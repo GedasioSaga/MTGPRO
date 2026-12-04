@@ -334,6 +334,9 @@ fn card_view(
         } else {
             None
         },
+        // O motor nativo ainda não tem fase nem aura presa a jogador.
+        phased_out: false,
+        enchanted_player: None,
     }
 }
 
