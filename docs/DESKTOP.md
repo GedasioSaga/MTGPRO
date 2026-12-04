@@ -38,6 +38,7 @@ O que vai junto, por `bundle.resources`:
 | `data/catalog.db` | `dados/catalog.db` | o catálogo do Scryfall (modelo da cópia de trabalho) |
 | (gerado) jlink do Temurin 17 | `jre/` | o Java da ponte: o app não depende de Java na máquina |
 | (gerado) res mínima do clone do Forge | `forge/res-base/` | a base dos ambientes do Forge (cartas, edições, tokens) |
+| (gerado) `res-manifest.json` do commit do Forge | `forge/meta/` | a diferença com o Forge oficial (cartas novas) |
 
 O jar e o banco passam antes por `web/src-tauri/target/recursos/` (é de lá que
 o `bundle.resources` lê). Motivo: com o `mtg-server` rodando, o `makensis` não
@@ -74,10 +75,16 @@ uma vez antes.
     Forge lê o zip sozinho; a contagem bate com o clone (33.563 cartas no `ready`);
   - `editions`, `tokenscripts`, `formats`, `blockdata`, `defaults`, `ai`,
     `lists`, `setlookup` e `languages/*.properties` (sem `cardnames-*`);
-  - `MARCA.json`: `{v:1, appVersao, forgeCodigo, scriptsAte, patches:{caminho:sha256}, aceitas:[], recusadas:[]}`;
-  - `res-manifest.json`: `{v:1, commit, blobs:{caminho:sha1}, subarvores:{caminho:sha1}}`,
-    do `git ls-tree` do commit (caminhos relativos à `res`, `"."` é a própria
-    `res`). É o hash do git, o mesmo que a API do GitHub devolve.
+  - `MARCA.json`: `{v:1, appVersao, forgeCodigo, scriptsAte, patches:{caminho:sha256}, aceitas:[], recusadas:[]}`,
+    na raiz da `res-base`. O app copia a `res-base` para `ambientes\<id>\res\`
+    **sem** o `MARCA.json`, e ele vai para `ambientes\<id>\MARCA.json`.
+- **`forge/meta/res-manifest.json`** (de `target/recursos/forge-meta/`, fora da
+  `res-base` para não cair no `res\` do ambiente):
+  `{v:1, commit, blobs:{caminho:sha1}, subarvores:{caminho:sha1}}`, do
+  `git ls-tree` do commit. Caminhos relativos à `res`: `"."` é a própria `res`
+  e as demais chaves começam por uma pasta da res mínima (nunca `forge-gui`).
+  É o hash do git, o mesmo que a API do GitHub devolve. O app o leva para
+  `%LOCALAPPDATA%\mtgpro\forge\res-manifest.json`.
 
 Testes: `node --test "scripts/*.test.cjs"` (clone de mentira, sem rede).
 

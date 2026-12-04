@@ -5,10 +5,11 @@
  *
  *   target/recursos/jre/        -> <app>/jre/            (bundle.resources)
  *   target/recursos/forge-res/  -> <app>/forge/res-base/
- *     cardsfolder/cardsfolder.zip   todo .txt do cardsfolder num zip só
+ *     cardsfolder/cardsfolder.zip   todo .txt do cardsfolder num zip só (onde o CardStorageReader do Forge o procura)
  *     editions/ tokenscripts/ formats/ blockdata/ defaults/ ai/ lists/ setlookup/
  *     languages/*.properties        (sem cardnames-*: não faz falta em en-US)
- *     MARCA.json                    de onde esta res veio
+ *     MARCA.json                    de onde esta res veio (o app a copia para a raiz do ambiente, não para res/)
+ *   target/recursos/forge-meta/ -> <app>/forge/meta/
  *     res-manifest.json             sha1 do git de cada arquivo, para a diferença com o Forge oficial
  *
  * Usado pelo publicar-versao.cjs; as funções lançam Error e quem chama decide
@@ -284,9 +285,12 @@ function manifestoDaRes(forge, commit) {
  * estar no commit em que a ponte foi compilada (FORGE_VERSION): res de outro
  * commit com a ponte deste daria cartas que o motor não entende.
  * `patchesPermitidos`: caminhos do forge-patches (ver `lerForgePatches`).
+ * O res-manifest.json vai para `destinoMeta`, fora da res-base: ela vira o
+ * `res` do ambiente e o manifesto é do app, não do Forge.
  */
-function gerarForgeRes({ forge, destino, appVersao, forgeCodigo, patchesPermitidos }) {
+function gerarForgeRes({ forge, destino, destinoMeta, appVersao, forgeCodigo, patchesPermitidos }) {
   if (!Array.isArray(patchesPermitidos)) throw new Error('gerarForgeRes pede patchesPermitidos (forge-patches/manifesto.json)')
+  if (!destinoMeta) throw new Error('gerarForgeRes pede destinoMeta (a pasta do res-manifest.json)')
   const res = path.join(forge, 'forge-gui', 'res')
   if (!fs.existsSync(path.join(res, 'cardsfolder'))) throw new Error(`clone do Forge sem forge-gui/res/cardsfolder: ${forge}`)
   const head = git(forge, 'rev-parse', 'HEAD').trim()
@@ -318,7 +322,9 @@ function gerarForgeRes({ forge, destino, appVersao, forgeCodigo, patchesPermitid
     recusadas: [],
   }
   fs.writeFileSync(path.join(destino, 'MARCA.json'), `${JSON.stringify(marca, null, 2)}\n`)
-  fs.writeFileSync(path.join(destino, 'res-manifest.json'), JSON.stringify(manifestoDaRes(forge, head)))
+  fs.rmSync(destinoMeta, { recursive: true, force: true })
+  fs.mkdirSync(destinoMeta, { recursive: true })
+  fs.writeFileSync(path.join(destinoMeta, 'res-manifest.json'), JSON.stringify(manifestoDaRes(forge, head)))
   return { cartas, patches: Object.keys(marca.patches).length }
 }
 

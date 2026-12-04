@@ -234,6 +234,7 @@ function prepararForgeRes(conf) {
     const { cartas, patches } = recursosForge.gerarForgeRes({
       forge: FORGE,
       destino,
+      destinoMeta: path.join(RECURSOS, 'forge-meta'),
       appVersao: conf.version,
       forgeCodigo,
       patchesPermitidos: forgePatches.caminhos,

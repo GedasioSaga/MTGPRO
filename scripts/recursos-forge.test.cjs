@@ -101,11 +101,17 @@ test('zip do cardsfolder é reprodutível: mesma entrada, mesmos bytes', () => {
   assert.ok(fs.readFileSync(path.join(pasta, '1.zip')).equals(fs.readFileSync(path.join(pasta, '2.zip'))))
 })
 
-test('forge-res: res mínima com o zip, sem cardnames nem pastas de fora, mais MARCA e manifesto', () => {
+/** forge-res e forge-meta numa pasta temporária, como em target/recursos. */
+function saidas() {
+  const pasta = temporaria('mtgpro-res-')
+  return { destino: path.join(pasta, 'forge-res'), destinoMeta: path.join(pasta, 'forge-meta') }
+}
+
+test('forge-res: res mínima com o zip, sem cardnames nem pastas de fora, mais MARCA; manifesto no forge-meta', () => {
   const forge = cloneDeMentira()
   const commit = git(forge, 'rev-parse', 'HEAD')
-  const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
-  recursos.gerarForgeRes({ forge, destino, appVersao: '9.8.7', forgeCodigo: commit, patchesPermitidos: PATCHES })
+  const { destino, destinoMeta } = saidas()
+  recursos.gerarForgeRes({ forge, destino, destinoMeta, appVersao: '9.8.7', forgeCodigo: commit, patchesPermitidos: PATCHES })
 
   const existe = (rel) => fs.existsSync(path.join(destino, ...rel.split('/')))
   assert.ok(existe('cardsfolder/cardsfolder.zip'))
@@ -132,7 +138,10 @@ test('forge-res: res mínima com o zip, sem cardnames nem pastas de fora, mais M
     recusadas: [],
   })
 
-  const manifesto = JSON.parse(fs.readFileSync(path.join(destino, 'res-manifest.json'), 'utf8'))
+  // A res-base vira <ambiente>/res; o manifesto é do app, não do Forge, e não entra lá.
+  assert.ok(!existe('res-manifest.json'), 'res-manifest.json dentro da res-base')
+  assert.deepEqual(fs.readdirSync(destinoMeta), ['res-manifest.json'])
+  const manifesto = JSON.parse(fs.readFileSync(path.join(destinoMeta, 'res-manifest.json'), 'utf8'))
   assert.equal(manifesto.v, 1)
   assert.equal(manifesto.commit, commit)
   // sha1 do blob do COMMIT (o original do Forge), que é o que o GitHub devolve.
@@ -151,9 +160,8 @@ test('forge-res: res mínima com o zip, sem cardnames nem pastas de fora, mais M
 
 test('forge-res recusa clone fora do FORGE_VERSION', () => {
   const forge = cloneDeMentira()
-  const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
   assert.throws(
-    () => recursos.gerarForgeRes({ forge, destino, appVersao: '1.0.0', forgeCodigo: 'f'.repeat(40), patchesPermitidos: PATCHES }),
+    () => recursos.gerarForgeRes({ forge, ...saidas(), appVersao: '1.0.0', forgeCodigo: 'f'.repeat(40), patchesPermitidos: PATCHES }),
     /FORGE_VERSION/,
   )
 })
@@ -173,9 +181,8 @@ test('forge-res recusa edição no clone que não está no forge-patches (iria n
     const forge = cloneDeMentira()
     mexer(forge)
     const commit = git(forge, 'rev-parse', 'HEAD')
-    const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
     assert.throws(
-      () => recursos.gerarForgeRes({ forge, destino, appVersao: '1.0.0', forgeCodigo: commit, patchesPermitidos: PATCHES }),
+      () => recursos.gerarForgeRes({ forge, ...saidas(), appVersao: '1.0.0', forgeCodigo: commit, patchesPermitidos: PATCHES }),
       /forge-patches/,
       caso,
     )
@@ -187,8 +194,7 @@ test('forge-res aceita mudança fora do pacote (skins, cardnames): não vai no i
   escrever(forge, 'forge-gui/res/skins/default/fundo.png', 'outro png')
   escrever(forge, 'forge-gui/res/languages/cardnames-pt-BR.txt', 'Abc|Abc mudado\n')
   const commit = git(forge, 'rev-parse', 'HEAD')
-  const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
-  const { patches } = recursos.gerarForgeRes({ forge, destino, appVersao: '1.0.0', forgeCodigo: commit, patchesPermitidos: PATCHES })
+  const { patches } = recursos.gerarForgeRes({ forge, ...saidas(), appVersao: '1.0.0', forgeCodigo: commit, patchesPermitidos: PATCHES })
   assert.equal(patches, 1)
 })
 
@@ -230,8 +236,9 @@ test('Temurin fixo: versão, URL oficial e sha256 de 64 hex', () => {
   assert.match(TEMURIN.sha256, /^[0-9a-f]{64}$/)
 })
 
-test('tauri.conf.json leva forge-res para forge/res-base e jre para jre', () => {
+test('tauri.conf.json leva forge-res para forge/res-base, forge-meta para forge/meta e jre para jre', () => {
   const conf = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'web', 'src-tauri', 'tauri.conf.json'), 'utf8'))
   assert.equal(conf.bundle.resources['target/recursos/forge-res'], 'forge/res-base')
+  assert.equal(conf.bundle.resources['target/recursos/forge-meta'], 'forge/meta')
   assert.equal(conf.bundle.resources['target/recursos/jre'], 'jre')
 })
