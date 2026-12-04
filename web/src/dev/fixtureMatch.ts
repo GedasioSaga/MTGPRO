@@ -1057,6 +1057,59 @@ export const FIXTURE_FORGE_DUAS_FACES: GameView = {
   hands: FIXTURE_FORGE_4P.hands.map((mao, assento) => (assento === LOCAL ? [...mao, emeriasCall.id] : mao)),
 }
 
+// --- Mesa com marcadores do jogador, exílio vinculado e escolhas ----------------
+// Você tem energia e experiência, Gosford tem rad; seu Oblivion Ring prendeu o
+// Sol Ring de Ivan (o detalhe diz quem exilou quem), e o Vanquisher's Banner e
+// a Pithing Needle dizem o que foi escolhido ao entrar.
+
+const anelDoExilio = card({
+  name: 'Oblivion Ring', controller: LOCAL, manaCost: '{2}{W}', manaValue: 3, colors: W,
+  typeLine: 'Enchantment', setCode: 'C13', rarity: 'common',
+  oracleText:
+    'When Oblivion Ring enters the battlefield, exile another target nonland permanent.\n' +
+    "When Oblivion Ring leaves the battlefield, return the exiled card to the battlefield under its owner's control.",
+})
+const solRingExilado = card({
+  name: 'Sol Ring', controller: IVAN, manaCost: '{1}', manaValue: 1, typeLine: 'Artifact',
+  zone: 'Exile', setCode: 'C21', rarity: 'uncommon', exiledWith: anelDoExilio.id,
+  oracleText: '{T}: Add {C}{C}.',
+})
+const estandarte = card({
+  name: "Vanquisher's Banner", controller: LOCAL, manaCost: '{5}', manaValue: 5, typeLine: 'Artifact',
+  setCode: 'XLN', rarity: 'rare', chosenType: 'Elf',
+  oracleText:
+    "As Vanquisher's Banner enters the battlefield, choose a creature type.\n" +
+    'Creatures you control of the chosen type get +1/+1.',
+})
+const agulha = card({
+  name: 'Pithing Needle', controller: GOSFORD, manaCost: '{1}', manaValue: 1, typeLine: 'Artifact',
+  setCode: 'M10', rarity: 'rare', namedCards: ['Sol Ring'],
+  oracleText:
+    'As Pithing Needle enters the battlefield, choose a card name.\n' +
+    "Activated abilities of sources with the chosen name can't be activated unless they're mana abilities.",
+})
+
+/** A mesa de quatro com marcadores, exílio vinculado e escolhas (`?fixture=forgeInfo`). */
+export const FIXTURE_FORGE_INFO: GameView = {
+  ...FIXTURE_FORGE_4P,
+  players: FIXTURE_FORGE_4P.players.map((p) =>
+    p.id === LOCAL
+      ? { ...p, counters: [['Energy', 3], ['Experience', 4]] }
+      : p.id === GOSFORD
+        ? { ...p, counters: [['Rad', 2]] }
+        : p,
+  ),
+  cards: [...FIXTURE_FORGE_4P.cards, anelDoExilio, solRingExilado, estandarte, agulha],
+  battlefield: FIXTURE_FORGE_4P.battlefield.map((campo, assento) =>
+    assento === LOCAL
+      ? [...campo, anelDoExilio.id, estandarte.id]
+      : assento === GOSFORD
+        ? [...campo, agulha.id]
+        : campo,
+  ),
+  exiles: FIXTURE_FORGE_4P.exiles.map((zona, assento) => (assento === IVAN ? [...zona, solRingExilado.id] : zona)),
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
@@ -1065,6 +1118,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   forgeComando: FIXTURE_FORGE_COMANDO,
   forgeFaseMaldicao: FIXTURE_FORGE_FASE_MALDICAO,
   forgeDuasFaces: FIXTURE_FORGE_DUAS_FACES,
+  forgeInfo: FIXTURE_FORGE_INFO,
   escolhaOrc: FIXTURE_FORGE_ESCOLHAS,
   escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,

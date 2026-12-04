@@ -819,6 +819,22 @@ html[data-movimento='reduzido'] .forgeLog__row--nova {
   color: var(--mod-ciano-texto);
 }
 
+/* Exílio vinculado e escolhas ao entrar: informação de jogo, no tom do texto,
+   para não competir com o aviso de controle (âmbar) nem o da face (ciano). */
+.forgeDetail__info {
+  flex: none;
+  margin: 0;
+  padding: 0 14px 8px;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mod-texto-forte);
+}
+
+.forgeDetail__info li + li {
+  margin-top: 2px;
+}
+
 /* A outra face no dock: mesmos tokens do texto do painel, não os do zoom. */
 .forgeDetail__text .forgeDetail__outraFace {
   margin-top: 4px;

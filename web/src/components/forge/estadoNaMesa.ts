@@ -25,7 +25,7 @@ export interface EstadoNaMesa {
 /** Os nomes da mesa: o mapa de `PlayArea` ou a função de `Field`. */
 export type NomesDaMesa = ReadonlyMap<PlayerId, string> | ((id: PlayerId) => string) | undefined
 
-function nomeDoAssento(id: PlayerId, nomes: NomesDaMesa): string {
+export function nomeDoAssento(id: PlayerId, nomes: NomesDaMesa): string {
   if (typeof nomes === 'function') return nomes(id)
   return nomes?.get(id) ?? `Jogador ${id + 1}`
 }

@@ -275,6 +275,7 @@ export const Field = memo(function Field({
             espelhado={mirror}
             maldicoes={seat.maldicoes}
             nomeDoAssento={nomeDoAssento}
+            marcadores={seat.marcadores}
           />
           <DanoDeComandante danos={seat.commanderDamage} nomeDoAssento={nomeDoAssento} espelhado={mirror} />
         </div>

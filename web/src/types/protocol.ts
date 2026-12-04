@@ -297,6 +297,16 @@ export interface CardView {
    * do morph). Opcional: servidor antigo não manda.
    */
   realFace?: FaceView | null
+  /** Carta que exilou esta (Oblivion Ring, Hostage Taker), enquanto segue no exílio. Opcional. */
+  exiledWith?: ObjectId | null
+  /** Tipo escolhido ao entrar (Vanquisher's Banner, Herald's Horn). Opcional. */
+  chosenType?: string | null
+  /** Cores escolhidas ao entrar, em inglês minúsculo como o Forge ("green"). Opcional. */
+  chosenColors?: string[]
+  /** Nomes de carta escolhidos (Pithing Needle). Opcional. */
+  namedCards?: string[]
+  /** Jogador escolhido ao entrar (Stuffy Doll). Opcional. */
+  chosenPlayer?: PlayerId | null
 }
 
 /** Uma face que não está para cima (`mtg_core::view::FaceView`). */
@@ -317,6 +327,11 @@ export interface PlayerView {
   name: string
   life: number
   poison: number
+  /**
+   * Todos os marcadores do jogador por nome (veneno, energia, experiência,
+   * rad, ticket); `poison` segue à parte. Opcional: servidor antigo não manda.
+   */
+  counters?: [string, number][]
   manaPool: ManaPool
   handCount: number
   libraryCount: number

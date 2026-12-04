@@ -110,6 +110,16 @@
   color: var(--mod-brasa-rubra);
 }
 
+/* Marcador do jogador (energia, experiência...): número no peso do imposto,
+   mas na cor do texto — é estado, não custo a pagar. */
+.cmdMesa__valor {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-forte);
+}
+
 .cmdMesa__selo--emFase {
   opacity: 0.5;
   border-style: dashed;

@@ -15,6 +15,9 @@
  * baixo do observador (o próprio morph) aparece pela face real, com a nota.
  * `onFlip` continua emitido no clique para quem quiser ouvir.
  *
+ * Exílio vinculado (Oblivion Ring) e escolhas ao entrar (tipo, cor, carta
+ * nomeada, jogador) vêm em linhas logo abaixo do tipo (`infoDaCarta.ts`).
+ *
  * A carta em foco vem de `useFocusStore` (`forge/focusStore.ts`), não de
  * `match` — este painel é UM dos dois lugares da tela que precisa saber qual
  * carta está em foco (o outro é `CardPicturePanel`), e é por isso que ele
@@ -35,6 +38,7 @@ import { donoAlheio, nomeNaMesa, textoDeControle } from '../../card/donoDaCarta'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import type { CardView } from '../../../types/protocol'
 import { useFocusStore } from '../focusStore'
+import { linhasDeInfo } from '../infoDaCarta'
 import { defaultFocus } from '../matchState'
 import type { PanelProps } from '../types'
 import './panels.css'
@@ -53,6 +57,7 @@ export function CardDetailPanel({ match, onFlip }: CardDetailPanelProps): ReactE
   const fallback = useMemo(() => defaultFocus(match.view, match.byId), [match.view, match.byId])
   const emFoco = focused ?? fallback
   const card = emFoco === null ? null : comFaceReal(emFoco)
+  const info = card === null ? [] : linhasDeInfo(card, match.byId, (id) => nomeNaMesa(match.seats, id))
 
   return (
     <div className="forgePanel forgeDetail">
@@ -94,6 +99,14 @@ export function CardDetailPanel({ match, onFlip }: CardDetailPanelProps): ReactE
             {/* Só quando diverge: no caso comum, de quem é a carta já se vê pelo campo onde ela está. */}
             {donoAlheio(card) !== null ? (
               <p className="forgeDetail__controle">{textoDeControle(card, (id) => nomeNaMesa(match.seats, id))}</p>
+            ) : null}
+
+            {info.length > 0 ? (
+              <ul className="forgeDetail__info">
+                {info.map((linha) => (
+                  <li key={linha}>{linha}</li>
+                ))}
+              </ul>
             ) : null}
 
             <div className="forgeDetail__metaRow">

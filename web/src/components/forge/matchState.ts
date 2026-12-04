@@ -29,6 +29,7 @@ import type { CardView, Defender, GameView, ObjectId, PlayerId } from '../../typ
 import type { MatchState, Seat } from './types'
 import { mesmaFace } from '../card/duasFaces.ts'
 import { maldicoesSobre } from './estadoNaMesa.ts'
+import { marcadoresDoJogador, mesmosMarcadores } from './infoDaCarta.ts'
 import { lerZonaDeComando, mesmosSelos } from './zonaDeComando.ts'
 
 /** Índice `id -> carta`. O `GameView.cards` é lista; quase todo consumo é lookup. */
@@ -97,6 +98,9 @@ function battlefieldOf(view: GameView, seat: PlayerId, byId: Record<ObjectId, Ca
  * de cartas já estabilizadas de `Seat` (`battlefield`/`hand`), onde comparar
  * por referência já é suficiente — os elementos passaram por `stableCard`.
  */
+/** Lista de texto ausente (servidor antigo) vale o mesmo que vazia. */
+const SEM_TEXTO: readonly string[] = []
+
 function sameArray<T>(a: readonly T[], b: readonly T[]): boolean {
   if (a === b) return true
   if (a.length !== b.length) return false
@@ -165,6 +169,7 @@ const CAMPOS_DE_CARTA_COMPARADOS = {
   setCode: true, isLegalTarget: true, isActionable: true, isCommander: true,
   commanderTax: true, phasedOut: true, enchantedPlayer: true,
   otherFace: true, transformed: true, realFace: true,
+  exiledWith: true, chosenType: true, chosenColors: true, namedCards: true, chosenPlayer: true,
 } satisfies Record<keyof CardView, true>
 
 function sameCard(a: CardView, b: CardView): boolean {
@@ -211,7 +216,12 @@ function sameCard(a: CardView, b: CardView): boolean {
     (a.enchantedPlayer ?? null) === (b.enchantedPlayer ?? null) &&
     (a.transformed ?? false) === (b.transformed ?? false) &&
     mesmaFace(a.otherFace, b.otherFace) &&
-    mesmaFace(a.realFace, b.realFace)
+    mesmaFace(a.realFace, b.realFace) &&
+    (a.exiledWith ?? null) === (b.exiledWith ?? null) &&
+    (a.chosenType ?? null) === (b.chosenType ?? null) &&
+    sameArray(a.chosenColors ?? SEM_TEXTO, b.chosenColors ?? SEM_TEXTO) &&
+    sameArray(a.namedCards ?? SEM_TEXTO, b.namedCards ?? SEM_TEXTO) &&
+    (a.chosenPlayer ?? null) === (b.chosenPlayer ?? null)
   )
 }
 
@@ -253,7 +263,8 @@ function sameSeat(a: Seat, b: Seat): boolean {
     a.battlefield === b.battlefield &&
     a.hand === b.hand &&
     a.maldicoes === b.maldicoes &&
-    sameDanoDeComandante(a.commanderDamage, b.commanderDamage)
+    sameDanoDeComandante(a.commanderDamage, b.commanderDamage) &&
+    mesmosMarcadores(a.marcadores, b.marcadores)
   )
 }
 
@@ -423,6 +434,7 @@ export function buildMatchState(
       hand,
       maldicoes: stableList(`${id}:maldicoes`, maldicoesSobre(view, id, stableById)),
       commanderDamage: danoDeComandante(player.commanderDamage, stableById),
+      marcadores: marcadoresDoJogador(player.counters),
     }
     // Mesmo truque de `stableCard`, um nível acima: se nada no assento mudou
     // (nem vida, nem mana, nem as listas — já estáveis pelas duas linhas

@@ -162,6 +162,18 @@ export interface Seat {
    * `PlayerView.commanderDamage` dos dois motores.
    */
   commanderDamage: readonly DanoDeComandante[]
+  /**
+   * Marcadores do jogador com valor, menos o veneno (que já tem a gota na barra
+   * de vida): energia, experiência, rad, ingresso (`infoDaCarta.ts`).
+   */
+  marcadores: readonly MarcadorDoJogador[]
+}
+
+/** Um marcador do jogador: o nome do Forge, o rótulo da mesa e quantos. */
+export interface MarcadorDoJogador {
+  chave: string
+  rotulo: string
+  valor: number
 }
 
 /**

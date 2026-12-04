@@ -16,6 +16,9 @@
  * As maldições presas a este jogador (Curse of Opulence...) também moram
  * aqui: a carta fica no campo de quem lançou, e sem a pílula não se sabia
  * qual oponente estava amaldiçoado (`estadoNaMesa.ts`).
+ *
+ * Os marcadores do jogador além do veneno (energia, experiência, rad,
+ * ingresso) também: antes só o veneno chegava à mesa (`infoDaCarta.ts`).
  */
 import { clsx } from 'clsx'
 import { useState } from 'react'
@@ -25,7 +28,7 @@ import { CardDetail } from '../../card/CardDetail'
 import { useCardArtUrl } from '../../card/artLookup'
 import { descricaoDaMaldicao } from '../estadoNaMesa'
 import type { NomesDaMesa } from '../estadoNaMesa'
-import type { SeloDeComando } from '../types'
+import type { MarcadorDoJogador, SeloDeComando } from '../types'
 import { descricaoDoSelo, rotuloDoSelo, textoDoImposto } from '../zonaDeComando'
 import { nomeCurtoDoComandante } from './textoDoDanoDeComandante'
 import './comandoNaMesa.css'
@@ -45,6 +48,8 @@ export interface ComandoNaMesaProps {
   maldicoes?: readonly CardView[]
   /** Nome de cada assento, para a dica dizer quem lançou a maldição. */
   nomeDoAssento?: NomesDaMesa
+  /** Marcadores deste jogador, menos o veneno (`Seat.marcadores`). */
+  marcadores?: readonly MarcadorDoJogador[]
 }
 
 export function ComandoNaMesa({
@@ -56,8 +61,9 @@ export function ComandoNaMesa({
   espelhado = false,
   maldicoes = SEM_MALDICOES,
   nomeDoAssento,
+  marcadores = SEM_MARCADORES,
 }: ComandoNaMesaProps): ReactElement | null {
-  if (comandantes.length === 0 && selos.length === 0 && maldicoes.length === 0) return null
+  if (comandantes.length === 0 && selos.length === 0 && maldicoes.length === 0 && marcadores.length === 0) return null
   return (
     <ul className={clsx('cmdMesa', espelhado && 'cmdMesa--espelhado')} aria-label={`Zona de comando de ${jogador}`}>
       {comandantes.map((c) => (
@@ -80,11 +86,26 @@ export function ComandoNaMesa({
       {maldicoes.map((m) => (
         <PilulaDaMaldicao key={m.id} carta={m} descricao={descricaoDaMaldicao(m, nomeDoAssento)} />
       ))}
+      {marcadores.map((m) => {
+        const descricao = `${jogador} tem ${m.valor} de ${m.rotulo.toLowerCase()}`
+        return (
+          <li
+            key={m.chave}
+            className={clsx('cmdMesa__item', 'cmdMesa__selo', 'cmdMesa__selo--marcador')}
+            title={descricao}
+            aria-label={descricao}
+          >
+            <span className="cmdMesa__nome">{m.rotulo}</span>
+            <span className="cmdMesa__valor">{m.valor}</span>
+          </li>
+        )
+      })}
     </ul>
   )
 }
 
 const SEM_MALDICOES: readonly CardView[] = []
+const SEM_MARCADORES: readonly MarcadorDoJogador[] = []
 
 /** Só leitura: a carta de verdade (alvo, habilidade) está no campo de quem lançou. */
 function PilulaDaMaldicao({ carta, descricao }: { carta: CardView; descricao: string }): ReactElement {
