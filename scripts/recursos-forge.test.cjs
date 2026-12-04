@@ -1,0 +1,180 @@
+'use strict'
+/**
+ * Testes do que o publicar gera para o app autossuficiente (Java e res do Forge).
+ *
+ *   node --test "scripts/*.test.cjs"
+ *
+ * O clone do Forge aqui é de mentira (git init numa pasta temporária): o teste
+ * não depende do clone de verdade nem de rede. O zip é lido de volta pelo
+ * bsdtar do Windows, um leitor que não é o nosso.
+ */
+const assert = require('node:assert/strict')
+const { spawnSync } = require('node:child_process')
+const crypto = require('node:crypto')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const test = require('node:test')
+
+const recursos = require('./recursos-forge.cjs')
+
+const BSDTAR = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+
+const temporarias = []
+function temporaria(prefixo) {
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), prefixo))
+  temporarias.push(pasta)
+  return pasta
+}
+test.after(() => {
+  for (const pasta of temporarias) fs.rmSync(pasta, { recursive: true, force: true })
+})
+
+function git(pasta, ...args) {
+  const r = spawnSync('git', ['-C', pasta, ...args], { encoding: 'utf8' })
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout.trim()
+}
+
+function escrever(raiz, rel, conteudo) {
+  const arquivo = path.join(raiz, ...rel.split('/'))
+  fs.mkdirSync(path.dirname(arquivo), { recursive: true })
+  fs.writeFileSync(arquivo, conteudo)
+}
+
+/** Clone de mentira com a forma do Forge: res mínima, pastas que não vão e um patch de IA. */
+function cloneDeMentira() {
+  const forge = temporaria('mtgpro-forge-teste-')
+  git(forge, 'init', '-q')
+  git(forge, 'config', 'user.email', 'teste@exemplo.invalid')
+  git(forge, 'config', 'user.name', 'teste')
+  const res = 'forge-gui/res'
+  escrever(forge, `${res}/cardsfolder/a/abc.txt`, 'Name:Abc\n')
+  escrever(forge, `${res}/cardsfolder/s/swan_song.txt`, 'Name:Swan Song\n')
+  escrever(forge, `${res}/cardsfolder/rebalanced/a_abc.txt`, 'Name:A-Abc\n')
+  escrever(forge, `${res}/cardsfolder/upcoming/nova.txt`, 'Name:Nova\n')
+  escrever(forge, `${res}/cardsfolder/mkzip.sh`, '#!/bin/sh\n')
+  escrever(forge, `${res}/editions/Alpha.txt`, '[metadata]\nCode=LEA\n')
+  escrever(forge, `${res}/tokenscripts/w_1_1_soldier.txt`, 'Name:Soldier\n')
+  for (const pasta of ['formats', 'blockdata', 'defaults', 'ai', 'lists', 'setlookup']) {
+    escrever(forge, `${res}/${pasta}/x.txt`, `${pasta}\n`)
+  }
+  escrever(forge, `${res}/languages/en-US.properties`, 'a=b\n')
+  escrever(forge, `${res}/languages/cardnames-pt-BR.txt`, 'Abc|Abc\n')
+  escrever(forge, `${res}/skins/default/fundo.png`, 'png')
+  escrever(forge, `${res}/sound/clique.wav`, 'wav')
+  git(forge, 'add', '-A')
+  git(forge, 'commit', '-q', '-m', 'forge')
+  // Patch de IA: arquivo rastreado mudado no working tree, como o aplicar.cjs deixa.
+  escrever(forge, `${res}/cardsfolder/s/swan_song.txt`, 'Name:Swan Song\nAI:RemoveDeck:Random\n')
+  return forge
+}
+
+function lerZip(arquivoZip) {
+  const pasta = temporaria('mtgpro-zip-teste-')
+  const r = spawnSync(BSDTAR, ['-xf', arquivoZip, '-C', pasta], { encoding: 'utf8' })
+  assert.equal(r.status, 0, `bsdtar não leu o zip: ${r.stderr}`)
+  const lista = spawnSync(BSDTAR, ['-tf', arquivoZip], { encoding: 'utf8' })
+  return { pasta, nomes: lista.stdout.split(/\r?\n/).filter(Boolean) }
+}
+
+test('zip do cardsfolder: todo .txt (com rebalanced e upcoming), barra normal, legível por outro leitor', () => {
+  const forge = cloneDeMentira()
+  const zip = path.join(temporaria('mtgpro-zip-'), 'cardsfolder.zip')
+  const total = recursos.zipDoCardsfolder(path.join(forge, 'forge-gui', 'res', 'cardsfolder'), zip)
+  const { pasta, nomes } = lerZip(zip)
+  assert.deepEqual(nomes, ['a/abc.txt', 'rebalanced/a_abc.txt', 's/swan_song.txt', 'upcoming/nova.txt'])
+  assert.equal(total, 4)
+  // O conteúdo é o do working tree: o patch de IA vai junto.
+  assert.match(fs.readFileSync(path.join(pasta, 's', 'swan_song.txt'), 'utf8'), /AI:RemoveDeck:Random/)
+})
+
+test('zip do cardsfolder é reprodutível: mesma entrada, mesmos bytes', () => {
+  const forge = cloneDeMentira()
+  const origem = path.join(forge, 'forge-gui', 'res', 'cardsfolder')
+  const pasta = temporaria('mtgpro-zip-')
+  recursos.zipDoCardsfolder(origem, path.join(pasta, '1.zip'))
+  recursos.zipDoCardsfolder(origem, path.join(pasta, '2.zip'))
+  assert.ok(fs.readFileSync(path.join(pasta, '1.zip')).equals(fs.readFileSync(path.join(pasta, '2.zip'))))
+})
+
+test('forge-res: res mínima com o zip, sem cardnames nem pastas de fora, mais MARCA e manifesto', () => {
+  const forge = cloneDeMentira()
+  const commit = git(forge, 'rev-parse', 'HEAD')
+  const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
+  recursos.gerarForgeRes({ forge, destino, appVersao: '9.8.7', forgeCodigo: commit })
+
+  const existe = (rel) => fs.existsSync(path.join(destino, ...rel.split('/')))
+  assert.ok(existe('cardsfolder/cardsfolder.zip'))
+  assert.deepEqual(fs.readdirSync(path.join(destino, 'cardsfolder')), ['cardsfolder.zip'])
+  for (const pasta of ['editions', 'tokenscripts', 'formats', 'blockdata', 'defaults', 'ai', 'lists', 'setlookup']) {
+    assert.ok(existe(pasta), `faltou ${pasta}`)
+  }
+  assert.ok(existe('languages/en-US.properties'))
+  assert.ok(!existe('languages/cardnames-pt-BR.txt'), 'cardnames não vai (não faz falta em en-US)')
+  assert.ok(!existe('skins') && !existe('sound'), 'pasta fora da res mínima foi junto')
+
+  const marca = JSON.parse(fs.readFileSync(path.join(destino, 'MARCA.json'), 'utf8'))
+  const shaDoPatch = crypto
+    .createHash('sha256')
+    .update(fs.readFileSync(path.join(forge, 'forge-gui', 'res', 'cardsfolder', 's', 'swan_song.txt')))
+    .digest('hex')
+  assert.deepEqual(marca, {
+    v: 1,
+    appVersao: '9.8.7',
+    forgeCodigo: commit,
+    scriptsAte: commit,
+    patches: { 'cardsfolder/s/swan_song.txt': shaDoPatch },
+    aceitas: [],
+    recusadas: [],
+  })
+
+  const manifesto = JSON.parse(fs.readFileSync(path.join(destino, 'res-manifest.json'), 'utf8'))
+  assert.equal(manifesto.v, 1)
+  assert.equal(manifesto.commit, commit)
+  // sha1 do blob do COMMIT (o original do Forge), que é o que o GitHub devolve.
+  assert.equal(manifesto.blobs['cardsfolder/s/swan_song.txt'], git(forge, 'rev-parse', 'HEAD:forge-gui/res/cardsfolder/s/swan_song.txt'))
+  assert.equal(manifesto.blobs['editions/Alpha.txt'], git(forge, 'rev-parse', 'HEAD:forge-gui/res/editions/Alpha.txt'))
+  assert.equal(manifesto.subarvores['.'], git(forge, 'rev-parse', 'HEAD:forge-gui/res'))
+  assert.equal(manifesto.subarvores['cardsfolder/a'], git(forge, 'rev-parse', 'HEAD:forge-gui/res/cardsfolder/a'))
+  assert.equal(manifesto.blobs['skins/default/fundo.png'], undefined)
+  assert.equal(manifesto.blobs['languages/cardnames-pt-BR.txt'], undefined)
+})
+
+test('forge-res recusa clone fora do FORGE_VERSION', () => {
+  const forge = cloneDeMentira()
+  const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
+  assert.throws(
+    () => recursos.gerarForgeRes({ forge, destino, appVersao: '1.0.0', forgeCodigo: 'f'.repeat(40) }),
+    /FORGE_VERSION/,
+  )
+})
+
+test('módulos do jre: os do plano mais o que o jdeps pedir, sem repetir', () => {
+  const modulos = recursos.modulosDoJre('java.base,java.sql,jdk.charsets\r\n')
+  assert.ok(modulos.includes('jdk.charsets'), 'módulo novo do jdeps entra')
+  for (const m of ['java.base', 'java.desktop', 'jdk.unsupported', 'jdk.crypto.ec', 'jdk.zipfs']) assert.ok(modulos.includes(m), m)
+  assert.equal(new Set(modulos).size, modulos.length)
+  assert.deepEqual(modulos, [...modulos].sort())
+})
+
+test('sha256 do download: confere ou recusa', () => {
+  const arquivo = path.join(temporaria('mtgpro-sha-'), 'x.zip')
+  fs.writeFileSync(arquivo, 'abc')
+  const certo = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+  assert.doesNotThrow(() => recursos.conferirSha256(arquivo, certo))
+  assert.throws(() => recursos.conferirSha256(arquivo, '0'.repeat(64)), /sha256/)
+})
+
+test('Temurin fixo: versão, URL oficial e sha256 de 64 hex', () => {
+  const { TEMURIN } = recursos
+  assert.match(TEMURIN.versao, /^17\.\d+\.\d+/)
+  assert.match(TEMURIN.url, /^https:\/\/github\.com\/adoptium\/temurin17-binaries\/releases\/download\//)
+  assert.match(TEMURIN.sha256, /^[0-9a-f]{64}$/)
+})
+
+test('tauri.conf.json leva forge-res para forge/res-base e jre para jre', () => {
+  const conf = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'web', 'src-tauri', 'tauri.conf.json'), 'utf8'))
+  assert.equal(conf.bundle.resources['target/recursos/forge-res'], 'forge/res-base')
+  assert.equal(conf.bundle.resources['target/recursos/jre'], 'jre')
+})

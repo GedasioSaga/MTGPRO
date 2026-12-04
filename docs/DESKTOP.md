@@ -36,6 +36,8 @@ O que vai junto, por `bundle.resources`:
 | `web/dist` | `web-dist/` | a interface |
 | `tools/forge-ponte/target/forge-ponte.jar` | `forge/forge-ponte.jar` | a ponte do Forge; o app define `MTG_FORGE_JAR` |
 | `data/catalog.db` | `dados/catalog.db` | o catálogo do Scryfall (modelo da cópia de trabalho) |
+| (gerado) jlink do Temurin 17 | `jre/` | o Java da ponte: o app não depende de Java na máquina |
+| (gerado) res mínima do clone do Forge | `forge/res-base/` | a base dos ambientes do Forge (cartas, edições, tokens) |
 
 O jar e o banco passam antes por `web/src-tauri/target/recursos/` (é de lá que
 o `bundle.resources` lê). Motivo: com o `mtg-server` rodando, o `makensis` não
@@ -46,9 +48,36 @@ Node 22.13+), confere com `integrity_check` e copia o jar. Por isso
 `cargo build`/`cargo run` em `web/src-tauri` pede essa pasta: rode o script
 uma vez antes.
 
-O que **não** vai: o Java e os assets do Forge (`forge-gui`, centenas de MB).
-O app procura os assets pelo padrão de sempre (`MTG_FORGE_ASSETS`,
-`MTG_FORGE_DIR\forge-gui`, `%LOCALAPPDATA%\mtgpro\forge\forge-gui`). O Java é o
+### Java e res do Forge no pacote (`scripts/recursos-forge.cjs`)
+
+- **`jre/`**: jlink do **Temurin 17.0.21.1+2** (Windows x64, versão fixa no
+  script). O JDK é baixado uma vez do release oficial do Adoptium para
+  `%LOCALAPPDATA%\mtgpro\tools\temurin-17` (fora do repo), com o sha256
+  conferido antes de abrir o zip. Módulos: os do plano (o que o `jdeps` do
+  `forge-ponte.jar` pediu, mais `jdk.crypto.ec` e `jdk.zipfs`) somados ao que o
+  `jdeps` pedir no build. Sai com `--strip-debug --compress=2`, ~45 MB em disco,
+  e com a pasta `legal/` (GPLv2 com Classpath Exception). Para trocar de versão:
+  `TEMURIN.versao`, `url` e `sha256` juntos.
+- **`forge/res-base/`**: sai do clone do Forge (`MTG_FORGE_DIR` ou
+  `%LOCALAPPDATA%\mtgpro\forge`), que precisa estar no commit de
+  `tools/forge-ponte/FORGE_VERSION`; se existir `forge-patches/aplicar.cjs`, o
+  `--verificar` dele roda antes. Conteúdo:
+  - `cardsfolder/cardsfolder.zip`: todo `.txt` do cardsfolder (com
+    `rebalanced/` e `upcoming/`, como o `mkzip.sh` do Forge), do working tree,
+    então os patches de IA vão junto. Zip reprodutível (ordem e data fixas). O
+    Forge lê o zip sozinho; a contagem bate com o clone (33.563 cartas no `ready`);
+  - `editions`, `tokenscripts`, `formats`, `blockdata`, `defaults`, `ai`,
+    `lists`, `setlookup` e `languages/*.properties` (sem `cardnames-*`);
+  - `MARCA.json`: `{v:1, appVersao, forgeCodigo, scriptsAte, patches:{caminho:sha256}, aceitas:[], recusadas:[]}`;
+  - `res-manifest.json`: `{v:1, commit, blobs:{caminho:sha1}, subarvores:{caminho:sha1}}`,
+    do `git ls-tree` do commit (caminhos relativos à `res`, `"."` é a própria
+    `res`). É o hash do git, o mesmo que a API do GitHub devolve.
+
+Testes: `node --test "scripts/*.test.cjs"` (clone de mentira, sem rede).
+
+Até o lado do app usar estas pastas, ele ainda procura os assets e o Java
+pelo padrão de sempre. Os assets: `MTG_FORGE_ASSETS`,
+`MTG_FORGE_DIR\forge-gui`, `%LOCALAPPDATA%\mtgpro\forge\forge-gui`. O Java é o
 primeiro, nesta ordem, que roda e é 17 ou mais novo: `MTG_JAVA` (sozinho),
 `JAVA_HOME`, `PATH`, e os `jdk-17*` de `C:\Program Files\Java` e
 `C:\Program Files\Eclipse Adoptium` — um `JAVA_HOME` de sistema num Java 8 não

@@ -14,10 +14,12 @@
  * que foi conferido antes; o --publicar não gera nada novo. O repo é PÚBLICO:
  * os dois passos de envio só rodam com o ok do usuário, versão a versão.
  *
- * Ordem do build: jar da ponte (mvn, JDK 17), `tauri build` com a chave de
- * assinatura (o `beforeBuildCommand` faz o `npm run build` do web), conferência
- * da assinatura do setup contra a pubkey do tauri.conf.json (a mesma conta que
- * o plugin faz no app instalado), `latest.json`.
+ * Ordem do build: jar da ponte (mvn, JDK 17), recursos (jar, foto do banco,
+ * Java mínimo por jlink do Temurin e res mínima do Forge, ver recursos-forge.cjs),
+ * `tauri build` com a chave de assinatura (o `beforeBuildCommand` faz o
+ * `npm run build` do web), conferência da assinatura do setup contra a pubkey
+ * do tauri.conf.json (a mesma conta que o plugin faz no app instalado),
+ * `latest.json`.
  *
  * A chave privada mora fora do repo (%USERPROFILE%\.tauri\mtgpro.key, sem
  * senha). Ela só entra no ambiente do processo filho do build, pelo CAMINHO,
@@ -30,6 +32,8 @@ const crypto = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+
+const recursosForge = require('./recursos-forge.cjs')
 
 const RAIZ = path.resolve(__dirname, '..')
 const WEB = path.join(RAIZ, 'web')
@@ -44,7 +48,11 @@ const BANCO = path.join(RAIZ, 'data', 'catalog.db')
 const RECURSOS = path.join(WEB, 'src-tauri', 'target', 'recursos')
 const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
 const MAVEN = path.join(LOCAL, 'mtgpro', 'tools', 'apache-maven-3.9.16', 'bin', 'mvn.cmd')
-const JDK_17 = path.join(process.env.ProgramFiles || path.parse(os.homedir()).root + 'Program Files', 'Java', 'jdk-17')
+/** Clone do Forge de onde sai a res do pacote: `MTG_FORGE_DIR` ou o padrão do app. */
+const FORGE = process.env.MTG_FORGE_DIR || path.join(LOCAL, 'mtgpro', 'forge')
+const FORGE_VERSION = path.join(PONTE, 'FORGE_VERSION')
+const APLICAR_PATCHES = path.join(PONTE, 'forge-patches', 'aplicar.cjs')
+const JDK_17 =path.join(process.env.ProgramFiles || path.parse(os.homedir()).root + 'Program Files', 'Java', 'jdk-17')
 const GITLEAKS = path.join(
   LOCAL,
   'Microsoft',
@@ -175,7 +183,7 @@ function buildarJar() {
  * leitura tira uma foto CONSISTENTE (o leitor do WAL não bloqueia nem é
  * bloqueado pelo servidor), num arquivo só, compacto e em modo `delete`.
  */
-function prepararRecursos() {
+function prepararRecursos(conf) {
   if (!fs.existsSync(JAR)) falhar(`jar da ponte não existe: ${JAR}`)
   if (!fs.existsSync(BANCO)) falhar(`banco do Scryfall não existe: ${BANCO} (rode o mtg-import)`)
   fs.mkdirSync(RECURSOS, { recursive: true })
@@ -185,7 +193,45 @@ function prepararRecursos() {
   fs.rmSync(banco, { force: true })
   fotografarBanco(BANCO, banco)
   for (const arquivo of [jar, banco]) {
-    console.log(`[publicar-versao] recurso: ${arquivo} (${(fs.statSync(arquivo).size / (1024 * 1024)).toFixed(1)} MB)`)
+    console.log(`[publicar-versao] recurso: ${arquivo} (${mega(fs.statSync(arquivo).size)} MB)`)
+  }
+  prepararJre()
+  prepararForgeRes(conf)
+}
+
+const mega = (bytes) => (bytes / (1024 * 1024)).toFixed(1)
+
+/** Java 17 mínimo (jlink do Temurin fixo): o app não depende de Java na máquina. */
+function prepararJre() {
+  const destino = path.join(RECURSOS, 'jre')
+  try {
+    const jdk = recursosForge.garantirJdk()
+    const modulos = recursosForge.gerarJre({ jdk, jar: JAR, destino })
+    console.log(`[publicar-versao] recurso: ${destino} (${mega(recursosForge.tamanhoDaPasta(destino))} MB, ${modulos.length} módulos)`)
+  } catch (e) {
+    falhar(`Java do pacote: ${e.message}`)
+  }
+}
+
+/**
+ * Res mínima do Forge, do clone no FORGE_VERSION e com os patches de IA
+ * aplicados: é a base que o app copia para o ambiente na primeira abertura.
+ */
+function prepararForgeRes(conf) {
+  if (fs.existsSync(APLICAR_PATCHES)) {
+    // Para aqui se um original do Forge divergiu: o patch precisa ser refeito antes.
+    rodar(process.execPath, [APLICAR_PATCHES, '--verificar', '--forge', FORGE])
+  }
+  const destino = path.join(RECURSOS, 'forge-res')
+  try {
+    const forgeCodigo = fs.readFileSync(FORGE_VERSION, 'utf8').trim()
+    const { cartas, patches } = recursosForge.gerarForgeRes({ forge: FORGE, destino, appVersao: conf.version, forgeCodigo })
+    console.log(
+      `[publicar-versao] recurso: ${destino} (${mega(recursosForge.tamanhoDaPasta(destino))} MB, ` +
+        `${cartas} scripts no zip, ${patches} patches de IA)`,
+    )
+  } catch (e) {
+    falhar(`res do Forge: ${e.message}`)
   }
 }
 
@@ -212,7 +258,7 @@ function fotografarBanco(origem, destino) {
 function buildarApp(args, conf) {
   const versao = conf.version
   const tag = `v${versao}`
-  prepararRecursos()
+  prepararRecursos(conf)
   console.log(`[publicar-versao] build da versão ${versao} (assinado para o updater)`)
   const inicio = Date.now() - 1000
   // Só o filho recebe a chave, pelo caminho; o terminal do usuário fica limpo.
