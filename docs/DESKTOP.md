@@ -60,8 +60,14 @@ uma vez antes.
   `TEMURIN.versao`, `url` e `sha256` juntos.
 - **`forge/res-base/`**: sai do clone do Forge (`MTG_FORGE_DIR` ou
   `%LOCALAPPDATA%\mtgpro\forge`), que precisa estar no commit de
-  `tools/forge-ponte/FORGE_VERSION`; se existir `forge-patches/aplicar.cjs`, o
-  `--verificar` dele roda antes. Conteúdo:
+  `tools/forge-ponte/FORGE_VERSION`. O `tools/forge-ponte/forge-patches/` é
+  **obrigatório**: sem `aplicar.cjs` e `manifesto.json`, ou com o
+  `forgeCommit` do manifesto diferente do `FORGE_VERSION`, o publicar para.
+  O `aplicar.cjs --verificar` roda antes (patch faltando ou pela metade para
+  o build), e qualquer arquivo do pacote que difira do commit no clone (mudado,
+  novo, ignorado pelo `.gitignore` ou apagado) e não esteja no `manifesto.json`
+  também para: seria uma edição sem revisão no instalador assinado. Mudança
+  fora do pacote (`skins/`, `cardnames-*`) não conta. Conteúdo:
   - `cardsfolder/cardsfolder.zip`: todo `.txt` do cardsfolder (com
     `rebalanced/` e `upcoming/`, como o `mkzip.sh` do Forge), do working tree,
     então os patches de IA vão junto. Zip reprodutível (ordem e data fixas). O

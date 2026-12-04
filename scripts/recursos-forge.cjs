@@ -211,17 +211,50 @@ function caminhosDoGit(saida) {
 }
 
 /**
- * Os patches de IA que estão no clone (arquivo rastreado mudado ou novo no
- * working tree), com o sha256 do que vai no pacote.
+ * Os patches de IA que estão no clone, com o sha256 do que vai no pacote.
+ * O zip e a cópia levam o que está no disco, então qualquer diferença do
+ * commit no que vai no pacote (mudado, novo, ignorado ou apagado) que não
+ * esteja em `permitidos` (o forge-patches/manifesto.json) para o build: seria
+ * uma edição sem revisão dentro do instalador assinado.
  */
-function patchesDoClone(forge, res) {
+function patchesDoClone(forge, res, permitidos) {
   const mudados = git(forge, 'diff', '--name-only', '-z', '--diff-filter=d', 'HEAD', '--', 'forge-gui/res')
-  const novos = git(forge, 'ls-files', '-z', '--others', '--exclude-standard', '--', 'forge-gui/res')
-  const patches = {}
-  for (const rel of [...caminhosDoGit(mudados), ...caminhosDoGit(novos)].filter(vaiNoPacote).sort()) {
-    patches[rel] = sha256(path.join(res, ...rel.split('/')))
+  const apagados = git(forge, 'diff', '--name-only', '-z', '--diff-filter=D', 'HEAD', '--', 'forge-gui/res')
+  // Sem --exclude-standard: um .txt ignorado pelo .gitignore também entraria no zip.
+  const novos = git(forge, 'ls-files', '-z', '--others', '--', 'forge-gui/res')
+  const presentes = [...caminhosDoGit(mudados), ...caminhosDoGit(novos)].filter(vaiNoPacote).sort()
+  const avulsos = [
+    ...presentes.filter((rel) => !permitidos.includes(rel)),
+    ...caminhosDoGit(apagados)
+      .filter(vaiNoPacote)
+      .map((rel) => `${rel} (apagado)`),
+  ]
+  if (avulsos.length > 0) {
+    throw new Error(
+      `o clone do Forge tem mudança fora do forge-patches/manifesto.json, que iria no instalador:\n  ${avulsos.join('\n  ')}`,
+    )
   }
+  const patches = {}
+  for (const rel of presentes) patches[rel] = sha256(path.join(res, ...rel.split('/')))
   return patches
+}
+
+/**
+ * O forge-patches da ponte: o aplicar.cjs (para o `--verificar`) e os caminhos
+ * do manifesto.json, os únicos que podem diferir do commit do Forge no pacote.
+ * Sem eles o build levaria o clone como estiver, sem trava nenhuma.
+ */
+function lerForgePatches(pasta, forgeCodigo) {
+  const aplicar = path.join(pasta, 'aplicar.cjs')
+  const arquivoManifesto = path.join(pasta, 'manifesto.json')
+  if (!fs.existsSync(aplicar)) throw new Error(`falta ${aplicar} (o forge-patches está commitado neste checkout?)`)
+  if (!fs.existsSync(arquivoManifesto)) throw new Error(`falta ${arquivoManifesto}`)
+  const manifesto = JSON.parse(fs.readFileSync(arquivoManifesto, 'utf8'))
+  if (manifesto.forgeCommit !== forgeCodigo) {
+    throw new Error(`o forge-patches é do Forge ${manifesto.forgeCommit}, não do FORGE_VERSION ${forgeCodigo}: refaça os patches`)
+  }
+  if (!Array.isArray(manifesto.arquivos)) throw new Error(`${arquivoManifesto} sem a lista arquivos`)
+  return { aplicar, caminhos: manifesto.arquivos.map((a) => a.caminho) }
 }
 
 /**
@@ -250,12 +283,16 @@ function manifestoDaRes(forge, commit) {
  * Gera `destino` (o forge-res) a partir do clone do Forge. O clone tem de
  * estar no commit em que a ponte foi compilada (FORGE_VERSION): res de outro
  * commit com a ponte deste daria cartas que o motor não entende.
+ * `patchesPermitidos`: caminhos do forge-patches (ver `lerForgePatches`).
  */
-function gerarForgeRes({ forge, destino, appVersao, forgeCodigo }) {
+function gerarForgeRes({ forge, destino, appVersao, forgeCodigo, patchesPermitidos }) {
+  if (!Array.isArray(patchesPermitidos)) throw new Error('gerarForgeRes pede patchesPermitidos (forge-patches/manifesto.json)')
   const res = path.join(forge, 'forge-gui', 'res')
   if (!fs.existsSync(path.join(res, 'cardsfolder'))) throw new Error(`clone do Forge sem forge-gui/res/cardsfolder: ${forge}`)
   const head = git(forge, 'rev-parse', 'HEAD').trim()
   if (head !== forgeCodigo) throw new Error(`o clone do Forge está em ${head}, não no FORGE_VERSION ${forgeCodigo}`)
+  // Antes de gerar qualquer coisa: edição avulsa no clone para aqui.
+  const patches = patchesDoClone(forge, res, patchesPermitidos)
 
   fs.rmSync(destino, { recursive: true, force: true })
   fs.mkdirSync(destino, { recursive: true })
@@ -276,7 +313,7 @@ function gerarForgeRes({ forge, destino, appVersao, forgeCodigo }) {
     appVersao,
     forgeCodigo,
     scriptsAte: head,
-    patches: patchesDoClone(forge, res),
+    patches,
     aceitas: [],
     recusadas: [],
   }
@@ -380,6 +417,7 @@ module.exports = {
   garantirJdk,
   gerarForgeRes,
   gerarJre,
+  lerForgePatches,
   manifestoDaRes,
   modulosDoJre,
   tamanhoDaPasta,

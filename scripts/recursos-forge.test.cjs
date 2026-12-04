@@ -70,6 +70,9 @@ function cloneDeMentira() {
   return forge
 }
 
+/** O que o forge-patches/manifesto.json de mentira lista: só o patch do cloneDeMentira. */
+const PATCHES = ['cardsfolder/s/swan_song.txt']
+
 function lerZip(arquivoZip) {
   const pasta = temporaria('mtgpro-zip-teste-')
   const r = spawnSync(BSDTAR, ['-xf', arquivoZip, '-C', pasta], { encoding: 'utf8' })
@@ -102,7 +105,7 @@ test('forge-res: res mínima com o zip, sem cardnames nem pastas de fora, mais M
   const forge = cloneDeMentira()
   const commit = git(forge, 'rev-parse', 'HEAD')
   const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
-  recursos.gerarForgeRes({ forge, destino, appVersao: '9.8.7', forgeCodigo: commit })
+  recursos.gerarForgeRes({ forge, destino, appVersao: '9.8.7', forgeCodigo: commit, patchesPermitidos: PATCHES })
 
   const existe = (rel) => fs.existsSync(path.join(destino, ...rel.split('/')))
   assert.ok(existe('cardsfolder/cardsfolder.zip'))
@@ -150,9 +153,58 @@ test('forge-res recusa clone fora do FORGE_VERSION', () => {
   const forge = cloneDeMentira()
   const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
   assert.throws(
-    () => recursos.gerarForgeRes({ forge, destino, appVersao: '1.0.0', forgeCodigo: 'f'.repeat(40) }),
+    () => recursos.gerarForgeRes({ forge, destino, appVersao: '1.0.0', forgeCodigo: 'f'.repeat(40), patchesPermitidos: PATCHES }),
     /FORGE_VERSION/,
   )
+})
+
+test('forge-res recusa edição no clone que não está no forge-patches (iria no instalador sem revisão)', () => {
+  const casos = {
+    'carta rastreada mudada': (forge) => escrever(forge, 'forge-gui/res/cardsfolder/a/abc.txt', 'Name:Abc\nAI:RemoveDeck:All\n'),
+    'carta nova sem rastreio': (forge) => escrever(forge, 'forge-gui/res/cardsfolder/z/zeta.txt', 'Name:Zeta\n'),
+    'carta nova ignorada pelo .gitignore': (forge) => {
+      escrever(forge, '.gitignore', '*.local.txt\n')
+      escrever(forge, 'forge-gui/res/cardsfolder/z/zeta.local.txt', 'Name:Zeta\n')
+    },
+    'carta apagada': (forge) => fs.rmSync(path.join(forge, 'forge-gui', 'res', 'cardsfolder', 'a', 'abc.txt')),
+    'edição mudada': (forge) => escrever(forge, 'forge-gui/res/editions/Alpha.txt', '[metadata]\nCode=XXX\n'),
+  }
+  for (const [caso, mexer] of Object.entries(casos)) {
+    const forge = cloneDeMentira()
+    mexer(forge)
+    const commit = git(forge, 'rev-parse', 'HEAD')
+    const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
+    assert.throws(
+      () => recursos.gerarForgeRes({ forge, destino, appVersao: '1.0.0', forgeCodigo: commit, patchesPermitidos: PATCHES }),
+      /forge-patches/,
+      caso,
+    )
+  }
+})
+
+test('forge-res aceita mudança fora do pacote (skins, cardnames): não vai no instalador', () => {
+  const forge = cloneDeMentira()
+  escrever(forge, 'forge-gui/res/skins/default/fundo.png', 'outro png')
+  escrever(forge, 'forge-gui/res/languages/cardnames-pt-BR.txt', 'Abc|Abc mudado\n')
+  const commit = git(forge, 'rev-parse', 'HEAD')
+  const destino = path.join(temporaria('mtgpro-res-'), 'forge-res')
+  const { patches } = recursos.gerarForgeRes({ forge, destino, appVersao: '1.0.0', forgeCodigo: commit, patchesPermitidos: PATCHES })
+  assert.equal(patches, 1)
+})
+
+test('forge-patches: aplicar.cjs e manifesto.json obrigatórios e no FORGE_VERSION', () => {
+  const pasta = temporaria('mtgpro-patches-')
+  const commit = 'a'.repeat(40)
+  assert.throws(() => recursos.lerForgePatches(pasta, commit), /aplicar\.cjs/)
+  fs.writeFileSync(path.join(pasta, 'aplicar.cjs'), '')
+  assert.throws(() => recursos.lerForgePatches(pasta, commit), /manifesto\.json/)
+  const manifesto = { forgeCommit: commit, arquivos: [{ caminho: 'cardsfolder/s/swan_song.txt', shaOriginal: '0'.repeat(64) }] }
+  fs.writeFileSync(path.join(pasta, 'manifesto.json'), JSON.stringify(manifesto))
+  assert.deepEqual(recursos.lerForgePatches(pasta, commit), {
+    aplicar: path.join(pasta, 'aplicar.cjs'),
+    caminhos: ['cardsfolder/s/swan_song.txt'],
+  })
+  assert.throws(() => recursos.lerForgePatches(pasta, 'b'.repeat(40)), /FORGE_VERSION/)
 })
 
 test('módulos do jre: os do plano mais o que o jdeps pedir, sem repetir', () => {

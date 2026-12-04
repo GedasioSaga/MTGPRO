@@ -51,7 +51,8 @@ const MAVEN = path.join(LOCAL, 'mtgpro', 'tools', 'apache-maven-3.9.16', 'bin', 
 /** Clone do Forge de onde sai a res do pacote: `MTG_FORGE_DIR` ou o padrão do app. */
 const FORGE = process.env.MTG_FORGE_DIR || path.join(LOCAL, 'mtgpro', 'forge')
 const FORGE_VERSION = path.join(PONTE, 'FORGE_VERSION')
-const APLICAR_PATCHES = path.join(PONTE, 'forge-patches', 'aplicar.cjs')
+/** aplicar.cjs e manifesto.json dos patches de IA: obrigatórios no publicar. */
+const FORGE_PATCHES = path.join(PONTE, 'forge-patches')
 const JDK_17 =path.join(process.env.ProgramFiles || path.parse(os.homedir()).root + 'Program Files', 'Java', 'jdk-17')
 const GITLEAKS = path.join(
   LOCAL,
@@ -218,14 +219,25 @@ function prepararJre() {
  * aplicados: é a base que o app copia para o ambiente na primeira abertura.
  */
 function prepararForgeRes(conf) {
-  if (fs.existsSync(APLICAR_PATCHES)) {
-    // Para aqui se um original do Forge divergiu: o patch precisa ser refeito antes.
-    rodar(process.execPath, [APLICAR_PATCHES, '--verificar', '--forge', FORGE])
+  let forgeCodigo
+  let forgePatches
+  try {
+    forgeCodigo = fs.readFileSync(FORGE_VERSION, 'utf8').trim()
+    forgePatches = recursosForge.lerForgePatches(FORGE_PATCHES, forgeCodigo)
+  } catch (e) {
+    falhar(`patches de IA: ${e.message}`)
   }
+  // Para aqui se um patch falta, está pela metade ou o original do Forge divergiu.
+  rodar(process.execPath, [forgePatches.aplicar, '--verificar', '--forge', FORGE])
   const destino = path.join(RECURSOS, 'forge-res')
   try {
-    const forgeCodigo = fs.readFileSync(FORGE_VERSION, 'utf8').trim()
-    const { cartas, patches } = recursosForge.gerarForgeRes({ forge: FORGE, destino, appVersao: conf.version, forgeCodigo })
+    const { cartas, patches } = recursosForge.gerarForgeRes({
+      forge: FORGE,
+      destino,
+      appVersao: conf.version,
+      forgeCodigo,
+      patchesPermitidos: forgePatches.caminhos,
+    })
     console.log(
       `[publicar-versao] recurso: ${destino} (${mega(recursosForge.tamanhoDaPasta(destino))} MB, ` +
         `${cartas} scripts no zip, ${patches} patches de IA)`,
