@@ -1501,6 +1501,17 @@ mod tests {
         if linha_ansi::chega_inteiro(&largo(&cedilha)) {
             assert_eq!(caminho_para_a_jvm(&cedilha), cedilha);
         }
+
+        // Nome curto maior que o longo ('x y' vira 'XY~1', 40 vezes): não
+        // cabe no primeiro buffer, e a segunda chamada traz o caminho inteiro.
+        let fundo = (0..40).fold(t.0.join("fundo"), |p, _| p.join("x y"));
+        std::fs::create_dir_all(&fundo).unwrap();
+        if tem_nome_curto(&pasta) {
+            use std::os::windows::ffi::OsStringExt;
+            let curto = linha_ansi::curto(&largo(&fundo)).unwrap();
+            assert!(curto.len() > largo(&fundo).len(), "o curto devia ser maior aqui");
+            assert!(PathBuf::from(OsString::from_wide(&curto)).is_dir());
+        }
     }
 
     #[test]
