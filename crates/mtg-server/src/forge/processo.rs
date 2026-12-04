@@ -696,6 +696,12 @@ impl ProcessoForge {
         escrever_linha(stdin, linha)
     }
 
+    /// Se o processo ainda roda. A JVM reserva que morreu parada (crash,
+    /// alguém a matou) não pode ir para a mesa: a partida cairia no `start`.
+    pub fn viva(&mut self) -> bool {
+        matches!(self.filho.try_wait(), Ok(None))
+    }
+
     /// Tira o stdin para outra thread escrever (as respostas do humano). Daí
     /// em diante [`ProcessoForge::escrever`] devolve erro, e o EOF que encerra
     /// a ponte é quem tirou soltar o que tirou.

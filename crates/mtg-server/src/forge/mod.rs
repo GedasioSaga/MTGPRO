@@ -10,10 +10,16 @@
 //!   matar.
 //! - [`mesa`]: uma partida do `start` ao `done` (Fase 2: duelo construído,
 //!   humano x IA do Forge ou IA x IA).
+//! - [`reserva`]: a JVM que o lobby põe para subir antes do clique, e que a
+//!   partida seguinte leva.
 pub mod fio;
 pub mod mesa;
 pub mod processo;
+pub mod reserva;
 
 pub use fio::LinhaPonte;
-pub use mesa::{estado_do_motor, run_partida_com_config, run_partida_forge, AssentoForge, PedidoForge};
+pub use mesa::{
+    estado_do_motor, estado_do_motor_e_reserva, run_partida_com_config, run_partida_forge, AssentoForge,
+    PedidoForge,
+};
 pub use processo::{ConfigForge, ErroForge};

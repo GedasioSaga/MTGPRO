@@ -249,12 +249,21 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
 }
 
 /// Quais motores o lobby pode oferecer. O do Forge é conferido a cada
-/// chamada (Java, jar e clone no disco, sem subir JVM): o usuário pode
-/// instalar o Java com o servidor no ar, e um cache diria "indisponível"
-/// até reiniciar. Em `spawn_blocking` porque procurar o Java percorre o
-/// `PATH` inteiro no sistema de arquivos.
+/// chamada (Java, jar e clone no disco): o usuário pode instalar o Java com
+/// o servidor no ar, e um cache diria "indisponível" até reiniciar.
+///
+/// O lobby do Duelo chama esta rota ao abrir, e é aqui que a JVM reserva do
+/// Forge começa a subir (`forge::reserva`): o clique em Iniciar vem segundos
+/// depois e leva a JVM já pronta, ou quase.
 async fn engines() -> Json<EnginesResponse> {
-    let forge = tokio::task::spawn_blocking(forge::estado_do_motor).await.unwrap_or_else(|err| {
+    motores(forge::estado_do_motor_e_reserva).await
+}
+
+/// A resposta de `GET /api/engines` com o estado do Forge dado por
+/// `estado_do_forge`. Em `spawn_blocking` porque procurar o Java percorre o
+/// `PATH` inteiro no sistema de arquivos.
+async fn motores(estado_do_forge: fn() -> EngineStatus) -> Json<EnginesResponse> {
+    let forge = tokio::task::spawn_blocking(estado_do_forge).await.unwrap_or_else(|err| {
         EngineStatus {
             ok: false,
             motivo: Some(format!("falha ao conferir o motor do Forge: {err}")),
@@ -2729,12 +2738,13 @@ mod tests {
         assert!(desconhecido.is_err_and(|e| e.contains("xmage")));
     }
 
-    /// `GET /api/engines` responde sem subir JVM, e o MTGPRO está sempre
-    /// pronto. O estado do Forge depende da máquina (Java, jar, clone), então
-    /// aqui só se confere a forma: `ok` falso sempre vem com motivo.
+    /// A forma de `GET /api/engines`: o MTGPRO está sempre pronto. O estado
+    /// do Forge depende da máquina (Java, jar, clone), então aqui só se
+    /// confere a forma: `ok` falso sempre vem com motivo. Com o estado sem
+    /// reserva, para o teste nunca subir JVM numa máquina que tem o Forge.
     #[tokio::test]
     async fn engines_responde_os_dois_motores() {
-        let Json(resposta) = engines().await;
+        let Json(resposta) = motores(forge::estado_do_motor).await;
         let json = serde_json::to_value(&resposta).unwrap();
         assert_eq!(json["mtgpro"], serde_json::json!({ "ok": true }));
         let forge = &json["forge"];

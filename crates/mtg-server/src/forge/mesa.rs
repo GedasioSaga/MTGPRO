@@ -27,6 +27,7 @@ use super::fio::{AssentoPonte, ComandoPonte, LinhaPonte, QuadroPonte, StartPonte
 use super::processo::{
     commit_do_clone, escrever_linha, ConfigForge, ErroForge, Leitura, ProcessoForge, PRAZO_READY,
 };
+use super::reserva;
 use crate::human::{Resposta, LIMITE_PADRAO};
 use crate::protocol::{EngineStatus, Perspective, SeatRequest, ServerFrame};
 use crate::sim;
@@ -219,14 +220,22 @@ pub fn run_partida_forge(pedido: PedidoForge, tx: Sender<ServerFrame>, respostas
 
 /// Como [`run_partida_forge`], com a configuração dada (o teste de
 /// integração resolve os caminhos a partir da raiz do repositório).
+///
+/// A JVM é a reserva que o lobby pôs para subir, se ela serve
+/// ([`reserva::tomar_jvm`]); senão, uma nova.
 pub fn run_partida_com_config(
     cfg: &ConfigForge,
     pedido: &PedidoForge,
     tx: &Sender<ServerFrame>,
     respostas: Option<Receiver<Resposta>>,
 ) {
-    let resultado =
-        ProcessoForge::iniciar(cfg, &[]).and_then(|jvm| transmitir(jvm, pedido, tx, PRAZO_READY, respostas));
+    let resultado = reserva::tomar_jvm(cfg).and_then(|(jvm, em_curso)| {
+        let fim = transmitir(jvm, pedido, tx, PRAZO_READY, respostas);
+        // A partida deixa de contar só aqui, com a JVM dela já morta: daí em
+        // diante o lobby pode repor a reserva sem disputar CPU com ninguém.
+        drop(em_curso);
+        fim
+    });
     if let Err(erro) = resultado {
         avisar_erro(tx, &erro);
     }
@@ -436,10 +445,25 @@ fn repassar_quadros(
     }
 }
 
-/// O estado do motor para `GET /api/engines`. Não sobe JVM: confere só que
-/// Java, jar e clone existem. O commit é o do clone do Forge.
+/// O estado do motor: confere só que Java, jar e clone existem, sem subir
+/// JVM. O commit é o do clone do Forge.
 pub fn estado_do_motor() -> EngineStatus {
-    match ConfigForge::do_ambiente() {
+    estado_de(ConfigForge::do_ambiente())
+}
+
+/// O estado do motor para `GET /api/engines`, que o lobby do Duelo chama ao
+/// abrir: com o Forge disponível, põe também a JVM reserva para subir
+/// ([`reserva::repor_reserva`]), e o clique em Iniciar não espera a JVM nascer.
+pub fn estado_do_motor_e_reserva() -> EngineStatus {
+    let cfg = ConfigForge::do_ambiente();
+    if let Ok(cfg) = &cfg {
+        reserva::repor_reserva(cfg);
+    }
+    estado_de(cfg)
+}
+
+fn estado_de(cfg: Result<ConfigForge, String>) -> EngineStatus {
+    match cfg {
         Ok(cfg) => EngineStatus { ok: true, motivo: None, forge_commit: commit_do_clone(&cfg.assets) },
         Err(motivo) => EngineStatus { ok: false, motivo: Some(motivo), forge_commit: None },
     }
