@@ -30,6 +30,7 @@ import forge.gamemodes.match.input.InputLondonMulligan;
 import forge.gamemodes.match.input.InputPassPriority;
 import forge.gamemodes.match.input.InputPayMana;
 import forge.gamemodes.match.input.InputPlaybackControl;
+import forge.gamemodes.match.input.InputSelectCardsForConvokeOrImprovise;
 import forge.gamemodes.match.input.InputSelectEntitiesFromList;
 import forge.gamemodes.match.input.InputSelectTargets;
 import mtgpro.ponte.modelo.Defensor;
@@ -107,6 +108,11 @@ final class Entradas {
             c = pagamento(pm);
         } else if (inp instanceof InputSelectEntitiesFromList<?> s) {
             c = selecao(s);
+        } else if (inp instanceof InputSelectCardsForConvokeOrImprovise cv) {
+            c = convocar(cv);
+            if (c == null) {
+                return generico(inp);
+            }
         } else if (inp instanceof InputConfirm cf) {
             c = confirmacao(cf);
         } else {
@@ -829,6 +835,31 @@ final class Entradas {
                 });
             }
         }
+        botoes(c, inp, "Concluir (" + escolhidas.size() + " selecionados)", "Cancelar");
+        return c;
+    }
+
+    /**
+     * Convocar, Improvisar e Waterbend: o mesmo escolher-varios do {@link #selecao}, com as
+     * criaturas/artefatos desvirados em {@code objects}. Este Input nao publica selecionaveis
+     * (so o de lista e o de alvo chamam {@code setSelectables}), entao no generico a mesa via
+     * so "OK" e o custo caia inteiro na mana (Whir of Invention na mao; achado de 04/12/2026).
+     * O clique passa pelo {@code selectCard} do Input, que paga o simbolo e pode recusar a carta.
+     * {@code null} quando o campo da lista sumiu do Forge: quem chamou cai no generico.
+     */
+    private Cardapio convocar(InputSelectCardsForConvokeOrImprovise inp) {
+        final CardCollectionView disponiveis = Campos.ler(inp, "availableCards", CardCollectionView.class);
+        if (disponiveis == null) {
+            return null;
+        }
+        final Collection<Card> escolhidas = inp.getSelected();
+        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt(inp)), "pickMany");
+        c.faixa(Campos.ler(inp, "min", Integer.class), Campos.ler(inp, "max", Integer.class), disponiveis.size());
+        for (Card carta : disponiveis) {
+            c.add((escolhidas.contains(carta) ? "Desmarcar " : "") + nome(carta), List.of((long) carta.getId()),
+                    List.of(), () -> inp.selectCard(carta, null, null));
+        }
+        // Concluir sem nada escolhido e o "OK" de antes: o custo segue inteiro para o pagamento.
         botoes(c, inp, "Concluir (" + escolhidas.size() + " selecionados)", "Cancelar");
         return c;
     }

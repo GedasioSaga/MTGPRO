@@ -39,6 +39,15 @@ public class TextosTest {
     }
 
     @Test
+    public void convocarEImprovisarViramPortugues() {
+        // InputSelectCardsForConvokeOrImprovise.getMessage (achado CONVOCAR, 04/12/2026).
+        assertEquals(Textos.traduzir("Choose artifact to tap for Improvise.\nRemaining mana cost is {3}{U}{R}"),
+                "Escolha os artefatos a virar para Improvisar.\nCusto de mana que falta: {3}{U}{R}");
+        assertEquals(Textos.traduzir("Choose creature to tap for Convoke.\nRemaining mana cost is {4}{W}"),
+                "Escolha as criaturas a virar para Convocar.\nCusto de mana que falta: {4}{W}");
+    }
+
+    @Test
     public void linhaDesconhecidaSaiEmInglesInteira() {
         assertEquals(Textos.traduzir("Exile target nonland permanent until Banisher Priest leaves."),
                 "Exile target nonland permanent until Banisher Priest leaves.");
