@@ -23,6 +23,7 @@ import { memo, useEffect, useMemo, useRef } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import { useMovimentoReduzido } from '../../../design/moderno'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
+import type { EstadoNaMesa } from '../estadoNaMesa'
 import { soltarFocoDe } from '../focusStore'
 import { DURACAO_MESA_S, EASE_MESA, transformDaVaga } from '../movimentoMesa'
 import { seloDaIndisponivel } from '../panels/perguntasRicas'
@@ -71,6 +72,8 @@ export interface CardPanelProps {
   /** Nome do dono quando não é ele quem controla a carta: o selo de dono
    *  (`CardFace.tsx`). `undefined` no caso comum. */
   nomeDoDono?: string
+  /** Em fase, ou maldição presa a um jogador (`estadoNaMesa.ts`): selo na carta e dica. */
+  estado?: EstadoNaMesa | null
 }
 
 /** Fecho que não fecha nada: o padrão quando o dono não passa `onFecharPicker`. */
@@ -97,6 +100,7 @@ function CardPanelComponent({
   marca,
   indisponivel,
   nomeDoDono,
+  estado = null,
 }: CardPanelProps): ReactElement {
   // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
   const reduceMotion = useMovimentoReduzido()
@@ -166,6 +170,7 @@ function CardPanelComponent({
         'forgePlaySlot',
         hospedeiro !== null && 'forgePlaySlot--anexo',
         indisponivel !== undefined && 'forgePlaySlot--indisponivel',
+        estado?.tipo === 'fase' && 'forgePlaySlot--emFase',
       )}
       data-card-id={card.id}
       // `camada` vem do empacotador: numa pilha comum é a mesma conta de
@@ -179,7 +184,7 @@ function CardPanelComponent({
       // descrevendo a carta em si (`describe()`). O `title` de dica de
       // clique fica aqui, no wrapper, que é o que a tarefa pede: hover
       // mostra o rótulo da opção em vez do jogador ter que adivinhar.
-      title={pickTitle ?? (indisponivel === undefined ? undefined : `Não paga agora: ${indisponivel}`)}
+      title={pickTitle ?? (indisponivel === undefined ? estado?.descricao : `Não paga agora: ${indisponivel}`)}
       onPointerEnter={handleFocusEnter}
       onPointerLeave={handleFocusLeave}
       // Chega com escala reduzida e uma leve subida a partir da PRÓPRIA vaga
@@ -238,6 +243,16 @@ function CardPanelComponent({
         <span className="forgePlaySlot__indisponivel" style={{ fontSize: Math.min(11, Math.max(8, rect.w / 5.5)) }}>
           {seloDaIndisponivel(indisponivel)}
         </span>
+      ) : estado !== null ? (
+        // Mesmo lugar do selo "não paga": os dois juntos são raros (carta em
+        // fase não paga nada), e o "não paga" é o que a pergunta em aberto quer.
+        <span
+          className={clsx('forgePlaySlot__indisponivel', 'forgePlaySlot__estado', `forgePlaySlot__estado--${estado.tipo}`)}
+          style={{ fontSize: Math.min(11, Math.max(8, rect.w / 5.5)) }}
+          aria-label={estado.descricao}
+        >
+          {estado.rotulo}
+        </span>
       ) : null}
       {showPicker ? (
         <MenuDeDesempate
@@ -294,6 +309,9 @@ function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps
     anterior.marca === proximo.marca &&
     anterior.indisponivel === proximo.indisponivel &&
     anterior.nomeDoDono === proximo.nomeDoDono &&
+    // Por valor: o objeto é novo a cada render de `PlayArea`.
+    anterior.estado?.descricao === proximo.estado?.descricao &&
+    anterior.estado?.rotulo === proximo.estado?.rotulo &&
     anterior.onCardChoice === proximo.onCardChoice &&
     anterior.onFocus === proximo.onFocus &&
     anterior.onFecharPicker === proximo.onFecharPicker

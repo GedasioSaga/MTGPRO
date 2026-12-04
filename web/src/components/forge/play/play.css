@@ -777,6 +777,37 @@
   pointer-events: none;
 }
 
+/*
+ * Permanente em fase (Teferi's Protection): segue na lista do campo, mas está
+ * fora do jogo. Translúcido e de contorno tracejado para não ler como
+ * presente e atacável; o selo "Em fase" e a dica dizem o porquê. Estático.
+ */
+.forgePlaySlot--emFase .forgePlayCardFace {
+  opacity: 0.42;
+  filter: saturate(0.35);
+}
+
+.forgePlaySlot--emFase::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px dashed var(--mod-ciano-borda);
+  border-radius: var(--mod-raio-carta);
+  pointer-events: none;
+}
+
+.forgePlaySlot__estado--fase {
+  border-color: var(--mod-ciano-borda);
+  background: var(--mod-ciano-fundo);
+  color: var(--mod-ciano-texto);
+}
+
+/* Maldição: diz em quem está; mesma brasa da pílula no canto do amaldiçoado. */
+.forgePlaySlot__estado--maldicao {
+  border-color: color-mix(in srgb, var(--mod-brasa-rubra) 55%, transparent);
+  color: var(--mod-texto-forte);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .forgePlayPicker__item {
     transition: none;

@@ -987,12 +987,38 @@ export const FIXTURE_FORGE_COMANDO: GameView = {
   command: [ids(comandoLocal), ids(comandoGosford), ids(comandoIvan), []],
 }
 
+// --- Mesa com fase e maldição -------------------------------------------------
+// Teferi's Protection pôs em fase um permanente de Ivan (segue na lista do
+// campo, só marcado), e você amaldiçoou Ivan com Curse of Opulence: a carta
+// fica no seu campo com o selo "Em Ivan", e o canto de Ivan ganha a pílula.
+
+const elfoEmFase = card({
+  name: 'Llanowar Elves', controller: IVAN, manaCost: '{G}', manaValue: 1, colors: G,
+  typeLine: 'Creature — Elf Druid', power: 1, toughness: 1, basePower: 1, baseToughness: 1,
+  setCode: 'M19', rarity: 'common', phasedOut: true,
+})
+const opulencia = card({
+  name: 'Curse of Opulence', controller: LOCAL, manaCost: '{R}', manaValue: 1, colors: R,
+  typeLine: 'Enchantment — Aura Curse', setCode: 'C17', rarity: 'uncommon', enchantedPlayer: IVAN,
+  oracleText: 'Enchant player\nWhenever enchanted player is attacked, create a Gold token.',
+})
+
+/** A mesa de quatro com um permanente em fase e uma maldição (`?fixture=forgeFaseMaldicao`). */
+export const FIXTURE_FORGE_FASE_MALDICAO: GameView = {
+  ...FIXTURE_FORGE_4P,
+  cards: [...FIXTURE_FORGE_4P.cards, elfoEmFase, opulencia],
+  battlefield: FIXTURE_FORGE_4P.battlefield.map((campo, assento) =>
+    assento === LOCAL ? [...campo, opulencia.id] : assento === IVAN ? [...campo, elfoEmFase.id] : campo,
+  ),
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
   forge4p: FIXTURE_FORGE_4P,
   forgeAnexos: FIXTURE_FORGE_ANEXOS,
   forgeComando: FIXTURE_FORGE_COMANDO,
+  forgeFaseMaldicao: FIXTURE_FORGE_FASE_MALDICAO,
   escolhaOrc: FIXTURE_FORGE_ESCOLHAS,
   escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,

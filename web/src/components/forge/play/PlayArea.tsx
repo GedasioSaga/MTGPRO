@@ -11,6 +11,7 @@ import { memo, useContext, useMemo, type ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView, ChoiceOption, ObjectId, PlayerId } from '../../../types/protocol'
 import { nomeDoSeloDeDono } from '../../card/donoDaCarta'
+import { estadoNaMesa } from '../estadoNaMesa'
 import type { CardGrouping, PlacedCard } from '../types'
 import { CardPanel, CartaEscondidaNaPilha } from './CardPanel'
 import { CantoDoCampo } from './cantoDoCampo'
@@ -122,6 +123,7 @@ export const PlayArea = memo(function PlayArea({
               marca={marcas?.get(placed.card.id)}
               indisponivel={indisponiveis?.get(placed.card.id)}
               nomeDoDono={nomeDoSeloDeDono(placed.card, nomesDosAssentos)}
+              estado={estadoNaMesa(placed.card, nomesDosAssentos)}
             />
           ))}
         </AnimatePresence>

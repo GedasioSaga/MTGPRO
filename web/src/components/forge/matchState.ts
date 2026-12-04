@@ -27,6 +27,7 @@
 
 import type { CardView, Defender, GameView, ObjectId, PlayerId } from '../../types/protocol'
 import type { MatchState, Seat } from './types'
+import { maldicoesSobre } from './estadoNaMesa.ts'
 import { lerZonaDeComando, mesmosSelos } from './zonaDeComando.ts'
 
 /** Índice `id -> carta`. O `GameView.cards` é lista; quase todo consumo é lookup. */
@@ -161,7 +162,7 @@ const CAMPOS_DE_CARTA_COMPARADOS = {
   counters: true, keywords: true, attachedTo: true, attachments: true, isToken: true,
   controller: true, owner: true, zone: true, artKey: true, rarity: true,
   setCode: true, isLegalTarget: true, isActionable: true, isCommander: true,
-  commanderTax: true,
+  commanderTax: true, phasedOut: true, enchantedPlayer: true,
 } satisfies Record<keyof CardView, true>
 
 function sameCard(a: CardView, b: CardView): boolean {
@@ -202,7 +203,10 @@ function sameCard(a: CardView, b: CardView): boolean {
     a.isLegalTarget === b.isLegalTarget &&
     a.isActionable === b.isActionable &&
     a.isCommander === b.isCommander &&
-    a.commanderTax === b.commanderTax
+    a.commanderTax === b.commanderTax &&
+    // Opcionais (servidor antigo não manda): ausente vale o mesmo que o padrão.
+    (a.phasedOut ?? false) === (b.phasedOut ?? false) &&
+    (a.enchantedPlayer ?? null) === (b.enchantedPlayer ?? null)
   )
 }
 
@@ -243,6 +247,7 @@ function sameSeat(a: Seat, b: Seat): boolean {
     sameManaPool(a.manaPool, b.manaPool) &&
     a.battlefield === b.battlefield &&
     a.hand === b.hand &&
+    a.maldicoes === b.maldicoes &&
     sameDanoDeComandante(a.commanderDamage, b.commanderDamage)
   )
 }
@@ -411,6 +416,7 @@ export function buildMatchState(
       ] as const,
       battlefield,
       hand,
+      maldicoes: stableList(`${id}:maldicoes`, maldicoesSobre(view, id, stableById)),
       commanderDamage: danoDeComandante(player.commanderDamage, stableById),
     }
     // Mesmo truque de `stableCard`, um nível acima: se nada no assento mudou

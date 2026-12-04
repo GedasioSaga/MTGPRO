@@ -273,6 +273,8 @@ export const Field = memo(function Field({
             onAbrirComando={onOpenZone === undefined ? undefined : () => onOpenZone('command')}
             acesa={zonasAcesas?.has('command') === true}
             espelhado={mirror}
+            maldicoes={seat.maldicoes}
+            nomeDoAssento={nomeDoAssento}
           />
           <DanoDeComandante danos={seat.commanderDamage} nomeDoAssento={nomeDoAssento} espelhado={mirror} />
         </div>

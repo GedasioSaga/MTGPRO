@@ -275,6 +275,16 @@ export interface CardView {
   isCommander: boolean
   /** CR 903.8 — {2} a mais por lançamento anterior. `null` fora de Commander. */
   commanderTax: number | null
+  /**
+   * CR 702.26 — permanente em fase: segue em `battlefield`, mas conta como
+   * inexistente até voltar. Opcional: servidor antigo não manda.
+   */
+  phasedOut?: boolean
+  /**
+   * Jogador a que esta aura (maldição) está presa; `attachedTo` só cobre
+   * hospedeiro carta. Opcional: servidor antigo não manda.
+   */
+  enchantedPlayer?: PlayerId | null
 }
 
 export interface PlayerView {

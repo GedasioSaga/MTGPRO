@@ -99,6 +99,22 @@
   color: var(--mod-texto-forte);
 }
 
+/* Maldição presa a este jogador: brasa rubra, a mesma do selo "Em <jogador>"
+   na carta, para ligar a pílula à carta no campo de quem lançou. */
+.cmdMesa__selo--maldicao {
+  border-color: color-mix(in srgb, var(--mod-brasa-rubra) 55%, transparent);
+  color: var(--mod-texto-forte);
+}
+
+.cmdMesa__selo--maldicao .cmdMesa__icone {
+  color: var(--mod-brasa-rubra);
+}
+
+.cmdMesa__selo--emFase {
+  opacity: 0.5;
+  border-style: dashed;
+}
+
 /* --- Comandante --------------------------------------------------------- */
 
 .cmdMesa__comandante {

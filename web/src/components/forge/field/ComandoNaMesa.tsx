@@ -12,6 +12,10 @@
  * pelo mesmo motivo: na mesa de 4 a coluna do retrato tem ~70 px e não cabe
  * nada a mais. O comandante é botão — clicar abre a zona de comando, onde
  * está o "Conjurar"; passar o mouse abre o zoom da carta, como no campo.
+ *
+ * As maldições presas a este jogador (Curse of Opulence...) também moram
+ * aqui: a carta fica no campo de quem lançou, e sem a pílula não se sabia
+ * qual oponente estava amaldiçoado (`estadoNaMesa.ts`).
  */
 import { clsx } from 'clsx'
 import { useState } from 'react'
@@ -19,6 +23,8 @@ import type { PointerEvent, ReactElement } from 'react'
 import type { CardView } from '../../../types/protocol'
 import { CardDetail } from '../../card/CardDetail'
 import { useCardArtUrl } from '../../card/artLookup'
+import { descricaoDaMaldicao } from '../estadoNaMesa'
+import type { NomesDaMesa } from '../estadoNaMesa'
 import type { SeloDeComando } from '../types'
 import { descricaoDoSelo, rotuloDoSelo, textoDoImposto } from '../zonaDeComando'
 import { nomeCurtoDoComandante } from './textoDoDanoDeComandante'
@@ -35,6 +41,10 @@ export interface ComandoNaMesaProps {
   acesa?: boolean
   /** Campo espelhado (oponente, no alto da tela). */
   espelhado?: boolean
+  /** Auras presas a este jogador (`Seat.maldicoes`). */
+  maldicoes?: readonly CardView[]
+  /** Nome de cada assento, para a dica dizer quem lançou a maldição. */
+  nomeDoAssento?: NomesDaMesa
 }
 
 export function ComandoNaMesa({
@@ -44,8 +54,10 @@ export function ComandoNaMesa({
   onAbrirComando,
   acesa = false,
   espelhado = false,
+  maldicoes = SEM_MALDICOES,
+  nomeDoAssento,
 }: ComandoNaMesaProps): ReactElement | null {
-  if (comandantes.length === 0 && selos.length === 0) return null
+  if (comandantes.length === 0 && selos.length === 0 && maldicoes.length === 0) return null
   return (
     <ul className={clsx('cmdMesa', espelhado && 'cmdMesa--espelhado')} aria-label={`Zona de comando de ${jogador}`}>
       {comandantes.map((c) => (
@@ -65,7 +77,36 @@ export function ComandoNaMesa({
           </li>
         )
       })}
+      {maldicoes.map((m) => (
+        <PilulaDaMaldicao key={m.id} carta={m} descricao={descricaoDaMaldicao(m, nomeDoAssento)} />
+      ))}
     </ul>
+  )
+}
+
+const SEM_MALDICOES: readonly CardView[] = []
+
+/** Só leitura: a carta de verdade (alvo, habilidade) está no campo de quem lançou. */
+function PilulaDaMaldicao({ carta, descricao }: { carta: CardView; descricao: string }): ReactElement {
+  const [ancora, setAncora] = useState<DOMRect | null>(null)
+
+  function abrirZoom(event: PointerEvent<HTMLLIElement>): void {
+    if (event.pointerType === 'touch') return
+    setAncora(event.currentTarget.getBoundingClientRect())
+  }
+
+  return (
+    <li
+      className={clsx('cmdMesa__item', 'cmdMesa__selo', 'cmdMesa__selo--maldicao', carta.phasedOut === true && 'cmdMesa__selo--emFase')}
+      title={descricao}
+      aria-label={descricao}
+      onPointerEnter={abrirZoom}
+      onPointerLeave={() => setAncora(null)}
+    >
+      <i className="ms ms-enchantment cmdMesa__icone" aria-hidden="true" />
+      <span className="cmdMesa__nome">{carta.name ?? 'Maldição'}</span>
+      {ancora !== null ? <CardDetail card={carta} anchor={ancora} /> : null}
+    </li>
   )
 }
 

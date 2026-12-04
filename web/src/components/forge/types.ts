@@ -152,6 +152,11 @@ export interface Seat {
   battlefield: CardView[]
   hand: CardView[]
   /**
+   * Auras presas a ESTE jogador (maldições), de qualquer campo da mesa. A carta
+   * segue no campo de quem lançou; o canto do assento mostra a pílula (`estadoNaMesa.ts`).
+   */
+  maldicoes: CardView[]
+  /**
    * CR 903.10a — dano de combate que ESTE jogador já recebeu de cada
    * comandante, só os que passaram de zero, do maior para o menor. Vem do
    * `PlayerView.commanderDamage` dos dois motores.
