@@ -833,6 +833,11 @@ const nomesParaNomear = [
   ...PRIMEIRAS.flatMap((a) => SEGUNDAS.flatMap((b) => [`${a} ${b}`, `${a} ${b} of the Wilds`, `${a} ${b} Reborn`])),
 ].sort((x, y) => x.localeCompare(y))
 
+/** O grimório do `tutorComCartas`: cartas fora do `view`, só no `cards` da pergunta. */
+const cartasDoGrimorio: CardView[] = NOMES_DE_VERDADE.map((name, i) =>
+  card({ id: 91_000 + i, name, controller: LOCAL, owner: LOCAL, zone: 'Library', typeLine: 'Artifact' }),
+)
+
 /** A pergunta que cada fixture abre (`?fixture=<nome>`), quando abre alguma. */
 export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
   // pickMany com duas já escolhidas: a ponte devolve as marcadas como "Desmarcar X".
@@ -906,6 +911,15 @@ export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
     ...nomesParaNomear.slice(0, 40).map((label, index) => ({ index, label, objects: [90_000 + index] })),
     { index: 40, label: 'Nenhum', objects: [] },
   ]),
+  // O mesmo tutor com a ponte que manda as cartas fora do `view` em `cards`
+  // (EF-CARTAS-FORA-DA-MESA): a janela do grimório abre com as cartas.
+  tutorComCartas: {
+    ...pergunta('pickOne', 'Procure uma carta no seu grimório', [
+      ...cartasDoGrimorio.map((c, index) => ({ index, label: c.name ?? '', objects: [c.id] })),
+      { index: cartasDoGrimorio.length, label: 'Nenhum', objects: [] },
+    ]),
+    cards: cartasDoGrimorio,
+  },
   // Clicar no Cataracts durante o pagamento: a ponte pergunta a habilidade, sem carta em `objects`.
   habilidadeCataracts: pergunta('pickOne', 'Qual habilidade de Cascading Cataracts?', [
     { index: 0, label: '{T}: Add {C}.', objects: [] },
@@ -1126,6 +1140,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   escolhaFaixa: FIXTURE_FORGE_ESCOLHAS,
   nomearCarta: FIXTURE_FORGE_3P,
   tutorOpcional: FIXTURE_FORGE_3P,
+  tutorComCartas: FIXTURE_FORGE_3P,
   palavrasChave: FIXTURE_FORGE_PALAVRAS,
   prioridadeCataracts: FIXTURE_FORGE_CATARACTS,
   pagamentoCataracts: FIXTURE_FORGE_CATARACTS,

@@ -78,6 +78,10 @@ test('notice com assento e mensagem passa, e torto e recusado', () => {
   assert.equal(isServerFrame({ type: 'notice', message: 'sem assento' }), false, 'sem assento')
   assert.equal(isServerFrame({ type: 'notice', player: '0', message: 'x' }), false, 'assento em texto')
   assert.equal(isServerFrame({ type: 'notice', player: 0 }), false, 'sem mensagem')
+  // Revelar (EF-CARTAS-FORA-DA-MESA): `cards` é opcional, mas a tela faz `.map` nele.
+  assert.equal(isServerFrame({ type: 'notice', player: 0, message: 'revela', cards: [] }), true)
+  assert.equal(isServerFrame({ type: 'notice', player: 0, message: 'revela', cards: 'Bolt' }), false, 'cards torto')
+  assert.equal(isServerFrame({ type: 'choice', seq: 1, options: [], cards: {} }), false, 'cards torto no choice')
 })
 
 test('choice exige seq e a lista de opcoes que o painel percorre', () => {

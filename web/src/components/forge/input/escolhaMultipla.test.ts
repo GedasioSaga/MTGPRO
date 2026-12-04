@@ -222,6 +222,45 @@ test('carta no campo nao abre janela; grimorio abre grupo proprio; prioridade nu
   assert.deepEqual(gruposDaPergunta(pergunta('priority', 'Prioridade', [opcao(0, 'Flashback C10', [10])]), mesa()), [])
 })
 
+// EF-CARTAS-FORA-DA-MESA: a carta do grimório não está no `view`; a ponte a
+// manda inteira em `choice.cards`. Sem ela o Demonic Tutor era uma lista de
+// ~60 nomes no Prompt.
+test('tutor: carta do grimorio que so vem em choice.cards abre a janela com a carta', () => {
+  const choice: ChoiceFrame = {
+    ...pergunta('pickOne', 'Procure uma carta', [opcao(0, 'Sol Ring', [500]), opcao(1, 'Island', [501]), opcao(2, 'Nenhum')]),
+    cards: [carta(500, { zone: 'Library', name: 'Sol Ring' }), carta(501, { zone: 'Library', name: 'Island' })],
+  }
+  const grupos = gruposDaPergunta(choice, mesa())
+  assert.deepEqual(grupos.map((g) => [g.titulo, g.zona]), [['Grimório de Você', 'outra']])
+  assert.deepEqual(grupos[0].cartas.map((c) => c.name), ['Sol Ring', 'Island'])
+  assert.deepEqual([...grupos[0].escolhiveis], [500, 501])
+})
+
+test('revelacao adiada: as olhadas que nao sao opcao aparecem apagadas no mesmo grupo', () => {
+  // Commune with Nature: cinco olhadas, só a criatura é escolhível.
+  const choice: ChoiceFrame = {
+    ...pergunta('pickOne', 'Escolha uma criatura', [opcao(0, 'Bear', [600]), opcao(1, 'Nenhum')]),
+    cards: [600, 601, 602].map((id) => carta(id, { zone: 'Library' })),
+  }
+  const grupos = gruposDaPergunta(choice, mesa())
+  assert.equal(grupos.length, 1)
+  assert.deepEqual(grupos[0].cartas.map((c) => c.id), [600, 601, 602])
+  assert.deepEqual([...grupos[0].escolhiveis], [600])
+})
+
+test('mao do oponente mostrada: a carta de choice.cards vale mais que a redigida do view', () => {
+  const m = mesa()
+  const oculta = carta(70, { zone: 'Hand', owner: 1, controller: 1, name: null, faceDown: true })
+  const comMao: MesaDaEscolha = { ...m, seats: [m.seats[0], { ...m.seats[1], hand: [oculta] }], byId: { ...m.byId, 70: oculta } }
+  const choice: ChoiceFrame = {
+    ...pergunta('pickOne', 'Escolha uma carta nao terreno', [opcao(0, 'Bolt', [70])]),
+    cards: [carta(70, { zone: 'Hand', owner: 1, controller: 1, name: 'Lightning Bolt' })],
+  }
+  const grupos = gruposDaPergunta(choice, comMao)
+  assert.deepEqual(grupos.map((g) => g.titulo), ['Mão de Gosford'])
+  assert.equal(grupos[0].cartas[0].name, 'Lightning Bolt')
+})
+
 // ---------------------------------------------------------------------------
 // Pergunta que tira carta da mão (relato de 01/12/2026: clicou nas Boots
 // achando que conjurava, e descartou)

@@ -335,6 +335,8 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const assignCombatDamage = useMatchStore((s) => s.assignCombatDamage)
   const notice = useMatchStore((s) => s.notice)
   const dismissNotice = useMatchStore((s) => s.dismissNotice)
+  const revelacao = useMatchStore((s) => s.revelacoes[0] ?? null)
+  const dispensarRevelacao = useMatchStore((s) => s.dispensarRevelacao)
   const avisoDePasse = useMatchStore((s) => s.avisoDePasse)
   const dispensarAvisoDePasse = useMatchStore((s) => s.dispensarAvisoDePasse)
 
@@ -1692,6 +1694,15 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
           rodape={opcoesDoRodape(choice)}
           onAcao={handleAnswer}
           onClose={() => setJanelaFechadaPara(chaveDaJanela)}
+        />
+      ) : revelacao !== null ? (
+        // Revelar e olhar (Dark Confidant, Telepathy): as cartas ficam até o
+        // jogador fechar. O texto da ponte é "<o que houve>: <nomes>", e os
+        // nomes já estão nas cartas — o título leva só o que houve.
+        <ZoneModal
+          title={revelacao.message.split(': ')[0] || 'Cartas reveladas'}
+          cards={revelacao.cards}
+          onClose={dispensarRevelacao}
         />
       ) : null}
 

@@ -658,6 +658,13 @@ export interface ChoiceFrame {
    */
   min?: number
   max?: number
+  /**
+   * As cartas que as opções tocam e o `view` não tem (grimório do tutor, mão
+   * do oponente mostrada, as olhadas de uma revelação adiada), inteiras.
+   * Valem mais que a do `view` para o mesmo id (lá a mão alheia vem
+   * redigida). Só o motor do Forge manda; ausente nas perguntas de sempre.
+   */
+  cards?: CardView[]
 }
 
 /** Um bloqueador da divisão de dano: id do `view`, nome e o letal que falta nele. */
@@ -800,6 +807,9 @@ export interface NoticeFrame {
   type: 'notice'
   player: number
   message: string
+  /** As cartas reveladas ou olhadas (Dark Confidant, Telepathy), inteiras;
+   *  ausente no aviso de sempre. Só o motor do Forge manda. */
+  cards?: CardView[]
 }
 
 export type ServerFrame =
@@ -996,8 +1006,8 @@ export function isServerFrame(value: unknown): value is ServerFrame {
   if (tag === 'choice') {
     // Checa o que a tela vai INDEXAR. Um `choice` sem `options` derrubaria o
     // painel no `.map`, e o frame vem da rede — tipo não é garantia.
-    const f = value as { options?: unknown; seq?: unknown }
-    return Array.isArray(f.options) && typeof f.seq === 'number'
+    const f = value as { options?: unknown; seq?: unknown; cards?: unknown }
+    return Array.isArray(f.options) && typeof f.seq === 'number' && (f.cards === undefined || Array.isArray(f.cards))
   }
   if (tag === 'rejected') {
     // Faltava este braço: `rejected` caía no `return` genérico abaixo, que
@@ -1014,8 +1024,12 @@ export function isServerFrame(value: unknown): value is ServerFrame {
     // `matchSocket.ts::parseFrame` descarta o aviso em silêncio — a mesma
     // classe de bug que o comentário do braço `rejected` documenta, só que
     // desta vez o preço é o jogador nunca saber por que o turno andou sozinho.
-    const f = value as { player?: unknown; message?: unknown }
-    return typeof f.player === 'number' && typeof f.message === 'string'
+    const f = value as { player?: unknown; message?: unknown; cards?: unknown }
+    return (
+      typeof f.player === 'number' &&
+      typeof f.message === 'string' &&
+      (f.cards === undefined || Array.isArray(f.cards))
+    )
   }
   // Os três frames do contrato passavam só pela etiqueta (achado R1): um
   // `init` sem `view` ou um `events` sem `events` derrubava a mesa no primeiro

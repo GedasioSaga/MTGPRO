@@ -107,6 +107,13 @@ export interface MatchStore {
    */
   notice: { message: string; id: number } | null
   /**
+   * As cartas reveladas ou olhadas (`NoticeFrame.cards`: Dark Confidant,
+   * Telepathy), em fila: cada revelação fica na tela até o jogador fechar
+   * (`dispensarRevelacao`). No recado de 6 s só cabiam os nomes, e ele sumia
+   * antes de dar para ler a carta. `id` é contador local, como o de `notice`.
+   */
+  revelacoes: { id: number; message: string; cards: CardView[] }[]
+  /**
    * "Nada a fazer, passando": o motor passou a prioridade do jogador sozinho
    * porque ele não tinha jogada, e o passo andou sem pergunta (regra em
    * `avisoDePasse.ts`). Um de cada vez — o novo troca o anterior —, e `id`
@@ -177,6 +184,8 @@ export interface MatchStore {
   /** Dispensa o recado atual. Quem mostra chama isto ao fechar (clique ou
    *  temporizador) — o servidor não espera resposta nenhuma para `Notice`. */
   dismissNotice: () => void
+  /** Fecha a revelação mais antiga da fila; a próxima, se houver, aparece. */
+  dispensarRevelacao: () => void
   /** Esconde o "Nada a fazer, passando" (quem mostra chama no fim do relógio). */
   dispensarAvisoDePasse: () => void
   pause: () => void

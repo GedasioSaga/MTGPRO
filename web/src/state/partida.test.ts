@@ -478,3 +478,25 @@ test('depois do primeiro turno a pergunta continua esperando a animacao', () => 
   passarTempo(500)
   assert.equal(store.getState().choice?.seq, 3)
 })
+
+// EF-CARTAS-FORA-DA-MESA: o Dark Confidant revela e a mesa so via o texto com
+// os nomes, por 6 s. Notice com cartas vira "Cartas reveladas", que fica ate o
+// jogador fechar; duas seguidas fazem fila, nenhuma se perde.
+test('notice com cartas vira revelacao que fica ate fechar, em fila', () => {
+  const { store, servidor } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  const carta = view(1, 'Lightning Bolt').cards[0]
+  servidor({ type: 'notice', player: 0, message: 'Dark Confidant revela: Lightning Bolt', cards: [{ ...carta, id: 90 }] })
+  servidor({ type: 'notice', player: 0, message: 'Telepathy: Forest', cards: [{ ...carta, id: 91, name: 'Forest' }] })
+  servidor({ type: 'notice', player: 0, message: 'O prazo acabou' })
+
+  const s = store.getState()
+  assert.deepEqual(s.revelacoes.map((r) => [r.message, r.cards.map((c) => c.id)]), [
+    ['Dark Confidant revela: Lightning Bolt', [90]],
+    ['Telepathy: Forest', [91]],
+  ])
+  assert.equal(s.notice?.message, 'O prazo acabou', 'aviso sem carta continua no recado de sempre')
+  s.dispensarRevelacao()
+  assert.deepEqual(store.getState().revelacoes.map((r) => r.cards[0].id), [91])
+})

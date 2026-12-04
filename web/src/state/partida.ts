@@ -147,6 +147,7 @@ export const ESTADO_INICIAL = {
   choiceRecebidaEm: null,
   rejected: null,
   notice: null,
+  revelacoes: [],
   avisoDePasse: null,
 } satisfies Omit<
   MatchStore,
@@ -160,6 +161,7 @@ export const ESTADO_INICIAL = {
   | 'concede'
   | 'assignCombatDamage'
   | 'dismissNotice'
+  | 'dispensarRevelacao'
   | 'dispensarAvisoDePasse'
   | 'pause'
   | 'resume'
@@ -227,6 +229,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
             choiceRecebidaEm: null,
             rejected: null,
             notice: null,
+            revelacoes: [],
             avisoDePasse: null,
             ...viewPatch(frame.view),
           })
@@ -302,6 +305,13 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
           // olhando a mesa agora — não há nada para "esperar acabar de animar",
           // e o recado (mana perdida) já é sobre algo que acabou de acontecer.
           noticeSeq += 1
+          // Com cartas (revelar, olhar): vai para a fila de "Cartas reveladas",
+          // que espera o jogador fechar; o recado de 6 s sumiria com a carta.
+          if (frame.cards !== undefined && frame.cards.length > 0) {
+            const revelacao = { id: noticeSeq, message: frame.message, cards: frame.cards }
+            set({ revelacoes: [...get().revelacoes, revelacao] })
+            break
+          }
           set({ notice: { message: frame.message, id: noticeSeq } })
           break
 
@@ -570,6 +580,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
           choiceRecebidaEm: null,
           rejected: null,
           notice: null,
+          revelacoes: [],
           avisoDePasse: null,
         })
 
@@ -666,6 +677,8 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
       },
 
       dismissNotice: () => set({ notice: null }),
+
+      dispensarRevelacao: () => set({ revelacoes: get().revelacoes.slice(1) }),
 
       dispensarAvisoDePasse: () => set({ avisoDePasse: null }),
 

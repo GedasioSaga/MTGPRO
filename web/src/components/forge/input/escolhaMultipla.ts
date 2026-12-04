@@ -258,8 +258,12 @@ export function gruposDaPergunta(choice: ChoiceFrame | null, mesa: MesaDaEscolha
     grupos.push({ chave: `${seat ?? '-'}:${zona}`, seat, zona, titulo, cartas: ordenadas, escolhiveis: daqui })
   }
 
+  // A carta que a pergunta trouxe (`choice.cards`: grimório, mão alheia
+  // mostrada) vale mais que a do `view`, onde ela falta ou vem redigida.
+  const daPergunta = new Map((choice.cards ?? []).map((c) => [c.id, c]))
+  const cartaDe = (id: ObjectId): CardView | undefined => daPergunta.get(id) ?? mesa.byId[id]
   const cartasDe = (ids: readonly ObjectId[] | undefined): CardView[] =>
-    (ids ?? []).map((id) => mesa.byId[id]).filter((c): c is CardView => c !== undefined)
+    (ids ?? []).map(cartaDe).filter((c): c is CardView => c !== undefined)
 
   for (const assento of mesa.seats) {
     const seat = assento.id
@@ -268,15 +272,20 @@ export function gruposDaPergunta(choice: ChoiceFrame | null, mesa: MesaDaEscolha
     acrescentar(seat, 'exile', `${NOME_DA_ZONA.exile} de ${nome}`, cartasDe(mesa.view.exiles[seat]))
     acrescentar(seat, 'command', `${NOME_DA_ZONA.command} de ${nome}`, cartasDe(mesa.view.command[seat]))
     // A sua mão já está na tela; a de outro jogador só aparece revelada.
-    if (seat !== mesa.localSeat) acrescentar(seat, 'hand', `${NOME_DA_ZONA.hand} de ${nome}`, assento.hand)
+    if (seat !== mesa.localSeat) {
+      const mao = assento.hand.map((c) => daPergunta.get(c.id) ?? c)
+      acrescentar(seat, 'hand', `${NOME_DA_ZONA.hand} de ${nome}`, mao)
+    }
   }
 
-  // Grimório e outras zonas que o `view` não lista: só as próprias cartas,
+  // Grimório e outras zonas que o `view` não lista: as escolhíveis e, da
+  // revelação adiada (Commune with Nature), as olhadas que não são opção,
   // agrupadas por dono e zona do motor.
   const outras = new Map<string, { seat: PlayerId; zona: string; cartas: CardView[] }>()
-  for (const id of escolhiveis) {
+  const olhadas = (choice.cards ?? []).map((c) => c.id).filter((id) => !escolhiveis.has(id))
+  for (const id of [...escolhiveis, ...olhadas]) {
     if (vistos.has(id)) continue
-    const carta = mesa.byId[id]
+    const carta = cartaDe(id)
     if (carta === undefined || ZONAS_COM_LUGAR.has(carta.zone)) continue
     if (carta.zone === 'Hand' && carta.owner === mesa.localSeat) continue
     const chave = `${carta.owner}:${carta.zone}`
