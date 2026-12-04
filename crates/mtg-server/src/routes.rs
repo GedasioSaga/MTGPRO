@@ -1069,7 +1069,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 // que manda porque é a que tem o contexto.
                 encaminhar_resposta(
                     &out_tx,
-                    &mut respostas,
+                    &respostas,
                     Resposta::Escolha { seq, index },
                 )
                 .await;
@@ -1084,7 +1084,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 warn!(seq, pares = assignments.len(), "DIAG: declareAttack recebido no routes");
                 encaminhar_resposta(
                     &out_tx,
-                    &mut respostas,
+                    &respostas,
                     Resposta::Ataque { seq, assignments },
                 )
                 .await;
@@ -1092,7 +1092,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             Ok(ClientMessage::DeclareBlock { seq, assignments }) => {
                 encaminhar_resposta(
                     &out_tx,
-                    &mut respostas,
+                    &respostas,
                     Resposta::Bloqueio { seq, assignments },
                 )
                 .await;
@@ -1106,7 +1106,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 if amounts.len() > MAX_ITENS_POR_RESPOSTA {
                     send_frame(&out_tx, &ServerFrame::Rejected { seq, message: lista_longa(amounts.len()) }).await;
                 } else {
-                    encaminhar_resposta(&out_tx, &mut respostas, Resposta::Divisao { seq, quantias: amounts }).await;
+                    encaminhar_resposta(&out_tx, &respostas, Resposta::Divisao { seq, quantias: amounts }).await;
                 }
             }
             Ok(ClientMessage::Order { seq, top, bottom }) => {
@@ -1114,7 +1114,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     let n = top.len().saturating_add(bottom.len());
                     send_frame(&out_tx, &ServerFrame::Rejected { seq, message: lista_longa(n) }).await;
                 } else {
-                    encaminhar_resposta(&out_tx, &mut respostas, Resposta::Ordem { seq, topo: top, fundo: bottom }).await;
+                    encaminhar_resposta(&out_tx, &respostas, Resposta::Ordem { seq, topo: top, fundo: bottom }).await;
                 }
             }
             // Defeito 11: arma/desarma um stop persistente numa fase. Não é
@@ -1128,7 +1128,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 if assento_pertence_ao_humano(assento_humano, seat) {
                     encaminhar_resposta(
                         &out_tx,
-                        &mut respostas,
+                        &respostas,
                         Resposta::ArmarParada { passo: step, armar: armed },
                     )
                     .await;
@@ -1143,7 +1143,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             // desistir a si mesmo.
             Ok(ClientMessage::Concede { seat }) => {
                 if assento_pertence_ao_humano(assento_humano, seat) {
-                    encaminhar_resposta(&out_tx, &mut respostas, Resposta::Conceder).await;
+                    encaminhar_resposta(&out_tx, &respostas, Resposta::Conceder).await;
                 } else {
                     send_error(&out_tx, "concessão só vale para o seu próprio assento").await;
                 }
@@ -1154,7 +1154,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             Ok(ClientMessage::AssignCombatDamage { seq, assignments, to_defender }) => {
                 encaminhar_resposta(
                     &out_tx,
-                    &mut respostas,
+                    &respostas,
                     Resposta::DanoDeCombate { seq, assignments, to_defender },
                 )
                 .await;
@@ -1925,7 +1925,7 @@ fn lista_longa(n: usize) -> String {
 
 async fn encaminhar_resposta(
     out: &mpsc::Sender<Message>,
-    respostas: &mut Option<std::sync::mpsc::SyncSender<Resposta>>,
+    respostas: &Option<std::sync::mpsc::SyncSender<Resposta>>,
     resposta: Resposta,
 ) {
     match respostas.as_ref() {
@@ -1947,8 +1947,13 @@ async fn encaminhar_resposta(
                 // resposta que evapora aqui é indistinguível de uma que o
                 // agente ignorou por `seq`, e as duas exigem investigações
                 // completamente diferentes.
+                //
+                // O `Sender` morto fica guardado de propósito (achado V8):
+                // zerá-lo mandava a PRÓXIMA resposta atrasada para o braço
+                // `None`, que responde `Error` — e o cliente, ao receber
+                // `error`, fecha a mesa e descarta o `done` que ainda
+                // esperava a fila de eventos. O próximo `start` troca o canal.
                 warn!("resposta do cliente chegou depois do fim da partida; descartada");
-                *respostas = None;
             }
         },
         None => {
@@ -2276,12 +2281,37 @@ mod tests {
     async fn resposta_com_fila_cheia_e_descartada_sem_bloquear() {
         let (out_tx, _out_rx) = mpsc::channel::<Message>(4);
         let (tx, rx) = std::sync::mpsc::sync_channel::<Resposta>(2);
-        let mut respostas = Some(tx);
+        let respostas = Some(tx);
         for seq in 0..50 {
-            encaminhar_resposta(&out_tx, &mut respostas, Resposta::Escolha { seq, index: 0 }).await;
+            encaminhar_resposta(&out_tx, &respostas, Resposta::Escolha { seq, index: 0 }).await;
         }
         assert!(respostas.is_some(), "fila cheia não é partida acabada");
         assert_eq!(rx.try_iter().count(), 2, "só cabe o que a fila comporta");
+    }
+
+    /// Achado V8: o `done` já saiu e o agente soltou a fila, mas o cliente
+    /// ainda anima os últimos eventos e o jogador clica duas vezes na trilha
+    /// de fases. Nenhuma das respostas atrasadas pode virar `Error`: o
+    /// cliente fecha a mesa ao receber `error` e perde o `done` pendente.
+    #[tokio::test]
+    async fn respostas_depois_do_fim_nunca_viram_error() {
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(8);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Resposta>(2);
+        let respostas = Some(tx);
+        drop(rx);
+        let parada = || Resposta::ArmarParada { passo: mtg_core::event::Step::Upkeep, armar: true };
+        encaminhar_resposta(&out_tx, &respostas, parada()).await;
+        encaminhar_resposta(&out_tx, &respostas, parada()).await;
+        encaminhar_resposta(&out_tx, &respostas, Resposta::Conceder).await;
+        assert!(out_rx.try_recv().is_err(), "resposta atrasada não pode mandar frame nenhum");
+
+        // Sem humano nenhum na mesa continua sendo erro de protocolo.
+        let sem_humano: Option<std::sync::mpsc::SyncSender<Resposta>> = None;
+        encaminhar_resposta(&out_tx, &sem_humano,Resposta::Escolha { seq: 0, index: 0 }).await;
+        let Ok(Message::Text(frame)) = out_rx.try_recv() else {
+            panic!("mesa sem humano devia responder com `error`");
+        };
+        assert!(frame.as_str().contains("\"error\""), "frame inesperado: {}", frame.as_str());
     }
 
     #[test]
