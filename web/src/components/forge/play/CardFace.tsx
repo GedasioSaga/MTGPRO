@@ -17,7 +17,9 @@
  * (arte local, ou o último recurso por nome exato — ver `cardImage.ts`), o
  * fallback é a carta MONTADA de sempre (`card/Card.tsx`, que também decide o
  * verso quando a carta está oculta) — nunca há buraco. Assim que a imagem
- * termina de baixar, ela assume e o fallback desmonta.
+ * termina de baixar, ela assume e o fallback desmonta. Com a impressa a
+ * caminho, o fallback vem sem a foto do recorte: uma imagem por carta, não
+ * duas disputando a banda (`imagemDaFace.ts`).
  *
  * O hover-zoom (`CardDetail`, o popup que `Card.tsx` abre sozinho) migra pra
  * cá: o fallback interno recebe `detailOnHover={false}` sempre, porque dois
@@ -37,12 +39,12 @@ import { useCardImageUrl } from '../../card/cardImage'
 import { useVisualDaCarta } from '../../card/useVisualDaCarta'
 import { counterBadges, direcaoDoPt, ptDisplay } from '../../card/cardVisuals'
 import { keywordBadges } from '../../card/palavrasChave'
+import { carregamentoDaImpressa, estadoDaImagem, reservaDaFace } from './imagemDaFace'
 import { impressoCabeNoSelo } from './seloDePt'
 import { TrilhoDePalavrasChave } from './TrilhoDePalavrasChave'
 import type { CardSize, PtDisplay } from '../../card/cardVisuals'
+import type { EstadoDaImagem, ImagemGuardada } from './imagemDaFace'
 import './play.css'
-
-type ImgState = 'loading' | 'ready' | 'failed'
 
 /**
  * Sobrevive à desmontagem: uma carta que sai e volta pra tela (reflow do
@@ -50,12 +52,11 @@ type ImgState = 'loading' | 'ready' | 'failed'
  * Cache próprio, não o de `card/CardArt.tsx` — aquele é privado ao módulo
  * dele e guarda outra URL (a arte recortada, não a carta inteira).
  */
-const RESOLVED = new Map<string, ImgState>()
+const RESOLVED = new Map<string, EstadoDaImagem>()
 
-function initialState(url: string | null): ImgState {
-  if (url === null) return 'failed'
-  return RESOLVED.get(url) ?? 'loading'
-}
+/** Nenhuma URL vista ainda: `estadoDaImagem` parte daqui para a URL atual
+ *  (o desfecho já conhecido em `RESOLVED`, ou `'loading'`). */
+const NENHUMA_IMAGEM: ImagemGuardada = { url: null, estado: 'failed' }
 
 export interface CardFaceProps {
   card: CardView
@@ -87,6 +88,9 @@ export interface CardFaceProps {
   /** Coluna de ícones de palavra-chave na borda direita. Só o campo liga, e
    *  só na carta da frente da pilha (`CardPanel.tsx`); exige `larguraNaMesa`. */
   mostrarPalavrasChave?: boolean
+  /** Carta sempre à vista (mão, campo): a impressa é pedida já e com
+   *  prioridade alta, sem esperar o lazy loading. Listas e painéis, não. */
+  eager?: boolean
 }
 
 /**
@@ -120,6 +124,7 @@ export const CardFace = memo(function CardFace({
   marca,
   rotuloAcessivel,
   mostrarPalavrasChave = false,
+  eager = false,
 }: CardFaceProps): ReactElement {
   // Arte e acabamento que o jogador escolheu no Editor, só nas cartas DELE
   // (`card/visualNaMesa.ts`). A arte escolhida vence a do catálogo: o foil
@@ -129,14 +134,14 @@ export const CardFace = memo(function CardFace({
   const imagemDoCatalogo = useCardImageUrl(card)
   const imageUrl = visual?.imagem ?? imagemDoCatalogo
   const acabamento = visual?.acabamento ?? null
-  const [state, setState] = useState<ImgState>(() => initialState(imageUrl))
+  // O estado guarda a URL a que se refere e é lido pela URL atual, sem efeito
+  // de reset: na volta do lote (URL null -> impressa) o primeiro render já
+  // sabe que a impressa está a caminho, e o fallback não pede o recorte.
+  const [guardada, setGuardada] = useState<ImagemGuardada>(NENHUMA_IMAGEM)
+  const state = estadoDaImagem(guardada, imageUrl, RESOLVED)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
-
-  useEffect(() => {
-    setState(initialState(imageUrl))
-  }, [imageUrl])
 
   // Imagem servida do cache do browser termina antes de o React ligar o
   // `onLoad` — mesma checagem de `card/CardArt.tsx`; sem ela a carta ficaria
@@ -146,7 +151,7 @@ export const CardFace = memo(function CardFace({
     const img = imgRef.current
     if (img !== null && img.complete && img.naturalWidth > 0) {
       RESOLVED.set(imageUrl, 'ready')
-      setState('ready')
+      setGuardada({ url: imageUrl, estado: 'ready' })
     }
   }, [imageUrl])
 
@@ -174,6 +179,8 @@ export const CardFace = memo(function CardFace({
   }
 
   const ready = state === 'ready'
+  const reserva = reservaDaFace(imageUrl, state)
+  const carregamento = carregamentoDaImpressa(eager)
   const pt = ptDisplay(card)
   const counters = counterBadges(card)
   // A imagem já mostra o P/T impresso — repetir o que ela já diz é ruído.
@@ -248,9 +255,9 @@ export const CardFace = memo(function CardFace({
       onPointerEnter={openDetail}
       onPointerLeave={closeDetail}
     >
-      {!ready ? (
+      {reserva !== 'nenhum' ? (
         <div className="forgeCardFace__fallback" aria-hidden="true">
-          <Card card={card} size={size} fill detailOnHover={false} />
+          <Card card={card} size={size} fill detailOnHover={false} semFoto={reserva === 'semFoto'} />
         </div>
       ) : null}
 
@@ -262,16 +269,17 @@ export const CardFace = memo(function CardFace({
             src={imageUrl}
             alt=""
             aria-hidden="true"
-            loading="lazy"
+            loading={carregamento.loading}
+            fetchPriority={carregamento.fetchPriority}
             decoding="async"
             draggable={false}
             onLoad={() => {
               RESOLVED.set(imageUrl, 'ready')
-              setState('ready')
+              setGuardada({ url: imageUrl, estado: 'ready' })
             }}
             onError={() => {
               RESOLVED.set(imageUrl, 'failed')
-              setState('failed')
+              setGuardada({ url: imageUrl, estado: 'failed' })
             }}
           />
           {/* Dentro da camada que gira: carta virada leva o brilho junto. */}

@@ -26,6 +26,9 @@ export interface CardArtProps {
   paint: FramePaint
   /** Arte já visível na primeira tela não deve esperar o lazy loading. */
   eager?: boolean
+  /** Só o fundo procedural, sem pedir a foto: a carta montada que serve de
+   *  reserva enquanto a impressa baixa (`forge/play/imagemDaFace.ts`). */
+  semFoto?: boolean
   className?: string
 }
 
@@ -34,7 +37,7 @@ export interface CardArtProps {
  * entra por cima quando (e se) chegar — assim nenhuma falha de rede consegue
  * produzir uma caixa vazia na mesa.
  */
-export function CardArt({ card, paint, eager = false, className }: CardArtProps): ReactElement {
+export function CardArt({ card, paint, eager = false, semFoto = false, className }: CardArtProps): ReactElement {
   const url = useCardArtUrl(card)
   const [state, setState] = useState<ArtState>(() => initialState(url))
   const imgRef = useRef<HTMLImageElement | null>(null)
@@ -45,7 +48,8 @@ export function CardArt({ card, paint, eager = false, className }: CardArtProps)
   }, [url])
 
   // Imagem servida do cache termina antes de o React ligar o onLoad; sem esta
-  // conferência a carta ficaria em shimmer permanente.
+  // conferência a carta ficaria em shimmer permanente. `semFoto` nas
+  // dependências: a `<img>` também pode montar depois, quando a foto é liberada.
   useEffect(() => {
     if (url === null) return
     const img = imgRef.current
@@ -53,7 +57,7 @@ export function CardArt({ card, paint, eager = false, className }: CardArtProps)
       RESOLVED.set(url, 'ready')
       setState('ready')
     }
-  }, [url])
+  }, [url, semFoto])
 
   const seed = card.artKey ?? card.name ?? 'unknown'
   const art = useMemo(() => proceduralArt(seed, paint), [seed, paint])
@@ -89,7 +93,7 @@ export function CardArt({ card, paint, eager = false, className }: CardArtProps)
         ))}
       </svg>
 
-      {url !== null && state !== 'failed' ? (
+      {url !== null && state !== 'failed' && !semFoto ? (
         <img
           ref={imgRef}
           className={clsx('mtgc-art__img', state === 'ready' && 'mtgc-art__img--ready')}

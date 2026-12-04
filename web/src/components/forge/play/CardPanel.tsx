@@ -211,6 +211,7 @@ function CardPanelComponent({
         marca={marca}
         // Só a carta da frente: numa pilha de cem fichas iguais, uma coluna.
         mostrarPalavrasChave={desenhaPalavrasChave(placed)}
+        eager
         // O popup de zoom migrou para o dock (`CardPicturePanel`, via
         // `onFocus` acima) — mesma razão de `Hand.tsx`: dois gatilhos de
         // hover no mesmo ponteiro (o popup por dentro do `CardFace` e o

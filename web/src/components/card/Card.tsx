@@ -38,6 +38,9 @@ export interface CardProps {
   doomed?: boolean
   /** Dano que ainda vai chegar nela neste combate. */
   incoming?: number
+  /** Janela de arte sem a foto (ver `CardArt`): reserva de `CardFace`
+   *  enquanto a carta impressa baixa, para não pedir duas imagens. */
+  semFoto?: boolean
   className?: string
   style?: CSSProperties
   onSelect?: () => void
@@ -56,6 +59,7 @@ export function Card({
   interactive = false,
   doomed = false,
   incoming = 0,
+  semFoto = false,
   className,
   style,
   onSelect,
@@ -155,7 +159,7 @@ export function Card({
             )}
 
             <div className="mtgc__artwin">
-              <CardArt card={card} paint={paint} eager={size === 'large'} />
+              <CardArt card={card} paint={paint} eager={size === 'large'} semFoto={semFoto} />
             </div>
 
             {compact ? null : (

@@ -292,6 +292,7 @@ const CartaDaMao = memo(function CartaDaMao({
           onSelect={playable ? handleSelect : undefined}
           marca={marca}
           rotuloAcessivel={rotulo}
+          eager
         />
       </div>
       {showPicker ? (
