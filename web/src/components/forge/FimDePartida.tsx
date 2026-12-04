@@ -18,12 +18,13 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Botao, estiloCascata } from '../../design/moderno'
 import { useMatchStore } from '../../state/matchStore'
-import { useRetrato } from '../../state/retratosStore'
 import { outcomeWinner } from '../../types/protocol'
 import type { PlayerId } from '../../types/protocol'
 import { ImagemDoRetrato } from '../avatar/Retrato'
 import { chaveDoAssento } from '../avatar/retratos'
+import { useComandanteDoAssento, useRetratoDoJogador } from '../avatar/useRetratoDoJogador'
 import { portraitFor } from './field/avatarIdentity'
+import { comandanteVistoDe } from './matchState'
 import { resumoDoFim } from './resumoDoFim'
 import './fimDePartida.css'
 
@@ -188,14 +189,16 @@ interface JogadorDoFimProps {
 }
 
 /**
- * Retrato (ou as iniciais da mesa), quem é — "Você" ou "Jogador N", o mesmo
- * nome do lobby e da frase acima — e o baralho embaixo. Numa mesa de 4 com o
- * mesmo baralho os nomes de baralho cortados ficariam iguais ("Conclave of
- * E…"); o nome da cadeira nunca fica.
+ * Retrato (o mesmo da mesa: salvo, arte do comandante ou as iniciais), quem é
+ * — "Você" ou "Jogador N", o mesmo nome do lobby e da frase acima — e o
+ * baralho embaixo. Numa mesa de 4 com o mesmo baralho os nomes de baralho
+ * cortados ficariam iguais ("Conclave of E…"); o nome da cadeira nunca fica.
  */
 function JogadorDoFim({ id, nome, humano, venceu }: JogadorDoFimProps): ReactElement {
   const chave = chaveDoAssento(id, humano)
-  const retrato = useRetrato(chave)
+  // A memória da mesa (`matchState.ts`) só é zerada no `teardown`, depois desta tela.
+  const comandante = useComandanteDoAssento(id, comandanteVistoDe(id))
+  const retrato = useRetratoDoJogador(chave, comandante)
   const iniciais = portraitFor(nome)
   return (
     <li className={clsx('fimPartida__jogador', venceu && 'fimPartida__jogador--venceu')}>

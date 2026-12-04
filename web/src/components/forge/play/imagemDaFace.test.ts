@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { carregamentoDaImpressa, estadoDaImagem, reservaDaFace } from './imagemDaFace.ts'
+import { carregamentoDaImpressa, cartaDoReserva, estadoDaImagem, reservaDaFace } from './imagemDaFace.ts'
 import type { EstadoDaImagem } from './imagemDaFace.ts'
+import type { CardView } from '../../../types/protocol.ts'
 
 const RECORTE = 'https://cards.scryfall.io/art_crop/front/b/7/b7c1.jpg?1785981659'
 const IMPRESSA = 'https://cards.scryfall.io/normal/front/b/7/b7c1.jpg?1785981659'
@@ -60,4 +61,37 @@ test('impressa pronta: o reserva sai de cena', () => {
 test('mao e campo baixam ja, com prioridade alta; o resto continua lazy', () => {
   assert.deepEqual(carregamentoDaImpressa(true), { loading: 'eager', fetchPriority: 'high' })
   assert.deepEqual(carregamentoDaImpressa(false), { loading: 'lazy', fetchPriority: 'auto' })
+})
+
+function carta(parcial: Partial<CardView>): CardView {
+  return {
+    id: 7, name: 'Burnwillow Clearing',
+    manaCost: null, manaValue: 0, typeLine: 'Land', oracleText: null, flavorText: null, colors: 0,
+    power: null, toughness: null, basePower: null, baseToughness: null, loyalty: null,
+    damage: 0, tapped: false, faceDown: false, summoningSick: false,
+    attacking: null, blocking: [], blockedBy: [], counters: [], keywords: [],
+    attachedTo: null, attachments: [], isToken: false, controller: 0, owner: 0,
+    zone: 'Battlefield', artKey: 'Burnwillow Clearing', rarity: null, setCode: null,
+    isLegalTarget: false, isActionable: false, isCommander: false, commanderTax: null,
+    ...parcial,
+  }
+}
+
+// Pedido P7-VERSO: virada, a carta sem impressa (o reserva) girava por conta
+// propria e, em `fill`, caia na regra da mesa de Commander (`card.css`,
+// `.mtgc--fill.mtgc--tapped`: vaga 7:5, carta a 5/7 do tamanho), um padrao
+// diferente da impressa ao lado. Quem gira e a camada da `CardFace`, com o
+// pivo e o tamanho da impressa; o reserva vai sempre de pe dentro dela.
+test('carta virada: o reserva vai de pe, quem gira e a camada da face', () => {
+  const virada = carta({ tapped: true, damage: 1, counters: [['P1P1', 2]] })
+  const reserva = cartaDoReserva(virada)
+  assert.equal(reserva.tapped, false)
+  assert.deepEqual({ ...reserva, tapped: true }, virada)
+  // A virada que chega nao e alterada: e a mesma referencia do quadro.
+  assert.equal(virada.tapped, true)
+})
+
+test('carta de pe: o reserva usa a mesma referencia, sem objeto novo', () => {
+  const dePe = carta({})
+  assert.equal(cartaDoReserva(dePe), dePe)
 })

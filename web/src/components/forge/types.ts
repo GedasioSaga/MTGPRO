@@ -145,6 +145,12 @@ export interface Seat {
   commandCount: number
   /** Os comandantes que estão na zona de comando agora; o imposto vem em `commanderTax`. */
   comandantesNoComando: CardView[]
+  /**
+   * Nome do comandante deste jogador, o primeiro que a mesa viu. Fica mesmo
+   * depois que ele sai da zona de comando; `null` sem comandante (Duelo).
+   * É a arte do retrato de quem não escolheu um (`avatar/useRetratoDoJogador.ts`).
+   */
+  comandante: string | null
   /** Monarca, Iniciativa, masmorra, Bênção da Cidade e emblemas deste jogador (`zonaDeComando.ts`). */
   selosDeComando: readonly SeloDeComando[]
   /** WUBRG mais incolor, na ordem de `COLOR_ORDER`. */

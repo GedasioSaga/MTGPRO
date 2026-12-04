@@ -83,11 +83,16 @@
   height: 100%;
 }
 
+/* Dentro de `.forgeCardFace__tilt`, junto da impressa: gira com ela. Contêiner
+   próprio porque, virada no dock e na pilha (`--fill`), a camada que gira mede
+   5/7 da vaga; o `100cqw` da carta montada tem de ler a largura da CARTA, não
+   a da vaga em volta. */
 .forgeCardFace__fallback {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  container-type: inline-size;
 }
 
 /* Camada que gira: separada do footprint para que virar não empurre layout —
@@ -348,6 +353,30 @@
  */
 .forgePlayCardFace.forgeCardFace--tapped.forgePlayable::after {
   transform-origin: 50% calc(100% - var(--cw) * 0.525);
+}
+
+/*
+ * Planeswalker/batalha escolhido como defensor no ataque — o gêmeo do retrato
+ * escolhido (`field.css`, `.forge-field__avatar--defensor`): laranja da seta,
+ * contorno mais grosso e parado; o brilho só no corrente.
+ */
+.forgePlayable.forgeCardFace--defensor::after {
+  box-shadow: 0 0 0 max(3px, calc(var(--cw) * 0.022)) var(--mesa-ataque, #e2761b);
+  opacity: 1;
+  animation: none;
+}
+
+.forgePlayable.forgeCardFace--defensorCorrente::after {
+  box-shadow:
+    0 0 0 max(3px, calc(var(--cw) * 0.022)) var(--mesa-ataque, #e2761b),
+    0 0 calc(var(--cw) * 0.16) var(--mesa-ataque-brilho, rgb(226 118 27 / 0.6));
+}
+
+/* O selo de atacantes no canto de cima à direita da vaga, meio para fora,
+   como a marca de combate (um defensor nunca tem marca de combate). */
+.forgePlaySlot__seloAtaque {
+  top: -6px;
+  right: -6px;
 }
 
 /*
@@ -743,6 +772,158 @@
 .forgePlayPicker__item:hover .forgePlayPicker__detalhe,
 .forgePlayPicker__item:focus-visible .forgePlayPicker__detalhe {
   color: var(--mod-texto);
+}
+
+/*
+ * Menu de informação do clique direito (`MenuDeInformacao.tsx`): a casca do
+ * menu de desempate, por cima também da janela de zona (z 300), porque a
+ * carta do cemitério tem menu. O fade de entrada é o da casca; trocar o menu
+ * pelo painel de um item não anima (resposta a clique, troca no lugar).
+ */
+.forgeInfoCarta {
+  z-index: 320;
+  max-height: calc(100vh - 16px);
+}
+
+/* O contêiner recebe o foco só para o leitor de tela entrar no painel. */
+.forgeInfoCarta:focus {
+  outline: none;
+}
+
+/* Item que não se aplica a esta carta: no lugar de sempre, apagado. */
+.forgeInfoCarta .forgePlayPicker__item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.forgeInfoCarta .forgePlayPicker__item:disabled:active {
+  transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .forgeInfoCarta .forgePlayPicker__item:disabled:hover {
+    background: transparent;
+    color: var(--mod-texto);
+  }
+}
+
+.forgeInfoCarta--painel {
+  width: min(340px, calc(100vw - 16px));
+  min-width: 0;
+}
+
+.forgeInfoCarta__topo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 4px 4px;
+}
+
+.forgeInfoCarta__voltar {
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mod-texto-apoio);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.forgeInfoCarta__voltar:active {
+  transform: scale(0.97);
+}
+
+.forgeInfoCarta__voltar:focus-visible {
+  outline: none;
+  background: var(--mod-vidro-hover);
+  color: var(--mod-texto-forte);
+  box-shadow: inset 0 0 0 1px var(--mod-ciano-borda);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .forgeInfoCarta__voltar:hover {
+    background: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
+}
+
+.forgeInfoCarta__secao {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+/* Só o corpo rola: o "Voltar" fica à vista numa carta de texto comprido. */
+.forgeInfoCarta__corpo {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 12px 8px;
+  color: var(--mod-texto);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.forgeInfoCarta__zoom {
+  width: min(300px, calc(100vw - 48px), calc((100vh - 96px) * 5 / 7));
+  aspect-ratio: 5 / 7;
+  margin: 2px auto 0;
+}
+
+.forgeInfoCarta__tipo {
+  margin: 0 0 6px;
+  color: var(--mod-texto-apoio);
+  font-size: 11.5px;
+}
+
+.forgeInfoCarta__regras,
+.forgeInfoCarta__texto {
+  margin: 0 0 6px;
+}
+
+.forgeInfoCarta__grupo + .forgeInfoCarta__grupo {
+  margin-top: 10px;
+}
+
+.forgeInfoCarta__subtitulo {
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mod-texto-suave);
+}
+
+.forgeInfoCarta__lista {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.forgeInfoCarta__termo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+/* O símbolo do tamanho da letra do termo, como impresso no texto da carta. */
+.forgeInfoCarta__glifo {
+  --sym: 1.25em;
+  display: inline-flex;
+  align-items: center;
+}
+
+.forgeInfoCarta__explicacao {
+  margin: 1px 0 0;
+  color: var(--mod-texto-apoio);
 }
 
 /*

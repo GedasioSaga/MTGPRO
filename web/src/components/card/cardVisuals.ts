@@ -618,6 +618,9 @@ const GLOSSARY: Record<string, string> = {
   hexproof: 'Não pode ser alvo de mágicas ou habilidades dos oponentes.',
   shroud: 'Não pode ser alvo de nenhuma mágica ou habilidade.',
   indestructible: 'Dano e efeitos de destruir não a destroem.',
+  // Tem ícone na mesa (`palavrasChave.ts`), então o menu do clique direito
+  // precisa saber explicar.
+  infect: 'Causa dano a criaturas como marcadores -1/-1 e a jogadores como marcadores de veneno.',
   prowess: 'Recebe +1/+1 até o fim do turno quando você conjura mágica não-criatura.',
   intimidate: 'Só é bloqueada por artefatos e por criaturas que compartilhem uma cor.',
   fear: 'Só pode ser bloqueada por artefatos e por criaturas pretas.',

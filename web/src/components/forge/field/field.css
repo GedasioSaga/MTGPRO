@@ -366,6 +366,20 @@ html[data-movimento='reduzido'] .forge-field__trocarRetrato:active {
     width: 10px;
     height: 10px;
   }
+
+  /* Retrato de ~40 px: o selo de atacantes encolhe para não tapar o rosto. */
+  /* Dois níveis de classe: vence `.forge-seloAtaque` (forge.css) qualquer que
+     seja a ordem em que as folhas entram no bundle. */
+  .forge-field__avatar .forge-field__seloAtaque {
+    height: 16px;
+    padding: 0 4px 0 3px;
+    font-size: 10px;
+  }
+
+  .forge-field__avatar .forge-field__seloAtaque svg {
+    width: 10px;
+    height: 10px;
+  }
 }
 
 /*
@@ -675,6 +689,35 @@ html[data-movimento='reduzido'] .forge-field__trocarRetrato:active {
   50% {
     opacity: 1;
   }
+}
+
+/*
+ * Defensor escolhido no ataque (`modoCombate.ts`, `estadoDoDefensor`): sai do
+ * verde de "dá para atacar" e fica no laranja da seta que chega nele. Contorno
+ * mais grosso e PARADO — o verde respira porque convida ao clique; este é um
+ * estado já decidido, como o anel ciano da carta escolhida.
+ *
+ * O corrente (para onde vai a próxima criatura clicada) ganha o brilho; quem
+ * já recebe atacante mas deixou de ser o corrente fica só com o contorno e o
+ * selo. Assim, com dois laranjas na mesa, dá para ver qual está "na mão".
+ */
+.forge-field__avatar--defensor.forgePlayable::after {
+  box-shadow: 0 0 0 3px var(--mesa-ataque);
+  opacity: 1;
+  animation: none;
+}
+
+.forge-field__avatar--corrente.forgePlayable::after {
+  box-shadow:
+    0 0 0 3px var(--mesa-ataque),
+    0 0 20px var(--mesa-ataque-brilho);
+}
+
+/* O selo de atacantes no canto de cima à esquerda do retrato: o direito é
+   do ponto de prioridade, e o meio da pílula de vez. */
+.forge-field__seloAtaque {
+  top: 0;
+  left: 0;
 }
 
 /* ---------------------------------------------------------------------- */

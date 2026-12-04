@@ -28,7 +28,7 @@
  * do hover-zoom agora, em qualquer dos dois estados (fallback ou imagem).
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent, PointerEvent, ReactElement } from 'react'
+import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView } from '../../../types/protocol'
 import { initialsOf } from '../../board/boardVisuals'
@@ -41,7 +41,8 @@ import { useCardImageUrl } from '../../card/cardImage'
 import { useVisualDaCarta } from '../../card/useVisualDaCarta'
 import { counterBadges, direcaoDoPt, ptDisplay } from '../../card/cardVisuals'
 import { keywordBadges } from '../../card/palavrasChave'
-import { carregamentoDaImpressa, estadoDaImagem, reservaDaFace } from './imagemDaFace'
+import { carregamentoDaImpressa, cartaDoReserva, estadoDaImagem, reservaDaFace } from './imagemDaFace'
+import { abrirMenuDeInformacao } from './menuDeInformacaoAberto'
 import { impressoCabeNoSelo } from './seloDePt'
 import { TrilhoDePalavrasChave } from './TrilhoDePalavrasChave'
 import type { CardSize, PtDisplay } from '../../card/cardVisuals'
@@ -137,6 +138,7 @@ export const CardFace = memo(function CardFace({
   // face real; o selo "Virada" da mesa (`estadoNaMesa.ts`) diz que os outros
   // não a veem. Sem face real, a mesma referência (`duasFaces.ts`).
   const card = useMemo(() => comFaceReal(recebida), [recebida])
+  const naReserva = useMemo(() => cartaDoReserva(card), [card])
   // Arte e acabamento que o jogador escolheu no Editor, só nas cartas DELE
   // (`card/visualNaMesa.ts`). A arte escolhida vence a do catálogo: o foil
   // pertence à impressão, e um galaxy foil com a arte de outra coleção seria
@@ -221,7 +223,31 @@ export const CardFace = memo(function CardFace({
   const clickable = interactive || onSelect !== undefined
   const showDetail = detailOnHover && size !== 'large'
 
+  /**
+   * Botão direito: o menu de informação da carta (`MenuDeInformacao.tsx`) no
+   * lugar do menu do navegador. `ponto` nulo quando o evento veio do teclado
+   * (o Chromium manda `contextmenu` no Shift+F10 e na tecla Menu): sem o
+   * ponteiro em cima da carta, o menu abre colado nela.
+   */
+  function abrirMenu(event: MouseEvent<HTMLDivElement>): void {
+    const raiz = rootRef.current
+    if (raiz === null) return
+    event.preventDefault()
+    // O zoom de hover e o menu disputariam o mesmo canto da carta.
+    closeDetail()
+    const ponto = raiz.matches(':hover') ? { x: event.clientX, y: event.clientY } : null
+    abrirMenuDeInformacao(card, raiz, ponto)
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    // Também pelo `keydown`: nem todo teclado faz o navegador mandar o
+    // `contextmenu`. Se ele mandar mesmo assim, reabre no mesmo lugar.
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      event.preventDefault()
+      closeDetail()
+      abrirMenuDeInformacao(card, event.currentTarget, null)
+      return
+    }
     if (onSelect === undefined) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
@@ -263,40 +289,45 @@ export const CardFace = memo(function CardFace({
       }
       onClick={onSelect === undefined ? undefined : (event) => onSelect(event.shiftKey)}
       onKeyDown={handleKeyDown}
+      onContextMenu={abrirMenu}
       onPointerEnter={openDetail}
       onPointerLeave={closeDetail}
     >
-      {reserva !== 'nenhum' ? (
-        <div className="forgeCardFace__fallback" aria-hidden="true">
-          <Card card={card} size={size} fill detailOnHover={false} semFoto={reserva === 'semFoto'} />
-        </div>
-      ) : null}
+      {/* Impressa e reserva giram na MESMA camada: a carta sem imagem impressa
+          vira com o pivô e o tamanho da impressa, nunca num padrão próprio. */}
+      <div className="forgeCardFace__tilt">
+        {reserva !== 'nenhum' ? (
+          <div className="forgeCardFace__fallback" aria-hidden="true">
+            <Card card={naReserva} size={size} fill detailOnHover={false} semFoto={reserva === 'semFoto'} />
+          </div>
+        ) : null}
 
-      {imageUrl !== null ? (
-        <div className="forgeCardFace__tilt">
-          <img
-            ref={imgRef}
-            className={clsx('forgeCardFace__img', ready && 'forgeCardFace__img--ready')}
-            src={imageUrl}
-            alt=""
-            aria-hidden="true"
-            loading={carregamento.loading}
-            fetchPriority={carregamento.fetchPriority}
-            decoding="async"
-            draggable={false}
-            onLoad={() => {
-              RESOLVED.set(imageUrl, 'ready')
-              setGuardada({ url: imageUrl, estado: 'ready' })
-            }}
-            onError={() => {
-              RESOLVED.set(imageUrl, 'failed')
-              setGuardada({ url: imageUrl, estado: 'failed' })
-            }}
-          />
-          {/* Dentro da camada que gira: carta virada leva o brilho junto. */}
-          <CamadaFoil acabamento={acabamento} contexto="mesa" />
-        </div>
-      ) : null}
+        {imageUrl !== null ? (
+          <>
+            <img
+              ref={imgRef}
+              className={clsx('forgeCardFace__img', ready && 'forgeCardFace__img--ready')}
+              src={imageUrl}
+              alt=""
+              aria-hidden="true"
+              loading={carregamento.loading}
+              fetchPriority={carregamento.fetchPriority}
+              decoding="async"
+              draggable={false}
+              onLoad={() => {
+                RESOLVED.set(imageUrl, 'ready')
+                setGuardada({ url: imageUrl, estado: 'ready' })
+              }}
+              onError={() => {
+                RESOLVED.set(imageUrl, 'failed')
+                setGuardada({ url: imageUrl, estado: 'failed' })
+              }}
+            />
+            {/* Dentro da camada que gira: carta virada leva o brilho junto. */}
+            <CamadaFoil acabamento={acabamento} contexto="mesa" />
+          </>
+        ) : null}
+      </div>
 
       {ready && card.summoningSick ? (
         <span className="forgeCardFace__sickWash" aria-hidden="true" />
@@ -389,7 +420,9 @@ function IconeEscudo(): ReactElement {
   )
 }
 
-function IconeEspadas(): ReactElement {
+// Exportado: o selo de atacantes do defensor escolhido (retrato e
+// planeswalker) usa o mesmo desenho da marca de quem ataca.
+export function IconeEspadas(): ReactElement {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5" />

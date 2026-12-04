@@ -219,6 +219,65 @@ export function posicaoDaImagem(aspecto: number, e: Enquadramento): {
 }
 
 // ---------------------------------------------------------------------------
+// Retrato padrão: a arte do comandante
+// ---------------------------------------------------------------------------
+
+/** `art_crop` do Scryfall: 626 x 457. A arte do comandante chega sem medida, e é sempre deste corte. */
+export const ASPECTO_DO_ART_CROP = 626 / 457
+
+/** De onde veio o que o retrato desenha. `iniciais` = nada por cima do gradiente. */
+export type RetratoEscolhido =
+  | { origem: 'salvo'; retrato: RetratoVisivel | null }
+  | { origem: 'comandante'; retrato: RetratoVisivel }
+  | { origem: 'iniciais'; retrato: null }
+
+export interface FontesDoRetrato {
+  /** A chave tem retrato guardado, mesmo que a foto ainda não tenha chegado do IndexedDB. */
+  temSalvo: boolean
+  /** O retrato guardado pronto para desenhar, ou `null` enquanto a foto chega. */
+  salvo: RetratoVisivel | null
+  /** URL do `art_crop` do comandante do jogador; `null` sem comandante ou com a arte ainda a caminho. */
+  arteDoComandante: string | null
+}
+
+/**
+ * Salvo > comandante > iniciais (pedido de 04/12/2026).
+ *
+ * Quem escolheu retrato sempre o vê, inclusive nos milissegundos em que a foto
+ * ainda vem do IndexedDB: ali ficam as iniciais, e não a arte do comandante
+ * piscando antes da foto certa.
+ */
+export function escolherRetrato({ temSalvo, salvo, arteDoComandante }: FontesDoRetrato): RetratoEscolhido {
+  if (temSalvo) return { origem: 'salvo', retrato: salvo }
+  if (arteDoComandante !== null) {
+    return {
+      origem: 'comandante',
+      retrato: { src: arteDoComandante, aspecto: ASPECTO_DO_ART_CROP, enquadramento: ENQUADRAMENTO_CENTRAL },
+    }
+  }
+  return { origem: 'iniciais', retrato: null }
+}
+
+/**
+ * O comandante que o pedido de partida declarou para o assento. Só vale em
+ * Commander: um nome que sobrou no assento depois de trocar o formato não
+ * faz do Duelo uma partida com comandante.
+ */
+export function comandantePedido(formato: string | null, pedido: string | undefined): string | null {
+  return formato === 'commander' && pedido !== undefined ? pedido : null
+}
+
+/**
+ * O pedido do assento vence; sem ele (modo deck, em que o pedido não diz o
+ * comandante), vale a reserva — o da lista do baralho ou o que a mesa já viu.
+ */
+export function nomeDoComandante(pedido: string | null | undefined, reserva: string | null): string | null {
+  const limpo = pedido?.trim() ?? ''
+  if (limpo.length > 0) return limpo
+  return reserva !== null && reserva.trim().length > 0 ? reserva : null
+}
+
+// ---------------------------------------------------------------------------
 // Busca de arte
 // ---------------------------------------------------------------------------
 

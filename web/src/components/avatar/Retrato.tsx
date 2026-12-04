@@ -1,10 +1,10 @@
 import { clsx } from 'clsx'
 import { useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode } from 'react'
-import { useRetrato } from '../../state/retratosStore'
 import { ImagemDoRetrato } from './ImagemDoRetrato'
 import type { ChaveDeRetrato } from './retratos'
 import TrocaDeRetrato from './TrocaDeRetrato'
+import { useRetratoDoJogador } from './useRetratoDoJogador'
 import './retrato.css'
 
 export { ImagemDoRetrato }
@@ -21,6 +21,8 @@ export interface BotaoDeRetratoProps {
   classeDoDisco?: string
   /** Onde o diálogo foi aberto, para o texto de apoio dele. */
   contexto?: 'lobby' | 'perfil' | 'mesa'
+  /** Comandante do assento: sem retrato salvo, a arte dele ocupa o disco. */
+  comandante?: string | null
   className?: string
 }
 
@@ -35,9 +37,10 @@ export function BotaoDeRetrato({
   vazio,
   classeDoDisco,
   contexto = 'lobby',
+  comandante = null,
   className,
 }: BotaoDeRetratoProps): ReactElement {
-  const retrato = useRetrato(chave)
+  const retrato = useRetratoDoJogador(chave, comandante)
   const [aberto, setAberto] = useState(false)
   const estilo = { '--retrato-tam': `${tamanho}px` } as CSSProperties
 
