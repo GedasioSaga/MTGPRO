@@ -560,7 +560,7 @@ public final class Tradutor {
         }
     }
 
-    private ItemPilhaVisao itemDaPilha(StackItemView si) {
+    ItemPilhaVisao itemDaPilha(StackItemView si) {
         final ItemPilhaVisao it = new ItemPilhaVisao();
         final CardView fonte = si.getSourceCard();
         it.isAbility = si.isAbility();
@@ -569,18 +569,33 @@ public final class Tradutor {
         it.name = fonte == null ? "?" : fonte.getName();
         it.text = si.getText() == null ? "" : si.getText();
         it.controller = Math.max(assentos.de(si.getActivatingPlayer()), 0);
-        if (si.getTargetCards() != null) {
-            for (CardView alvo : si.getTargetCards()) {
-                it.targets.add((long) alvo.getId());
+        it.targets.addAll(alvosDaCadeia(si));
+        // Magica modal (Kolaghan's Command): cada modo seguinte e uma subinstancia com os proprios
+        // alvos; o TargetingOverlay do Forge percorre a cadeia toda, e a mesa precisa da seta de cada um.
+        final Set<Integer> jogadores = new LinkedHashSet<>();
+        for (StackItemView modo = si; modo != null; modo = modo.getSubInstance()) {
+            if (modo.getTargetPlayers() != null) {
+                for (PlayerView alvo : modo.getTargetPlayers()) {
+                    jogadores.add(assentos.de(alvo));
+                }
             }
         }
-        if (si.getTargetPlayers() != null) {
-            for (PlayerView alvo : si.getTargetPlayers()) {
-                it.targetPlayers.add(assentos.de(alvo));
-            }
-        }
+        it.targetPlayers.addAll(jogadores);
         it.artKey = fonte == null ? null : fonte.getOracleName();
         return it;
+    }
+
+    /** Cartas-alvo do item e das subinstancias (modos seguintes), sem repetir a mesma carta. */
+    private static List<Long> alvosDaCadeia(StackItemView si) {
+        final Set<Long> alvos = new LinkedHashSet<>();
+        for (StackItemView modo = si; modo != null; modo = modo.getSubInstance()) {
+            if (modo.getTargetCards() != null) {
+                for (CardView alvo : modo.getTargetCards()) {
+                    alvos.add((long) alvo.getId());
+                }
+            }
+        }
+        return new ArrayList<>(alvos);
     }
 
     private List<String> caudaDoLog(GameView gv) {
@@ -782,13 +797,7 @@ public final class Tradutor {
             saida.add(new Evento.AbilityTriggered(fonte, si.getText() == null ? "" : si.getText()));
             return;
         }
-        final List<Long> alvos = new ArrayList<>();
-        if (si.getTargetCards() != null) {
-            for (CardView alvo : si.getTargetCards()) {
-                alvos.add((long) alvo.getId());
-            }
-        }
-        saida.add(new Evento.SpellCast(fonte, assento(si.getActivatingPlayer()), alvos));
+        saida.add(new Evento.SpellCast(fonte, assento(si.getActivatingPlayer()), alvosDaCadeia(si)));
     }
 
     private void resolucao(GameEventSpellResolved e, List<Evento> saida) {
