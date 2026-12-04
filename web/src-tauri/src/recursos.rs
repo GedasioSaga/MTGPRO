@@ -12,7 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use mtg_server::atualiza_cartas::ambiente::ENV_FORGE_BASE_RES;
-use mtg_server::forge::processo::{ENV_JAR, ENV_JAVA_PACOTE};
+use mtg_server::forge::processo::{ENV_ASSETS, ENV_JAR, ENV_JAVA_PACOTE};
 use tauri::Manager;
 
 /// Destinos dentro da pasta de recursos. Casam com `bundle.resources`.
@@ -82,9 +82,30 @@ fn forge_embutido(recursos: &Path, env: impl Fn(&str) -> Option<OsString>) -> Ve
 /// ambiente anterior ou no clone, e o motivo fica no log.
 pub fn preparar_ambiente_do_forge() {
     match mtg_server::atualiza_cartas::ambiente::preparar_do_processo() {
-        Ok(Some(dir)) => tracing::info!(path = %dir.display(), "ambiente do Forge pronto"),
+        Ok(Some(dir)) => {
+            tracing::info!(path = %dir.display(), "ambiente do Forge pronto");
+            if let Some((chave, caminho)) = fixar_ambiente_da_sessao(&dir, |chave| std::env::var_os(chave)) {
+                std::env::set_var(chave, caminho);
+            }
+        }
         Ok(None) => tracing::info!("sem base de cartas embutida: o Forge usa o clone"),
         Err(err) => tracing::warn!(%err, "não consegui preparar o ambiente do Forge"),
+    }
+}
+
+/// O ambiente desta abertura vira `MTG_FORGE_ASSETS`, se ninguém definiu
+/// antes. O orquestrador das cartas novas troca o `atual.json` no meio da
+/// sessão, e as cartas novas só valem na próxima abertura, junto com o
+/// catálogo e o aviso. `env` é injetável para teste.
+fn fixar_ambiente_da_sessao(dir: &Path, env: impl Fn(&str) -> Option<OsString>) -> Option<(&'static str, PathBuf)> {
+    env(ENV_ASSETS).is_none().then(|| (ENV_ASSETS, sem_prefixo_verbatim(dir)))
+}
+
+/// Sobe a checagem de cartas novas do Forge, em thread de fundo. Só com a
+/// base embutida: quem roda do repositório usa o clone e não checa nada.
+pub fn checar_cartas_novas() {
+    if mtg_server::atualiza_cartas::orquestrador::iniciar_ao_abrir().is_none() {
+        tracing::info!("sem base de cartas embutida: sem checagem de cartas novas");
     }
 }
 
@@ -266,6 +287,19 @@ mod tests {
 
         let definido = |chave: &str| (chave == ENV_JAVA_PACOTE).then(|| std::ffi::OsString::from("C:/meu/java.exe"));
         assert_eq!(forge_embutido(&recursos, definido), vec![(ENV_FORGE_BASE_RES, base)]);
+    }
+
+    /// O ambiente da abertura fica fixo, sem o `\\?\` que o Java não abre;
+    /// quem já apontou `MTG_FORGE_ASSETS` (o clone) continua mandando.
+    #[test]
+    fn ambiente_da_sessao_fica_fixo_a_menos_que_alguem_tenha_definido() {
+        let dir = Path::new(r"\\?\C:\Users\Ção\AppData\Local\mtgpro\forge\ambientes\0.2.6-abc1234");
+        assert_eq!(
+            fixar_ambiente_da_sessao(dir, |_| None),
+            Some((ENV_ASSETS, PathBuf::from(r"C:\Users\Ção\AppData\Local\mtgpro\forge\ambientes\0.2.6-abc1234")))
+        );
+        let clone = |chave: &str| (chave == ENV_ASSETS).then(|| std::ffi::OsString::from("C:/forge/forge-gui"));
+        assert_eq!(fixar_ambiente_da_sessao(dir, clone), None);
     }
 
     #[test]

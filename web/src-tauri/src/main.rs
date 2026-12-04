@@ -95,6 +95,9 @@ fn main() {
                     tracing::error!(%err, "servidor embutido encerrou com erro");
                 }
             });
+            // Depois do servidor, em thread de fundo: a janela não espera o
+            // GitHub, e o que achar só vale na próxima abertura.
+            recursos::checar_cartas_novas();
 
             let origem = atualizacao::origem_da_pagina(port);
             let url = origem.parse()?;
