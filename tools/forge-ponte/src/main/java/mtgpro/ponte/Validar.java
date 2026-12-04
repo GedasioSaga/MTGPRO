@@ -24,8 +24,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -38,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -64,7 +67,8 @@ import java.util.zip.ZipFile;
  *  "edicoes":[{"arquivo","codigo","nome"}],
  *  "fumaca":null | {"segundos","semente","partidas","turnos","ms","excecoes","jogadas":[nome],"status"}}
  * </pre>
- * {@code tipo} e {@code carta} ou {@code token}; {@code nome} e {@code set} podem ser null.
+ * {@code tipo} e {@code carta} ou {@code token} ({@code edicao} na edicao recusada); {@code nome} e {@code set}
+ * podem ser null.
  * Codigo de saida: 0 = validou (mesmo com recusadas); 2 = erro de uso, sem JSON;
  * 3 = lote recusado ({@code ok=false}, {@code lote} diz por que, nenhuma aceita; as
  * {@code recusadas}, se houver, sao os scripts que o Forge nem conseguiu ler).
@@ -76,9 +80,10 @@ final class Validar {
     static final int SAIDA_LOTE_RECUSADO = 3;
     static final String TIPO_CARTA = "carta";
     static final String TIPO_TOKEN = "token";
-    private static final String CARTAS = "cardsfolder/";
-    private static final String TOKENS = "tokenscripts/";
-    private static final String EDICOES = "editions/";
+    static final String TIPO_EDICAO = "edicao";
+    private static final String CARTAS = "cardsfolder";
+    private static final String TOKENS = "tokenscripts";
+    private static final String EDICOES = "editions";
     private static final String ZIP = "cardsfolder.zip";
     private static final int MOTIVO_MAX = 400;
     private static final Pattern TOKEN_SCRIPT = Pattern.compile("TokenScript\\$\\s*([^|]+)");
@@ -124,6 +129,8 @@ final class Validar {
         final List<Script> scripts = new ArrayList<>();
         final List<Script> edicoes = new ArrayList<>();
         ler(res, lista, scripts, edicoes, recusadas);
+        // Antes do initialize: depois dele a edicao nova com codigo repetido ja tomou (ou trocou) a chave.
+        final Set<String> codigosDaBase = codigosDaBase(res, edicoes);
 
         try {
             Principal.iniciarForge(assets);
@@ -135,13 +142,27 @@ final class Validar {
             return gravar(Path.of(saida), r) ? SAIDA_LOTE_RECUSADO : SAIDA_ERRO_DE_USO;
         }
 
+        final Map<Path, PaperCard> carregadas = carregadas();
+        // Com mais de um nucleo o CardStorageReader engole a excecao do leitor e descarta a parte inteira
+        // (ate 200 arquivos soltos sao uma parte so): o initialize sobe e as cartas boas somem junto.
+        final List<Recusada> naoLidas = ilegiveis(naoCarregados(scripts, carregadas));
+        if (!naoLidas.isEmpty()) {
+            recusadas.addAll(naoLidas);
+            final Relatorio r = new Relatorio(VERSAO_CONTRATO, false, "o Forge nao leu o lote: " + naoLidas.size()
+                    + " script(s) ilegivel(is)", Principal.VersaoForge.doClone(assets), null, List.of(), recusadas,
+                    List.of(), null);
+            System.err.println("[ponte] validar: lote recusado, ilegiveis=" + naoLidas.size());
+            return gravar(Path.of(saida), r) ? SAIDA_LOTE_RECUSADO : SAIDA_ERRO_DE_USO;
+        }
+
         final Map<String, String> setDaCarta = new HashMap<>();
-        final List<Edicao> edicoesLidas = edicoes(edicoes, setDaCarta);
+        final List<Edicao> edicoesLidas = edicoes(edicoes, codigosDaBase, setDaCarta, recusadas);
         final Base base = Base.ler(res, scripts);
         final Game jogo = Fumaca.jogoDeMentira();
         final Player dono = jogo.getPlayers().get(0);
-        final Map<Path, PaperCard> carregadas = carregadas();
 
+        final Map<String, Script> porArquivo = new HashMap<>();
+        scripts.forEach(s -> porArquivo.putIfAbsent(s.arquivo, s));
         final List<Aceita> aceitas = new ArrayList<>();
         final Map<String, PaperCard> paraFumaca = new LinkedHashMap<>();
         for (Script s : scripts) {
@@ -159,6 +180,8 @@ final class Validar {
                 recusadas.add(new Recusada(s.arquivo, nome, set, s.tipo, motivo));
             }
         }
+        // Antes da fumaca: a fumaca so recusa carta, e carta nunca e citada por TokenScript$.
+        recusarQuemCitaTokenRecusado(aceitas, recusadas, porArquivo, paraFumaca);
 
         Fumaca.Resumo resumo = null;
         if (fumacaS > 0) {
@@ -191,11 +214,11 @@ final class Validar {
             if (arquivo.isEmpty() || arquivo.startsWith("#")) {
                 continue;
             }
-            final String tipo = arquivo.startsWith(CARTAS) ? TIPO_CARTA
-                    : arquivo.startsWith(TOKENS) ? TIPO_TOKEN : arquivo.startsWith(EDICOES) ? "edicao" : null;
-            final Path caminho = res.resolve(arquivo).toAbsolutePath().normalize();
-            // A lista vem de fora (o GitHub, via Rust): nada fora da res nem fora das tres pastas.
-            if (tipo == null || !caminho.startsWith(res) || !arquivo.endsWith(".txt")) {
+            // A lista vem de fora (o GitHub, via Rust): nada fora da res nem fora das tres pastas. O tipo
+            // sai do caminho ja resolvido, nao do prefixo: "editions/../cardsfolder/x.txt" e carta disfarcada.
+            final Path caminho = dentroDaRes(res, arquivo);
+            final String tipo = caminho == null ? null : tipoDaPasta(res, caminho);
+            if (tipo == null || !arquivo.endsWith(".txt")) {
                 recusadas.add(new Recusada(arquivo, null, null, tipo, "caminho fora de cardsfolder, editions e "
                         + "tokenscripts"));
                 continue;
@@ -208,8 +231,45 @@ final class Validar {
                 continue;
             }
             final Script s = new Script(arquivo, tipo, caminho, linhas, valor(linhas, "Name:"));
-            ("edicao".equals(tipo) ? edicoes : scripts).add(s);
+            (TIPO_EDICAO.equals(tipo) ? edicoes : scripts).add(s);
         }
+    }
+
+    /** O caminho absoluto dentro da res, ou null: absoluto, com {@code ..} ou que o sistema nem aceita. */
+    private static Path dentroDaRes(Path res, String arquivo) {
+        if (arquivo.startsWith("/") || List.of(arquivo.split("/")).contains("..")) {
+            return null;
+        }
+        try {
+            final Path relativo = Path.of(arquivo);
+            if (relativo.isAbsolute() || relativo.getRoot() != null) {
+                return null;
+            }
+            final Path caminho = res.resolve(relativo).toAbsolutePath().normalize();
+            return caminho.startsWith(res) ? caminho : null;
+        } catch (InvalidPathException e) {
+            return null;
+        }
+    }
+
+    private static String tipoDaPasta(Path res, Path caminho) {
+        return caminho.startsWith(res.resolve(CARTAS)) ? TIPO_CARTA
+                : caminho.startsWith(res.resolve(TOKENS)) ? TIPO_TOKEN
+                : caminho.startsWith(res.resolve(EDICOES)) ? TIPO_EDICAO : null;
+    }
+
+    /** Os scripts da lista que nao entraram no banco do Forge. */
+    private static List<Script> naoCarregados(List<Script> scripts, Map<Path, PaperCard> carregadas) {
+        final StaticData db = FModel.getMagicDb();
+        final List<Script> r = new ArrayList<>();
+        for (Script s : scripts) {
+            final boolean entrou = TIPO_TOKEN.equals(s.tipo)
+                    ? db.getAllTokens().containsRule(nomeSemExtensao(s.caminho)) : carregadas.containsKey(s.caminho);
+            if (!entrou) {
+                r.add(s);
+            }
+        }
+        return r;
     }
 
     /** Lote recusado: quais scripts o leitor de cartas do Forge nem consegue ler (a causa mais comum). */
@@ -227,12 +287,56 @@ final class Validar {
         return r;
     }
 
-    private static List<Edicao> edicoes(List<Script> edicoes, Map<String, String> setDaCarta) {
+    /** Os {@code Code=} das edicoes da base (as de {@code res/editions} fora da lista), em minusculas. */
+    private static Set<String> codigosDaBase(Path res, List<Script> novas) {
+        final Set<Path> deFora = new HashSet<>();
+        novas.forEach(s -> deFora.add(s.caminho));
+        final Set<String> r = new HashSet<>();
+        // So o primeiro nivel: o CardEdition.Reader do Forge nao desce em subpasta.
+        try (Stream<Path> s = Files.list(res.resolve(EDICOES))) {
+            for (Path p : (Iterable<Path>) s::iterator) {
+                if (!Files.isRegularFile(p) || !p.toString().endsWith(".txt")
+                        || deFora.contains(p.toAbsolutePath().normalize())) {
+                    continue;
+                }
+                try (InputStream in = Files.newInputStream(p)) {
+                    final String codigo = valor(new String(in.readAllBytes(), StandardCharsets.UTF_8).lines()
+                            .toList(), "Code=");
+                    if (codigo != null) {
+                        r.add(chave(codigo));
+                    }
+                }
+            }
+        } catch (IOException | UncheckedIOException e) {
+            System.err.println("[ponte] validar: nao li " + res.resolve(EDICOES) + ": " + e);
+        }
+        return r;
+    }
+
+    /**
+     * Edicao nova com codigo da base (ou repetido no lote) e recusada: o StorageReaderFolder do Forge so troca a
+     * chave da repetida e segue, e a edicao antiga ou a nova some em silencio do codigo.
+     */
+    private static List<Edicao> edicoes(List<Script> edicoes, Set<String> codigosDaBase,
+            Map<String, String> setDaCarta, List<Recusada> recusadas) {
+        final Set<String> usados = new HashSet<>(codigosDaBase);
         final List<Edicao> r = new ArrayList<>();
         for (Script s : edicoes) {
             final String codigo = valor(s.linhas, "Code=");
-            final CardEdition e = codigo == null ? null : FModel.getMagicDb().getEditions().get(codigo);
-            if (e == null) {
+            final String nome = valor(s.linhas, "Name=");
+            if (codigo == null) {
+                recusadas.add(new Recusada(s.arquivo, nome, null, TIPO_EDICAO,
+                        "o Forge nao carregou a edicao: sem Code="));
+                continue;
+            }
+            if (!usados.add(chave(codigo))) {
+                recusadas.add(new Recusada(s.arquivo, nome, codigo, TIPO_EDICAO, "codigo de edicao ja existe: "
+                        + codigo));
+                continue;
+            }
+            final CardEdition e = FModel.getMagicDb().getEditions().get(codigo);
+            if (e == null || !Objects.equals(chave(e.getName()), chave(nome))) {
+                recusadas.add(new Recusada(s.arquivo, nome, codigo, TIPO_EDICAO, "o Forge nao carregou a edicao"));
                 continue;
             }
             r.add(new Edicao(s.arquivo, e.getCode(), e.getName()));
@@ -265,6 +369,41 @@ final class Validar {
     }
 
     // ------------------------------------------------------------------ regras de recusa
+
+    /**
+     * O Forge carregou o token recusado (ele esta solto na res), entao {@code containsRule} deixou passar quem o
+     * cita; o orquestrador tira o recusado do ambiente e a carta quebraria ao resolver. Ponto fixo: token aceito
+     * que cria token recusado tambem cai.
+     */
+    private static void recusarQuemCitaTokenRecusado(List<Aceita> aceitas, List<Recusada> recusadas,
+            Map<String, Script> porArquivo, Map<String, PaperCard> paraFumaca) {
+        final Set<String> tokensRecusados = new HashSet<>();
+        for (Recusada r : recusadas) {
+            if (TIPO_TOKEN.equals(r.tipo)) {
+                tokensRecusados.add(chave(nomeSemExtensao(Path.of(r.arquivo))));
+            }
+        }
+        boolean mudou = !tokensRecusados.isEmpty();
+        while (mudou) {
+            mudou = false;
+            for (Aceita a : new ArrayList<>(aceitas)) {
+                final Script s = porArquivo.get(a.arquivo);
+                final String citado = tokensCitados(s.linhas).stream()
+                        .filter(t -> tokensRecusados.contains(chave(t))).sorted().findFirst().orElse(null);
+                if (citado == null) {
+                    continue;
+                }
+                aceitas.remove(a);
+                paraFumaca.remove(a.arquivo);
+                recusadas.add(new Recusada(a.arquivo, a.nome, a.set, a.tipo, "token inexistente: " + citado
+                        + " (recusado neste lote)"));
+                if (TIPO_TOKEN.equals(a.tipo)) {
+                    tokensRecusados.add(chave(nomeSemExtensao(s.caminho)));
+                    mudou = true;
+                }
+            }
+        }
+    }
 
     /** null = aceita. As checagens baratas primeiro; o primeiro motivo vale. */
     private static String motivo(Script s, PaperCard pc, Base base, Game jogo, Player dono) {

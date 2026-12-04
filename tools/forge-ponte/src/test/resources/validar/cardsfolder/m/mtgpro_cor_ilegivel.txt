@@ -1,0 +1,6 @@
+Name:Mtgpro Cor Ilegivel
+ManaCost:G
+Types:Creature Elf
+PT:1/1
+SETCOLORID:abc
+Oracle:

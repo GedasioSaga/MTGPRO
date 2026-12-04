@@ -66,6 +66,13 @@ public class ValidarTest {
     static final String USA_TOKEN_NOVO = "cardsfolder/m/mtgpro_chamador_de_florp.txt";
     /** Script novo com o nome de uma carta da base: o Forge trocaria a carta antiga em silencio. */
     static final String NOME_REPETIDO = "cardsfolder/g/mtgpro_grizzly_bears_trocado.txt";
+    /** {@code SETCOLORID:abc}: o leitor de cartas do Forge lanca excecao e o pool de threads a engole. */
+    static final String ILEGIVEL = "cardsfolder/m/mtgpro_cor_ilegivel.txt";
+    /** Token novo com {@code K:Florpwalk}: recusado, e arrasta a carta que o cria. */
+    static final String TOKEN_RECUSADO = "tokenscripts/g_1_1_mtgpro_florpwalker.txt";
+    static final String USA_TOKEN_RECUSADO = "cardsfolder/m/mtgpro_chamador_de_florpwalker.txt";
+    /** Edicao nova com o {@code Code=DOM} de Dominaria: o Forge trocaria a chave em silencio. */
+    static final String EDICAO_CODIGO_REPETIDO = "editions/Mtgpro Codigo Repetido.txt";
 
     private Path base;
     private Path raiz;
@@ -125,8 +132,9 @@ public class ValidarTest {
     }
 
     @Test
-    public void tokenNovoValeENomeDaBaseERecusado() throws Exception {
-        final Rodada r = validar("token", List.of(TOKEN_NOVO, USA_TOKEN_NOVO, NOME_REPETIDO));
+    public void tokenNovoValeTokenRecusadoArrastaQuemUsaENomeDaBaseERecusado() throws Exception {
+        final Rodada r = validar("token", List.of(TOKEN_NOVO, USA_TOKEN_NOVO, NOME_REPETIDO, TOKEN_RECUSADO,
+                USA_TOKEN_RECUSADO));
         assertEquals(r.saida, 0, r.diagnostico());
         final JsonObject j = r.json();
         final JsonArray aceitas = j.getAsJsonArray("aceitas");
@@ -140,8 +148,53 @@ public class ValidarTest {
                 assertEquals(a.get("arquivo").getAsString(), USA_TOKEN_NOVO, r.diagnostico());
             }
         }
-        assertTrue(motivo(j.getAsJsonArray("recusadas"), NOME_REPETIDO).startsWith("nome ja existe na base"),
-                r.diagnostico());
+        final JsonArray recusadas = j.getAsJsonArray("recusadas");
+        assertTrue(motivo(recusadas, NOME_REPETIDO).startsWith("nome ja existe na base"), r.diagnostico());
+        assertTrue(motivo(recusadas, TOKEN_RECUSADO).startsWith("palavra-chave desconhecida"), r.diagnostico());
+        // O Forge carregou o token solto; sem a recusa em cadeia a carta ficaria citando um token que o
+        // orquestrador tira do ambiente.
+        final String m = motivo(recusadas, USA_TOKEN_RECUSADO);
+        assertTrue(m.startsWith("token inexistente: g_1_1_mtgpro_florpwalker"), r.diagnostico());
+        assertTrue(m.contains("recusado neste lote"), r.diagnostico());
+    }
+
+    @Test
+    public void scriptQueOLeitorNaoLeRecusaOLoteMesmoSemOInitializeLancar() throws Exception {
+        final Rodada r = validar("ilegivel", List.of(VALIDA, ILEGIVEL));
+        assertEquals(r.saida, SAIDA_LOTE_RECUSADO, r.diagnostico());
+        final JsonObject j = r.json();
+        assertFalse(j.get("ok").getAsBoolean(), r.diagnostico());
+        assertTrue(j.get("lote").getAsString().startsWith("o Forge nao leu o lote"), r.diagnostico());
+        assertEquals(j.getAsJsonArray("aceitas").size(), 0, r.diagnostico());
+        final JsonArray recusadas = j.getAsJsonArray("recusadas");
+        assertEquals(recusadas.size(), 1, "so o ilegivel sai; a valida volta no proximo lote: " + r.diagnostico());
+        assertTrue(motivo(recusadas, ILEGIVEL).startsWith("o Forge nao leu o script"), r.diagnostico());
+        assertTrue(motivo(recusadas, ILEGIVEL).contains("abc"), r.diagnostico());
+    }
+
+    @Test
+    public void caminhoComPontoPontoEEdicaoComCodigoDaBaseSaoRecusados() throws Exception {
+        final String disfarcada = "editions/../" + VALIDA;
+        final String foraDasPastas = "cardsfolder/../lists/TypeLists.txt";
+        final Rodada r = validar("caminhos", List.of(VALIDA, EDICAO_CODIGO_REPETIDO),
+                List.of(VALIDA, EDICAO_CODIGO_REPETIDO, disfarcada, foraDasPastas));
+        assertEquals(r.saida, 0, r.diagnostico());
+        final JsonObject j = r.json();
+        final JsonArray aceitas = j.getAsJsonArray("aceitas");
+        assertEquals(aceitas.size(), 1, r.diagnostico());
+        assertEquals(aceitas.get(0).getAsJsonObject().get("arquivo").getAsString(), VALIDA);
+
+        final JsonArray recusadas = j.getAsJsonArray("recusadas");
+        assertEquals(recusadas.size(), 3, r.diagnostico());
+        for (String fora : List.of(disfarcada, foraDasPastas)) {
+            assertTrue(motivo(recusadas, fora).startsWith("caminho fora de cardsfolder, editions e tokenscripts"),
+                    r.diagnostico());
+            assertTrue(recusada(recusadas, fora).get("tipo").isJsonNull(), r.diagnostico());
+        }
+        final JsonObject edicao = recusada(recusadas, EDICAO_CODIGO_REPETIDO);
+        assertEquals(edicao.get("tipo").getAsString(), "edicao", r.diagnostico());
+        assertTrue(edicao.get("motivo").getAsString().startsWith("codigo de edicao ja existe: DOM"), r.diagnostico());
+        assertEquals(j.getAsJsonArray("edicoes").size(), 0, r.diagnostico());
     }
 
     @Test
@@ -214,9 +267,15 @@ public class ValidarTest {
 
     Rodada validar(String nome, List<String> novas, String... extra) throws IOException, InterruptedException,
             URISyntaxException {
-        final Path assets = ambiente(nome, novas);
+        return validar(nome, novas, novas, extra);
+    }
+
+    /** {@code fixtures} vao soltas para o ambiente; {@code linhas} e a lista como o orquestrador escreve. */
+    Rodada validar(String nome, List<String> fixtures, List<String> linhas, String... extra) throws IOException,
+            InterruptedException, URISyntaxException {
+        final Path assets = ambiente(nome, fixtures);
         final Path lista = raiz.resolve(nome + "-novas.txt");
-        Files.write(lista, novas, StandardCharsets.UTF_8);
+        Files.write(lista, linhas, StandardCharsets.UTF_8);
         final Path saida = raiz.resolve(nome + "-saida.json");
         final Path erro = raiz.resolve(nome + "-stderr.txt");
 
@@ -288,13 +347,17 @@ public class ValidarTest {
     }
 
     static String motivo(JsonArray recusadas, String arquivo) {
+        return recusada(recusadas, arquivo).get("motivo").getAsString();
+    }
+
+    static JsonObject recusada(JsonArray recusadas, String arquivo) {
         for (JsonElement e : recusadas) {
             final JsonObject o = e.getAsJsonObject();
             if (arquivo.equals(o.get("arquivo").getAsString())) {
-                return o.get("motivo").getAsString();
+                return o;
             }
         }
-        assertNotNull(null, arquivo + " nao esta nas recusadas: " + recusadas);
-        return "";
+        fail(arquivo + " nao esta nas recusadas: " + recusadas);
+        return new JsonObject();
     }
 }

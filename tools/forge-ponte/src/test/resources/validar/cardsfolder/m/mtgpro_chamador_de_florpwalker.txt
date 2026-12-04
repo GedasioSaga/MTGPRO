@@ -1,0 +1,5 @@
+Name:Mtgpro Chamador De Florpwalker
+ManaCost:2 G
+Types:Sorcery
+A:SP$ Token | TokenAmount$ 1 | TokenScript$ g_1_1_mtgpro_florpwalker | TokenOwner$ You | SpellDescription$ Create a 1/1 green Florp creature token with florpwalk.
+Oracle:Create a 1/1 green Florp creature token with florpwalk.
