@@ -61,7 +61,7 @@ public final class GuiPonte extends AbstractGuiGame {
     private static final long SEM_PERGUNTA_MS = 50;
     /** {@code getInteger}: ate quantos numeros cabem numa pergunta so (secao 6.3). */
     static final int NUMEROS_POR_PERGUNTA = 21;
-    /** {@code getInteger} sem teto: o mesmo corte do Forge. */
+    /** {@code showInputDialog} numerico: o mesmo corte do Forge (o X sem teto usa {@link PerguntasRicas#TETO_SEM_MAXIMO}). */
     private static final int CORTE_SEM_TETO = 99;
 
     private static volatile GuiPonte ativa;
@@ -661,26 +661,13 @@ public final class GuiPonte extends AbstractGuiGame {
         if (max <= min) {
             return min;
         }
-        int lo = min;
-        int hi = max == Integer.MAX_VALUE ? min + CORTE_SEM_TETO : max;
-        cobertura.traduziu("numero");
-        // Faixa grande: estreita em blocos ate caber numa pergunta (secao 6.3).
-        while ((long) hi - lo + 1 > NUMEROS_POR_PERGUNTA && !acabou()) {
-            final long total = (long) hi - lo + 1;
-            final int bloco = (int) ((total + NUMEROS_POR_PERGUNTA - 2) / (NUMEROS_POR_PERGUNTA - 1));
-            final List<int[]> faixas = new ArrayList<>();
-            final List<Opcao> opcoes = new ArrayList<>();
-            for (long a = lo; a <= hi; a += bloco) {
-                final int b = (int) Math.min(hi, a + bloco - 1);
-                faixas.add(new int[] {(int) a, b});
-                opcoes.add(Opcao.simples(opcoes.size(), a + " a " + b));
-            }
-            final int i = perguntar(Textos.traduzir(message) + " (faixa)", "number", opcoes, 0, null);
-            lo = faixas.get(i)[0];
-            hi = faixas.get(i)[1];
+        if ((long) max - min + 1 > NUMEROS_POR_PERGUNTA) {
+            // Faixa grande (X sem teto, X de 30): uma pergunta so, com campo numerico na mesa.
+            return ricas.numero(message, min, max);
         }
+        cobertura.traduziu("numero");
         final List<Opcao> opcoes = new ArrayList<>();
-        for (int v = lo; v <= hi; v++) {
+        for (int v = min; v <= max; v++) {
             opcoes.add(Opcao.simples(opcoes.size(), String.valueOf(v)));
         }
         if (sortDesc) {

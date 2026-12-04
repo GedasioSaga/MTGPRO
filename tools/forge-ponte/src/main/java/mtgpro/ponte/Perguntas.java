@@ -39,7 +39,7 @@ public final class Perguntas {
     /** Vai para a fila para acordar quem espera sem resposta: conceder, EOF ou fim de jogo. */
     private static final Optional<Comando> SEM_RESPOSTA = Optional.empty();
 
-    public enum Forma { INDICE, ATAQUE, BLOQUEIO, DIVISAO, ORDEM }
+    public enum Forma { INDICE, ATAQUE, BLOQUEIO, DIVISAO, ORDEM, NUMERO }
 
     private final Consumer<Object> saida;
     private final long prazoMs;
@@ -79,6 +79,10 @@ public final class Perguntas {
                                 Integer min, Integer max, List<CartaVisao> cartas, Forma... extras) {
         final long seq = seqs.incrementAndGet();
         final Aberta a = new Aberta(seq, jogador, tipo, opcoes, padrao, extras);
+        if (a.aceita(Forma.NUMERO) && min != null && max != null) {
+            // Pergunta de numero: o indice vale min + indice ate o max, alem das opcoes de botao.
+            a.ultimoIndice = Math.max(a.ultimoIndice, max - min);
+        }
         abertas.put(seq, a);
         if (encerradas) {
             a.respostas.offer(SEM_RESPOSTA); // ninguem mais responde: nao adianta perguntar
@@ -161,8 +165,8 @@ public final class Perguntas {
             return;
         }
         if (c instanceof Comando.Resposta r) {
-            if (r.indice() < 0 || r.indice() >= a.opcoes.size()) {
-                saida.accept(new Quadro.Rejeitada(seq, "indice " + r.indice() + " fora da faixa 0.." + (a.opcoes.size() - 1)));
+            if (r.indice() < 0 || r.indice() > a.ultimoIndice) {
+                saida.accept(new Quadro.Rejeitada(seq, "indice " + r.indice() + " fora da faixa 0.." + a.ultimoIndice));
                 return;
             }
         } else if (c instanceof Comando.Ataque && !a.aceita(Forma.ATAQUE)) {
@@ -219,6 +223,8 @@ public final class Perguntas {
          */
         private final BlockingQueue<Optional<Comando>> respostas = new LinkedBlockingQueue<>();
         private volatile boolean estourou;
+        /** O maior indice aceito: o da ultima opcao, ou o de {@link Forma#NUMERO}. */
+        private int ultimoIndice;
 
         private Aberta(long seq, int jogador, String tipo, List<Opcao> opcoes, int padrao, Forma[] extras) {
             this.seq = seq;
@@ -227,6 +233,7 @@ public final class Perguntas {
             this.opcoes = List.copyOf(opcoes);
             this.padrao = padrao;
             this.extras = extras.clone();
+            this.ultimoIndice = this.opcoes.size() - 1;
             this.prazoFinal = System.currentTimeMillis() + prazoMs;
         }
 

@@ -324,6 +324,34 @@ public class PerguntasRicasTest {
         assertEquals(r.get(ESPERA_S, TimeUnit.SECONDS), Integer.valueOf(3), "o indice do cabecalho da pilha 2");
     }
 
+    // -----------------------------------------------------------------
+    // Numero (X)
+    // -----------------------------------------------------------------
+
+    @Test
+    public void numeroDeFaixaLargaEUmaPerguntaSoComOIndiceValendoMinMaisI() throws Exception {
+        final CompletableFuture<Integer> r = emOutraThread(() -> ricas.numero("Choose X", 2, 252));
+        final Quadro.Ask ask = (Quadro.Ask) quadro(0);
+        assertEquals(ask.kind(), "number");
+        assertEquals(ask.min(), Integer.valueOf(2));
+        assertEquals(ask.max(), Integer.valueOf(252));
+        assertEquals(ask.options().get(0).label(), "2", "as opcoes sao os primeiros valores, em ordem");
+        assertEquals(ask.options().get(5).label(), "7");
+        mesa("{\"type\":\"answer\",\"seq\":" + ask.seq() + ",\"index\":251}");
+        assertTrue(((Quadro.Rejeitada) quadro(1)).message().contains("0..250"));
+        mesa("{\"type\":\"answer\",\"seq\":" + ask.seq() + ",\"index\":148}");
+        assertEquals(r.get(ESPERA_S, TimeUnit.SECONDS), Integer.valueOf(150), "X acima de 99 numa pergunta so");
+    }
+
+    @Test
+    public void numeroSemTetoGanhaUmTetoBemAcimaDe99() throws Exception {
+        final CompletableFuture<Integer> r = emOutraThread(() -> ricas.numero("Choose X", 0, Integer.MAX_VALUE));
+        final Quadro.Ask ask = (Quadro.Ask) quadro(0);
+        assertTrue(ask.max() >= 999, "teto " + ask.max());
+        mesa("{\"type\":\"answer\",\"seq\":" + ask.seq() + ",\"index\":0}");
+        assertEquals(r.get(ESPERA_S, TimeUnit.SECONDS), Integer.valueOf(0));
+    }
+
     @Test
     public void listaSemCabecalhoDePilhaNaoEPilha() {
         assertEquals(ricas.pilhas("Choose", List.of(f.urso(50, f.p0, ZoneType.Library), f.p1)), -1);

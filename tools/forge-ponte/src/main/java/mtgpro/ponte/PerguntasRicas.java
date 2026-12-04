@@ -42,6 +42,12 @@ final class PerguntasRicas {
     /** O padrao de toda pergunta rica e a primeira (e unica) opcao. */
     private static final int PADRAO = 0;
 
+    /**
+     * Teto do X quando o Forge nao da maximo ({@code Integer.MAX_VALUE}). Era 99 e em duas
+     * perguntas (faixa, depois o valor); 999 cobre qualquer mana real de Commander.
+     */
+    static final int TETO_SEM_MAXIMO = 999;
+
     /** Ids dos cabecalhos falsos de pilha do {@code chooseCardsPile} do Forge. */
     private static final int ID_PILHA_1 = Integer.MIN_VALUE;
     private static final int ID_PILHA_2 = Integer.MIN_VALUE + 1;
@@ -155,6 +161,33 @@ final class PerguntasRicas {
     // -----------------------------------------------------------------------
     // Reordenar
     // -----------------------------------------------------------------------
+
+    /**
+     * {@code getInteger} de faixa maior que uma pergunta de botoes (o X de Stroke of Genius, de
+     * Hydroid Krasis): UMA pergunta {@code number} com a faixa real em {@code min}/{@code max}. As
+     * opcoes sao os primeiros valores, em ordem, e o indice vale {@code min + indice} tambem alem
+     * delas ({@link Perguntas.Forma#NUMERO}): a mesa manda o numero digitado sem segunda pergunta.
+     */
+    int numero(String texto, int min, int max) {
+        final int teto = max == Integer.MAX_VALUE ? (int) Math.min((long) min + TETO_SEM_MAXIMO, Integer.MAX_VALUE) : max;
+        final List<Opcao> opcoes = new ArrayList<>();
+        for (long v = min; v <= teto && opcoes.size() < GuiPonte.NUMEROS_POR_PERGUNTA; v++) {
+            opcoes.add(Opcao.simples(opcoes.size(), String.valueOf(v)));
+        }
+        cobertura.traduziu("numero");
+        antesDePerguntar.run();
+        final Perguntas.Aberta a = perguntas.abrirComFaixa(assento, Textos.traduzir(texto), "number", opcoes, PADRAO,
+                min, teto, Perguntas.Forma.NUMERO);
+        try {
+            final Comando r = a.esperar(acabou);
+            return r instanceof Comando.Resposta resp ? min + resp.indice() : min;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return min;
+        } finally {
+            a.fechar();
+        }
+    }
 
     /**
      * {@code chooseCardsPile} (Fact or Fiction): o Forge manda numa lista so um cabecalho falso
