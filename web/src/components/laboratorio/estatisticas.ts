@@ -124,8 +124,11 @@ export function resumirPartida(e: EntradaDoResumo): { partida: PartidaResumida; 
   }
 
   const turnoFinal = Math.max(1, resumo.rounds)
+  // landsByTurn conta só turnos próprios fechados: quem morre na volta k antes
+  // de fechar o próprio turno tem k-1 entradas. Fica só para resumo de ponte
+  // antiga, que não manda lossRound.
   const turnoDeSaida = resultado === 'derrota' && meu.lossReason !== null
-    ? Math.min(turnoFinal, Math.max(1, meu.landsByTurn.length))
+    ? Math.min(turnoFinal, Math.max(1, meu.lossRound ?? meu.landsByTurn.length))
     : turnoFinal
 
   const tabela = e.tabela.slice()

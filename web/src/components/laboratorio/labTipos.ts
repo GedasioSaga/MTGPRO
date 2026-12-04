@@ -64,6 +64,11 @@ export interface AssentoDoResumo {
   cast: Record<string, number>
   landsPlayed: Record<string, number>
   damageDealt: number
+  /**
+   * A volta da mesa em que o jogador perdeu; `null` para quem não perdeu.
+   * Ausente em resumo de ponte antiga: aí a volta sai de `landsByTurn`.
+   */
+  lossRound?: number | null
 }
 
 export interface ResumoDaPartida {

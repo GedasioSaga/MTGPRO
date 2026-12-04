@@ -154,6 +154,7 @@ function assentoDoResumo(v: unknown): AssentoDoResumo | null {
     cast: contagem(o.cast),
     landsPlayed: contagem(o.landsPlayed),
     damageDealt: inteiro(o.damageDealt),
+    lossRound: typeof o.lossRound === 'number' && Number.isFinite(o.lossRound) ? Math.trunc(o.lossRound) : null,
   }
 }
 

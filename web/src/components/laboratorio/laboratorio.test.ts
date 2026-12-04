@@ -239,6 +239,17 @@ test('resumo: derrota aponta o oponente que venceu pela cadeira e a volta em que
   assert.equal(partida.turnoDeSaida, 6)
 })
 
+test('resumo: lossRound da ponte manda na volta de saída; quem morreu antes de fechar o próprio turno não sai uma volta antes', () => {
+  // Morreu na volta 7 antes do próprio turno: só 6 entradas em landsByTurn.
+  const r = resumo(1, 3, { lossReason: 'life', landsByTurn: [1, 2, 3, 3, 4, 5], lossRound: 7 }, 11)
+  assert.equal(resumir(0, 1, r).partida.turnoDeSaida, 7)
+  // Nunca passa da última volta da mesa, nem fica abaixo de 1.
+  const alem = resumo(1, 3, { lossReason: 'life', lossRound: 20 }, 11)
+  assert.equal(resumir(0, 1, alem).partida.turnoDeSaida, 11)
+  const zero = resumo(1, 3, { lossReason: 'life', lossRound: 0 }, 11)
+  assert.equal(resumir(0, 1, zero).partida.turnoDeSaida, 1)
+})
+
 test('resumo: winnerSeat null é empate, sem motivo nem vencedor; sem o assento em teste é descartado', () => {
   const { partida } = resumir(0, 0, resumo(0, null))
   assert.equal(partida.resultado, 'empate')
@@ -621,4 +632,17 @@ test('normalizarRodada: partida com campo faltando cai no neutro, resumo torto v
   assert.equal(r.partidas[0].erro, null)
   assert.equal(normalizarRodada(null), null)
   assert.equal(normalizarRodada({ id: 'r', estado: 'pronta' }), null)
+})
+
+test('normalizarRodada: lossRound vem quando é número; ausente (ponte antiga) ou torto vira null', () => {
+  const seat = (extra: Record<string, unknown>) => ({ seat: 0, name: 'A', won: false, lossReason: 'life', ...extra })
+  const r = normalizarRodada({
+    id: 'r', estado: 'pronta', total: 20,
+    partidas: [{
+      indice: 0, estado: 'pronta', oponentes: ['A', 'B', 'C'], posicao: 0,
+      resumo: { winnerSeat: 1, turns: 20, rounds: 5, seats: [seat({ lossRound: 4 }), seat({ seat: 1 }), seat({ seat: 2, lossRound: 'x' })] },
+    }],
+  })
+  const seats = r?.partidas[0].resumo?.seats ?? []
+  assert.deepEqual(seats.map((s) => s.lossRound), [4, null, null])
 })
