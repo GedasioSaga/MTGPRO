@@ -43,7 +43,8 @@ import java.util.stream.Collectors;
 /**
  * {@code --fumaca SEGUNDOS} do {@code --validar}: partidas IA x IA com as cartas novas aceitas
  * (e so terrenos basicos, para a culpa de uma excecao cair numa carta nova), semente fixa,
- * ate todas as cartas terem sido jogadas ou o prazo acabar. A carta que lancar excecao na
+ * ate todas as cartas terem sido jogadas ou o prazo acabar; cada partida leva as que ainda nao
+ * foram jogadas. A carta que lancar excecao na
  * partida sai do baralho e a partida seguinte roda sem ela. Pega script que passa na checagem
  * estatica e quebra quando resolve ({@code Number$} invalido, parametro que so e lido no efeito).
  */
@@ -53,15 +54,20 @@ final class Fumaca {
     private static final int TERRENOS_NO_BARALHO = 17;
     private static final int COPIAS_MAX = 4;
     private static final int TERRENOS_DA_MENTIRA = 20;
+    /** Partida que a IA arrasta (sem condicao de vitoria) nao come o prazo todo. */
+    private static final long PARTIDA_MAX_MS = 45_000L;
 
-    /** O que vai no JSON do {@code --validar}. {@code status}: ok, prazo, sem-cartas ou "excecao sem culpada: ...". */
+    /**
+     * O que vai no JSON do {@code --validar}. {@code status}: ok (todas jogadas), prazo (acabou o tempo antes),
+     * sem-cartas ou "excecao sem culpada: ...".
+     */
     record Resumo(int segundos, long semente, int partidas, int turnos, long ms, int excecoes, List<String> jogadas,
             String status) { }
 
     /** O resumo e, por nome de carta, o motivo da recusa. */
     record Saida(Resumo resumo, Map<String, String> culpadas) { }
 
-    private record Rodada(int turnos, Set<String> jogadas, Throwable excecao, String culpada, boolean estourou) { }
+    private record Rodada(int turnos, Set<String> jogadas, Throwable excecao, String culpada) { }
 
     private Fumaca() { }
 
@@ -89,9 +95,29 @@ final class Fumaca {
         int partidas = 0;
         int turnos = 0;
         int excecoes = 0;
-        String status = baralho.isEmpty() ? "sem-cartas" : "ok";
-        while (!baralho.isEmpty() && System.currentTimeMillis() < fim && !jogadas.containsAll(nomes(baralho))) {
-            final Rodada r = jogar(baralho, semente + partidas, fim - System.currentTimeMillis());
+        int vez = 0;
+        String status = null;
+        while (status == null) {
+            final List<PaperCard> pendentes = new ArrayList<>(baralho);
+            pendentes.removeIf(pc -> jogadas.contains(pc.getName()));
+            final long resta = fim - System.currentTimeMillis();
+            if (baralho.isEmpty()) {
+                status = "sem-cartas";
+                break;
+            }
+            if (pendentes.isEmpty()) {
+                status = "ok";
+                break;
+            }
+            if (resta <= 0) {
+                status = "prazo";
+                break;
+            }
+            // Cada jogador leva uma fatia diferente das que ainda nao foram jogadas: um set inteiro num
+            // baralho so faz a IA comprar 20 de 400 (medido: 75 de 395 em 90 s).
+            final List<PaperCard> a = fatia(pendentes, vez++);
+            final List<PaperCard> b = pendentes.size() > CARTAS_NO_BARALHO ? fatia(pendentes, vez++) : a;
+            final Rodada r = jogar(a, b, semente + partidas, Math.min(resta, PARTIDA_MAX_MS));
             partidas++;
             turnos += r.turnos;
             jogadas.addAll(r.jogadas);
@@ -104,28 +130,38 @@ final class Fumaca {
                 culpadas.put(r.culpada, "excecao na partida de fumaca: " + Validar.causa(r.excecao));
                 baralho.removeIf(pc -> pc.getName().equals(r.culpada));
                 jogadas.remove(r.culpada);
-                status = baralho.isEmpty() ? "sem-cartas" : "ok";
-                continue;
-            }
-            if (r.estourou) {
-                status = "prazo";
-                break;
             }
         }
         final long ms = System.currentTimeMillis() - t0;
         System.err.println("[ponte] fumaca: partidas=" + partidas + " turnos=" + turnos + " ms=" + ms
-                + " jogadas=" + jogadas.size() + "/" + nomes(baralho).size() + " culpadas=" + culpadas.keySet());
+                + " jogadas=" + jogadas.size() + "/" + nomes(baralho).size() + " culpadas=" + culpadas.keySet()
+                + " status=" + status);
         return new Saida(new Resumo(segundos, semente, partidas, turnos, ms, excecoes, List.copyOf(jogadas), status),
                 culpadas);
     }
 
-    private static Rodada jogar(List<PaperCard> cartas, long semente, long prazoMs) {
+    /** A {@code vez}-esima fatia de ate 23 cartas, dando a volta: carta que a IA nunca joga nao trava as outras. */
+    private static List<PaperCard> fatia(List<PaperCard> pendentes, int vez) {
+        if (pendentes.size() <= CARTAS_NO_BARALHO) {
+            return pendentes;
+        }
+        final List<PaperCard> r = new ArrayList<>();
+        final int inicio = (int) ((long) vez * CARTAS_NO_BARALHO % pendentes.size());
+        for (int i = 0; i < CARTAS_NO_BARALHO; i++) {
+            r.add(pendentes.get((inicio + i) % pendentes.size()));
+        }
+        return r;
+    }
+
+    private static Rodada jogar(List<PaperCard> deA, List<PaperCard> deB, long semente, long prazoMs) {
         MyRandom.setRandom(new Random(semente));
         final GameRules regras = new GameRules(GameType.Constructed);
         regras.setAppliedVariants(EnumSet.of(GameType.Constructed));
         final List<RegisteredPlayer> jogadores = List.of(
-                jogador(baralho(cartas), "Fumaca A", 0),
-                jogador(baralho(cartas), "Fumaca B", 1));
+                jogador(baralho(deA), "Fumaca A", 0),
+                jogador(baralho(deB), "Fumaca B", 1));
+        final List<PaperCard> cartas = new ArrayList<>(deA);
+        deB.stream().filter(pc -> !deA.contains(pc)).forEach(cartas::add);
         final Match partida = new Match(regras, jogadores, "MTGPRO fumaca");
         final Game jogo = partida.createGame();
         jogo.setNoGUIUser();
@@ -135,15 +171,13 @@ final class Fumaca {
         final ExecutorService exec = Executors.newSingleThreadExecutor(r -> new Thread(r, "fumaca"));
         final Future<?> f = exec.submit(() -> partida.startGame(jogo));
         Throwable excecao = null;
-        boolean estourou = false;
         try {
             f.get(Math.max(1L, prazoMs), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            estourou = true;
+            // A partida cortada nao e erro: o setGameOver abaixo faz a thread dela parar no proximo passo.
             f.cancel(true);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            estourou = true;
         } catch (ExecutionException e) {
             excecao = e.getCause() == null ? e : e.getCause();
             Falha.relatar("a partida de fumaca lancou excecao", excecao);
@@ -153,7 +187,7 @@ final class Fumaca {
         if (!jogo.isGameOver()) {
             jogo.setGameOver(GameEndReason.Draw);
         }
-        return new Rodada(jogo.getPhaseHandler().getTurn(), rastro.jogadas(), excecao, culpada, estourou);
+        return new Rodada(jogo.getPhaseHandler().getTurn(), rastro.jogadas(), excecao, culpada);
     }
 
     /**
