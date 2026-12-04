@@ -429,6 +429,81 @@ test('a orfa NAO pode virar o botao de seguir em frente', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Varias opcoes da MESMA carta numa pergunta de dialogo do Forge: escolher o
+// modo de um gatilho modal, votar, escolher a magica de um efeito. A ponte poe
+// a carta-fonte em objects de cada opcao (GuiPonte.opcaoDe), e o painel as
+// tirava esperando o clique na carta. Com a carta no campo nem orfa elas eram:
+// o gatilho do Felidar Retreat chegava sem botao nenhum no painel.
+// ---------------------------------------------------------------------------
+
+function dialogo(kind: string, options: ChoiceOption[]): ChoiceFrame {
+  return { ...pergunta(options), kind }
+}
+
+test('tres modos da mesma carta no campo viram tres botoes do painel', () => {
+  const CONNECTIONS = 51
+  const c = dialogo('pickOne', [
+    opcao(0, 'Sell Contraband: crie um Treasure e perca 1 de vida', [CONNECTIONS]),
+    opcao(1, 'Buy Information: compre um card e perca 2 de vida', [CONNECTIONS]),
+    opcao(2, 'Hire a Mercenary: crie um Shapeshifter 3/2 e perca 3 de vida', [CONNECTIONS]),
+  ])
+  const painel = opcoesDoPainel(c, null)
+  assert.deepEqual(painel.map((o) => o.index), [0, 1, 2], 'o clique na carta nao pode ser o unico gesto')
+  // Ja estao no painel: voltar tambem como orfa repetiria os tres botoes.
+  assert.deepEqual(opcoesSemCartaClicavel(c, null, zonas({ [CONNECTIONS]: 'Battlefield' })), [])
+})
+
+test('modos de carta fora de alcance aparecem uma vez so', () => {
+  // Magica modal na pilha: a carta nao e clicavel, e antes os modos voltavam
+  // como orfas. Agora vem pelo painel, e a lista de orfas nao os repete.
+  const FELIDAR = 52
+  const c = dialogo('pickOne', [
+    opcao(0, 'Crie uma ficha de Gato 2/2', [FELIDAR]),
+    opcao(1, 'Um marcador +1/+1 em cada criatura sua', [FELIDAR]),
+    opcao(2, 'Nenhum'),
+  ])
+  assert.deepEqual(opcoesDoPainel(c, null).map((o) => o.index), [0, 1, 2])
+  assert.deepEqual(opcoesSemCartaClicavel(c, null, zonas({ [FELIDAR]: 'Stack' })), [])
+})
+
+test('sim e nao sobre a mesma carta viram os dois botoes', () => {
+  const c = dialogo('confirm', [opcao(0, 'Sim', [60]), opcao(1, 'Não', [60])])
+  assert.deepEqual(opcoesDoPainel(c, null).map((o) => o.label), ['Sim', 'Não'])
+})
+
+test('mesma carta fora de pergunta de dialogo continua no clique da carta', () => {
+  const CATARACTS = 7
+  // Prioridade: as duas "Gerar mana" do Cataracts sao o menuzinho da carta.
+  // Virar botao faria a primeira delas tomar o lugar do OK (okOption).
+  const passar = opcao(0, 'Passar')
+  const prioridade = dialogo('priority', [
+    passar,
+    opcao(1, 'Gerar mana com Cascading Cataracts: {T}: Add {C}.', [CATARACTS]),
+    opcao(2, 'Gerar mana com Cascading Cataracts: {5}, {T}: Add five mana.', [CATARACTS]),
+  ])
+  assert.deepEqual(opcoesDoPainel(prioridade, passar), [])
+  // Ataque a dois planeswalkers do Forge, e o do motor MTGPRO (sem kind) a dois
+  // jogadores: o mesmo atacante em duas opcoes, e o gesto e o modo de combate.
+  const forge = dialogo('attack', [
+    opcao(0, 'Não atacar'),
+    opcao(1, 'Atacar Chandra com Goblin Guide', [30]),
+    opcao(2, 'Atacar Jace com Goblin Guide', [30]),
+  ])
+  assert.deepEqual(opcoesDoPainel(forge, null).map((o) => o.index), [0])
+  const mtgpro = pergunta([opcao(0, 'Não atacar'), opcao(1, 'Goblin Guide ataca P2', [30]), opcao(2, 'Goblin Guide ataca P3', [30])])
+  assert.deepEqual(opcoesDoPainel(mtgpro, null).map((o) => o.index), [0])
+})
+
+test('escolher entre cartas diferentes continua no clique da carta', () => {
+  // Uma opcao por carta (sacrificar, descartar): a carta acesa e o gesto.
+  const c = dialogo('pickOne', [opcao(0, 'Goblin Guide', [30]), opcao(1, 'Mogg Fanatic', [31])])
+  assert.deepEqual(opcoesDoPainel(c, null), [])
+  // Uma opcao so da carta tambem: "varias da mesma carta" pede pelo menos duas.
+  const umaSo = dialogo('pickOne', [opcao(0, 'Crie uma ficha de Gato 2/2', [52]), opcao(1, 'Nenhum')])
+  assert.deepEqual(opcoesDoPainel(umaSo, null).map((o) => o.index), [1])
+})
+
+// ---------------------------------------------------------------------------
 // Criterio estreitado: so DESENVOLVER segura o Auto-Pass. Achado jogando o
 // turno 11 — com Arbor Elf e Ezuri no campo, a guarda travava em toda main e
 // o botao virava inutil.

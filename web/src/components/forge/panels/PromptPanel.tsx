@@ -335,7 +335,8 @@ export function PromptPanel({
   // carta — menos quando a carta não está clicável em lugar nenhum. É o caso
   // da zona de comando: sem isto, "Conjurar <comandante>" não tinha gesto
   // nenhum na tela, e o comandante ficava injogável (medido jogando em
-  // 30/08/2026, mesa de 4). Elas voltam como botão.
+  // 30/08/2026, mesa de 4). Elas voltam como botão. Também voltam, já em
+  // `panelOptions`, os modos de uma mesma carta (`opcoesDoPainel`).
   const zonaDaCarta = (id: ObjectId): string | undefined => match.view?.cards.find((c) => c.id === id)?.zone
   const panelOptions: ChoiceOption[] = opcoesDoPainel(choice, passOption)
   /**

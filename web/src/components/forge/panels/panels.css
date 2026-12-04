@@ -280,6 +280,10 @@
 }
 
 .forgePrompt__optionBtn {
+  /* Item da lista não encolhe: quem cede é a lista, que rola. Encolhido até o
+     `min-height`, um rótulo de duas linhas (o texto de um modo, "{5}, {T}: Add
+     five mana…") vazava por cima do botão de baixo. */
+  flex: none;
   display: flex;
   align-items: baseline;
   gap: 8px;

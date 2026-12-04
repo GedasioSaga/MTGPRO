@@ -108,6 +108,40 @@ export function findConcedeOption(choice: ChoiceFrame | null): ChoiceOption | nu
 }
 
 /**
+ * `ChoiceFrame.kind` das perguntas de diálogo do Forge: `GuiPonte.escolherUm`
+ * (pickOne), `escolherVarios` (pickMany) e `confirm`. Nelas a carta em
+ * `objects` é a fonte da pergunta; na prioridade, no combate e no alvo ela é o
+ * gesto da mesa.
+ */
+const PERGUNTAS_DE_DIALOGO = new Set(['pickOne', 'pickMany', 'confirm'])
+
+/**
+ * Os índices das opções que são escolhas DENTRO de uma mesma carta: duas ou
+ * mais opções de uma pergunta de diálogo que apontam para a mesma carta, e só
+ * para ela.
+ *
+ * É o formato que a ponte manda para escolher o modo de um gatilho modal, votar
+ * (Expropriate) e escolher a mágica de um efeito: cada item é uma habilidade da
+ * mesma fonte, e `GuiPonte.opcaoDe` põe a fonte em `objects`. O painel tirava
+ * essas opções esperando o clique na carta, e com a carta no campo elas nem
+ * viravam órfãs: o gatilho do Felidar Retreat chegava sem botão nenhum, e o
+ * único gesto era clicar na carta para abrir o menuzinho de desempate.
+ *
+ * Fora das perguntas de diálogo a mesma carta em várias opções continua sendo
+ * gesto da mesa: as duas "Gerar mana" do Cataracts na prioridade (o menuzinho,
+ * e virar botão poria uma delas no lugar do OK) e o mesmo atacante contra dois
+ * defensores (o modo de combate). O motor MTGPRO não manda `kind`, e lá modo e
+ * confirmação já chegam sem carta.
+ */
+function indicesDaMesmaCarta(choice: ChoiceFrame): ReadonlySet<number> {
+  if (choice.kind === undefined || !PERGUNTAS_DE_DIALOGO.has(choice.kind)) return new Set()
+  const soDeUmaCarta = choice.options.filter((o) => o.objects.length === 1 && (o.players ?? []).length === 0)
+  const quantasPorCarta = new Map<ObjectId, number>()
+  for (const o of soDeUmaCarta) quantasPorCarta.set(o.objects[0], (quantasPorCarta.get(o.objects[0]) ?? 0) + 1)
+  return new Set(soDeUmaCarta.filter((o) => (quantasPorCarta.get(o.objects[0]) ?? 0) > 1).map((o) => o.index))
+}
+
+/**
  * As opções que o painel de prompt mostra como decisão de verdade.
  *
  * Fica aqui, e não dentro do componente, para poder ser testada sem montar a
@@ -119,7 +153,9 @@ export function findConcedeOption(choice: ChoiceFrame | null): ChoiceOption | nu
  *
  * Sai daqui tudo que já tem representação própria em outro lugar da tela:
  * opção que toca carta (realce na própria carta), passar (botão da direita),
- * propor empate e conceder (botões do dock, com canal próprio).
+ * propor empate e conceder (botões do dock, com canal próprio). A exceção são
+ * as várias opções da mesma carta numa pergunta de diálogo
+ * (`indicesDaMesmaCarta`): o modo é texto, e o clique na carta não diz qual.
  */
 export function opcoesDoPainel(
   choice: ChoiceFrame | null,
@@ -128,9 +164,10 @@ export function opcoesDoPainel(
   if (choice === null) return []
   const empate = findOfferDrawOption(choice)
   const concessao = findConcedeOption(choice)
+  const daMesmaCarta = indicesDaMesmaCarta(choice)
   return choice.options.filter(
     (o) =>
-      o.objects.length === 0 &&
+      (o.objects.length === 0 || daMesmaCarta.has(o.index)) &&
       o.index !== passOption?.index &&
       o.index !== empate?.index &&
       o.index !== concessao?.index,
@@ -372,10 +409,13 @@ export function opcoesSemCartaClicavel(
   if (choice === null) return []
   const empate = findOfferDrawOption(choice)
   const concessao = findConcedeOption(choice)
+  const daMesmaCarta = indicesDaMesmaCarta(choice)
   return choice.options.filter((o) => {
     if (o.objects.length === 0) return false
     if (o.index === passOption?.index) return false
     if (o.index === empate?.index || o.index === concessao?.index) return false
+    // Já são botão do painel (`opcoesDoPainel`); voltar como órfã repetiria.
+    if (daMesmaCarta.has(o.index)) return false
     // Basta UM objeto alcançável para o realce funcionar; a opção só fica
     // órfã quando nenhum dos objetos dela pode ser clicado.
     //
