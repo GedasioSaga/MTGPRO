@@ -6,7 +6,7 @@
 //! assim um campo novo em `CardDef` nunca é perdido por esquecimento de
 //! coluna. O schema evita sintaxe exclusiva do SQLite (além de
 //! AUTOINCREMENT) para poder migrar para PostgreSQL depois.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use mtg_core::{CardDatabase, CardDef, CardType, Color, ColorSet, FaceSet, ManaSymbol, Rarity};
@@ -209,6 +209,11 @@ pub struct CardBrief {
     pub summary: CardSummary,
     pub legalities: Option<String>,
     pub color_identity: Option<String>,
+    /// Layout impresso do Scryfall (`transform`, `adventure`, `split`...). É o
+    /// que diz à mesa que a carta tem outra face para mostrar. `None` em carta
+    /// curada em Lua, que não passou pelo importador. O catálogo guarda uma
+    /// imagem só por carta (a da frente), então não há imagem por face aqui.
+    pub layout: Option<String>,
 }
 
 /// Uma impressão: a mesma carta numa edição e arte específicas.
@@ -879,7 +884,7 @@ impl CardStore {
         // Um placeholder por nome — nenhum valor entra na SQL por concatenação.
         let placeholders = vec!["?"; names.len()].join(",");
         let sql = format!(
-            "SELECT {SUMMARY_COLUMNS}, legalities, color_identity FROM cards \
+            "SELECT {SUMMARY_COLUMNS}, {BRIEF_EXTRA_COLUMNS} FROM cards \
              WHERE name COLLATE NOCASE IN ({placeholders}) ORDER BY name"
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -917,7 +922,7 @@ impl CardStore {
         }
 
         let mut pela_faixa = self.conn.prepare(&format!(
-            "SELECT {SUMMARY_COLUMNS}, legalities, color_identity FROM cards \
+            "SELECT {SUMMARY_COLUMNS}, {BRIEF_EXTRA_COLUMNS} FROM cards \
              WHERE name >= ?1 AND name < ?2 ORDER BY name LIMIT 1"
         ))?;
         let mut sobra: Vec<&str> = Vec::new();
@@ -938,7 +943,7 @@ impl CardStore {
         let placeholders = vec!["?"; sobra.len()].join(",");
         let frente_sql = "substr(name, 1, instr(name, ' // ') - 1)";
         let mut pela_varredura = self.conn.prepare(&format!(
-            "SELECT {SUMMARY_COLUMNS}, legalities, color_identity FROM cards \
+            "SELECT {SUMMARY_COLUMNS}, {BRIEF_EXTRA_COLUMNS} FROM cards \
              WHERE instr(name, ' // ') > 0 AND {frente_sql} COLLATE NOCASE IN ({placeholders}) \
              ORDER BY name"
         ))?;
@@ -955,6 +960,75 @@ impl CardStore {
                 if resolvidos.insert(pedido.to_ascii_lowercase()) {
                     out.push(((*pedido).to_string(), carta.clone()));
                 }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Resolve por uma face que não é a da frente os nomes que nem
+    /// [`find_by_names`] nem [`find_by_front_faces`] acharam: `"Insectile
+    /// Aberration"` devolve `"Delver of Secrets // Insectile Aberration"`, e a
+    /// aventura `"Petty Theft"` devolve `"Brazen Borrower // Petty Theft"`. É o
+    /// nome que a mesa recebe quando a carta já transformou no campo, ou a
+    /// aventura saiu da mão oculta do oponente, sem a frente ter aparecido.
+    ///
+    /// Devolve `(nome pedido, carta)` na ordem dos pedidos, só para o que
+    /// achou. A comparação é a de [`find_by_front_faces`]: face inteira, caixa
+    /// ASCII ignorada, sem curinga. Duas cartas com a mesma face: fica a
+    /// primeira por nome.
+    ///
+    /// Face de trás não tem faixa de índice que a ache, então é varredura,
+    /// mas só da coluna `name` (que `idx_cards_name` cobre) e só quando ainda
+    /// sobrou pedido. A carta inteira vem depois, por nome exato.
+    ///
+    /// [`find_by_names`]: CardStore::find_by_names
+    /// [`find_by_front_faces`]: CardStore::find_by_front_faces
+    pub fn find_by_back_faces(&self, faces: &[String]) -> Result<Vec<(String, CardBrief)>, DbError> {
+        let pedidos: Vec<&str> = faces.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
+        if pedidos.is_empty() {
+            return Ok(Vec::new());
+        }
+        // `to_ascii_lowercase` é a dobra do `NOCASE` do SQLite, a mesma do
+        // lookup exato e do lookup pela frente.
+        let procuradas: HashSet<String> = pedidos.iter().map(|p| p.to_ascii_lowercase()).collect();
+
+        // Face procurada (em caixa baixa) -> nome inteiro da carta.
+        let mut carta_da_face: HashMap<String, String> = HashMap::new();
+        let mut por_nome = self
+            .conn
+            .prepare("SELECT name FROM cards WHERE instr(name, ' // ') > 0 ORDER BY name")?;
+        let nomes = por_nome.query_map([], |row| row.get::<_, String>(0))?;
+        for nome in nomes {
+            let nome = nome?;
+            // `skip(1)`: a frente é de `find_by_front_faces`.
+            for face in nome.split(SEPARADOR_DE_FACES).skip(1) {
+                let chave = face.to_ascii_lowercase();
+                if procuradas.contains(&chave) {
+                    carta_da_face.entry(chave).or_insert_with(|| nome.clone());
+                }
+            }
+        }
+        if carta_da_face.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Nome exato, como está no banco: comparação binária, que usa o índice.
+        let inteiras: HashSet<&str> = carta_da_face.values().map(String::as_str).collect();
+        let placeholders = vec!["?"; inteiras.len()].join(",");
+        let mut exatas = self.conn.prepare(&format!(
+            "SELECT {SUMMARY_COLUMNS}, {BRIEF_EXTRA_COLUMNS} FROM cards WHERE name IN ({placeholders})"
+        ))?;
+        let mut cartas: HashMap<String, CardBrief> = HashMap::new();
+        for carta in exatas.query_map(params_from_iter(inteiras.iter()), row_to_brief)? {
+            let carta = carta?;
+            cartas.insert(carta.summary.name.clone(), carta);
+        }
+
+        let mut out: Vec<(String, CardBrief)> = Vec::new();
+        for pedido in pedidos {
+            let carta = carta_da_face.get(&pedido.to_ascii_lowercase()).and_then(|nome| cartas.get(nome));
+            if let Some(carta) = carta {
+                out.push((pedido.to_string(), carta.clone()));
             }
         }
         Ok(out)
@@ -1387,13 +1461,18 @@ const SEPARADOR_DE_FACES: &str = " // ";
 /// com `X // `.
 const FIM_DA_FAIXA_DE_FACES: &str = " //!";
 
-/// Uma linha `SELECT {SUMMARY_COLUMNS}, legalities, color_identity` como
+/// Colunas de `CardBrief` depois de [`SUMMARY_COLUMNS`], na ordem que
+/// `row_to_brief` lê. Uma lista só para as consultas de lookup.
+const BRIEF_EXTRA_COLUMNS: &str = "legalities, color_identity, layout";
+
+/// Uma linha `SELECT {SUMMARY_COLUMNS}, {BRIEF_EXTRA_COLUMNS}` como
 /// `CardBrief`.
 fn row_to_brief(row: &rusqlite::Row<'_>) -> rusqlite::Result<CardBrief> {
     Ok(CardBrief {
         summary: row_to_summary(row)?,
         legalities: row.get(SUMMARY_COLUMN_COUNT)?,
         color_identity: row.get(SUMMARY_COLUMN_COUNT + 1)?,
+        layout: row.get(SUMMARY_COLUMN_COUNT + 2)?,
     })
 }
 
@@ -1894,6 +1973,81 @@ mod tests {
         ];
         assert!(store.find_by_front_faces(&pedidos).expect("lote").is_empty());
         assert!(store.find_by_front_faces(&[]).expect("lote vazio").is_empty());
+    }
+
+    #[test]
+    fn find_by_back_faces_acha_qualquer_face_depois_da_frente() {
+        let store = store_com_duas_faces();
+        let mut db = CardDatabase::new(vec![
+            land("Who // What // When // Where // Why"),
+            // Mesma face de trás em duas cartas: fica a primeira por nome.
+            land("Zeta // Ice"),
+        ]);
+        db.reindex();
+        store.seed_from(&db).expect("seed");
+
+        let pedidos = vec![
+            "agadeem, THE undercrypt".to_string(),
+            "Ice".to_string(),
+            // Face do meio de uma carta de cinco.
+            "When".to_string(),
+            "Why".to_string(),
+        ];
+        let achadas = store.find_by_back_faces(&pedidos).expect("lote");
+        let pares: Vec<(&str, &str)> =
+            achadas.iter().map(|(p, c)| (p.as_str(), c.summary.name.as_str())).collect();
+        assert_eq!(
+            pares,
+            vec![
+                ("agadeem, THE undercrypt", "Agadeem's Awakening // Agadeem, the Undercrypt"),
+                ("Ice", "Fire // Ice"),
+                ("When", "Who // What // When // Where // Why"),
+                ("Why", "Who // What // When // Where // Why"),
+            ]
+        );
+        // A carta vem completa, como no lookup exato.
+        assert_eq!(achadas[1].1.summary.oracle_text, "Fire // Ice entra no campo de batalha.");
+    }
+
+    #[test]
+    fn find_by_back_faces_nao_casa_frente_pedaco_nem_curinga() {
+        let store = store_com_duas_faces();
+        let pedidos = vec![
+            // A frente é de `find_by_front_faces`.
+            "Fire".to_string(),
+            "Agadeem's Awakening".to_string(),
+            // Pedaço da face de trás.
+            "Agadeem".to_string(),
+            "Ic".to_string(),
+            // Nome inteiro é do lookup exato.
+            "Fire // Ice".to_string(),
+            // Sem LIKE: `%` e `_` são letras, não curinga.
+            "I%".to_string(),
+            "Ic_".to_string(),
+            // Carta de uma face só não tem face de trás.
+            "Forest".to_string(),
+            String::new(),
+            "   ".to_string(),
+        ];
+        assert!(store.find_by_back_faces(&pedidos).expect("lote").is_empty());
+        assert!(store.find_by_back_faces(&[]).expect("lote vazio").is_empty());
+    }
+
+    /// O `layout` vai no `CardBrief`: é o que diz à mesa que a carta tem outra
+    /// face. Carta curada em Lua não tem layout, e isso não é erro.
+    #[test]
+    fn card_brief_traz_o_layout_do_importador() {
+        let store = CardStore::open_in_memory().expect("abrir banco em memória");
+        store.seed_from(&sample_db()).expect("seed");
+        let mut carta = imported(7, false);
+        carta.layout = Some("transform".to_string());
+        store.import_cards(&[carta]).expect("importar");
+
+        let pedidos = vec!["Synthetic 000007".to_string(), "Forest".to_string()];
+        let achadas = store.find_by_names(&pedidos).expect("lote");
+        let layouts: Vec<(&str, Option<&str>)> =
+            achadas.iter().map(|c| (c.summary.name.as_str(), c.layout.as_deref())).collect();
+        assert_eq!(layouts, vec![("Forest", None), ("Synthetic 000007", Some("transform"))]);
     }
 
     #[test]

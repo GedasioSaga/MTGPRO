@@ -249,12 +249,21 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
 }
 
 /// Quais motores o lobby pode oferecer. O do Forge é conferido a cada
-/// chamada (Java, jar e clone no disco, sem subir JVM): o usuário pode
-/// instalar o Java com o servidor no ar, e um cache diria "indisponível"
-/// até reiniciar. Em `spawn_blocking` porque procurar o Java percorre o
-/// `PATH` inteiro no sistema de arquivos.
+/// chamada (Java, jar e clone no disco): o usuário pode instalar o Java com
+/// o servidor no ar, e um cache diria "indisponível" até reiniciar.
+///
+/// O lobby do Duelo chama esta rota ao abrir, e é aqui que a JVM reserva do
+/// Forge começa a subir (`forge::reserva`): o clique em Iniciar vem segundos
+/// depois e leva a JVM já pronta, ou quase.
 async fn engines() -> Json<EnginesResponse> {
-    let forge = tokio::task::spawn_blocking(forge::estado_do_motor).await.unwrap_or_else(|err| {
+    motores(forge::estado_do_motor_e_reserva).await
+}
+
+/// A resposta de `GET /api/engines` com o estado do Forge dado por
+/// `estado_do_forge`. Em `spawn_blocking` porque procurar o Java percorre o
+/// `PATH` inteiro no sistema de arquivos.
+async fn motores(estado_do_forge: fn() -> EngineStatus) -> Json<EnginesResponse> {
+    let forge = tokio::task::spawn_blocking(estado_do_forge).await.unwrap_or_else(|err| {
         EngineStatus {
             ok: false,
             motivo: Some(format!("falha ao conferir o motor do Forge: {err}")),
@@ -390,30 +399,39 @@ struct LookupResponse {
 /// Nome que não casa inteiro tenta a face da frente (`find_by_front_faces`):
 /// `"Agadeem's Awakening"`, como o `.dck` do Forge escreve, volta em `items`
 /// como a carta inteira `"Agadeem's Awakening // Agadeem, the Undercrypt"` e
-/// sai de `missing`. Quem chamou liga o pedido à carta pela frente do nome.
+/// sai de `missing`. O que ainda sobra tenta as outras faces
+/// (`find_by_back_faces`): `"Insectile Aberration"`, que a mesa recebe da
+/// carta já transformada, volta como `"Delver of Secrets // Insectile
+/// Aberration"`. Quem chamou liga o pedido à carta pelas faces do nome.
 async fn lookup_cards(
     State(state): State<Arc<CatalogState>>,
     Json(body): Json<LookupBody>,
 ) -> Result<Json<LookupResponse>, ApiFailure> {
     let pedidos = normalize_lookup_names(body.names)?;
     let consulta = pedidos.clone();
-    let (items, pela_frente) = blocking_query(state, move |store| {
+    let (items, por_face) = blocking_query(state, move |store| {
         let mut items = store.find_by_names(&consulta)?;
         let exatos: HashSet<String> = items.iter().map(|c| c.summary.name.to_lowercase()).collect();
         let sobra: Vec<String> = consulta.into_iter().filter(|n| !exatos.contains(&n.to_lowercase())).collect();
-        let pares = store.find_by_front_faces(&sobra)?;
-        let mut pela_frente: HashSet<String> = HashSet::new();
+        let pela_frente = store.find_by_front_faces(&sobra)?;
+        let resolvidos_pela_frente: HashSet<String> =
+            pela_frente.iter().map(|(pedido, _)| pedido.to_lowercase()).collect();
+        let sobra: Vec<String> =
+            sobra.into_iter().filter(|n| !resolvidos_pela_frente.contains(&n.to_lowercase())).collect();
+        let por_tras = store.find_by_back_faces(&sobra)?;
+
+        let mut por_face: HashSet<String> = HashSet::new();
         let mut ja_na_lista = exatos;
-        for (pedido, carta) in pares {
-            pela_frente.insert(pedido.to_lowercase());
-            // Duas grafias da mesma frente trazem a mesma carta uma vez só.
+        for (pedido, carta) in pela_frente.into_iter().chain(por_tras) {
+            por_face.insert(pedido.to_lowercase());
+            // Duas faces (ou grafias) da mesma carta trazem a carta uma vez só.
             if ja_na_lista.insert(carta.summary.name.to_lowercase()) {
                 items.push(carta);
             }
         }
         // A ordem alfabética que o lookup exato já devolvia.
         items.sort_by(|a, b| a.summary.name.cmp(&b.summary.name));
-        Ok((items, pela_frente))
+        Ok((items, por_face))
     })
     .await?;
 
@@ -423,7 +441,7 @@ async fn lookup_cards(
         .into_iter()
         .filter(|n| {
             let chave = n.to_lowercase();
-            !achados.contains(&chave) && !pela_frente.contains(&chave)
+            !achados.contains(&chave) && !por_face.contains(&chave)
         })
         .collect();
     Ok(Json(LookupResponse { items, missing }))
@@ -2247,6 +2265,108 @@ mod tests {
         assert!(matches!(normalize_lookup_names(longo), Err(ApiFailure::BadRequest(_))));
     }
 
+    /// Carta do catálogo amplo com o `layout` do Scryfall — o que o lookup
+    /// lê da linha. Só nome e layout importam aqui.
+    fn importada(oracle_id: &str, nome: &str, layout: &str) -> mtg_db::ImportedCard {
+        let mut type_line = mtg_core::TypeLine::default();
+        type_line.types.push(CardType::Creature);
+        let def = CardDef {
+            id: CardDefId(0),
+            name: nome.to_string(),
+            mana_cost: mtg_core::ManaCost::FREE,
+            type_line,
+            color_override: None,
+            power: Some(1),
+            toughness: Some(1),
+            loyalty: None,
+            abilities: Vec::new(),
+            spell_effect: None,
+            spell_targets: Vec::new(),
+            oracle_text: String::new(),
+            flavor_text: None,
+            rarity: mtg_core::Rarity::Common,
+            set_code: "TST".to_string(),
+            collector_number: "1".to_string(),
+            artist: None,
+            art_key: None,
+        };
+        mtg_db::ImportedCard {
+            oracle_id: oracle_id.to_string(),
+            def,
+            playable: false,
+            unsupported_reason: None,
+            unsupported_pattern: None,
+            image_art_crop: Some(format!("https://img.example/{oracle_id}/crop.jpg")),
+            image_normal: Some(format!("https://img.example/{oracle_id}/normal.jpg")),
+            legalities: None,
+            color_identity: None,
+            keywords: None,
+            layout: Some(layout.to_string()),
+            faces: None,
+            behavior_source: None,
+            forge_recusa: None,
+            mana_cost_cru: None,
+            mana_value_cru: None,
+        }
+    }
+
+    /// Achado IMG-FACE-SERVIDOR: o nome da face de trás ("Insectile
+    /// Aberration", a aventura "Petty Theft") chega sozinho à mesa quando a
+    /// frente nunca apareceu (reconexão, aventura conjurada da mão oculta,
+    /// carta transformada no campo). O lookup devolvia esse nome em
+    /// `missing`, e a mesa caía no Scryfall nome a nome. Sem `layout` no
+    /// item, a mesa também não sabe que a carta transforma.
+    #[tokio::test]
+    async fn lookup_acha_a_carta_pela_face_de_tras_e_diz_o_layout() {
+        let store = CardStore::open_in_memory().expect("banco em memória");
+        store
+            .import_cards(&[
+                importada("o-delver", "Delver of Secrets // Insectile Aberration", "transform"),
+                importada("o-borrower", "Brazen Borrower // Petty Theft", "adventure"),
+                importada("o-forest", "Forest", "normal"),
+            ])
+            .expect("importar");
+        let state = Arc::new(CatalogState {
+            store: Some(CatalogPool::new(store, Vec::new())),
+            curated: Arc::new(CardDatabase::new(Vec::new())),
+        });
+
+        let pedido = LookupBody {
+            names: vec![
+                "Insectile Aberration".to_string(),
+                // Caixa diferente, como no lookup pela frente.
+                "petty theft".to_string(),
+                "Forest".to_string(),
+                // Pedaço do nome da face não é a face.
+                "Aberration".to_string(),
+            ],
+        };
+        let Json(resposta) = lookup_cards(State(state), Json(pedido)).await.expect("lookup");
+
+        let nomes: Vec<&str> = resposta.items.iter().map(|c| c.summary.name.as_str()).collect();
+        assert_eq!(
+            nomes,
+            vec![
+                "Brazen Borrower // Petty Theft",
+                "Delver of Secrets // Insectile Aberration",
+                "Forest",
+            ],
+            "a face de trás devia trazer a carta inteira"
+        );
+        assert_eq!(resposta.missing, vec!["Aberration".to_string()]);
+
+        // O layout vai no JSON que a mesa lê: é ele que diz que a carta tem
+        // outra face impressa para mostrar.
+        let json = serde_json::to_value(&resposta).expect("resposta serializa");
+        let layouts: Vec<Option<&str>> = json["items"]
+            .as_array()
+            .expect("items é lista")
+            .iter()
+            .map(|item| item["layout"].as_str())
+            .collect();
+        assert_eq!(layouts, vec![Some("adventure"), Some("transform"), Some("normal")]);
+    }
+
     #[test]
     fn malformed_numbers_are_rejected_not_ignored() {
         let mut p = params();
@@ -2618,12 +2738,13 @@ mod tests {
         assert!(desconhecido.is_err_and(|e| e.contains("xmage")));
     }
 
-    /// `GET /api/engines` responde sem subir JVM, e o MTGPRO está sempre
-    /// pronto. O estado do Forge depende da máquina (Java, jar, clone), então
-    /// aqui só se confere a forma: `ok` falso sempre vem com motivo.
+    /// A forma de `GET /api/engines`: o MTGPRO está sempre pronto. O estado
+    /// do Forge depende da máquina (Java, jar, clone), então aqui só se
+    /// confere a forma: `ok` falso sempre vem com motivo. Com o estado sem
+    /// reserva, para o teste nunca subir JVM numa máquina que tem o Forge.
     #[tokio::test]
     async fn engines_responde_os_dois_motores() {
-        let Json(resposta) = engines().await;
+        let Json(resposta) = motores(forge::estado_do_motor).await;
         let json = serde_json::to_value(&resposta).unwrap();
         assert_eq!(json["mtgpro"], serde_json::json!({ "ok": true }));
         let forge = &json["forge"];
