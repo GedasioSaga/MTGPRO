@@ -4,6 +4,7 @@ import forge.game.card.CardView;
 import forge.game.zone.ZoneType;
 import forge.util.Localizer;
 import mtgpro.ponte.modelo.Divisao;
+import mtgpro.ponte.modelo.Opcao;
 import mtgpro.ponte.modelo.Ordem;
 import mtgpro.ponte.modelo.Quadro;
 import org.testng.annotations.BeforeMethod;
@@ -350,6 +351,35 @@ public class PerguntasRicasTest {
         assertTrue(ask.max() >= 999, "teto " + ask.max());
         mesa("{\"type\":\"answer\",\"seq\":" + ask.seq() + ",\"index\":0}");
         assertEquals(r.get(ESPERA_S, TimeUnit.SECONDS), Integer.valueOf(0));
+    }
+
+    /**
+     * Faixa com negativo nao vai no min/max do ask (u32 no servidor) e a mesa nao abre o campo
+     * numerico: so os botoes valem. Cortar nos 21 primeiros deixava -9..30 inalcancaveis; a faixa
+     * estreita em blocos e todo valor continua alcancavel.
+     */
+    @Test
+    public void numeroComFaixaNegativaEstreitaEmBlocosAteOValor() throws Exception {
+        final CompletableFuture<Integer> r = emOutraThread(() -> ricas.numero("Choose X", -30, 30));
+        final Quadro.Ask faixa = (Quadro.Ask) quadro(0);
+        assertEquals(faixa.kind(), "number");
+        assertNull(faixa.min(), "negativo nao vai no fio");
+        assertTrue(faixa.options().size() <= GuiPonte.NUMEROS_POR_PERGUNTA);
+        assertEquals(faixa.options().get(0).label(), "-30 a -27");
+        final Opcao ultimo = faixa.options().get(faixa.options().size() - 1);
+        assertEquals(ultimo.label(), "30 a 30", "o topo da faixa continua alcancavel");
+        int bloco = -1;
+        for (Opcao o : faixa.options()) {
+            if (o.label().equals("22 a 25")) {
+                bloco = o.index();
+            }
+        }
+        assertTrue(bloco >= 0, "sem o bloco de 25: " + faixa.options());
+        mesa("{\"type\":\"answer\",\"seq\":" + faixa.seq() + ",\"index\":" + bloco + "}");
+        final Quadro.Ask valor = (Quadro.Ask) quadro(1);
+        assertEquals(valor.options().get(0).label(), "22");
+        mesa("{\"type\":\"answer\",\"seq\":" + valor.seq() + ",\"index\":3}");
+        assertEquals(r.get(ESPERA_S, TimeUnit.SECONDS), Integer.valueOf(25));
     }
 
     @Test

@@ -170,25 +170,67 @@ final class PerguntasRicas {
      */
     int numero(String texto, int min, int max) {
         final int teto = max == Integer.MAX_VALUE ? (int) Math.min((long) min + TETO_SEM_MAXIMO, Integer.MAX_VALUE) : max;
+        cobertura.traduziu("numero");
+        if (min < 0) {
+            return numeroEmBlocos(Textos.traduzir(texto), min, teto);
+        }
         final List<Opcao> opcoes = new ArrayList<>();
         for (long v = min; v <= teto && opcoes.size() < GuiPonte.NUMEROS_POR_PERGUNTA; v++) {
             opcoes.add(Opcao.simples(opcoes.size(), String.valueOf(v)));
         }
-        cobertura.traduziu("numero");
         antesDePerguntar.run();
-        // O min/max do fio e u32 no servidor: numero negativo derrubaria o quadro. Faixa com
-        // negativo (rara) fica so nos botoes.
-        final boolean comFaixa = min >= 0;
-        final Perguntas.Aberta a = comFaixa
-                ? perguntas.abrirComFaixa(assento, Textos.traduzir(texto), "number", opcoes, PADRAO, min, teto,
-                        Perguntas.Forma.NUMERO)
-                : perguntas.abrir(assento, Textos.traduzir(texto), "number", opcoes, PADRAO);
+        final Perguntas.Aberta a = perguntas.abrirComFaixa(assento, Textos.traduzir(texto), "number", opcoes, PADRAO,
+                min, teto, Perguntas.Forma.NUMERO);
         try {
             final Comando r = a.esperar(acabou);
             return r instanceof Comando.Resposta resp ? min + resp.indice() : min;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return min;
+        } finally {
+            a.fechar();
+        }
+    }
+
+    /**
+     * Faixa com negativo: o min/max do ask e u32 no servidor (negativo vira "sem faixa"), entao a
+     * mesa nao abre o campo numerico e so os botoes valem. Estreita em blocos ate caber numa
+     * pergunta de botoes (secao 6.3), para todo valor da faixa continuar alcancavel.
+     */
+    private int numeroEmBlocos(String titulo, int min, int max) {
+        final int n = GuiPonte.NUMEROS_POR_PERGUNTA;
+        long lo = min;
+        long hi = max;
+        while (hi - lo + 1 > n && !acabou.getAsBoolean()) {
+            final long bloco = (hi - lo + 1 + n - 2) / (n - 1);
+            final List<long[]> faixas = new ArrayList<>();
+            final List<Opcao> opcoes = new ArrayList<>();
+            for (long a = lo; a <= hi; a += bloco) {
+                final long b = Math.min(hi, a + bloco - 1);
+                faixas.add(new long[] {a, b});
+                opcoes.add(Opcao.simples(opcoes.size(), a + " a " + b));
+            }
+            final long[] escolhida = faixas.get(perguntarBotoes(titulo + " (faixa)", opcoes));
+            lo = escolhida[0];
+            hi = escolhida[1];
+        }
+        final List<Opcao> opcoes = new ArrayList<>();
+        for (long v = lo; v <= hi && opcoes.size() < n; v++) {
+            opcoes.add(Opcao.simples(opcoes.size(), String.valueOf(v)));
+        }
+        return (int) (lo + perguntarBotoes(titulo, opcoes));
+    }
+
+    /** Uma pergunta {@code number} so de botoes; o padrao (prazo, partida no fim) e a primeira. */
+    private int perguntarBotoes(String titulo, List<Opcao> opcoes) {
+        antesDePerguntar.run();
+        final Perguntas.Aberta a = perguntas.abrir(assento, titulo, "number", opcoes, PADRAO);
+        try {
+            final Comando r = a.esperar(acabou);
+            return r instanceof Comando.Resposta resp ? resp.indice() : PADRAO;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return PADRAO;
         } finally {
             a.fechar();
         }
