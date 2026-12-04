@@ -64,7 +64,7 @@ export interface CartaCatalogo {
 /** Prefixo da chave da carta fora do catálogo: não colide com `oracle_id` nem com nome de carta curada. */
 const PREFIXO_FORA_DO_CATALOGO = 'fora-do-catalogo:'
 
-/** O motivo que aparece onde a tela já explica carta sem regras. */
+/** O motivo no `title` do selo "fora do catálogo" da lista do deck. */
 export const MOTIVO_FORA_DO_CATALOGO = 'fora do catálogo: o MTGPRO ainda não conhece esta carta'
 
 /**
@@ -540,25 +540,6 @@ export function identidadeDoBaralho(baralho: Baralho): string[] {
   acumular(baralho.principal)
   if (baralho.comandante !== null) acumular([baralho.comandante])
   return ORDEM_WUBRG.filter((letra) => letras.has(letra))
-}
-
-/**
- * Quantas cartas do deck o motor sabe jogar. É o indicador da casa: separa
- * "deck legal" de "deck que roda aqui", e sem ele o jogador monta uma lista
- * bonita que trava na primeira partida.
- */
-export function contagemJogavel(baralho: Baralho): { jogaveis: number; total: number } {
-  let jogaveis = 0
-  let total = 0
-  const contar = (entradas: readonly EntradaDeck[]): void => {
-    for (const entrada of entradas) {
-      total += entrada.quantidade
-      if (entrada.carta.playable) jogaveis += entrada.quantidade
-    }
-  }
-  contar(baralho.principal)
-  if (baralho.comandante !== null) contar([baralho.comandante])
-  return { jogaveis, total }
 }
 
 /** Custo médio das cartas que não são terreno — o número que a curva resume. */

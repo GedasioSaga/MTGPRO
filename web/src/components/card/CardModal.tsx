@@ -272,25 +272,6 @@ export function CardModal({
               </p>
             ) : null}
 
-            {summary.playable ? (
-              <div className="ficha__estado">
-                <Pilula tom="sucesso" ponto>
-                  Jogável
-                </Pilula>
-                <p className="ficha__estado-texto">
-                  O compilador traduziu o texto para regras que o motor executa.
-                </p>
-              </div>
-            ) : (
-              <div className="ficha__estado">
-                <Pilula ponto>Sem regras</Pilula>
-                <p className="ficha__estado-texto">
-                  Motivo: {summary.unsupportedReason ?? 'texto não compilado'}. A carta existe no
-                  catálogo, mas fica fora de qualquer deck.
-                </p>
-              </div>
-            )}
-
             <Secao titulo="Legalidade por formato">
               {erro !== null ? (
                 <p className="ficha__nota ficha__nota--erro">Não deu para consultar: {erro}</p>

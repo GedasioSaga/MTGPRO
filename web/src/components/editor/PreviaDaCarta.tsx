@@ -231,33 +231,23 @@ function TextoDaCarta({ carta }: { carta: CartaDaPrevia }): ReactElement {
         </p>
       ) : null}
 
-      <footer className="editor-previa__rodape">
-        <div className="editor-previa__estado">
-          {carta.playable ? (
-            <Pilula tom="sucesso" ponto>
-              Jogável
-            </Pilula>
-          ) : (
-            <Pilula ponto>Sem regras</Pilula>
-          )}
-          {acabamento.estilo !== null ? (
-            <Pilula className="foil-gatilho editor-previa__acabamento">
-              <AmostraDeFoil acabamento={carta.acabamento} />
-              {acabamento.rotulo}
-            </Pilula>
-          ) : null}
-          {pt !== null ? (
-            <span className="mod-numero editor-previa__pt" aria-label={`Poder e resistência ${pt}`}>
-              {pt}
-            </span>
-          ) : null}
-        </div>
-        {carta.playable ? null : (
-          <p className="editor-previa__motivo">
-            Motivo: {carta.unsupportedReason ?? 'texto não compilado'}
-          </p>
-        )}
-      </footer>
+      {acabamento.estilo !== null || pt !== null ? (
+        <footer className="editor-previa__rodape">
+          <div className="editor-previa__estado">
+            {acabamento.estilo !== null ? (
+              <Pilula className="foil-gatilho editor-previa__acabamento">
+                <AmostraDeFoil acabamento={carta.acabamento} />
+                {acabamento.rotulo}
+              </Pilula>
+            ) : null}
+            {pt !== null ? (
+              <span className="mod-numero editor-previa__pt" aria-label={`Poder e resistência ${pt}`}>
+                {pt}
+              </span>
+            ) : null}
+          </div>
+        </footer>
+      ) : null}
     </div>
   )
 }

@@ -5,7 +5,6 @@ import type { Baralho } from './deckModel'
 import {
   TIPOS_CONTADOS,
   TOPO_DA_CURVA,
-  contagemJogavel,
   contagemPorTipo,
   curvaDeMana,
   custoMedio,
@@ -13,7 +12,7 @@ import {
   tamanhoDoDeck,
 } from './deckModel'
 import type { RegrasDoFormato, Violacao } from './deckValidation'
-import { cartasForaDoCatalogo, cartasSemRegras } from './deckValidation'
+import { cartasForaDoCatalogo } from './deckValidation'
 import { fracaoDaBarra, fracaoDoMedidor } from './editorVisual'
 
 /** Quantos nomes fora do catálogo o aviso cita antes do "e mais N". */
@@ -64,8 +63,6 @@ export function PainelDeAnalise({
   const maior = Math.max(1, ...curva.map((c) => c.total))
   const tipos = contagemPorTipo(baralho.principal)
   const identidade = identidadeDoBaralho(baralho)
-  const { jogaveis, total } = contagemJogavel(baralho)
-  const semRegras = cartasSemRegras(baralho)
   const foraDoCatalogo = cartasForaDoCatalogo(baralho)
   const media = custoMedio(baralho.principal)
 
@@ -190,29 +187,6 @@ export function PainelDeAnalise({
             </span>
           ) : null}
         </div>
-
-        <h3 className="editor-secao-titulo">O motor sabe jogar</h3>
-        <p className="editor-analise__frase">
-          <strong
-            className={clsx(
-              'mod-numero',
-              jogaveis === total ? 'editor-tom-sucesso' : 'editor-tom-aviso',
-            )}
-          >
-            {jogaveis}
-          </strong>{' '}
-          de {total} cartas
-        </p>
-        {semRegras.length > 0 ? (
-          <ul className="editor-lista-aviso">
-            {semRegras.slice(0, 8).map((entrada) => (
-              <li key={entrada.carta.chave} title={entrada.carta.unsupportedReason ?? ''}>
-                {entrada.carta.nome} — {entrada.carta.unsupportedReason ?? 'texto não compilado'}
-              </li>
-            ))}
-            {semRegras.length > 8 ? <li>… e mais {semRegras.length - 8}</li> : null}
-          </ul>
-        ) : null}
 
         <h3 className="editor-secao-titulo">{regras.nome}</h3>
         {outrasViolacoes.length > 0 ? (

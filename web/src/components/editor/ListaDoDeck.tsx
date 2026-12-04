@@ -434,16 +434,12 @@ function Linha({
               para o nome dele; o nome inteiro está no `title` e no rótulo. */}
           <AmostraDeFoil acabamento={entrada.acabamento} />
           {carta.foraDoCatalogo === true ? (
-            // Escrito, não só o ⚠: é carta que nem imagem tem, e o jogador
-            // precisa saber que é o catálogo que não a conhece, não o motor.
+            // Escrito, não só um ícone: é carta que nem imagem tem, e o jogador
+            // precisa saber que é o catálogo que não a conhece.
             <span className="editor-nome__fora" title={MOTIVO_FORA_DO_CATALOGO}>
               fora do catálogo
             </span>
-          ) : carta.playable ? null : (
-            <span className="editor-nome__aviso" title={carta.unsupportedReason ?? 'sem regras'}>
-              ⚠
-            </span>
-          )}
+          ) : null}
           {/*
             O nome SEMPRE foi o botão que abre a galeria de impressões, e nada
             na tela dizia isso — um critic de contexto fresco comparou o editor

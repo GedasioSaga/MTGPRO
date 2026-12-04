@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
-import { Botao, Seletor } from '../../design/moderno'
-import type { OpcaoSeletor } from '../../design/moderno'
+import { Botao } from '../../design/moderno'
 import { fetchCardPage, fetchCatalogStats } from '../../net/api'
 import type { CardSummary, CatalogStats } from '../../net/api'
 import type { CardView, ColorSet } from '../../types/protocol'
@@ -14,15 +13,6 @@ import './cardBrowser.css'
 const PAGE_SIZE = 24
 /** Espera entre a última tecla e a busca — evita uma requisição por letra. */
 const DEBOUNCE_MS = 260
-
-/** Filtro de jogabilidade. `all` não manda o campo e o servidor não filtra. */
-type PlayableFilter = 'all' | 'yes' | 'no'
-
-const OPCOES_JOGABILIDADE: readonly OpcaoSeletor<PlayableFilter>[] = [
-  { valor: 'all', rotulo: 'Todas' },
-  { valor: 'yes', rotulo: 'Jogáveis' },
-  { valor: 'no', rotulo: 'Não jogáveis' },
-]
 
 /**
  * Letra WUBRG na ordem em que o bit aparece em `ColorSet` — o índice aqui É o
@@ -112,7 +102,6 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
   const [text, setText] = useState('')
   const [debounced, setDebounced] = useState('')
   const [colors, setColors] = useState<readonly string[]>([])
-  const [playable, setPlayable] = useState<PlayableFilter>('all')
   const [offset, setOffset] = useState(0)
 
   const [items, setItems] = useState<readonly CardSummary[]>([])
@@ -135,7 +124,7 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
   // "nenhum resultado" numa busca que tem resultados de sobra.
   useEffect(() => {
     setOffset(0)
-  }, [debounced, colors, playable])
+  }, [debounced, colors])
 
   useEffect(() => {
     if (!open) return
@@ -145,7 +134,6 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
       {
         text: debounced,
         colors,
-        playable: playable === 'all' ? undefined : playable === 'yes',
         limit: PAGE_SIZE,
         offset,
       },
@@ -166,7 +154,7 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [open, debounced, colors, playable, offset])
+  }, [open, debounced, colors, offset])
 
   useEffect(() => {
     if (!open) return
@@ -230,7 +218,7 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
         <p className="catalogo__stats" data-testid="catalog-stats">
           {stats === null
             ? 'consultando o catálogo…'
-            : `${stats.total.toLocaleString('pt-BR')} cartas no banco · ${stats.playable.toLocaleString('pt-BR')} jogáveis`}
+            : `${stats.total.toLocaleString('pt-BR')} cartas no banco`}
         </p>
 
         <Botao onClick={onClose} className="catalogo__voltar">
@@ -281,17 +269,6 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
           </div>
         </div>
 
-        <div className="catalogo__grupo">
-          <span className="catalogo__rotulo">Jogabilidade</span>
-          <Seletor
-            rotulo="Jogabilidade"
-            opcoes={OPCOES_JOGABILIDADE}
-            valor={playable}
-            onEscolher={setPlayable}
-            compacto
-          />
-        </div>
-
         <p className="catalogo__contagem" data-testid="catalog-result-count">
           {loading ? 'buscando…' : `${total.toLocaleString('pt-BR')} resultado(s)`}
         </p>
@@ -328,16 +305,6 @@ export function CardBrowser({ open, onClose }: CardBrowserProps): ReactElement |
                       <SimboloDeColecao setCode={source.setCode} raridade={source.rarity} decorativo />
                       {source.setCode.toUpperCase()} · {source.rarity}
                     </span>
-                    {source.playable ? (
-                      <span className="catalogo__jogavel">jogável</span>
-                    ) : (
-                      <span
-                        className="catalogo__semRegras"
-                        title={source.unsupportedReason ?? 'texto não compilado'}
-                      >
-                        sem regras: {source.unsupportedReason ?? 'não compilada'}
-                      </span>
-                    )}
                   </figcaption>
                 </figure>
               )

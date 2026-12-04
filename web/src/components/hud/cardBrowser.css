@@ -250,19 +250,6 @@
   color: var(--mod-texto-apoio);
 }
 
-.catalogo__jogavel {
-  font-size: 12px;
-  color: var(--mod-sucesso-texto);
-}
-
-.catalogo__semRegras {
-  font-size: 12px;
-  color: var(--mod-texto-apoio);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ---------------------------------------------------------------------- */
 /* Paginação.                                                               */
 /* ---------------------------------------------------------------------- */

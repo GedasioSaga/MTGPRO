@@ -16,7 +16,6 @@ import { fetchCatalogStats, fetchDecks, fetchFormats } from '../../net/api'
 
 interface Estado {
   cartas: number
-  jogaveis: number
   baralhos: number
   formatos: number
 }
@@ -38,7 +37,6 @@ export function MenuStatus(): ReactElement {
           tipo: 'no-ar',
           estado: {
             cartas: stats.total,
-            jogaveis: stats.playable,
             baralhos: decks.length,
             formatos: formats.length,
           },
@@ -66,14 +64,12 @@ export function MenuStatus(): ReactElement {
     )
   }
 
-  const { cartas, jogaveis, baralhos, formatos } = fase.estado
-  const pct = cartas > 0 ? Math.round((jogaveis / cartas) * 100) : 0
+  const { cartas, baralhos, formatos } = fase.estado
 
   return (
     <span className="menu-rodape__status">
       <span className="menu-rodape__ponto" aria-hidden="true" />
       <Dado valor={cartas.toLocaleString('pt-BR')} rotulo="cartas" />
-      <Dado valor={jogaveis.toLocaleString('pt-BR')} rotulo={`jogáveis (${pct}%)`} />
       <Dado valor={String(baralhos)} rotulo={baralhos === 1 ? 'baralho' : 'baralhos'} />
       <Dado valor={String(formatos)} rotulo={formatos === 1 ? 'formato' : 'formatos'} />
     </span>

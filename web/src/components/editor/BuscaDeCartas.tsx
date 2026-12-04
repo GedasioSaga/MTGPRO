@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import type { CSSProperties, MouseEvent, ReactElement } from 'react'
 import type { Transition } from 'motion/react'
 import { fetchCardPage } from '../../net/api'
-import type { CardSearch, CardSummary, ColorMode } from '../../net/api'
+import type { CardSummary, ColorMode } from '../../net/api'
 import { Seletor, estiloCascata, useMovimentoReduzido } from '../../design/moderno'
 import type { OpcaoSeletor } from '../../design/moderno'
 import type { CardView } from '../../types/protocol'
@@ -25,7 +25,8 @@ import {
   lerVista,
 } from './modoDoCatalogo'
 import type { ModoDoCatalogo, VistaDoCatalogo, ZoomDoCatalogo } from './modoDoCatalogo'
-import { LIMITE_DOS_BASICOS, LINHA_DOS_BASICOS, filtrarBasicos } from './terrenosBasicos'
+import { filtrarBasicos } from './terrenosBasicos'
+import { buscaDoCatalogo } from './buscaDoCatalogo'
 
 /**
  * Resultados por página. Trinta linhas de texto cabem numa coluna de 1080px de
@@ -35,14 +36,6 @@ import { LIMITE_DOS_BASICOS, LINHA_DOS_BASICOS, filtrarBasicos } from './terreno
 const POR_PAGINA = 30
 /** Espera entre a última tecla e a busca — evita uma requisição por letra. */
 const ESPERA_MS = 260
-
-type FiltroJogavel = 'todas' | 'sim' | 'nao'
-
-const ABAS_JOGAVEL: readonly OpcaoSeletor<FiltroJogavel>[] = [
-  { valor: 'todas', rotulo: 'Todas' },
-  { valor: 'sim', rotulo: 'Jogáveis' },
-  { valor: 'nao', rotulo: 'Sem regras' },
-]
 
 /**
  * Os tipos que `GET /api/cards` aceita em `type=`, na grafia que ela espera.
@@ -116,8 +109,8 @@ export interface BuscaDeCartasProps {
 /**
  * O lado esquerdo do editor: achar a carta e mandá-la para o baralho.
  *
- * A busca é a mesma de `CardBrowser` — `GET /api/cards`, com texto, cor e
- * jogabilidade —, e é de propósito que a apresentação seja outra: aqui o
+ * A busca é a mesma de `CardBrowser` — `GET /api/cards`, com texto e cor —,
+ * e é de propósito que a apresentação seja outra: aqui o
  * jogador percorre dezenas de candidatas por minuto, e uma grade de arte
  * mostraria seis por vez. A referência é a coleção do MTGO, que é uma tabela.
  */
@@ -136,7 +129,6 @@ export function BuscaDeCartas({
   const [texto, setTexto] = useState('')
   const [comAtraso, setComAtraso] = useState('')
   const [cores, setCores] = useState<readonly string[]>([])
-  const [jogavel, setJogavel] = useState<FiltroJogavel>('sim')
   const [offset, setOffset] = useState(0)
 
   const [tipos, setTipos] = useState<readonly string[]>([])
@@ -255,39 +247,27 @@ export function BuscaDeCartas({
   // "nenhum resultado" numa busca cheia de resultados.
   useEffect(() => {
     setOffset(0)
-  }, [comAtraso, cores, jogavel, tipos, soBasicos, custo, colecaoComAtraso, modoCor, oraculoComAtraso, subtipoComAtraso, raridade])
+  }, [comAtraso, cores, tipos, soBasicos, custo, colecaoComAtraso, modoCor, oraculoComAtraso, subtipoComAtraso, raridade])
 
   useEffect(() => {
     const controle = new AbortController()
     setCarregando(true)
-    const busca: CardSearch = {
-      text: comAtraso,
-      colors: cores,
-      playable: jogavel === 'todas' ? undefined : jogavel === 'sim',
-      types: tipos,
-      manaValue: custo ?? undefined,
-      setCode: colecaoComAtraso,
-      colorMode: modoCor,
-      oracle: oraculoComAtraso,
-      typeText: subtipoComAtraso,
-      rarity: raridade ?? undefined,
-      limit: POR_PAGINA,
+    const consulta = buscaDoCatalogo(
+      {
+        texto: comAtraso,
+        cores,
+        tipos,
+        soBasicos,
+        custo,
+        colecao: colecaoComAtraso,
+        modoCor,
+        oraculo: oraculoComAtraso,
+        subtipo: subtipoComAtraso,
+        raridade,
+      },
+      POR_PAGINA,
       offset,
-    }
-    // Básico é incolor (`colors` vazio): mandar a cor ao servidor zeraria o
-    // resultado. A cor e o subtipo digitado recortam no cliente, em cima das
-    // sete cartas que `Basic Land` devolve (`terrenosBasicos.ts`).
-    const consulta: CardSearch = soBasicos
-      ? {
-          ...busca,
-          colors: [],
-          colorMode: 'intersects',
-          types: [],
-          typeText: LINHA_DOS_BASICOS,
-          limit: LIMITE_DOS_BASICOS,
-          offset: 0,
-        }
-      : busca
+    )
     fetchCardPage(consulta, controle.signal)
       .then((pagina) => {
         const recebidos = soBasicos
@@ -308,7 +288,7 @@ export function BuscaDeCartas({
         if (!controle.signal.aborted) setCarregando(false)
       })
     return () => controle.abort()
-  }, [comAtraso, cores, jogavel, tipos, soBasicos, custo, colecaoComAtraso, modoCor, oraculoComAtraso, subtipoComAtraso, raridade, offset])
+  }, [comAtraso, cores, tipos, soBasicos, custo, colecaoComAtraso, modoCor, oraculoComAtraso, subtipoComAtraso, raridade, offset])
 
   function alternarTipo(valor: string): void {
     setSoBasicos(false)
@@ -466,14 +446,6 @@ export function BuscaDeCartas({
               )
             })}
           </div>
-
-          <Seletor
-            rotulo="Jogabilidade"
-            opcoes={ABAS_JOGAVEL}
-            valor={jogavel}
-            onEscolher={setJogavel}
-            compacto
-          />
         </div>
 
         <AnimatePresence initial={false}>
@@ -754,14 +726,6 @@ export function BuscaDeCartas({
                         · <SimboloDeColecao setCode={carta.setCode} raridade={carta.rarity} decorativo />
                         {carta.setCode.toUpperCase()}
                       </span>
-                      {carta.playable ? null : (
-                        <span
-                          className="editor-linha-busca__sem-regras"
-                          title={carta.unsupportedReason ?? 'texto não compilado'}
-                        >
-                          · sem regras
-                        </span>
-                      )}
                       {copias > 0 ? (
                         <span className="editor-linha-busca__copias">{copias}x no deck</span>
                       ) : null}
@@ -921,7 +885,6 @@ function CartaDaGrade({
   const rotulo = [
     `Ver ${carta.name} em detalhe`,
     copias > 0 ? `${copias} no deck` : null,
-    carta.playable ? null : 'sem regras',
   ]
     .filter((parte) => parte !== null)
     .join(', ')
@@ -970,11 +933,6 @@ function CartaDaGrade({
             {copias}x
           </span>
         ) : null}
-        {carta.playable ? null : (
-          <span className="editor-grade-sem-regras" aria-hidden="true">
-            sem regras
-          </span>
-        )}
         <AcoesDaCarta
           carta={carta}
           permiteComandante={permiteComandante}

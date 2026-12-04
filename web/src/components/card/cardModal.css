@@ -246,24 +246,6 @@
   color: var(--mod-texto);
 }
 
-/* Pílula e explicação na mesma linha de base: sem número mágico de
-   alinhamento, a frase pode quebrar em quantas linhas precisar. */
-.ficha__estado {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.ficha__estado-texto {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 65ch;
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--mod-texto-apoio);
-}
-
 /* ---------------------------------------------------------------------- */
 /* Seções.                                                                 */
 /* ---------------------------------------------------------------------- */

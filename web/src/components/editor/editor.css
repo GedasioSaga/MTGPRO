@@ -540,11 +540,6 @@
   color: var(--mod-texto-apoio);
 }
 
-.editor-linha-busca__sem-regras {
-  flex-shrink: 0;
-  color: var(--editor-aviso);
-}
-
 .editor-linha-busca__copias {
   flex-shrink: 0;
   margin-left: auto;
@@ -721,31 +716,8 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   object-fit: cover;
 }
 
-.editor-grade-copias,
-.editor-grade-sem-regras {
+.editor-grade-copias {
   pointer-events: none;
-}
-
-.editor-grade-sem-regras {
-  position: absolute;
-  bottom: 6px;
-  left: 6px;
-  padding: 2px 7px;
-  border-radius: var(--mod-raio-pilula);
-  background-color: color-mix(in srgb, var(--mod-fundo) 82%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--editor-aviso) 45%, transparent);
-  color: var(--editor-aviso);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-
-/* Na imagem, o canto de baixo à esquerda é só o crédito do artista. Na carta
-   desenhada é a barra de P/T que ocupa o pé: o selo desce do título. */
-.editor-grade-casca:has(.mtgc) .editor-grade-sem-regras {
-  top: 17%;
-  bottom: auto;
 }
 
 /*
@@ -789,10 +761,6 @@ html[data-movimento='reduzido'] .editor-grade-casca {
 
 .editor-grade-casca:has(:focus-visible) .editor-grade-acoes .editor-acao-linha {
   pointer-events: auto;
-}
-
-.editor-grade-casca:has(:focus-visible) .editor-grade-sem-regras {
-  opacity: 0;
 }
 
 /* No P a carta tem ~100 px: três botões de 32 não cabem com o ★. */
@@ -984,11 +952,6 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   text-align: left;
   cursor: pointer;
   transition: color var(--mod-dur-hover) ease;
-}
-
-.editor-nome__aviso {
-  flex-shrink: 0;
-  color: var(--editor-aviso);
 }
 
 /* Carta que o catálogo não conhece: sem arte nem custo, a etiqueta escrita é
@@ -1567,21 +1530,12 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   color: var(--editor-aviso);
 }
 
-.editor-lista-erro,
-.editor-lista-aviso {
+.editor-lista-erro {
   margin: 0;
   padding-left: 18px;
   font-size: 13px;
   line-height: 1.5;
-}
-
-.editor-lista-erro {
   color: var(--mod-derrota-texto);
-}
-
-.editor-lista-aviso {
-  margin-top: 8px;
-  color: var(--editor-aviso);
 }
 
 .editor-analise__rodape {
@@ -1964,7 +1918,7 @@ html[data-movimento='reduzido'] .editor-grade-casca {
 }
 
 /* Em tela de toque não há hover: as ações da grade do catálogo ficam sempre à
-   mostra, e o selo "sem regras" sobe para não ficar embaixo delas. */
+   mostra. */
 @media (hover: none) {
   .editor-grade-acoes {
     opacity: 1;
@@ -1972,11 +1926,6 @@ html[data-movimento='reduzido'] .editor-grade-casca {
 
   .editor-grade-acoes .editor-acao-linha {
     pointer-events: auto;
-  }
-
-  .editor-grade-sem-regras {
-    top: 6px;
-    bottom: auto;
   }
 }
 
@@ -2091,10 +2040,6 @@ html[data-movimento='reduzido'] .editor-grade-casca {
 
   .editor-grade-casca:hover .editor-grade-acoes .editor-acao-linha {
     pointer-events: auto;
-  }
-
-  .editor-grade-casca:hover .editor-grade-sem-regras {
-    opacity: 0;
   }
 
   .editor-grade-casca:hover .editor-acao-linha--mais {
