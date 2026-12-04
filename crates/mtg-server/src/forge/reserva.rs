@@ -365,16 +365,24 @@ mod tests {
     }
 
     #[test]
-    fn reserva_de_outro_jar_ou_passada_da_validade_e_trocada() {
+    fn reserva_de_outro_jar_e_trocada() {
         let reserva = Reserva::nova(DEZ_MIN);
         assert!(reserva.repor(assinatura("velho.jar"), || Ok(viva())));
         let clique = Contador::novo();
         let _partida = reserva.tomar(&assinatura("novo.jar"), || clique.subir()).unwrap();
         assert_eq!(clique.vezes(), 1, "jar trocado: a JVM da vaga roda o código velho");
+    }
 
+    /// A reserva vai direto para a vaga, sem `repor`: o vigia dele, com
+    /// validade zero, corria com o `tomar` e, quando esvaziava a vaga antes,
+    /// o teste passava pelo ramo "sem reserva" sem olhar a validade.
+    #[test]
+    fn reserva_passada_da_validade_e_trocada() {
         let vencida = Reserva::nova(Duration::ZERO);
         let a = assinatura("ponte.jar");
-        assert!(vencida.repor(a.clone(), || Ok(viva())));
+        let mut guardada = Guardada { processo: viva(), assinatura: a.clone(), criada: Instant::now(), geracao: 1 };
+        assert_eq!(guardada.defeito(&a, Duration::ZERO), Some("a reserva passou da validade"));
+        vencida.travar().vaga = Some(guardada);
         let clique = Contador::novo();
         let _partida = vencida.tomar(&a, || clique.subir()).unwrap();
         assert_eq!(clique.vezes(), 1, "reserva passada da validade não serve");
