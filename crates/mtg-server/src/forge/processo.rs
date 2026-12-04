@@ -87,6 +87,9 @@ const TRECHO_CHARS: usize = 200;
 /// (`web/src-tauri`), que não tem console próprio para o `java.exe` herdar.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Classe de prioridade "abaixo do normal" do `CreateProcess`.
+#[cfg(windows)]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
 /// Por que o motor do Forge não pôde jogar. A mensagem vai para a tela
 /// (`ServerFrame::Error`), por isso em português e com a causa.
@@ -468,6 +471,18 @@ fn sem_janela(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// [`sem_janela`] e abaixo do normal. As duas juntas porque
+/// `creation_flags` troca o valor inteiro, não soma.
+fn sem_janela_em_segundo_plano(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 fn localizar_jar(env: &impl Fn(&str) -> Option<OsString>, raiz: &Path) -> Result<PathBuf, String> {
     if let Some(valor) = nao_vazio(env(ENV_JAR)) {
         let caminho = PathBuf::from(valor);
@@ -605,9 +620,24 @@ impl ProcessoForge {
 
     /// Sobe qualquer comando que fale o fio. Existe separado de `iniciar`
     /// para o teste trocar a JVM por um processo que só imprime uma fixture.
-    pub fn de_comando(mut cmd: Command) -> Result<ProcessoForge, ErroForge> {
+    pub fn de_comando(cmd: Command) -> Result<ProcessoForge, ErroForge> {
+        ProcessoForge::abrir(cmd, false)
+    }
+
+    /// Como [`ProcessoForge::de_comando`], abaixo da prioridade normal: a
+    /// validação das cartas novas (`atualiza_cartas::orquestrador`) roda com
+    /// o app aberto e não pode disputar CPU com a janela.
+    pub fn de_comando_em_segundo_plano(cmd: Command) -> Result<ProcessoForge, ErroForge> {
+        ProcessoForge::abrir(cmd, true)
+    }
+
+    fn abrir(mut cmd: Command, segundo_plano: bool) -> Result<ProcessoForge, ErroForge> {
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        sem_janela(&mut cmd);
+        if segundo_plano {
+            sem_janela_em_segundo_plano(&mut cmd);
+        } else {
+            sem_janela(&mut cmd);
+        }
         let programa = cmd.get_program().to_string_lossy().into_owned();
         let mut filho = cmd.spawn().map_err(|fonte| ErroForge::Spawn { programa: programa.clone(), fonte })?;
         let stdout = filho.stdout.take();

@@ -37,6 +37,8 @@ pub const VERSAO_DO_FORMATO: u32 = 1;
 const PASTA_AMBIENTES: &str = "ambientes";
 const PASTA_STAGING: &str = "staging";
 const PASTA_RES: &str = "res";
+/// Começo do nome do que [`jogar_fora`] deixa no staging: lixo por definição.
+pub(super) const PREFIXO_LIXO: &str = "lixo-";
 const PASTA_CARTAS: &str = "cardsfolder";
 /// Tamanho do commit curto no nome do ambiente.
 const COMMIT_CURTO: usize = 7;
@@ -105,12 +107,18 @@ impl PastasForge {
         self.raiz.join(PASTA_AMBIENTES).join(id)
     }
 
-    fn ambientes(&self) -> PathBuf {
+    pub(super) fn ambientes(&self) -> PathBuf {
         self.raiz.join(PASTA_AMBIENTES)
     }
 
-    fn staging(&self) -> PathBuf {
+    pub(super) fn staging(&self) -> PathBuf {
         self.raiz.join(PASTA_STAGING)
+    }
+
+    /// Ambientes que não passaram no `ready`: fora de `ambientes\`, só para
+    /// diagnóstico. Fica o último.
+    pub(super) fn quarentena(&self) -> PathBuf {
+        self.raiz.join("quarentena")
     }
 }
 
@@ -191,7 +199,7 @@ impl Marca {
 
 /// Os 7 primeiros caracteres de um commit, em minúsculas. `None` se não for
 /// hexadecimal ou for curto demais.
-fn commit_curto(commit: &str) -> Option<String> {
+pub(super) fn commit_curto(commit: &str) -> Option<String> {
     let commit = commit.trim();
     (commit.len() >= COMMIT_CURTO && commit.chars().all(|c| c.is_ascii_hexdigit()))
         .then(|| commit.chars().take(COMMIT_CURTO).collect::<String>().to_ascii_lowercase())
@@ -268,7 +276,7 @@ pub fn assets_do_atual(pastas: &PastasForge) -> Option<PathBuf> {
 }
 
 /// Tem o que a ponte confere ao subir (`res/cardsfolder` e o perfil) e a marca.
-fn ambiente_inteiro(dir: &Path) -> bool {
+pub(super) fn ambiente_inteiro(dir: &Path) -> bool {
     dir.join(PASTA_RES).join(PASTA_CARTAS).is_dir()
         && dir.join(ARQUIVO_PERFIL).is_file()
         && dir.join(ARQUIVO_MARCA).is_file()
@@ -399,7 +407,7 @@ fn montar_ambiente(pastas: &PastasForge, res_base: &Path, id: &str) -> Result<()
     montado
 }
 
-fn preencher_ambiente(pastas: &PastasForge, res_base: &Path, staging: &Path) -> Result<(), ErroAmbiente> {
+pub(super) fn preencher_ambiente(pastas: &PastasForge, res_base: &Path, staging: &Path) -> Result<(), ErroAmbiente> {
     let res = staging.join(PASTA_RES);
     copiar_pasta(res_base, &res, &[ARQUIVO_MARCA]).map_err(erro_io(format!(
         "copiar {} para {}",
@@ -438,7 +446,7 @@ fn copiar_pasta(de: &Path, para: &Path, pular_na_raiz: &[&str]) -> io::Result<()
 /// outro app aberto) ainda segura arquivo lá dentro, e aí o ambiente fica
 /// inteiro para a próxima abertura, em vez de meio apagado. Devolve os que
 /// saíram.
-fn limpar_ambientes(pastas: &PastasForge, manter: &[&str]) -> Vec<String> {
+pub(super) fn limpar_ambientes(pastas: &PastasForge, manter: &[&str]) -> Vec<String> {
     let Ok(entradas) = fs::read_dir(pastas.ambientes()) else {
         return Vec::new();
     };
@@ -458,9 +466,9 @@ fn limpar_ambientes(pastas: &PastasForge, manter: &[&str]) -> Vec<String> {
 
 /// Tira `dir` do lugar com um `rename` para `staging\` e apaga de lá. Só o
 /// `rename` decide o sucesso: o que sobrar no staging não é usado por ninguém.
-fn jogar_fora(pastas: &PastasForge, dir: &Path) -> io::Result<()> {
+pub(super) fn jogar_fora(pastas: &PastasForge, dir: &Path) -> io::Result<()> {
     fs::create_dir_all(pastas.staging())?;
-    let lixo = pastas.staging().join(format!("lixo-{}", sufixo_unico()));
+    let lixo = pastas.staging().join(format!("{PREFIXO_LIXO}{}", sufixo_unico()));
     fs::rename(dir, &lixo)?;
     if let Err(err) = fs::remove_dir_all(&lixo) {
         tracing::warn!(%err, path = %lixo.display(), "sobrou lixo no staging");
