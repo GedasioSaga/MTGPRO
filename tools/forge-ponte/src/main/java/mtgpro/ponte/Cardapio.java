@@ -147,20 +147,24 @@ final class Cardapio {
      * gesto dela e o clique na carta) — o botao grande e o Enter viravam MULLIGAN.
      */
     static Cardapio mulligan(Acao ficar, Acao novaMao) {
-        return mulligan(ficar, novaMao, Map.of());
+        return mulligan(ficar, novaMao, Map.of(), () -> true);
     }
 
     /**
      * Como o de cima, com uma opcao por Serum Powder na mao (id da carta -> clique nela), que o
      * {@code InputConfirmMulligan} do Forge aceita: exila a mao e compra o mesmo tanto. Ela toca a
-     * carta, entao o gesto e o clique na carta da mao; os dois botoes continuam sem carta.
+     * carta, entao o gesto e o clique na carta da mao; os dois botoes continuam sem carta. A troca
+     * da mao roda na thread do jogo depois do clique voltar: a opcao so assenta com
+     * {@code trocaAssentou}, senao o mulligan seguinte mostraria a mao no meio da troca.
      */
-    static Cardapio mulligan(Acao ficar, Acao novaMao, Map<Long, Acao> serumPowders) {
+    static Cardapio mulligan(Acao ficar, Acao novaMao, Map<Long, Acao> serumPowders, BooleanSupplier trocaAssentou) {
         final Cardapio c = new Cardapio("Ficar com esta mão?", "mulligan");
         c.padrao = c.add("Ficar com a mão", ficar);
         c.add("Mulligan", novaMao);
         for (Map.Entry<Long, Acao> po : serumPowders.entrySet()) {
-            c.add("Usar Serum Powder (exila a mão e compra outra)", List.of(po.getKey()), List.of(), po.getValue());
+            final int i = c.add("Usar Serum Powder (exila a mão e compra outra)", List.of(po.getKey()), List.of(),
+                    po.getValue());
+            c.assentaQuando.put(i, trocaAssentou);
         }
         return c;
     }

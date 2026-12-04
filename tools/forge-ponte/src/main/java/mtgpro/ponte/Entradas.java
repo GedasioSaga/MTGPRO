@@ -289,7 +289,17 @@ final class Entradas {
         }, () -> {
             inp.selectButtonCancel();
             return true;
-        }, serumPowders);
+        }, serumPowders, () -> trocaDaMaoAssentou(inp));
+    }
+
+    /**
+     * O {@code onCardSelected} da Serum Powder liga {@code cardSelectLocked} antes de mandar a
+     * troca (exilar e comprar) para a thread do jogo, que o desliga no fim; recusada no confirm,
+     * ele nem liga. Campo sumido num Forge novo: assenta na hora, como antes.
+     */
+    private static boolean trocaDaMaoAssentou(InputConfirmMulligan inp) {
+        final Boolean travada = Campos.ler(inp, "cardSelectLocked", Boolean.class);
+        return travada == null || !travada;
     }
 
     /**

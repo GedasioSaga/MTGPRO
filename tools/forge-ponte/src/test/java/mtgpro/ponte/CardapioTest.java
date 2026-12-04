@@ -67,11 +67,25 @@ public class CardapioTest {
      */
     @Test
     public void mulliganComSerumPowderOfereceUsarACarta() {
-        final Cardapio c = Cardapio.mulligan(NADA, NADA, java.util.Map.of(77L, NADA));
+        final Cardapio c = Cardapio.mulligan(NADA, NADA, java.util.Map.of(77L, NADA), () -> true);
         assertEquals(c.opcoes.size(), 3);
         assertEquals(c.opcoes.get(c.padrao).label(), "Ficar com a mão", "o padrao seguro continua ficar");
         assertEquals(c.opcoes.get(2).label(), "Usar Serum Powder (exila a mão e compra outra)");
         assertEquals(c.opcoes.get(2).objects(), List.of(77L));
+    }
+
+    /**
+     * A troca da Serum Powder (exilar a mao e comprar outra) roda na thread do jogo, depois do
+     * clique voltar. Sem esperar por ela, o laco remontava o mulligan com a mao no meio da troca.
+     */
+    @Test
+    public void serumPowderSoAssentaQuandoATrocaDaMaoTermina() {
+        final java.util.function.BooleanSupplier trocou = () -> false;
+        final Cardapio c = Cardapio.mulligan(NADA, NADA, java.util.Map.of(77L, NADA, 78L, NADA), trocou);
+        assertEquals(c.assentaQuando.get(2), trocou);
+        assertEquals(c.assentaQuando.get(3), trocou);
+        assertNull(c.assentaQuando.get(0), "ficar e sincrono");
+        assertNull(c.assentaQuando.get(1), "mulligan e sincrono");
     }
 
     /** Defeito 4: "Jogar Mountain" acendia uma Mountain so; a dobra une as cartas em objects. */
