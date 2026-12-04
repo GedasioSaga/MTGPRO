@@ -38,6 +38,7 @@ import { StatsPanel } from '../hud/StatsPanel'
 import { MENSAGEM_CONEXAO_PERDIDA } from '../../state/partida'
 import { AutoSize } from './AutoSize'
 import { ConexaoPerdida } from './ConexaoPerdida'
+import { assentoLocalDaMesa } from './assentoLocal'
 import { concessaoDeixaAMesaSeguindo, oponentesQueSeguem } from './concessao'
 import { SaidaDaPartida } from './SaidaDaPartida'
 import { MatchBooting } from './MatchBooting'
@@ -163,17 +164,6 @@ function linkChoiceToObjects(choice: ChoiceFrame | null): ReadonlyMap<ObjectId, 
 export interface ForgeMatchProps {
   onVoltarAoMenu: () => void
 }
-
-/**
- * O assento que este cliente controla.
- *
- * Fixo em 0 hoje: quem assiste é sempre o primeiro jogador, e o servidor só
- * aceita UM assento humano por conexão (`protocol.rs:24-29`). Existe como
- * constante nomeada, e não como `0` solto em três lugares, porque no dia em que
- * o servidor disser qual assento é o seu, este é o único ponto que muda — e
- * porque `0` espalhado pelo arquivo não se distingue de um índice qualquer.
- */
-const LOCAL_SEAT: PlayerId = 0
 
 /**
  * Portão das setas de alvo: assina `useFocusStore` sozinho, isolado num
@@ -326,6 +316,10 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const error = useMatchStore((s) => s.error)
   // Sem `setup` não há mesa pedida, e o embarque cai no texto genérico.
   const motor = useMatchStore((s) => (s.setup === null ? null : s.setup.engine))
+  // O assento que este cliente controla: o que o lobby marcou como seu, não o
+  // primeiro. O servidor aceita `armStop`/`concede` só dele e derruba a
+  // conexão com qualquer outro (`assentoLocal.ts`).
+  const localSeat = useMatchStore((s) => assentoLocalDaMesa(s.setup))
   const choice = useMatchStore((s) => s.choice)
   const choiceRecebidaEm = useMatchStore((s) => s.choiceRecebidaEm)
   const answerChoice = useMatchStore((s) => s.answerChoice)
@@ -375,7 +369,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // no primeiro clique. Pedindo uma, o clique aqui só MARCA; quem responde é o
   // botão do Prompt ("Descartar Swiftfoot Boots"). Pedindo várias, cada
   // clique já é reversível na ponte ("Desmarcar X") e segue direto.
-  const maoLocal = view?.hands[LOCAL_SEAT]
+  const maoLocal = view?.hands[localSeat]
   const perguntaDaMao = useMemo(() => perguntaTiraDaMao(choice, maoLocal ?? []), [choice, maoLocal])
   const [marcadaNaMao, setMarcadaNaMao] = useState<ObjectId | null>(null)
   useEffect(() => setMarcadaNaMao(null), [choice])
@@ -459,13 +453,13 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         else proximo.delete(step)
         return proximo
       })
-      // `seat` é sempre `LOCAL_SEAT`: é o único assento humano da mesa, e é
-      // o único que o servidor aceita (`routes.rs::parada_pertence_ao_assento`
+      // `seat` é sempre `localSeat`: é o único assento humano da mesa, e é
+      // o único que o servidor aceita (`routes.rs::assento_pertence_ao_humano`
       // recusa qualquer outro com `ServerFrame::Error`, que ENCERRA a conexão
       // — ver o comentário de `MatchStore.armStop`).
-      armStop(LOCAL_SEAT, step, ligar)
+      armStop(localSeat, step, ligar)
     },
-    [armedSteps, armStop],
+    [armedSteps, armStop, localSeat],
   )
 
   // ---------------------------------------------------------------------
@@ -623,7 +617,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         view?.cards.find((c) => c.id === id)?.zone
       const segurar =
         view !== null &&
-        autoPassDeveSegurar(choice, pass, view.step, view.activePlayer, LOCAL_SEAT, zonaDaCarta)
+        autoPassDeveSegurar(choice, pass, view.step, view.activePlayer, localSeat, zonaDaCarta)
       if (pass !== null && !segurar) {
         answerChoice(pass.index)
         return
@@ -641,7 +635,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
         answerChoice(pass.index)
       }
     }
-  }, [choice, view, armedSteps, skipMode, macroPlaying, macroCursor, macroSteps, autoPass, autoYields, answerChoice])
+  }, [choice, view, armedSteps, skipMode, macroPlaying, macroCursor, macroSteps, autoPass, autoYields, answerChoice, localSeat])
 
   // Toda resposta que o JOGADOR deu — OK, uma carta, um item da lista —
   // desarma a confirmação e desliga o modo de pular ("desligue o modo também
@@ -703,7 +697,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // jogo).
   //
   // Agora o clique manda `ConcedeFrame` (`ClientMessage::Concede`, novo em
-  // `protocol.rs`) ANTES de sair — `concede(LOCAL_SEAT)` chama
+  // `protocol.rs`) ANTES de sair — `concede(localSeat)` chama
   // `MatchSocket.send`, que empilha a mensagem no socket ainda aberto.
   // `onVoltarAoMenu()` continua vindo em seguida: quem desistiu não precisa
   // ficar olhando a mesa, e a consequência da desistência (o motor tirando
@@ -721,14 +715,14 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       setConcedeArmed(true)
       return
     }
-    concede(LOCAL_SEAT)
-    if (view !== null && concessaoDeixaAMesaSeguindo(view.players, LOCAL_SEAT)) {
+    concede(localSeat)
+    if (view !== null && concessaoDeixaAMesaSeguindo(view.players, localSeat)) {
       setConcedeArmed(false)
-      setRestantesAoSair(oponentesQueSeguem(view.players, LOCAL_SEAT))
+      setRestantesAoSair(oponentesQueSeguem(view.players, localSeat))
       return
     }
     onVoltarAoMenu()
-  }, [concedeArmed, concede, onVoltarAoMenu, view])
+  }, [concedeArmed, concede, onVoltarAoMenu, view, localSeat])
 
   // Sem arme/confirmação: `Action::OfferDraw` só existe no cardápio quando o
   // motor já a colocou lá (`offerDrawOption`), e recusar a oferta continua
@@ -832,7 +826,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       const planeswalkers: PermanenteControlado[] = view.cards
         .filter((c) => c.zone === 'Battlefield' && isPlaneswalker(c))
         .map((c) => ({ id: c.id, controller: c.controller }))
-      const defensores = defensoresLegais(LOCAL_SEAT, jogadores, planeswalkers)
+      const defensores = defensoresLegais(localSeat, jogadores, planeswalkers)
       // A LISTA VEM DA PERGUNTA, não de um filtro nosso.
       //
       // Era `view.cards.filter(c => c.isLegalTarget)` — sem dono, sem zona.
@@ -860,7 +854,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       // mesmo filtro alimenta `handleAlphaStrike`, então "atacar com tudo"
       // atacava com uma criatura só.
       const criaturasElegiveis = atacantesElegiveis(choice, passOption)
-      setModoCombate({ tipo: 'ataque', modo: abrirAtaque(LOCAL_SEAT, criaturasElegiveis, defensores) })
+      setModoCombate({ tipo: 'ataque', modo: abrirAtaque(localSeat, criaturasElegiveis, defensores) })
       return
     }
     if (view.step === 'DeclareBlockers' && pedeBloqueadores) {
@@ -884,12 +878,12 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       const bloqueadoresElegiveis = view.cards
         .filter((c) => c.attacking === null && (c.isLegalTarget || doCardapio.bloqueadores.includes(c.id)))
         .map((c) => c.id)
-      const relevantes = atacantesRelevantes(LOCAL_SEAT, atacantesInfo, planeswalkers)
-      setModoCombate({ tipo: 'bloqueio', modo: abrirBloqueio(LOCAL_SEAT, relevantes, bloqueadoresElegiveis) })
+      const relevantes = atacantesRelevantes(localSeat, atacantesInfo, planeswalkers)
+      setModoCombate({ tipo: 'bloqueio', modo: abrirBloqueio(localSeat, relevantes, bloqueadoresElegiveis) })
       return
     }
     setModoCombate(null)
-  }, [choice])
+  }, [choice, localSeat])
 
   /** Manda ao servidor o que foi montado até agora — o "OK" do modo de combate. */
   const handleConfirmarCombate = useCallback(() => {
@@ -1299,8 +1293,8 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // no assento 2 as duas divergem, e é a de turno que faz a aba vizinha à sua
   // ser a de quem joga em seguida.
   const ordemDeAssentosDaView = useMemo(
-    () => seatOrderFrom(view?.players.map((p) => p.id) ?? [0, 1], LOCAL_SEAT),
-    [view],
+    () => seatOrderFrom(view?.players.map((p) => p.id) ?? [0, 1], localSeat),
+    [view, localSeat],
   )
   // `view` muda a cada evento do motor; a ordem dos assentos, quase nunca. A
   // chave em texto é o que segura o layout parado entre um evento e outro.
@@ -1325,9 +1319,9 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // oponente no meio do turno não é desfeito por nada.
   const vezDe = view?.activePlayer ?? null
   useEffect(() => {
-    if (vezDe === null || vezDe === LOCAL_SEAT) return
+    if (vezDe === null || vezDe === localSeat) return
     dockRef.current?.mostrar(fieldDoc(vezDe))
-  }, [vezDe])
+  }, [vezDe, localSeat])
 
   // NÃO depende de `focused` — é exatamente essa dependência que fazia
   // `match` trocar de identidade a cada hover e re-renderizar dock, campos,
@@ -1335,8 +1329,8 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   // `CardPicturePanel`) lê `useFocusStore` diretamente; ver `focusStore.ts`.
   const match: MatchState | null = useMemo(() => {
     if (view === null) return null
-    return buildMatchState(view, cards, LOCAL_SEAT)
-  }, [view, cards])
+    return buildMatchState(view, cards, localSeat)
+  }, [view, cards, localSeat])
 
   /**
    * A zona aberta no modal (defeito 10), ou `null` fechado.
