@@ -34,7 +34,8 @@ export interface ListaComBusca {
   /** As que casam com o termo, na ordem de relevância, até o limite. O
    *  primeiro é o que o Enter escolhe. */
   resultados: ChoiceOption[]
-  /** As saídas, fora da busca e da contagem. */
+  /** As saídas, fora da busca e da contagem: as da lista e, filtrando, o OK
+   *  de sempre que mora fora dela (`okDeSempre` em `listaComBusca`). */
   fixas: ChoiceOption[]
   /** Quantas casam com o termo, sem o limite e sem as saídas. */
   casaram: number
@@ -85,7 +86,18 @@ function relevancia(rotulo: string, termo: string, palavras: readonly string[]):
   return 3
 }
 
-export function listaComBusca(opcoes: readonly ChoiceOption[], termo: string): ListaComBusca {
+/**
+ * `okDeSempre`: o que o OK responde com o campo vazio, quando a pergunta deixa
+ * a busca trocá-lo pelo primeiro resultado. Com termo no campo, se ele não está
+ * na lista, entra nas saídas fixas. É o "Nenhum" do tutor opcional: as cartas
+ * da biblioteca chegam como órfãs e ele, sem carta, fica fora da lista, só no
+ * OK. Sem isto, bastava uma letra no campo para não sobrar gesto de recusar.
+ */
+export function listaComBusca(
+  opcoes: readonly ChoiceOption[],
+  termo: string,
+  okDeSempre: ChoiceOption | null = null,
+): ListaComBusca {
   if (opcoes.length <= LIMIAR_DA_BUSCA) {
     return {
       comBusca: false,
@@ -98,6 +110,10 @@ export function listaComBusca(opcoes: readonly ChoiceOption[], termo: string): L
   }
   const fixas = opcoes.filter((o) => SAIDA.test(o.label.trim()))
   const itens = opcoes.filter((o) => !SAIDA.test(o.label.trim()))
+  // Mesmo critério do `filtrando` do painel, que é quando o OK deixa de ser ele.
+  if (okDeSempre !== null && termo.trim() !== '' && !opcoes.some((o) => o.index === okDeSempre.index)) {
+    fixas.push(okDeSempre)
+  }
   const chave = dobrar(termo)
   // Sem termo tudo casa, na ordem do servidor.
   let casadas = itens

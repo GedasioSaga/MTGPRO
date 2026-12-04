@@ -389,22 +389,24 @@ export function PromptPanel({
   // Lista longa (nomear carta, tipo de criatura, busca no grimório): campo de
   // busca e no máximo 50 botões, em vez de milhares (`buscaDaLista.ts`).
   const termo = choice !== null && busca !== null && busca.seq === choice.seq ? busca.termo : ''
-  const listaLonga = listaComBusca(listaComum, termo)
+  // Agora: havendo uma decisão de verdade em aberto (mulligan, escolher modo),
+  // OK é a primeira/afirmativa dela. Não havendo, OK é PASSAR — avança a fase.
+  const okDeSempre = panelOptions[0] ?? passOption
+  // Filtrando a lista longa de uma pergunta sem "passar", OK é o primeiro
+  // resultado: com o termo digitado, o botão grande dizendo a primeira opção da
+  // lista INTEIRA ("Abandon Hope") confirmaria uma carta que nem está na tela.
+  // Com o campo vazio ele continua como sempre foi. O de sempre que mora fora
+  // da lista ("Nenhum" do tutor opcional) vai para as saídas fixas dela.
+  const buscaTrocaOOk = escolha === null && passOption === null
+  const listaLonga = listaComBusca(listaComum, termo, buscaTrocaOOk ? okDeSempre : null)
   const comBusca = rico === null && listaLonga.comBusca
   const filtrando = comBusca && termo.trim() !== ''
   // O primeiro resultado: o que o Enter no campo escolhe, no topo da lista.
   const primeiroResultado = filtrando ? (listaLonga.resultados[0] ?? null) : null
   // Pergunta rica: a lista é a do painel dela (no pagamento, as fontes), ou nenhuma.
   const listOptions = rico !== null ? rico.lista : listaLonga.mostradas
-  // Agora: havendo uma decisão de verdade em aberto (mulligan, escolher modo),
-  // OK é a primeira/afirmativa dela. Não havendo, OK é PASSAR — avança a fase.
-  //
-  // Filtrando a lista longa de uma pergunta sem "passar", OK é o primeiro
-  // resultado: com o termo digitado, o botão grande dizendo a primeira opção da
-  // lista INTEIRA ("Abandon Hope") confirmaria uma carta que nem está na tela.
-  // Com o campo vazio ele continua como sempre foi.
-  const okDaBusca = filtrando && escolha === null && passOption === null
-  const okOption = okDaBusca ? primeiroResultado : (panelOptions[0] ?? passOption)
+  const okDaBusca = filtrando && buscaTrocaOOk
+  const okOption = okDaBusca ? primeiroResultado : okDeSempre
 
   // Quando OK é só "passar", ele se chama OK — não "Passar".
   //

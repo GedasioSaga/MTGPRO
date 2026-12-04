@@ -900,6 +900,12 @@ export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
     'Escolha um nome de carta para Pithing Needle',
     nomesParaNomear.map((label, index) => ({ index, label, objects: [] })),
   ),
+  // Tutor opcional (`GuiPonte.escolherUm` na biblioteca): cada carta com um id
+  // que a mesa não conhece (a biblioteca é oculta) e o "Nenhum" no fim, sem carta.
+  tutorOpcional: pergunta('pickOne', 'Procure uma carta de criatura no seu grimório', [
+    ...nomesParaNomear.slice(0, 40).map((label, index) => ({ index, label, objects: [90_000 + index] })),
+    { index: 40, label: 'Nenhum', objects: [] },
+  ]),
   // Clicar no Cataracts durante o pagamento: a ponte pergunta a habilidade, sem carta em `objects`.
   habilidadeCataracts: pergunta('pickOne', 'Qual habilidade de Cascading Cataracts?', [
     { index: 0, label: '{T}: Add {C}.', objects: [] },
@@ -993,6 +999,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   escolhaDescarte: FIXTURE_FORGE_LIMPEZA,
   escolhaFaixa: FIXTURE_FORGE_ESCOLHAS,
   nomearCarta: FIXTURE_FORGE_3P,
+  tutorOpcional: FIXTURE_FORGE_3P,
   palavrasChave: FIXTURE_FORGE_PALAVRAS,
   prioridadeCataracts: FIXTURE_FORGE_CATARACTS,
   pagamentoCataracts: FIXTURE_FORGE_CATARACTS,

@@ -111,6 +111,36 @@ test('"Nenhum" fica sempre no fim: fora da busca, da contagem e do limite', () =
   assert.equal(nada.casaram, 0)
 })
 
+// Tutor opcional (`GuiPonte.escolherUm` na biblioteca): as cartas chegam como
+// órfãs e o "Nenhum", sem carta, fica fora da lista, morando no OK. Filtrando,
+// o OK vira o primeiro resultado, e sem isto não sobrava gesto para recusar.
+test('tutor opcional: com termo, o "Nenhum" que mora no OK vira saida fixa no fim', () => {
+  const cartas = opcoes(nomes(40))
+  const nenhum: ChoiceOption = { index: 40, label: 'Nenhum', objects: [] }
+  const comTermo = listaComBusca(cartas, '0001', nenhum)
+  assert.deepEqual(rotulos(comTermo.resultados), ['Carta 0001'])
+  assert.deepEqual(rotulos(comTermo.mostradas), ['Carta 0001', 'Nenhum'])
+  // Termo que não casa nada: o OK desliga, e a saída continua na lista.
+  const nada = listaComBusca(cartas, 'xyz', nenhum)
+  assert.deepEqual(nada.resultados, [])
+  assert.deepEqual(rotulos(nada.mostradas), ['Nenhum'])
+  assert.equal(nada.casaram, 0)
+  assert.equal(nada.total, 40)
+  // Campo vazio: o OK ainda é ele, e a lista não o repete.
+  assert.deepEqual(listaComBusca(cartas, '', nenhum).fixas, [])
+  assert.deepEqual(listaComBusca(cartas, '   ', nenhum).fixas, [])
+})
+
+test('o OK de sempre que ja esta na lista nao se repete entre as saidas', () => {
+  // Nomear carta: o OK de campo vazio é a primeira carta, que a busca acha.
+  const cartas = opcoes([...nomes(40), 'Nenhum'])
+  const lista = listaComBusca(cartas, 'carta', cartas[0] ?? null)
+  assert.deepEqual(rotulos(lista.fixas), ['Nenhum'])
+  // Lista curta não tem busca: nada muda.
+  const curta = listaComBusca(opcoes(nomes(5)), 'carta', { index: 9, label: 'Nenhum', objects: [] })
+  assert.deepEqual(rotulos(curta.mostradas), nomes(5))
+})
+
 test('nada casa: o texto diz o termo, e o resumo fica de fora (a lista e quem diz)', () => {
   const lista = listaComBusca(opcoes(nomes(100)), 'zzz')
   assert.equal(resumoDaBusca(lista, 'zzz'), null)
