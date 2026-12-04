@@ -298,7 +298,7 @@ impl Perspective {
 /// são os do Java, nos dois sentidos: o Laboratório repassa este tipo ao
 /// navegador sem traduzir nada.
 ///
-/// Tipado, e não `serde_json::Value`: são catorze campos planos, e o tipo é
+/// Tipado, e não `serde_json::Value`: são quinze campos planos, e o tipo é
 /// o que prova o contrato no teste contra o golden. A leitura é tolerante
 /// (`fio::resumo_tolerante`): resumo que não casa com o tipo vira ausente,
 /// nunca derruba o `done`.
@@ -335,6 +335,12 @@ pub struct ResumoAssento {
     /// `int` no Java; com sinal para não recusar o resumo inteiro por um
     /// valor que a ponte calcule por diferença.
     pub damage_dealt: i64,
+    /// A volta da mesa em que o assento perdeu; `None` para quem não perdeu
+    /// e para ponte antiga, que não manda o campo. Não dá para tirar de
+    /// `lands_by_turn`: quem morre antes de fechar o próprio turno na volta
+    /// k tem k-1 entradas lá.
+    #[serde(default)]
+    pub loss_round: Option<u32>,
 }
 
 /// Frame enviado ao cliente em `/ws/match`.

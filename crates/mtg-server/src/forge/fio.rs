@@ -448,6 +448,23 @@ mod tests {
         assert_eq!(resumo.seats[0].final_life, -2);
         assert_eq!(resumo.seats[2].commander_cast_turns, vec![5]);
         assert_eq!(serde_json::to_value(&resumo).unwrap(), bruto["summary"]);
+        let voltas: Vec<_> = resumo.seats.iter().map(|s| s.loss_round).collect();
+        assert_eq!(voltas, vec![Some(2), Some(2), None, Some(1)]);
+    }
+
+    /// Resumo de ponte antiga, sem `lossRound`, continua valendo: o campo
+    /// vira `None` e o web cai na conta antiga.
+    #[test]
+    fn resumo_sem_loss_round_de_ponte_antiga_ainda_vale() {
+        let mut bruto: serde_json::Value = serde_json::from_str(contrato!("quadro-done-resumo.json")).unwrap();
+        for assento in bruto["summary"]["seats"].as_array_mut().unwrap() {
+            assento.as_object_mut().unwrap().remove("lossRound");
+        }
+        let QuadroPonte::Done(fim) = QuadroPonte::ler(&bruto.to_string()).unwrap() else {
+            panic!("done sem lossRound não virou Done");
+        };
+        let resumo = fim.summary.expect("resumo sem lossRound tem de continuar valendo");
+        assert!(resumo.seats.iter().all(|s| s.loss_round.is_none()));
     }
 
     /// Resumo que não casa com o tipo vira ausente, e o `done` continua
