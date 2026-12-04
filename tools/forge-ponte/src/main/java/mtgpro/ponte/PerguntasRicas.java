@@ -176,8 +176,13 @@ final class PerguntasRicas {
         }
         cobertura.traduziu("numero");
         antesDePerguntar.run();
-        final Perguntas.Aberta a = perguntas.abrirComFaixa(assento, Textos.traduzir(texto), "number", opcoes, PADRAO,
-                min, teto, Perguntas.Forma.NUMERO);
+        // O min/max do fio e u32 no servidor: numero negativo derrubaria o quadro. Faixa com
+        // negativo (rara) fica so nos botoes.
+        final boolean comFaixa = min >= 0;
+        final Perguntas.Aberta a = comFaixa
+                ? perguntas.abrirComFaixa(assento, Textos.traduzir(texto), "number", opcoes, PADRAO, min, teto,
+                        Perguntas.Forma.NUMERO)
+                : perguntas.abrir(assento, Textos.traduzir(texto), "number", opcoes, PADRAO);
         try {
             final Comando r = a.esperar(acabou);
             return r instanceof Comando.Resposta resp ? min + resp.indice() : min;
