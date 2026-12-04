@@ -22,9 +22,11 @@ import mtgpro.ponte.modelo.Resumo;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Assina o {@code EventBus} da partida e alimenta o {@link ResumoDePartida}: traduz jogador para
@@ -46,6 +48,8 @@ public final class ColetorDeResumo {
     private final Map<Integer, String> nomes = new HashMap<>();
     /** jogador -> id da carta que foi do grimorio para a mao e ainda nao se sabe se foi compra. */
     private final Map<Player, Integer> compraPendente = new LinkedHashMap<>();
+    /** Quem ja teve a derrota passada ao resumo. */
+    private final Set<Player> derrotados = new HashSet<>();
     private boolean maoInicialTirada;
     private Player donoDoTurno;
     private long falhas;
@@ -63,6 +67,9 @@ public final class ColetorDeResumo {
     public synchronized void receber(GameEvent ev) {
         try {
             resolverCompras(false);
+            // Antes de tratar o evento: se ele for o TurnBegan seguinte, a derrota ainda e da volta
+            // anterior. O Forge nao tem evento de derrota; o hasLost liga no onPlayerLost.
+            marcarDerrotas();
             if (ev instanceof GameEventMulligan e) {
                 resumo.mulligan(assentos.de(e.player()));
             } else if (ev instanceof GameEventTurnBegan e) {
@@ -98,6 +105,7 @@ public final class ColetorDeResumo {
     /** O resumo do fim: chame depois do jogo acabar, na thread que manda o {@code done}. */
     public synchronized Resumo fechar(Resultado resultado) {
         resolverCompras(true);
+        marcarDerrotas();
         fecharTurno();
         final Integer vencedor = resultado.tipo() == Resultado.Tipo.Winner ? resultado.vencedor() : null;
         final Map<Integer, Integer> vida = new HashMap<>();
@@ -137,6 +145,15 @@ public final class ColetorDeResumo {
         donoDoTurno = null;
         if (p != null && !p.hasLost()) {
             resumo.fimDeTurno(assentos.de(p.getView()), p.getLandsInPlay().size());
+        }
+    }
+
+    /** Quem passou a ter {@code hasLost} desde o ultimo evento ganha a volta de agora no resumo. */
+    private void marcarDerrotas() {
+        for (Player p : jogo.getRegisteredPlayers()) {
+            if (p.hasLost() && derrotados.add(p)) {
+                resumo.perdeu(assentos.de(p.getView()));
+            }
         }
     }
 

@@ -76,6 +76,12 @@ public class ResumoNaPartidaTest {
             assertTrue(seats.get(vencedor.getAsInt()).getAsJsonObject().get("won").getAsBoolean());
             final JsonObject perdedor = seats.get(1 - vencedor.getAsInt()).getAsJsonObject();
             assertFalse(perdedor.get("lossReason").isJsonNull(), "quem perdeu tem motivo");
+            // A volta da derrota: nao antes dos turnos que ele fechou, nem depois da ultima volta.
+            assertFalse(perdedor.get("lossRound").isJsonNull(), "quem perdeu tem a volta da derrota");
+            final int volta = perdedor.get("lossRound").getAsInt();
+            assertTrue(volta >= perdedor.getAsJsonArray("landsByTurn").size() && volta <= s.get("rounds").getAsInt(),
+                    "lossRound " + volta + " fora da faixa");
+            assertTrue(seats.get(vencedor.getAsInt()).getAsJsonObject().get("lossRound").isJsonNull());
         }
 
         for (JsonElement e : seats) {

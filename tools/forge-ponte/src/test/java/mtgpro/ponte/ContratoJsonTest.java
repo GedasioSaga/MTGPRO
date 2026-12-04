@@ -339,6 +339,7 @@ public class ContratoJsonTest {
         r.comprou(3, "Forest");
         r.jogouTerreno(3, "Forest");
         r.fimDeTurno(3, 1);
+        r.perdeu(3);
         r.inicioDeTurno(3, 0);
         r.comprou(0, "Bonecrusher Giant // Stomp");
         r.jogouTerreno(0, "Command Tower");
@@ -354,6 +355,9 @@ public class ContratoJsonTest {
         r.jogouTerreno(2, "Valakut Awakening // Valakut Stoneforge");
         r.conjurou(2, "Krenko, Mob Boss", true);
         r.fimDeTurno(2, 2);
+        // Os assentos 0 e 1 saem na volta 2 sem ter fechado o proprio turno dela.
+        r.perdeu(0);
+        r.perdeu(1);
         final Map<Integer, GameLossReason> motivos = Map.of(0, GameLossReason.LifeReachedZero,
                 1, GameLossReason.CommanderDamage, 3, GameLossReason.Conceded);
         final Map<Integer, Integer> vidas = Map.of(0, -2, 1, 19, 2, 23, 3, 40);

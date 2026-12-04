@@ -43,7 +43,8 @@
         "landsPlayed": {
           "Command Tower": 1
         },
-        "damageDealt": 0
+        "damageDealt": 0,
+        "lossRound": 2
       },
       {
         "seat": 1,
@@ -74,7 +75,8 @@
         "landsPlayed": {
           "Island": 1
         },
-        "damageDealt": 0
+        "damageDealt": 0,
+        "lossRound": 2
       },
       {
         "seat": 2,
@@ -111,7 +113,8 @@
           "Mountain": 1,
           "Valakut Awakening // Valakut Stoneforge": 1
         },
-        "damageDealt": 3
+        "damageDealt": 3,
+        "lossRound": null
       },
       {
         "seat": 3,
@@ -141,7 +144,8 @@
         "landsPlayed": {
           "Forest": 1
         },
-        "damageDealt": 0
+        "damageDealt": 0,
+        "lossRound": 1
       }
     ]
   }

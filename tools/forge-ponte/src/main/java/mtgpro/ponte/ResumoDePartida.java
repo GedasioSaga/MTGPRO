@@ -38,6 +38,8 @@ public final class ResumoDePartida {
         final Map<String, Integer> terrenosJogados = new TreeMap<>();
         int dano;
         int turnosProprios;
+        /** A volta da mesa quando o jogador perdeu; {@code null} = nao perdeu (ate agora). */
+        Integer voltaDaDerrota;
     }
 
     public ResumoDePartida(List<String> nomes) {
@@ -86,6 +88,18 @@ public final class ResumoDePartida {
         final Jogador j = de(assento);
         if (j != null) {
             j.terrenosPorTurno.add(terrenosNoCampo);
+        }
+    }
+
+    /**
+     * O assento acabou de perder: guarda a volta de agora. Vale a primeira chamada. Os turnos
+     * proprios nao servem para isso: quem morre antes de fechar o proprio turno na volta k teria
+     * k-1 entradas em {@code landsByTurn} e pareceria ter saido uma volta antes.
+     */
+    public void perdeu(int assento) {
+        final Jogador j = de(assento);
+        if (j != null && j.voltaDaDerrota == null) {
+            j.voltaDaDerrota = Math.max(1, rodadas);
         }
     }
 
@@ -138,7 +152,8 @@ public final class ResumoDePartida {
             final boolean venceu = vencedor != null && vencedor == a;
             saida.add(new Resumo.Assento(a, nomes.get(a), venceu, venceu ? null : codigo(motivo.apply(a)),
                     vida.applyAsInt(a), j.mulligans, j.maoInicial, j.terrenosNaMao, j.terrenosPorTurno,
-                    j.turnosDoComandante, fixo(j.compradas), fixo(j.conjuradas), fixo(j.terrenosJogados), j.dano));
+                    j.turnosDoComandante, fixo(j.compradas), fixo(j.conjuradas), fixo(j.terrenosJogados), j.dano,
+                    venceu ? null : j.voltaDaDerrota));
         }
         return new Resumo(vencedor, turnos, rodadas, saida);
     }

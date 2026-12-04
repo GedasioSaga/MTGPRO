@@ -22,12 +22,15 @@ public record Resumo(Integer winnerSeat, int turns, int rounds, List<Assento> se
      * {@code drawn}: compras depois da mao inicial (nao conta a mao nem os mulligans);
      * {@code damageDealt}: dano causado a OUTROS jogadores por fontes que ele controlava.
      * Nomes de carta de duas faces saem como "Frente // Verso" (o nome do catalogo).
+     * {@code lossRound}: a volta da mesa ({@code rounds}) em que o jogador perdeu; {@code null} para
+     * quem nao perdeu. Nao sai de {@code landsByTurn}: quem morre antes de fechar o proprio turno
+     * na volta k tem k-1 entradas la.
      */
     public record Assento(int seat, String name, boolean won, String lossReason, int finalLife,
                           int mulligans, List<String> openingHand, int landsInOpeningHand,
                           List<Integer> landsByTurn, List<Integer> commanderCastTurns,
                           Map<String, Integer> drawn, Map<String, Integer> cast,
-                          Map<String, Integer> landsPlayed, int damageDealt) {
+                          Map<String, Integer> landsPlayed, int damageDealt, Integer lossRound) {
         public Assento {
             openingHand = List.copyOf(openingHand);
             landsByTurn = List.copyOf(landsByTurn);

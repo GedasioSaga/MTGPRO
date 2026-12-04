@@ -123,6 +123,45 @@ public class ResumoDePartidaTest {
         assertEquals(s.rounds(), 5);
     }
 
+    /**
+     * A volta da derrota e a da mesa quando o jogador perdeu, e nao os turnos que ele fechou: o
+     * assento 2 morre na volta 3 no turno do assento 1, antes do proprio, e fica com 2 entradas em
+     * {@code landsByTurn} mas {@code lossRound} 3. Quem nao perdeu (ou venceu) sai com {@code null}.
+     */
+    @Test
+    public void voltaDaDerrotaContaAVoltaEmQueOJogadorSaiu() {
+        final ResumoDePartida r = new ResumoDePartida(MESA);
+        int turno = 0;
+        for (int volta = 1; volta <= 2; volta++) {
+            for (int assento : new int[] {1, 2, 3, 0}) {
+                r.inicioDeTurno(++turno, assento);
+                r.fimDeTurno(assento, volta);
+            }
+        }
+        r.inicioDeTurno(++turno, 1); // volta 3, turno do assento 1
+        r.perdeu(2);
+        r.perdeu(2); // repetido: vale a primeira
+        r.fimDeTurno(1, 3);
+        r.inicioDeTurno(++turno, 3);
+        r.perdeu(3); // no proprio turno, antes de fechar
+        r.inicioDeTurno(++turno, 0);
+        r.perdeu(1);
+        r.perdeu(7); // fora da mesa: ignora
+        final Resumo s = fechar(r, 0, Map.of(1, GameLossReason.LifeReachedZero,
+                2, GameLossReason.CommanderDamage, 3, GameLossReason.Poisoned));
+
+        assertEquals(s.rounds(), 3);
+        assertNull(s.seats().get(0).lossRound(), "quem venceu nao tem volta de derrota");
+        assertEquals(s.seats().get(1).lossRound(), Integer.valueOf(3));
+        assertEquals(s.seats().get(2).landsByTurn().size(), 2);
+        assertEquals(s.seats().get(2).lossRound(), Integer.valueOf(3));
+        assertEquals(s.seats().get(3).lossRound(), Integer.valueOf(3));
+
+        final ResumoDePartida empate = new ResumoDePartida(List.of("A", "B"));
+        empate.inicioDeTurno(1, 0);
+        assertNull(fechar(empate, null, Map.of()).seats().get(1).lossRound(), "sem derrota: null");
+    }
+
     /** Empate (ou prazo): ninguem venceu, e quem nao perdeu fica sem motivo. */
     @Test
     public void empateNaoTemVencedorNemMotivoDeQuemFicou() {
