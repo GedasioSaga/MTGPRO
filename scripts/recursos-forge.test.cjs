@@ -236,6 +236,22 @@ test('Temurin fixo: versão, URL oficial e sha256 de 64 hex', () => {
   assert.match(TEMURIN.sha256, /^[0-9a-f]{64}$/)
 })
 
+test('pastas vazias para o dev: o tauri-build pede cada pasta do bundle.resources, e só o publicar as gera', () => {
+  const conf = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'web', 'src-tauri', 'tauri.conf.json'), 'utf8'))
+  const pastasDoConf = Object.keys(conf.bundle.resources)
+    .filter((origem) => origem.startsWith('target/recursos/') && !path.extname(origem))
+    .map((origem) => origem.slice('target/recursos/'.length))
+  assert.deepEqual([...recursos.PASTAS_GERADAS].sort(), pastasDoConf.sort())
+
+  const pasta = path.join(temporaria('mtgpro-recursos-'), 'recursos')
+  escrever(pasta, 'jre/bin/java.exe', 'java de verdade')
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'recursos-forge.cjs'), '--vazias', pasta], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  for (const nome of recursos.PASTAS_GERADAS) assert.ok(fs.statSync(path.join(pasta, nome)).isDirectory(), nome)
+  assert.deepEqual(fs.readdirSync(path.join(pasta, 'forge-res')), [])
+  assert.equal(fs.readFileSync(path.join(pasta, 'jre', 'bin', 'java.exe'), 'utf8'), 'java de verdade', 'pasta que já existe fica como está')
+})
+
 test('tauri.conf.json leva forge-res para forge/res-base, forge-meta para forge/meta e jre para jre', () => {
   const conf = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'web', 'src-tauri', 'tauri.conf.json'), 'utf8'))
   assert.equal(conf.bundle.resources['target/recursos/forge-res'], 'forge/res-base')

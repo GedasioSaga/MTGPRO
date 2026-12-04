@@ -12,6 +12,7 @@ cd web && npm run dev                   # http://localhost:5173, com proxy para 
 
 # App desktop, a partir do repositório
 cd web && npm run build                 # precisa existir web/dist
+node scripts/recursos-forge.cjs --vazias   # uma vez: pastas jre/forge-res/forge-meta vazias para compilar
 cd web/src-tauri && cargo run
 
 # Instalador Windows (.exe NSIS), assinado para o updater
@@ -48,6 +49,17 @@ uma foto consistente com `VACUUM INTO` numa conexão só de leitura (`node:sqlit
 Node 22.13+), confere com `integrity_check` e copia o jar. Por isso
 `cargo build`/`cargo run` em `web/src-tauri` pede essa pasta: rode o script
 uma vez antes.
+
+O build.rs do `tauri-build` confere cada caminho de `bundle.resources` também
+em `tauri dev`, `cargo build`, `cargo test` e `cargo clippy`, e para com
+"resource path doesn't exist" se faltar um. `jre/`, `forge-res/` e
+`forge-meta/` só o publicar completo gera (JDK de 190 MB, clone do Forge no
+`FORGE_VERSION`, jar compilado). Para só compilar, `node
+scripts/recursos-forge.cjs --vazias` cria as que faltam, vazias (pasta vazia o
+`tauri-build` aceita; a que já existe fica como está). O app de dev sai sem
+Java nem res do pacote e cai no Java e no clone da máquina. O publicar apaga e
+refaz as três e para se alguma sair vazia: a pasta do `--vazias` nunca vai num
+instalador.
 
 ### Java e res do Forge no pacote (`scripts/recursos-forge.cjs`)
 

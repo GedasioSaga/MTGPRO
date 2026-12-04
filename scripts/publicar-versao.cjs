@@ -198,6 +198,11 @@ function prepararRecursos(conf) {
   }
   prepararJre()
   prepararForgeRes(conf)
+  // A pasta vazia do `--vazias` (dev) nunca pode ir num instalador.
+  for (const nome of recursosForge.PASTAS_GERADAS) {
+    const pasta = path.join(RECURSOS, nome)
+    if (!fs.existsSync(pasta) || fs.readdirSync(pasta).length === 0) falhar(`recurso vazio: ${pasta}`)
+  }
 }
 
 const mega = (bytes) => (bytes / (1024 * 1024)).toFixed(1)

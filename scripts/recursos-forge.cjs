@@ -69,6 +69,11 @@ const MODULOS_DO_PLANO = [
  */
 const PASTAS_DA_RES = ['editions', 'tokenscripts', 'formats', 'blockdata', 'defaults', 'ai', 'lists', 'setlookup']
 
+/** As pastas que o publicar gera em target/recursos (cada uma é um bundle.resources). */
+const PASTAS_GERADAS = ['jre', 'forge-res', 'forge-meta']
+/** Onde o bundle.resources do tauri.conf.json lê (relativo a web/src-tauri). */
+const RECURSOS_DO_BUNDLE = path.join(__dirname, '..', 'web', 'src-tauri', 'target', 'recursos')
+
 /** Data DOS fixa (01/01/1980): o zip sai com os mesmos bytes a cada build. */
 const DATA_DOS = (1 << 5) | 1
 const HORA_DOS = 0
@@ -415,10 +420,41 @@ function tamanhoDaPasta(pasta) {
   return total
 }
 
+/**
+ * Pastas vazias no lugar das que só o publicar gera: o build.rs do tauri-build
+ * para com "resource path doesn't exist" em `tauri dev`, `cargo build/test/clippy`
+ * se faltar uma pasta do bundle.resources, e pasta vazia ele aceita. A que já
+ * existe fica como está. O publicar apaga e refaz as três antes do build.
+ */
+function criarPastasVazias(recursos = RECURSOS_DO_BUNDLE) {
+  const criadas = []
+  for (const nome of PASTAS_GERADAS) {
+    const pasta = path.join(recursos, nome)
+    if (fs.existsSync(pasta)) continue
+    fs.mkdirSync(pasta, { recursive: true })
+    criadas.push(pasta)
+  }
+  return criadas
+}
+
+/** `node scripts/recursos-forge.cjs --vazias [pasta]`: só o que o dev precisa para compilar. */
+function principal(argv) {
+  if (argv[0] !== '--vazias' || argv.length > 2) {
+    console.error('uso: node scripts/recursos-forge.cjs --vazias [pasta de recursos]')
+    process.exit(2)
+  }
+  const criadas = criarPastasVazias(argv[1] ?? RECURSOS_DO_BUNDLE)
+  console.log(criadas.length > 0 ? `[recursos] criadas vazias:\n  ${criadas.join('\n  ')}` : '[recursos] nada a criar')
+}
+
+if (require.main === module) principal(process.argv.slice(2))
+
 module.exports = {
   TEMURIN,
   MODULOS_DO_PLANO,
   PASTAS_DA_RES,
+  PASTAS_GERADAS,
+  criarPastasVazias,
   conferirSha256,
   garantirJdk,
   gerarForgeRes,
