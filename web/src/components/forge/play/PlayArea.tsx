@@ -7,12 +7,13 @@
  */
 
 import { AnimatePresence } from 'motion/react'
-import { memo, useMemo, type ReactElement } from 'react'
+import { memo, useContext, useMemo, type ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView, ChoiceOption, ObjectId, PlayerId } from '../../../types/protocol'
 import { nomeDoSeloDeDono } from '../../card/donoDaCarta'
 import type { CardGrouping, PlacedCard } from '../types'
 import { CardPanel, CartaEscondidaNaPilha } from './CardPanel'
+import { CantoDoCampo } from './cantoDoCampo'
 import { packPlayArea } from './empacotarCampo'
 import './play.css'
 
@@ -79,9 +80,11 @@ export const PlayArea = memo(function PlayArea({
   indisponiveis,
   nomesDosAssentos,
 }: PlayAreaProps): ReactElement {
+  // O canto do comandante e dos selos (`Field.tsx`): nenhuma carta debaixo dele.
+  const canto = useContext(CantoDoCampo)
   const result = useMemo(
-    () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping }),
-    [cards, width, height, mirror, maxStackDepth, grouping],
+    () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping, canto }),
+    [cards, width, height, mirror, maxStackDepth, grouping, canto],
   )
   const [visiveis, escondidas] = useMemo(() => {
     const v: PlacedCard[] = []

@@ -325,3 +325,74 @@ test('corrente e ciclo de dado ruim: tudo continua no campo', () => {
   const result = packPlayArea(baseInput({ cards: [a, b], width: 2000, height: 1200 }))
   assert.deepEqual(result.placed.map((p) => p.card.id).sort((x, y) => x - y), [5, 6])
 })
+
+// --- Canto reservado (zona de comando e dano de comandante) ------------------
+// O canto do campo (`Field.tsx`) mostra o comandante, os selos e o dano de
+// comandante, e o comandante é botão. Carta que o empacotador punha debaixo
+// dele não recebia o clique: abria a zona de comando em vez de atacar ou mirar.
+
+interface Retangulo {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+function cruza(a: Retangulo, b: Retangulo): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+function cartasSobOCanto(result: PlayAreaResult, canto: Retangulo): number[] {
+  return result.placed.filter((p) => !p.hidden && cruza(p.rect, canto)).map((p) => p.card.id)
+}
+
+const criatura = (id: number): CardView =>
+  card(id, { typeLine: 'Creature — Goblin', name: `Goblin ${id}`, power: 1, toughness: 1 })
+const artefato = (id: number): CardView => card(id, { typeLine: 'Artifact', name: `Relic ${id}` })
+const terreno = (id: number): CardView => card(id, { typeLine: 'Land', name: `Land ${id}` })
+
+test('campo local: nenhuma carta debaixo do canto de cima a direita', () => {
+  // Formato da faixa local da mesa de 4 (?fixture=forgeComando): 800 x 180.
+  const width = 800
+  const height = 180
+  const canto = { largura: 180, altura: 58 }
+  const cards = [...[1, 2, 3, 4, 5, 6].map(criatura), artefato(20), artefato(21)]
+  const result = packPlayArea(baseInput({ cards, width, height, canto }))
+  const area = { x: width - canto.largura, y: 0, w: canto.largura, h: canto.altura }
+  assert.deepEqual(cartasSobOCanto(result, area), [])
+  assert.equal(result.placed.length, cards.length)
+  // Sem o canto, o artefato colado à direita da primeira linha caía nele.
+  const semCanto = packPlayArea(baseInput({ cards, width, height }))
+  assert.notDeepEqual(cartasSobOCanto(semCanto, area), [])
+})
+
+test('campo espelhado: nenhuma carta debaixo do canto de baixo a direita', () => {
+  const width = 800
+  const height = 180
+  const canto = { largura: 390, altura: 32 }
+  const cards = [...[1, 2, 3, 4, 5].map(terreno), ...[11, 12, 13, 14, 15, 16, 17, 18, 19].map(criatura)]
+  const result = packPlayArea(baseInput({ cards, width, height, mirror: true, canto }))
+  const area = { x: width - canto.largura, y: height - canto.altura, w: canto.largura, h: canto.altura }
+  assert.deepEqual(cartasSobOCanto(result, area), [])
+  assert.equal(result.placed.length, cards.length)
+  const semCanto = packPlayArea(baseInput({ cards, width, height, mirror: true }))
+  assert.notDeepEqual(cartasSobOCanto(semCanto, area), [])
+})
+
+test('canto que as cartas nao alcancam nao muda nada', () => {
+  const cards = [criatura(1), criatura(2), terreno(3)]
+  const input = baseInput({ cards, width: 800, height: 180 })
+  const comCanto = packPlayArea({ ...input, canto: { largura: 180, altura: 58 } })
+  assert.deepEqual(comCanto, packPlayArea(input))
+})
+
+test('canto largo demais para caber carta ao lado: as cartas descem, sem encolher ate o minimo', () => {
+  const width = 800
+  const height = 400
+  const canto = { largura: width - 10, altura: 40 }
+  const cards = [...[1, 2, 3].map(criatura), artefato(20)]
+  const result = packPlayArea(baseInput({ cards, width, height, canto }))
+  assert.deepEqual(cartasSobOCanto(result, { x: width - canto.largura, y: 0, w: canto.largura, h: canto.altura }), [])
+  assert.ok(result.cardWidth > CARD.WIDTH_MIN, `largura ${result.cardWidth}`)
+  for (const p of result.placed) assert.ok(p.rect.y + p.rect.h <= height)
+})

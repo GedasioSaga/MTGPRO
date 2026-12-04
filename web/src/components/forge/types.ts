@@ -83,6 +83,19 @@ export interface PlayAreaInput {
   maxStackDepth: number
   /** Agrupamento de permanentes idênticos: o `FPref.UI_GROUP_PERMANENTS`. */
   grouping: CardGrouping
+  /**
+   * O canto que nenhuma carta pode ocupar: colado à direita, em cima (ou
+   * embaixo, espelhado). É onde `Field.tsx` mostra o comandante, os selos e o
+   * dano de comandante, e o comandante é botão: carta debaixo dele não recebia
+   * o clique. Ausente ou `null` = sem canto.
+   */
+  canto?: CantoReservado | null
+}
+
+/** Tamanho do canto reservado, em pixel, medido a partir da borda da área. */
+export interface CantoReservado {
+  largura: number
+  altura: number
 }
 
 /**

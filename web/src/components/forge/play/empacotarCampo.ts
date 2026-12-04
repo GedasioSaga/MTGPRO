@@ -349,6 +349,53 @@ interface PackContext {
    *  sempre converge para um layout válido, mesmo quando nem a carta mínima
    *  cabe (o campo rola na vertical nesse caso). */
   isMinimalSize: boolean
+  /** Onde a primeira linha começa: `GUTTER_Y`, mais a altura do canto quando
+   *  ele vira faixa no alto (`arranjosDoCanto`). */
+  yInicial: number
+  /** O canto que só a linha ao lado dele precisa evitar, ou `null`. */
+  canto: CantoNaArea | null
+}
+
+/** O canto reservado em coordenadas da área: de `x` até a borda direita. */
+interface CantoNaArea {
+  x: number
+  yInicio: number
+  yFim: number
+}
+
+/** O topo da linha `indice` do template, do jeito que `positionAllCards` a põe. */
+function topoDaLinha(template: Stack[][], indice: number, ctx: PackContext): number {
+  let y = ctx.yInicial
+  for (let i = 0; i < indice; i += 1) y += rowHeight(template[i], ctx.geom, ctx.maxStackDepth)
+  return y
+}
+
+/**
+ * Até onde uma linha pode ir, na conta de `rowWidth`: a borda da área ou, se a
+ * linha passa ao lado do canto, a borda dele. `altura` é a do footprint, que
+ * termina com o `cardSpacingY` de baixo (espaço vazio, não carta).
+ */
+function limiteDaLinha(topo: number, altura: number, ctx: PackContext): number {
+  const { canto } = ctx
+  if (canto === null) return ctx.playAreaWidth
+  const base = topo + altura - ctx.geom.cardSpacingY
+  return topo < canto.yFim && base > canto.yInicio ? canto.x : ctx.playAreaWidth
+}
+
+/**
+ * Toda linha, na posição final, cabe ao lado do canto. `planRow` já usa o
+ * limite de cada linha, mas uma linha inserida depois empurra as de baixo, e
+ * no campo espelhado (canto embaixo) isso pode levar uma delas até ele.
+ */
+function respeitaOCanto(template: Stack[][], ctx: PackContext): boolean {
+  if (ctx.canto === null || ctx.isMinimalSize) return true
+  let topo = ctx.yInicial
+  for (const row of template) {
+    const altura = rowHeight(row, ctx.geom, ctx.maxStackDepth)
+    if (rowWidth(row, ctx.geom, ctx.maxStackDepth) > limiteDaLinha(topo, altura, ctx)) return false
+    topo += altura
+  }
+  return true
 }
 
 /** Embrulha `sourceRow` (todas as pilhas de UMA categoria) em uma ou mais
@@ -369,17 +416,24 @@ function planRow(sourceRow: Stack[], template: Stack[][], insertIndex: number, c
     }
   }
 
+  // A largura da linha em montagem depende de onde ela vai entrar: ao lado do
+  // canto reservado ela perde a largura dele. Sem canto é `playAreaWidth`.
+  const limiteDaProxima = (): number =>
+    limiteDaLinha(topoDaLinha(template, insertIndex === -1 ? template.length : cursor, ctx), sourceHeight, ctx)
+  let limite = limiteDaProxima()
+
   let currentRow: Stack[] = []
   for (const stack of sourceRow) {
     const widthSoFar = rowWidth(currentRow, ctx.geom, ctx.maxStackDepth)
     const stackWidth = stackFootprint(stack, ctx.geom, ctx.maxStackDepth).width
-    if (widthSoFar + stackWidth > ctx.playAreaWidth && currentRow.length > 0) {
+    if (widthSoFar + stackWidth > limite && currentRow.length > 0) {
       const overflows =
-        widthSoFar > ctx.playAreaWidth ||
+        widthSoFar > limite ||
         rowsHeight(template, ctx.geom, ctx.maxStackDepth) + sourceHeight > ctx.playAreaHeight
       if (overflows && !ctx.isMinimalSize) return false
       commit(currentRow)
       currentRow = []
+      limite = limiteDaProxima()
     }
     currentRow.push(stack)
   }
@@ -388,7 +442,7 @@ function planRow(sourceRow: Stack[], template: Stack[][], insertIndex: number, c
     const widthSoFar = rowWidth(currentRow, ctx.geom, ctx.maxStackDepth)
     const fits =
       ctx.isMinimalSize ||
-      (widthSoFar <= ctx.playAreaWidth &&
+      (widthSoFar <= limite &&
         rowsHeight(template, ctx.geom, ctx.maxStackDepth) + sourceHeight <= ctx.playAreaHeight)
     if (!fits) return false
     commit(currentRow)
@@ -404,17 +458,20 @@ function planOthersRow(
   source: Stack[],
   firstPile: number,
   template: Stack[][],
-  rowToFill: Stack[],
+  indiceDaLinha: number,
   ctx: PackContext,
 ): number {
+  const rowToFill = template[indiceDaLinha]
+  const topo = topoDaLinha(template, indiceDaLinha, ctx)
   let width = rowWidth(rowToFill, ctx.geom, ctx.maxStackDepth)
   for (let i = firstPile; i < source.length; i += 1) {
     const stack = source[i]
     const footprint = stackFootprint(stack, ctx.geom, ctx.maxStackDepth)
     width += footprint.width
-    if (width > ctx.playAreaWidth) return i
-
     const currentHeight = rowHeight(rowToFill, ctx.geom, ctx.maxStackDepth)
+    // "Other" vai colado à direita: é a pilha que mais cai no canto reservado.
+    if (width > limiteDaLinha(topo, Math.max(currentHeight, footprint.height), ctx)) return i
+
     if (footprint.height > currentHeight) {
       const newTotal = rowsHeight(template, ctx.geom, ctx.maxStackDepth) - currentHeight + footprint.height
       if (newTotal > ctx.playAreaHeight) return i
@@ -461,14 +518,17 @@ function tryArrangePilesOfWidth(
   const templateCopy = template.map((row) => [...row])
 
   let nextOther = 0
-  for (const row of template) {
-    nextOther = planOthersRow(others, nextOther, template, row, ctx)
-    if (nextOther === cntOthers) return template
+  for (let indice = 0; indice < template.length; indice += 1) {
+    nextOther = planOthersRow(others, nextOther, template, indice, ctx)
+    if (nextOther === cntOthers) {
+      if (respeitaOCanto(template, ctx)) return template
+      break
+    }
   }
 
   // Não coube tudo nas pontas: "Other" vira linha(s) própria(s), a partir da
   // arrumação SEM others (a cópia tirada antes da tentativa acima).
-  if (planRow(others, templateCopy, afterFirstRow, ctx)) {
+  if (planRow(others, templateCopy, afterFirstRow, ctx) && respeitaOCanto(templateCopy, ctx)) {
     return templateCopy
   }
   return null
@@ -487,14 +547,17 @@ function positionAllCards(
   ctx: PackContext,
 ): { placed: PlacedCard[]; contentHeight: number } {
   const placed: PlacedCard[] = []
-  // Anotação explícita: `PLAY_AREA.GUTTER_Y` vem de um objeto `as const`, então
-  // sua leitura tem tipo literal (`5`), não `number` — sem o `: number` aqui o
-  // `let` herdaria o literal e qualquer atribuição de uma soma vira erro TS2322.
-  let y: number = PLAY_AREA.GUTTER_Y
+  // `GUTTER_Y`, ou abaixo do canto quando ele virou faixa (`arranjosDoCanto`).
+  let y = ctx.yInicial
 
   for (const row of template) {
     let rowBottom = 0
+    // Anotação explícita: `PLAY_AREA.GUTTER_X` vem de um objeto `as const`, então
+    // sua leitura tem tipo literal (`5`), não `number` — sem o `: number` aqui o
+    // `let` herdaria o literal e qualquer atribuição de uma soma vira erro TS2322.
     let x: number = PLAY_AREA.GUTTER_X
+    // A borda direita desta linha: a da área, ou a do canto ao lado dela.
+    const limite = limiteDaLinha(y, rowHeight(row, ctx.geom, ctx.maxStackDepth), ctx)
     for (let index = 0; index < row.length; index += 1) {
       const stack = row[index]
       let stackX = x
@@ -502,7 +565,7 @@ function positionAllCards(
         // Pilha alinhada à direita: soma o footprint desta e de todas as
         // pilhas seguintes na linha, partindo da borda direita da área
         // (`PlayArea.java:534-539`).
-        stackX = ctx.playAreaWidth - PLAY_AREA.GUTTER_X + ctx.geom.extraCardSpacingX
+        stackX = limite - PLAY_AREA.GUTTER_X + ctx.geom.extraCardSpacingX
         for (let i = index; i < row.length; i += 1) {
           stackX -= stackFootprint(row[i], ctx.geom, ctx.maxStackDepth).width
         }
@@ -588,9 +651,13 @@ function positionAllCards(
  * começa no teto, tenta, e a cada rodada divide a distância até a última
  * largura boa pela metade — reduzindo mais devagar se coube, mais rápido se
  * não coube. Termina com `delta === 0`.
+ *
+ * Com `canto` (nosso, não do Forge), a busca roda uma vez por jeito de deixar
+ * o canto livre (`arranjosDoCanto`) e fica a maior largura.
  */
 export function packPlayArea(input: PlayAreaInput): PlayAreaResult {
-  const { cards, width, height, mirror, maxStackDepth: rawMaxStackDepth, grouping } = input
+  // A altura entra por `arranjosDoCanto`, já descontado o canto quando ele vira faixa.
+  const { cards, width, mirror, maxStackDepth: rawMaxStackDepth, grouping } = input
   const maxStackDepth = Math.min(
     PLAY_AREA.MAX_STACK_DEPTH,
     Math.max(PLAY_AREA.MIN_STACK_DEPTH, rawMaxStackDepth),
@@ -627,59 +694,99 @@ export function packPlayArea(input: PlayAreaInput): PlayAreaResult {
     }
   }
 
-  const arrange = (cardWidth: number): Stack[][] | null =>
-    // Segundo parâmetro é sempre `[]`: a faixa de fichas em si nunca existe
-    // mais (redistribuída acima), mas `tryArrangePilesOfWidth` continua
-    // recebendo os 4 parâmetros de `PlayArea.java:585` para preservar o
-    // cálculo de `afterFirstRow`, usado pelo fallback de "outros" em linha
-    // própria (`:629`).
-    tryArrangePilesOfWidth(landStacks, [], creatureStacks, otherStacks, mirror, {
+  const buscarLargura = (arranjo: ArranjoDoCanto): { template: Stack[][]; ctx: PackContext } => {
+    const contexto = (cardWidth: number): PackContext => ({
       geom: geometry(cardWidth),
       maxStackDepth,
       playAreaWidth: width,
-      playAreaHeight: height,
+      playAreaHeight: arranjo.altura,
       isMinimalSize: cardWidth === CARD.WIDTH_MIN,
+      yInicial: arranjo.yInicial,
+      canto: arranjo.canto,
     })
+    const arrange = (cardWidth: number): Stack[][] | null =>
+      // Segundo parâmetro é sempre `[]`: a faixa de fichas em si nunca existe
+      // mais (redistribuída acima), mas `tryArrangePilesOfWidth` continua
+      // recebendo os 4 parâmetros de `PlayArea.java:585` para preservar o
+      // cálculo de `afterFirstRow`, usado pelo fallback de "outros" em linha
+      // própria (`:629`).
+      tryArrangePilesOfWidth(landStacks, [], creatureStacks, otherStacks, mirror, contexto(cardWidth))
 
-  // Mesmo motivo do `y`/`x` em `positionAllCards`: `CARD.WIDTH_MAX`/`WIDTH_MIN`
-  // são literais (`300`/`50`) por vir de `as const`; sem a anotação o `let`
-  // fica preso naquele literal e a busca binária (que soma `delta`) não compila.
-  let cardWidth: number = CARD.WIDTH_MAX
-  let lastGoodWidth: number = CARD.WIDTH_MIN
-  let delta = Math.floor((CARD.WIDTH_MAX - CARD.WIDTH_MIN) / 2)
-  let lastTemplate: Stack[][] | null = null
+    // Mesmo motivo do `x` em `positionAllCards`: `CARD.WIDTH_MAX`/`WIDTH_MIN`
+    // são literais (`300`/`50`) por vir de `as const`; sem a anotação o `let`
+    // fica preso naquele literal e a busca binária (que soma `delta`) não compila.
+    let cardWidth: number = CARD.WIDTH_MAX
+    let lastGoodWidth: number = CARD.WIDTH_MIN
+    let delta = Math.floor((CARD.WIDTH_MAX - CARD.WIDTH_MIN) / 2)
+    let lastTemplate: Stack[][] | null = null
 
-  while (delta > 0) {
-    const template = arrange(cardWidth)
-    delta = Math.floor((cardWidth - lastGoodWidth) / 2)
-    if (template !== null) {
-      lastTemplate = template
-      lastGoodWidth = cardWidth
-      cardWidth += delta
-      if (lastGoodWidth === CARD.WIDTH_MAX) break
-    } else {
-      cardWidth -= delta
+    while (delta > 0) {
+      const template = arrange(cardWidth)
+      delta = Math.floor((cardWidth - lastGoodWidth) / 2)
+      if (template !== null) {
+        lastTemplate = template
+        lastGoodWidth = cardWidth
+        cardWidth += delta
+        if (lastGoodWidth === CARD.WIDTH_MAX) break
+      } else {
+        cardWidth -= delta
+      }
     }
-  }
-  cardWidth = lastGoodWidth
 
-  // Se a busca nunca pousou exatamente na largura mínima, este recálculo
-  // final garante um layout válido de qualquer forma: em `WIDTH_MIN`,
-  // `isMinimalSize` aceita transbordo, então SEMPRE há um resultado aqui.
-  const finalCtx: PackContext = {
-    geom: geometry(cardWidth),
-    maxStackDepth,
-    playAreaWidth: width,
-    playAreaHeight: height,
-    isMinimalSize: cardWidth === CARD.WIDTH_MIN,
+    // Se a busca nunca pousou exatamente na largura mínima, este recálculo
+    // final garante um layout válido de qualquer forma: em `WIDTH_MIN`,
+    // `isMinimalSize` aceita transbordo, então SEMPRE há um resultado aqui.
+    const finalCtx = contexto(lastGoodWidth)
+    // `[]` no lugar das fichas, como em `arrange`: elas já foram redistribuídas
+    // para criatura/"outros" lá em cima. Passar `tokenStacks` aqui as arrumava
+    // DUAS vezes — este recurso só roda quando nada coube (faixa baixa demais),
+    // e foi justamente a faixa de oponente da mesa de quatro que o expôs.
+    const finalTemplate =
+      lastTemplate ?? tryArrangePilesOfWidth(landStacks, [], creatureStacks, otherStacks, mirror, finalCtx) ?? []
+    return { template: finalTemplate, ctx: finalCtx }
   }
-  // `[]` no lugar das fichas, como em `arrange`: elas já foram redistribuídas
-  // para criatura/"outros" lá em cima. Passar `tokenStacks` aqui as arrumava
-  // DUAS vezes — este recurso só roda quando nada coube (faixa baixa demais),
-  // e foi justamente a faixa de oponente da mesa de quatro que o expôs.
-  const finalTemplate =
-    lastTemplate ?? tryArrangePilesOfWidth(landStacks, [], creatureStacks, otherStacks, mirror, finalCtx) ?? []
 
-  const { placed, contentHeight } = positionAllCards(finalTemplate, finalCtx)
-  return { placed, cardWidth, contentHeight }
+  // Com canto, fica a forma de evitá-lo que dá a carta maior. No empate vence
+  // a primeira ("ao lado"), que deixa as cartas no alto como sempre.
+  const [primeiro, ...outros] = arranjosDoCanto(input)
+  let melhor = buscarLargura(primeiro)
+  for (const arranjo of outros) {
+    const tentativa = buscarLargura(arranjo)
+    if (tentativa.ctx.geom.cardWidth > melhor.ctx.geom.cardWidth) melhor = tentativa
+  }
+
+  const { placed, contentHeight } = positionAllCards(melhor.template, melhor.ctx)
+  return { placed, cardWidth: melhor.ctx.geom.cardWidth, contentHeight }
+}
+
+/**
+ * Um jeito de arrumar o campo em volta do canto reservado
+ * (`PlayAreaInput.canto`): onde a primeira linha começa, quanta altura sobra e
+ * qual canto as linhas evitam pelo lado.
+ */
+interface ArranjoDoCanto {
+  yInicial: number
+  altura: number
+  canto: CantoNaArea | null
+}
+
+/**
+ * Sem canto, só o arranjo de sempre. Com canto, dois, e `packPlayArea` fica
+ * com o que dá a carta maior:
+ *  - ao lado: só a linha que passa pelo canto perde a largura dele. É o caso
+ *    comum, um comandante e um selo ou dois, e não custa nada quando a linha
+ *    nem chega lá;
+ *  - faixa: a área inteira perde a altura do canto. Ganha quando o canto é
+ *    largo demais para caber carta ao lado dele (muitos selos numa mesa
+ *    estreita), em que o primeiro encolheria tudo até a largura mínima.
+ */
+function arranjosDoCanto({ width, height, mirror, canto = null }: PlayAreaInput): [ArranjoDoCanto, ...ArranjoDoCanto[]] {
+  const deSempre: ArranjoDoCanto = { yInicial: PLAY_AREA.GUTTER_Y, altura: height, canto: null }
+  if (canto === null || canto.largura <= 0 || canto.altura <= 0) return [deSempre]
+  // Espelhado, o canto fica embaixo, perto do meio da mesa (`danoDeComandante.css`).
+  const yInicio = mirror ? height - canto.altura : 0
+  return [
+    { ...deSempre, canto: { x: width - canto.largura, yInicio, yFim: yInicio + canto.altura } },
+    { yInicial: PLAY_AREA.GUTTER_Y + (mirror ? 0 : canto.altura), altura: height - canto.altura, canto: null },
+  ]
 }

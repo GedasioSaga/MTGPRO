@@ -4,9 +4,9 @@
  * emblemas). A mesma pílula de vidro escuro do selo de dano de comandante
  * (`danoDeComandante.css`), para o canto ler como uma coisa só.
  *
- * Só as pílulas capturam o ponteiro: o resto do canto deixa o clique passar
- * para as cartas embaixo. O comandante é botão; os selos aceitam o ponteiro
- * só para o `title` explicar o que cada um faz.
+ * Só as pílulas capturam o ponteiro, e nenhuma carta fica debaixo delas: o
+ * campo empacota em volta do canto (`play/cantoDoCampo.ts`). O comandante é
+ * botão; os selos aceitam o ponteiro só para o `title` explicar o que cada um faz.
  */
 
 .cmdMesa {

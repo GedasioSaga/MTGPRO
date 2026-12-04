@@ -9,7 +9,7 @@
  */
 
 import clsx from 'clsx'
-import { memo, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useMovimentoReduzido } from '../../../design/moderno'
 import { IconeLapis, ImagemDoRetrato, JanelaDeRetrato } from '../../avatar/Retrato'
@@ -21,6 +21,7 @@ import type { Seat } from '../types'
 import type { Step } from '../../../types/protocol'
 import { status } from '../../../design/tokens'
 import { cssVars } from '../../board/boardVisuals'
+import { CantoDoCampo, useCantoReservado } from '../play/cantoDoCampo'
 import { portraitFor } from './avatarIdentity'
 import { useAnimatedLife, useLifeFlash } from './lifeMotion'
 import { PlayerDetailsPanel } from './PlayerDetailsPanel'
@@ -108,6 +109,8 @@ export const Field = memo(function Field({
   const chaveDoRetrato = useChaveDoJogador(seat.id)
   const retrato = useRetrato(chaveDoRetrato)
   const [trocandoRetrato, setTrocandoRetrato] = useState(false)
+  const cantoRef = useRef<HTMLDivElement>(null)
+  const canto = useCantoReservado(cantoRef, mirror)
 
   const lifeCritical = seat.life <= CRITICAL.LIFE
   const poisonCritical = seat.poison >= CRITICAL.POISON
@@ -259,8 +262,10 @@ export const Field = memo(function Field({
       </div>
 
       <div className="forge-field__table" style={{ width: `${FIELD.TABLE_W * 100}%` }}>
-        {children}
-        <div className={clsx('forge-field__canto', mirror && 'forge-field__canto--espelhado')}>
+        {/* O campo empacota em volta do canto: o comandante é botão, e carta
+            debaixo dele não recebia o clique (`play/cantoDoCampo.ts`). */}
+        <CantoDoCampo.Provider value={canto}>{children}</CantoDoCampo.Provider>
+        <div ref={cantoRef} className={clsx('forge-field__canto', mirror && 'forge-field__canto--espelhado')}>
           <ComandoNaMesa
             comandantes={seat.comandantesNoComando}
             selos={seat.selosDeComando}
