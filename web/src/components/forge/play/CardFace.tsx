@@ -39,14 +39,14 @@ import { comFaceReal } from '../../card/duasFaces'
 import { MarcaDoMarcador } from '../../card/MarcaDoMarcador'
 import { useCardImageUrl } from '../../card/cardImage'
 import { useVisualDaCarta } from '../../card/useVisualDaCarta'
-import { counterBadges, direcaoDoPt, ptDisplay } from '../../card/cardVisuals'
+import { counterBadges, ptDisplay } from '../../card/cardVisuals'
 import { keywordBadges } from '../../card/palavrasChave'
 import { ligarCompassoDaAura } from './compassoDaAura'
 import { carregamentoDaImpressa, cartaDoReserva, estadoDaImagem, reservaDaFace } from './imagemDaFace'
 import { abrirMenuDeInformacao } from './menuDeInformacaoAberto'
-import { impressoCabeNoSelo } from './seloDePt'
+import { descricaoDosMarcadores, seloDoPt } from './selosDaCarta'
 import { TrilhoDePalavrasChave } from './TrilhoDePalavrasChave'
-import type { CardSize, PtDisplay } from '../../card/cardVisuals'
+import type { CardSize, CounterBadge, PtDisplay } from '../../card/cardVisuals'
 import type { EstadoDaImagem, ImagemGuardada } from './imagemDaFace'
 import './play.css'
 
@@ -104,6 +104,14 @@ export interface CardFaceProps {
    *  selo com as iniciais dele. Quem chama decide (`card/donoDaCarta.ts`,
    *  `nomeDoSeloDeDono`); `undefined`, sem selo. */
   nomeDoDono?: string
+  /** Marcadores, P/T e escolha. O campo desliga nas cartas de trás da pilha
+   *  (`selosDaCarta.ts::desenhaSelos`); o resto das telas deixa ligado. */
+  mostrarSelos?: boolean
+  /** A escolha feita ao entrar, curta ("Myr"), no selo do meio da carta. Só o
+   *  campo passa (`selosDaCarta.ts::seloDaEscolha`); `undefined`, sem selo. */
+  escolha?: string
+  /** A mesma escolha por extenso ("Tipo escolhido: Myr"), no rótulo acessível. */
+  descricaoDaEscolha?: string
 }
 
 /**
@@ -139,6 +147,9 @@ export const CardFace = memo(function CardFace({
   mostrarPalavrasChave = false,
   eager = false,
   nomeDoDono,
+  mostrarSelos = true,
+  escolha,
+  descricaoDaEscolha,
 }: CardFaceProps): ReactElement {
   // Virada para baixo que o observador pode olhar (o próprio morph): desenha a
   // face real; o selo "Virada" da mesa (`estadoNaMesa.ts`) diz que os outros
@@ -202,30 +213,9 @@ export const CardFace = memo(function CardFace({
   const carregamento = carregamentoDaImpressa(eager)
   const pt = ptDisplay(card)
   const counters = counterBadges(card)
-  // A imagem já mostra o P/T impresso — repetir o que ela já diz é ruído.
-  // Só aparece distintivo quando o valor atual difere do impresso, ou há
-  // dano marcado (que a imagem nunca mostra, impressa ou não).
-  //
-  // Terceiro caso, só no campo: base desconhecida (`basePower`/
-  // `baseToughness` nulos). Aí não dá para saber se a imagem está certa —
-  // terreno animado não tem P/T impresso nenhum, criatura equipada teria o
-  // valor velho —, então o distintivo mostra o P/T atual, sem destaque.
-  const baseDesconhecida = card.basePower === null || card.baseToughness === null
-  const showPt =
-    pt !== null &&
-    (pt.powerChanged ||
-      pt.toughnessChanged ||
-      pt.damage > 0 ||
-      (baseDesconhecida && card.zone === 'Battlefield'))
-  const tomPoder = direcaoDoPt(card.power, card.basePower)
-  const tomResistencia = direcaoDoPt(card.toughness, card.baseToughness)
-  const mostrarImpresso =
-    pt !== null &&
-    impressoCabeNoSelo(
-      `${pt.power}/${pt.damage > 0 ? Math.max(0, pt.remaining) : pt.toughness}`,
-      pt.printed,
-      larguraNaMesa,
-    )
+  // Quando o selo de P/T aparece, e com que cor: `selosDaCarta.ts`.
+  const seloPt = seloDoPt(card, larguraNaMesa)
+  const desenhaBase = ready && mostrarSelos && (counters.length > 0 || seloPt !== null)
   const clickable = interactive || onSelect !== undefined
   const showDetail = detailOnHover && size !== 'large'
 
@@ -288,7 +278,7 @@ export const CardFace = memo(function CardFace({
       tabIndex={clickable ? 0 : undefined}
       aria-label={
         rotuloAcessivel === undefined
-          ? describeCardFace(card, pt, anexoDe, marca, nomeDoDono)
+          ? describeCardFace(card, pt, counters, anexoDe, marca, nomeDoDono, descricaoDaEscolha)
           : marca === undefined
             ? rotuloAcessivel
             : `${rotuloAcessivel}, marcada`
@@ -339,34 +329,49 @@ export const CardFace = memo(function CardFace({
         <span className="forgeCardFace__sickWash" aria-hidden="true" />
       ) : null}
 
-      {ready && counters.length > 0 ? (
-        <div className="forgeCardFace__counters" aria-hidden="true">
-          {counters.map((badge) => (
-            <span
-              key={badge.kind}
-              className={`forgeCardFace__counter forgeCardFace__counter--${badge.tone}`}
-            >
-              <MarcaDoMarcador badge={badge} className="forgeCardFace__counterIcon" /> {badge.count}
-            </span>
-          ))}
+      {/* A faixa de baixo: P/T no canto direito, marcadores no esquerdo. Na
+          carta estreita os marcadores sobem uma linha em vez de cobrir o P/T
+          (`play.css`, `.forgeCardFace__base`). */}
+      {desenhaBase ? (
+        <div className="forgeCardFace__base" aria-hidden="true">
+          {seloPt !== null ? (
+            <div className={clsx('forgeCardFace__pt', seloPt.realce !== null && `forgeCardFace__pt--${seloPt.realce}`)}>
+              {/* O impresso, pequeno e riscado, antes do atual: "era 1/2, agora
+                  4/3" se lê da esquerda para a direita, sem legenda. */}
+              {seloPt.impresso !== null ? <span className="forgeCardFace__ptBase">{seloPt.impresso}</span> : null}
+              <span className={clsx(seloPt.tomPoder !== null && `forgeCardFace__pt--${seloPt.tomPoder}`)}>
+                {seloPt.poder}
+              </span>
+              <span>/</span>
+              <span className={clsx(seloPt.tomResistencia !== null && `forgeCardFace__pt--${seloPt.tomResistencia}`)}>
+                {seloPt.resistencia}
+              </span>
+            </div>
+          ) : null}
+          {counters.length > 0 ? (
+            <div className="forgeCardFace__counters">
+              {counters.map((badge) => (
+                <span
+                  key={badge.kind}
+                  className={`forgeCardFace__counter forgeCardFace__counter--${badge.tone}`}
+                >
+                  <MarcaDoMarcador badge={badge} className="forgeCardFace__counterIcon" />
+                  {/* Elemento próprio: a sigla de texto (marcador sem ícone) e o
+                      número seriam um texto só no flex, sem o respiro do `gap`. */}
+                  <span>{badge.count}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
-      {ready && showPt && pt !== null ? (
-        <div className="forgeCardFace__pt" aria-hidden="true">
-          {/* O impresso, pequeno e riscado, antes do atual: "era 1/2, agora
-              4/3" se lê da esquerda para a direita, sem legenda. */}
-          {mostrarImpresso ? <span className="forgeCardFace__ptBase">{pt.printed}</span> : null}
-          <span className={clsx(tomPoder !== null && `forgeCardFace__pt--${tomPoder}`)}>{pt.power}</span>
-          <span>/</span>
-          {pt.damage > 0 ? (
-            <span className="forgeCardFace__pt--hurt">{Math.max(0, pt.remaining)}</span>
-          ) : (
-            <span className={clsx(tomResistencia !== null && `forgeCardFace__pt--${tomResistencia}`)}>
-              {pt.toughness}
-            </span>
-          )}
-        </div>
+      {/* Fora de `ready`, como o selo de dono: a carta montada do fallback não
+          desenha escolha nenhuma. */}
+      {mostrarSelos && escolha !== undefined ? (
+        <span className="forgeCardFace__escolha" aria-hidden="true">
+          {escolha}
+        </span>
       ) : null}
 
       {/* Depois da imagem pronta, como os marcadores e o P/T: enquanto a
@@ -451,9 +456,11 @@ export function IconeEspadas(): ReactElement {
 function describeCardFace(
   card: CardView,
   pt: PtDisplay | null,
+  counters: readonly CounterBadge[],
   anexoDe?: string,
   marca?: number,
   nomeDoDono?: string,
+  descricaoDaEscolha?: string,
 ): string {
   const parts: string[] = [card.name ?? 'carta']
   if (marca !== undefined) parts.push(marca > 0 ? `escolhida, ${marca}ª` : 'escolhida')
@@ -466,6 +473,10 @@ function describeCardFace(
     parts.push(pt.printed !== null ? `${pt.power}/${pt.toughness} (impresso ${pt.printed})` : `${pt.power}/${pt.toughness}`)
     if (pt.damage > 0) parts.push(`${pt.damage} de dano marcado`)
   }
+  // Os selos de marcadores e de escolha são mudos: o que eles mostram é dito aqui.
+  const marcadores = descricaoDosMarcadores(counters)
+  if (marcadores !== null) parts.push(marcadores)
+  if (descricaoDaEscolha !== undefined) parts.push(descricaoDaEscolha)
   // As mesmas da coluna de ícones, na mesma ordem (lembrado por array, não recalcula).
   for (const badge of keywordBadges(card.keywords)) parts.push(badge.label.toLowerCase())
   if (card.attachments.length > 0) {

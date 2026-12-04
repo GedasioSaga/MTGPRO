@@ -1264,6 +1264,70 @@ export const FIXTURE_FORGE_ATAQUE: GameView = {
   logTail: ['Turn 11 (Player)', 'Player played Mountain (12)'],
 }
 
+// --- Metallic Mimic e os Myr --------------------------------------------------
+// Pedido P8-WEB (04/12/2026): com o Mimic (tipo Myr) em campo, nada na carta
+// dizia que os Myr ficaram +1/+1. Os valores são os do quadro da partida real
+// (`tools/forge-ponte/roteiros/metallic-mimic.jsonl`): o Iron Myr entrou depois
+// do Mimic e chega 2/2 sobre base 1/1 com um marcador; o Gold Myr já estava e
+// fica 1/1 sem marcador. Em volta, os casos que o selo tem de aguentar: um Myr
+// virado, uma pilha de fichas com marcador e uma criatura com -1/-1. Declarada
+// por último para não mudar os ids das outras mesas.
+
+const MIMIC_ORACLE =
+  'As Metallic Mimic enters, choose a creature type.\n' +
+  'Metallic Mimic is the chosen type in addition to its other types.\n' +
+  'Each other creature you control of the chosen type enters with an additional +1/+1 counter on it.'
+
+const metallicMimic = card({
+  name: 'Metallic Mimic', controller: LOCAL, manaCost: '{2}', manaValue: 2, typeLine: 'Artifact Creature — Shapeshifter',
+  power: 2, toughness: 1, basePower: 2, baseToughness: 1, oracleText: MIMIC_ORACLE,
+  setCode: 'AER', rarity: 'rare', chosenType: 'Myr',
+})
+const ironMyrComMarcador = card({
+  name: 'Iron Myr', controller: LOCAL, manaCost: '{2}', manaValue: 2, typeLine: 'Artifact Creature — Myr',
+  power: 2, toughness: 2, basePower: 1, baseToughness: 1, counters: [['+1/+1', 1]],
+  oracleText: '{T}: Add {R}.', setCode: 'MRD', rarity: 'common',
+})
+const goldMyrSemMarcador = card({
+  name: 'Gold Myr', controller: LOCAL, manaCost: '{2}', manaValue: 2, typeLine: 'Artifact Creature — Myr',
+  power: 1, toughness: 1, basePower: 1, baseToughness: 1, oracleText: '{T}: Add {W}.', setCode: 'MRD', rarity: 'common',
+})
+const silverMyrVirado = card({
+  name: 'Silver Myr', controller: LOCAL, manaCost: '{2}', manaValue: 2, typeLine: 'Artifact Creature — Myr',
+  power: 2, toughness: 2, basePower: 1, baseToughness: 1, counters: [['+1/+1', 1]], tapped: true,
+  oracleText: '{T}: Add {U}.', setCode: 'MRD', rarity: 'common',
+})
+const fichasDeMyr = copies(3, {
+  name: 'Myr', controller: LOCAL, isToken: true, typeLine: 'Token Artifact Creature — Myr',
+  power: 2, toughness: 2, basePower: 1, baseToughness: 1, counters: [['+1/+1', 1]],
+})
+// Entrou antes do Mimic e levou um -1/-1 de uma fonte com murchar: 2/2 sobre 3/3.
+const palladiumMyrMurcho = card({
+  name: 'Palladium Myr', controller: LOCAL, manaCost: '{3}', manaValue: 3, typeLine: 'Artifact Creature — Myr',
+  power: 2, toughness: 2, basePower: 3, baseToughness: 3, counters: [['-1/-1', 1]],
+  oracleText: '{T}: Add {C}{C}.', setCode: 'SOM', rarity: 'uncommon',
+})
+
+const novasDoMimic = [
+  metallicMimic, ironMyrComMarcador, goldMyrSemMarcador, silverMyrVirado, ...fichasDeMyr, palladiumMyrMurcho,
+]
+// Os goblins saem; as Mountains viradas ficam, ao lado do Myr virado.
+const campoLocalMimic = [...novasDoMimic, ...mountains]
+const saemDoMimic = new Set<ObjectId>(ids(localField.filter((c) => !mountains.includes(c))))
+
+/** A mesa de três com o Mimic e os Myr no campo local, na fase principal (`?fixture=forgeMimic`). */
+export const FIXTURE_FORGE_MIMIC: GameView = {
+  ...FIXTURE_FORGE_3P,
+  turn: 6,
+  step: 'PrecombatMain',
+  stepLabel: 'Main Phase 1',
+  phase: 'PrecombatMain',
+  cards: [...FIXTURE_FORGE_3P.cards.filter((c) => !saemDoMimic.has(c.id)), ...novasDoMimic],
+  battlefield: [ids(campoLocalMimic), ...FIXTURE_FORGE_3P.battlefield.slice(1)],
+  stack: [],
+  prompt: null,
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
@@ -1278,6 +1342,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   forgeInfo: FIXTURE_FORGE_INFO,
   forgeVerso: FIXTURE_FORGE_VERSO,
   forgeRetratos: FIXTURE_FORGE_RETRATOS,
+  forgeMimic: FIXTURE_FORGE_MIMIC,
   escolhaOrc: FIXTURE_FORGE_ESCOLHAS,
   escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,

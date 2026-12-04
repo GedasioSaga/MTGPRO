@@ -30,6 +30,7 @@ import { DURACAO_MESA_S, EASE_MESA, transformDaVaga } from '../movimentoMesa'
 import { seloDaIndisponivel } from '../panels/perguntasRicas'
 import { CardFace, IconeEspadas } from './CardFace'
 import { MenuDeDesempate } from './MenuDeDesempate'
+import { desenhaSelos } from './selosDaCarta'
 import { desenhaPalavrasChave } from './trilhoDePalavras'
 import type { PlacedCard } from '../types'
 import './play.css'
@@ -81,6 +82,10 @@ export interface CardPanelProps {
    * laranja da seta, com o selo de quantos atacam. `undefined` fora disso.
    */
   defensorEscolhido?: DefensorEscolhido
+  /** A escolha feita ao entrar, curta e por extenso (`selosDaCarta.ts::seloDaEscolha`):
+   *  o selo na carta e a dica. `undefined` na carta sem escolha. */
+  escolha?: string
+  descricaoDaEscolha?: string
 }
 
 /** Fecho que não fecha nada: o padrão quando o dono não passa `onFecharPicker`. */
@@ -109,6 +114,8 @@ function CardPanelComponent({
   nomeDoDono,
   estado = null,
   defensorEscolhido,
+  escolha,
+  descricaoDaEscolha,
 }: CardPanelProps): ReactElement {
   // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
   const reduceMotion = useMovimentoReduzido()
@@ -192,7 +199,10 @@ function CardPanelComponent({
       // descrevendo a carta em si (`describe()`). O `title` de dica de
       // clique fica aqui, no wrapper, que é o que a tarefa pede: hover
       // mostra o rótulo da opção em vez do jogador ter que adivinhar.
-      title={pickTitle ?? (indisponivel === undefined ? estado?.descricao : `Não paga agora: ${indisponivel}`)}
+      title={
+        pickTitle ??
+        (indisponivel === undefined ? (estado?.descricao ?? descricaoDaEscolha) : `Não paga agora: ${indisponivel}`)
+      }
       onPointerEnter={handleFocusEnter}
       onPointerLeave={handleFocusLeave}
       // Chega com escala reduzida e uma leve subida a partir da PRÓPRIA vaga
@@ -234,6 +244,9 @@ function CardPanelComponent({
         nomeDoDono={nomeDoDono}
         // Só a carta da frente: numa pilha de cem fichas iguais, uma coluna.
         mostrarPalavrasChave={desenhaPalavrasChave(placed)}
+        mostrarSelos={desenhaSelos(placed)}
+        escolha={escolha}
+        descricaoDaEscolha={descricaoDaEscolha}
         eager
         // O popup de zoom migrou para o dock (`CardPicturePanel`, via
         // `onFocus` acima) — mesma razão de `Hand.tsx`: dois gatilhos de
@@ -338,6 +351,8 @@ function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps
     // Por valor: o mapa de defensores é refeito a cada clique do ataque.
     anterior.defensorEscolhido?.atacantes === proximo.defensorEscolhido?.atacantes &&
     anterior.defensorEscolhido?.corrente === proximo.defensorEscolhido?.corrente &&
+    anterior.escolha === proximo.escolha &&
+    anterior.descricaoDaEscolha === proximo.descricaoDaEscolha &&
     anterior.onCardChoice === proximo.onCardChoice &&
     anterior.onFocus === proximo.onFocus &&
     anterior.onFecharPicker === proximo.onFecharPicker

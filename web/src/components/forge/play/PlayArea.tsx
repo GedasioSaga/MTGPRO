@@ -17,6 +17,7 @@ import type { CardGrouping, PlacedCard } from '../types'
 import { CardPanel, CartaEscondidaNaPilha } from './CardPanel'
 import { CantoDoCampo } from './cantoDoCampo'
 import { packPlayArea } from './empacotarCampo'
+import { seloDaEscolha } from './selosDaCarta'
 import './play.css'
 
 export interface PlayAreaProps {
@@ -115,22 +116,30 @@ export const PlayArea = memo(function PlayArea({
           <CartaEscondidaNaPilha key={placed.card.id} placed={placed} />
         ))}
         <AnimatePresence>
-          {visiveis.map((placed) => (
-            <CardPanel
-              key={placed.card.id}
-              placed={placed}
-              choiceOptions={choiceLinks?.get(placed.card.id)}
-              pickerOpen={pickerCardId === placed.card.id}
-              onCardChoice={onCardChoice}
-              onFocus={onFocus}
-              onFecharPicker={onFecharPicker}
-              marca={marcas?.get(placed.card.id)}
-              indisponivel={indisponiveis?.get(placed.card.id)}
-              nomeDoDono={nomeDoSeloDeDono(placed.card, nomesDosAssentos)}
-              estado={estadoNaMesa(placed.card, nomesDosAssentos)}
-              defensorEscolhido={defensoresEscolhidos?.get(placed.card.id)}
-            />
-          ))}
+          {visiveis.map((placed) => {
+            // Texto e descrição chegam como duas strings, não como o objeto:
+            // `CardFace` compara props por referência, e o objeto seria novo a
+            // cada desenho da mesa.
+            const escolha = seloDaEscolha(placed.card, nomesDosAssentos)
+            return (
+              <CardPanel
+                key={placed.card.id}
+                placed={placed}
+                choiceOptions={choiceLinks?.get(placed.card.id)}
+                pickerOpen={pickerCardId === placed.card.id}
+                onCardChoice={onCardChoice}
+                onFocus={onFocus}
+                onFecharPicker={onFecharPicker}
+                marca={marcas?.get(placed.card.id)}
+                indisponivel={indisponiveis?.get(placed.card.id)}
+                nomeDoDono={nomeDoSeloDeDono(placed.card, nomesDosAssentos)}
+                estado={estadoNaMesa(placed.card, nomesDosAssentos)}
+                defensorEscolhido={defensoresEscolhidos?.get(placed.card.id)}
+                escolha={escolha?.texto}
+                descricaoDaEscolha={escolha?.descricao}
+              />
+            )
+          })}
         </AnimatePresence>
       </div>
     </div>
