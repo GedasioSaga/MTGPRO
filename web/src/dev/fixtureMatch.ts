@@ -1140,6 +1140,42 @@ export const FIXTURE_FORGE_INFO: GameView = {
   exiles: FIXTURE_FORGE_4P.exiles.map((zona, assento) => (assento === IVAN ? [...zona, solRingExilado.id] : zona)),
 }
 
+// --- Mesa com verso impresso e carta sem impressa, viradas ------------------------
+// Pedido P7-VERSO (04/12/2026): o terreno Burnwillow Clearing, verso da modal
+// Stump Stomp, aparecia como carta montada, virada num padrão próprio. Ele tem
+// imagem impressa (o verso, no CDN do Scryfall). A Tok-Tok é a face girada de
+// uma carta flip: a imagem impressa é uma só, a da Akki Lavarunner, então ela
+// fica sempre na carta montada. As duas viradas, ao lado das Mountains viradas
+// da mesa, têm de girar no mesmo padrão das impressas. Declarada por último
+// para não mudar os ids das outras mesas.
+
+const burnwillowVirado = card({
+  name: 'Burnwillow Clearing', controller: LOCAL, typeLine: 'Land', tapped: true,
+  oracleText: 'This land enters tapped.\n{T}: Add {R} or {G}.', setCode: 'MH3', rarity: 'uncommon',
+  otherFace: {
+    name: 'Stump Stomp', manaCost: '{1}{R/G}', typeLine: 'Sorcery', colors: R | G,
+    power: null, toughness: null, loyalty: null, artKey: 'Stump Stomp',
+    oracleText: "Target creature you control deals damage equal to its power to target creature or planeswalker you don't control.",
+  },
+})
+const tokTokVirado = card({
+  name: 'Tok-Tok, Volcano Born', controller: LOCAL, manaCost: '{3}{R}', manaValue: 4, colors: R,
+  typeLine: 'Legendary Creature — Goblin Shaman', power: 2, toughness: 2, basePower: 2, baseToughness: 2,
+  keywords: ['Protection from red'], tapped: true, setCode: 'CHK', rarity: 'rare',
+  oracleText:
+    'Protection from red\n' +
+    'If a red source would deal damage to a player, it deals that much damage plus 1 to that player instead.',
+})
+
+/** A mesa de quatro com o verso de uma modal e uma flip, viradas (`?fixture=forgeVerso`). */
+export const FIXTURE_FORGE_VERSO: GameView = {
+  ...FIXTURE_FORGE_4P,
+  cards: [...FIXTURE_FORGE_4P.cards, burnwillowVirado, tokTokVirado],
+  battlefield: FIXTURE_FORGE_4P.battlefield.map((campo, assento) =>
+    assento === LOCAL ? [...campo, burnwillowVirado.id, tokTokVirado.id] : campo,
+  ),
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
@@ -1149,6 +1185,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   forgeFaseMaldicao: FIXTURE_FORGE_FASE_MALDICAO,
   forgeDuasFaces: FIXTURE_FORGE_DUAS_FACES,
   forgeInfo: FIXTURE_FORGE_INFO,
+  forgeVerso: FIXTURE_FORGE_VERSO,
   escolhaOrc: FIXTURE_FORGE_ESCOLHAS,
   escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,

@@ -41,7 +41,7 @@ import { useCardImageUrl } from '../../card/cardImage'
 import { useVisualDaCarta } from '../../card/useVisualDaCarta'
 import { counterBadges, direcaoDoPt, ptDisplay } from '../../card/cardVisuals'
 import { keywordBadges } from '../../card/palavrasChave'
-import { carregamentoDaImpressa, estadoDaImagem, reservaDaFace } from './imagemDaFace'
+import { carregamentoDaImpressa, cartaDoReserva, estadoDaImagem, reservaDaFace } from './imagemDaFace'
 import { impressoCabeNoSelo } from './seloDePt'
 import { TrilhoDePalavrasChave } from './TrilhoDePalavrasChave'
 import type { CardSize, PtDisplay } from '../../card/cardVisuals'
@@ -137,6 +137,7 @@ export const CardFace = memo(function CardFace({
   // face real; o selo "Virada" da mesa (`estadoNaMesa.ts`) diz que os outros
   // não a veem. Sem face real, a mesma referência (`duasFaces.ts`).
   const card = useMemo(() => comFaceReal(recebida), [recebida])
+  const naReserva = useMemo(() => cartaDoReserva(card), [card])
   // Arte e acabamento que o jogador escolheu no Editor, só nas cartas DELE
   // (`card/visualNaMesa.ts`). A arte escolhida vence a do catálogo: o foil
   // pertence à impressão, e um galaxy foil com a arte de outra coleção seria
@@ -266,37 +267,41 @@ export const CardFace = memo(function CardFace({
       onPointerEnter={openDetail}
       onPointerLeave={closeDetail}
     >
-      {reserva !== 'nenhum' ? (
-        <div className="forgeCardFace__fallback" aria-hidden="true">
-          <Card card={card} size={size} fill detailOnHover={false} semFoto={reserva === 'semFoto'} />
-        </div>
-      ) : null}
+      {/* Impressa e reserva giram na MESMA camada: a carta sem imagem impressa
+          vira com o pivô e o tamanho da impressa, nunca num padrão próprio. */}
+      <div className="forgeCardFace__tilt">
+        {reserva !== 'nenhum' ? (
+          <div className="forgeCardFace__fallback" aria-hidden="true">
+            <Card card={naReserva} size={size} fill detailOnHover={false} semFoto={reserva === 'semFoto'} />
+          </div>
+        ) : null}
 
-      {imageUrl !== null ? (
-        <div className="forgeCardFace__tilt">
-          <img
-            ref={imgRef}
-            className={clsx('forgeCardFace__img', ready && 'forgeCardFace__img--ready')}
-            src={imageUrl}
-            alt=""
-            aria-hidden="true"
-            loading={carregamento.loading}
-            fetchPriority={carregamento.fetchPriority}
-            decoding="async"
-            draggable={false}
-            onLoad={() => {
-              RESOLVED.set(imageUrl, 'ready')
-              setGuardada({ url: imageUrl, estado: 'ready' })
-            }}
-            onError={() => {
-              RESOLVED.set(imageUrl, 'failed')
-              setGuardada({ url: imageUrl, estado: 'failed' })
-            }}
-          />
-          {/* Dentro da camada que gira: carta virada leva o brilho junto. */}
-          <CamadaFoil acabamento={acabamento} contexto="mesa" />
-        </div>
-      ) : null}
+        {imageUrl !== null ? (
+          <>
+            <img
+              ref={imgRef}
+              className={clsx('forgeCardFace__img', ready && 'forgeCardFace__img--ready')}
+              src={imageUrl}
+              alt=""
+              aria-hidden="true"
+              loading={carregamento.loading}
+              fetchPriority={carregamento.fetchPriority}
+              decoding="async"
+              draggable={false}
+              onLoad={() => {
+                RESOLVED.set(imageUrl, 'ready')
+                setGuardada({ url: imageUrl, estado: 'ready' })
+              }}
+              onError={() => {
+                RESOLVED.set(imageUrl, 'failed')
+                setGuardada({ url: imageUrl, estado: 'failed' })
+              }}
+            />
+            {/* Dentro da camada que gira: carta virada leva o brilho junto. */}
+            <CamadaFoil acabamento={acabamento} contexto="mesa" />
+          </>
+        ) : null}
+      </div>
 
       {ready && card.summoningSick ? (
         <span className="forgeCardFace__sickWash" aria-hidden="true" />

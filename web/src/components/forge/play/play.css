@@ -83,11 +83,16 @@
   height: 100%;
 }
 
+/* Dentro de `.forgeCardFace__tilt`, junto da impressa: gira com ela. Contêiner
+   próprio porque, virada no dock e na pilha (`--fill`), a camada que gira mede
+   5/7 da vaga; o `100cqw` da carta montada tem de ler a largura da CARTA, não
+   a da vaga em volta. */
 .forgeCardFace__fallback {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  container-type: inline-size;
 }
 
 /* Camada que gira: separada do footprint para que virar não empurre layout —

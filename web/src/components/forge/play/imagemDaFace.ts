@@ -9,6 +9,7 @@
  * imagens, 1,34 MB em 3,1 s com 6 conexões. Agora o reserva só busca o
  * recorte quando ele é a única foto que a carta vai ter.
  */
+import type { CardView } from '../../../types/protocol'
 
 export type EstadoDaImagem = 'loading' | 'ready' | 'failed'
 
@@ -49,6 +50,19 @@ export function reservaDaFace(urlImpressa: string | null, estado: EstadoDaImagem
   if (estado === 'ready') return 'nenhum'
   if (urlImpressa !== null && estado === 'loading') return 'semFoto'
   return 'comFoto'
+}
+
+/**
+ * A carta que o reserva desenha: sempre de pé. Ele mora dentro da camada que
+ * gira (`.forgeCardFace__tilt`), junto da impressa, e é a camada que vira, com
+ * o pivô e o tamanho da impressa. Virada aqui, `Card` giraria de novo por
+ * conta própria e, em `fill`, cairia na regra da mesa de Commander
+ * (`card.css`, `.mtgc--fill.mtgc--tapped`: vaga 7:5, carta a 5/7): outro
+ * tamanho e outro pivô ao lado da impressa. De pé, a mesma referência, para o
+ * `useMemo` de `Card` não recalcular à toa.
+ */
+export function cartaDoReserva(card: CardView): CardView {
+  return card.tapped ? { ...card, tapped: false } : card
 }
 
 export interface CarregamentoDaImagem {

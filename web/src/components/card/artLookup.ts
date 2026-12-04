@@ -24,10 +24,11 @@ import { artesDoLookup, chaveDoNome, type ArteDoLookup } from './artesDoLookup'
 
 type Estado =
   | { tipo: 'url'; url: string }
-  /** Face de trás de carta de duas faces, aventura ou split ("Petty Theft",
-   *  "Insectile Aberration") com a arte da FRENTE, a única que o catálogo
-   *  guarda. Serve de arte recortada — é a mesma que `cards/named` devolveria
-   *  pelo nome da face —, mas não de carta inteira (`arteEmprestadaDaFrente`). */
+  /** Face de trás de aventura ou split ("Petty Theft"), ou de carta sem
+   *  `layout` no lote, com a arte da FRENTE, a única que o catálogo guarda.
+   *  Serve de arte recortada, mas não de carta inteira
+   *  (`arteEmprestadaDaFrente`). O verso de transform e modal ganha a imagem
+   *  do verso e vira `url` (`artesDoLookup.ts`). */
   | { tipo: 'outraFace'; url: string }
   /** Nome ausente do catálogo local — cai no Scryfall carta a carta, como
    *  último recurso. É raro (cobertura do catálogo é ~99%), então não reabre
@@ -201,8 +202,8 @@ export function urlEmCache(nome: string): string | null {
 /**
  * A arte em cache do nome é a da frente de outra face (ver `Estado`). Quem
  * mostra a carta INTEIRA impressa (`cardImage.ts`) cai na carta montada nesse
- * caso: o catálogo não diz se a carta é aventura (mesma imagem) ou transforma
- * (imagem da frente, com nome e P/T de outra face).
+ * caso: sem saber o layout, a imagem da frente poderia ser outra carta (nome
+ * e P/T da frente de uma que transforma).
  */
 export function arteEmprestadaDaFrente(nome: string): boolean {
   return cache.get(chaveDoNome(nome))?.tipo === 'outraFace'
