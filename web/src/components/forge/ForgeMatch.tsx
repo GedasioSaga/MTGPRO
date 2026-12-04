@@ -46,6 +46,7 @@ import { Dock } from './dock/Dock'
 import type { DockHandle, MarcaDeAba } from './dock/Dock'
 import { Field } from './field/Field'
 import { Hand } from './hand/Hand'
+import { MenuDeInformacaoDaMesa } from './play/MenuDeInformacao'
 import { PlayArea } from './play/PlayArea'
 import { nomeNaMesa } from '../card/donoDaCarta'
 import { ZoneModal } from './field/ZoneModal'
@@ -1683,6 +1684,10 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
             `ForgeMatch` inteiro outra vez — ver o comentário no componente. */}
         <TargetArrowsGate view={match.view} mode={targetingArcs} combatDraft={combatDraft} />
       </div>
+
+      {/* Botão direito na carta: a informação dela no lugar do menu do
+          navegador. Assina o store do menu sozinho, como o gate das setas. */}
+      <MenuDeInformacaoDaMesa assentos={match.seats} />
 
       <CardBrowser open={deckBrowserOpen} onClose={() => setDeckBrowserOpen(false)} />
 

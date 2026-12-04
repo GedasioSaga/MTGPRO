@@ -28,7 +28,7 @@
  * do hover-zoom agora, em qualquer dos dois estados (fallback ou imagem).
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent, PointerEvent, ReactElement } from 'react'
+import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView } from '../../../types/protocol'
 import { initialsOf } from '../../board/boardVisuals'
@@ -42,6 +42,7 @@ import { useVisualDaCarta } from '../../card/useVisualDaCarta'
 import { counterBadges, direcaoDoPt, ptDisplay } from '../../card/cardVisuals'
 import { keywordBadges } from '../../card/palavrasChave'
 import { carregamentoDaImpressa, cartaDoReserva, estadoDaImagem, reservaDaFace } from './imagemDaFace'
+import { abrirMenuDeInformacao } from './menuDeInformacaoAberto'
 import { impressoCabeNoSelo } from './seloDePt'
 import { TrilhoDePalavrasChave } from './TrilhoDePalavrasChave'
 import type { CardSize, PtDisplay } from '../../card/cardVisuals'
@@ -222,7 +223,31 @@ export const CardFace = memo(function CardFace({
   const clickable = interactive || onSelect !== undefined
   const showDetail = detailOnHover && size !== 'large'
 
+  /**
+   * Botão direito: o menu de informação da carta (`MenuDeInformacao.tsx`) no
+   * lugar do menu do navegador. `ponto` nulo quando o evento veio do teclado
+   * (o Chromium manda `contextmenu` no Shift+F10 e na tecla Menu): sem o
+   * ponteiro em cima da carta, o menu abre colado nela.
+   */
+  function abrirMenu(event: MouseEvent<HTMLDivElement>): void {
+    const raiz = rootRef.current
+    if (raiz === null) return
+    event.preventDefault()
+    // O zoom de hover e o menu disputariam o mesmo canto da carta.
+    closeDetail()
+    const ponto = raiz.matches(':hover') ? { x: event.clientX, y: event.clientY } : null
+    abrirMenuDeInformacao(card, raiz, ponto)
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    // Também pelo `keydown`: nem todo teclado faz o navegador mandar o
+    // `contextmenu`. Se ele mandar mesmo assim, reabre no mesmo lugar.
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      event.preventDefault()
+      closeDetail()
+      abrirMenuDeInformacao(card, event.currentTarget, null)
+      return
+    }
     if (onSelect === undefined) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
@@ -264,6 +289,7 @@ export const CardFace = memo(function CardFace({
       }
       onClick={onSelect === undefined ? undefined : (event) => onSelect(event.shiftKey)}
       onKeyDown={handleKeyDown}
+      onContextMenu={abrirMenu}
       onPointerEnter={openDetail}
       onPointerLeave={closeDetail}
     >

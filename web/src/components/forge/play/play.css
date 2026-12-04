@@ -775,6 +775,158 @@
 }
 
 /*
+ * Menu de informação do clique direito (`MenuDeInformacao.tsx`): a casca do
+ * menu de desempate, por cima também da janela de zona (z 300), porque a
+ * carta do cemitério tem menu. O fade de entrada é o da casca; trocar o menu
+ * pelo painel de um item não anima (resposta a clique, troca no lugar).
+ */
+.forgeInfoCarta {
+  z-index: 320;
+  max-height: calc(100vh - 16px);
+}
+
+/* O contêiner recebe o foco só para o leitor de tela entrar no painel. */
+.forgeInfoCarta:focus {
+  outline: none;
+}
+
+/* Item que não se aplica a esta carta: no lugar de sempre, apagado. */
+.forgeInfoCarta .forgePlayPicker__item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.forgeInfoCarta .forgePlayPicker__item:disabled:active {
+  transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .forgeInfoCarta .forgePlayPicker__item:disabled:hover {
+    background: transparent;
+    color: var(--mod-texto);
+  }
+}
+
+.forgeInfoCarta--painel {
+  width: min(340px, calc(100vw - 16px));
+  min-width: 0;
+}
+
+.forgeInfoCarta__topo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 4px 4px;
+}
+
+.forgeInfoCarta__voltar {
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mod-texto-apoio);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.forgeInfoCarta__voltar:active {
+  transform: scale(0.97);
+}
+
+.forgeInfoCarta__voltar:focus-visible {
+  outline: none;
+  background: var(--mod-vidro-hover);
+  color: var(--mod-texto-forte);
+  box-shadow: inset 0 0 0 1px var(--mod-ciano-borda);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .forgeInfoCarta__voltar:hover {
+    background: var(--mod-vidro-hover);
+    color: var(--mod-texto-forte);
+  }
+}
+
+.forgeInfoCarta__secao {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+/* Só o corpo rola: o "Voltar" fica à vista numa carta de texto comprido. */
+.forgeInfoCarta__corpo {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 12px 8px;
+  color: var(--mod-texto);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.forgeInfoCarta__zoom {
+  width: min(300px, calc(100vw - 48px), calc((100vh - 96px) * 5 / 7));
+  aspect-ratio: 5 / 7;
+  margin: 2px auto 0;
+}
+
+.forgeInfoCarta__tipo {
+  margin: 0 0 6px;
+  color: var(--mod-texto-apoio);
+  font-size: 11.5px;
+}
+
+.forgeInfoCarta__regras,
+.forgeInfoCarta__texto {
+  margin: 0 0 6px;
+}
+
+.forgeInfoCarta__grupo + .forgeInfoCarta__grupo {
+  margin-top: 10px;
+}
+
+.forgeInfoCarta__subtitulo {
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mod-texto-suave);
+}
+
+.forgeInfoCarta__lista {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.forgeInfoCarta__termo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+/* O símbolo do tamanho da letra do termo, como impresso no texto da carta. */
+.forgeInfoCarta__glifo {
+  --sym: 1.25em;
+  display: inline-flex;
+  align-items: center;
+}
+
+.forgeInfoCarta__explicacao {
+  margin: 1px 0 0;
+  color: var(--mod-texto-apoio);
+}
+
+/*
  * Fonte de mana que não paga agora (`PedidoDeMana.unavailable`: o Leaden Myr
  * que entrou neste turno). Apagada e com o motivo, em vez de parecer uma
  * fonte comum que ignora o clique — o relato de 02/12/2026 era exatamente
