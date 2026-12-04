@@ -147,9 +147,21 @@ final class Cardapio {
      * gesto dela e o clique na carta) — o botao grande e o Enter viravam MULLIGAN.
      */
     static Cardapio mulligan(Acao ficar, Acao novaMao) {
+        return mulligan(ficar, novaMao, Map.of());
+    }
+
+    /**
+     * Como o de cima, com uma opcao por Serum Powder na mao (id da carta -> clique nela), que o
+     * {@code InputConfirmMulligan} do Forge aceita: exila a mao e compra o mesmo tanto. Ela toca a
+     * carta, entao o gesto e o clique na carta da mao; os dois botoes continuam sem carta.
+     */
+    static Cardapio mulligan(Acao ficar, Acao novaMao, Map<Long, Acao> serumPowders) {
         final Cardapio c = new Cardapio("Ficar com esta mão?", "mulligan");
         c.padrao = c.add("Ficar com a mão", ficar);
         c.add("Mulligan", novaMao);
+        for (Map.Entry<Long, Acao> po : serumPowders.entrySet()) {
+            c.add("Usar Serum Powder (exila a mão e compra outra)", List.of(po.getKey()), List.of(), po.getValue());
+        }
         return c;
     }
 

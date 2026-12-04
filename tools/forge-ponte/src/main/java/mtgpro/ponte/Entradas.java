@@ -39,7 +39,9 @@ import mtgpro.ponte.modelo.Par;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
@@ -273,14 +275,21 @@ final class Entradas {
     // Mulligan
     // -----------------------------------------------------------------------
 
-    private static Cardapio mulligan(InputConfirmMulligan inp) {
+    private Cardapio mulligan(InputConfirmMulligan inp) {
+        // Serum Powder: o InputConfirmMulligan aceita o clique nela na mao (onCardSelected).
+        final Map<Long, Cardapio.Acao> serumPowders = new LinkedHashMap<>();
+        for (Card carta : humano.getCardsIn(ZoneType.Hand)) {
+            if ("Serum Powder".equals(carta.getName())) {
+                serumPowders.put((long) carta.getId(), () -> inp.selectCard(carta, null, null));
+            }
+        }
         return Cardapio.mulligan(() -> {
             inp.selectButtonOK();
             return true;
         }, () -> {
             inp.selectButtonCancel();
             return true;
-        });
+        }, serumPowders);
     }
 
     /**

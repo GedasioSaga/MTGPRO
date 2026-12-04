@@ -61,6 +61,19 @@ public class CardapioTest {
         assertEquals(c.opcoes.get(1).label(), "Mulligan");
     }
 
+    /**
+     * Serum Powder na mao: o Forge oferece clicar nela durante o mulligan (exila a mao e compra
+     * outra); a mesa so tinha Ficar/Mulligan. A opcao toca a carta, para o clique na mao responder.
+     */
+    @Test
+    public void mulliganComSerumPowderOfereceUsarACarta() {
+        final Cardapio c = Cardapio.mulligan(NADA, NADA, java.util.Map.of(77L, NADA));
+        assertEquals(c.opcoes.size(), 3);
+        assertEquals(c.opcoes.get(c.padrao).label(), "Ficar com a mão", "o padrao seguro continua ficar");
+        assertEquals(c.opcoes.get(2).label(), "Usar Serum Powder (exila a mão e compra outra)");
+        assertEquals(c.opcoes.get(2).objects(), List.of(77L));
+    }
+
     /** Defeito 4: "Jogar Mountain" acendia uma Mountain so; a dobra une as cartas em objects. */
     @Test
     public void cartasIguaisDobramNumaOpcaoComTodosOsObjetos() {
