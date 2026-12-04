@@ -20,9 +20,15 @@ import { API_BASE } from '../../net/api'
 import type { CardView } from '../../types/protocol'
 import { scryfallArtUrl } from './cardVisuals'
 import { buscaDeFicha, nomeBaseDaFicha, nomeDeFicha } from './buscaDeFicha'
+import { artesDoLookup, chaveDoNome, type ArteDoLookup } from './artesDoLookup'
 
 type Estado =
   | { tipo: 'url'; url: string }
+  /** Face de trás de carta de duas faces, aventura ou split ("Petty Theft",
+   *  "Insectile Aberration") com a arte da FRENTE, a única que o catálogo
+   *  guarda. Serve de arte recortada — é a mesma que `cards/named` devolveria
+   *  pelo nome da face —, mas não de carta inteira (`arteEmprestadaDaFrente`). */
+  | { tipo: 'outraFace'; url: string }
   /** Nome ausente do catálogo local — cai no Scryfall carta a carta, como
    *  último recurso. É raro (cobertura do catálogo é ~99%), então não reabre
    *  o problema de limite de taxa que o lote existe para evitar. */
@@ -77,10 +83,6 @@ const LOTE_MAX = 80
  *  renderização) numa só requisição, sem atrasar a primeira carta visível. */
 const ESPERA_MS = 30
 
-function normalizar(nome: string): string {
-  return nome.trim().toLowerCase()
-}
-
 function notificar(): void {
   for (const fn of ouvintes) fn()
 }
@@ -120,34 +122,32 @@ async function despachar(nomes: string[]): Promise<void> {
     })
     if (!res.ok) throw new Error(`lookup respondeu ${res.status}`)
     const corpo: unknown = await res.json()
-    const achados = new Set<string>()
-    if (typeof corpo === 'object' && corpo !== null && Array.isArray((corpo as { items?: unknown }).items)) {
-      for (const item of (corpo as { items: unknown[] }).items) {
-        if (typeof item !== 'object' || item === null) continue
-        const r = item as Record<string, unknown>
-        if (typeof r.name !== 'string' || r.name.length === 0) continue
-        const chave = normalizar(r.name)
-        const url =
-          typeof r.image_art_crop === 'string' && r.image_art_crop.length > 0
-            ? r.image_art_crop
-            : null
-        cache.set(chave, url !== null ? { tipo: 'url', url } : estadoDeAusencia(chave))
-        achados.add(chave)
-      }
+    const pedidas = new Set(nomes.map(chaveDoNome))
+    for (const [chave, arte] of artesDoLookup(corpo)) {
+      // O item também resolve chaves que ninguém pediu neste lote (o nome
+      // inteiro, a outra face): grava já, para a face de trás de uma carta que
+      // transforma achar a arte sem novo lote. Mas só em vaga vazia ou no
+      // último recurso — outro lote pode ter respondido antes, e melhor.
+      const atual = cache.get(chave)
+      if (!pedidas.has(chave) && atual !== undefined && atual.tipo !== 'fallback') continue
+      cache.set(chave, estadoDaArte(chave, arte))
     }
     for (const nome of nomes) {
-      const chave = normalizar(nome)
-      if (!achados.has(chave)) {
-        cache.set(chave, estadoDeAusencia(chave))
-      }
+      const chave = chaveDoNome(nome)
+      if (!cache.has(chave)) cache.set(chave, estadoDeAusencia(chave))
       pendentes.delete(chave)
     }
   } catch {
     // Rede caiu: não grava nada no cache, então a próxima carta que pedir
     // este nome tenta de novo em vez de ficar presa em falha permanente.
-    for (const nome of nomes) pendentes.delete(normalizar(nome))
+    for (const nome of nomes) pendentes.delete(chaveDoNome(nome))
   }
   notificar()
+}
+
+function estadoDaArte(chave: string, arte: ArteDoLookup): Estado {
+  if (arte.url === null) return estadoDeAusencia(chave)
+  return arte.outraFace ? { tipo: 'outraFace', url: arte.url } : { tipo: 'url', url: arte.url }
 }
 
 function agendarDespacho(): void {
@@ -163,7 +163,7 @@ function agendarDespacho(): void {
 /** Enfileira um nome para resolução em lote. Sem efeito se já em cache ou
  *  já pendente — cada nome entra na fila uma única vez por sessão. */
 export function pedirArtePorNome(nome: string, ficha = false): void {
-  const chave = normalizar(nome)
+  const chave = chaveDoNome(nome)
   if (ficha && chave.length > 0) fichasMarcadas.add(chave)
   if (chave.length === 0 || cache.has(chave) || pendentes.has(chave)) return
   pendentes.add(chave)
@@ -183,13 +183,23 @@ export function pedirArtePorNome(nome: string, ficha = false): void {
 
 /** Leitura síncrona do cache, para o hook de `useSyncExternalStore`. */
 export function urlEmCache(nome: string): string | null {
-  const entrada = cache.get(normalizar(nome))
+  const entrada = cache.get(chaveDoNome(nome))
   if (entrada === undefined) return null
-  if (entrada.tipo === 'url') return entrada.url
+  if (entrada.tipo === 'url' || entrada.tipo === 'outraFace') return entrada.url
   if (entrada.tipo === 'semArte') return null
   // Nome confirmadamente ausente do catálogo local: último recurso é o
   // Scryfall direto, que resolve pelo nome exato sem gastar lote nenhum.
   return scryfallArtUrl({ artKey: nome, name: null })
+}
+
+/**
+ * A arte em cache do nome é a da frente de outra face (ver `Estado`). Quem
+ * mostra a carta INTEIRA impressa (`cardImage.ts`) cai na carta montada nesse
+ * caso: o catálogo não diz se a carta é aventura (mesma imagem) ou transforma
+ * (imagem da frente, com nome e P/T de outra face).
+ */
+export function arteEmprestadaDaFrente(nome: string): boolean {
+  return cache.get(chaveDoNome(nome))?.tipo === 'outraFace'
 }
 
 export function assinarArte(ouvinte: () => void): () => void {

@@ -1,4 +1,4 @@
-import { useCardArtUrl } from './artLookup'
+import { arteEmprestadaDaFrente, useCardArtUrl } from './artLookup'
 import type { CardView } from '../../types/protocol'
 
 /**
@@ -67,5 +67,10 @@ export function useCardImageUrl(
   card: Pick<CardView, 'artKey' | 'name'> & { isToken?: boolean },
 ): string | null {
   const artUrl = useCardArtUrl(card)
+  // Face de trás com a arte da frente: a imagem impressa seria a da frente
+  // (Delver of Secrets 1/1 no lugar de Insectile Aberration 3/2), então fica
+  // a carta montada, que mostra o nome e o P/T da face em jogo.
+  const nome = card.artKey ?? card.name
+  if (nome !== null && arteEmprestadaDaFrente(nome)) return null
   return wholeCardImageUrl(artUrl)
 }
