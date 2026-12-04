@@ -675,6 +675,7 @@ export function BuscaDeCartas({
               return (
                 <li
                   key={chave}
+                  data-espiar={carta.imageNormal ?? undefined}
                   className={clsx('editor-linha-busca', cascata && 'mod-entrada')}
                   style={cascata ? estiloCascata(indice) : undefined}
                   // A linha inteira é o gatilho, e não um botão "detalhes": num
@@ -892,6 +893,7 @@ function CartaDaGrade({
   return (
     <li
       className={clsx('editor-grade-item', cascata && 'mod-entrada')}
+      data-espiar={imagem ?? undefined}
       style={cascata ? estiloCascata(indice) : undefined}
       onMouseEnter={() => onPrevia(carta)}
       onMouseLeave={() => onPrevia(null)}

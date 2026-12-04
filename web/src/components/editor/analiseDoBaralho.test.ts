@@ -3,7 +3,14 @@ import { test } from 'node:test'
 
 import type { Baralho, CartaCatalogo, EntradaDeck } from './deckModel.ts'
 import type { RegrasDoFormato, Violacao } from './deckValidation.ts'
-import { coresDoTerreno, metricaDeCores, regrasNoPainel, simbolosDoCusto } from './analiseDoBaralho.ts'
+import {
+  cartasDaCurva,
+  coresDoTerreno,
+  metricaDeCores,
+  regrasNoPainel,
+  rotuloDaDiferenca,
+  simbolosDoCusto,
+} from './analiseDoBaralho.ts'
 
 function carta(nome: string, extra: Partial<CartaCatalogo> = {}): CartaCatalogo {
   return {
@@ -239,6 +246,13 @@ test('regras no painel: faltar carta e aviso, sobrar e erro', () => {
   assert.equal(demais?.titulo, 'Sobra 1 carta')
 })
 
+test('rotulo da diferenca: verbo e substantivo concordam com o numero', () => {
+  assert.equal(rotuloDaDiferenca(99, 100), 'Falta 1 carta')
+  assert.equal(rotuloDaDiferenca(96, 100), 'Faltam 4 cartas')
+  assert.equal(rotuloDaDiferenca(101, 100), 'Sobra 1 carta')
+  assert.equal(rotuloDaDiferenca(103, 100), 'Sobram 3 cartas')
+})
+
 test('regras no painel: violacoes viram erro com as mensagens da validacao', () => {
   const violacoes: Violacao[] = [
     { codigo: 'identidade', chave: 'a', mensagem: 'Counterspell está fora da identidade BR' },
@@ -260,4 +274,24 @@ test('regras no painel: formato sem limite nem legalidade so confere o tamanho',
     regrasNoPainel([], CASUAL, 40).map((r) => r.id),
     ['tamanho'],
   )
+})
+
+// ---------------------------------------------------------------------------
+// Cartas de cada coluna da curva
+// ---------------------------------------------------------------------------
+
+test('cartas da curva: nomes por coluna, como a curva conta (terreno fora, 7+ junto)', () => {
+  const colunas = cartasDaCurva([
+    entrada(carta('Sol Ring', { typeLine: 'Artifact', manaValue: 1 })),
+    entrada(carta('Terminate', { typeLine: 'Instant', manaValue: 2 })),
+    entrada(carta('Bedevil', { typeLine: 'Instant', manaValue: 3 })),
+    entrada(carta('Griselbrand', { manaValue: 8 })),
+    entrada(carta('Archfiend', { manaValue: 7 })),
+    entrada(carta('Swamp', { typeLine: 'Basic Land — Swamp' }), 16),
+  ])
+  assert.equal(colunas.length, 8)
+  assert.deepEqual(colunas[1], ['Sol Ring'])
+  assert.deepEqual(colunas[2], ['Terminate'])
+  assert.deepEqual(colunas[7], ['Archfiend', 'Griselbrand'])
+  assert.deepEqual(colunas[0], [])
 })

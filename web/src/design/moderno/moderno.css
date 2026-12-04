@@ -501,6 +501,31 @@
     color: var(--mod-tinta-sobre-ciano);
   }
 
+  /* Selo de contagem ao lado do rótulo (problemas na aba Análise). Vermelho
+     porque só aparece quando há problema; sobre o ciano ativo fica no tom da
+     tinta, para não brigar com o destaque. */
+  .mod-seletor__selo {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    margin-left: 7px;
+    padding: 0 5px;
+    border-radius: var(--mod-raio-pilula);
+    background-color: var(--mod-derrota-fundo);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mod-derrota) 55%, transparent);
+    color: var(--mod-derrota-texto);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mod-seletor__ativo .mod-seletor__selo {
+    background-color: color-mix(in srgb, var(--mod-tinta-sobre-ciano) 16%, transparent);
+    box-shadow: none;
+    color: var(--mod-tinta-sobre-ciano);
+  }
+
   /* ======================================================================
    * Pílula / chip
    * ==================================================================== */

@@ -14,6 +14,24 @@ export interface OpcaoSeletor<T> {
   desabilitada?: boolean
   /** Vira `title`: por que a opção está desabilitada, por exemplo. */
   dica?: string
+  /** Número curto ao lado do rótulo ("2" problemas). Ausente não desenha nada. */
+  selo?: string
+  /** O que o leitor de tela lê no lugar do selo ("2 problemas"). */
+  rotuloDoSelo?: string
+}
+
+/** Rótulo e selo, iguais na opção real e na cópia: o recorte depende das duas caixas baterem. */
+function ConteudoDaOpcao<T>({ opcao, leitor }: { opcao: OpcaoSeletor<T>; leitor: boolean }): ReactElement {
+  if (opcao.selo === undefined) return <>{opcao.rotulo}</>
+  return (
+    <>
+      {opcao.rotulo}
+      <span className="mod-seletor__selo" aria-hidden="true">
+        {opcao.selo}
+      </span>
+      {leitor ? <span className="sr-only">, {opcao.rotuloDoSelo ?? opcao.selo}</span> : null}
+    </>
+  )
 }
 
 export interface SeletorProps<T extends string | number | boolean> {
@@ -202,13 +220,13 @@ export function Seletor<T extends string | number | boolean>({
           onClick={(evento) => aoClicar(i, evento)}
           className="mod-seletor__opcao"
         >
-          {opcao.rotulo}
+          <ConteudoDaOpcao opcao={opcao} leitor />
         </button>
       ))}
       <div ref={copiaRef} className="mod-seletor__ativo" aria-hidden="true">
         {opcoes.map((opcao) => (
           <span key={String(opcao.valor)} className="mod-seletor__opcao">
-            {opcao.rotulo}
+            <ConteudoDaOpcao opcao={opcao} leitor={false} />
           </span>
         ))}
       </div>

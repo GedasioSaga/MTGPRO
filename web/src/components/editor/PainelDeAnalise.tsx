@@ -1,6 +1,7 @@
 import { clsx } from 'clsx'
-import type { CSSProperties, ReactElement, ReactNode } from 'react'
-import { Pilula, PontosDeMana } from '../../design/moderno'
+import { useState } from 'react'
+import type { CSSProperties, ReactElement } from 'react'
+import { PontosDeMana } from '../../design/moderno'
 import type { Baralho } from './deckModel'
 import {
   TIPOS_CONTADOS,
@@ -8,24 +9,38 @@ import {
   contagemPorTipo,
   curvaDeMana,
   custoMedio,
-  identidadeDoBaralho,
   tamanhoDoDeck,
 } from './deckModel'
 import type { RegrasDoFormato, Violacao } from './deckValidation'
 import { cartasForaDoCatalogo } from './deckValidation'
-import { fracaoDaBarra, fracaoDoMedidor } from './editorVisual'
+import type { Cor, MetricaDeCores, PorCor } from './analiseDoBaralho'
+import { cartasDaCurva, metricaDeCores, regrasNoPainel, rotuloDaDiferenca } from './analiseDoBaralho'
+import { fracaoDaBarra, fracaoDoMedidor, rotuloDoGrupo } from './editorVisual'
 
 /** Quantos nomes fora do catálogo o aviso cita antes do "e mais N". */
 const NOMES_FORA_CITADOS = 6
+/** Quantos nomes a legenda da curva lista antes do "e mais N". */
+const NOMES_DA_COLUNA = 8
+
+const NOME_DA_COR: Readonly<Record<Cor, string>> = {
+  W: 'branco',
+  U: 'azul',
+  B: 'preto',
+  R: 'vermelho',
+  G: 'verde',
+}
+
+/** `['U','B','R']` vira "azul, preto e vermelho". */
+function listaDeCores(cores: readonly Cor[]): string {
+  const nomes = cores.map((cor) => NOME_DA_COR[cor])
+  if (nomes.length < 2) return nomes[0] ?? 'incolor'
+  return `${nomes.slice(0, -1).join(', ')} e ${nomes[nomes.length - 1]}`
+}
 
 export interface PainelDeAnaliseProps {
   baralho: Baralho
   regras: RegrasDoFormato
   violacoes: readonly Violacao[]
-  /** Seletor Análise / EDHREC no lugar do título, quando o baralho tem comandante. */
-  abas?: ReactNode
-  className?: string
-  style?: CSSProperties
 }
 
 /** `--f` lido pelo CSS: a fração vira recorte (`clip-path`), não largura. */
@@ -34,195 +49,309 @@ function estiloFracao(f: number): CSSProperties {
 }
 
 /**
- * Os três números pelos quais o jogador decide — curva, tipos e identidade —
- * mais o veredito do formato.
+ * A Análise em três blocos: tamanho e curva; cores e tipos; regras do formato.
  *
- * Ficam juntos numa coluna só porque são lidos juntos: "tenho 24 terrenos e
- * curva média 3,1" é uma frase, não três consultas.
+ * Na coluna estreita os blocos empilham; com o painel expandido (pedido de
+ * 04/12/2026: "a Análise fica pequena e mal dá para ver") eles se põem lado a
+ * lado — dois ou três, pela largura do contêiner, não da janela. A curva cresce
+ * junto, porque é o gráfico que mais se lê.
  *
- * Tamanho é a exceção e abre a coluna: é o único problema que aparece antes da
- * primeira carta e o único que some sozinho conforme se monta — ou seja, é
- * progresso, não erro de escolha. Como medidor no topo ele guia; como item de
- * lista lá embaixo ele era ruído permanente. Os erros de escolha (banida,
- * cópias demais, fora da identidade) continuam por último de propósito: um erro
- * óbvio no topo treinaria o olho a ignorar a coluna inteira.
+ * Tamanho abre a coluna: é o único problema que aparece antes da primeira
+ * carta e o único que some sozinho conforme se monta — progresso, não erro.
+ * Os erros de escolha (banida, cópia demais, fora da identidade) ficam no
+ * bloco de regras, cada regra do formato numa linha, conferida ou não.
  *
  * Medidor e barras crescem por `clip-path`, que roda no compositor e mantém a
- * quina arredondada — `scaleY` amassaria a quina, e animar `height` custaria
- * layout a cada quadro.
+ * quina arredondada.
  */
-export function PainelDeAnalise({
-  baralho,
-  regras,
-  violacoes,
-  abas,
-  className,
-  style,
-}: PainelDeAnaliseProps): ReactElement {
-  const curva = curvaDeMana(baralho.principal)
-  const maior = Math.max(1, ...curva.map((c) => c.total))
-  const tipos = contagemPorTipo(baralho.principal)
-  const identidade = identidadeDoBaralho(baralho)
-  const foraDoCatalogo = cartasForaDoCatalogo(baralho)
-  const media = custoMedio(baralho.principal)
-
+export function PainelDeAnalise({ baralho, regras, violacoes }: PainelDeAnaliseProps): ReactElement {
   const tamanho = tamanhoDoDeck(baralho)
   const alvo = Math.max(1, regras.exato ?? regras.minimo)
   const problemaDeTamanho = violacoes.find((v) => v.codigo === 'tamanho') ?? null
-  const outrasViolacoes = violacoes.filter((v) => v.codigo !== 'tamanho')
   const excedido = tamanho > alvo
-  const tiposPresentes = TIPOS_CONTADOS.filter((tipo) => tipos[tipo] > 0)
+  const cores = metricaDeCores(baralho)
+  const listaDeRegras = regrasNoPainel(violacoes, regras, tamanho)
+  const foraDoCatalogo = cartasForaDoCatalogo(baralho)
 
   return (
-    <section
-      className={clsx('mod-vidro editor-painel editor-analise', className)}
-      style={style}
-      aria-label="Análise do baralho"
-    >
-      <header className="editor-painel__topo">
-        {abas ?? <h2 className="editor-painel__titulo">Análise</h2>}
-        <Pilula
-          tom={violacoes.length === 0 ? 'sucesso' : 'derrota'}
-          ponto
-          className="editor-painel__direita"
-          data-testid="editor-veredito"
-        >
-          {violacoes.length === 0 ? 'legal' : `${violacoes.length} problema(s)`}
-        </Pilula>
-      </header>
-
-      <div className="editor-rolagem editor-analise__corpo">
-        <div
-          className={clsx(
-            'editor-medidor',
-            problemaDeTamanho === null && 'editor-medidor--completo',
-            excedido && 'editor-medidor--excedido',
-          )}
-        >
-          <p className="editor-medidor__linha">
-            <span className="editor-medidor__atual">{tamanho}</span>
-            <span className="editor-medidor__alvo">
-              / {alvo} · {regras.nome}
-            </span>
-          </p>
+    <div className="editor-rolagem editor-analise__corpo">
+      <div className="editor-analise__grade">
+        <div className="editor-analise__bloco editor-analise__bloco--curva">
+          <h3 className="editor-secao-titulo">Tamanho</h3>
           <div
-            className="editor-medidor__trilho"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={alvo}
-            aria-valuenow={tamanho}
-            aria-label={`Tamanho do baralho: ${tamanho} de ${alvo} cartas`}
+            className={clsx(
+              'editor-medidor',
+              problemaDeTamanho === null && 'editor-medidor--completo',
+              excedido && 'editor-medidor--excedido',
+            )}
           >
+            <p className="editor-medidor__linha">
+              <span className="editor-medidor__atual">{tamanho}</span>
+              <span className="editor-medidor__alvo">
+                / {alvo} · {regras.nome}
+              </span>
+            </p>
             <div
-              className="editor-medidor__preenchido"
-              style={estiloFracao(fracaoDoMedidor(tamanho, alvo))}
-            />
+              className="editor-medidor__trilho"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={alvo}
+              aria-valuenow={tamanho}
+              aria-label={`Tamanho do baralho: ${tamanho} de ${alvo} cartas`}
+            >
+              <div className="editor-medidor__preenchido" style={estiloFracao(fracaoDoMedidor(tamanho, alvo))} />
+            </div>
+            {problemaDeTamanho === null ? (
+              <p className="editor-faixa editor-faixa--ok">
+                <span className="editor-faixa__icone" aria-hidden="true">
+                  ✓
+                </span>
+                tamanho válido em {regras.nome}
+              </p>
+            ) : (
+              <p
+                className={clsx('editor-faixa', excedido ? 'editor-faixa--erro' : 'editor-faixa--aviso')}
+                data-testid="editor-alerta-tamanho"
+              >
+                <span className="editor-faixa__icone" aria-hidden="true">
+                  ⚠
+                </span>
+                {rotuloDaDiferenca(tamanho, alvo)}
+              </p>
+            )}
           </div>
-          {problemaDeTamanho === null ? (
-            <p className="editor-faixa editor-faixa--ok">
-              <span className="editor-faixa__icone" aria-hidden="true">
-                ✓
-              </span>
-              tamanho válido em {regras.nome}
-            </p>
-          ) : (
-            <p className="editor-faixa editor-faixa--erro" data-testid="editor-alerta-tamanho">
-              <span className="editor-faixa__icone" aria-hidden="true">
-                ⚠
-              </span>
-              {problemaDeTamanho.mensagem}
-            </p>
-          )}
+
+          <CurvaDeMana baralho={baralho} />
         </div>
 
-        <h3 className="editor-secao-titulo">Curva de mana</h3>
-        <div className="editor-curva" role="img" aria-label={descreverCurva(curva)}>
-          {curva.map((coluna) => (
-            <div key={coluna.manaValue} className="editor-curva__coluna">
-              <span className="editor-curva__valor">{coluna.total > 0 ? coluna.total : ''}</span>
-              {/* A barra existe mesmo em zero: assim a primeira carta de um
-                  custo a faz CRESCER do chão, em vez de surgir pronta. */}
-              <div className="editor-curva__poco">
-                <div
-                  className="editor-curva__barra"
-                  style={estiloFracao(fracaoDaBarra(coluna.total, maior))}
+        <div className="editor-analise__bloco">
+          <BlocoDeCores metrica={cores} />
+          <BlocoDeTipos baralho={baralho} />
+        </div>
+
+        <div className="editor-analise__bloco">
+          <h3 className="editor-secao-titulo">Regras de {regras.nome}</h3>
+          <ul className="editor-regras" data-testid="editor-violacoes">
+            {listaDeRegras.map((regra) => (
+              <li key={regra.id} className={`editor-regra editor-regra--${regra.tom}`}>
+                <span className="editor-regra__icone" aria-hidden="true">
+                  {regra.tom === 'ok' ? '✓' : regra.tom === 'aviso' ? '!' : '✕'}
+                </span>
+                <span className="editor-regra__texto">
+                  <span className="sr-only">{regra.tom === 'ok' ? 'Conferida: ' : 'Problema: '}</span>
+                  <b>{regra.titulo}</b>
+                  {regra.detalhes.map((detalhe) => (
+                    <span key={detalhe} className="editor-regra__detalhe">
+                      {detalhe}
+                    </span>
+                  ))}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {foraDoCatalogo.length > 0 ? (
+            <p className="editor-analise__frase editor-tom-aviso" data-testid="editor-fora-do-catalogo">
+              Legalidade desconhecida de {foraDoCatalogo.length} carta(s) fora do catálogo:{' '}
+              {foraDoCatalogo
+                .slice(0, NOMES_FORA_CITADOS)
+                .map((e) => e.carta.nome)
+                .join(', ')}
+              {foraDoCatalogo.length > NOMES_FORA_CITADOS ? ` e mais ${foraDoCatalogo.length - NOMES_FORA_CITADOS}` : ''}.
+              Não reprova o baralho; confira você.
+            </p>
+          ) : null}
+          <p className="editor-analise__rodape">
+            Conferência do cliente, espelhando <code>mtg-format</code>. O veredito que libera a partida é o do
+            servidor, em <code>GET /api/decks</code>.
+          </p>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A curva com a legenda das cartas da coluna sob o ponteiro (ou o foco). A
+ * legenda mora num lugar fixo embaixo, e não num balão: o balão tapava as
+ * barras vizinhas que o olho está comparando.
+ */
+function CurvaDeMana({ baralho }: { baralho: Baralho }): ReactElement {
+  const curva = curvaDeMana(baralho.principal)
+  const nomes = cartasDaCurva(baralho.principal)
+  const maior = Math.max(1, ...curva.map((c) => c.total))
+  const media = custoMedio(baralho.principal)
+  const [coluna, setColuna] = useState<number | null>(null)
+  const emFoco = coluna === null ? null : (curva[coluna] ?? null)
+  const nomesEmFoco = coluna === null ? [] : (nomes[coluna] ?? [])
+
+  return (
+    <>
+      <h3 className="editor-secao-titulo">Curva de mana</h3>
+      <div className="editor-curva" role="group" aria-label={descreverCurva(curva)} onMouseLeave={() => setColuna(null)}>
+        {curva.map((c, i) => (
+          <div
+            key={c.manaValue}
+            className="editor-curva__coluna"
+            // Focável para o teclado chegar à legenda da coluna.
+            tabIndex={0}
+            aria-label={`Custo ${c.manaValue === TOPO_DA_CURVA ? '7 ou mais' : c.manaValue}: ${c.total} carta(s)`}
+            onMouseEnter={() => setColuna(i)}
+            onFocus={() => setColuna(i)}
+            onBlur={() => setColuna(null)}
+          >
+            <span className="editor-curva__valor">{c.total > 0 ? c.total : ''}</span>
+            {/* A barra existe mesmo em zero: a primeira carta de um custo a
+                faz CRESCER do chão, em vez de surgir pronta. */}
+            <div className="editor-curva__poco">
+              <div className="editor-curva__barra" style={estiloFracao(fracaoDaBarra(c.total, maior))} />
+              {c.total === 0 ? <div className="editor-curva__zero" /> : null}
+            </div>
+            <span className="editor-curva__rotulo">{c.manaValue === TOPO_DA_CURVA ? `${TOPO_DA_CURVA}+` : c.manaValue}</span>
+          </div>
+        ))}
+      </div>
+      <p className="editor-analise__nota editor-curva__legenda" aria-live="polite">
+        {emFoco === null ? (
+          <>
+            custo médio <span className="mod-numero">{media.toFixed(2).replace('.', ',')}</span>, sem terrenos. Passe o
+            mouse numa barra para ver as cartas.
+          </>
+        ) : (
+          <>
+            <b>
+              Custo {emFoco.manaValue === TOPO_DA_CURVA ? '7 ou mais' : emFoco.manaValue}: {emFoco.total} carta(s)
+            </b>
+            {nomesEmFoco.length > 0 ? ` — ${nomesEmFoco.slice(0, NOMES_DA_COLUNA).join(', ')}` : ''}
+            {nomesEmFoco.length > NOMES_DA_COLUNA ? ` e mais ${nomesEmFoco.length - NOMES_DA_COLUNA}` : ''}
+          </>
+        )}
+      </p>
+    </>
+  )
+}
+
+/**
+ * Identidade, e as duas barras que se comparam: quanto do custo é de cada cor
+ * e quantos terrenos geram cada cor. Barra de baixo bem menor que a de cima é
+ * terreno faltando daquela cor.
+ */
+function BlocoDeCores({ metrica }: { metrica: MetricaDeCores }): ReactElement {
+  const { cores } = metrica
+  const semDadosDeTerreno = metrica.terrenos > 0 && metrica.terrenosSemDados === metrica.terrenos
+  const pct = (valor: number): string =>
+    metrica.totalDeSimbolos === 0 ? '0%' : `${Math.round((100 * valor) / metrica.totalDeSimbolos)}%`
+
+  return (
+    <>
+      <h3 className="editor-secao-titulo">Cores</h3>
+      {cores.length === 0 ? (
+        <p className="editor-analise__nota">Incolor: nada a comparar.</p>
+      ) : (
+        <div className="editor-cores">
+          <p className="editor-identidade">
+            <PontosDeMana cores={cores} tamanho={18} />
+            <span className="editor-analise__nota">
+              {metrica.daIdentidadeDoComandante ? 'identidade do comandante' : 'cores do baralho'}: {listaDeCores(cores)}
+            </span>
+          </p>
+          <BarraDeCores
+            titulo="Símbolos nos custos"
+            cores={cores}
+            valores={metrica.simbolos}
+            formatar={pct}
+            sufixo=""
+          />
+          {semDadosDeTerreno ? (
+            <p className="editor-analise__nota">
+              Os terrenos deste baralho não trazem o texto de regras: sem ele não dá para dizer que cor cada um gera.
+            </p>
+          ) : (
+            <BarraDeCores
+              titulo="Terrenos que geram a cor"
+              cores={cores}
+              valores={metrica.fontes}
+              formatar={String}
+              sufixo={` de ${metrica.terrenos}`}
+            />
+          )}
+          <p className="editor-analise__nota">
+            Se a barra de baixo de uma cor for bem menor que a de cima, faltam terrenos dessa cor.
+            {metrica.semUso.length > 0 ? ` O baralho não usa o ${listaDeCores(metrica.semUso)} que a identidade permite.` : ''}
+            {metrica.terrenosSemDados > 0 && !semDadosDeTerreno
+              ? ` ${metrica.terrenosSemDados} terreno(s) sem texto ficaram fora da conta.`
+              : ''}
+          </p>
+        </div>
+      )}
+    </>
+  )
+}
+
+interface BarraDeCoresProps {
+  titulo: string
+  cores: readonly Cor[]
+  valores: PorCor
+  formatar: (valor: number) => string
+  sufixo: string
+}
+
+function BarraDeCores({ titulo, cores, valores, formatar, sufixo }: BarraDeCoresProps): ReactElement {
+  const descricao = cores.map((cor) => `${NOME_DA_COR[cor]} ${formatar(valores[cor])}`).join(', ')
+  const soma = cores.reduce((total, cor) => total + valores[cor], 0)
+  return (
+    <div className="editor-barra-cor">
+      <p className="editor-barra-cor__topo">
+        <span>{titulo}</span>
+        <span className="editor-barra-cor__valores">
+          {cores.map((cor) => (
+            <span key={cor}>
+              <i className="editor-barra-cor__ponto" style={{ '--cor': `var(--mod-mana-${cor.toLowerCase()})` } as CSSProperties} />
+              {formatar(valores[cor])}
+            </span>
+          ))}
+          {sufixo}
+        </span>
+      </p>
+      <div className="editor-barra-cor__trilho" role="img" aria-label={`${titulo}: ${descricao}${sufixo}`}>
+        {soma === 0
+          ? null
+          : cores
+              .filter((cor) => valores[cor] > 0)
+              .map((cor) => (
+                <span
+                  key={cor}
+                  className="editor-barra-cor__parte"
+                  style={{ '--cor': `var(--mod-mana-${cor.toLowerCase()})`, flexGrow: valores[cor] } as CSSProperties}
                 />
-                {coluna.total === 0 ? <div className="editor-curva__zero" /> : null}
-              </div>
-              <span className="editor-curva__rotulo">
-                {coluna.manaValue === TOPO_DA_CURVA ? `${TOPO_DA_CURVA}+` : coluna.manaValue}
-              </span>
+              ))}
+      </div>
+    </div>
+  )
+}
+
+function BlocoDeTipos({ baralho }: { baralho: Baralho }): ReactElement {
+  const tipos = contagemPorTipo(baralho.principal)
+  const presentes = TIPOS_CONTADOS.filter((tipo) => tipos[tipo] > 0)
+  const maior = Math.max(1, ...presentes.map((tipo) => tipos[tipo]))
+  return (
+    <>
+      <h3 className="editor-secao-titulo">Tipos</h3>
+      {presentes.length === 0 ? (
+        <p className="editor-analise__nota">nada no deck ainda</p>
+      ) : (
+        <dl className="editor-tipos">
+          {presentes.map((tipo) => (
+            <div key={tipo} className="editor-tipos__linha">
+              <dt>{rotuloDoGrupo(tipo)}</dt>
+              <dd className="editor-tipos__trilho" aria-hidden="true">
+                <div className="editor-tipos__barra" style={estiloFracao(tipos[tipo] / maior)} />
+              </dd>
+              <dd className="editor-tipos__valor mod-numero">{tipos[tipo]}</dd>
             </div>
           ))}
-        </div>
-        <p className="editor-analise__nota">
-          custo médio <span className="mod-numero">{media.toFixed(2)}</span> · terrenos fora da
-          curva
-        </p>
-
-        <h3 className="editor-secao-titulo">Contagem por tipo</h3>
-        {tiposPresentes.length === 0 ? (
-          <p className="editor-analise__nota">nada no deck ainda</p>
-        ) : (
-          <dl className="editor-tipos">
-            {tiposPresentes.map((tipo) => (
-              <div key={tipo} className="editor-tipos__linha">
-                <dt>{tipo}</dt>
-                <dd className="mod-numero">{tipos[tipo]}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-
-        <h3 className="editor-secao-titulo">Identidade de cor</h3>
-        <div className="editor-identidade">
-          {identidade.length === 0 ? (
-            <span className="editor-analise__nota">incolor</span>
-          ) : (
-            <PontosDeMana cores={identidade} tamanho={18} />
-          )}
-          {regras.identidadeDeCor && baralho.comandante !== null ? (
-            <span className="editor-analise__nota">
-              limite do comandante: {baralho.comandante.carta.colorIdentity.join('') || 'C'}
-            </span>
-          ) : null}
-        </div>
-
-        <h3 className="editor-secao-titulo">{regras.nome}</h3>
-        {outrasViolacoes.length > 0 ? (
-          <div className="editor-caixa-erro">
-            <ul className="editor-lista-erro" data-testid="editor-violacoes">
-              {outrasViolacoes.map((violacao, indice) => (
-                <li key={`${violacao.chave ?? 'deck'}-${indice}`}>{violacao.mensagem}</li>
-              ))}
-            </ul>
-          </div>
-        ) : violacoes.length === 0 ? (
-          <p className="editor-analise__frase editor-tom-sucesso">
-            Nada impede este baralho neste formato.
-          </p>
-        ) : (
-          <p className="editor-analise__frase">
-            Nenhuma carta é problema — falta só o tamanho, no medidor acima.
-          </p>
-        )}
-        {foraDoCatalogo.length > 0 ? (
-          <p className="editor-analise__frase editor-tom-aviso" data-testid="editor-fora-do-catalogo">
-            Legalidade desconhecida de {foraDoCatalogo.length} carta(s) fora do catálogo:{' '}
-            {foraDoCatalogo
-              .slice(0, NOMES_FORA_CITADOS)
-              .map((e) => e.carta.nome)
-              .join(', ')}
-            {foraDoCatalogo.length > NOMES_FORA_CITADOS ? ` e mais ${foraDoCatalogo.length - NOMES_FORA_CITADOS}` : ''}.
-            Não reprova o baralho; confira você.
-          </p>
-        ) : null}
-        <p className="editor-analise__rodape">
-          Conferência do cliente, espelhando <code>mtg-format</code>. O veredito que libera a
-          partida é o do servidor, em <code>GET /api/decks</code>.
-        </p>
-      </div>
-    </section>
+        </dl>
+      )}
+    </>
   )
 }
 

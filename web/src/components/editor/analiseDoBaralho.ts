@@ -23,7 +23,7 @@
 import type { Baralho, CartaCatalogo, EntradaDeck } from './deckModel'
 import type { CodigoDeViolacao, RegrasDoFormato, Violacao } from './deckValidation'
 // Extensão explícita só no import de VALOR, para o `node --test`.
-import { ORDEM_WUBRG, ehTerreno, identidadeDoBaralho } from './deckModel.ts'
+import { ORDEM_WUBRG, TOPO_DA_CURVA, ehTerreno, identidadeDoBaralho } from './deckModel.ts'
 
 export type Cor = (typeof ORDEM_WUBRG)[number]
 export type PorCor = Record<Cor, number>
@@ -174,6 +174,26 @@ export function metricaDeCores(baralho: Baralho): MetricaDeCores {
 }
 
 // ---------------------------------------------------------------------------
+// Curva: quem está em cada coluna
+// ---------------------------------------------------------------------------
+
+/**
+ * Os nomes de cada coluna da curva, com a MESMA conta de `curvaDeMana` (custo
+ * arredondado, 7 ou mais juntos, terreno fora). A legenda da curva lista as
+ * cartas da coluna sob o ponteiro, para "tenho 13 de custo 2" virar quais.
+ */
+export function cartasDaCurva(entradas: readonly EntradaDeck[]): string[][] {
+  const colunas: string[][] = Array.from({ length: TOPO_DA_CURVA + 1 }, () => [])
+  for (const { carta } of entradas) {
+    if (ehTerreno(carta)) continue
+    const indice = Math.min(TOPO_DA_CURVA, Math.max(0, Math.round(carta.manaValue)))
+    colunas[indice]?.push(carta.nome)
+  }
+  for (const coluna of colunas) coluna.sort((a, b) => a.localeCompare(b, 'en'))
+  return colunas
+}
+
+// ---------------------------------------------------------------------------
 // Regras do formato no painel
 // ---------------------------------------------------------------------------
 
@@ -190,6 +210,13 @@ export interface RegraNoPainel {
 
 function plural(n: number, um: string, varios: string): string {
   return n === 1 ? `${n} ${um}` : `${n} ${varios}`
+}
+
+/** A distância até o tamanho do formato: "Faltam 4 cartas", "Sobra 1 carta". */
+export function rotuloDaDiferenca(tamanho: number, alvo: number): string {
+  const n = Math.abs(alvo - tamanho)
+  const verbo = tamanho < alvo ? (n === 1 ? 'Falta' : 'Faltam') : n === 1 ? 'Sobra' : 'Sobram'
+  return `${verbo} ${plural(n, 'carta', 'cartas')}`
 }
 
 /**
@@ -219,20 +246,11 @@ export function regrasNoPainel(
           : `Exatamente ${alvo}${regras.exigeComandante ? ', com o comandante' : ''}.`,
       ],
     })
-  } else if (tamanho < alvo) {
-    const falta = alvo - tamanho
-    saida.push({
-      id: 'tamanho',
-      tom: 'aviso',
-      titulo: falta === 1 ? 'Falta 1 carta' : `Faltam ${falta} cartas`,
-      detalhes: tamanhoErrado,
-    })
   } else {
-    const sobra = tamanho - alvo
     saida.push({
       id: 'tamanho',
-      tom: 'erro',
-      titulo: sobra === 1 ? 'Sobra 1 carta' : `Sobram ${sobra} cartas`,
+      tom: tamanho < alvo ? 'aviso' : 'erro',
+      titulo: rotuloDaDiferenca(tamanho, alvo),
       detalhes: tamanhoErrado,
     })
   }

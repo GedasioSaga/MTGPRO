@@ -13,7 +13,9 @@ import type { Baralho, CartaCatalogo, EntradaDeck, Zona } from './deckModel'
 import { MOTIVO_FORA_DO_CATALOGO, agruparPorTipo, totalDaZona } from './deckModel'
 import { TIPO_CATALOGO, aceitaTipo, cargaAtual, encerrarArraste, iniciarArraste } from './arrastarCarta'
 import { criarAnuncioDeAdicao, direcaoDaMudanca, rotuloDoGrupo, textoDoTotal } from './editorVisual'
-import { IconeCapa, IconeMais, IconeMenos } from './icones'
+import { Chevron, IconeCapa, IconeMais, IconeMenos } from './icones'
+import type { IdDaSecao, SecaoDoMosaico } from './mosaicoDoBaralho'
+import { alternarSecao, secoesDoMosaico } from './mosaicoDoBaralho'
 
 /** A última carta que entrou no baralho, para a linha dela se anunciar. */
 export interface UltimaAdicao {
@@ -55,16 +57,16 @@ export interface ListaDoDeckProps {
 /**
  * Como o baralho e desenhado.
  *
- * `lista` e denso e responde "o que tenho e quanto"; `grade` empilha as artes
- * por tipo e responde "como este baralho e", que e a leitura que Arena e MTGO
- * dao ao deck pronto. Os dois existem porque as duas perguntas sao reais em
+ * `lista` e denso e responde "o que tenho e quanto"; `grade` mostra as cartas
+ * inteiras em mosaico por tipo e responde "como este baralho e", que e a
+ * leitura que Arena e MTGO dao ao deck pronto. Os dois existem porque as duas perguntas sao reais em
  * momentos diferentes da montagem.
  */
 export type ModoDeVista = 'lista' | 'grade'
 
 const VISTAS: readonly OpcaoSeletor<ModoDeVista>[] = [
   { valor: 'lista', rotulo: 'Lista', dica: 'Denso: nome, custo e quantidade' },
-  { valor: 'grade', rotulo: 'Grade', dica: 'Artes empilhadas por tipo, como o Arena' },
+  { valor: 'grade', rotulo: 'Grade', dica: 'Cartas inteiras em mosaico, uma seção por tipo' },
 ]
 
 /** `--mod-ease-out` e `--mod-ease-in-out` da base. */
@@ -128,6 +130,9 @@ export const ListaDoDeck = memo(function ListaDoDeck({
   // Mora aqui, e não na linha: alternar Lista/Grade remonta as linhas, e a
   // memória de qual adição já se anunciou precisa sobreviver a isso.
   const [anunciarAdicao] = useState(criarAnuncioDeAdicao)
+  // Também aqui, e não no mosaico: a seção recolhida continua recolhida depois
+  // de passar pela Lista.
+  const [recolhidas, setRecolhidas] = useState<ReadonlySet<IdDaSecao>>(() => new Set())
   const totalPrincipal = totalDaZona(baralho.principal) + (baralho.comandante === null ? 0 : 1)
   const grupos = agruparPorTipo(baralho.principal)
 
@@ -188,9 +193,14 @@ export const ListaDoDeck = memo(function ListaDoDeck({
               onImportarDoForge={onImportarDoForge}
             />
           ) : (
-            <GradeDoDeck
-              baralho={baralho}
+            <MosaicoDoDeck
+              secoes={secoesDoMosaico(baralho, exigeComandante)}
+              recolhidas={recolhidas}
+              onAlternar={(id) => setRecolhidas((atual) => alternarSecao(atual, id))}
               chavesComProblema={chavesComProblema}
+              ultimaAdicao={ultimaAdicao}
+              anunciarAdicao={anunciarAdicao}
+              onRemover={onRemover}
               onEscolherArte={onEscolherArte}
               onPreview={onPreview}
             />
@@ -397,6 +407,7 @@ function Linha({
           `onDragStart` como gesto dele e o evento HTML nunca chegaria. */}
       <div
         ref={linhaRef}
+        data-espiar={entrada.imagemEscolhida ?? carta.imageNormal ?? undefined}
         className={clsx(
           'editor-linha-deck',
           comProblema && 'editor-linha-ilegal',
@@ -608,138 +619,216 @@ function EstadoVazio({ onAbrirTexto, onAbrirSalvos, onImportarDoForge }: EstadoV
   )
 }
 
-interface GradeDoDeckProps {
-  baralho: Baralho
+/** O símbolo da Mana font de cada seção, o mesmo que a mesa usa para o tipo. */
+const ICONE_DA_SECAO: Readonly<Record<IdDaSecao, string>> = {
+  comandante: 'commander',
+  Criatura: 'creature',
+  Instantâneo: 'instant',
+  Feitiço: 'sorcery',
+  Encantamento: 'enchantment',
+  Artefato: 'artifact',
+  Planeswalker: 'planeswalker',
+  Terreno: 'land',
+  Outro: 'multiple',
+  reserva: 'saga',
+}
+
+interface MosaicoDoDeckProps {
+  secoes: readonly SecaoDoMosaico[]
+  recolhidas: ReadonlySet<IdDaSecao>
+  onAlternar: (id: IdDaSecao) => void
   chavesComProblema: ReadonlySet<string>
+  ultimaAdicao: UltimaAdicao | null
+  anunciarAdicao: (marca: number) => boolean
+  onRemover: (zona: Zona, chave: string) => void
   onEscolherArte: (zona: Zona, entrada: EntradaDeck) => void
   onPreview?: (carta: CartaCatalogo | null, entrada?: EntradaDeck) => void
 }
 
 /**
- * O baralho em pilhas de arte, uma coluna por tipo.
+ * O baralho em mosaico: uma seção por tipo, de cima para baixo, com as cartas
+ * INTEIRAS numa grade que quebra linha pela largura do painel.
  *
- * É a leitura que Arena e MTGO dão ao deck pronto, e ela responde outra
- * pergunta que a lista: "como este baralho é" em vez de "o que tenho e quanto".
- * A sobreposição vertical é o ponto — mostrar a faixa de cima de cada carta
- * basta para reconhecê-la, e cabe três vezes mais carta na mesma altura.
+ * Substitui as pilhas lado a lado, que rolavam para o lado (pedido de
+ * 04/12/2026). Rolar de cima para baixo é o gesto que o painel já tem, e o
+ * cabeçalho de cada seção gruda no topo e recolhe — "não quero ver os 37
+ * terrenos agora" é um clique, não uma rolagem.
  *
- * A quantidade vira selo `×N` em vez de N cartas repetidas: o baralho de
- * Commander é singleton e ficaria idêntico, e no resto o selo é mais rápido de
- * ler que contar sobreposições.
+ * A quantidade vira selo `×N` em vez de N cartas repetidas: o Commander é
+ * singleton e no resto o selo é mais rápido de ler que contar cópias.
  */
-function GradeDoDeck({
-  baralho,
+function MosaicoDoDeck({
+  secoes,
+  recolhidas,
+  onAlternar,
   chavesComProblema,
+  ultimaAdicao,
+  anunciarAdicao,
+  onRemover,
   onEscolherArte,
   onPreview,
-}: GradeDoDeckProps): ReactElement {
-  const grupos = agruparPorTipo(baralho.principal)
-  const comandante = baralho.comandante
-
+}: MosaicoDoDeckProps): ReactElement {
+  const reduzido = useMovimentoReduzido()
   return (
-    <div className="editor-grade">
-      {comandante === null ? null : (
-        <PilhaDeArte
-          titulo="Comandante"
-          entradas={[comandante]}
-          zona="comandante"
-          chavesComProblema={chavesComProblema}
-          onEscolherArte={onEscolherArte}
-          onPreview={onPreview}
-        />
-      )}
-      {grupos.map((grupo) => (
-        <PilhaDeArte
-          key={grupo.tipo}
-          titulo={rotuloDoGrupo(grupo.tipo)}
-          entradas={grupo.entradas}
-          zona="principal"
-          chavesComProblema={chavesComProblema}
-          onEscolherArte={onEscolherArte}
-          onPreview={onPreview}
-        />
-      ))}
-      {baralho.reserva.length === 0 ? null : (
-        <PilhaDeArte
-          titulo="Reserva"
-          entradas={baralho.reserva}
-          zona="reserva"
-          chavesComProblema={chavesComProblema}
-          onEscolherArte={onEscolherArte}
-          onPreview={onPreview}
-        />
-      )}
+    <div className="editor-mosaico">
+      {secoes.map((secao) => {
+        const aberta = !recolhidas.has(secao.id)
+        const idDaGrade = `editor-mosaico-${secao.zona}-${ICONE_DA_SECAO[secao.id]}`
+        return (
+          <section key={secao.id} className="editor-secao" aria-label={`${secao.rotulo}, ${secao.total} carta(s)`}>
+            <h3 className="editor-secao__cabeca">
+              <button
+                type="button"
+                className="editor-secao__alternar"
+                aria-expanded={aberta}
+                aria-controls={idDaGrade}
+                onClick={() => onAlternar(secao.id)}
+              >
+                <i className={`ms ms-${ICONE_DA_SECAO[secao.id]} editor-secao__icone`} aria-hidden="true" />
+                <span className="editor-secao__rotulo">{secao.rotulo}</span>
+                <span className="editor-grupo-total">{secao.total}</span>
+                <Chevron className="editor-secao__chevron" />
+              </button>
+            </h3>
+            {secao.entradas.length === 0 ? (
+              aberta ? (
+                <p id={idDaGrade} className="editor-grupo-vazio">
+                  Nenhum declarado. Use ★ numa criatura lendária da busca.
+                </p>
+              ) : null
+            ) : (
+              <ul id={idDaGrade} className="editor-mosaico__grade" hidden={!aberta}>
+                {secao.entradas.map((entrada) => (
+                  <CartaDoMosaico
+                    key={entrada.carta.chave}
+                    entrada={entrada}
+                    zona={secao.zona}
+                    comProblema={chavesComProblema.has(entrada.carta.chave)}
+                    marca={
+                      ultimaAdicao !== null &&
+                      ultimaAdicao.chave === entrada.carta.chave &&
+                      ultimaAdicao.zona === secao.zona
+                        ? ultimaAdicao.marca
+                        : null
+                    }
+                    reduzido={reduzido}
+                    anunciarAdicao={anunciarAdicao}
+                    onRemover={onRemover}
+                    onEscolherArte={onEscolherArte}
+                    onPreview={onPreview}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        )
+      })}
     </div>
   )
 }
 
-interface PilhaDeArteProps {
-  titulo: string
-  entradas: readonly EntradaDeck[]
+interface CartaDoMosaicoProps {
+  entrada: EntradaDeck
   zona: Zona
-  chavesComProblema: ReadonlySet<string>
+  comProblema: boolean
+  /** Marca da última adição, quando foi ESTA carta; senão `null`. */
+  marca: number | null
+  reduzido: boolean
+  anunciarAdicao: (marca: number) => boolean
+  onRemover: (zona: Zona, chave: string) => void
   onEscolherArte: (zona: Zona, entrada: EntradaDeck) => void
   onPreview?: (carta: CartaCatalogo | null, entrada?: EntradaDeck) => void
 }
 
-function PilhaDeArte({
-  titulo,
-  entradas,
+function CartaDoMosaico({
+  entrada,
   zona,
-  chavesComProblema,
+  comProblema,
+  marca,
+  reduzido,
+  anunciarAdicao,
+  onRemover,
   onEscolherArte,
   onPreview,
-}: PilhaDeArteProps): ReactElement {
+}: CartaDoMosaicoProps): ReactElement {
+  const { carta } = entrada
+  const arte = entrada.imagemEscolhida ?? carta.imageNormal ?? carta.imageArtCrop
+  const acabamento = opcaoDoAcabamento(entrada.acabamento ?? null)
+  const itemRef = useRef<HTMLLIElement | null>(null)
+  const [brilho, setBrilho] = useState<number | null>(null)
+
+  // A carta que acabou de entrar: o mosaico rola até ela e ela brilha, como a
+  // linha na Lista. `nearest` não mexe em nada quando ela já está à mostra.
+  useEffect(() => {
+    if (marca === null || !anunciarAdicao(marca)) return
+    itemRef.current?.scrollIntoView({ block: 'nearest', behavior: reduzido ? 'auto' : 'smooth' })
+    setBrilho(marca)
+  }, [marca, reduzido, anunciarAdicao])
+
   return (
-    <section className="editor-pilha" aria-label={`${titulo}, ${totalDaZona(entradas)} carta(s)`}>
-      <h3 className="editor-grupo-titulo editor-grupo-titulo--solto">
-        {titulo}
-        <span className="editor-grupo-total">{totalDaZona(entradas)}</span>
-      </h3>
-      <div className="editor-pilha-cartas">
-        {entradas.map((entrada) => {
-          const { carta } = entrada
-          const arte = entrada.imagemEscolhida ?? carta.imageNormal ?? carta.imageArtCrop
-          return (
-            <button
-              key={carta.chave}
-              type="button"
-              aria-label={`${carta.nome}, ${entrada.quantidade} cópia(s)${
-                (entrada.acabamento ?? null) === null ? '' : `, ${opcaoDoAcabamento(entrada.acabamento ?? null).rotulo}`
-              }. Escolher a arte e o acabamento.`}
-              onClick={() => onEscolherArte(zona, entrada)}
-              draggable
-              onDragStart={(e) =>
-                iniciarArraste(e, { origem: 'deck', zona, chave: carta.chave, nome: carta.nome })
-              }
-              onDragEnd={encerrarArraste}
-              onMouseEnter={() => onPreview?.(carta, entrada)}
-              onFocus={() => onPreview?.(carta, entrada)}
-              onMouseLeave={() => onPreview?.(null)}
-              onBlur={() => onPreview?.(null)}
-              className={clsx(
-                'editor-pilha-carta',
-                chavesComProblema.has(carta.chave) && 'editor-pilha-ilegal',
-                (entrada.acabamento ?? null) !== null && 'foil-gatilho',
-              )}
-            >
-              {arte === null ? (
-                // Carta curada em Lua não tem impressão no Scryfall. Sem arte,
-                // o nome é a única coisa que a identifica na pilha.
-                <span className="editor-pilha-sem-arte">{carta.nome}</span>
-              ) : (
-                <>
-                  <img src={arte} alt="" loading="lazy" draggable={false} />
-                  <CamadaFoil acabamento={entrada.acabamento} contexto="carta" />
-                </>
-              )}
-              {entrada.quantidade > 1 ? (
-                <span className="editor-pilha-qtd">×{entrada.quantidade}</span>
-              ) : null}
-            </button>
-          )
-        })}
-      </div>
-    </section>
+    <li
+      ref={itemRef}
+      className={clsx('editor-mosaico__item', comProblema && 'editor-mosaico__item--ilegal')}
+      data-espiar={arte ?? undefined}
+    >
+      <button
+        type="button"
+        aria-label={`${carta.nome}, ${entrada.quantidade} cópia(s)${
+          acabamento.estilo === null ? '' : `, ${acabamento.rotulo}`
+        }. Enter escolhe a arte; Delete tira uma cópia.`}
+        onClick={() => onEscolherArte(zona, entrada)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Delete' && e.key !== 'Backspace') return
+          e.preventDefault()
+          // O foco passa para a vizinha antes de a carta sair: tirar várias
+          // seguidas pelo teclado não devolve o foco ao topo da página.
+          if (entrada.quantidade === 1) focarVizinha(itemRef.current)
+          onRemover(zona, carta.chave)
+        }}
+        draggable
+        onDragStart={(e) => iniciarArraste(e, { origem: 'deck', zona, chave: carta.chave, nome: carta.nome })}
+        onDragEnd={encerrarArraste}
+        onMouseEnter={() => onPreview?.(carta, entrada)}
+        onFocus={() => onPreview?.(carta, entrada)}
+        onMouseLeave={() => onPreview?.(null)}
+        onBlur={() => onPreview?.(null)}
+        className={clsx('editor-mosaico__carta', acabamento.estilo !== null && 'foil-gatilho')}
+      >
+        {arte === null ? (
+          // Carta curada em Lua, ou fora do catálogo: sem imagem, o nome é a
+          // única coisa que a identifica no mosaico.
+          <span className="editor-pilha-sem-arte">{carta.nome}</span>
+        ) : (
+          <>
+            <img src={arte} alt="" loading="lazy" decoding="async" draggable={false} />
+            <CamadaFoil acabamento={entrada.acabamento} contexto="carta" />
+          </>
+        )}
+        {brilho !== null ? <span key={brilho} className="editor-mosaico__brilho" aria-hidden="true" /> : null}
+      </button>
+      {entrada.quantidade > 1 ? (
+        <span className="editor-pilha-qtd editor-mosaico__qtd" aria-hidden="true">
+          ×{entrada.quantidade}
+        </span>
+      ) : null}
+      {/* Fora da tabulação: pelo teclado o Delete na carta faz o mesmo, e um
+          segundo alvo por carta dobraria os Tabs do mosaico. */}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={`Tirar uma cópia de ${carta.nome}`}
+        title="Tirar uma cópia"
+        onClick={() => onRemover(zona, carta.chave)}
+        className="editor-mosaico__tirar mod-pressionavel"
+      >
+        <IconeMenos />
+      </button>
+    </li>
   )
+}
+
+/** Foca a carta seguinte do mosaico (ou a anterior, na última). */
+function focarVizinha(item: HTMLLIElement | null): void {
+  const vizinha = (item?.nextElementSibling ?? item?.previousElementSibling) as HTMLElement | null
+  vizinha?.querySelector<HTMLButtonElement>('.editor-mosaico__carta')?.focus()
 }

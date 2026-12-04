@@ -35,7 +35,7 @@ type EstiloDaPrevia = CSSProperties & {
 }
 
 /**
- * A carta em foco, grande e legível, no alto da coluna da direita.
+ * A carta em foco, inteira, na aba Carta da coluna da direita.
  *
  * # Por que aqui e não num tooltip
  *
@@ -46,11 +46,11 @@ type EstiloDaPrevia = CSSProperties & {
  *
  * # Arranjo e tamanho
  *
- * O painel é mais largo que alto, então a carta vai à esquerda com a altura
- * inteira e o texto ocupa a direita; só na coluna estreita do celular ela volta
- * a empilhar. Quem decide é `geometriaDaPrevia`, pela carta maior — nunca acima
- * do nativo de 488 px. A caixa tem tamanho fixo na coluna, então a carta não
- * muda de tamanho de uma linha para outra.
+ * A carta cabe INTEIRA na aba, sem rolagem (pedido de 04/12/2026: "a carta deve
+ * caber no painel sem rolar nada"). Quem decide se o texto vai ao lado ou
+ * embaixo é `geometriaDaPrevia`, pela carta maior que cabe — nunca acima do
+ * nativo de 488 px. O texto é o resumo compacto: o que não couber some num
+ * esmaecido, porque a imagem ao lado já traz o texto inteiro da carta.
  *
  * # Movimento
  *
@@ -94,7 +94,7 @@ export function PreviaDaCarta({ carta, className, style }: PreviaDaCartaProps): 
   return (
     <section
       ref={caixaRef}
-      className={clsx('mod-vidro editor-painel editor-previa', className)}
+      className={clsx('editor-previa', className)}
       style={estilo}
       data-arranjo={geometria.arranjo}
       aria-label="Carta em foco"
@@ -107,7 +107,7 @@ export function PreviaDaCarta({ carta, className, style }: PreviaDaCartaProps): 
           </div>
           <div className="editor-previa__texto editor-previa__texto--repouso">
             <p className="editor-previa__dica">
-              Passe o mouse por uma carta para ver o texto dela. Clique para abrir em detalhe.
+              Passe o mouse por uma carta, na busca, no baralho ou no EDHREC, e ela aparece aqui inteira.
             </p>
           </div>
         </>

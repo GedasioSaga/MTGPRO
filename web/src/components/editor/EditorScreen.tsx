@@ -5,7 +5,10 @@ import { fetchFormats } from '../../net/api'
 import type { CardSummary, FormatInfo } from '../../net/api'
 import { Botao, Brasas, FundoAurora, Pilula, Seletor, estiloCascata } from '../../design/moderno'
 import { VoltarAoMenu } from '../nav/VoltarAoMenu'
+import { AvisoComDesfazer } from './AvisoComDesfazer'
+import type { AvisoDoEditor } from './AvisoComDesfazer'
 import { BaralhosSalvos } from './BaralhosSalvos'
+import { EspiadaDaCarta } from './EspiadaDaCarta'
 import { BuscaDeCartas } from './BuscaDeCartas'
 import { ListaDoDeck } from './ListaDoDeck'
 import type { UltimaAdicao } from './ListaDoDeck'
@@ -29,6 +32,7 @@ import {
   mover,
   remover,
   renomear,
+  tipoPrincipal,
   trocarFormato,
   usarComoCapa,
 } from './deckModel'
@@ -45,9 +49,12 @@ import {
   gravacaoAposSalvar,
   pilulaDaBarra,
   proximaCartaEmFoco,
+  rotuloDoGrupo,
 } from './editorVisual'
 import type { AvisoDeGravacao, CartaDaPrevia, EstadoDeGravacao } from './editorVisual'
-import { Chevron } from './icones'
+import { Chevron, IconeExpandir, IconeRecolher } from './icones'
+import type { AbaDireita } from './painelDireito'
+import { PAINEL_INICIAL, abaMostrada, opcoesDasAbas, reduzirPainel } from './painelDireito'
 import './editor.css'
 
 /**
@@ -155,23 +162,26 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
   )
   const alvo = Math.max(1, regras.exato ?? regras.minimo)
 
-  // Análise ou EDHREC no mesmo lugar da coluna direita. O EDHREC só existe
-  // para Commander com comandante; sem ele, a Análise volta sozinha.
-  const [painel, setPainel] = useState<'analise' | 'edhrec'>('analise')
+  // Análise, EDHREC ou Carta no mesmo lugar da coluna direita, e o Expandir
+  // que dá à aba a área do Baralho (`painelDireito.ts`). O EDHREC só existe
+  // para Commander com comandante; sem ele, a Análise aparece no lugar.
+  const [painel, setPainel] = useState(PAINEL_INICIAL)
   const podeEdhrec = regras.exigeComandante && baralho.comandante !== null
-  const painelMostrado = podeEdhrec ? painel : 'analise'
-  const abasDoPainel = podeEdhrec ? (
-    <Seletor<'analise' | 'edhrec'>
-      rotulo="Painel da direita"
-      compacto
-      opcoes={[
-        { valor: 'analise', rotulo: 'Análise' },
-        { valor: 'edhrec', rotulo: 'EDHREC', dica: 'Comparar com o EDHREC' },
-      ]}
-      valor={painelMostrado}
-      onEscolher={setPainel}
-    />
-  ) : undefined
+  const aba = abaMostrada(painel, podeEdhrec)
+  /**
+   * A troca de aba anima o conteúdo só quando veio do ponteiro: pelas setas do
+   * seletor ela é instantânea — ação de teclado não anima. Guarda a origem do
+   * último gesto no cabeçalho, e a marca de entrada da troca que ele causou.
+   */
+  const gestoPeloPonteiro = useRef(false)
+  const [entrada, setEntrada] = useState(0)
+  const trocarPainel = useCallback((acao: Parameters<typeof reduzirPainel>[1]) => {
+    setPainel((atual) => reduzirPainel(atual, acao))
+    setEntrada(gestoPeloPonteiro.current ? (n) => n + 1 : 0)
+  }, [])
+  const escolherAba = useCallback((valor: AbaDireita) => trocarPainel({ tipo: 'aba', aba: valor }), [trocarPainel])
+  const [aviso, setAviso] = useState<AvisoDoEditor | null>(null)
+  const fecharAviso = useCallback(() => setAviso(null), [])
 
   const alterar = useCallback((mudar: (atual: Baralho) => Baralho) => {
     setBaralho(mudar)
@@ -220,13 +230,18 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
    * importação. Nunca rejeita — o painel só espera para liberar o botão.
    */
   const adicionarPorNome = useCallback(
-    async (nome: string): Promise<void> => {
+    async (nome: string, jaResolvida?: CartaCatalogo): Promise<void> => {
       const origem = baralhoRef.current.id
       let carta: CartaCatalogo
-      try {
-        carta = (await buscarUmaCarta(nome)) ?? cartaForaDoCatalogo(nome)
-      } catch {
-        carta = cartaForaDoCatalogo(nome)
+      if (jaResolvida !== undefined) {
+        // A miniatura do painel já trouxe a carta do catálogo: sem segunda ida.
+        carta = cacheDeCartas.current.get(jaResolvida.chave) ?? jaResolvida
+      } else {
+        try {
+          carta = (await buscarUmaCarta(nome)) ?? cartaForaDoCatalogo(nome)
+        } catch {
+          carta = cartaForaDoCatalogo(nome)
+        }
       }
       if (carta.foraDoCatalogo !== true) cacheDeCartas.current.set(carta.chave, carta)
       // O lookup pode terminar com outro baralho aberto: a carta foi pedida
@@ -234,6 +249,23 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
       if (baralhoRef.current.id !== origem) return
       alterar((atual) => adicionar(atual, 'principal', carta))
       marcarAdicao(carta.chave, 'principal')
+      marcaRef.current += 1
+      const marca = marcaRef.current
+      const desfeito = carta.nome
+      setAviso({
+        texto: `${carta.nome} entrou no baralho (${rotuloDoGrupo(tipoPrincipal(carta))}).`,
+        marca,
+        desfazer: () => {
+          // Desfazer com outro baralho aberto tiraria a carta do baralho errado.
+          if (baralhoRef.current.id === origem) {
+            alterar((atual) => remover(atual, 'principal', carta.chave))
+            marcaRef.current += 1
+            setAviso({ texto: `Desfeito: ${desfeito} saiu de novo.`, marca: marcaRef.current })
+          } else {
+            setAviso(null)
+          }
+        },
+      })
     },
     [alterar, marcarAdicao],
   )
@@ -384,6 +416,24 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
   const pilula = pilulaDaBarra(gravacao)
   const semSobreposicao = sobreposicao.tipo === 'nenhuma'
   const arte = sobreposicao.tipo === 'arte' ? sobreposicao : null
+  const expandido = painel.expandido
+
+  // Expandido, o Esc recolhe — e só recolhe: o "voltar ao menu" fica sem a
+  // tecla enquanto isso (`atalhoEsc` abaixo). Escuta na fase de bolha, então
+  // quem fecha uma janela própria antes (o detalhe da busca) fica com o Esc.
+  useEffect(() => {
+    if (!expandido || !semSobreposicao) return
+    const aoTeclar = (evento: KeyboardEvent): void => {
+      if (evento.key !== 'Escape' || evento.defaultPrevented) return
+      evento.preventDefault()
+      gestoPeloPonteiro.current = false
+      trocarPainel({ tipo: 'recolher' })
+    }
+    window.addEventListener('keydown', aoTeclar)
+    return () => window.removeEventListener('keydown', aoTeclar)
+  }, [expandido, semSobreposicao, trocarPainel])
+
+  const problemas = violacoes.length
 
   return (
     <section
@@ -399,7 +449,7 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
         <VoltarAoMenu
           onBack={onBack}
           foco
-          atalhoEsc={semSobreposicao}
+          atalhoEsc={semSobreposicao && !expandido}
           confirmacao={gravacao.salvo ? undefined : 'Sair sem salvar?'}
         />
         <h1 className="editor-barra__titulo">Editor de Deck</h1>
@@ -470,7 +520,7 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
         </div>
       </header>
 
-      <div className="editor-corpo">
+      <div className="editor-corpo" data-expandido={expandido || undefined}>
         <BuscaDeCartas
           copiasDe={(chave) => copiasNoBaralho(baralho, chave)}
           onAdicionar={adicionarDaBusca}
@@ -500,28 +550,59 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
           className="mod-entrada"
           style={estiloCascata(2)}
         />
-        <div className="editor-coluna-direita">
-          <PreviaDaCarta carta={foco} className="mod-entrada" style={estiloCascata(3)} />
-          {painelMostrado === 'edhrec' ? (
-            <PainelEdhrec
-              baralho={baralho}
-              abas={abasDoPainel}
-              onAdicionar={adicionarPorNome}
-              className="mod-entrada"
-              style={estiloCascata(4)}
+        <section
+          className="mod-vidro editor-painel editor-direita mod-entrada"
+          style={estiloCascata(3)}
+          aria-label="Análise, EDHREC e carta"
+        >
+          <header
+            className="editor-painel__topo editor-direita__topo"
+            onPointerDown={() => {
+              gestoPeloPonteiro.current = true
+            }}
+            onKeyDown={() => {
+              gestoPeloPonteiro.current = false
+            }}
+          >
+            <Seletor<AbaDireita>
+              rotulo="Painel da direita"
+              compacto
+              opcoes={opcoesDasAbas({ podeEdhrec, problemas })}
+              valor={aba}
+              onEscolher={escolherAba}
             />
-          ) : (
-            <PainelDeAnalise
-              baralho={baralho}
-              regras={regras}
-              violacoes={violacoes}
-              abas={abasDoPainel}
-              className="mod-entrada"
-              style={estiloCascata(4)}
-            />
-          )}
-        </div>
+            <Botao
+              tamanho="compacto"
+              className="editor-painel__direita editor-expandir"
+              aria-pressed={expandido}
+              aria-keyshortcuts={expandido ? 'Escape' : undefined}
+              title={expandido ? 'Devolver a área ao Baralho (Esc)' : 'Usar a área do Baralho também (Esc recolhe)'}
+              onClick={() => trocarPainel({ tipo: 'expandir' })}
+            >
+              {expandido ? <IconeRecolher className="editor-expandir__icone" /> : <IconeExpandir className="editor-expandir__icone" />}
+              {expandido ? 'Recolher' : 'Expandir'}
+            </Botao>
+          </header>
+          {/* `key`: trocar de aba (ou de largura) remonta o corpo, e a entrada
+              anima só quando a troca veio do ponteiro. */}
+          <div
+            key={`${aba}-${expandido ? 'larga' : 'estreita'}`}
+            className="editor-direita__corpo"
+            data-entrar={entrada > 0 ? '' : undefined}
+          >
+            {aba === 'edhrec' ? (
+              <PainelEdhrec baralho={baralho} onAdicionar={adicionarPorNome} onPreview={focarDoBaralho} />
+            ) : aba === 'carta' ? (
+              <PreviaDaCarta carta={foco} />
+            ) : (
+              <PainelDeAnalise baralho={baralho} regras={regras} violacoes={violacoes} />
+            )}
+          </div>
+        </section>
       </div>
+
+      <EspiadaDaCarta ligada={semSobreposicao && aba !== 'carta'} />
+      <AvisoComDesfazer aviso={aviso} onFechar={fecharAviso} />
 
       <AnimatePresence>
         {sobreposicao.tipo === 'texto' ? (

@@ -106,3 +106,21 @@ export function SetaDireita({ className }: IconeProps): ReactElement {
     </Svg>
   )
 }
+
+/** Duas setas para fora: a aba toma a área do Baralho. */
+export function IconeExpandir({ className }: IconeProps): ReactElement {
+  return (
+    <Svg className={className}>
+      <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" {...TRACO} />
+    </Svg>
+  )
+}
+
+/** Duas setas para dentro: devolve a área ao Baralho. */
+export function IconeRecolher({ className }: IconeProps): ReactElement {
+  return (
+    <Svg className={className}>
+      <path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14" {...TRACO} />
+    </Svg>
+  )
+}

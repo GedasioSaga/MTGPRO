@@ -145,14 +145,60 @@
   min-height: 0;
 }
 
-.editor-coluna-direita {
-  display: grid;
-  /* A carta em foco tem altura FIXA na coluna: a análise embaixo nunca salta.
-     62 / 38: a carta toma a altura do painel, e a análise (que rola por
-     dentro) cede o que a carta ganhou. */
-  grid-template-rows: minmax(0, 62fr) minmax(0, 38fr);
-  gap: 16px;
+/*
+ * Expandido: a coluna da direita toma a área do Baralho também. O catálogo
+ * fica, para o ciclo "acha, adiciona, olha a curva" continuar sem trocar de
+ * tela. A troca de largura é seca: animar colunas de grade custa layout a
+ * cada quadro; quem anima é o conteúdo que entra.
+ */
+.editor-corpo[data-expandido] {
+  grid-template-columns: minmax(340px, 30fr) minmax(0, 70fr);
+}
+
+.editor-corpo[data-expandido] > .editor-baralho-painel {
+  display: none;
+}
+
+/* ==========================================================================
+ * Coluna da direita: abas Análise | EDHREC | Carta
+ * ======================================================================== */
+
+.editor-direita__topo {
+  gap: 8px;
+  padding-right: 14px;
+}
+
+.editor-expandir {
+  gap: 7px;
+}
+
+.editor-expandir__icone {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+/* O corpo da aba é o contêiner das consultas de largura: a Análise se arranja
+   pela largura do PAINEL, que muda com o Expandir sem a janela mudar. */
+.editor-direita__corpo {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
   min-height: 0;
+  container-type: inline-size;
+}
+
+/* Só quando a troca veio do ponteiro (`data-entrar`): pelas setas do seletor
+   ou pelo Esc a troca é seca. Entrar é `ease-out`, curto e só de 6 px. */
+.editor-direita__corpo[data-entrar] > * {
+  animation: editor-entrar-aba 200ms var(--mod-ease-out) both;
+}
+
+@keyframes editor-entrar-aba {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 /* ==========================================================================
@@ -1143,79 +1189,183 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   margin-top: 10px;
 }
 
-/* Grade: pilhas de arte por tipo -------------------------------------------------- */
-
-.editor-grade {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 2px 0 6px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--mod-borda-forte) transparent;
-}
-
-.editor-pilha {
-  flex: 0 0 auto;
-  width: 132px;
-}
-
-.editor-pilha .editor-grupo-titulo {
-  padding: 4px 2px 8px;
-}
-
-.editor-pilha-cartas {
-  display: flex;
-  flex-direction: column;
-}
+/* Grade: mosaico por tipo ------------------------------------------------------- */
 
 /*
- * A sobreposição negativa é o ponto: a faixa de cima da carta já a
- * identifica, e empilhar cabe três vezes mais carta na mesma altura.
- * 132 px de largura numa imagem de 488 — nunca ampliada.
+ * Seções empilhadas, cartas inteiras numa grade que quebra linha pela largura
+ * do painel: NUNCA rola para o lado (pedido de 04/12/2026). 98 px é o menor
+ * tamanho em que a faixa do nome ainda se reconhece; acima disso a sobra
+ * divide entre as colunas.
  */
-.editor-pilha-carta {
+.editor-mosaico {
+  padding: 0 4px 6px;
+}
+
+.editor-secao + .editor-secao {
+  margin-top: 6px;
+}
+
+/* O cabeçalho gruda no topo e pinta a cor do painel, como o grupo da Lista. */
+.editor-secao__cabeca {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin: 0;
+  background-color: var(--editor-painel);
+}
+
+.editor-secao__alternar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mod-texto-suave);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--mod-dur-hover) ease;
+}
+
+.editor-secao__alternar:focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: -2px;
+}
+
+.editor-secao__icone {
+  width: 16px;
+  font-size: 14px;
+  text-align: center;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-secao__chevron {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  color: var(--mod-texto-apoio);
+  transition: transform 200ms var(--mod-ease-out);
+}
+
+.editor-secao__alternar[aria-expanded='false'] .editor-secao__chevron {
+  transform: rotate(-90deg);
+}
+
+.editor-mosaico__grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 2px 0 10px;
+  list-style: none;
+}
+
+.editor-mosaico__grade[hidden] {
+  display: none;
+}
+
+.editor-mosaico__item {
+  position: relative;
+  min-width: 0;
+}
+
+.editor-mosaico__carta {
   position: relative;
   display: block;
   width: 100%;
-  margin-top: -104px;
   padding: 0;
   border: 0;
   border-radius: var(--mod-raio-carta);
   background: transparent;
   cursor: pointer;
-  transition: transform var(--mod-dur-hover) var(--mod-ease-out);
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
 }
 
-.editor-pilha-carta:first-child {
-  margin-top: 0;
+.editor-mosaico__carta:active {
+  transform: scale(0.97);
 }
 
-.editor-pilha-carta img,
+.editor-mosaico__carta img,
 .editor-pilha-sem-arte {
   display: block;
   width: 100%;
+  aspect-ratio: 488 / 680;
   border-radius: var(--mod-raio-carta);
+  background-color: var(--mod-vidro-forte);
   box-shadow: 0 6px 14px -6px rgb(0 0 0 / 0.7);
+  transition: filter var(--mod-dur-hover) ease;
 }
 
-/* Pelo teclado a carta sobe na hora: o Tab entre pilhas não espera animação. */
-.editor-pilha-carta:focus-visible {
-  z-index: 2;
+.editor-mosaico__carta:focus-visible {
   outline: none;
-  transform: translateY(-8px);
-  transition-duration: 0ms;
 }
 
-.editor-pilha-carta:focus-visible img,
-.editor-pilha-carta:focus-visible .editor-pilha-sem-arte {
+.editor-mosaico__carta:focus-visible img,
+.editor-mosaico__carta:focus-visible .editor-pilha-sem-arte {
   outline: 2px solid var(--mod-ciano-texto);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
-.editor-pilha-ilegal img {
-  outline: 1.5px solid var(--mod-derrota);
-  outline-offset: -1.5px;
+.editor-mosaico__item--ilegal img,
+.editor-mosaico__item--ilegal .editor-pilha-sem-arte {
+  outline: 2px solid var(--mod-derrota);
+  outline-offset: -2px;
+}
+
+.editor-mosaico__qtd {
+  top: 5px;
+  right: auto;
+  left: 5px;
+  pointer-events: none;
+}
+
+/* O "−" aparece no hover e no foco da carta; no toque ele fica sempre. */
+.editor-mosaico__tirar {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--mod-derrota) 50%, transparent);
+  border-radius: 7px;
+  background-color: color-mix(in srgb, var(--mod-fundo) 88%, transparent);
+  color: var(--mod-derrota-texto);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--mod-dur-hover) ease, transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.editor-mosaico__tirar svg {
+  width: 14px;
+  height: 14px;
+}
+
+.editor-mosaico__item:focus-within .editor-mosaico__tirar {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .editor-mosaico__tirar {
+    opacity: 1;
+  }
+}
+
+/* A carta que acabou de entrar brilha uma vez (opacidade só, no compositor). */
+.editor-mosaico__brilho {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--mod-raio-carta);
+  box-shadow: 0 0 0 2px var(--mod-ciano-1), 0 0 24px 4px var(--mod-ciano-borda);
+  pointer-events: none;
+  animation: editor-brilho 1200ms var(--mod-ease-out) forwards;
 }
 
 .editor-pilha-sem-arte {
@@ -1484,25 +1634,233 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   color: var(--mod-texto-suave);
 }
 
+/* Tipos: rótulo, barra relativa ao maior e o número, uma linha cada. */
 .editor-tipos {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 18px;
+  gap: 7px;
   margin: 0;
 }
 
 .editor-tipos__linha {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--mod-borda);
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 10px;
   font-size: 13.5px;
-  color: var(--mod-texto);
+}
+
+.editor-tipos__linha dt {
+  color: var(--mod-texto-suave);
+  white-space: nowrap;
 }
 
 .editor-tipos__linha dd {
   margin: 0;
+}
+
+.editor-tipos__trilho {
+  height: 8px;
+}
+
+.editor-tipos__barra {
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background-color: var(--mod-ciano-borda);
+  clip-path: inset(0 calc((1 - var(--f, 0)) * 100%) 0 0 round 0 4px 4px 0);
+  transition: clip-path var(--mod-dur-entrada) var(--mod-ease-out);
+}
+
+.editor-tipos__valor {
+  text-align: right;
+  color: var(--mod-texto);
+}
+
+/* Análise em blocos: empilhados na coluna estreita; expandida, dois ou três
+   lado a lado, pela largura do painel (contêiner), não da janela. */
+.editor-analise__grade {
+  display: grid;
+  gap: 0 32px;
+}
+
+.editor-analise__bloco {
+  min-width: 0;
+}
+
+.editor-analise__bloco > .editor-secao-titulo:first-child {
+  margin-top: 6px;
+}
+
+@container (min-width: 760px) {
+  .editor-analise__grade {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .editor-analise__bloco--curva .editor-curva {
+    height: 220px;
+  }
+
+  .editor-analise__bloco--curva .editor-medidor__atual {
+    font-size: 48px;
+  }
+}
+
+@container (min-width: 1150px) {
+  .editor-analise__grade {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.95fr);
+  }
+
+  .editor-analise__bloco--curva .editor-curva {
+    height: 300px;
+  }
+}
+
+.editor-faixa--aviso {
+  border-color: color-mix(in srgb, var(--editor-aviso) 40%, transparent);
+  background-color: color-mix(in srgb, var(--editor-aviso) 10%, transparent);
+  color: var(--editor-aviso);
+}
+
+/* A coluna da curva é focável: o teclado chega à legenda das cartas dela. */
+.editor-curva__coluna {
+  border-radius: 6px;
+  cursor: default;
+}
+
+.editor-curva__coluna:focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: 1px;
+}
+
+.editor-curva__legenda {
+  min-height: 2.9em;
+  line-height: 1.45;
+}
+
+.editor-curva__legenda b {
+  font-weight: 500;
+  color: var(--mod-texto);
+}
+
+/* Cores: identidade, as duas barras de 100% e a legenda que compara. */
+.editor-cores {
+  display: grid;
+  gap: 14px;
+}
+
+.editor-cores .editor-analise__nota,
+.editor-cores .editor-identidade {
+  margin: 0;
+}
+
+.editor-barra-cor__topo {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--mod-texto-suave);
+}
+
+.editor-barra-cor__valores {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto);
+}
+
+.editor-barra-cor__valores > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.editor-barra-cor__ponto {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background-color: var(--cor);
+}
+
+.editor-barra-cor__trilho {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  border-radius: 5px;
+  background-color: var(--mod-poco);
+  overflow: hidden;
+}
+
+.editor-barra-cor__parte {
+  flex-basis: 0;
+  min-width: 4px;
+  background-color: var(--cor);
+}
+
+/* Regras do formato: uma linha por regra, conferida ou não. */
+.editor-regras {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.editor-regra {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background-color: var(--mod-vidro);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.editor-regra__icone {
+  font-weight: 700;
+  text-align: center;
+}
+
+.editor-regra__texto {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editor-regra__texto b {
+  font-weight: 500;
+  color: var(--mod-texto-forte);
+}
+
+.editor-regra__detalhe {
+  display: block;
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+}
+
+.editor-regra--ok .editor-regra__icone {
+  color: var(--mod-sucesso-texto);
+}
+
+.editor-regra--aviso .editor-regra__icone {
+  color: var(--editor-aviso);
+}
+
+.editor-regra--erro {
+  border-color: color-mix(in srgb, var(--mod-derrota) 40%, transparent);
+  background-color: var(--mod-derrota-fundo);
+}
+
+.editor-regra--erro .editor-regra__icone,
+.editor-regra--erro .editor-regra__detalhe {
+  color: var(--mod-derrota-texto);
+}
+
+.editor-regras + .editor-analise__frase {
+  margin-top: 12px;
 }
 
 .editor-identidade {
@@ -2076,10 +2434,22 @@ html[data-movimento='reduzido'] .editor-grade-casca {
     color: var(--mod-texto-forte);
   }
 
-  /* Hover levanta a carta da pilha: é o que deixa ler a que está soterrada. */
-  .editor-pilha-carta:hover {
-    z-index: 2;
-    transform: translateY(-8px);
+  /* Hover clareia a carta do mosaico e mostra o "−"; nada se mexe de lugar,
+     porque o olho está comparando as vizinhas. */
+  .editor-mosaico__carta:hover img {
+    filter: brightness(1.12);
+  }
+
+  .editor-mosaico__item:hover .editor-mosaico__tirar {
+    opacity: 1;
+  }
+
+  .editor-mosaico__tirar:hover {
+    background-color: var(--mod-derrota-fundo);
+  }
+
+  .editor-secao__alternar:hover {
+    color: var(--mod-texto-forte);
   }
 
   .editor-aba:hover:not([aria-selected='true']) {
@@ -2109,10 +2479,18 @@ html[data-movimento='reduzido'] .editor-grade-casca {
     grid-template-rows: minmax(0, 1fr) minmax(0, 42vh);
   }
 
-  .editor-coluna-direita {
+  .editor-direita {
     grid-column: 1 / -1;
-    grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
+  }
+
+  /* Expandido na janela estreita: a aba sobe para o lugar do Baralho, inteira. */
+  .editor-corpo[data-expandido] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
+  }
+
+  .editor-corpo[data-expandido] > .editor-direita {
+    grid-column: 2;
   }
 }
 
@@ -2149,13 +2527,8 @@ html[data-movimento='reduzido'] .editor-grade-casca {
     height: 72vh;
   }
 
-  .editor-coluna-direita {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .editor-analise .editor-rolagem {
-    overflow: visible;
+  .editor-direita {
+    height: 80vh;
   }
 }
 
@@ -2186,6 +2559,276 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   }
 
   html[data-movimento='reduzido'] .editor-linha__brilho {
+    animation: editor-brilho 400ms ease-out forwards !important;
+  }
+}
+
+/* ==========================================================================
+ * EDHREC: as cartas que faltam com miniatura, % e "+"
+ * ======================================================================== */
+
+.editor-edhrec__grupo {
+  margin-top: 14px;
+}
+
+.editor-edhrec__cartas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 14px 10px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.editor-edhrec__carta {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.editor-edhrec__vaga {
+  display: block;
+  aspect-ratio: 488 / 680;
+  border-radius: var(--mod-raio-carta);
+}
+
+.editor-edhrec__vaga img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 488 / 680;
+  border-radius: var(--mod-raio-carta);
+  background-color: var(--mod-vidro-forte);
+  box-shadow: 0 6px 14px -6px rgb(0 0 0 / 0.7);
+}
+
+/* O "+" fica sempre visível: é a ação da carta, e no toque não há hover. */
+.editor-edhrec__mais {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--mod-ciano-borda);
+  border-radius: 9px;
+  background-color: color-mix(in srgb, var(--mod-fundo) 80%, transparent);
+  color: var(--mod-ciano-texto);
+  font-size: 14px;
+  cursor: pointer;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out), background-color var(--mod-dur-hover) ease;
+}
+
+.editor-edhrec__mais svg {
+  width: 16px;
+  height: 16px;
+}
+
+.editor-edhrec__mais:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.editor-edhrec__mais:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.editor-edhrec__mais:focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: 2px;
+}
+
+.editor-edhrec__pct {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.editor-edhrec__pct b {
+  font-weight: 600;
+  color: var(--mod-texto-forte);
+}
+
+.editor-edhrec__trilho {
+  height: 4px;
+  border-radius: 2px;
+  background-color: var(--mod-poco);
+  overflow: hidden;
+}
+
+.editor-edhrec__trilho i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background-color: var(--mod-ciano-texto);
+  transform-origin: left;
+}
+
+.editor-edhrec__nome {
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mod-texto-suave);
+}
+
+.editor-edhrec__rara {
+  gap: 10px;
+}
+
+.editor-esqueleto {
+  background-image: linear-gradient(90deg, var(--mod-vidro) 0%, var(--mod-vidro-forte) 50%, var(--mod-vidro) 100%);
+  background-size: 200% 100%;
+  animation: editor-esqueleto 1.4s linear infinite;
+}
+
+@keyframes editor-esqueleto {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .editor-edhrec__mais:hover:not(:disabled) {
+    background-color: var(--mod-ciano-fundo);
+  }
+}
+
+/* ==========================================================================
+ * Espiada: a carta inteira ao lado do que está sob o mouse
+ * ======================================================================== */
+
+.editor-espiada {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 70;
+  width: 252px;
+  border-radius: var(--mod-raio-carta);
+  box-shadow: var(--mod-sombra-carta);
+  /* A moldura que aparece enquanto a imagem carrega. */
+  background-color: var(--mod-vidro-forte);
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.97);
+  transition: opacity 140ms var(--mod-ease-out), transform 140ms var(--mod-ease-out);
+}
+
+.editor-espiada[data-aberta] {
+  opacity: 1;
+  transform: none;
+}
+
+/* Em sequência (a segunda logo depois da primeira) a espiada só troca. */
+.editor-espiada[data-instantanea] {
+  transition-duration: 0ms;
+}
+
+.editor-espiada img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 488 / 680;
+  border-radius: var(--mod-raio-carta);
+  background-color: var(--mod-vidro-forte);
+}
+
+.editor-espiada img:not([src]) {
+  visibility: hidden;
+}
+
+/* A imagem nova ainda não chegou: a anterior (outra carta) não pode aparecer. */
+.editor-espiada[data-carregando] img {
+  opacity: 0;
+}
+
+/* ==========================================================================
+ * Aviso do pé da tela, com Desfazer
+ * ======================================================================== */
+
+.editor-aviso {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--mod-borda);
+  border-radius: 12px;
+  background-color: var(--editor-modal);
+  box-shadow: var(--mod-sombra-painel);
+  font-size: 14px;
+  color: var(--mod-texto);
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  pointer-events: none;
+  transition: opacity 160ms var(--mod-ease-out), transform 160ms var(--mod-ease-out);
+}
+
+.editor-aviso[data-aberto] {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+  transition-duration: 200ms;
+}
+
+.editor-aviso:not([data-aberto]) {
+  visibility: hidden;
+  transition-property: opacity, transform, visibility;
+}
+
+.editor-aviso__texto {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editor-aviso__atalho {
+  margin-left: 4px;
+  font: inherit;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+/* Movimento reduzido: o que desliza vira só opacidade; o brilho da carta
+   nova continua, curto, porque é só opacidade. */
+@layer components {
+  @media (prefers-reduced-motion: reduce) {
+    .editor-espiada,
+    .editor-aviso {
+      transform: none !important;
+    }
+
+    .editor-aviso {
+      translate: -50% 0;
+    }
+
+    .editor-mosaico__brilho {
+      animation: editor-brilho 400ms ease-out forwards !important;
+    }
+
+    .editor-esqueleto {
+      animation: none !important;
+    }
+  }
+
+  html[data-movimento='reduzido'] .editor-espiada,
+  html[data-movimento='reduzido'] .editor-aviso {
+    transform: none !important;
+  }
+
+  html[data-movimento='reduzido'] .editor-aviso {
+    translate: -50% 0;
+  }
+
+  html[data-movimento='reduzido'] .editor-mosaico__brilho {
     animation: editor-brilho 400ms ease-out forwards !important;
   }
 }

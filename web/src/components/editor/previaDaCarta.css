@@ -2,7 +2,7 @@
  * Carta em foco do editor (`PreviaDaCarta.tsx`).
  *
  * Duas colunas: a carta à esquerda com a altura do painel e o texto à direita,
- * num vidro que rola sozinho. Na coluna estreita e alta do celular a prévia
+ * num vidro que não rola. Na coluna estreita e alta do celular a prévia
  * empilha. Quem escolhe o arranjo e o tamanho da carta é `geometriaDaPrevia`
  * (`editorVisual.ts`), pela conta que dá a carta maior; o CSS só lê
  * `data-arranjo` e as duas medidas que o componente escreve:
@@ -16,10 +16,13 @@
 
 /*
  * `padding` é `FOLGA_FOCO` e `gap` é `VAO_FOCO`: a conta do tamanho da carta
- * desconta os dois, então mudar um aqui é mudar lá. Duas classes para vencer o
- * `display: flex` de `.editor-painel` qualquer que seja a ordem dos imports.
+ * desconta os dois, então mudar um aqui é mudar lá. É o corpo da aba Carta:
+ * ocupa a altura que sobra embaixo das abas, e nada dentro dela rola.
  */
-.editor-painel.editor-previa {
+.editor-previa {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
   display: grid;
   gap: 16px;
   padding: 20px;
@@ -89,9 +92,9 @@
  * ======================================================================== */
 
 /*
- * Um vidro só que rola inteiro: com o painel baixo (1280x720), fixar topo e
- * rodapé espremeria as regras a duas linhas. O rodapé desce até o fim do vidro
- * quando sobra espaço (`margin-top: auto`) e segue as regras quando não sobra.
+ * Um vidro que NÃO rola: a aba Carta não tem barra de rolagem. As regras
+ * tomam o que sobra entre o topo e o rodapé e esmaecem no fim quando não
+ * cabem — a imagem ao lado já traz o texto inteiro da carta.
  */
 .editor-previa__texto {
   display: flex;
@@ -100,14 +103,13 @@
   min-width: 0;
   min-height: 0;
   padding: 12px 14px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   border: 1px solid var(--mod-borda);
   border-radius: var(--mod-raio-item);
   background-color: var(--mod-vidro);
   box-shadow: var(--mod-luz-topo);
-  scrollbar-width: thin;
-  scrollbar-color: var(--mod-borda-forte) transparent;
+  /* A altura vem da grade da prévia, nunca do texto: dá para medir. */
+  container: previa-texto / size;
 }
 
 .editor-previa__texto--repouso {
@@ -154,11 +156,24 @@
 }
 
 .editor-previa__regras {
+  flex: 1 1 auto;
+  min-height: 0;
   max-width: 62ch;
   margin: 0;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
   font-size: 14px;
   line-height: 1.55;
   color: var(--mod-texto);
+}
+
+/* Vidro baixo demais para duas linhas de regras (a carta empilhada do painel
+   de 1280 x 800): uma linha esmaecida parecia defeito. As regras saem
+   inteiras; a imagem logo acima traz o texto da carta. */
+@container previa-texto (max-height: 170px) {
+  .editor-previa__regras {
+    display: none;
+  }
 }
 
 .editor-previa__rodape {
