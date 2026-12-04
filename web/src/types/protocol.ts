@@ -655,6 +655,10 @@ export interface ChoiceFrame {
    * quantos itens a resposta pode ter no mínimo e no máximo, para a mesa
    * mostrar "Escolhidas X de N" (`escolhaMultipla.ts`). Cada um é opcional
    * — ausente quando a ponte não sabe a faixa —, e 0 é valor válido.
+   *
+   * Na pergunta de número (`kind: 'number'`) é a faixa real do X: as opções
+   * são só os primeiros valores, e o índice da resposta vale `min + índice`
+   * também além delas (`pedidoDeNumero` em `perguntasRicas.ts`).
    */
   min?: number
   max?: number

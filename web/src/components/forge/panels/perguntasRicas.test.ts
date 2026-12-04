@@ -25,6 +25,8 @@ import {
   trocarDeGrupo,
   tudoNoAlvo,
   pilhasDaPergunta,
+  pedidoDeNumero,
+  respostaDoNumero,
 } from './perguntasRicas.ts'
 import type { CardView, ChoiceFrame, PedidoDeDivisao, PedidoDeOrdem } from '../../../types/protocol.ts'
 
@@ -357,4 +359,42 @@ test('pilhas: carta do campo (pilhas de permanentes) vem da mesa; virada para ba
 test('pilhas: fora do kind piles não é pilha', () => {
   assert.equal(pilhasDaPergunta({ ...PILHAS, kind: 'pickOne' }, () => null), null)
   assert.equal(pilhasDaPergunta(null, () => null), null)
+})
+
+// ---------------------------------------------------------------------------
+// Número (X): `PerguntasRicas.numero` na ponte
+// ---------------------------------------------------------------------------
+
+const X_LARGO: ChoiceFrame = {
+  type: 'choice',
+  seq: 9,
+  player: 0,
+  prompt: 'Escolha X',
+  kind: 'number',
+  timeoutMs: 30000,
+  min: 2,
+  max: 252,
+  options: Array.from({ length: 21 }, (_, i) => ({ index: i, label: String(2 + i), objects: [], players: [] })),
+}
+
+test('número: faixa maior que os botões vira campo, e o índice é valor − mínimo', () => {
+  const p = pedidoDeNumero(X_LARGO)
+  assert.deepEqual(p, { min: 2, max: 252 })
+  assert.deepEqual(respostaDoNumero(X_LARGO, '150'), { indice: 148, motivo: null })
+  assert.deepEqual(respostaDoNumero(X_LARGO, '2'), { indice: 0, motivo: null })
+})
+
+test('número: fora da faixa, vazio ou quebrado não manda nada e diz por quê', () => {
+  assert.equal(respostaDoNumero(X_LARGO, '253').indice, null)
+  assert.match(respostaDoNumero(X_LARGO, '253').motivo ?? '', /252/)
+  assert.equal(respostaDoNumero(X_LARGO, '1').indice, null)
+  assert.equal(respostaDoNumero(X_LARGO, '').indice, null)
+  assert.equal(respostaDoNumero(X_LARGO, '3.5').indice, null)
+})
+
+test('número: faixa que cabe nos botões, sem faixa ou outro kind não é campo', () => {
+  const curta: ChoiceFrame = { ...X_LARGO, max: 22 }
+  assert.equal(pedidoDeNumero(curta), null)
+  assert.equal(pedidoDeNumero({ ...X_LARGO, min: undefined, max: undefined }), null)
+  assert.equal(pedidoDeNumero({ ...X_LARGO, kind: 'pickMany' }), null)
 })

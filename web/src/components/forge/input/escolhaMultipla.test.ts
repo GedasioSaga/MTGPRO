@@ -8,6 +8,7 @@ import {
   gruposDaPergunta,
   marcasDaPergunta,
   opcoesDoRodape,
+  perguntaDeVarias,
   perguntaTiraDaMao,
   rotuloDaAcaoNaMao,
   textoDaFaixa,
@@ -339,4 +340,10 @@ test('não é pergunta da mão: carta fora da mão, texto que não tira, ou prio
   // Sem opção de carta nenhuma.
   assert.equal(perguntaTiraDaMao(pergunta('pickOne', 'Descarte 1 carta(s)', [opcao(0, 'OK')]), MAO), null)
   assert.equal(perguntaTiraDaMao(null, MAO), null)
+})
+
+test('número com faixa (X de Stroke of Genius) não é pergunta de várias escolhas', () => {
+  const x = { ...pergunta('number', 'Escolha X', [{ index: 0, label: '0', objects: [] }]), min: 0, max: 999 }
+  assert.equal(perguntaDeVarias(x), false)
+  assert.equal(contagemDaEscolha(x), null)
 })

@@ -920,6 +920,13 @@ export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
     ]),
     cards: cartasDoGrimorio,
   },
+  // X de faixa larga (`PerguntasRicas.numero`): os botões são os primeiros
+  // valores e a faixa real vai em min/max; a mesa mostra o campo.
+  numeroX: {
+    ...pergunta('number', 'Escolha o valor de X', Array.from({ length: 21 }, (_, index) => ({ index, label: String(index), objects: [] }))),
+    min: 0,
+    max: 999,
+  },
   // Fact or Fiction (`PerguntasRicas.pilhas`): duas opções, cada uma com as
   // cartas da pilha em `objects`, e as cartas do grimório em `cards`.
   pilhasFactOrFiction: {
@@ -1151,6 +1158,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   tutorOpcional: FIXTURE_FORGE_3P,
   tutorComCartas: FIXTURE_FORGE_3P,
   pilhasFactOrFiction: FIXTURE_FORGE_3P,
+  numeroX: FIXTURE_FORGE_3P,
   palavrasChave: FIXTURE_FORGE_PALAVRAS,
   prioridadeCataracts: FIXTURE_FORGE_CATARACTS,
   pagamentoCataracts: FIXTURE_FORGE_CATARACTS,

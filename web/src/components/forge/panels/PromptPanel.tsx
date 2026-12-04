@@ -40,7 +40,7 @@ import { botoesDaEscolha, contagemDaEscolha, textoDaContagem } from '../input/es
 import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
 import { listaComBusca, resumoDaBusca, textoDoCampo, textoSemResultado } from './buscaDaLista'
 import { SELETOR_CAMADA, SELETOR_CONTROLE, acaoDaTecla, atalhosDaLista, criarOrigemDoFoco } from './tecladoDoPrompt'
-import { PainelDeDivisao, PainelDeOrdem, PainelDePagamento, PainelDePilhas } from './PerguntaRica'
+import { PainelDeDivisao, PainelDeOrdem, PainelDeNumero, PainelDePagamento, PainelDePilhas } from './PerguntaRica'
 import type { Ordem } from './perguntasRicas'
 import {
   ajustarDivisao,
@@ -53,8 +53,10 @@ import {
   ordemInicial,
   ordemMudou,
   painelDePagamento,
+  pedidoDeNumero,
   pilhasDaPergunta,
   respostaDaOrdem,
+  respostaDoNumero,
   textoDoPagamento,
   trocarDeGrupo,
   tudoNoAlvo,
@@ -248,8 +250,29 @@ export function PromptPanel({
   const [pilhaMarcada, setPilhaMarcada] = useState<{ seq: number; index: number } | null>(null)
   const pilhas = pilhasDaPergunta(choice, cartaDaMesa)
   const indiceDaMarcada = choice !== null && pilhaMarcada?.seq === choice.seq ? pilhaMarcada.index : null
+  // X de faixa larga: o texto do campo vale só na pergunta em que foi digitado.
+  const [numeroDigitado, setNumeroDigitado] = useState<{ seq: number; texto: string } | null>(null)
+  const pedidoNumero = pedidoDeNumero(choice)
+  const textoDoNumero = choice !== null && numeroDigitado?.seq === choice.seq ? numeroDigitado.texto : ''
+  const respostaNumero = choice !== null && pedidoNumero !== null ? respostaDoNumero(choice, textoDoNumero) : null
   const rico: ModoRico | null = (() => {
     if (choice === null) return null
+    if (pedidoNumero !== null && respostaNumero !== null) {
+      const { indice, motivo } = respostaNumero
+      return {
+        ok: indice === null ? 'Confirmar' : `Confirmar ${pedidoNumero.min + indice}`,
+        okDesligado: indice === null,
+        okMotivo: motivo ?? undefined,
+        aoOk: () => {
+          if (indice !== null) onAnswer(indice)
+        },
+        direita: `Mínimo (${pedidoNumero.min})`,
+        direitaDesligada: false,
+        aoDireita: () => onAnswer(0),
+        lista: [],
+        esc: null,
+      }
+    }
     if (pilhas !== null) {
       const marcada = pilhas.find((p) => p.opcao.index === indiceDaMarcada) ?? null
       return {
@@ -894,6 +917,17 @@ export function PromptPanel({
               }
               onTrocarGrupo={(de) => setOrdemMontada({ seq: choice.seq, o: trocarDeGrupo(ordem, de) })}
               onFocus={onFocus}
+            />
+          ) : pedidoNumero !== null && respostaNumero !== null ? (
+            <PainelDeNumero
+              key={choice.seq}
+              pedido={pedidoNumero}
+              texto={textoDoNumero}
+              motivo={respostaNumero.motivo}
+              onTexto={(texto) => setNumeroDigitado({ seq: choice.seq, texto })}
+              onConfirmar={() => {
+                if (respostaNumero.indice !== null) onAnswer(respostaNumero.indice)
+              }}
             />
           ) : pilhas !== null ? (
             <PainelDePilhas

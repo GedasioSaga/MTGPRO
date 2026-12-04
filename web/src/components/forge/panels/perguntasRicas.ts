@@ -357,3 +357,39 @@ export function pilhasDaPergunta(
     }
   })
 }
+
+// ---------------------------------------------------------------------------
+// Número (X)
+// ---------------------------------------------------------------------------
+
+/** A faixa do campo numérico da pergunta `number`. */
+export interface PedidoDeNumero {
+  min: number
+  max: number
+}
+
+/**
+ * A pergunta `number` com faixa maior que os botões (`PerguntasRicas.numero`
+ * na ponte): o X vira um campo. `null` quando os botões bastam, ou sem faixa.
+ */
+export function pedidoDeNumero(choice: ChoiceFrame | null): PedidoDeNumero | null {
+  if (choice === null || choice.kind !== 'number') return null
+  const { min, max } = choice
+  if (min === undefined || max === undefined || !Number.isInteger(min) || !Number.isInteger(max) || max < min) return null
+  return max - min + 1 > choice.options.length ? { min, max } : null
+}
+
+/**
+ * O índice que responde o número digitado: na pergunta `number` com faixa o
+ * índice vale `min + índice`, também além dos botões. `indice` nulo com o
+ * motivo quando o texto não é um inteiro da faixa.
+ */
+export function respostaDoNumero(choice: ChoiceFrame, texto: string): { indice: number | null; motivo: string | null } {
+  const p = pedidoDeNumero(choice)
+  if (p === null) return { indice: null, motivo: 'Pergunta sem faixa' }
+  const limpo = texto.trim()
+  if (!/^\d+$/.test(limpo)) return { indice: null, motivo: `Digite um número de ${p.min} a ${p.max}` }
+  const valor = Number(limpo)
+  if (valor < p.min || valor > p.max) return { indice: null, motivo: `O número vai de ${p.min} a ${p.max}` }
+  return { indice: valor - p.min, motivo: null }
+}

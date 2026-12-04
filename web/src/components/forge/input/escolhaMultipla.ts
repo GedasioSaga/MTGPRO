@@ -72,6 +72,8 @@ export function marcasDaPergunta(choice: ChoiceFrame | null): MarcasDeEscolha {
  */
 export function perguntaDeVarias(choice: ChoiceFrame | null): boolean {
   if (choice === null) return false
+  // A pergunta de número usa a mesma faixa para o campo do X (`pedidoDeNumero`).
+  if (choice.kind === 'number') return false
   const { min, max } = faixaDaPergunta(choice)
   if (min !== null || max !== null) return true
   return choice.options.some(

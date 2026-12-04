@@ -22,7 +22,15 @@ import type { CardView, ChoiceOption, PedidoDeDivisao, PedidoDeOrdem } from '../
 import { useCardArtUrl } from '../../card/artLookup'
 import { ManaCost } from '../../card/ManaCost'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
-import type { GrupoDeFontes, GrupoIndisponivel, Ordem, PainelDePagamento as Pagamento, Pilha, Posicao } from './perguntasRicas'
+import type {
+  GrupoDeFontes,
+  GrupoIndisponivel,
+  Ordem,
+  PainelDePagamento as Pagamento,
+  PedidoDeNumero,
+  Pilha,
+  Posicao,
+} from './perguntasRicas'
 import { corDoAlvo, ehDivisaoDeMana, itemEm, manaDaDivisao, motivoDaDivisao, restanteDaDivisao } from './perguntasRicas'
 import './perguntasRicas.css'
 
@@ -555,6 +563,86 @@ export function PainelDePilhas({ pilhas, marcada, onMarcar, onFocus }: PainelDeP
         })}
       </div>
       <p className="perguntaRica__dica">Clique numa pilha e confirme no botão; 1 e 2 escolhem direto.</p>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Número (X)
+// ---------------------------------------------------------------------------
+
+export interface PainelDeNumeroProps {
+  pedido: PedidoDeNumero
+  texto: string
+  /** Por que o texto ainda não responde, ou `null` com ele valendo. */
+  motivo: string | null
+  onTexto: (texto: string) => void
+  onConfirmar: () => void
+}
+
+/**
+ * O X de faixa larga (Stroke of Genius, Hydroid Krasis): um campo com a faixa
+ * real, em vez de botões até 99 em duas perguntas. Enter no campo confirma; o
+ * −/+ e o "Máx." ajudam sem teclado.
+ */
+export function PainelDeNumero({ pedido, texto, motivo, onTexto, onConfirmar }: PainelDeNumeroProps): ReactElement {
+  const campoRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    campoRef.current?.focus()
+  }, [])
+  const atual = /^\d+$/.test(texto.trim()) ? Number(texto.trim()) : null
+  const mover = (delta: number): void => {
+    const base = atual === null ? pedido.min : atual + delta
+    onTexto(String(Math.min(pedido.max, Math.max(pedido.min, base))))
+  }
+  return (
+    <div className="perguntaRica">
+      <div className="perguntaRica__numero">
+        <button
+          type="button"
+          className="perguntaRica__grupo-btn"
+          aria-label="Menos um"
+          disabled={atual !== null && atual <= pedido.min}
+          onClick={() => mover(-1)}
+        >
+          −
+        </button>
+        <input
+          ref={campoRef}
+          className="perguntaRica__campoNumero"
+          type="number"
+          inputMode="numeric"
+          min={pedido.min}
+          max={pedido.max}
+          step={1}
+          value={texto}
+          placeholder={String(pedido.min)}
+          aria-label={`Número de ${pedido.min} a ${pedido.max}`}
+          aria-invalid={texto.trim() !== '' && motivo !== null}
+          onChange={(e) => onTexto(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && motivo === null) {
+              e.preventDefault()
+              onConfirmar()
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="perguntaRica__grupo-btn"
+          aria-label="Mais um"
+          disabled={atual !== null && atual >= pedido.max}
+          onClick={() => mover(1)}
+        >
+          +
+        </button>
+        <button type="button" className="perguntaRica__grupo-btn" onClick={() => onTexto(String(pedido.max))}>
+          Máx.
+        </button>
+      </div>
+      <p className="perguntaRica__dica">
+        {texto.trim() !== '' && motivo !== null ? motivo : `De ${pedido.min} a ${pedido.max}. Enter confirma.`}
+      </p>
     </div>
   )
 }

@@ -474,3 +474,34 @@
     transition: none;
   }
 }
+
+/* Número (X): o campo com −/+ e Máx. numa linha. */
+.perguntaRica__numero {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.perguntaRica__campoNumero {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background: var(--mod-vidro);
+  color: var(--mod-texto-forte);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.perguntaRica__campoNumero:focus-visible {
+  outline: 2px solid var(--mod-ciano-borda);
+  outline-offset: 1px;
+}
+
+.perguntaRica__campoNumero[aria-invalid='true'] {
+  border-color: var(--mod-derrota-texto);
+}
