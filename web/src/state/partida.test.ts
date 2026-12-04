@@ -372,3 +372,84 @@ test('conexao perdida depois do init para a mesa e diz por que', () => {
   assert.equal(s.playing, false)
   assert.ok(s.error !== null && s.error.length > 0)
 })
+
+// Medido no app 0.2.2 (03/12/2026): o motor manda as mãos iniciais num frame
+// só, cada carta como cardMoved + cardDrawn, e o "Ficar com esta mão?" logo
+// atrás. A tela tocava cada um a 150 ms: 106 eventos = 16 s parados antes da
+// primeira pergunta, com a mesa sem mudar (a view só entra no fim do frame).
+function maosIniciais(cartasPorJogador: number, jogadores: number): MatchEvent[] {
+  const eventos: MatchEvent[] = [{ type: 'log', text: 'Ana embaralhou o grimório' }]
+  for (let jogador = 0; jogador < jogadores; jogador += 1) {
+    for (let i = 0; i < cartasPorJogador; i += 1) {
+      const card = jogador * 100 + i
+      eventos.push({ type: 'cardMoved', card, from: 'Library', to: 'Hand', owner: jogador, reveal: false })
+      eventos.push({ type: 'cardDrawn', card, player: jogador })
+    }
+  }
+  return eventos
+}
+
+/**
+ * Anda o relógio como o navegador anda, de 10 em 10 ms. `mock.timers.tick`
+ * só roda o que já estava agendado quando a chamada começou: o `setTimeout`
+ * que o `tick` da fila agenda cai na chamada seguinte, então um salto único
+ * de 60 s consome UM evento com pausa, e não a fila inteira.
+ */
+function passarTempo(ms: number): void {
+  for (let andado = 0; andado < ms; andado += 10) mock.timers.tick(10)
+}
+
+/** Menos que uma compra (150 ms) e mais que os 40 ms do primeiro quadro. */
+const POUCOS_QUADROS_MS = 120
+
+test('as maos iniciais nao seguram a pergunta do mulligan', () => {
+  const { store, servidor } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(0), players: ['Ana', 'Bot'], seed: 7 })
+  const preparo = maosIniciais(10, 3)
+  assert.equal(preparo.length, 61)
+  servidor({ type: 'events', events: preparo, view: view(0, 'Mão de abertura') })
+  servidor({ ...pergunta(1), prompt: 'Ficar com esta mão?' })
+  passarTempo(POUCOS_QUADROS_MS)
+
+  const s = store.getState()
+  assert.equal(s.choice?.seq, 1, 'a pergunta não espera 61 x 150 ms de compras que já aconteceram')
+  assert.equal(s.view?.cards[0]?.name, 'Mão de abertura', 'a mesa já mostra a mão')
+  assert.deepEqual(s.eventQueue, [])
+  assert.deepEqual(s.currentEvent, preparo.at(-1), 'cada evento passou pela store, o último por último')
+})
+
+test('no frame em que o turno 1 comeca, so o preparo vai de uma vez', () => {
+  const { store, servidor } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(0), players: ['Ana', 'Bot'], seed: 7 })
+  const turno1: MatchEvent = { type: 'turnStart', turn: 1, player: 0 }
+  servidor({ type: 'events', events: [...maosIniciais(7, 2), turno1, EVENTO], view: view(1) })
+  servidor(pergunta(2))
+  passarTempo(POUCOS_QUADROS_MS)
+
+  let s = store.getState()
+  assert.deepEqual(s.currentEvent, turno1, 'o turno 1 anima no ritmo de sempre')
+  assert.equal(s.choice, null, 'a pergunta espera o turno 1 ser mostrado')
+  passarTempo(1_000)
+  s = store.getState()
+  assert.equal(s.choice?.seq, 2)
+})
+
+test('depois do primeiro turno a pergunta continua esperando a animacao', () => {
+  const { store, servidor } = montar()
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  const turno2: MatchEvent = { type: 'turnStart', turn: 2, player: 1 }
+  servidor({ type: 'events', events: [turno2, ...maosIniciais(3, 1)], view: view(2) })
+  servidor(pergunta(3))
+  passarTempo(POUCOS_QUADROS_MS)
+  assert.deepEqual(store.getState().currentEvent, turno2)
+  assert.equal(store.getState().choice, null, 'compra no meio da partida anima carta a carta')
+
+  // turnStart 260 + log 100 + 6 x 150 = 1,26 s a partir do primeiro quadro.
+  passarTempo(1_000)
+  assert.equal(store.getState().choice, null, 'o ritmo de sempre: ainda animando')
+  passarTempo(500)
+  assert.equal(store.getState().choice?.seq, 3)
+})

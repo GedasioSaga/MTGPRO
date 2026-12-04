@@ -88,6 +88,11 @@ export function reproducaoPodePausar(assentos: readonly { human?: boolean }[]): 
 interface QueuedEvent {
   event: MatchEvent
   viewAfter: GameView | null
+  /**
+   * Chegou antes do primeiro `turnStart` da partida: embaralhar, mãos
+   * iniciais, mulligans. Vai para a tela de uma vez (`aplicarPreparo`).
+   */
+  preparo: boolean
 }
 
 const MIN_FRAME_MS = 40
@@ -174,6 +179,8 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
     // Fora da store pelo mesmo motivo que `pendingDone`: enquanto a fila de
     // eventos nao esvazia, isto nao e estado renderizavel — e um recado guardado.
     let pendingChoice: PerguntaGuardada | null = null
+    /** Um `turnStart` já chegou pelo fio: o que vem depois é jogo, não preparo. */
+    let turnoJaComecou = false
     /** Fonte do `id` de `MatchStore.notice` — só cresce, nunca é lido de volta do
      *  servidor. Existe para dois `Notice` seguidos com o MESMO texto ainda
      *  contarem como recados diferentes para quem exibe (reiniciar o temporizador
@@ -241,10 +248,14 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
             set(viewPatch(frame.view))
             break
           }
-          const added: QueuedEvent[] = frame.events.map((event, index) => ({
-            event,
-            viewAfter: index === frame.events.length - 1 ? frame.view : null,
-          }))
+          const added: QueuedEvent[] = frame.events.map((event, index) => {
+            if (event.type === 'turnStart') turnoJaComecou = true
+            return {
+              event,
+              viewAfter: index === frame.events.length - 1 ? frame.view : null,
+              preparo: !turnoJaComecou,
+            }
+          })
           queue = queue.concat(added)
           set({ eventQueue: queue.map((q) => q.event) })
           break
@@ -350,6 +361,9 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
       pendingDone = null
       pendingChoice = null
       rastro = RASTRO_VAZIO
+      // Seguro também no `init`: nos dois motores ele sai antes do turno 1
+      // (Forge: antes das mãos; MTGPRO: depois do mulligan, `sim.rs`).
+      turnoJaComecou = false
     }
 
     /** O assento humano desta mesa, ou `null` (mesa só de bots, demo). */
@@ -394,6 +408,10 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
     function tick(): void {
       timer = null
       if (!get().playing) return
+      if (aplicarPreparo()) {
+        kick()
+        return
+      }
       const consumed = consumeOne()
       if (consumed === null) {
         finalizeIfDone()
@@ -405,6 +423,27 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
       const pausa = pausaAposEventoMs(consumed, queue[0]?.event)
       const hold = pausa === 0 ? 0 : Math.max(MIN_FRAME_MS, pausa / get().speed)
       timer = setTimeout(tick, hold)
+    }
+
+    /**
+     * Passa pela store, sem pausa entre eles, os eventos de preparo da cabeça
+     * da fila. `true` se havia algum.
+     *
+     * Medido no app 0.2.2 (03/12/2026): o motor manda as mãos iniciais num
+     * frame só (cardMoved + cardDrawn por carta, 60 a 106 eventos em Commander)
+     * com o "Ficar com esta mão?" 9 ms atrás, e a pergunta esperava 9 a 16 s a
+     * fila tocar tudo a 150 ms — olhando uma mesa que não mudava, porque a view
+     * só entra no último evento do frame. Cada evento ainda passa por
+     * `consumeOne` (o histórico da aba Leitura e o aviso de passe contam um a
+     * um); só a espera entre eles sai. Do turno 1 em diante o ritmo é o de sempre.
+     */
+    function aplicarPreparo(): boolean {
+      let aplicou = false
+      while (queue[0]?.preparo === true) {
+        consumeOne()
+        aplicou = true
+      }
+      return aplicou
     }
 
     function consumeOne(): MatchEvent | null {
