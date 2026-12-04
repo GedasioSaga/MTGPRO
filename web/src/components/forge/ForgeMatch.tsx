@@ -318,12 +318,14 @@ function AvisoDePasse({ saindo }: { saindo: boolean }): ReactElement {
 export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | null {
   const view = useMatchStore((s) => s.view)
   const cards = useMatchStore((s) => s.cards)
-  // A tela de embarque (`MatchBooting`) lê estes três enquanto não há mesa;
+  // A tela de embarque (`MatchBooting`) lê estes quatro enquanto não há mesa;
   // com a mesa, só a queda da conexão (`ConexaoPerdida`) os muda — uma vez
   // por partida, então não custam re-render no meio do jogo.
   const connection = useMatchStore((s) => s.connection)
   const offline = useMatchStore((s) => s.offline)
   const error = useMatchStore((s) => s.error)
+  // Sem `setup` não há mesa pedida, e o embarque cai no texto genérico.
+  const motor = useMatchStore((s) => (s.setup === null ? null : s.setup.engine))
   const choice = useMatchStore((s) => s.choice)
   const choiceRecebidaEm = useMatchStore((s) => s.choiceRecebidaEm)
   const answerChoice = useMatchStore((s) => s.answerChoice)
@@ -1454,6 +1456,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
           {connection === 'idle' ? null : (
             <MatchBooting
               connection={connection}
+              motor={motor}
               offline={offline}
               error={error}
               onVoltarAoMenu={onVoltarAoMenu}

@@ -2,6 +2,8 @@ import type { ReactElement } from 'react'
 import clsx from 'clsx'
 import { Botao, FundoAurora, PainelVidro, estiloCascata } from '../../design/moderno'
 import type { ConnectionState } from '../../state/matchStore'
+import type { Engine } from '../../types/protocol'
+import { embarque } from './embarque'
 import './matchBooting.css'
 
 /**
@@ -30,46 +32,10 @@ import './matchBooting.css'
 /** Intensidade da aurora no embarque: a de tela de trabalho, não a do menu. */
 const INTENSIDADE_AURORA = 0.55
 
-/** Os degraus, na ordem em que o motor os cumpre. */
-const DEGRAUS = [
-  { id: 'socket', rotulo: 'Abrindo canal com o motor' },
-  { id: 'mesa', rotulo: 'Montando a mesa e embaralhando' },
-  { id: 'mao', rotulo: 'Distribuindo as mãos de abertura' },
-] as const
-
-type Estado = 'feito' | 'agora' | 'espera'
-
-/**
- * Quantos degraus já caíram, dado o estado da conexão.
- *
- * `connecting` = nem o socket abriu. `live` = o socket abriu e o pedido foi
- * enviado; o que falta é o motor devolver o primeiro `init`, e isso cobre
- * tanto a montagem quanto a mão de abertura — por isso os dois últimos
- * degraus compartilham a mesma fronteira, e o terceiro só acende como "agora"
- * quando o segundo já passou.
- */
-function degrausConcluidos(connection: ConnectionState): number {
-  switch (connection) {
-    case 'idle':
-    case 'connecting':
-      return 0
-    case 'live':
-      return 2
-    case 'done':
-    case 'error':
-    case 'lost':
-      return DEGRAUS.length
-  }
-}
-
-function estadoDo(indice: number, concluidos: number): Estado {
-  if (indice < concluidos) return 'feito'
-  if (indice === concluidos) return 'agora'
-  return 'espera'
-}
-
 export interface MatchBootingProps {
   connection: ConnectionState
+  /** O motor pedido no `start`: o Forge leva ~15 s para subir e diz por quê. */
+  motor: Engine | null
   /** Verdadeiro quando o replay de demonstração assumiu no lugar do servidor. */
   offline: boolean
   /** Mensagem do motor quando a conexão falhou de vez. */
@@ -80,12 +46,13 @@ export interface MatchBootingProps {
 
 export function MatchBooting({
   connection,
+  motor,
   offline,
   error,
   onVoltarAoMenu,
 }: MatchBootingProps): ReactElement {
   const falhou = error !== null
-  const concluidos = degrausConcluidos(connection)
+  const tela = embarque({ connection, motor, offline })
 
   // Ordem da cascata de entrada: rótulo, título, depois cada linha do miolo.
   const ANTES_DO_MIOLO = 2
@@ -98,7 +65,7 @@ export function MatchBooting({
           Magic: the Gathering
         </p>
         <h2 className="matchBooting__title mod-entrada" style={estiloCascata(1)}>
-          {falhou ? 'O motor não respondeu' : 'Preparando o duelo'}
+          {falhou ? 'O motor não respondeu' : tela.titulo}
         </h2>
 
         {falhou ? (
@@ -122,29 +89,34 @@ export function MatchBooting({
         ) : (
           <>
             <ol className="matchBooting__steps">
-              {DEGRAUS.map((degrau, indice) => {
-                const estado = estadoDo(indice, concluidos)
-                return (
-                  <li
-                    key={degrau.id}
-                    className={clsx('matchBooting__step', `matchBooting__step--${estado}`, 'mod-entrada')}
-                    style={estiloCascata(ANTES_DO_MIOLO + indice)}
-                  >
-                    <span className="matchBooting__dot" aria-hidden="true" />
-                    <span className="matchBooting__label">{degrau.rotulo}</span>
-                  </li>
-                )
-              })}
+              {tela.degraus.map((degrau, indice) => (
+                <li
+                  key={degrau.id}
+                  className={clsx('matchBooting__step', `matchBooting__step--${degrau.estado}`, 'mod-entrada')}
+                  style={estiloCascata(ANTES_DO_MIOLO + indice)}
+                >
+                  <span className="matchBooting__dot" aria-hidden="true" />
+                  <span className="matchBooting__label">{degrau.rotulo}</span>
+                </li>
+              ))}
             </ol>
             <div
               className="matchBooting__bar mod-entrada"
-              style={estiloCascata(ANTES_DO_MIOLO + DEGRAUS.length)}
+              style={estiloCascata(ANTES_DO_MIOLO + tela.degraus.length)}
               aria-hidden="true"
             >
               <span className="matchBooting__barFill" />
             </div>
             {offline ? (
               <p className="matchBooting__hint">Servidor fora do ar — o replay de demonstração vai assumir.</p>
+            ) : null}
+            {tela.aviso !== null ? (
+              <p
+                className="matchBooting__hint mod-entrada"
+                style={estiloCascata(ANTES_DO_MIOLO + tela.degraus.length + 1)}
+              >
+                {tela.aviso}
+              </p>
             ) : null}
           </>
         )}
