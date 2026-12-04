@@ -14,7 +14,7 @@
  * o mesmo com uma opção por item. Puro, sem React.
  */
 
-import type { ChoiceOption } from '../../../types/protocol.ts'
+import type { ChoiceOption, ObjectId } from '../../../types/protocol.ts'
 
 export type GatilhoDaZona =
   /** Carta sem opção: a janela é só leitura para ela. */
@@ -33,4 +33,22 @@ export function gatilhoDaZona(opcoes: readonly ChoiceOption[]): GatilhoDaZona {
   if (unica === undefined) return { tipo: 'nada' }
   if (resto.length === 0) return { tipo: 'responde', index: unica.index, rotulo: unica.label }
   return { tipo: 'menu', opcoes, rotulo: `Escolher: ${opcoes.map((opcao) => opcao.label).join(' / ')}` }
+}
+
+/**
+ * O menu que está de fato na tela: `menuDe` (o último clique) só vale enquanto
+ * a carta segue na grade com mais de uma ação. A pergunta pode mudar com o menu
+ * aberto (ações refeitas, ou `undefined` quando o modo de alvo liga), e o menu
+ * some sem chamar `onFechar`; sem esta conta o id ficava preso, o Esc da janela
+ * seguia desligado e o menu reabria sozinho na próxima pergunta de duas ações.
+ * `acoes` é `undefined` quando a janela não tem carta com gatilho.
+ */
+export function menuDaZona(
+  menuDe: ObjectId | null,
+  cartas: readonly { readonly id: ObjectId }[],
+  acoes: ReadonlyMap<ObjectId, readonly ChoiceOption[]> | undefined,
+): ObjectId | null {
+  if (menuDe === null || acoes === undefined) return null
+  if (!cartas.some((carta) => carta.id === menuDe)) return null
+  return gatilhoDaZona(acoes.get(menuDe) ?? []).tipo === 'menu' ? menuDe : null
 }

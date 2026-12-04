@@ -31,7 +31,7 @@ import { MenuDeDesempate } from '../play/MenuDeDesempate'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
 import type { GrupoDaJanela } from '../input/escolhaMultipla'
 import { ATRIBUTO_DA_JANELA, useEscDaMesa } from '../input/useEscDaMesa'
-import { gatilhoDaZona } from './gatilhoDaZona'
+import { gatilhoDaZona, menuDaZona } from './gatilhoDaZona'
 import type { GatilhoDaZona } from './gatilhoDaZona'
 import './field.css'
 
@@ -91,16 +91,30 @@ export function ZoneModal({
   const [menuDe, setMenuDe] = useState<ObjectId | null>(null)
   const alternarMenu = useCallback((id: ObjectId) => setMenuDe((atual) => (atual === id ? null : id)), [])
   const fecharMenu = useCallback(() => setMenuDe(null), [])
+  // Só a grade de `cards` tem carta com gatilho: a janela da pergunta
+  // (`grupos`) e o aviso não abrem menu.
+  const menuNaTela = menuDaZona(
+    menuDe,
+    grupos === undefined && aviso === null ? cards : [],
+    onAcao === undefined ? undefined : acoes,
+  )
 
   useEffect(() => {
     painelRef.current?.focus()
   }, [])
 
+  // A pergunta mudou com o menu aberto e ele sumiu sem `onFechar`: o id sai
+  // também, senão o menu reabriria sozinho (e roubaria o foco) na próxima
+  // pergunta que desse duas ações à mesma carta.
+  useEffect(() => {
+    if (menuNaTela === null) setMenuDe(null)
+  }, [menuNaTela])
+
   // Esc fecha SÓ a janela, mesmo com o modo de alvo aberto embaixo dela (o
   // Reanimate abre os dois): o segundo Esc é que cancela (`pilhaDoEsc.ts`).
   // Com o menu da carta aberto, a janela sai da pilha: o Esc é do menu, que
   // fecha sozinho e devolve o foco à carta, e a janela fica.
-  useEscDaMesa('janela', onClose, menuDe === null)
+  useEscDaMesa('janela', onClose, menuNaTela === null)
 
   // Véu sem `backdrop-filter`: o desfoque de tela inteira seria refeito por
   // cima da mesa a cada quadro em que algo nela se mexesse (regra da mesa).
@@ -187,7 +201,7 @@ export function ZoneModal({
                     key={card.id}
                     card={card}
                     gatilho={gatilho}
-                    menuAberto={menuDe === card.id}
+                    menuAberto={menuNaTela === card.id}
                     onAlternarMenu={alternarMenu}
                     onFecharMenu={fecharMenu}
                     onAcao={onAcao}
