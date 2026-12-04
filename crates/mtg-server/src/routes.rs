@@ -8,7 +8,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -33,7 +33,7 @@ use tracing::{error, warn};
 use mtg_cards::{DeckList, Format};
 use mtg_format::{validate_with, CatalogLegality, LegalitySource, ScryfallLegality, Violation};
 
-use crate::catalog::DeckInfo;
+use crate::catalog::{CatalogPool, DeckInfo};
 use crate::forge::{self, AssentoForge, LinhaPonte, PedidoForge};
 use crate::human::{LigacaoHumana, Resposta};
 use crate::protocol::{
@@ -151,25 +151,25 @@ impl AppState {
     }
 }
 
-/// Estado das rotas de catálogo. `CardStore` guarda uma `rusqlite::Connection`,
-/// que é `Send` mas não `Sync` — o `Mutex` é o que permite compartilhá-la
-/// entre requisições. Toda consulta roda em `spawn_blocking`, então o lock
-/// nunca é segurado através de um `await`.
+/// Estado das rotas de catálogo. As conexões do SQLite ficam no
+/// `CatalogPool`, uma consulta por conexão livre. Toda consulta roda em
+/// `spawn_blocking`, então nenhum lock é segurado através de um `await`.
 struct CatalogState {
-    store: Option<Mutex<CardStore>>,
+    store: Option<CatalogPool>,
     /// Catálogo curado em Lua, servido inteiro pela rota legada.
     curated: Arc<CardDatabase>,
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     let catalog = Arc::new(CatalogState {
-        // `curadas`, NAO `db`: open_store SEMEIA o SQLite com o que recebe, e
+        // `curadas`, NAO `db`: open_pool SEMEIA o SQLite com o que recebe, e
         // desde catalogo_de_partida o `db` e o catalogo fundido. Semear com ele
         // regrava as linhas importadas por cima com dados de carta curada, que
         // nao tem oracle_id — 11.307 cartas o perderam em silencio na subida.
-        store: crate::catalog::open_store(&state.curadas).map(Mutex::new),
+        store: crate::catalog::open_pool(&state.curadas),
         curated: state.db.clone(),
     });
+    aquecer_catalogo(Arc::clone(&catalog));
 
     let catalog_api = Router::new()
         .route("/api/cards", get(cards))
@@ -541,24 +541,44 @@ async fn curated_catalog(State(state): State<Arc<CatalogState>>) -> Json<Vec<Car
     Json(state.curated.cards.clone())
 }
 
-/// Roda uma consulta do SQLite fora da runtime async. O `Mutex` é travado
-/// dentro do `spawn_blocking` e solto antes do retorno, então nenhum guard
-/// atravessa `await`.
+/// Paga o arquivo frio do catálogo logo na subida (ver `CatalogPool::aquecer`),
+/// numa thread própria: a subida não espera, e `build_router` também roda
+/// fora de uma runtime tokio, onde `spawn_blocking` entraria em pânico.
+fn aquecer_catalogo(catalog: Arc<CatalogState>) {
+    let aquecimento = std::thread::Builder::new().name("aquece-catalogo".to_string()).spawn(move || {
+        let Some(pool) = catalog.store.as_ref() else {
+            return;
+        };
+        let inicio = Instant::now();
+        match pool.aquecer() {
+            Some(Ok(_)) => tracing::info!(ms = inicio.elapsed().as_millis(), "catálogo aquecido"),
+            Some(Err(err)) => warn!(%err, "aquecimento do catálogo falhou"),
+            None => warn!("aquecimento do catálogo sem conexão sã"),
+        }
+    });
+    if let Err(err) = aquecimento {
+        warn!(%err, "não deu para abrir a thread de aquecimento do catálogo");
+    }
+}
+
+/// Roda uma consulta do SQLite fora da runtime async, na primeira conexão
+/// livre do pool. A conexão é travada dentro do `spawn_blocking` e solta
+/// antes do retorno, então nenhum guard atravessa `await`.
 async fn blocking_query<T, F>(state: Arc<CatalogState>, work: F) -> Result<T, ApiFailure>
 where
     T: Send + 'static,
     F: FnOnce(&CardStore) -> Result<T, mtg_db::DbError> + Send + 'static,
 {
     let result = tokio::task::spawn_blocking(move || {
-        let Some(store) = state.store.as_ref() else {
+        let Some(pool) = state.store.as_ref() else {
             return Err(ApiFailure::Unavailable("catálogo indisponível".to_string()));
         };
-        // `PoisonError` só acontece se outra requisição entrou em pânico
-        // segurando o lock; responder 503 é melhor que propagar o pânico.
-        let guard = store
-            .lock()
-            .map_err(|_| ApiFailure::Unavailable("catálogo em estado inconsistente".to_string()))?;
-        work(&guard).map_err(|err| {
+        // `None` só quando toda conexão foi envenenada por uma requisição que
+        // entrou em pânico com ela na mão; 503 é melhor que propagar o pânico.
+        let Some(resposta) = pool.com_conexao(work) else {
+            return Err(ApiFailure::Unavailable("catálogo em estado inconsistente".to_string()));
+        };
+        resposta.map_err(|err| {
             error!(%err, "consulta ao catálogo falhou");
             ApiFailure::Internal("falha ao consultar o catálogo".to_string())
         })
@@ -3102,6 +3122,86 @@ mod tests {
         );
 
         drop(store);
+        let _ = std::fs::remove_file(&caminho);
+    }
+
+    /// Catálogo de teste num arquivo de verdade, semeado com as curadas. Por
+    /// caminho explícito, sem `MTG_DB_PATH`: a variável é global e outro teste
+    /// já mexe nela.
+    fn catalogo_em_arquivo(caminho: &std::path::Path, curadas: CardDatabase) -> CatalogState {
+        let store = crate::catalog::open_pool_em(&curadas, caminho);
+        let conexoes = store.as_ref().map(CatalogPool::conexoes).unwrap_or(0);
+        assert!(conexoes > 1, "catálogo em arquivo abriu {conexoes} conexão(ões), sem leitor");
+        CatalogState { store, curated: Arc::new(curadas) }
+    }
+
+    /// Toda conexão envenenada: a rota responde 503, não propaga o pânico nem
+    /// fica esperando uma conexão que nunca mais vai servir.
+    #[tokio::test]
+    async fn fila_do_catalogo_sem_conexao_sa_responde_503() {
+        let pool = CatalogPool::new(CardStore::open_in_memory().expect("banco em memória"), Vec::new());
+        let envenenou = std::thread::scope(|s| {
+            s.spawn(|| pool.com_conexao::<()>(|_| panic!("consulta que entra em pânico"))).join()
+        });
+        assert!(envenenou.is_err(), "o pânico da consulta devia ter chegado ao join");
+        let state = Arc::new(CatalogState {
+            store: Some(pool),
+            curated: Arc::new(CardDatabase::new(Vec::new())),
+        });
+
+        let resposta = blocking_query(state, |store| store.stats()).await;
+        assert!(
+            matches!(resposta, Err(ApiFailure::Unavailable(_))),
+            "sem conexão sã a rota tem de dar 503: {resposta:?}"
+        );
+    }
+
+    /// Achado SQLITE-FILA: toda rota de catálogo passava pela MESMA conexão,
+    /// uma de cada vez. Medido: lookup de 3 nomes levava 7 ms sozinho e
+    /// 988 ms com três `/api/stats` em andamento — e enquanto o lookup não
+    /// volta, nenhuma imagem do editor começa a baixar.
+    ///
+    /// A consulta lenta segura a conexão até o teste mandar soltar, sem
+    /// relógio no meio: com fila única o lookup não volta antes disso e o
+    /// `timeout` estoura; com conexões de leitura ele volta na hora.
+    #[tokio::test]
+    async fn fila_do_catalogo_lookup_nao_espera_consulta_lenta() {
+        let caminho =
+            std::env::temp_dir().join(format!("mtgpro-teste-fila-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&caminho);
+        let curadas = match mtg_cards::build_database() {
+            Ok(db) => db,
+            Err(err) => panic!("catálogo não carregou: {err}"),
+        };
+        let nome = curadas.cards.first().map(|c| c.name.clone()).expect("catálogo curado vazio");
+        let state = Arc::new(catalogo_em_arquivo(&caminho, curadas));
+
+        let (pegou_tx, pegou_rx) = tokio::sync::oneshot::channel::<()>();
+        let (soltar_tx, soltar_rx) = std::sync::mpsc::channel::<()>();
+        let lenta = tokio::spawn(blocking_query(Arc::clone(&state), move |store| {
+            let _ = pegou_tx.send(());
+            // O papel do `/api/stats` de 0,42 s: a conexão fica presa aqui.
+            let _ = soltar_rx.recv_timeout(Duration::from_secs(10));
+            store.stats()
+        }));
+        pegou_rx.await.expect("a consulta lenta começou");
+
+        let pedido = vec![nome.clone()];
+        let rapida = tokio::time::timeout(
+            Duration::from_secs(2),
+            blocking_query(Arc::clone(&state), move |store| store.find_by_names(&pedido)),
+        )
+        .await;
+        let _ = soltar_tx.send(());
+        let stats = lenta.await.expect("tarefa da consulta lenta").expect("stats");
+
+        let achadas = rapida
+            .expect("o lookup esperou a consulta lenta soltar a conexão")
+            .expect("lookup");
+        assert_eq!(achadas.len(), 1, "{nome} devia voltar no lookup: {achadas:?}");
+        assert!(stats.total >= 1, "a consulta lenta viu o catálogo vazio");
+
+        drop(state);
         let _ = std::fs::remove_file(&caminho);
     }
 

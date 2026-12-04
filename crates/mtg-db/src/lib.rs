@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use mtg_core::{CardDatabase, CardDef, CardType, Color, ColorSet, FaceSet, ManaSymbol, Rarity};
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension, ToSql};
+use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension, ToSql};
 
 /// Variável que aponta o arquivo do catálogo. `:memory:` roda sem tocar disco.
 pub const DB_PATH_ENV: &str = "MTG_DB_PATH";
@@ -311,6 +311,16 @@ impl CardStore {
         store.init_connection()?;
         store.migrate()?;
         Ok(store)
+    }
+
+    /// Abre um banco que JÁ existe só para leitura: não migra nem semeia, e
+    /// qualquer escrita por esta conexão falha no SQLite em vez de passar.
+    /// É o que deixa o servidor ter várias conexões de consulta no mesmo
+    /// arquivo sem disputar o lock de escrita — quem migra e semeia é a
+    /// conexão de [`CardStore::open`], aberta antes.
+    pub fn open_read_only(path: &Path) -> Result<CardStore, DbError> {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(CardStore { conn })
     }
 
     pub fn open_in_memory() -> Result<CardStore, DbError> {
