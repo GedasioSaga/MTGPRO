@@ -27,6 +27,7 @@
 
 import type { CardView, Defender, GameView, ObjectId, PlayerId } from '../../types/protocol'
 import type { MatchState, Seat } from './types'
+import { mesmaFace } from '../card/duasFaces.ts'
 import { maldicoesSobre } from './estadoNaMesa.ts'
 import { lerZonaDeComando, mesmosSelos } from './zonaDeComando.ts'
 
@@ -163,6 +164,7 @@ const CAMPOS_DE_CARTA_COMPARADOS = {
   controller: true, owner: true, zone: true, artKey: true, rarity: true,
   setCode: true, isLegalTarget: true, isActionable: true, isCommander: true,
   commanderTax: true, phasedOut: true, enchantedPlayer: true,
+  otherFace: true, transformed: true, realFace: true,
 } satisfies Record<keyof CardView, true>
 
 function sameCard(a: CardView, b: CardView): boolean {
@@ -206,7 +208,10 @@ function sameCard(a: CardView, b: CardView): boolean {
     a.commanderTax === b.commanderTax &&
     // Opcionais (servidor antigo não manda): ausente vale o mesmo que o padrão.
     (a.phasedOut ?? false) === (b.phasedOut ?? false) &&
-    (a.enchantedPlayer ?? null) === (b.enchantedPlayer ?? null)
+    (a.enchantedPlayer ?? null) === (b.enchantedPlayer ?? null) &&
+    (a.transformed ?? false) === (b.transformed ?? false) &&
+    mesmaFace(a.otherFace, b.otherFace) &&
+    mesmaFace(a.realFace, b.realFace)
   )
 }
 

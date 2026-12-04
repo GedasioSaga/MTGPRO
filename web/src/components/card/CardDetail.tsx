@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom'
 import type { CSSProperties, ReactElement } from 'react'
 import type { CardView } from '../../types/protocol'
 import { Card } from './Card'
+import { OutraFace } from './OutraFace'
 import { SimboloDeColecao } from './SimboloDeColecao'
+import { viradaVistaPeloDono } from './duasFaces'
 import { partesDoControle } from './donoDaCarta'
 import {
   combatRole,
@@ -87,6 +89,8 @@ export function CardDetail({ card, anchor }: CardDetailProps): ReactElement | nu
             </span>
           ) : null}
           {card.isToken ? <span className="mtgc-detail__chip">Ficha</span> : null}
+          {card.transformed === true ? <span className="mtgc-detail__chip">Transformada</span> : null}
+          {viradaVistaPeloDono(card) ? <span className="mtgc-detail__chip">Virada · só você vê</span> : null}
           {card.isCommander ? (
             <span className="mtgc-detail__chip mtgc-detail__chip--accent">Comandante</span>
           ) : null}
@@ -109,6 +113,8 @@ export function CardDetail({ card, anchor }: CardDetailProps): ReactElement | nu
         ) : null}
 
         {notes.length > 0 ? <p className="mtgc-detail__note">{notes.join(' · ')}</p> : null}
+
+        <OutraFace card={card} />
       </div>
     </div>,
     document.body,

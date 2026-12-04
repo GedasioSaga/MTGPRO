@@ -27,7 +27,7 @@
  * fora) abririam dois popups ao mesmo tempo. Este componente é o único dono
  * do hover-zoom agora, em qualquer dos dois estados (fallback ou imagem).
  */
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView } from '../../../types/protocol'
@@ -35,6 +35,7 @@ import { initialsOf } from '../../board/boardVisuals'
 import { CamadaFoil } from '../../card/CamadaFoil'
 import { Card } from '../../card/Card'
 import { CardDetail } from '../../card/CardDetail'
+import { comFaceReal } from '../../card/duasFaces'
 import { MarcaDoMarcador } from '../../card/MarcaDoMarcador'
 import { useCardImageUrl } from '../../card/cardImage'
 import { useVisualDaCarta } from '../../card/useVisualDaCarta'
@@ -116,7 +117,7 @@ export interface CardFaceProps {
  * por valor já é o que `Object.is` faz.
  */
 export const CardFace = memo(function CardFace({
-  card,
+  card: recebida,
   size,
   fill = false,
   detailOnHover = true,
@@ -132,6 +133,10 @@ export const CardFace = memo(function CardFace({
   eager = false,
   nomeDoDono,
 }: CardFaceProps): ReactElement {
+  // Virada para baixo que o observador pode olhar (o próprio morph): desenha a
+  // face real; o selo "Virada" da mesa (`estadoNaMesa.ts`) diz que os outros
+  // não a veem. Sem face real, a mesma referência (`duasFaces.ts`).
+  const card = useMemo(() => comFaceReal(recebida), [recebida])
   // Arte e acabamento que o jogador escolheu no Editor, só nas cartas DELE
   // (`card/visualNaMesa.ts`). A arte escolhida vence a do catálogo: o foil
   // pertence à impressão, e um galaxy foil com a arte de outra coleção seria

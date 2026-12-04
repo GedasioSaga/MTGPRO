@@ -9,11 +9,11 @@
  * "não um corte"): `AnimatePresence` sobrepõe a saída da carta antiga com a
  * entrada da nova, em vez de um `key` trocando sem transição.
  *
- * "Clicar vira a carta quando ela tem duas faces" (VDetail): `CardView`
- * (`types/protocol.ts`) não carrega uma segunda face — o motor ainda não
- * serializa isso para a UI. Fabricar um verso aqui seria inventar dado que
- * não existe. O painel emite `onFlip` no clique; o efeito real (mostrar a
- * outra face) fica para quando o protocolo carregar essa informação.
+ * Carta de duas faces (VDetail vira no clique): aqui a outra face vem logo
+ * abaixo do texto (`card/OutraFace.tsx`), sem clique — o foco segue o cursor,
+ * e ao levar o mouse até o painel a carta já teria saído de foco. Virada para
+ * baixo do observador (o próprio morph) aparece pela face real, com a nota.
+ * `onFlip` continua emitido no clique para quem quiser ouvir.
  *
  * A carta em foco vem de `useFocusStore` (`forge/focusStore.ts`), não de
  * `match` — este painel é UM dos dois lugares da tela que precisa saber qual
@@ -29,6 +29,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useMovimentoReduzido } from '../../../design/moderno'
 import { EASE } from '../../../fx/fxMotion'
 import { ManaCost } from '../../card/ManaCost'
+import { OutraFace } from '../../card/OutraFace'
+import { comFaceReal, viradaVistaPeloDono } from '../../card/duasFaces'
 import { donoAlheio, nomeNaMesa, textoDeControle } from '../../card/donoDaCarta'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import type { CardView } from '../../../types/protocol'
@@ -49,7 +51,8 @@ export function CardDetailPanel({ match, onFlip }: CardDetailPanelProps): ReactE
   // Sem cursor sobre carta nenhuma, mostra o que importa agora em vez de
   // "nada em foco" — ver o comentário grande em `defaultFocus`.
   const fallback = useMemo(() => defaultFocus(match.view, match.byId), [match.view, match.byId])
-  const card = focused ?? fallback
+  const emFoco = focused ?? fallback
+  const card = emFoco === null ? null : comFaceReal(emFoco)
 
   return (
     <div className="forgePanel forgeDetail">
@@ -82,6 +85,12 @@ export function CardDetailPanel({ match, onFlip }: CardDetailPanelProps): ReactE
 
             {card.typeLine !== null ? <p className="forgeDetail__type">{card.typeLine}</p> : null}
 
+            {viradaVistaPeloDono(card) ? (
+              <p className="forgeDetail__estadoDaFace">Virada para baixo: só você vê esta face</p>
+            ) : card.transformed === true ? (
+              <p className="forgeDetail__estadoDaFace">Transformada</p>
+            ) : null}
+
             {/* Só quando diverge: no caso comum, de quem é a carta já se vê pelo campo onde ela está. */}
             {donoAlheio(card) !== null ? (
               <p className="forgeDetail__controle">{textoDeControle(card, (id) => nomeNaMesa(match.seats, id))}</p>
@@ -102,6 +111,7 @@ export function CardDetailPanel({ match, onFlip }: CardDetailPanelProps): ReactE
                   <TextoComSimbolos texto={paragraph} />
                 </p>
               ))}
+              <OutraFace card={card} className="forgeDetail__outraFace" />
             </div>
           </motion.div>
         )}

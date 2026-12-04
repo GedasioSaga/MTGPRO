@@ -1,6 +1,6 @@
 /**
- * Dois estados de permanente que a carta sozinha não mostrava: em fase e
- * maldição presa a jogador.
+ * Estados de permanente que a carta sozinha não mostrava: em fase, maldição
+ * presa a jogador, transformada e virada para baixo vista pelo dono.
  *
  * Em fase (CR 702.26): o Forge deixa o permanente na lista do campo e só o
  * marca. Sem selo, a mesa mostrava as criaturas de um Teferi's Protection
@@ -15,7 +15,7 @@
 import type { CardView, GameView, ObjectId, PlayerId } from '../../types/protocol'
 
 export interface EstadoNaMesa {
-  tipo: 'fase' | 'maldicao'
+  tipo: 'fase' | 'maldicao' | 'virada' | 'transformada'
   /** Selo curto na carta. */
   rotulo: string
   /** Dica e leitor de tela. */
@@ -44,8 +44,34 @@ export function estadoNaMesa(
     }
   }
   const alvo = card.enchantedPlayer
-  if (alvo === undefined || alvo === null) return null
-  return { tipo: 'maldicao', rotulo: `Em ${nomeDoAssento(alvo, nomes)}`, descricao: descricaoDaMaldicao(card, nomes) }
+  if (alvo !== undefined && alvo !== null) {
+    return { tipo: 'maldicao', rotulo: `Em ${nomeDoAssento(alvo, nomes)}`, descricao: descricaoDaMaldicao(card, nomes) }
+  }
+  return estadoDaFace(card)
+}
+
+/**
+ * Virada que o observador pode olhar (a mesa desenha a face real, `duasFaces.ts`)
+ * e transformada: sem o selo, o dono confundia o próprio morph com carta
+ * desvirada, e ninguém sabia que o Delver já era a Insectile Aberration.
+ */
+function estadoDaFace(card: CardView): EstadoNaMesa | null {
+  const real = card.realFace
+  if (card.faceDown && real !== undefined && real !== null) {
+    return {
+      tipo: 'virada',
+      rotulo: 'Virada',
+      descricao: `${real.name ?? 'Esta carta'} virada para baixo: só você vê esta face, os outros veem uma carta sem nome`,
+    }
+  }
+  if (card.transformed !== true) return null
+  const frente = card.otherFace?.name
+  const nome = card.name ?? 'Esta carta'
+  return {
+    tipo: 'transformada',
+    rotulo: 'Verso',
+    descricao: frente === undefined || frente === null ? `${nome} está transformada` : `${nome}, transformada (verso de ${frente})`,
+  }
 }
 
 export function descricaoDaMaldicao(card: CardView, nomes: NomesDaMesa): string {

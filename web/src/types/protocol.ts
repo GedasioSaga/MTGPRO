@@ -285,6 +285,31 @@ export interface CardView {
    * hospedeiro carta. Opcional: servidor antigo não manda.
    */
   enchantedPlayer?: PlayerId | null
+  /**
+   * A outra face de carta de duas faces (transformável, modal, meld), se o
+   * observador vê a carta. Opcional: servidor antigo não manda.
+   */
+  otherFace?: FaceView | null
+  /** CR 712 — transformável com o verso para cima (modal não conta). Opcional. */
+  transformed?: boolean
+  /**
+   * Face real de carta virada para baixo que o observador pode olhar (o dono
+   * do morph). Opcional: servidor antigo não manda.
+   */
+  realFace?: FaceView | null
+}
+
+/** Uma face que não está para cima (`mtg_core::view::FaceView`). */
+export interface FaceView {
+  name: string | null
+  manaCost: string | null
+  typeLine: string | null
+  oracleText: string | null
+  colors: ColorSet
+  power: number | null
+  toughness: number | null
+  loyalty: number | null
+  artKey: string | null
 }
 
 export interface PlayerView {

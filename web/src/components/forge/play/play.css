@@ -808,6 +808,27 @@
   color: var(--mod-texto-forte);
 }
 
+/*
+ * Transformada (Delver virado): só o selo, discreto; a arte já é a do verso.
+ * Virada que só o dono vê: a mesa desenha a face real, e o selo no ciano
+ * lembra que para os outros ela segue sem nome.
+ */
+.forgePlaySlot__estado--transformada,
+.forgePlaySlot__estado--virada {
+  /* No alto da carta: embaixo mora o selo de P/T, que a virada (2/2) sempre tem. */
+  top: 6%;
+  bottom: auto;
+}
+
+.forgePlaySlot__estado--transformada {
+  color: var(--mod-texto);
+}
+
+.forgePlaySlot__estado--virada {
+  border-color: var(--mod-ciano-borda);
+  color: var(--mod-ciano-texto);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .forgePlayPicker__item {
     transition: none;

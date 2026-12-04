@@ -809,6 +809,35 @@ html[data-movimento='reduzido'] .forgeLog__row--nova {
   color: var(--mod-brasa-ambar);
 }
 
+/* Transformada ou virada vista pelo dono: no ciano do selo da mesa (`play.css`). */
+.forgeDetail__estadoDaFace {
+  flex: none;
+  margin: 0;
+  padding: 0 14px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mod-ciano-texto);
+}
+
+/* A outra face no dock: mesmos tokens do texto do painel, não os do zoom. */
+.forgeDetail__text .forgeDetail__outraFace {
+  margin-top: 4px;
+  border-top-color: var(--mod-borda);
+}
+
+.forgeDetail__outraFace .mtgc-outraFace__rotulo,
+.forgeDetail__outraFace .mtgc-outraFace__tipo {
+  color: var(--mod-texto-suave);
+}
+
+.forgeDetail__outraFace .mtgc-outraFace__nome {
+  color: var(--mod-texto-forte);
+}
+
+.forgeDetail__text .forgeDetail__outraFace p {
+  margin: 0;
+}
+
 .forgeDetail__metaRow {
   flex: none;
   display: flex;

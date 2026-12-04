@@ -1012,6 +1012,51 @@ export const FIXTURE_FORGE_FASE_MALDICAO: GameView = {
   ),
 }
 
+// --- Mesa com duas faces --------------------------------------------------------
+// Seu Delver já transformou (selo "Transformada", a frente no detalhe), seu
+// morph aparece pela face real com o selo "Virada", e a Emeria's Call na mão
+// mostra o lado terreno no detalhe.
+
+const delverVirado = card({
+  name: 'Insectile Aberration', controller: LOCAL, manaCost: '', colors: U,
+  typeLine: 'Creature — Human Insect', power: 3, toughness: 2, basePower: 3, baseToughness: 2,
+  keywords: ['Flying'], oracleText: 'Flying', setCode: 'ISD', rarity: 'common', transformed: true,
+  otherFace: {
+    name: 'Delver of Secrets', manaCost: '{U}', typeLine: 'Creature — Human Wizard', colors: U,
+    power: 1, toughness: 1, loyalty: null, artKey: 'Delver of Secrets',
+    oracleText: 'At the beginning of your upkeep, look at the top card of your library. You may reveal that card. If an instant or sorcery card is revealed this way, transform Delver of Secrets.',
+  },
+})
+const morphDoDono = card({
+  name: '', controller: LOCAL, manaCost: '', typeLine: 'Creature', power: 2, toughness: 2,
+  faceDown: true, artKey: null, setCode: null,
+  realFace: {
+    name: 'Den Protector', manaCost: '{1}{G}', typeLine: 'Creature — Human Warrior', colors: G,
+    power: 2, toughness: 1, loyalty: null, artKey: 'Den Protector',
+    oracleText: 'Creatures with power less than Den Protector\'s power can\'t block it.\nMegamorph {1}{G}',
+  },
+})
+const emeriasCall = card({
+  name: 'Emeria\'s Call', controller: LOCAL, manaCost: '{4}{W}{W}{W}', manaValue: 7, colors: W,
+  typeLine: 'Sorcery', zone: 'Hand', setCode: 'ZNR', rarity: 'mythic',
+  oracleText: 'Create two 4/4 white Angel Warrior creature tokens with flying. Non-Angel creatures you control gain indestructible until your next turn.',
+  otherFace: {
+    name: 'Emeria, Shattered Skyclave', manaCost: '', typeLine: 'Land', colors: 0,
+    power: null, toughness: null, loyalty: null, artKey: 'Emeria, Shattered Skyclave',
+    oracleText: 'As Emeria, Shattered Skyclave enters the battlefield, you may pay 3 life. If you don\'t, it enters the battlefield tapped.\n{T}: Add {W}.',
+  },
+})
+
+/** A mesa de quatro com transformada, morph do dono e MDFC na mão (`?fixture=forgeDuasFaces`). */
+export const FIXTURE_FORGE_DUAS_FACES: GameView = {
+  ...FIXTURE_FORGE_4P,
+  cards: [...FIXTURE_FORGE_4P.cards, delverVirado, morphDoDono, emeriasCall],
+  battlefield: FIXTURE_FORGE_4P.battlefield.map((campo, assento) =>
+    assento === LOCAL ? [...campo, delverVirado.id, morphDoDono.id] : campo,
+  ),
+  hands: FIXTURE_FORGE_4P.hands.map((mao, assento) => (assento === LOCAL ? [...mao, emeriasCall.id] : mao)),
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
@@ -1019,6 +1064,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   forgeAnexos: FIXTURE_FORGE_ANEXOS,
   forgeComando: FIXTURE_FORGE_COMANDO,
   forgeFaseMaldicao: FIXTURE_FORGE_FASE_MALDICAO,
+  forgeDuasFaces: FIXTURE_FORGE_DUAS_FACES,
   escolhaOrc: FIXTURE_FORGE_ESCOLHAS,
   escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,
