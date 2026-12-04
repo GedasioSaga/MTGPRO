@@ -276,8 +276,9 @@ pub(super) fn gravar_e_trocar(temporario: &Path, destino: &Path, conteudo: &[u8]
 }
 
 /// Pasta do ambiente que o `atual.json` aponta, se ela estiver inteira.
-/// É o que a ponte recebe em `--assets` ([`crate::forge::processo`]), lido de
-/// novo a cada JVM.
+/// No app (com [`ENV_FORGE_BASE_RES`]), é o que a ponte recebe em `--assets`
+/// ([`crate::forge::processo`]), lido de novo a cada JVM; o servidor do
+/// repositório fica no clone.
 pub fn assets_do_atual(pastas: &PastasForge) -> Option<PathBuf> {
     let atual = ler_atual(pastas)?;
     let dir = pastas.ambiente(&atual.ambiente);

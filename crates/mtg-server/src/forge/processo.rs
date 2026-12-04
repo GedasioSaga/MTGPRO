@@ -26,7 +26,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::fio::{InfoReady, QuadroPonte};
-use crate::atualiza_cartas::ambiente::{assets_do_atual, PastasForge};
+use crate::atualiza_cartas::ambiente::{assets_do_atual, PastasForge, ENV_FORGE_BASE_RES};
 
 /// Caminho do executável do Java. Sem ela: o Java do instalador
 /// ([`ENV_JAVA_PACOTE`]), `JAVA_HOME`, o `PATH` e, por último, os JDK 17 das
@@ -507,22 +507,28 @@ fn localizar_assets(env: &impl Fn(&str) -> Option<OsString>, raiz: &Path) -> Res
     } else if let Some(clone) = nao_vazio(env(ENV_FORGE_DIR)) {
         PathBuf::from(clone).join("forge-gui")
     } else {
-        // Primeiro o ambiente que o `atual.json` aponta (a base do instalador,
-        // ou ela com cartas novas), relido a cada JVM: a partida que já subiu
-        // segue no ambiente dela. Sem ambiente inteiro, o clone de antes —
-        // fora do OneDrive desde a Fase 0 (cache e log do Forge sincronizando
-        // a cada partida); `data/forge` era o lugar do plano.
+        // No app (que define a base embutida), primeiro o ambiente que o
+        // `atual.json` aponta (a base do instalador, ou ela com cartas novas),
+        // relido a cada JVM: a partida que já subiu segue no ambiente dela.
+        // Sem ambiente inteiro, ou fora do app, o clone de antes — fora do
+        // OneDrive desde a Fase 0 (cache e log do Forge sincronizando a cada
+        // partida); `data/forge` era o lugar do plano. O servidor do
+        // repositório nunca lê o `atual.json`: o clone mora na mesma pasta em
+        // que o app grava os ambientes, e o jar do repositório é do commit do
+        // clone, não do da base do instalador.
         let pastas = nao_vazio(env("LOCALAPPDATA")).map(|base| PastasForge::em(Path::new(&base)));
-        let ativo = pastas.as_ref().and_then(assets_do_atual);
+        let do_app = nao_vazio(env(ENV_FORGE_BASE_RES)).is_some();
+        let pastas_do_app = pastas.as_ref().filter(|_| do_app);
+        let ativo = pastas_do_app.and_then(assets_do_atual);
         let clone = pastas.as_ref().map(|p| p.raiz().join("forge-gui"));
         let candidatos: Vec<PathBuf> =
             ativo.into_iter().chain(clone).chain([raiz.join("data").join("forge").join("forge-gui")]).collect();
         match candidatos.iter().find(|p| p.is_dir()) {
             Some(achado) => achado.clone(),
             None => {
-                let lista: Vec<String> = pastas
-                    .iter()
+                let lista: Vec<String> = pastas_do_app
                     .map(|p| p.atual_json())
+                    .into_iter()
                     .chain(candidatos.iter().cloned())
                     .map(|p| p.display().to_string())
                     .collect();
@@ -1010,19 +1016,20 @@ mod tests {
         assert_eq!(cfg.assets, local.join("mtgpro").join("forge").join("forge-gui"));
     }
 
-    /// O app instalado: o `atual.json` aponta o ambiente preparado da base
-    /// do instalador, e ele ganha do clone. Sem ambiente válido, o clone de
-    /// hoje (`forge-gui`) continua servindo.
+    /// O app instalado (que define a base embutida): o `atual.json` aponta o
+    /// ambiente preparado da base do instalador, e ele ganha do clone. Sem
+    /// ambiente válido, o clone de hoje (`forge-gui`) continua servindo.
     #[test]
     fn assets_saem_do_ambiente_ativo_e_caem_no_clone() {
         use crate::atualiza_cartas::ambiente::{gravar_atual, Atual};
         let t = Temp::nova("ambiente-ativo");
         let (java, jar, _) = forge_falso(&t);
         let local = t.0.join("local");
+        let base = t.0.join("instalado").join("forge").join("res-base");
         t.arquivo("local/mtgpro/forge/forge-gui/res/cardsfolder/x.txt", "");
         t.arquivo("local/mtgpro/forge/forge-gui/forge.profile.properties", "");
         let clone = local.join("mtgpro").join("forge").join("forge-gui");
-        let env = env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), ("LOCALAPPDATA", &local)]);
+        let env = env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), ("LOCALAPPDATA", &local), (ENV_FORGE_BASE_RES, &base)]);
         assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone, "sem atual.json: o clone");
 
         let pastas = PastasForge::em(&local);
@@ -1036,8 +1043,45 @@ mod tests {
         assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, pastas.ambiente("0.2.6-abc1234"));
 
         // Variável explícita continua mandando.
-        let env = env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), ("LOCALAPPDATA", &local), (ENV_ASSETS, &clone)]);
+        let env = env_de(&[
+            (ENV_JAVA, &java),
+            (ENV_JAR, &jar),
+            ("LOCALAPPDATA", &local),
+            (ENV_FORGE_BASE_RES, &base),
+            (ENV_ASSETS, &clone),
+        ]);
         assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone);
+    }
+
+    /// O PC de quem programa: o clone mora na mesma `%LOCALAPPDATA%\mtgpro\forge`
+    /// em que o app instalado grava o `atual.json` e os ambientes. O servidor
+    /// do repositório (sem base embutida) segue no clone, que é o que o jar do
+    /// repositório foi compilado para ler, mesmo com um ambiente inteiro ali.
+    #[test]
+    fn sem_base_embutida_o_clone_ganha_do_ambiente_do_app() {
+        use crate::atualiza_cartas::ambiente::{gravar_atual, Atual};
+        let t = Temp::nova("dev-clone");
+        let (java, jar, _) = forge_falso(&t);
+        let local = t.0.join("local");
+        t.arquivo("local/mtgpro/forge/forge-gui/res/cardsfolder/x.txt", "");
+        t.arquivo("local/mtgpro/forge/forge-gui/forge.profile.properties", "");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/res/cardsfolder/cardsfolder.zip", "");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/forge.profile.properties", "userDir=a/\ncacheDir=b/\n");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/MARCA.json", "{}");
+        let pastas = PastasForge::em(&local);
+        gravar_atual(&pastas, &Atual { v: 1, ambiente: "0.2.6-abc1234".to_string(), anterior: None }).unwrap();
+        let clone = local.join("mtgpro").join("forge").join("forge-gui");
+
+        let env = env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), ("LOCALAPPDATA", &local)]);
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone);
+
+        // Sem o clone, o ambiente do app não serve de reserva: o motivo diz
+        // que falta o clone, e não manda o servidor de dev rodar na base do
+        // instalador sem avisar.
+        std::fs::remove_dir_all(&clone).unwrap();
+        let erro = ConfigForge::resolver(&env, &t.0).unwrap_err();
+        assert!(erro.contains("clone do Forge não encontrado"), "{erro}");
+        assert!(!erro.contains("atual.json"), "{erro}");
     }
 
     #[test]
