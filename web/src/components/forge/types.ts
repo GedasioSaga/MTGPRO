@@ -124,7 +124,16 @@ export interface Seat {
   libraryCount: number
   graveyardCount: number
   exileCount: number
+  /**
+   * Cartas DE VERDADE na zona de comando — comandante e afins. As cartas de
+   * efeito que o Forge guarda ali (Monarca, Iniciativa, emblemas, "Keyword
+   * Effects"...) não contam: viram `selosDeComando` ou ficam de fora.
+   */
   commandCount: number
+  /** Os comandantes que estão na zona de comando agora; o imposto vem em `commanderTax`. */
+  comandantesNoComando: CardView[]
+  /** Monarca, Iniciativa, masmorra, Bênção da Cidade e emblemas deste jogador (`zonaDeComando.ts`). */
+  selosDeComando: readonly SeloDeComando[]
   /** WUBRG mais incolor, na ordem de `COLOR_ORDER`. */
   manaPool: readonly [number, number, number, number, number, number]
   battlefield: CardView[]
@@ -136,6 +145,20 @@ export interface Seat {
    */
   commanderDamage: readonly DanoDeComandante[]
 }
+
+/**
+ * Um estado do jogador que o motor guarda como carta de efeito na zona de
+ * comando (`Seat.selosDeComando`). A mesa desenha selo, não carta: ninguém
+ * precisa ver a "carta" do Monarca, precisa ver QUEM é o Monarca.
+ */
+export type SeloDeComando =
+  | { tipo: 'monarca' }
+  | { tipo: 'iniciativa' }
+  | { tipo: 'bencao' }
+  /** A masmorra em que o jogador está (`Undercity` vem com a Iniciativa). */
+  | { tipo: 'masmorra'; nome: string }
+  /** Emblemas de mesmo nome viram um selo só, com a quantidade. `nome` sem o "Emblem — ". */
+  | { tipo: 'emblema'; nome: string | null; quantos: number }
 
 /** Dano de combate recebido de um comandante (`Seat.commanderDamage`). */
 export interface DanoDeComandante {

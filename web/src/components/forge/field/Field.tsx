@@ -25,6 +25,7 @@ import { portraitFor } from './avatarIdentity'
 import { useAnimatedLife, useLifeFlash } from './lifeMotion'
 import { PlayerDetailsPanel } from './PlayerDetailsPanel'
 import type { FieldZoneKey } from './PlayerDetailsPanel'
+import { ComandoNaMesa } from './ComandoNaMesa'
 import { DanoDeComandante } from './DanoDeComandante'
 import { PhaseTrack } from './PhaseTrack'
 import './field.css'
@@ -259,7 +260,17 @@ export const Field = memo(function Field({
 
       <div className="forge-field__table" style={{ width: `${FIELD.TABLE_W * 100}%` }}>
         {children}
-        <DanoDeComandante danos={seat.commanderDamage} nomeDoAssento={nomeDoAssento} espelhado={mirror} />
+        <div className={clsx('forge-field__canto', mirror && 'forge-field__canto--espelhado')}>
+          <ComandoNaMesa
+            comandantes={seat.comandantesNoComando}
+            selos={seat.selosDeComando}
+            jogador={seat.name}
+            onAbrirComando={onOpenZone === undefined ? undefined : () => onOpenZone('command')}
+            acesa={zonasAcesas?.has('command') === true}
+            espelhado={mirror}
+          />
+          <DanoDeComandante danos={seat.commanderDamage} nomeDoAssento={nomeDoAssento} espelhado={mirror} />
+        </div>
       </div>
     </div>
   )

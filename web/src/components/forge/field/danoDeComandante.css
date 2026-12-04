@@ -4,16 +4,38 @@
  * `pointer-events: none` — o campo embaixo continua inteiro clicável.
  */
 
-/* O selo se posiciona contra a área do campo (85% da faixa). */
+/* O canto se posiciona contra a área do campo (85% da faixa). */
 .forge-field__table {
   position: relative;
 }
 
-.danoCmd {
+/*
+ * O canto de cima à direita do campo, dividido com a zona de comando
+ * (`ComandoNaMesa.tsx`, que vem primeiro): um empilha sob o outro em vez de
+ * os dois disputarem o mesmo `top`. Quem posiciona é este contêiner; as
+ * listas dentro dele só se alinham à direita.
+ */
+.forge-field__canto {
   position: absolute;
   top: 4px;
   right: 6px;
   z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  max-width: calc(100% - 12px);
+  pointer-events: none;
+}
+
+/* Oponente (campo espelhado, no alto da tela): o canto de baixo, perto do meio da mesa. */
+.forge-field__canto--espelhado {
+  top: auto;
+  bottom: 4px;
+  flex-direction: column-reverse;
+}
+
+.danoCmd {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -24,10 +46,7 @@
   pointer-events: none;
 }
 
-/* Oponente (campo espelhado, no alto da tela): o canto de baixo, perto do meio da mesa. */
 .danoCmd--espelhado {
-  top: auto;
-  bottom: 4px;
   flex-direction: column-reverse;
 }
 

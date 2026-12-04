@@ -1,0 +1,189 @@
+/*
+ * Zona de comando no canto do campo (`ComandoNaMesa.tsx`): comandante com o
+ * imposto e os selos de estado (Monarca, Iniciativa, masmorra, Bênção,
+ * emblemas). A mesma pílula de vidro escuro do selo de dano de comandante
+ * (`danoDeComandante.css`), para o canto ler como uma coisa só.
+ *
+ * Só as pílulas capturam o ponteiro: o resto do canto deixa o clique passar
+ * para as cartas embaixo. O comandante é botão; os selos aceitam o ponteiro
+ * só para o `title` explicar o que cada um faz.
+ */
+
+.cmdMesa {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Espelhado: a linha que quebra sobe, a primeira fica perto do meio da mesa. */
+.cmdMesa--espelhado {
+  flex-wrap: wrap-reverse;
+}
+
+.cmdMesa__item {
+  display: flex;
+  min-width: 0;
+  max-width: 180px;
+  pointer-events: auto;
+  /* O ritmo da mesa (`--mod-dur-mesa`, ~150 ms), não o de tela de menu. */
+  transition:
+    opacity var(--mod-dur-mesa) var(--mod-ease-out),
+    transform var(--mod-dur-mesa) var(--mod-ease-out);
+
+  /* Selo que aparece (alguém virou o Monarca) entra, não pisca: é a mudança
+     que a mesa precisa notar. Só na chegada; trocar a quantidade não remonta. */
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+.cmdMesa__selo,
+.cmdMesa__comandante {
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-pilula);
+  background: rgb(10 10 16 / 0.78);
+  color: var(--mod-texto);
+  font-family: var(--mod-fonte);
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+}
+
+.cmdMesa__selo {
+  cursor: default;
+}
+
+.cmdMesa__nome {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmdMesa__icone {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  font-size: 11px;
+  line-height: 12px;
+  text-align: center;
+  color: var(--mod-texto-apoio);
+}
+
+/* Cada estado com a sua tinta, só no ícone: a pílula continua a mesma. O
+   Monarca leva o ouro da coroa; a vez usa o ouro em pílula CHEIA, e a coroa é
+   só traço, então as duas não se confundem. */
+.cmdMesa__selo--monarca .cmdMesa__icone {
+  color: var(--mod-brasa-ouro);
+}
+
+.cmdMesa__selo--iniciativa .cmdMesa__icone {
+  color: var(--mod-brasa-ambar);
+}
+
+.cmdMesa__selo--bencao .cmdMesa__icone {
+  color: var(--mod-mana-w);
+}
+
+.cmdMesa__selo--monarca,
+.cmdMesa__selo--iniciativa {
+  color: var(--mod-texto-forte);
+}
+
+/* --- Comandante --------------------------------------------------------- */
+
+.cmdMesa__comandante {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  padding-left: 2px;
+  cursor: pointer;
+  transition:
+    transform var(--mod-dur-press) var(--mod-ease-out),
+    background-color var(--mod-dur-hover) ease;
+}
+
+.cmdMesa__comandante:disabled {
+  cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cmdMesa__comandante:not(:disabled):hover {
+    background-color: rgb(28 28 38 / 0.9);
+  }
+}
+
+.cmdMesa__comandante:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.cmdMesa__comandante:focus-visible {
+  outline: 2px solid var(--mod-ciano-texto);
+  outline-offset: 2px;
+}
+
+/* O comandante conjurável agora: o verde de "dá para jogar" da mesa toda. */
+.cmdMesa__comandante--acesa {
+  border-color: var(--mesa-jogavel);
+  background-color: rgb(16 40 20 / 0.88);
+  box-shadow:
+    0 2px 8px rgb(0 0 0 / 0.35),
+    0 0 10px var(--mesa-jogavel-brilho);
+}
+
+/* Arte recortada em círculo; a coroa de comandante fica embaixo e aparece
+   enquanto a arte não chega (ou se ela não existir). */
+.cmdMesa__arte {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+  color: var(--mod-texto-apoio);
+  font-size: 10px;
+}
+
+.cmdMesa__arte img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* CR 903.8 — o imposto, no peso do número de dano: é custo a pagar agora. */
+.cmdMesa__imposto {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-brasa-ambar);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmdMesa__item {
+    @starting-style {
+      transform: none;
+    }
+  }
+}
+
+html[data-movimento='reduzido'] .cmdMesa__item {
+  @starting-style {
+    transform: none;
+  }
+}

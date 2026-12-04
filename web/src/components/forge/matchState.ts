@@ -27,6 +27,7 @@
 
 import type { CardView, Defender, GameView, ObjectId, PlayerId } from '../../types/protocol'
 import type { MatchState, Seat } from './types'
+import { lerZonaDeComando, mesmosSelos } from './zonaDeComando.ts'
 
 /** Índice `id -> carta`. O `GameView.cards` é lista; quase todo consumo é lookup. */
 export function indexCards(cards: readonly CardView[]): Record<ObjectId, CardView> {
@@ -237,6 +238,8 @@ function sameSeat(a: Seat, b: Seat): boolean {
     a.graveyardCount === b.graveyardCount &&
     a.exileCount === b.exileCount &&
     a.commandCount === b.commandCount &&
+    a.comandantesNoComando === b.comandantesNoComando &&
+    mesmosSelos(a.selosDeComando, b.selosDeComando) &&
     sameManaPool(a.manaPool, b.manaPool) &&
     a.battlefield === b.battlefield &&
     a.hand === b.hand &&
@@ -379,6 +382,9 @@ export function buildMatchState(
     const id = player.id
     const battlefield = stableList(`${id}:battlefield`, battlefieldOf(view, id, stableById))
     const hand = stableList(`${id}:hand`, resolve(view.hands[id], stableById))
+    // A zona de comando do Forge mistura carta e efeito (Monarca, emblemas...):
+    // só carta conta, e o efeito que importa à mesa vira selo.
+    const comando = lerZonaDeComando(resolve(view.command[id], stableById))
     const built: Seat = {
       id,
       name: player.name,
@@ -392,7 +398,9 @@ export function buildMatchState(
       libraryCount: player.libraryCount,
       graveyardCount: player.graveyardCount,
       exileCount: player.exileCount,
-      commandCount: view.command[id]?.length ?? 0,
+      commandCount: comando.cartas,
+      comandantesNoComando: stableList(`${id}:command`, comando.comandantes),
+      selosDeComando: comando.selos,
       manaPool: [
         player.manaPool.colored[0],
         player.manaPool.colored[1],

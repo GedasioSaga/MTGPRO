@@ -928,11 +928,65 @@ export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
   },
 }
 
+// --- Mesa com zona de comando ------------------------------------------------
+// A ponte manda a zona de comando do Forge inteira, e lá ficam também as
+// cartas de efeito: Monarca, Iniciativa (com a masmorra Undercity), Bênção da
+// Cidade, emblemas e efeitos internos como "Keyword Effects" — todas sem tipo
+// (`typeLine` ""). Esta mesa tem um de cada, mais comandantes com e sem
+// imposto, para conferir os selos e a contagem (`zonaDeComando.ts`).
+// Declarada depois das outras mesas para não mudar os ids delas.
+
+const krenkoNoComando = card({
+  name: 'Krenko, Mob Boss', controller: LOCAL, zone: 'Command', isCommander: true, commanderTax: 4,
+  manaCost: '{2}{R}{R}', manaValue: 4, colors: R, typeLine: 'Legendary Creature — Goblin Warrior',
+  power: 3, toughness: 3, basePower: 3, baseToughness: 3, setCode: 'M13', rarity: 'rare',
+  oracleText: '{T}: Create X 1/1 red Goblin creature tokens, where X is the number of Goblins you control.',
+})
+const ghaltaNoComando = card({
+  name: 'Ghalta, Primal Hunger', controller: GOSFORD, zone: 'Command', isCommander: true, commanderTax: 2,
+  manaCost: '{10}{G}{G}', manaValue: 12, colors: G, typeLine: 'Legendary Creature — Elder Dinosaur',
+  power: 12, toughness: 12, basePower: 12, baseToughness: 12, keywords: ['Trample'], setCode: 'RIX', rarity: 'rare',
+})
+const atraxaNoComando = card({
+  name: "Atraxa, Praetors' Voice", controller: IVAN, zone: 'Command', isCommander: true, commanderTax: 0,
+  manaCost: '{G}{W}{U}{B}', manaValue: 4, colors: G | U | B, typeLine: 'Legendary Creature — Phyrexian Angel Horror',
+  power: 4, toughness: 4, basePower: 4, baseToughness: 4, setCode: 'C16', rarity: 'mythic',
+})
+/** Carta de efeito como a ponte manda: sem tipo, na zona de comando. */
+function efeitoNoComando(name: string, controller: PlayerId): CardView {
+  return card({ name, controller, zone: 'Command', typeLine: '' })
+}
+const comandoLocal = [krenkoNoComando, efeitoNoComando('The Monarch', LOCAL), efeitoNoComando('Keyword Effects', LOCAL)]
+const comandoGosford = [
+  ghaltaNoComando,
+  efeitoNoComando('The Initiative', GOSFORD),
+  card({ name: 'Undercity', controller: GOSFORD, zone: 'Command', typeLine: 'Dungeon — Undercity', isToken: true }),
+  efeitoNoComando("City's Blessing", GOSFORD),
+]
+const comandoIvan = [
+  atraxaNoComando,
+  efeitoNoComando('Emblem — Ajani, Adversary of Tyrants', IVAN),
+  efeitoNoComando('Emblem — Ajani, Adversary of Tyrants', IVAN),
+  efeitoNoComando('Emblem — Elspeth, Knight-Errant', IVAN),
+  efeitoNoComando("Teferi's Protection's Effect", IVAN),
+]
+
+/** A mesa de quatro com a zona de comando povoada (`?fixture=forgeComando`). */
+export const FIXTURE_FORGE_COMANDO: GameView = {
+  ...FIXTURE_FORGE_4P,
+  players: FIXTURE_FORGE_4P.players.map((p) =>
+    p.id === LOCAL ? { ...p, commanderDamage: [[ghaltaNoComando.id, 16]] } : p,
+  ),
+  cards: [...FIXTURE_FORGE_4P.cards, ...comandoLocal, ...comandoGosford, ...comandoIvan],
+  command: [ids(comandoLocal), ids(comandoGosford), ids(comandoIvan), []],
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
   forge4p: FIXTURE_FORGE_4P,
   forgeAnexos: FIXTURE_FORGE_ANEXOS,
+  forgeComando: FIXTURE_FORGE_COMANDO,
   escolhaOrc: FIXTURE_FORGE_ESCOLHAS,
   escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,
