@@ -137,6 +137,11 @@ test('forge-res: res mínima com o zip, sem cardnames nem pastas de fora, mais M
   assert.equal(manifesto.blobs['editions/Alpha.txt'], git(forge, 'rev-parse', 'HEAD:forge-gui/res/editions/Alpha.txt'))
   assert.equal(manifesto.subarvores['.'], git(forge, 'rev-parse', 'HEAD:forge-gui/res'))
   assert.equal(manifesto.subarvores['cardsfolder/a'], git(forge, 'rev-parse', 'HEAD:forge-gui/res/cardsfolder/a'))
+  // O ls-tree -t também lista as árvores-mãe (forge-gui, forge-gui/res): não são caminhos da res.
+  const pastasDaRes = ['cardsfolder', 'languages', ...recursos.PASTAS_DA_RES]
+  for (const chave of Object.keys(manifesto.subarvores)) {
+    assert.ok(chave === '.' || pastasDaRes.includes(chave.split('/')[0]), `subárvore fora da res: ${chave}`)
+  }
   assert.equal(manifesto.blobs['skins/default/fundo.png'], undefined)
   assert.equal(manifesto.blobs['languages/cardnames-pt-BR.txt'], undefined)
 })

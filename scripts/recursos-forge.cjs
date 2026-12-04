@@ -237,7 +237,9 @@ function manifestoDaRes(forge, commit) {
   for (const linha of saida.split('\0').filter(Boolean)) {
     const [info, caminho] = linha.split('\t')
     const [, tipo, sha] = info.split(' ')
-    const rel = caminho.replace(/^forge-gui\/res\//, '')
+    // O -t lista também as árvores-mãe (forge-gui, forge-gui/res), que não são caminhos da res.
+    if (!caminho.startsWith('forge-gui/res/')) continue
+    const rel = caminho.slice('forge-gui/res/'.length)
     if (tipo === 'tree') subarvores[rel] = sha
     else if (tipo === 'blob' && vaiNoPacote(rel)) blobs[rel] = sha
   }
