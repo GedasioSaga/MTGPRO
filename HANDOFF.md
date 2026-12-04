@@ -6,6 +6,77 @@
 
 ---
 
+## Sessão 03-04/12/2026 — varredura e consertos autônomos (LEIA ESTA PRIMEIRO)
+
+### Objetivo
+O usuário pediu para procurar bugs, efeitos faltando e otimização com sub-agentes em paralelo, com foco na demora para abrir a mesa e carregar cartas. Depois deixou o resto comigo ("a partir de agora é com você"). Combinado na conversa: posso corrigir, fazer commit e instalar no PC dele. Publicar versão no GitHub (repo público) fica como rascunho, esperando o ok dele.
+
+### Estado atual
+- **App publicado:** v0.2.2 (https://github.com/GedasioSaga/MTGPRO/releases/tag/v0.2.2), instalado em `%LOCALAPPDATA%\MTGPRO`. A 0.2.1 atualizou sozinha para a 0.2.2: o updater funciona.
+- **Consertos de 03/12 já em `jogabilidade-forge`:** `a0da9af` (o jar do Forge perdia o prefixo `\\?\` que o `java -jar` não abre; era a "tela preta") e `e5c07ed` (a guarda de chave privada do `publicar-versao.cjs` achava o próprio script).
+- **Relatórios da varredura:**
+  - `docs/varredura-2026-12-03.md`: 12 confirmados e 11 sem refutação;
+  - `scratchpad/achados-varredura.json` (V1 a V23);
+  - `scratchpad/achados-extras.json`: imagens, fila de animação, JVM reserva, convocar, SQLite;
+  - `scratchpad/decks-scan/lista-completa.txt`: cartas dos 25 decks contra o Forge.
+- **Leva 1 (workflow `wf_fc723355-999`), 3 worktrees em branches próprias:**
+  - **`C:\dev\jm-web` (`varredura/web`), 10 commits:**
+    - as mãos iniciais não seguram mais a pergunta do mulligan (de 9-16 s para cerca de 50 ms);
+    - imagem de carta de duas faces;
+    - uma imagem por carta, com prioridade na mão e no campo;
+    - pré-carga das imagens da mão e dos comandantes;
+    - aviso "carregando o Forge";
+    - assento local vindo do lobby;
+    - guarda do auto yields;
+    - corrida na importação do editor;
+    - testes do isServerFrame;
+    - demo offline.
+  - **`C:\dev\jm-rust` (`varredura/rust`), 4 commits:**
+    - resposta atrasada depois do fim da partida;
+    - pool SQLite só-leitura;
+    - campo erro da rodada do Laboratório;
+    - teste do braço Concede.
+  - **`C:\dev\jm-java` (`varredura/java`), 4 commits:**
+    - voltas do resumo do Laboratório;
+    - recusa do Forge vira notice;
+    - resposta que não se perde;
+    - convocar e improvisar.
+
+### Próximos passos
+1. Suítes completas das 3 branches, uma por vez (log em `scratchpad/suites-onda1.log`). Se passarem, merge das 3 em `jogabilidade-forge`.
+2. **Leva 2:**
+   - **Rust:** JVM reserva (RESERVA-JVM em achados-extras.json) e o lookup do servidor casar a face de trás (parte que faltou do IMG-DUPLA).
+   - **Java + web, um dono só:** V7 (turno de saída: a ponte não grava `landsByTurn` de quem perdeu, `ColetorDeResumo.java:138`).
+3. **Leva 3, efeitos que atravessam ponte, servidor e web (um dono por vez):**
+   - fase (phased out);
+   - Monarca, Iniciativa e masmorra;
+   - comandante e imposto na mesa;
+   - maldição em jogador;
+   - dono diferente do controlador;
+   - segunda face e transformada;
+   - contadores de jogador;
+   - nomear carta com busca;
+   - tutor com imagem;
+   - revelar;
+   - pilhas do Fact or Fiction;
+   - gatilho modal.
+4. Build 0.2.3, instalar no PC do usuário e testar no app pela porta de depuração 9222 (`scratchpad/cdp.js`, `foto.js`, `perf-medicao/`). Rascunho no GitHub; publicar só com o ok dele.
+5. **Decisão do usuário pendente:** limitar a fila de animação também no meio da partida (os turnos dos oponentes animam em 1x).
+6. **Não mexer:** `tools/forge-ponte/README.md` e `forge-patches/`, do trabalho da IA das 6 cartas (E7). Toxic Deluge e Nesting Grounds foram editados só no clone do Forge, sem patch salvo.
+
+### Critério de pronto
+- As suítes passam: web `node --test` em `src/**/*.test.ts` com `tsc` 0, `cargo test -p mtg-server -p mtg-db`, `clippy -D warnings` e `mvn package`.
+- No app instalado: clique em "Iniciar mesa de 4" até "Ficar com esta mão?" em menos de 10 s com a máquina livre (hoje a mediana é 24 s).
+- Carta de duas faces com imagem.
+- Whir of Invention deixa virar artefato.
+
+### Evidência
+- Medição antes do conserto, no app 0.2.2 (`scratchpad/perf-medicao`): 24,1 s de mediana até a pergunta. A pergunta chegava em 8,6 s e a web a segurava por mais 12,5 s.
+- Forge sem a fila: `ate_ready_ms` 6,1 s com a máquina ociosa e 14 s no app.
+- Lookup do servidor devolve "Brazen Borrower // Petty Theft" para o pedido "Brazen Borrower" (curl em 03/12).
+
+---
+
 ## Sessão 12/10/2026, madrugada e manhã — LEIA ESTA PRIMEIRO
 
 ### Objetivo
