@@ -25,9 +25,10 @@ import { useMovimentoReduzido } from '../../../design/moderno'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
 import type { EstadoNaMesa } from '../estadoNaMesa'
 import { soltarFocoDe } from '../focusStore'
+import { textoDosAtacantes, type DefensorEscolhido } from '../input/modoCombate'
 import { DURACAO_MESA_S, EASE_MESA, transformDaVaga } from '../movimentoMesa'
 import { seloDaIndisponivel } from '../panels/perguntasRicas'
-import { CardFace } from './CardFace'
+import { CardFace, IconeEspadas } from './CardFace'
 import { MenuDeDesempate } from './MenuDeDesempate'
 import { desenhaPalavrasChave } from './trilhoDePalavras'
 import type { PlacedCard } from '../types'
@@ -74,6 +75,12 @@ export interface CardPanelProps {
   nomeDoDono?: string
   /** Em fase, ou maldição presa a um jogador (`estadoNaMesa.ts`): selo na carta e dica. */
   estado?: EstadoNaMesa | null
+  /**
+   * Planeswalker/batalha escolhido como defensor no modo de ataque
+   * (`modoCombate.ts`, `estadoDoDefensor`): o contorno sai do verde para o
+   * laranja da seta, com o selo de quantos atacam. `undefined` fora disso.
+   */
+  defensorEscolhido?: DefensorEscolhido
 }
 
 /** Fecho que não fecha nada: o padrão quando o dono não passa `onFecharPicker`. */
@@ -101,6 +108,7 @@ function CardPanelComponent({
   indisponivel,
   nomeDoDono,
   estado = null,
+  defensorEscolhido,
 }: CardPanelProps): ReactElement {
   // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
   const reduceMotion = useMovimentoReduzido()
@@ -212,7 +220,12 @@ function CardPanelComponent({
         card={card}
         size="board"
         style={cardStyle}
-        className={clsx('forgePlayCardFace', playable && 'forgePlayable')}
+        className={clsx(
+          'forgePlayCardFace',
+          playable && 'forgePlayable',
+          defensorEscolhido !== undefined && 'forgeCardFace--defensor',
+          defensorEscolhido?.corrente === true && 'forgeCardFace--defensorCorrente',
+        )}
         interactive={playable}
         onSelect={playable ? handleSelect : undefined}
         anexoDe={hospedeiro?.name ?? undefined}
@@ -229,6 +242,16 @@ function CardPanelComponent({
         // tempo, com a mesma informação duplicada em dois lugares.
         detailOnHover={false}
       />
+      {defensorEscolhido !== undefined && defensorEscolhido.atacantes > 0 ? (
+        <span
+          className="forge-seloAtaque forgePlaySlot__seloAtaque"
+          role="img"
+          aria-label={textoDosAtacantes(defensorEscolhido.atacantes, card.name ?? 'esta carta')}
+        >
+          <IconeEspadas />
+          {defensorEscolhido.atacantes}
+        </span>
+      ) : null}
       {stackSize > 1 && stackIndex === 0 ? (
         <span
           className="forgePlayGroupBadge"
@@ -312,6 +335,9 @@ function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps
     // Por valor: o objeto é novo a cada render de `PlayArea`.
     anterior.estado?.descricao === proximo.estado?.descricao &&
     anterior.estado?.rotulo === proximo.estado?.rotulo &&
+    // Por valor: o mapa de defensores é refeito a cada clique do ataque.
+    anterior.defensorEscolhido?.atacantes === proximo.defensorEscolhido?.atacantes &&
+    anterior.defensorEscolhido?.corrente === proximo.defensorEscolhido?.corrente &&
     anterior.onCardChoice === proximo.onCardChoice &&
     anterior.onFocus === proximo.onFocus &&
     anterior.onFecharPicker === proximo.onFecharPicker

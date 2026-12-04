@@ -356,6 +356,30 @@
 }
 
 /*
+ * Planeswalker/batalha escolhido como defensor no ataque — o gêmeo do retrato
+ * escolhido (`field.css`, `.forge-field__avatar--defensor`): laranja da seta,
+ * contorno mais grosso e parado; o brilho só no corrente.
+ */
+.forgePlayable.forgeCardFace--defensor::after {
+  box-shadow: 0 0 0 max(3px, calc(var(--cw) * 0.022)) var(--mesa-ataque, #e2761b);
+  opacity: 1;
+  animation: none;
+}
+
+.forgePlayable.forgeCardFace--defensorCorrente::after {
+  box-shadow:
+    0 0 0 max(3px, calc(var(--cw) * 0.022)) var(--mesa-ataque, #e2761b),
+    0 0 calc(var(--cw) * 0.16) var(--mesa-ataque-brilho, rgb(226 118 27 / 0.6));
+}
+
+/* O selo de atacantes no canto de cima à direita da vaga, meio para fora,
+   como a marca de combate (um defensor nunca tem marca de combate). */
+.forgePlaySlot__seloAtaque {
+  top: -6px;
+  right: -6px;
+}
+
+/*
  * Marca de combate: escudo azul em quem bloqueia, espadas laranja em quem
  * ataca — as mesmas cores das setas (`TargetArrows.tsx`, `TONE_COLOR`).
  * Mora na raiz, fora de `__tilt`, então não gira com a carta: o ícone fica de

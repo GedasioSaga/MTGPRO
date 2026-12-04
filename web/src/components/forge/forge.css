@@ -34,6 +34,13 @@
   /* "Dá para clicar aqui": o verde que a mesa sempre usou para jogável. */
   --mesa-jogavel: #6be36b;
   --mesa-jogavel-brilho: rgb(107 227 107 / 0.55);
+  /* "Vai atacar este": o laranja da seta de ataque (`TargetArrows.tsx`,
+     `TONE_COLOR.attack`) e da marca de espadas (`play.css`). O defensor
+     escolhido usa a cor da seta que chega nele, não o verde de "dá para
+     clicar". A tinta escura passa contraste AA no laranja; o branco não. */
+  --mesa-ataque: #e2761b;
+  --mesa-ataque-brilho: rgb(226 118 27 / 0.6);
+  --mesa-tinta-sobre-ataque: #1f0f02;
   /* Popover pequeno (menu de desempate, menu do dock): opaco o bastante para
      ler por cima de carta, sem desfoque. */
   --mesa-popover: rgb(16 17 24 / 0.97);
@@ -84,6 +91,67 @@
   text-transform: uppercase;
   letter-spacing: 0.1em;
   font-weight: 600;
+}
+
+/*
+ * Selo "⚔ N" do defensor escolhido no ataque: quantas criaturas vão nele.
+ * O mesmo no retrato (`field.css`) e no planeswalker/batalha (`play.css`);
+ * cada um só diz ONDE ele monta. Entra com opacidade e uma escala curta —
+ * nada de cor animada (regra da mesa).
+ */
+.forge-seloAtaque {
+  position: absolute;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 6px 0 4px;
+  border-radius: 999px;
+  background: var(--mesa-ataque);
+  color: var(--mesa-tinta-sobre-ataque);
+  font-family: var(--mod-fonte);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow:
+    0 0 0 2px rgb(8 8 13 / 0.86),
+    0 2px 6px rgb(0 0 0 / 0.5);
+  pointer-events: none;
+  transition:
+    opacity var(--mod-dur-mesa) var(--mod-ease-out),
+    transform var(--mod-dur-mesa) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+.forge-seloAtaque svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Movimento reduzido: o selo só aparece, sem crescer. */
+@media (prefers-reduced-motion: reduce) {
+  .forge-seloAtaque {
+    transition: opacity var(--mod-dur-mesa) ease;
+
+    @starting-style {
+      transform: none;
+    }
+  }
+}
+
+html[data-movimento='reduzido'] .forge-seloAtaque {
+  transition: opacity var(--mod-dur-mesa) ease;
+
+  @starting-style {
+    transform: none;
+  }
 }
 
 /* Rolagem interna dos painéis (log, pilha, prompt, detalhe): fina e quase

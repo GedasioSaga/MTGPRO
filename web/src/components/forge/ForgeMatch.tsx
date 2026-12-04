@@ -79,6 +79,7 @@ import {
   clicarAtaque,
   clicarAtaqueEmPilha,
   clicarBloqueio,
+  defensoresEscolhidos,
   defensoresLegais,
   paresAtaque,
   paresBloqueio,
@@ -1089,6 +1090,17 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
     )
   }, [modoCombate, modoAlvo])
 
+  /**
+   * No ataque, o defensor corrente e quem já recebe atacante saem do verde de
+   * "dá para atacar" para o laranja da seta (relato de 04/12/2026: os dois
+   * retratos no mesmo verde, o escolhido indistinguível). Retrato e
+   * planeswalker/batalha separados, cada um para quem os desenha.
+   */
+  const escolhidosNoAtaque = useMemo(
+    () => defensoresEscolhidos(modoCombate !== null && modoCombate.tipo === 'ataque' ? modoCombate.modo : null),
+    [modoCombate],
+  )
+
   // OFF/MOUSEOVER/ON — puramente local, não é preferência do Forge real
   // (`FPref.UI_TARGETING_OVERLAY`) porque não há onde persistir isso ainda.
   const [targetingArcs, setTargetingArcs] = useState<TargetingArcsState>('off')
@@ -1542,6 +1554,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
           onOpenZone={(zone) => abrirZona(seat, zone)}
           zonasAcesas={zonasComAcao(match.view, seat, linksDaPergunta)}
           alvoAceso={assentosAcesos.has(seat)}
+          defensorEscolhido={escolhidosNoAtaque.jogadores.get(seat)}
           onEscolherJogador={() => handlePlayerChoice(seat)}
           nomeDoAssento={nomeDoAssento}
         >
@@ -1562,6 +1575,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
                 marcas={marcas}
                 indisponiveis={indisponiveis}
                 nomesDosAssentos={nomesDosAssentos}
+                defensoresEscolhidos={escolhidosNoAtaque.cartas}
               />
             )}
           </AutoSize>

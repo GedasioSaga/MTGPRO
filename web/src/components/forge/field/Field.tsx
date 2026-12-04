@@ -21,6 +21,8 @@ import type { Seat } from '../types'
 import type { Step } from '../../../types/protocol'
 import { status } from '../../../design/tokens'
 import { cssVars } from '../../board/boardVisuals'
+import { textoDosAtacantes, type DefensorEscolhido } from '../input/modoCombate'
+import { IconeEspadas } from '../play/CardFace'
 import { CantoDoCampo, useCantoReservado } from '../play/cantoDoCampo'
 import { portraitFor } from './avatarIdentity'
 import { useAnimatedLife, useLifeFlash } from './lifeMotion'
@@ -64,6 +66,12 @@ export interface FieldProps {
    * criaturas e deixa o jogador sem caminho para mirar a cara de alguém.
    */
   alvoAceso?: boolean
+  /**
+   * No modo de ataque, este jogador é o defensor corrente ou já recebe
+   * atacante (`modoCombate.ts`, `estadoDoDefensor`): o retrato sai do verde
+   * de "dá para atacar" para o laranja da seta, com o selo de quantos vão nele.
+   */
+  defensorEscolhido?: DefensorEscolhido
   /** Clique no avatar. Só faz sentido enquanto se escolhe alvo. */
   onEscolherJogador?: () => void
   /** Nome de um assento pelo id — para os selos de dano de comandante dizerem de quem é o comandante. */
@@ -97,6 +105,7 @@ export const Field = memo(function Field({
   onOpenZone,
   zonasAcesas,
   alvoAceso = false,
+  defensorEscolhido,
   onEscolherJogador,
   nomeDoAssento = nomeDoAssentoPadrao,
   children,
@@ -140,7 +149,12 @@ export const Field = memo(function Field({
             de combate no jogador, `data-player-id` para feitiço/habilidade que mira o
             jogador. Os dois na mesma célula porque são o mesmo "cabeçalho do assento". */}
         <div
-          className={clsx('forge-field__avatar', alvoAceso && 'forgePlayable')}
+          className={clsx(
+            'forge-field__avatar',
+            alvoAceso && 'forgePlayable',
+            defensorEscolhido !== undefined && 'forge-field__avatar--defensor',
+            defensorEscolhido?.corrente === true && 'forge-field__avatar--corrente',
+          )}
           data-player-portrait={seat.id}
           data-player-id={seat.id}
           style={{ height: `${FIELD.AVATAR_H * 100}%` }}
@@ -148,6 +162,9 @@ export const Field = memo(function Field({
           // todo prometeria uma ação que não existe fora do modo de alvo.
           role={alvoAceso ? 'button' : undefined}
           tabIndex={alvoAceso ? 0 : undefined}
+          // O defensor corrente é o "item atual" do conjunto de defensores:
+          // o leitor de tela anuncia para quem vão as próximas criaturas.
+          aria-current={alvoAceso && defensorEscolhido?.corrente === true ? 'true' : undefined}
           onClick={alvoAceso ? onEscolherJogador : undefined}
           onKeyDown={
             alvoAceso
@@ -186,6 +203,17 @@ export const Field = memo(function Field({
               </button>
             )}
           </div>
+          {defensorEscolhido !== undefined && defensorEscolhido.atacantes > 0 ? (
+            <span
+              className="forge-seloAtaque forge-field__seloAtaque"
+              role="img"
+              aria-label={textoDosAtacantes(defensorEscolhido.atacantes, seat.name)}
+              title={textoDosAtacantes(defensorEscolhido.atacantes, seat.name)}
+            >
+              <IconeEspadas />
+              {defensorEscolhido.atacantes}
+            </span>
+          ) : null}
           {trocandoRetrato ? (
             <JanelaDeRetrato chave={chaveDoRetrato} contexto="mesa" onFechar={() => setTrocandoRetrato(false)} />
           ) : null}

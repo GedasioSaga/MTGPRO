@@ -394,7 +394,9 @@ function IconeEscudo(): ReactElement {
   )
 }
 
-function IconeEspadas(): ReactElement {
+// Exportado: o selo de atacantes do defensor escolhido (retrato e
+// planeswalker) usa o mesmo desenho da marca de quem ataca.
+export function IconeEspadas(): ReactElement {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5" />

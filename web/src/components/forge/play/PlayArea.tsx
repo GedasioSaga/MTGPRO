@@ -12,6 +12,7 @@ import clsx from 'clsx'
 import type { CardView, ChoiceOption, ObjectId, PlayerId } from '../../../types/protocol'
 import { nomeDoSeloDeDono } from '../../card/donoDaCarta'
 import { estadoNaMesa } from '../estadoNaMesa'
+import type { DefensorEscolhido } from '../input/modoCombate'
 import type { CardGrouping, PlacedCard } from '../types'
 import { CardPanel, CartaEscondidaNaPilha } from './CardPanel'
 import { CantoDoCampo } from './cantoDoCampo'
@@ -51,6 +52,8 @@ export interface PlayAreaProps {
   /** Nome de cada assento, para o selo de dono da carta que outro controla
    *  (`card/donoDaCarta.ts`). Estável entre quadros em `ForgeMatch.tsx`. */
   nomesDosAssentos?: ReadonlyMap<PlayerId, string>
+  /** Planeswalkers/batalhas escolhidos como defensor no ataque (`modoCombate.ts`, `defensoresEscolhidos`). */
+  defensoresEscolhidos?: ReadonlyMap<ObjectId, DefensorEscolhido>
 }
 
 /**
@@ -80,6 +83,7 @@ export const PlayArea = memo(function PlayArea({
   marcas,
   indisponiveis,
   nomesDosAssentos,
+  defensoresEscolhidos,
 }: PlayAreaProps): ReactElement {
   // O canto do comandante e dos selos (`Field.tsx`): nenhuma carta debaixo dele.
   const canto = useContext(CantoDoCampo)
@@ -124,6 +128,7 @@ export const PlayArea = memo(function PlayArea({
               indisponivel={indisponiveis?.get(placed.card.id)}
               nomeDoDono={nomeDoSeloDeDono(placed.card, nomesDosAssentos)}
               estado={estadoNaMesa(placed.card, nomesDosAssentos)}
+              defensorEscolhido={defensoresEscolhidos?.get(placed.card.id)}
             />
           ))}
         </AnimatePresence>

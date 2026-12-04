@@ -10,7 +10,9 @@ import {
   clicarAtaque,
   clicarAtaqueEmPilha,
   clicarBloqueio,
+  defensoresEscolhidos,
   defensoresLegais,
+  estadoDoDefensor,
   estaAcesoAtaque,
   estaAcesoBloqueio,
   paresAtaque,
@@ -128,6 +130,92 @@ test('acaoDeCliqueAtaque e estaAcesoAtaque concordam com o que clicarAtaque faz'
 
   modo = clicarAtaque(modo, carta(100))
   assert.deepEqual(acaoDeCliqueAtaque(modo, carta(100)), { tipo: 'desfaz' })
+})
+
+// ---------------------------------------------------------------------------
+// estadoDoDefensor — o que o retrato (ou o planeswalker) mostra no ataque
+// ---------------------------------------------------------------------------
+
+test('o defensor que recebe o atacante sai do verde de atacavel', () => {
+  // O relato (04/12/2026): dois retratos com o MESMO contorno verde de "pode
+  // atacar", e o escolhido nao se distinguia — so a seta laranja dizia quem.
+  let modo = abrirAtaque(0, [100, 101], [{ Player: 1 }, { Player: 2 }])
+  modo = clicarAtaque(modo, jogador(2))
+  modo = clicarAtaque(modo, carta(100))
+
+  assert.deepEqual(estadoDoDefensor(modo, jogador(2)), { tipo: 'escolhido', atacantes: 1, corrente: true })
+  assert.deepEqual(estadoDoDefensor(modo, jogador(1)), { tipo: 'atacavel' })
+})
+
+test('clicar no retrato ja o destaca, antes de qualquer criatura ir nele', () => {
+  // "Quando eu seleciono alguem para atacar deveria ficar de outra cor": o
+  // clique no retrato troca o defensor corrente, e isso precisa aparecer na
+  // hora, nao so depois da primeira criatura.
+  let modo = abrirAtaque(0, [100], [{ Player: 1 }, { Player: 2 }])
+  assert.deepEqual(estadoDoDefensor(modo, jogador(1)), { tipo: 'escolhido', atacantes: 0, corrente: true }, 'o primeiro ja nasce corrente')
+  assert.deepEqual(estadoDoDefensor(modo, jogador(2)), { tipo: 'atacavel' })
+
+  modo = clicarAtaque(modo, jogador(2))
+  assert.deepEqual(estadoDoDefensor(modo, jogador(2)), { tipo: 'escolhido', atacantes: 0, corrente: true })
+  assert.deepEqual(estadoDoDefensor(modo, jogador(1)), { tipo: 'atacavel' }, 'o anterior, sem atacante, volta ao verde')
+})
+
+test('defensor com atacantes continua escolhido quando o corrente muda, com a contagem certa', () => {
+  let modo = abrirAtaque(0, [100, 101, 102], [{ Player: 1 }, { Player: 2 }])
+  modo = clicarAtaque(modo, carta(100))
+  modo = clicarAtaque(modo, carta(101))
+  modo = clicarAtaque(modo, jogador(2))
+
+  assert.deepEqual(estadoDoDefensor(modo, jogador(1)), { tipo: 'escolhido', atacantes: 2, corrente: false })
+  assert.deepEqual(estadoDoDefensor(modo, jogador(2)), { tipo: 'escolhido', atacantes: 0, corrente: true })
+
+  // Reatribuir uma criatura tira a contagem de um e poe no outro.
+  modo = clicarAtaque(modo, carta(101))
+  assert.deepEqual(estadoDoDefensor(modo, jogador(1)), { tipo: 'escolhido', atacantes: 1, corrente: false })
+  assert.deepEqual(estadoDoDefensor(modo, jogador(2)), { tipo: 'escolhido', atacantes: 1, corrente: true })
+
+  // Desfazer a ultima criatura de um defensor que nao e o corrente devolve ele ao verde.
+  modo = clicarAtaque(modo, jogador(1))
+  modo = clicarAtaque(modo, carta(100))
+  modo = clicarAtaque(modo, jogador(2))
+  assert.deepEqual(estadoDoDefensor(modo, jogador(1)), { tipo: 'atacavel' })
+})
+
+test('planeswalker e batalha escolhidos tambem saem do verde', () => {
+  let modo = abrirAtaque(0, [100, 101], [{ Player: 1 }, { Planeswalker: 500 }, { Battle: 600 }])
+  modo = clicarAtaque(modo, carta(500))
+  modo = clicarAtaque(modo, carta(100))
+  modo = clicarAtaque(modo, carta(600))
+  modo = clicarAtaque(modo, carta(101))
+
+  assert.deepEqual(estadoDoDefensor(modo, carta(500)), { tipo: 'escolhido', atacantes: 1, corrente: false })
+  assert.deepEqual(estadoDoDefensor(modo, carta(600)), { tipo: 'escolhido', atacantes: 1, corrente: true })
+  assert.deepEqual(estadoDoDefensor(modo, jogador(1)), { tipo: 'atacavel' })
+})
+
+test('quem nao e defensor nao acende, e sem modo de ataque nada acende', () => {
+  const modo = abrirAtaque(0, [100], [{ Player: 1 }, { Planeswalker: 500 }])
+  assert.deepEqual(estadoDoDefensor(modo, jogador(0)), { tipo: 'nenhum' }, 'o proprio atacante')
+  assert.deepEqual(estadoDoDefensor(modo, carta(100)), { tipo: 'nenhum' }, 'a criatura atacante')
+  assert.deepEqual(estadoDoDefensor(modo, carta(999)), { tipo: 'nenhum' })
+  assert.deepEqual(estadoDoDefensor(null, jogador(1)), { tipo: 'nenhum' })
+  // Mesmo numero, tipo diferente: o jogador 500 nao e o planeswalker 500.
+  assert.deepEqual(estadoDoDefensor(modo, jogador(500)), { tipo: 'nenhum' })
+})
+
+test('defensoresEscolhidos separa jogadores de cartas e deixa de fora os so atacaveis', () => {
+  let modo = abrirAtaque(0, [100], [{ Player: 1 }, { Player: 2 }, { Planeswalker: 500 }])
+  modo = clicarAtaque(modo, carta(500))
+  modo = clicarAtaque(modo, carta(100))
+  modo = clicarAtaque(modo, jogador(2))
+
+  const { jogadores, cartas } = defensoresEscolhidos(modo)
+  assert.deepEqual([...jogadores], [[2, { tipo: 'escolhido', atacantes: 0, corrente: true }]])
+  assert.deepEqual([...cartas], [[500, { tipo: 'escolhido', atacantes: 1, corrente: false }]])
+
+  const vazio = defensoresEscolhidos(null)
+  assert.equal(vazio.jogadores.size, 0)
+  assert.equal(vazio.cartas.size, 0)
 })
 
 // ---------------------------------------------------------------------------

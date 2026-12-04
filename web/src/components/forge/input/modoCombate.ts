@@ -270,6 +270,68 @@ export function paresAtaque(modo: ModoAtaque): [ObjectId, Defender][] {
   return modo.plano.map(([criatura, defensor]) => [criatura, defensor])
 }
 
+/** Defensor que já recebe atacante, ou que é o corrente — sai do verde de "dá para atacar". */
+export interface DefensorEscolhido {
+  readonly tipo: 'escolhido'
+  /** Quantas criaturas do plano atacam este defensor (0 no corrente ainda vazio). */
+  readonly atacantes: number
+  /** É o defensor corrente: a próxima criatura clicada vai nele. */
+  readonly corrente: boolean
+}
+
+/** Como um defensor (retrato do jogador, planeswalker, batalha) aparece no ataque. */
+export type EstadoDoDefensor = { readonly tipo: 'nenhum' } | { readonly tipo: 'atacavel' } | DefensorEscolhido
+
+/**
+ * O estado do defensor `alvo` no modo de ataque.
+ *
+ * O corrente conta como escolhido mesmo sem atacante: clicar no retrato é o
+ * gesto de "vou atacar este", e sem resposta visível na hora o jogador não
+ * sabe para quem a próxima criatura vai (relato de 04/12/2026: os dois
+ * retratos no mesmo verde, o escolhido indistinguível). Quem já recebe
+ * atacante continua escolhido quando o corrente muda para outro — é para lá
+ * que as setas apontam.
+ */
+export function estadoDoDefensor(modo: ModoAtaque | null, alvo: Alvo): EstadoDoDefensor {
+  if (modo === null) return { tipo: 'nenhum' }
+  const defensor = defensorDoAlvo(alvo, modo.defensores)
+  if (defensor === null) return { tipo: 'nenhum' }
+  const atacantes = modo.plano.filter(([, d]) => mesmoDefensor(d, defensor)).length
+  const corrente = modo.defensorCorrente !== null && mesmoDefensor(modo.defensorCorrente, defensor)
+  if (atacantes === 0 && !corrente) return { tipo: 'atacavel' }
+  return { tipo: 'escolhido', atacantes, corrente }
+}
+
+/** Leitura do selo de atacantes do defensor: "2 criaturas atacando Gosford". */
+export function textoDosAtacantes(atacantes: number, defensor: string): string {
+  return `${atacantes} ${atacantes === 1 ? 'criatura atacando' : 'criaturas atacando'} ${defensor}`
+}
+
+/** Os defensores escolhidos agora, separados em retrato (jogador) e carta (planeswalker/batalha). */
+export interface DefensoresEscolhidos {
+  readonly jogadores: ReadonlyMap<PlayerId, DefensorEscolhido>
+  readonly cartas: ReadonlyMap<ObjectId, DefensorEscolhido>
+}
+
+/** `estadoDoDefensor` de cada defensor do modo, só os escolhidos — o que a mesa pinta de laranja. */
+export function defensoresEscolhidos(modo: ModoAtaque | null): DefensoresEscolhidos {
+  const jogadores = new Map<PlayerId, DefensorEscolhido>()
+  const cartas = new Map<ObjectId, DefensorEscolhido>()
+  if (modo === null) return { jogadores, cartas }
+  for (const defensor of modo.defensores) {
+    const jogador = defenderPlayer(defensor)
+    const objeto = defenderObject(defensor)
+    const alvo: Alvo | null =
+      jogador !== null ? { tipo: 'jogador', id: jogador } : objeto !== null ? { tipo: 'carta', id: objeto } : null
+    if (alvo === null) continue
+    const estado = estadoDoDefensor(modo, alvo)
+    if (estado.tipo !== 'escolhido') continue
+    if (alvo.tipo === 'jogador') jogadores.set(alvo.id, estado)
+    else cartas.set(alvo.id, estado)
+  }
+  return { jogadores, cartas }
+}
+
 // ---------------------------------------------------------------------------
 // Bloqueio
 // ---------------------------------------------------------------------------

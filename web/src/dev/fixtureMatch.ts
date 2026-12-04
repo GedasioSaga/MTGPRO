@@ -962,6 +962,17 @@ export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
       })),
     },
   },
+  // Declarar atacantes na mesa de três (`FIXTURE_FORGE_ATAQUE`): o motor manda
+  // planos inteiros, e as aptas são a união dos `objects`. Abre o modo de
+  // ataque; o ataque se monta clicando retrato e criatura, como no jogo.
+  ataqueMontado: pergunta('attack', 'Declarar atacantes', [
+    {
+      index: 0,
+      label: 'Atacar com todas',
+      objects: [goblinSledder.id, skirkMarauder.id, goblinTaskmaster.id, ...goblinTokens.map((c) => c.id)],
+    },
+    { index: 1, label: 'Passar', objects: [] },
+  ]),
 }
 
 // --- Mesa com zona de comando ------------------------------------------------
@@ -1195,9 +1206,41 @@ export const FIXTURE_FORGE_RETRATOS: GameView = {
   command: [[krenkoNoComando.id], [ghaltaNoComando.id], [atraxaNoComando.id], [edgarNoComando.id]],
 }
 
+// --- Ataque por montar ---------------------------------------------------------
+// A mesa de três no passo de declarar atacantes ANTES de qualquer atacante
+// declarado: as criaturas do jogador em pé, e Gosford com um planeswalker, para
+// o defensor que não é retrato também aparecer (`?fixture=ataqueMontado`).
+// Declarada por último para não mudar os ids das outras.
+
+const lilianaDoGosford = card({
+  name: 'Liliana Vess', controller: GOSFORD, manaCost: '{3}{B}{B}', manaValue: 5, colors: B,
+  typeLine: 'Legendary Planeswalker — Liliana', loyalty: 5, setCode: 'M10', rarity: 'mythic',
+  oracleText:
+    '+1: Target player discards a card.\n' +
+    '−2: Search your library for a card, then shuffle and put that card on top.\n' +
+    '−8: Put all creature cards from all graveyards onto the battlefield under your control.',
+})
+
+/** A mesa de três com o ataque ainda por montar (`?fixture=ataqueMontado`). */
+export const FIXTURE_FORGE_ATAQUE: GameView = {
+  ...FIXTURE_FORGE_3P,
+  // Ninguém atacando ainda: o ataque é o jogador que monta.
+  cards: [
+    ...FIXTURE_FORGE_3P.cards.map((c) => (c.attacking === null ? c : { ...c, tapped: false, attacking: null })),
+    lilianaDoGosford,
+  ],
+  battlefield: FIXTURE_FORGE_3P.battlefield.map((campo, assento) =>
+    assento === GOSFORD ? [...campo, lilianaDoGosford.id] : campo,
+  ),
+  stack: [],
+  prompt: 'Declarar atacantes',
+  logTail: ['Turn 11 (Player)', 'Player played Mountain (12)'],
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
+  ataqueMontado: FIXTURE_FORGE_ATAQUE,
   forge4p: FIXTURE_FORGE_4P,
   forgeAnexos: FIXTURE_FORGE_ANEXOS,
   forgeComando: FIXTURE_FORGE_COMANDO,
