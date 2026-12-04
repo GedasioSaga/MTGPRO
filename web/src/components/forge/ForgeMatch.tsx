@@ -47,6 +47,7 @@ import type { DockHandle, MarcaDeAba } from './dock/Dock'
 import { Field } from './field/Field'
 import { Hand } from './hand/Hand'
 import { PlayArea } from './play/PlayArea'
+import { nomeNaMesa } from '../card/donoDaCarta'
 import { ZoneModal } from './field/ZoneModal'
 import type { FieldZoneKey } from './field/PlayerDetailsPanel'
 import { useFocusStore, zerarFoco } from './focusStore'
@@ -1408,14 +1409,20 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   )
 
   /** De quem é cada comandante, nos selos de dano de comandante do campo. */
-  const nomeDoAssento = useCallback(
-    (id: PlayerId): string => {
-      const assento = match?.seats.find((s) => s.id === id)
-      if (assento === undefined) return `Jogador ${id + 1}`
-      return assento.isLocal ? 'você' : assento.name
-    },
+  const nomeDoAssento = useCallback((id: PlayerId): string => nomeNaMesa(match?.seats ?? [], id), [match])
+
+  // Nome de cada assento, para o selo de dono da carta que outro controla
+  // (`PlayArea` -> `CardFace`). O nome cru, não "você": o selo mostra as
+  // iniciais, e elas têm de ser as do retrato do dono. `match` muda a cada
+  // evento do motor; os nomes, nunca — a chave em texto segura o `Map`, e o
+  // `PlayArea` (memo raso) não redesenha a mesa por causa dele.
+  const nomesDosAssentosDaView = useMemo(
+    () => new Map<PlayerId, string>((match?.seats ?? []).map((s): [PlayerId, string] => [s.id, s.name])),
     [match],
   )
+  const chaveDosNomes = [...nomesDosAssentosDaView].map(([id, nome]) => `${id}:${nome}`).join('\n')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const nomesDosAssentos = useMemo(() => nomesDosAssentosDaView, [chaveDosNomes])
 
   // Sem partida ainda. NÃO devolve `null`: devolver `null` aqui era a "tela
   // preta sem loading" — `MatchSetup` só se desenha em `connection ===
@@ -1552,6 +1559,7 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
                 onFecharPicker={fecharPicker}
                 marcas={marcas}
                 indisponiveis={indisponiveis}
+                nomesDosAssentos={nomesDosAssentos}
               />
             )}
           </AutoSize>

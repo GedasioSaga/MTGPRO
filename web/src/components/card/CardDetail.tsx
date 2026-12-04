@@ -4,6 +4,7 @@ import type { CSSProperties, ReactElement } from 'react'
 import type { CardView } from '../../types/protocol'
 import { Card } from './Card'
 import { SimboloDeColecao } from './SimboloDeColecao'
+import { partesDoControle } from './donoDaCarta'
 import {
   combatRole,
   counterBadges,
@@ -57,6 +58,8 @@ export function CardDetail({ card, anchor }: CardDetailProps): ReactElement | nu
 
   const keywords = explainKeywords(card.keywords)
   const notes = stateNotes(card)
+  // Este popup não conhece os nomes da mesa (vive também fora dela): fica no número.
+  const controle = partesDoControle(card, (id) => `Jogador ${id + 1}`)
   const style: CSSProperties & { '--accent'?: string } = {
     '--accent': playerAccent(card.controller),
     left: pos?.left ?? 0,
@@ -72,9 +75,8 @@ export function CardDetail({ card, anchor }: CardDetailProps): ReactElement | nu
         <h3 className="mtgc-detail__heading">{card.name ?? 'Carta oculta'}</h3>
 
         <div className="mtgc-detail__meta">
-          <span className="mtgc-detail__chip mtgc-detail__chip--accent">
-            Jogador {card.controller + 1}
-          </span>
+          <span className="mtgc-detail__chip mtgc-detail__chip--accent">{controle.controle}</span>
+          {controle.dono !== null ? <span className="mtgc-detail__chip">{controle.dono}</span> : null}
           <span className="mtgc-detail__chip">{card.zone}</span>
           <span className="mtgc-detail__chip">VM {card.manaValue}</span>
           {card.rarity ? <span className="mtgc-detail__chip">{card.rarity}</span> : null}

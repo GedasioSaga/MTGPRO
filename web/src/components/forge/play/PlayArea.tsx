@@ -9,7 +9,8 @@
 import { AnimatePresence } from 'motion/react'
 import { memo, useMemo, type ReactElement } from 'react'
 import clsx from 'clsx'
-import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
+import type { CardView, ChoiceOption, ObjectId, PlayerId } from '../../../types/protocol'
+import { nomeDoSeloDeDono } from '../../card/donoDaCarta'
 import type { CardGrouping, PlacedCard } from '../types'
 import { CardPanel, CartaEscondidaNaPilha } from './CardPanel'
 import { packPlayArea } from './empacotarCampo'
@@ -45,6 +46,9 @@ export interface PlayAreaProps {
   marcas?: ReadonlyMap<ObjectId, number>
   /** Fontes de mana que não pagam o pagamento em aberto, com o motivo (`perguntasRicas.ts`). */
   indisponiveis?: ReadonlyMap<ObjectId, string>
+  /** Nome de cada assento, para o selo de dono da carta que outro controla
+   *  (`card/donoDaCarta.ts`). Estável entre quadros em `ForgeMatch.tsx`. */
+  nomesDosAssentos?: ReadonlyMap<PlayerId, string>
 }
 
 /**
@@ -73,6 +77,7 @@ export const PlayArea = memo(function PlayArea({
   onFecharPicker,
   marcas,
   indisponiveis,
+  nomesDosAssentos,
 }: PlayAreaProps): ReactElement {
   const result = useMemo(
     () => packPlayArea({ cards, width, height, mirror, maxStackDepth, grouping }),
@@ -113,6 +118,7 @@ export const PlayArea = memo(function PlayArea({
               onFecharPicker={onFecharPicker}
               marca={marcas?.get(placed.card.id)}
               indisponivel={indisponiveis?.get(placed.card.id)}
+              nomeDoDono={nomeDoSeloDeDono(placed.card, nomesDosAssentos)}
             />
           ))}
         </AnimatePresence>

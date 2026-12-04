@@ -68,6 +68,9 @@ export interface CardPanelProps {
    * paga" e o motivo na dica. `undefined` fora disso.
    */
   indisponivel?: string
+  /** Nome do dono quando não é ele quem controla a carta: o selo de dono
+   *  (`CardFace.tsx`). `undefined` no caso comum. */
+  nomeDoDono?: string
 }
 
 /** Fecho que não fecha nada: o padrão quando o dono não passa `onFecharPicker`. */
@@ -93,6 +96,7 @@ function CardPanelComponent({
   onFecharPicker = semFechar,
   marca,
   indisponivel,
+  nomeDoDono,
 }: CardPanelProps): ReactElement {
   // Sistema OU preferência "Movimento: Reduzido" (o hook do motion só via o sistema).
   const reduceMotion = useMovimentoReduzido()
@@ -209,6 +213,7 @@ function CardPanelComponent({
         anexoDe={hospedeiro?.name ?? undefined}
         larguraNaMesa={rect.w}
         marca={marca}
+        nomeDoDono={nomeDoDono}
         // Só a carta da frente: numa pilha de cem fichas iguais, uma coluna.
         mostrarPalavrasChave={desenhaPalavrasChave(placed)}
         eager
@@ -288,6 +293,7 @@ function mesmaCartaPosicionada(anterior: CardPanelProps, proximo: CardPanelProps
     anterior.pickerOpen === proximo.pickerOpen &&
     anterior.marca === proximo.marca &&
     anterior.indisponivel === proximo.indisponivel &&
+    anterior.nomeDoDono === proximo.nomeDoDono &&
     anterior.onCardChoice === proximo.onCardChoice &&
     anterior.onFocus === proximo.onFocus &&
     anterior.onFecharPicker === proximo.onFecharPicker

@@ -29,6 +29,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useMovimentoReduzido } from '../../../design/moderno'
 import { EASE } from '../../../fx/fxMotion'
 import { ManaCost } from '../../card/ManaCost'
+import { donoAlheio, nomeNaMesa, textoDeControle } from '../../card/donoDaCarta'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import type { CardView } from '../../../types/protocol'
 import { useFocusStore } from '../focusStore'
@@ -80,6 +81,11 @@ export function CardDetailPanel({ match, onFlip }: CardDetailPanelProps): ReactE
             </div>
 
             {card.typeLine !== null ? <p className="forgeDetail__type">{card.typeLine}</p> : null}
+
+            {/* Só quando diverge: no caso comum, de quem é a carta já se vê pelo campo onde ela está. */}
+            {donoAlheio(card) !== null ? (
+              <p className="forgeDetail__controle">{textoDeControle(card, (id) => nomeNaMesa(match.seats, id))}</p>
+            ) : null}
 
             <div className="forgeDetail__metaRow">
               <span>

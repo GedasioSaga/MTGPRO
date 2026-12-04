@@ -31,6 +31,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactElement } from 'react'
 import clsx from 'clsx'
 import type { CardView } from '../../../types/protocol'
+import { initialsOf } from '../../board/boardVisuals'
 import { CamadaFoil } from '../../card/CamadaFoil'
 import { Card } from '../../card/Card'
 import { CardDetail } from '../../card/CardDetail'
@@ -91,6 +92,10 @@ export interface CardFaceProps {
   /** Carta sempre à vista (mão, campo): a impressa é pedida já e com
    *  prioridade alta, sem esperar o lazy loading. Listas e painéis, não. */
   eager?: boolean
+  /** Nome do dono quando não é ele quem controla a carta (Treachery): ganha o
+   *  selo com as iniciais dele. Quem chama decide (`card/donoDaCarta.ts`,
+   *  `nomeDoSeloDeDono`); `undefined`, sem selo. */
+  nomeDoDono?: string
 }
 
 /**
@@ -125,6 +130,7 @@ export const CardFace = memo(function CardFace({
   rotuloAcessivel,
   mostrarPalavrasChave = false,
   eager = false,
+  nomeDoDono,
 }: CardFaceProps): ReactElement {
   // Arte e acabamento que o jogador escolheu no Editor, só nas cartas DELE
   // (`card/visualNaMesa.ts`). A arte escolhida vence a do catálogo: o foil
@@ -245,7 +251,7 @@ export const CardFace = memo(function CardFace({
       tabIndex={clickable ? 0 : undefined}
       aria-label={
         rotuloAcessivel === undefined
-          ? describeCardFace(card, pt, anexoDe, marca)
+          ? describeCardFace(card, pt, anexoDe, marca, nomeDoDono)
           : marca === undefined
             ? rotuloAcessivel
             : `${rotuloAcessivel}, marcada`
@@ -337,6 +343,15 @@ export const CardFace = memo(function CardFace({
         </span>
       ) : null}
 
+      {/* Fora de `ready`, como a marca de combate: a carta montada do
+          fallback não desenha selo de dono nenhum. As iniciais são as do
+          retrato do dono no campo dele (`avatarIdentity.ts`). */}
+      {nomeDoDono !== undefined ? (
+        <span className="forgeCardFace__dono" aria-hidden="true">
+          {initialsOf(nomeDoDono)}
+        </span>
+      ) : null}
+
       {/* Escolhida: número da ordem quando a ordem conta (alvos), check
           quando não conta. Mora na raiz, fora do giro: fica de pé. */}
       {marca !== undefined ? (
@@ -389,10 +404,17 @@ function IconeEspadas(): ReactElement {
  * `card/Card.tsx` (não exportada de lá, e este componente não pode editar
  * aquele arquivo) — mesmo conteúdo, texto próprio.
  */
-function describeCardFace(card: CardView, pt: PtDisplay | null, anexoDe?: string, marca?: number): string {
+function describeCardFace(
+  card: CardView,
+  pt: PtDisplay | null,
+  anexoDe?: string,
+  marca?: number,
+  nomeDoDono?: string,
+): string {
   const parts: string[] = [card.name ?? 'carta']
   if (marca !== undefined) parts.push(marca > 0 ? `escolhida, ${marca}ª` : 'escolhida')
   if (card.isCommander) parts.push('comandante')
+  if (nomeDoDono !== undefined) parts.push(`dono: ${nomeDoDono}`)
   if (card.manaCost) parts.push(card.manaCost)
   if (card.typeLine) parts.push(card.typeLine)
   if (anexoDe !== undefined) parts.push(`presa a ${anexoDe}`)

@@ -509,6 +509,49 @@
 }
 
 /*
+ * Selo de dono: carta nas mãos de quem não é o dono (Treachery, Control Magic).
+ * As iniciais do dono, as mesmas do retrato dele, no cromo da mesa (fundo e
+ * sombra do selo de P/T) com fio e tinta âmbar: "esta não é de quem a tem".
+ *
+ * Na borda ESQUERDA, no meio da altura (0,7·cw). Os cantos já têm dono (pilha
+ * e escolha em cima à esquerda, combate em cima à direita, marcadores e P/T
+ * embaixo), e esse ponto cai dentro da carta em pé e deitada — deitada ela
+ * ocupa de 0,4·cw a 1,4·cw da caixa —, então não precisa andar quando vira.
+ */
+.forgeCardFace__dono {
+  --dono: max(16px, calc(var(--cw) * 0.17));
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  min-width: var(--dono);
+  height: var(--dono);
+  padding: 0 0.32em;
+  border-radius: 999px;
+  font-family: var(--mod-fonte);
+  font-weight: 700;
+  font-size: calc(var(--dono) * 0.5);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--mod-brasa-ambar);
+  background: rgb(8 8 13 / 0.86);
+  box-shadow:
+    inset 0 0 0 1px rgb(240 169 74 / 0.75),
+    0 1px 3px rgb(0 0 0 / 0.5);
+  pointer-events: none;
+  transform: translate(calc(var(--cw) * 0.03), calc(var(--cw) * 0.7 - 50%));
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+
+  /* Entra só pela opacidade: a carta muda de campo no mesmo instante, e o
+     movimento ali é o da vaga (`CardPanel.tsx`). */
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+/*
  * Carta já escolhida numa pergunta de várias (alvos, descartar, escolher da
  * lista, atacantes do rascunho). Ciano, a cor de "selecionado" do sistema
  * (`--mod-ciano-*`, a mesma do anel de foco), e PARADO: o verde pulsante diz

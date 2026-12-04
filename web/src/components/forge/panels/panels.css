@@ -798,6 +798,17 @@ html[data-movimento='reduzido'] .forgeLog__row--nova {
   color: var(--mod-texto-suave);
 }
 
+/* Carta nas mãos de quem não é o dono (Treachery, Control Magic): no âmbar do
+   selo de dono da carta no campo (`play.css`, `.forgeCardFace__dono`). */
+.forgeDetail__controle {
+  flex: none;
+  margin: 0;
+  padding: 0 14px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mod-brasa-ambar);
+}
+
 .forgeDetail__metaRow {
   flex: none;
   display: flex;
