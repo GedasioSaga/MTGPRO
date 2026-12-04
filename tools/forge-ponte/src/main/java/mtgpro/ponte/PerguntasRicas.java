@@ -20,6 +20,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * As perguntas de dialogo da Fase 3 que tem forma propria na mesa (secao 6.3): dividir quantia
@@ -39,6 +41,11 @@ import java.util.function.Supplier;
 final class PerguntasRicas {
     /** O padrao de toda pergunta rica e a primeira (e unica) opcao. */
     private static final int PADRAO = 0;
+
+    /** Ids dos cabecalhos falsos de pilha do {@code chooseCardsPile} do Forge. */
+    private static final int ID_PILHA_1 = Integer.MIN_VALUE;
+    private static final int ID_PILHA_2 = Integer.MIN_VALUE + 1;
+    private static final Pattern CARTAS_DO_CABECALHO = Pattern.compile("\\((\\d+)");
 
     /** Resultado de uma pergunta de ordem: indices do grupo de cima e do de baixo. */
     record Escolha(List<Integer> topo, List<Integer> fundo) { }
@@ -148,6 +155,68 @@ final class PerguntasRicas {
     // -----------------------------------------------------------------------
     // Reordenar
     // -----------------------------------------------------------------------
+
+    /**
+     * {@code chooseCardsPile} (Fact or Fiction): o Forge manda numa lista so um cabecalho falso
+     * (CardView de id MIN_VALUE), as cartas da pilha 1, outro cabecalho (MIN_VALUE+1) e as da pilha
+     * 2, e repete a pergunta ate o clique cair num cabecalho. Vira UMA pergunta {@code piles} com
+     * duas opcoes, cada uma com as cartas da pilha em {@code objects}. Devolve o indice em
+     * {@code itens} do cabecalho escolhido, ou -1 quando a lista nao e de pilhas.
+     */
+    <T> int pilhas(String titulo, List<T> itens) {
+        int cabecalho1 = -1;
+        int cabecalho2 = -1;
+        for (int i = 0; i < itens.size(); i++) {
+            if (itens.get(i) instanceof CardView cv) {
+                if (cv.getId() == ID_PILHA_1) {
+                    cabecalho1 = i;
+                } else if (cv.getId() == ID_PILHA_2) {
+                    cabecalho2 = i;
+                }
+            }
+        }
+        if (cabecalho1 < 0 || cabecalho2 <= cabecalho1) {
+            return -1;
+        }
+        final int[] cabecalhos = {cabecalho1, cabecalho2};
+        final List<Opcao> opcoes = List.of(
+                opcaoDaPilha(0, itens, cabecalho1, cabecalho2),
+                opcaoDaPilha(1, itens, cabecalho2, itens.size()));
+        cobertura.traduziu("pilhas");
+        antesDePerguntar.run();
+        final Perguntas.Aberta a = perguntas.abrirComFaixa(assento, Textos.traduzir(titulo), "piles", opcoes, PADRAO,
+                null, null, cartasForaDaMesa(itens, null));
+        try {
+            final Comando r = a.esperar(acabou);
+            final int i = r instanceof Comando.Resposta resp ? resp.indice() : PADRAO;
+            return cabecalhos[i == 1 ? 1 : 0];
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return cabecalhos[PADRAO];
+        } finally {
+            a.fechar();
+        }
+    }
+
+    /**
+     * Uma pilha: as cartas entre o cabecalho e o proximo. Pilha virada para baixo vem sem as cartas
+     * (o Forge so lista as abertas); o tamanho sai entao do texto do cabecalho ("-- Pile 1 (2 cards) --").
+     */
+    private static <T> Opcao opcaoDaPilha(int indice, List<T> itens, int cabecalho, int fim) {
+        final List<Long> ids = new ArrayList<>();
+        for (int i = cabecalho + 1; i < fim; i++) {
+            if (itens.get(i) instanceof CardView cv) {
+                ids.add((long) cv.getId());
+            }
+        }
+        int n = ids.size();
+        final Matcher m =CARTAS_DO_CABECALHO.matcher(String.valueOf(((CardView) itens.get(cabecalho)).getName()));
+        if (ids.isEmpty() && m.find()) {
+            n = Integer.parseInt(m.group(1));
+        }
+        final String tamanho = n == 0 ? "vazia" : n == 1 ? "1 carta" : n + " cartas";
+        return new Opcao(indice, "Pilha " + (indice + 1) + " (" + tamanho + ")", ids, List.of());
+    }
 
     /**
      * {@code order} sem faixa de escolha: o Forge quer a lista inteira numa ordem. {@code destino}

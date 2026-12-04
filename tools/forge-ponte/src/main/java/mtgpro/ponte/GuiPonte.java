@@ -591,6 +591,11 @@ public final class GuiPonte extends AbstractGuiGame {
             return new ArrayList<>();
         }
         if (max == 1) {
+            // Fact or Fiction: cabecalhos falsos de pilha no meio das cartas; so a pilha e resposta.
+            final int pilha = ricas.pilhas(message, choices);
+            if (pilha >= 0) {
+                return new ArrayList<>(List.of(choices.get(pilha)));
+            }
             final int i = escolherUm(message, choices, display, min == 0, 0);
             return i < 0 ? new ArrayList<>() : new ArrayList<>(List.of(choices.get(i)));
         }

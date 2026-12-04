@@ -289,4 +289,44 @@ public class PerguntasRicasTest {
         mesa("{\"type\":\"answer\",\"seq\":" + ask.seq() + ",\"index\":0}");
         r.get(ESPERA_S, TimeUnit.SECONDS);
     }
+
+    // -----------------------------------------------------------------
+    // Pilhas (Fact or Fiction)
+    // -----------------------------------------------------------------
+
+    /**
+     * {@code PlayerControllerHuman.chooseCardsPile}: cabecalho falso (id MIN_VALUE), cartas da pilha
+     * 1, cabecalho MIN_VALUE+1, cartas da pilha 2, e repete a pergunta ate clicar num cabecalho.
+     */
+    private List<CardView> pilhasDoFactOrFiction() {
+        final List<CardView> itens = new java.util.ArrayList<>();
+        itens.add(new CardView(Integer.MIN_VALUE, null, "-- Pile 1 (2 cards) --"));
+        itens.add(f.urso(50, f.p0, ZoneType.Library));
+        itens.add(f.carta(51, "Forest", f.p0, ZoneType.Library, "", "Basic Land Forest", 0, null, null));
+        itens.add(new CardView(Integer.MIN_VALUE + 1, null, "-- Pile 2 (1 cards) --"));
+        itens.add(f.carta(52, "Sol Ring", f.p0, ZoneType.Library, "1", "Artifact", 0, null, null));
+        return itens;
+    }
+
+    @Test
+    public void pilhasViramDuasOpcoesComAsCartasDeCadaUma() throws Exception {
+        final List<CardView> itens = pilhasDoFactOrFiction();
+        final CompletableFuture<Integer> r = emOutraThread(() -> ricas.pilhas("Choose a Pile", itens));
+        final Quadro.Ask ask = (Quadro.Ask) quadro(0);
+        assertEquals(ask.kind(), "piles");
+        assertEquals(ask.options().size(), 2, "so as pilhas; carta solta nao e resposta");
+        assertEquals(ask.options().get(0).label(), "Pilha 1 (2 cartas)");
+        assertEquals(ask.options().get(0).objects(), List.of(50L, 51L));
+        assertEquals(ask.options().get(1).label(), "Pilha 2 (1 carta)");
+        assertEquals(ask.options().get(1).objects(), List.of(52L));
+        assertEquals(ask.cards().size(), 3, "as cartas do grimorio vao inteiras");
+        mesa("{\"type\":\"answer\",\"seq\":" + ask.seq() + ",\"index\":1}");
+        assertEquals(r.get(ESPERA_S, TimeUnit.SECONDS), Integer.valueOf(3), "o indice do cabecalho da pilha 2");
+    }
+
+    @Test
+    public void listaSemCabecalhoDePilhaNaoEPilha() {
+        assertEquals(ricas.pilhas("Choose", List.of(f.urso(50, f.p0, ZoneType.Library), f.p1)), -1);
+        assertTrue(saida.isEmpty(), "nao pergunta nada");
+    }
 }
