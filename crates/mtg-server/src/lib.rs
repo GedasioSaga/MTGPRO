@@ -10,6 +10,9 @@
 //! Nenhuma regra de jogo mora aqui: ver `docs/ENGINE_CONTRACT.md`, seção
 //! "Protocolo de rede".
 
+// Público porque o app desktop prepara o ambiente do Forge (`ambiente`)
+// antes de o servidor subir, como já faz com a cópia do banco.
+pub mod atualiza_cartas;
 mod bot;
 // `human` e `sim` são públicos pelo mesmo motivo de `catalog`/`protocol`
 // abaixo, e por mais um: `bin/mesa-manual.rs` (o binário de mesa manual desta

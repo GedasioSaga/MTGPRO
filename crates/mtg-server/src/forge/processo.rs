@@ -26,10 +26,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::fio::{InfoReady, QuadroPonte};
+use crate::atualiza_cartas::ambiente::{assets_do_atual, PastasForge};
 
-/// Caminho do executável do Java. Sem ela: `JAVA_HOME`, o `PATH` e, por
-/// último, os JDK 17 das pastas de instalação padrão ([`PASTAS_DE_JDK`]).
+/// Caminho do executável do Java. Sem ela: o Java do instalador
+/// ([`ENV_JAVA_PACOTE`]), `JAVA_HOME`, o `PATH` e, por último, os JDK 17 das
+/// pastas de instalação padrão ([`PASTAS_DE_JDK`]).
 pub const ENV_JAVA: &str = "MTG_JAVA";
+/// O `java` que veio no instalador (`jre/` do app desktop). Quem define é o
+/// app, não o usuário: entra logo depois de [`ENV_JAVA`] e, ao contrário
+/// dela, não tira os outros candidatos — um `jre` do pacote que não roda não
+/// pode esconder o JDK 17 instalado na máquina.
+pub const ENV_JAVA_PACOTE: &str = "MTG_JAVA_PACOTE";
 /// Menor versão do Java em que o Forge roda.
 pub const JAVA_MINIMO: u32 = 17;
 /// Onde os instaladores do JDK costumam pôr o Java, dentro de `%ProgramFiles%`.
@@ -236,9 +243,10 @@ fn java_nao_encontrado() -> String {
 }
 
 /// Os `java` que existem, na ordem de preferência: `MTG_JAVA` (sozinho — quem
-/// escolheu, escolheu), `JAVA_HOME`, `PATH` e os `jdk-17*` de
-/// `%ProgramFiles%\Java` e `%ProgramFiles%\Eclipse Adoptium`, o mais novo
-/// primeiro. Nenhum: o motivo pronto para a tela.
+/// escolheu, escolheu), o do instalador (`MTG_JAVA_PACOTE`), `JAVA_HOME`,
+/// `PATH` e os `jdk-17*` de `%ProgramFiles%\Java` e
+/// `%ProgramFiles%\Eclipse Adoptium`, o mais novo primeiro. Nenhum: o motivo
+/// pronto para a tela.
 fn candidatos_de_java(env: &impl Fn(&str) -> Option<OsString>) -> Result<Vec<PathBuf>, String> {
     if let Some(valor) = nao_vazio(env(ENV_JAVA)) {
         let caminho = PathBuf::from(valor);
@@ -249,6 +257,9 @@ fn candidatos_de_java(env: &impl Fn(&str) -> Option<OsString>) -> Result<Vec<Pat
         };
     }
     let mut achados: Vec<PathBuf> = Vec::new();
+    if let Some(pacote) = nao_vazio(env(ENV_JAVA_PACOTE)) {
+        achados.push(PathBuf::from(pacote));
+    }
     if let Some(home) = nao_vazio(env("JAVA_HOME")) {
         achados.push(PathBuf::from(home).join("bin").join(nome_do_java()));
     }
@@ -481,16 +492,25 @@ fn localizar_assets(env: &impl Fn(&str) -> Option<OsString>, raiz: &Path) -> Res
     } else if let Some(clone) = nao_vazio(env(ENV_FORGE_DIR)) {
         PathBuf::from(clone).join("forge-gui")
     } else {
-        // O clone mora fora do OneDrive desde a Fase 0 (cache e log do Forge
-        // sincronizando a cada partida); `data/forge` era o lugar do plano.
-        let local = nao_vazio(env("LOCALAPPDATA"))
-            .map(|base| PathBuf::from(base).join("mtgpro").join("forge").join("forge-gui"));
+        // Primeiro o ambiente que o `atual.json` aponta (a base do instalador,
+        // ou ela com cartas novas), relido a cada JVM: a partida que já subiu
+        // segue no ambiente dela. Sem ambiente inteiro, o clone de antes —
+        // fora do OneDrive desde a Fase 0 (cache e log do Forge sincronizando
+        // a cada partida); `data/forge` era o lugar do plano.
+        let pastas = nao_vazio(env("LOCALAPPDATA")).map(|base| PastasForge::em(Path::new(&base)));
+        let ativo = pastas.as_ref().and_then(assets_do_atual);
+        let clone = pastas.as_ref().map(|p| p.raiz().join("forge-gui"));
         let candidatos: Vec<PathBuf> =
-            local.into_iter().chain([raiz.join("data").join("forge").join("forge-gui")]).collect();
+            ativo.into_iter().chain(clone).chain([raiz.join("data").join("forge").join("forge-gui")]).collect();
         match candidatos.iter().find(|p| p.is_dir()) {
             Some(achado) => achado.clone(),
             None => {
-                let lista: Vec<String> = candidatos.iter().map(|p| p.display().to_string()).collect();
+                let lista: Vec<String> = pastas
+                    .iter()
+                    .map(|p| p.atual_json())
+                    .chain(candidatos.iter().cloned())
+                    .map(|p| p.display().to_string())
+                    .collect();
                 return Err(format!(
                     "clone do Forge não encontrado (procurei {}): defina {ENV_ASSETS} ou {ENV_FORGE_DIR}",
                     lista.join(" e ")
@@ -960,6 +980,36 @@ mod tests {
         assert_eq!(cfg.assets, local.join("mtgpro").join("forge").join("forge-gui"));
     }
 
+    /// O app instalado: o `atual.json` aponta o ambiente preparado da base
+    /// do instalador, e ele ganha do clone. Sem ambiente válido, o clone de
+    /// hoje (`forge-gui`) continua servindo.
+    #[test]
+    fn assets_saem_do_ambiente_ativo_e_caem_no_clone() {
+        use crate::atualiza_cartas::ambiente::{gravar_atual, Atual};
+        let t = Temp::nova("ambiente-ativo");
+        let (java, jar, _) = forge_falso(&t);
+        let local = t.0.join("local");
+        t.arquivo("local/mtgpro/forge/forge-gui/res/cardsfolder/x.txt", "");
+        t.arquivo("local/mtgpro/forge/forge-gui/forge.profile.properties", "");
+        let clone = local.join("mtgpro").join("forge").join("forge-gui");
+        let env = env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), ("LOCALAPPDATA", &local)]);
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone, "sem atual.json: o clone");
+
+        let pastas = PastasForge::em(&local);
+        let atual = Atual { v: 1, ambiente: "0.2.6-abc1234".to_string(), anterior: None };
+        gravar_atual(&pastas, &atual).unwrap();
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone, "ambiente que não existe: o clone");
+
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/res/cardsfolder/cardsfolder.zip", "");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/forge.profile.properties", "userDir=a/\ncacheDir=b/\n");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/MARCA.json", "{}");
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, pastas.ambiente("0.2.6-abc1234"));
+
+        // Variável explícita continua mandando.
+        let env = env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), ("LOCALAPPDATA", &local), (ENV_ASSETS, &clone)]);
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone);
+    }
+
     #[test]
     fn cada_peca_faltando_vira_motivo_legivel() {
         let t = Temp::nova("motivos");
@@ -1072,6 +1122,43 @@ mod tests {
         // MTG_JAVA é escolha explícita: nada mais entra.
         let so = candidatos_de_java(&env_de(&[(ENV_JAVA, &java8), ("ProgramFiles", &pf)])).unwrap();
         assert_eq!(so, vec![java8]);
+    }
+
+    /// O `jre` do instalador entra logo depois do `MTG_JAVA`, sem tirar os
+    /// outros: se ele não rodar, o JDK da máquina ainda serve.
+    #[test]
+    fn java_do_pacote_entra_logo_depois_do_mtg_java() {
+        let t = Temp::nova("java-pacote");
+        let pacote = t.arquivo(&format!("MTGPRO Ção/jre/bin/{}", nome_do_java()), "");
+        let java8 = t.arquivo(&format!("jre8/bin/{}", nome_do_java()), "");
+        let oracle = t.arquivo(&format!("pf/Java/jdk-17.0.12/bin/{}", nome_do_java()), "");
+        let jre8 = t.0.join("jre8");
+        let pf = t.0.join("pf");
+
+        let env = env_de(&[(ENV_JAVA_PACOTE, &pacote), ("JAVA_HOME", &jre8), ("ProgramFiles", &pf)]);
+        assert_eq!(candidatos_de_java(&env).unwrap(), vec![pacote.clone(), java8.clone(), oracle.clone()]);
+        let jar = t.arquivo("repo/tools/forge-ponte/target/forge-ponte.jar", "");
+        t.arquivo("forge/forge-gui/res/cardsfolder/a/abc.txt", "Name:ABC");
+        t.arquivo("forge/forge-gui/forge.profile.properties", "userDir=C:/x/\ncacheDir=C:/y/\n");
+        let clone = t.0.join("forge");
+        let cfg = ConfigForge::resolver(
+            env_de(&[(ENV_JAVA_PACOTE, &pacote), ("JAVA_HOME", &jre8), (ENV_FORGE_DIR, &clone)]),
+            &t.0.join("repo"),
+        )
+        .unwrap();
+        assert_eq!((cfg.java, cfg.jar), (pacote.clone(), jar));
+
+        // MTG_JAVA do usuário ganha do pacote, sozinho.
+        let env = env_de(&[(ENV_JAVA, &java8), (ENV_JAVA_PACOTE, &pacote), ("ProgramFiles", &pf)]);
+        assert_eq!(candidatos_de_java(&env).unwrap(), vec![java8.clone()]);
+
+        // Pacote apontando para o que não existe: some da lista, sem erro.
+        let fantasma = t.0.join("sem-jre").join("java.exe");
+        let env = env_de(&[(ENV_JAVA_PACOTE, &fantasma), ("JAVA_HOME", &jre8)]);
+        assert_eq!(candidatos_de_java(&env).unwrap(), vec![java8]);
+        let vazio = t.0.join("vazio");
+        let sem_nada = candidatos_de_java(&env_de(&[(ENV_JAVA_PACOTE, &fantasma), ("PATH", &vazio)])).unwrap_err();
+        assert!(sem_nada.contains("Java não encontrado"), "{sem_nada}");
     }
 
     #[test]
