@@ -68,6 +68,35 @@ pub struct CardView {
     /// hospedeiro carta. `default` para ponte antiga sem o campo.
     #[serde(default)]
     pub enchanted_player: Option<PlayerId>,
+    /// A outra face de carta de duas faces (transformável, modal, meld), se o
+    /// observador vê a carta. `default` para ponte antiga sem o campo.
+    #[serde(default)]
+    pub other_face: Option<FaceView>,
+    /// CR 712 — transformável com o verso para cima. Modal jogada pelo verso
+    /// não conta. `default` para ponte antiga sem o campo.
+    #[serde(default)]
+    pub transformed: bool,
+    /// Face real de carta virada para baixo que o observador pode olhar (o
+    /// dono do morph). `default` para ponte antiga sem o campo.
+    #[serde(default)]
+    pub real_face: Option<FaceView>,
+}
+
+/// Uma face que não está para cima: verso, lado terreno da modal ou face real
+/// de carta virada. Mesmas convenções de `CardView` (custo vazio = sem custo).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceView {
+    pub name: Option<String>,
+    pub mana_cost: Option<String>,
+    pub type_line: Option<String>,
+    pub oracle_text: Option<String>,
+    #[serde(default)]
+    pub colors: ColorSet,
+    pub power: Option<i32>,
+    pub toughness: Option<i32>,
+    pub loyalty: Option<i32>,
+    pub art_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

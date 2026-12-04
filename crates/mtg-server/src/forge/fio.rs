@@ -435,6 +435,46 @@ mod tests {
         assert!(view.cards.iter().all(|c| !c.phased_out && c.enchanted_player.is_none()));
     }
 
+    /// Delver transformado chega marcado e com a frente em `other_face`; o
+    /// morph do próprio observador traz a face real à parte. O servidor
+    /// reserializa para a mesa com as mesmas chaves, e ponte antiga sem os
+    /// campos continua desserializando.
+    #[test]
+    fn outra_face_transformada_e_face_real_chegam_ao_view() {
+        let QuadroPonte::Init { view, .. } = QuadroPonte::ler(contrato!("quadro-init.json")).unwrap() else {
+            panic!("quadro-init.json não virou Init");
+        };
+        let carta = |id: u32| view.cards.iter().find(|c| c.id == ObjectId(id)).unwrap();
+        let delver = carta(43);
+        assert!(delver.transformed);
+        let frente = delver.other_face.as_ref().expect("a frente do Delver");
+        assert_eq!(frente.name.as_deref(), Some("Delver of Secrets"));
+        assert_eq!((frente.power, frente.toughness), (Some(1), Some(1)));
+        assert!(delver.real_face.is_none());
+
+        let morph = carta(44);
+        assert!(morph.face_down && !morph.transformed && morph.other_face.is_none());
+        let real = morph.real_face.as_ref().expect("a face real do morph");
+        assert_eq!(real.name.as_deref(), Some("Den Protector"));
+        assert_eq!(real.mana_cost.as_deref(), Some("{1}{G}"));
+
+        let json = serde_json::to_value(delver).unwrap();
+        assert_eq!(json["otherFace"]["artKey"], "Delver of Secrets");
+        assert_eq!(json["transformed"], true);
+
+        let mut bruto: serde_json::Value = serde_json::from_str(contrato!("quadro-init.json")).unwrap();
+        for c in bruto["view"]["cards"].as_array_mut().unwrap() {
+            let c = c.as_object_mut().unwrap();
+            c.remove("otherFace");
+            c.remove("transformed");
+            c.remove("realFace");
+        }
+        let QuadroPonte::Init { view, .. } = QuadroPonte::ler(&bruto.to_string()).unwrap() else {
+            panic!("init sem os campos novos não virou Init");
+        };
+        assert!(view.cards.iter().all(|c| !c.transformed && c.other_face.is_none() && c.real_face.is_none()));
+    }
+
     #[test]
     fn done_de_vitoria_e_de_empate() {
         let Some(ServerFrame::Done { outcome, turns, duration_ms, summary, status }) =

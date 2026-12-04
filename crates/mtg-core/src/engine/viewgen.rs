@@ -337,6 +337,10 @@ fn card_view(
         // O motor nativo ainda não tem fase nem aura presa a jogador.
         phased_out: false,
         enchanted_player: None,
+        // Nem carta de duas faces nem virada para baixo com face real.
+        other_face: None,
+        transformed: false,
+        real_face: None,
     }
 }
 
