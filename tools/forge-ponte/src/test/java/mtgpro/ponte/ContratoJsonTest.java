@@ -8,6 +8,7 @@ import forge.game.player.GameLossReason;
 import mtgpro.ponte.modelo.CartaVisao;
 import mtgpro.ponte.modelo.Defensor;
 import mtgpro.ponte.modelo.Evento;
+import mtgpro.ponte.modelo.FaceVisao;
 import mtgpro.ponte.modelo.ItemPilhaVisao;
 import mtgpro.ponte.modelo.JogadorVisao;
 import mtgpro.ponte.modelo.Par;
@@ -277,6 +278,24 @@ public class ContratoJsonTest {
         maldicao.enchantedPlayer = 1;
         v.battlefield.get(0).add(42L);
 
+        // Delver transformado: o verso esta para cima, a frente vai em otherFace.
+        final CartaVisao transformada = carta(43, "Insectile Aberration", "", 0, "Creature — Human Insect", 2, 0, Zona.Battlefield);
+        transformada.power = 3;
+        transformada.toughness = 2;
+        transformada.keywords.add("Flying");
+        transformada.transformed = true;
+        transformada.otherFace = face("Delver of Secrets", "{U}", "Creature — Human Wizard", 2, 1, 1);
+        v.battlefield.get(0).add(43L);
+
+        // Morph do proprio observador: virado para todos, mas o dono recebe a face real.
+        final CartaVisao morph = carta(44, "", "", 0, "Creature", 0, 0, Zona.Battlefield);
+        morph.faceDown = true;
+        morph.power = 2;
+        morph.toughness = 2;
+        morph.artKey = null;
+        morph.realFace = face("Den Protector", "{1}{G}", "Creature — Human Warrior", 16, 2, 1);
+        v.battlefield.get(0).add(44L);
+
         final CartaVisao naMao = carta(12, "Lightning Bolt", "{R}", 1, "Instant", 8, 0, Zona.Hand);
         naMao.isActionable = true;
         v.hands.get(0).add(12L);
@@ -300,7 +319,7 @@ public class ContratoJsonTest {
         naPilha.isLegalTarget = false;
 
         // Ordem de v.cards: crescente por id, como o viewgen.rs (sort_by_key + dedup).
-        v.cards.addAll(List.of(naMao, maoAlheia, naPilha, exilada, atacante, bloqueador, morta, pw, virada, maldicao, comandante));
+        v.cards.addAll(List.of(naMao, maoAlheia, naPilha, exilada, atacante, bloqueador, morta, pw, virada, maldicao, transformada, morph, comandante));
 
         final ItemPilhaVisao habilidade = new ItemPilhaVisao();
         habilidade.id = Tradutor.BASE_ID_HABILIDADE + 7;
@@ -413,5 +432,18 @@ public class ContratoJsonTest {
         c.owner = dono;
         c.zone = zona;
         return c;
+    }
+
+    private static FaceVisao face(String nome, String custo, String tipo, int cores, Integer poder, Integer resistencia) {
+        final FaceVisao f = new FaceVisao();
+        f.name = nome;
+        f.manaCost = custo;
+        f.typeLine = tipo;
+        f.oracleText = "Texto de " + nome;
+        f.colors = cores;
+        f.power = poder;
+        f.toughness = resistencia;
+        f.artKey = nome;
+        return f;
     }
 }

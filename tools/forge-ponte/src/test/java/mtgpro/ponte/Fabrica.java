@@ -63,7 +63,7 @@ final class Fabrica {
         c.set(TrackableProperty.Zone, zona);
         final CardStateView e = c.getCurrentState();
         e.set(TrackableProperty.OracleName, nome);
-        e.set(TrackableProperty.ManaCost, new ManaCost(custo));
+        e.set(TrackableProperty.ManaCost, custo == null ? ManaCost.NO_COST : new ManaCost(custo));
         e.set(TrackableProperty.Type, CardType.parse(tipo, false));
         e.set(TrackableProperty.Colors, ColorSet.fromMask(cores));
         e.set(TrackableProperty.OracleText, "Texto de " + nome);

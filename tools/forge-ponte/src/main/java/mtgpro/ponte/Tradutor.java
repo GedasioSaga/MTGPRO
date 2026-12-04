@@ -3,6 +3,7 @@ package mtgpro.ponte;
 import com.google.common.collect.Multimap;
 import com.google.common.collect.Multiset;
 import forge.card.CardRarity;
+import forge.card.CardStateName;
 import forge.card.CardTypeView;
 import forge.card.ColorSet;
 import forge.card.mana.ManaCost;
@@ -55,6 +56,7 @@ import forge.game.zone.ZoneType;
 import forge.game.zone.ZoneView;
 import mtgpro.ponte.modelo.CartaVisao;
 import mtgpro.ponte.modelo.Defensor;
+import mtgpro.ponte.modelo.FaceVisao;
 import mtgpro.ponte.modelo.Evento;
 import mtgpro.ponte.modelo.ItemPilhaVisao;
 import mtgpro.ponte.modelo.JogadorVisao;
@@ -410,8 +412,38 @@ public final class Tradutor {
             v.artKey = e.getOracleName() != null ? e.getOracleName() : c.getOracleName();
             v.rarity = raridade(e.getRarity());
             v.setCode = e.getSetCode();
+            // De carta virada o Forge guarda a face real em AlternateState (CardView.updateState);
+            // de dupla face, a outra face. Split, aventura e flip ficam de fora: nao sao "verso".
+            final CardStateView outra = c.getAlternateState();
+            if (outra != null && c.isFaceDown()) {
+                v.realFace = face(outra);
+            } else if (outra != null && c.isDoubleFacedCard()) {
+                v.otherFace = face(outra);
+            }
         }
+        // Publico como o resto do permanente. Modal jogada pelo verso nao "transformou" (CR 712.3).
+        v.transformed = e != null && !c.isFaceDown() && c.isDoubleFacedCard() && !c.isModalCard()
+                && e.getState() == CardStateName.Backside;
         return v;
+    }
+
+    /** Uma face que nao esta para cima, no formato do {@code FaceView} do Rust. */
+    static FaceVisao face(CardStateView e) {
+        final FaceVisao f = new FaceVisao();
+        f.name = e.getName();
+        f.manaCost = custoDeMana(e.getManaCost());
+        f.typeLine = linhaDeTipo(e.getType());
+        f.oracleText = textoDeRegras(e.getOracleText());
+        f.colors = cores(e.getColors());
+        if (e.isCreature()) {
+            f.power = e.getPower();
+            f.toughness = e.getToughness();
+        }
+        if (e.isPlaneswalker()) {
+            f.loyalty = inteiro(e.getLoyalty());
+        }
+        f.artKey = e.getOracleName() != null ? e.getOracleName() : e.getName();
+        return f;
     }
 
     private static Integer inteiro(String s) {

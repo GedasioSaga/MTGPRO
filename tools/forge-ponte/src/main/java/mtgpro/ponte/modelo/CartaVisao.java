@@ -51,4 +51,13 @@ public final class CartaVisao {
     public boolean phasedOut;
     /** Assento do jogador a que esta aura (maldicao) esta presa; {@code null} se nenhum. */
     public Integer enchantedPlayer;
+    /**
+     * A outra face de carta de duas faces (transformavel, modal, meld), quando o observador ve a
+     * carta; {@code null} se nao ha ou esta oculta.
+     */
+    public FaceVisao otherFace;
+    /** Transformavel com o verso para cima (Delver virado). Modal jogada pelo verso nao conta. */
+    public boolean transformed;
+    /** Face real de carta virada para baixo que o observador pode olhar (o dono do morph). */
+    public FaceVisao realFace;
 }

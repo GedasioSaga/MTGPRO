@@ -59,7 +59,10 @@
           "isCommander": false,
           "commanderTax": null,
           "phasedOut": false,
-          "enchantedPlayer": null
+          "enchantedPlayer": null,
+          "otherFace": null,
+          "transformed": false,
+          "realFace": null
         }
       },
       {
@@ -104,7 +107,10 @@
           "isCommander": false,
           "commanderTax": null,
           "phasedOut": false,
-          "enchantedPlayer": null
+          "enchantedPlayer": null,
+          "otherFace": null,
+          "transformed": false,
+          "realFace": null
         }
       },
       {
@@ -149,7 +155,10 @@
           "isCommander": false,
           "commanderTax": null,
           "phasedOut": false,
-          "enchantedPlayer": null
+          "enchantedPlayer": null,
+          "otherFace": null,
+          "transformed": false,
+          "realFace": null
         }
       }
     ],
