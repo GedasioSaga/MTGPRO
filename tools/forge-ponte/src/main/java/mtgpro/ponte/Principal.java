@@ -1,5 +1,7 @@
 package mtgpro.ponte;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import forge.gui.GuiBase;
 import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
@@ -195,10 +197,22 @@ public final class Principal {
             }
         }
 
-        /** Le o HEAD do clone (pasta-mae de {@code --assets}) sem chamar o git. */
+        /**
+         * Le o HEAD do clone (pasta-mae de {@code --assets}) sem chamar o git. Sem {@code .git} (o
+         * app instalado, que roda num ambiente copiado do instalador), vale o {@code forgeCodigo}
+         * do {@code MARCA.json} do ambiente.
+         */
         static String doClone(String assets) {
+            final Path dir = new File(assets).getAbsoluteFile().toPath();
+            final Path git = dir.getParent() == null ? null : dir.getParent().resolve(".git");
+            if (git == null || !Files.isDirectory(git)) {
+                return daMarca(dir);
+            }
+            return doHead(git);
+        }
+
+        private static String doHead(Path git) {
             try {
-                final Path git = new File(assets).getAbsoluteFile().toPath().getParent().resolve(".git");
                 final String head = Files.readString(git.resolve("HEAD"), StandardCharsets.UTF_8).trim();
                 if (!head.startsWith("ref: ")) {
                     return head;
@@ -217,6 +231,23 @@ public final class Principal {
             } catch (IOException | RuntimeException e) {
                 return null;
             }
+        }
+
+        /** O ambiente tem a marca na raiz; o res-base do instalador leva a sua dentro de res. */
+        private static String daMarca(Path assets) {
+            for (Path marca : new Path[] {assets.resolve("MARCA.json"), assets.resolve("res/MARCA.json")}) {
+                if (!Files.isRegularFile(marca)) {
+                    continue;
+                }
+                try {
+                    final JsonElement codigo = JsonParser.parseString(Files.readString(marca, StandardCharsets.UTF_8))
+                            .getAsJsonObject().get("forgeCodigo");
+                    return codigo == null || codigo.isJsonNull() ? null : codigo.getAsString();
+                } catch (IOException | RuntimeException e) {
+                    return null;
+                }
+            }
+            return null;
         }
     }
 }
