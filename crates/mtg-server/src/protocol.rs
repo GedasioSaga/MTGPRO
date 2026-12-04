@@ -454,6 +454,11 @@ pub enum ServerFrame {
     Notice {
         player: usize,
         message: String,
+        /// As cartas reveladas ou olhadas (Dark Confidant, Telepathy), inteiras,
+        /// para a mesa mostrar e não só listar os nomes do texto. Só o motor do
+        /// Forge manda; vazio fica fora do JSON e cliente antigo não lê.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cards: Vec<mtg_core::view::CardView>,
     },
 }
 
@@ -554,6 +559,12 @@ pub struct DetalheDaPergunta {
     pub order: Option<PedidoDeOrdem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<PedidoDeMana>,
+    /// As cartas que as opções tocam e o `view` não tem (grimório do tutor,
+    /// mão do oponente mostrada, as olhadas de uma revelação adiada),
+    /// inteiras: sem elas a mesa só tinha o nome para desenhar um botão. Não
+    /// é painel próprio (fica fora de `e_vazio`); vazio fica fora do JSON.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<mtg_core::view::CardView>,
 }
 
 impl DetalheDaPergunta {

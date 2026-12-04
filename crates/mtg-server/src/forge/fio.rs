@@ -46,7 +46,13 @@ pub enum QuadroPonte {
     /// A resposta à pergunta `seq` não valeu; a pergunta continua aberta.
     Rejected { seq: u64, message: String },
     /// Aviso sem pergunta: prazo estourado, `reveal`, primitiva sem tradução.
-    Notice { player: usize, message: String },
+    Notice {
+        player: usize,
+        message: String,
+        /// As cartas reveladas (vazio no aviso de sempre).
+        #[serde(default)]
+        cards: Vec<mtg_core::view::CardView>,
+    },
     /// Fim da partida.
     Done(FimDaPartida),
     /// A ponte recusou o pedido ou caiu de um jeito que ela mesma percebeu.
@@ -199,7 +205,7 @@ impl QuadroPonte {
                 detalhe: p.detalhe,
             }),
             QuadroPonte::Rejected { seq, message } => Some(ServerFrame::Rejected { seq, message }),
-            QuadroPonte::Notice { player, message } => Some(ServerFrame::Notice { player, message }),
+            QuadroPonte::Notice { player, message, cards } => Some(ServerFrame::Notice { player, message, cards }),
             QuadroPonte::Done(fim) => Some(ServerFrame::Done {
                 outcome: fim.outcome,
                 turns: fim.turns,
@@ -814,7 +820,7 @@ mod tests {
         assert_eq!(seq, 18);
         assert!(message.contains("não pode atacar"), "{message}");
 
-        let Some(ServerFrame::Notice { player, message }) =
+        let Some(ServerFrame::Notice { player, message, .. }) =
             QuadroPonte::ler(contrato!("quadro-notice.json")).unwrap().para_frame(0)
         else {
             panic!("notice não virou Notice");
@@ -1140,5 +1146,41 @@ mod tests {
         let linha = r#"{"type":"ask","seq":1,"player":0,"prompt":"p","options":[],"timeoutMs":1,"max":3}"#;
         let QuadroPonte::Ask(p) = QuadroPonte::ler(linha).unwrap() else { panic!("não virou Ask") };
         assert_eq!((p.min, p.max), (None, Some(3)));
+    }
+
+    /// EF-CARTAS-FORA-DA-MESA: a carta do grimório do tutor não está no
+    /// `view`, e sem ela a mesa só tinha o nome para um botão. O `cards` do
+    /// `ask` (golden do `ContratoPerguntasTest.java`) vai ao `Choice` inteiro;
+    /// as perguntas de sempre continuam sem o campo.
+    #[test]
+    fn cartas_fora_da_mesa_vao_ao_choice() {
+        let frame = QuadroPonte::ler(contrato!("quadro-ask-grimorio.json")).unwrap().para_frame(0).unwrap();
+        let ServerFrame::Choice { detalhe, .. } = &frame else {
+            panic!("o ask do grimório não virou Choice");
+        };
+        let nomes: Vec<(u32, Option<&str>)> = detalhe.cards.iter().map(|c| (c.id.0, c.name.as_deref())).collect();
+        assert_eq!(nomes, vec![(60, Some("Sol Ring")), (61, Some("Command Tower"))]);
+        let saiu = serde_json::to_value(&frame).unwrap();
+        assert_eq!(saiu["cards"][0]["zone"], "Library", "{saiu}");
+
+        for (nome, texto) in ASKS {
+            let saiu = serde_json::to_value(QuadroPonte::ler(texto).unwrap().para_frame(0).unwrap()).unwrap();
+            assert!(saiu.get("cards").is_none(), "{nome}: {saiu}");
+        }
+    }
+
+    /// O `notice` de revelar (Dark Confidant, Telepathy) leva as cartas para a
+    /// mesa mostrar; o aviso de sempre continua só com o texto.
+    #[test]
+    fn notice_de_revelar_leva_as_cartas() {
+        let frame = QuadroPonte::ler(contrato!("quadro-notice-revelar.json")).unwrap().para_frame(0).unwrap();
+        let ServerFrame::Notice { player, cards, .. } = &frame else {
+            panic!("o notice de revelar não virou Notice");
+        };
+        assert_eq!(*player, 0);
+        assert_eq!(cards.iter().map(|c| c.name.as_deref()).collect::<Vec<_>>(), vec![Some("Lightning Bolt")]);
+
+        let comum = QuadroPonte::ler(contrato!("quadro-notice.json")).unwrap().para_frame(0).unwrap();
+        assert!(serde_json::to_value(&comum).unwrap().get("cards").is_none());
     }
 }

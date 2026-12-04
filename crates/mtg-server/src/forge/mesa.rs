@@ -597,7 +597,7 @@ mod tests {
         .unwrap();
         let aberta = silencio_tolerado(&ask, PRAZO_SILENCIO);
         assert_eq!(aberta, PRAZO_SILENCIO + Duration::from_secs(600));
-        let notice = QuadroPonte::Notice { player: 0, message: "x".to_string() };
+        let notice = QuadroPonte::Notice { player: 0, message: "x".to_string(), cards: Vec::new() };
         assert_eq!(silencio_tolerado(&notice, aberta), aberta, "notice não fecha a pergunta");
         let rejected = QuadroPonte::Rejected { seq: 1, message: "x".to_string() };
         assert_eq!(silencio_tolerado(&rejected, aberta), aberta, "rejected mantém a pergunta aberta");

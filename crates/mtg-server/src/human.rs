@@ -506,6 +506,7 @@ impl HumanAgent {
     fn avisar_resposta_atrasada(&self, recebida: u64, esperada: u64) {
         warn!(recebida, esperada, "resposta de pergunta já encerrada; avisando o cliente");
         let quadro = ServerFrame::Notice {
+            cards: Vec::new(),
             player: self.assento,
             message: "Sua resposta chegou tarde: o tempo daquela decisão acabou e um bot \
                       decidiu por você. A partida já seguiu."
@@ -527,6 +528,7 @@ impl HumanAgent {
             return;
         }
         let quadro = ServerFrame::Notice {
+            cards: Vec::new(),
             player: self.assento,
             message: "Prioridade passou sozinha com mana no pool — ela se perde ao fim \
                        do passo (CR 500.4) e não havia mais nada para gastar nela agora."

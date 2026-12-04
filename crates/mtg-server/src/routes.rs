@@ -3374,7 +3374,7 @@ mod tests {
             let (sim_tx, sim_rx) = mpsc::channel::<ServerFrame>(4);
             let (out_tx, mut out_rx) = mpsc::channel::<Message>(8);
             if frames_antes == 1 {
-                let aviso = ServerFrame::Notice { player: 0, message: "x".to_string() };
+                let aviso = ServerFrame::Notice { player: 0, message: "x".to_string(), cards: Vec::new() };
                 sim_tx.send(aviso).await.expect("canal da simulação vivo");
             }
             drop(sim_tx);
