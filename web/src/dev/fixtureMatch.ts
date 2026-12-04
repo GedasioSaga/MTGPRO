@@ -820,6 +820,19 @@ function pergunta(kind: string, prompt: string, options: ChoiceFrame['options'])
 
 const criaturasNoCemiterio = [...cemiterioLocal, ...cemiterioGosford].filter((c) => c.power !== null)
 
+/**
+ * Os nomes do pickOne de nomear carta (Pithing Needle → `chooseSingleCardFace`):
+ * milhares, em ordem alfabética, sem carta em `objects`. Uns de verdade, com
+ * acento e apóstrofo curvo, e o resto combinado para dar o volume.
+ */
+const NOMES_DE_VERDADE = ['Pithing Needle', 'Sol Ring', 'Lightning Greaves', 'Jötun Grunt', "Lim-Dûl's Vault", 'Urza’s Saga']
+const PRIMEIRAS = 'Abyssal Aether Ancient Arcane Ashen Blazing Bloodthirsty Brazen Cinder Crimson Cursed Dread Elder Ember Feral Frost Gilded Grim Hallowed Hollow Iron Jade Keening Lunar Molten Night Obsidian Primal Radiant Rune Savage Shadow Silent Storm Sunlit Thorn Twilight Vengeful Wild Woeful'.split(' ')
+const SEGUNDAS = 'Angel Archon Banshee Basilisk Behemoth Chimera Colossus Djinn Dragon Drake Dryad Elemental Gargoyle Giant Golem Gorgon Griffin Harpy Hydra Imp Kraken Leviathan Lich Manticore Minotaur Naga Ogre Phoenix Revenant Satyr Serpent Sphinx Titan Treant Troll Unicorn Vampire Wraith Wurm Wyvern'.split(' ')
+const nomesParaNomear = [
+  ...NOMES_DE_VERDADE,
+  ...PRIMEIRAS.flatMap((a) => SEGUNDAS.flatMap((b) => [`${a} ${b}`, `${a} ${b} of the Wilds`, `${a} ${b} Reborn`])),
+].sort((x, y) => x.localeCompare(y))
+
 /** A pergunta que cada fixture abre (`?fixture=<nome>`), quando abre alguma. */
 export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
   // pickMany com duas já escolhidas: a ponte devolve as marcadas como "Desmarcar X".
@@ -881,6 +894,12 @@ export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
       unavailable: [{ label: 'Leaden Myr', objects: [leadenMyr.id], reason: MOTIVO_ENJOO }],
     },
   },
+  // Nomear carta: o pickOne de milhares de nomes que pede o campo de busca.
+  nomearCarta: pergunta(
+    'pickOne',
+    'Escolha um nome de carta para Pithing Needle',
+    nomesParaNomear.map((label, index) => ({ index, label, objects: [] })),
+  ),
   // Clicar no Cataracts durante o pagamento: a ponte pergunta a habilidade, sem carta em `objects`.
   habilidadeCataracts: pergunta('pickOne', 'Qual habilidade de Cascading Cataracts?', [
     { index: 0, label: '{T}: Add {C}.', objects: [] },
@@ -919,6 +938,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,
   escolhaDescarte: FIXTURE_FORGE_LIMPEZA,
   escolhaFaixa: FIXTURE_FORGE_ESCOLHAS,
+  nomearCarta: FIXTURE_FORGE_3P,
   palavrasChave: FIXTURE_FORGE_PALAVRAS,
   prioridadeCataracts: FIXTURE_FORGE_CATARACTS,
   pagamentoCataracts: FIXTURE_FORGE_CATARACTS,

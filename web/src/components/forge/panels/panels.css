@@ -313,6 +313,47 @@
   color: var(--mod-ciano-texto);
 }
 
+/* Lista longa (nomear carta, tipo de criatura, busca no grimório): o campo
+   que filtra, colado em cima da lista e fora da rolagem dela. Mesmo raio e
+   mesmo recuo dos botões da lista, para ler como o topo dela. */
+.forgePrompt__busca {
+  flex: none;
+  padding: 0 10px 6px;
+}
+
+.forgePrompt__buscaCampo {
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+/* Com o campo, a lista cede altura quando a célula aperta, até uma linha de
+   botão: num prompt de ~200 px de altura (medido no `?fixture=nomearCarta`)
+   campo e lista fixos empurravam os botões OK e End Turn para fora. */
+.forgePrompt__optionList--busca {
+  flex: 0 1 auto;
+  /* A base do encolhimento é a altura, não o conteúdo: com a base nos 50
+     botões (~1700 px) a lista travava no teto e quem encolhia era só o corpo,
+     até a pergunta sumir. `max-content` devolve a altura justa quando há
+     poucos resultados. */
+  height: 40%;
+  max-height: max-content;
+  min-height: 38px;
+}
+
+/* O fim da lista longa: quantas ficaram de fora, ou que nada casou. Texto,
+   não botão. */
+.forgePrompt__optionNota {
+  margin: 0;
+  padding: 2px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--mod-texto-apoio);
+}
+
 /* --------------------------------------------------------------------- */
 /* Dock de botões (VDock.java:75,96,305-315)                              */
 /* --------------------------------------------------------------------- */

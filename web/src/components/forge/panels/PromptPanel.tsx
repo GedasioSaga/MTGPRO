@@ -26,7 +26,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import type { ReactElement } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
 import { clsx } from 'clsx'
 import { Botao } from '../../../design/moderno'
 import type { CardView, ChoiceFrame, ChoiceOption, ObjectId } from '../../../types/protocol'
@@ -38,6 +38,7 @@ import type { PanelProps, MatchState } from '../types'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
 import { botoesDaEscolha, contagemDaEscolha, textoDaContagem } from '../input/escolhaMultipla'
 import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
+import { listaComBusca, resumoDaBusca, textoDoCampo, textoSemResultado } from './buscaDaLista'
 import { SELETOR_CAMADA, SELETOR_CONTROLE, acaoDaTecla, atalhosDaLista, criarOrigemDoFoco } from './tecladoDoPrompt'
 import { PainelDeDivisao, PainelDeOrdem, PainelDePagamento } from './PerguntaRica'
 import type { Ordem } from './perguntasRicas'
@@ -220,6 +221,11 @@ export function PromptPanel({
   // Mandada e sem resposta ainda: o botão não manda duas vezes. Uma recusa
   // (`rejeitado`) devolve o botão — a pergunta continua aberta.
   const [enviadaSeq, setEnviadaSeq] = useState<number | null>(null)
+  // O que foi digitado no campo da lista longa (`buscaDaLista.ts`). Vale só
+  // para a pergunta em que foi digitado: um termo que sobrasse da anterior
+  // faria o Enter da próxima escolher sem o jogador ter lido.
+  const [busca, setBusca] = useState<{ seq: number; termo: string } | null>(null)
+  const listaRef = useRef<HTMLDivElement>(null)
   const pedidoDivisao = choice?.divide ?? null
   const pedidoOrdem = choice?.order ?? null
   const quantias =
@@ -366,9 +372,6 @@ export function PromptPanel({
   // em que ele mais serve. O jogador acabava usando "End Turn" para avançar de
   // fase, que é outra coisa: End Turn pula o turno inteiro.
   //
-  // Agora: havendo uma decisão de verdade em aberto (mulligan, escolher modo),
-  // OK é a primeira/afirmativa dela. Não havendo, OK é PASSAR — avança a fase.
-  const okOption = panelOptions[0] ?? passOption
   // O botão da direita só é uma segunda opção quando a decisão é binária pura
   // (Ficar/Mulligan). Fora disso ele é "End Turn", que NÃO responde a pergunta:
   // ele liga o modo de pular, via `onRequestEndTurn`.
@@ -382,8 +385,25 @@ export function PromptPanel({
       : !isBinary && panelOptions.length > 1
         ? [...panelOptions, ...orfas]
         : orfas
+  // Lista longa (nomear carta, tipo de criatura, busca no grimório): campo de
+  // busca e no máximo 50 botões, em vez de milhares (`buscaDaLista.ts`).
+  const termo = choice !== null && busca !== null && busca.seq === choice.seq ? busca.termo : ''
+  const listaLonga = listaComBusca(listaComum, termo)
+  const comBusca = rico === null && listaLonga.comBusca
+  const filtrando = comBusca && termo.trim() !== ''
+  // O primeiro resultado: o que o Enter no campo escolhe, no topo da lista.
+  const primeiroResultado = filtrando ? (listaLonga.resultados[0] ?? null) : null
   // Pergunta rica: a lista é a do painel dela (no pagamento, as fontes), ou nenhuma.
-  const listOptions = rico !== null ? rico.lista : listaComum
+  const listOptions = rico !== null ? rico.lista : listaLonga.mostradas
+  // Agora: havendo uma decisão de verdade em aberto (mulligan, escolher modo),
+  // OK é a primeira/afirmativa dela. Não havendo, OK é PASSAR — avança a fase.
+  //
+  // Filtrando a lista longa de uma pergunta sem "passar", OK é o primeiro
+  // resultado: com o termo digitado, o botão grande dizendo a primeira opção da
+  // lista INTEIRA ("Abandon Hope") confirmaria uma carta que nem está na tela.
+  // Com o campo vazio ele continua como sempre foi.
+  const okDaBusca = filtrando && escolha === null && passOption === null
+  const okOption = okDaBusca ? primeiroResultado : (panelOptions[0] ?? passOption)
 
   // Quando OK é só "passar", ele se chama OK — não "Passar".
   //
@@ -654,6 +674,29 @@ export function PromptPanel({
     }
   }, [])
 
+  // O teclado do campo da lista longa. O ouvinte da mesa acima ignora tecla
+  // em campo de texto (`digitando`), então o Enter e as setas daqui são só daqui.
+  function aoTeclarNaBusca(event: ReactKeyboardEvent<HTMLInputElement>): void {
+    if (event.key === 'ArrowDown') {
+      // Desce para a lista: dali Tab e Enter seguem como em qualquer botão.
+      const primeiroBotao = listaRef.current === null ? null : listaRef.current.querySelector('button')
+      if (primeiroBotao !== null) {
+        event.preventDefault()
+        primeiroBotao.focus()
+      }
+      return
+    }
+    if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing || expirou) return
+    event.preventDefault()
+    // Sem termo, Enter é o OK de sempre (o mesmo do ouvinte da mesa); com
+    // termo, é o primeiro resultado — numa de várias, marca e segue digitando.
+    if (!filtrando) {
+      if (!okDisabled) handleOk()
+      return
+    }
+    if (primeiroResultado !== null) onAnswer(primeiroResultado.index)
+  }
+
   const view = match.view
   // "você" no lugar do nome do próprio baralho: é a pergunta que o jogador
   // faz ao olhar o prompt ("é comigo?"), e o desenho aprovado responde assim.
@@ -674,6 +717,15 @@ export function PromptPanel({
   const temAcao = alvoDe !== null || emCombate !== null
   const classeDaPergunta = temAcao ? 'forgePrompt__pergunta' : 'forgePrompt__instrucao'
   const contagem = contagemDaEscolha(choice)
+  // Lista longa: o que ficou de fora vai no FIM da lista, onde o olho procura
+  // "e o resto?". Como linha fixa sob o campo, ela empurrava a pergunta para
+  // fora de uma célula de ~200 px (medido no `?fixture=nomearCarta`).
+  const semResultado = filtrando && listaLonga.casaram === 0
+  const notaDaLista = semResultado
+    ? textoSemResultado(termo)
+    : comBusca && listaLonga.casaram > listaLonga.resultados.length
+      ? resumoDaBusca(listaLonga, termo)
+      : null
 
   return (
     <div className="forgePanel forgePrompt">
@@ -834,8 +886,30 @@ export function PromptPanel({
         </div>
       ) : null}
 
-      {rico === null && listOptions.length > 0 ? (
-        <div className="forgePrompt__optionList" role="menu">
+      {/* Lista longa: o campo vem antes dela, fora da rolagem. A chave é a
+          pergunta: pergunta nova monta um campo novo, que pega o foco. */}
+      {comBusca && choice !== null ? (
+        <CampoDaBusca
+          key={choice.seq}
+          termo={termo}
+          total={listaLonga.total}
+          anuncio={resumoDaBusca(listaLonga, termo) ?? (semResultado ? textoSemResultado(termo) : '')}
+          desligado={expirou}
+          onMudar={(novo) => {
+            setBusca({ seq: choice.seq, termo: novo })
+            // Resultado novo começa do topo, não de onde a lista anterior parou.
+            if (listaRef.current !== null) listaRef.current.scrollTop = 0
+          }}
+          onTeclar={aoTeclarNaBusca}
+        />
+      ) : null}
+
+      {rico === null && (listOptions.length > 0 || notaDaLista !== null) ? (
+        <div
+          ref={listaRef}
+          className={clsx('forgePrompt__optionList', comBusca && 'forgePrompt__optionList--busca')}
+          role="menu"
+        >
           {listOptions.map((option, i) => (
             <button
               key={option.index}
@@ -852,6 +926,13 @@ export function PromptPanel({
               <TextoComSimbolos texto={option.label} lembretes={false} />
             </button>
           ))}
+          {/* Fora da árvore de acessibilidade: quem usa leitor de tela ouve o
+              mesmo pela região viva do campo, e o menu só tem itens. */}
+          {notaDaLista !== null ? (
+            <p className="forgePrompt__optionNota" aria-hidden="true">
+              {notaDaLista}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -862,7 +943,9 @@ export function PromptPanel({
           motivo={
             naMao !== null && naMao.index === null
               ? 'Clique numa carta da mão para marcar'
-              : (escolha?.motivo ?? rico?.okMotivo ?? undefined)
+              : okDaBusca && okOption === null
+                ? textoSemResultado(termo)
+                : (escolha?.motivo ?? rico?.okMotivo ?? undefined)
           }
           onClick={handleOk}
           /* `expirou` desliga os dois botoes: passado o prazo a reserva ja
@@ -877,6 +960,61 @@ export function PromptPanel({
           disabled={cancelDisabled || expirou}
         />
       </div>
+    </div>
+  )
+}
+
+/**
+ * O campo da lista longa (`buscaDaLista.ts`). Pega o foco ao montar, uma vez
+ * por pergunta (o `key` é o `seq`), menos quando o jogador já digita em outro
+ * campo ou há uma camada aberta por cima da mesa: aí o foco é de quem está lá.
+ * Filtrar não anima: é ação de teclado, repetida a cada letra.
+ */
+function CampoDaBusca({
+  termo,
+  total,
+  anuncio,
+  desligado,
+  onMudar,
+  onTeclar,
+}: {
+  termo: string
+  /** Quantas opções a lista tem, para o texto do campo vazio. */
+  total: number
+  /** Para o leitor de tela: "Mostrando 50 de 4.873", "3 encontradas",
+   *  "Nenhuma opção com…", ou vazio. Na tela, isso está no fim da lista. */
+  anuncio: string
+  desligado: boolean
+  onMudar: (termo: string) => void
+  onTeclar: (event: ReactKeyboardEvent<HTMLInputElement>) => void
+}): ReactElement {
+  const campoRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const campo = campoRef.current
+    if (campo === null) return
+    if (isTyping(document.activeElement) || document.querySelector(SELETOR_CAMADA) !== null) return
+    campo.focus({ preventScroll: true })
+  }, [])
+  return (
+    <div className="forgePrompt__busca">
+      <input
+        ref={campoRef}
+        type="search"
+        value={termo}
+        onChange={(event) => onMudar(event.target.value)}
+        onKeyDown={onTeclar}
+        disabled={desligado}
+        placeholder={textoDoCampo(total)}
+        aria-label="Filtrar as opções da pergunta"
+        autoComplete="off"
+        spellCheck={false}
+        className="mod-campo forgePrompt__buscaCampo"
+      />
+      {/* Sempre montado, mesmo vazio: região viva que só aparece junto com o
+          texto nem sempre é lida pelo leitor de tela. */}
+      <p className="sr-only" aria-live="polite">
+        {anuncio}
+      </p>
     </div>
   )
 }
