@@ -294,7 +294,7 @@ public final class Tradutor {
         final Map<Long, CartaVisao> cartas = new TreeMap<>();
         for (PlayerView p : jogadores) {
             final int a = assentos.de(p);
-            v.players.add(jogador(p, gv, jogadores));
+            v.players.add(jogador(p, gv.getPlayerTurn(), jogadores));
             juntar(p.getCards(ZoneType.Battlefield), v.battlefield.get(a), cartas, olhador, combate);
             juntar(p.getCards(ZoneType.Hand), v.hands.get(a), cartas, olhador, combate);
             juntar(p.getCards(ZoneType.Graveyard), v.graveyards.get(a), cartas, olhador, combate);
@@ -375,6 +375,9 @@ public final class Tradutor {
         for (CardView a : c.getAttachedCards()) {
             v.attachments.add((long) a.getId());
         }
+        // O Forge so limpa o vinculo quando a carta volta; fora do exilio ele nao diz nada.
+        final CardView exilou = c.getZone() == ZoneType.Exile ? c.getExiledWith() : null;
+        v.exiledWith = exilou == null ? null : (long) exilou.getId();
         v.attacking = combate.atacando.get((long) c.getId());
         v.blocking.addAll(combate.bloqueando.getOrDefault((long) c.getId(), List.of()));
         v.blockedBy.addAll(combate.bloqueadoPor.getOrDefault((long) c.getId(), List.of()));
@@ -412,6 +415,7 @@ public final class Tradutor {
             v.artKey = e.getOracleName() != null ? e.getOracleName() : c.getOracleName();
             v.rarity = raridade(e.getRarity());
             v.setCode = e.getSetCode();
+            escolhas(c, v);
             // De carta virada o Forge guarda a face real em AlternateState (CardView.updateState);
             // de dupla face, a outra face. Split, aventura e flip ficam de fora: nao sao "verso".
             final CardStateView outra = c.getAlternateState();
@@ -425,6 +429,21 @@ public final class Tradutor {
         v.transformed = e != null && !c.isFaceDown() && c.isDoubleFacedCard() && !c.isModalCard()
                 && e.getState() == CardStateName.Backside;
         return v;
+    }
+
+    /** Escolhas feitas ao entrar: tipo, cores, nomes de carta e jogador. Vazio conta como nada. */
+    private void escolhas(CardView c, CartaVisao v) {
+        final String tipo = c.getChosenType();
+        v.chosenType = tipo == null || tipo.isBlank() ? null : tipo;
+        if (c.getChosenColors() != null) {
+            v.chosenColors.addAll(c.getChosenColors());
+        }
+        if (c.getNamedCard() != null) {
+            v.namedCards.addAll(c.getNamedCard());
+        }
+        final PlayerView escolhido = c.getChosenPlayer();
+        final int assento = escolhido == null ? -1 : assentos.de(escolhido);
+        v.chosenPlayer = assento < 0 ? null : assento;
     }
 
     /** Uma face que nao esta para cima, no formato do {@code FaceView} do Rust. */
@@ -490,13 +509,16 @@ public final class Tradutor {
         return new ArrayList<>(nomes);
     }
 
-    private JogadorVisao jogador(PlayerView p, GameView gv, List<PlayerView> todos) {
+    /** Um jogador no formato do {@code PlayerView} do Rust; {@code daVez} e o jogador do turno. */
+    JogadorVisao jogador(PlayerView p, PlayerView daVez, List<PlayerView> todos) {
         final JogadorVisao j = new JogadorVisao();
         final int a = assentos.de(p);
         j.id = a;
         j.name = a >= 0 && a < assentos.nomes().size() ? assentos.nomes().get(a) : p.getName();
         j.life = p.getLife();
         j.poison = p.getCounters(CounterEnumType.POISON);
+        // Energia, experiencia, rad e ticket tambem sao do jogador (Meren, decks Fallout).
+        j.counters.addAll(marcadores(p.getCounters()));
         final byte[] wubrg = forge.card.MagicColor.WUBRG;
         for (int i = 0; i < wubrg.length; i++) {
             j.manaPool.colored[i] = mana(p, wubrg[i]);
@@ -509,7 +531,7 @@ public final class Tradutor {
         j.landsPlayedThisTurn = Math.min(Math.max(p.getNumLandThisTurn(), 0), TETO_U8);
         j.maxLandsPerTurn = p.hasUnlimitedLandPlay() ? TETO_U8 : Math.min(Math.max(p.getMaxLandPlay(), 0), TETO_U8);
         j.hasLost = p.getHasLost();
-        j.isActive = gv.getPlayerTurn() != null && gv.getPlayerTurn().getId() == p.getId();
+        j.isActive = daVez != null && daVez.getId() == p.getId();
         j.hasPriority = prioridade != null && prioridade == a;
         for (PlayerView dono : todos) {
             final List<CardView> comandantes = dono.getCommanders();

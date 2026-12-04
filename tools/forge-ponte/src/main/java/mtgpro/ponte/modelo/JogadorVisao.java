@@ -10,6 +10,8 @@ public final class JogadorVisao {
     public String name;
     public int life;
     public int poison;
+    /** Todos os marcadores do jogador (veneno, energia, experiencia, rad, ticket), por nome. */
+    public List<Par<String, Integer>> counters = new ArrayList<>();
     public PoolMana manaPool = new PoolMana();
     public int handCount;
     public int libraryCount;

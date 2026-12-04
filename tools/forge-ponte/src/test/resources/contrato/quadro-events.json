@@ -160,6 +160,7 @@
         "name": "Vermelho Ágil",
         "life": 14,
         "poison": 0,
+        "counters": [],
         "manaPool": {
           "colored": [
             0,
@@ -186,6 +187,16 @@
         "name": "Verde Robusto",
         "life": 9,
         "poison": 3,
+        "counters": [
+          [
+            "Energy",
+            2
+          ],
+          [
+            "Poison",
+            3
+          ]
+        ],
         "manaPool": {
           "colored": [
             0,
@@ -254,7 +265,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 13,
@@ -296,7 +312,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 20,
@@ -338,7 +359,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 21,
@@ -380,7 +406,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": 45,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 30,
@@ -433,7 +464,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 31,
@@ -477,7 +513,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 33,
@@ -519,7 +560,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 40,
@@ -566,7 +612,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 41,
@@ -608,7 +659,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 42,
@@ -650,7 +706,12 @@
         "enchantedPlayer": 1,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 43,
@@ -704,7 +765,12 @@
           "artKey": "Delver of Secrets"
         },
         "transformed": true,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       },
       {
         "id": 44,
@@ -756,7 +822,204 @@
           "toughness": 1,
           "loyalty": null,
           "artKey": "Den Protector"
-        }
+        },
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
+      },
+      {
+        "id": 45,
+        "name": "Oblivion Ring",
+        "manaCost": "{2}{W}",
+        "manaValue": 3,
+        "typeLine": "Enchantment",
+        "oracleText": "Texto de Oblivion Ring",
+        "flavorText": null,
+        "colors": 1,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 1,
+        "owner": 1,
+        "zone": "Battlefield",
+        "artKey": "Oblivion Ring",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null,
+        "otherFace": null,
+        "transformed": false,
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
+      },
+      {
+        "id": 46,
+        "name": "Vanquisher's Banner",
+        "manaCost": "{5}",
+        "manaValue": 5,
+        "typeLine": "Artifact",
+        "oracleText": "Texto de Vanquisher's Banner",
+        "flavorText": null,
+        "colors": 0,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 0,
+        "owner": 0,
+        "zone": "Battlefield",
+        "artKey": "Vanquisher's Banner",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null,
+        "otherFace": null,
+        "transformed": false,
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": "Ogre",
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
+      },
+      {
+        "id": 47,
+        "name": "Stuffy Doll",
+        "manaCost": "{5}",
+        "manaValue": 5,
+        "typeLine": "Artifact Creature — Construct",
+        "oracleText": "Texto de Stuffy Doll",
+        "flavorText": null,
+        "colors": 0,
+        "power": 0,
+        "toughness": 1,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 0,
+        "owner": 0,
+        "zone": "Battlefield",
+        "artKey": "Stuffy Doll",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null,
+        "otherFace": null,
+        "transformed": false,
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": 1
+      },
+      {
+        "id": 48,
+        "name": "Pithing Needle",
+        "manaCost": "{1}",
+        "manaValue": 1,
+        "typeLine": "Artifact",
+        "oracleText": "Texto de Pithing Needle",
+        "flavorText": null,
+        "colors": 0,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 1,
+        "owner": 1,
+        "zone": "Battlefield",
+        "artKey": "Pithing Needle",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null,
+        "otherFace": null,
+        "transformed": false,
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [
+          "green"
+        ],
+        "namedCards": [
+          "Sol Ring"
+        ],
+        "chosenPlayer": null
       },
       {
         "id": 60,
@@ -798,7 +1061,12 @@
         "enchantedPlayer": null,
         "otherFace": null,
         "transformed": false,
-        "realFace": null
+        "realFace": null,
+        "exiledWith": null,
+        "chosenType": null,
+        "chosenColors": [],
+        "namedCards": [],
+        "chosenPlayer": null
       }
     ],
     "battlefield": [
@@ -806,12 +1074,16 @@
         30,
         42,
         43,
-        44
+        44,
+        46,
+        47
       ],
       [
         31,
         40,
-        41
+        41,
+        45,
+        48
       ]
     ],
     "hands": [

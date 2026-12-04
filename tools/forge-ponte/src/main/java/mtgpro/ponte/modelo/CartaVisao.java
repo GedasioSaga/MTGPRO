@@ -60,4 +60,14 @@ public final class CartaVisao {
     public boolean transformed;
     /** Face real de carta virada para baixo que o observador pode olhar (o dono do morph). */
     public FaceVisao realFace;
+    /** Carta que exilou esta (Oblivion Ring, Hostage Taker); {@code null} fora do exilio. */
+    public Long exiledWith;
+    /** Tipo escolhido ao entrar (Vanquisher's Banner, Herald's Horn); {@code null} se nenhum. */
+    public String chosenType;
+    /** Cores escolhidas, em ingles minusculo como o Forge ("green"). */
+    public List<String> chosenColors = new ArrayList<>();
+    /** Nomes de carta escolhidos (Pithing Needle). */
+    public List<String> namedCards = new ArrayList<>();
+    /** Assento do jogador escolhido (Stuffy Doll); {@code null} se nenhum. */
+    public Integer chosenPlayer;
 }

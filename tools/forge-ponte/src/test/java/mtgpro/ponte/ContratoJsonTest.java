@@ -239,6 +239,9 @@ public class ContratoJsonTest {
         v.players.get(0).manaPool.colored[3] = 2;
         v.players.get(0).manaPool.colorless = 1;
         v.players.get(1).commanderDamage.add(Par.de(60L, 6));
+        // Marcadores do jogador: veneno repete o campo antigo, energia so existe aqui.
+        v.players.get(1).counters.add(Par.de("Energy", 2));
+        v.players.get(1).counters.add(Par.de("Poison", 3));
 
         final CartaVisao atacante = carta(30, "Kitchen Finks", "{1}{G/W}{G/W}", 3, "Creature — Ouphe", 17, 0, Zona.Battlefield);
         atacante.power = 4;
@@ -296,6 +299,23 @@ public class ContratoJsonTest {
         morph.realFace = face("Den Protector", "{1}{G}", "Creature — Human Warrior", 16, 2, 1);
         v.battlefield.get(0).add(44L);
 
+        // Oblivion Ring do assento 1 com o Shock do assento 0 preso embaixo.
+        final CartaVisao anel = carta(45, "Oblivion Ring", "{2}{W}", 3, "Enchantment", 1, 1, Zona.Battlefield);
+        v.battlefield.get(1).add(45L);
+        // Escolhas ao entrar: tipo (Vanquisher's Banner), jogador (Stuffy Doll), nome (Pithing Needle).
+        final CartaVisao estandarte = carta(46, "Vanquisher's Banner", "{5}", 5, "Artifact", 0, 0, Zona.Battlefield);
+        estandarte.chosenType = "Ogre";
+        v.battlefield.get(0).add(46L);
+        final CartaVisao boneco = carta(47, "Stuffy Doll", "{5}", 5, "Artifact Creature — Construct", 0, 0, Zona.Battlefield);
+        boneco.power = 0;
+        boneco.toughness = 1;
+        boneco.chosenPlayer = 1;
+        v.battlefield.get(0).add(47L);
+        final CartaVisao agulha = carta(48, "Pithing Needle", "{1}", 1, "Artifact", 0, 1, Zona.Battlefield);
+        agulha.namedCards.add("Sol Ring");
+        agulha.chosenColors.add("green");
+        v.battlefield.get(1).add(48L);
+
         final CartaVisao naMao = carta(12, "Lightning Bolt", "{R}", 1, "Instant", 8, 0, Zona.Hand);
         naMao.isActionable = true;
         v.hands.get(0).add(12L);
@@ -306,6 +326,7 @@ public class ContratoJsonTest {
         v.graveyards.get(1).add(33L);
         final CartaVisao exilada = carta(21, "Shock", "{R}", 1, "Instant", 8, 0, Zona.Exile);
         v.exiles.get(0).add(21L);
+        exilada.exiledWith = 45L;
 
         final CartaVisao comandante = carta(60, "Ruric Thar, the Unbowed", "{4}{R}{G}", 6,
                 "Legendary Creature — Ogre Warrior", 24, 0, Zona.Command);
@@ -319,7 +340,8 @@ public class ContratoJsonTest {
         naPilha.isLegalTarget = false;
 
         // Ordem de v.cards: crescente por id, como o viewgen.rs (sort_by_key + dedup).
-        v.cards.addAll(List.of(naMao, maoAlheia, naPilha, exilada, atacante, bloqueador, morta, pw, virada, maldicao, transformada, morph, comandante));
+        v.cards.addAll(List.of(naMao, maoAlheia, naPilha, exilada, atacante, bloqueador, morta, pw, virada, maldicao, transformada, morph,
+                anel, estandarte, boneco, agulha, comandante));
 
         final ItemPilhaVisao habilidade = new ItemPilhaVisao();
         habilidade.id = Tradutor.BASE_ID_HABILIDADE + 7;

@@ -62,7 +62,12 @@
           "enchantedPlayer": null,
           "otherFace": null,
           "transformed": false,
-          "realFace": null
+          "realFace": null,
+          "exiledWith": null,
+          "chosenType": null,
+          "chosenColors": [],
+          "namedCards": [],
+          "chosenPlayer": null
         }
       },
       {
@@ -110,7 +115,12 @@
           "enchantedPlayer": null,
           "otherFace": null,
           "transformed": false,
-          "realFace": null
+          "realFace": null,
+          "exiledWith": null,
+          "chosenType": null,
+          "chosenColors": [],
+          "namedCards": [],
+          "chosenPlayer": null
         }
       },
       {
@@ -158,7 +168,12 @@
           "enchantedPlayer": null,
           "otherFace": null,
           "transformed": false,
-          "realFace": null
+          "realFace": null,
+          "exiledWith": null,
+          "chosenType": null,
+          "chosenColors": [],
+          "namedCards": [],
+          "chosenPlayer": null
         }
       }
     ],
