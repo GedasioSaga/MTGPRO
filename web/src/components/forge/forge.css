@@ -34,6 +34,8 @@
   /* "Dá para clicar aqui": o verde que a mesa sempre usou para jogável. */
   --mesa-jogavel: #6be36b;
   --mesa-jogavel-brilho: rgb(107 227 107 / 0.55);
+  /* O halo largo e fraco da aura que respira (`play.css`, `.forgePlayable`). */
+  --mesa-jogavel-halo: rgb(107 227 107 / 0.22);
   /* "Vai atacar este": o laranja da seta de ataque (`TargetArrows.tsx`,
      `TONE_COLOR.attack`) e da marca de espadas (`play.css`). O defensor
      escolhido usa a cor da seta que chega nele, não o verde de "dá para

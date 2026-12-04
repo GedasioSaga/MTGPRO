@@ -396,3 +396,25 @@ test('canto largo demais para caber carta ao lado: as cartas descem, sem encolhe
   assert.ok(result.cardWidth > CARD.WIDTH_MIN, `largura ${result.cardWidth}`)
   for (const p of result.placed) assert.ok(p.rect.y + p.rect.h <= height)
 })
+
+test('escolha ao entrar diferente nao empilha: a pilha esconderia o selo da de tras', () => {
+  // Dois Metallic Mimic, um Myr e um Elf; e duas Cavern of Souls. So a carta
+  // da frente desenha o selo da escolha, entao escolhas diferentes ficam lado a lado.
+  const mimic = (id: number, chosenType: string): CardView =>
+    card(id, {
+      name: 'Metallic Mimic', typeLine: 'Artifact Creature — Shapeshifter',
+      power: 2, toughness: 1, basePower: 2, baseToughness: 1, chosenType,
+    })
+  const caverna = (id: number, chosenType: string): CardView =>
+    card(id, { name: 'Cavern of Souls', typeLine: 'Land', chosenType })
+  const pilhaDe = (result: PlayAreaResult, id: number): number[] =>
+    [...(result.placed.find((p) => p.card.id === id)?.stackIds ?? [])].sort((a, b) => a - b)
+
+  const diferentes = packPlayArea(baseInput({ cards: [mimic(1, 'Myr'), mimic(2, 'Elf'), caverna(3, 'Myr'), caverna(4, 'Elf')] }))
+  assert.deepEqual(pilhaDe(diferentes, 1), [1])
+  assert.deepEqual(pilhaDe(diferentes, 3), [3])
+
+  const iguais = packPlayArea(baseInput({ cards: [mimic(1, 'Myr'), mimic(2, 'Myr'), caverna(3, 'Myr'), caverna(4, 'Myr')] }))
+  assert.deepEqual(pilhaDe(iguais, 1), [1, 2])
+  assert.deepEqual(pilhaDe(iguais, 3), [3, 4])
+})

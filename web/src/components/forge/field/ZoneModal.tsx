@@ -22,14 +22,17 @@
  * imagem"; era aqui que a exceção morava.
  */
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { Botao, Pilula } from '../../../design/moderno'
 import { CardFace } from '../play/CardFace'
+import { MenuDeDesempate } from '../play/MenuDeDesempate'
 import type { CardView, ChoiceOption, ObjectId } from '../../../types/protocol'
 import type { GrupoDaJanela } from '../input/escolhaMultipla'
 import { ATRIBUTO_DA_JANELA, useEscDaMesa } from '../input/useEscDaMesa'
+import { gatilhoDaZona, menuDaZona } from './gatilhoDaZona'
+import type { GatilhoDaZona } from './gatilhoDaZona'
 import './field.css'
 
 /** Rótulo do rodapé que segue em frente: "Concluir (2 selecionados)", "OK". */
@@ -49,10 +52,12 @@ export interface ZoneModalProps {
    */
   aviso?: string | null
   /**
-   * As opções da pergunta em aberto, por carta. A carta que tem opção ganha o
-   * realce de jogável e um botão por opção embaixo ("Conjurar Urabrask").
-   * Sem isto o modal era só leitura e o comandante não tinha gesto na zona
-   * onde o jogador o procura (relato de 12/10/2026).
+   * As opções da pergunta em aberto, por carta. A carta que tem opção ganha a
+   * aura de jogável e vira o gatilho: uma opção responde no clique, várias
+   * abrem o menu de desempate (`gatilhoDaZona.ts`). Sem isto o modal era só
+   * leitura e o comandante não tinha gesto na zona onde o jogador o procura
+   * (relato de 12/10/2026); o botão "Conjurar Urabrask" embaixo da carta saiu
+   * em 04/12/2026, a pedido.
    */
   acoes?: ReadonlyMap<ObjectId, readonly ChoiceOption[]>
   /** Responde a pergunta com o `ChoiceOption.index`; quem chama fecha o modal. */
@@ -82,14 +87,34 @@ export function ZoneModal({
   rodape = [],
 }: ZoneModalProps): ReactElement {
   const painelRef = useRef<HTMLDivElement | null>(null)
+  /** A carta com o menu de desempate aberto: no máximo uma, como na mão. */
+  const [menuDe, setMenuDe] = useState<ObjectId | null>(null)
+  const alternarMenu = useCallback((id: ObjectId) => setMenuDe((atual) => (atual === id ? null : id)), [])
+  const fecharMenu = useCallback(() => setMenuDe(null), [])
+  // Só a grade de `cards` tem carta com gatilho: a janela da pergunta
+  // (`grupos`) e o aviso não abrem menu.
+  const menuNaTela = menuDaZona(
+    menuDe,
+    grupos === undefined && aviso === null ? cards : [],
+    onAcao === undefined ? undefined : acoes,
+  )
 
   useEffect(() => {
     painelRef.current?.focus()
   }, [])
 
+  // A pergunta mudou com o menu aberto e ele sumiu sem `onFechar`: o id sai
+  // também, senão o menu reabriria sozinho (e roubaria o foco) na próxima
+  // pergunta que desse duas ações à mesma carta.
+  useEffect(() => {
+    if (menuNaTela === null) setMenuDe(null)
+  }, [menuNaTela])
+
   // Esc fecha SÓ a janela, mesmo com o modo de alvo aberto embaixo dela (o
   // Reanimate abre os dois): o segundo Esc é que cancela (`pilhaDoEsc.ts`).
-  useEscDaMesa('janela', onClose)
+  // Com o menu da carta aberto, a janela sai da pilha: o Esc é do menu, que
+  // fecha sozinho e devolve o foco à carta, e a janela fica.
+  useEscDaMesa('janela', onClose, menuNaTela === null)
 
   // Véu sem `backdrop-filter`: o desfoque de tela inteira seria refeito por
   // cima da mesa a cada quadro em que algo nela se mexesse (regra da mesa).
@@ -134,7 +159,7 @@ export function ZoneModal({
                     return (
                       <div
                         key={card.id}
-                        className={escolhivel ? 'forge-zona__item forge-zona__item--acao' : 'forge-zona__item forge-zona__item--apagada'}
+                        className={escolhivel ? 'forge-zona__item' : 'forge-zona__item forge-zona__item--apagada'}
                       >
                         <CardFace
                           card={card}
@@ -167,26 +192,20 @@ export function ZoneModal({
           ) : (
             <div className="forge-zona__grade">
               {cards.map((card) => {
-                const opcoes = onAcao === undefined ? [] : (acoes?.get(card.id) ?? [])
-                if (opcoes.length === 0) {
+                const gatilho = gatilhoDaZona(onAcao === undefined ? [] : (acoes?.get(card.id) ?? []))
+                if (onAcao === undefined || gatilho.tipo === 'nada') {
                   return <CardFace key={card.id} card={card} size="medium" detailOnHover={false} />
                 }
                 return (
-                  <div key={card.id} className="forge-zona__item forge-zona__item--acao">
-                    <CardFace card={card} size="medium" detailOnHover={false} />
-                    <div className="forge-zona__acoes">
-                      {opcoes.map((opcao) => (
-                        <Botao
-                          key={opcao.index}
-                          variante="primario"
-                          tamanho="compacto"
-                          onClick={() => onAcao?.(opcao.index)}
-                        >
-                          {opcao.label}
-                        </Botao>
-                      ))}
-                    </div>
-                  </div>
+                  <CartaComAcao
+                    key={card.id}
+                    card={card}
+                    gatilho={gatilho}
+                    menuAberto={menuNaTela === card.id}
+                    onAlternarMenu={alternarMenu}
+                    onFecharMenu={fecharMenu}
+                    onAcao={onAcao}
+                  />
                 )
               })}
             </div>
@@ -213,5 +232,63 @@ export function ZoneModal({
       </div>
     </div>,
     document.body,
+  )
+}
+
+interface CartaComAcaoProps {
+  card: CardView
+  /** Nunca `nada`: carta sem opção é desenhada só para leitura, sem isto. */
+  gatilho: Exclude<GatilhoDaZona, { tipo: 'nada' }>
+  menuAberto: boolean
+  onAlternarMenu: (id: ObjectId) => void
+  onFecharMenu: () => void
+  onAcao: (index: number) => void
+}
+
+/**
+ * A carta da zona que responde a pergunta (o comandante conjurável): ela é o
+ * gatilho, sem botão embaixo. Componente próprio pela âncora do menu, uma por
+ * carta, como `CartaDaMao` em `Hand.tsx`.
+ */
+function CartaComAcao({
+  card,
+  gatilho,
+  menuAberto,
+  onAlternarMenu,
+  onFecharMenu,
+  onAcao,
+}: CartaComAcaoProps): ReactElement {
+  const cartaRef = useRef<HTMLDivElement | null>(null)
+
+  function selecionar(): void {
+    if (gatilho.tipo === 'responde') onAcao(gatilho.index)
+    else onAlternarMenu(card.id)
+  }
+
+  return (
+    <div ref={cartaRef} className="forge-zona__item" title={gatilho.rotulo}>
+      <CardFace
+        card={card}
+        size="medium"
+        detailOnHover={false}
+        className="forgePlayable"
+        interactive
+        onSelect={selecionar}
+        rotuloAcessivel={gatilho.rotulo}
+      />
+      {menuAberto && gatilho.tipo === 'menu' ? (
+        <MenuDeDesempate
+          ancora={cartaRef}
+          nome={card.name ?? 'carta'}
+          opcoes={gatilho.opcoes}
+          onEscolher={(opcao) => {
+            onFecharMenu()
+            onAcao(opcao.index)
+          }}
+          onFechar={onFecharMenu}
+          naJanela
+        />
+      ) : null}
+    </div>
   )
 }

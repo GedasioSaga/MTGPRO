@@ -70,21 +70,39 @@ export function linhasDeInfo(card: CardView, porId: Readonly<Record<ObjectId, Ca
   if (presas.length > 0) {
     linhas.push(`Exilou: ${presas.map((c) => nomeDaCarta(c, '')).join(', ')}`)
   }
+  for (const escolha of escolhasAoEntrar(card, nomes)) linhas.push(`${escolha.rotulo}: ${escolha.valor}`)
+  return linhas
+}
+
+/** Uma escolha feita ao entrar: o que foi escolhido e o valor ("Tipo escolhido", "Myr"). */
+export interface EscolhaAoEntrar {
+  rotulo: string
+  valor: string
+}
+
+/**
+ * As escolhas ao entrar, na ordem do detalhe. O detalhe as escreve por
+ * extenso; o selo da carta no campo (`play/selosDaCarta.ts`) junta só os valores.
+ */
+export function escolhasAoEntrar(card: CardView, nomes: NomesDaMesa): EscolhaAoEntrar[] {
+  const escolhas: EscolhaAoEntrar[] = []
   if (card.chosenType !== undefined && card.chosenType !== null && card.chosenType !== '') {
-    linhas.push(`Tipo escolhido: ${card.chosenType}`)
+    escolhas.push({ rotulo: 'Tipo escolhido', valor: card.chosenType })
   }
   const cores = card.chosenColors ?? []
   if (cores.length > 0) {
-    const nomesDasCores = cores.map((c) => COR_ESCOLHIDA[c.toLowerCase()] ?? c).join(', ')
-    linhas.push(`${cores.length === 1 ? 'Cor escolhida' : 'Cores escolhidas'}: ${nomesDasCores}`)
+    escolhas.push({
+      rotulo: cores.length === 1 ? 'Cor escolhida' : 'Cores escolhidas',
+      valor: cores.map((c) => COR_ESCOLHIDA[c.toLowerCase()] ?? c).join(', '),
+    })
   }
   const nomeadas = card.namedCards ?? []
   if (nomeadas.length > 0) {
-    linhas.push(`${nomeadas.length === 1 ? 'Carta nomeada' : 'Cartas nomeadas'}: ${nomeadas.join(', ')}`)
+    escolhas.push({ rotulo: nomeadas.length === 1 ? 'Carta nomeada' : 'Cartas nomeadas', valor: nomeadas.join(', ') })
   }
   const escolhido = card.chosenPlayer
   if (escolhido !== undefined && escolhido !== null) {
-    linhas.push(`Jogador escolhido: ${nomeDoAssento(escolhido, nomes)}`)
+    escolhas.push({ rotulo: 'Jogador escolhido', valor: nomeDoAssento(escolhido, nomes) })
   }
-  return linhas
+  return escolhas
 }

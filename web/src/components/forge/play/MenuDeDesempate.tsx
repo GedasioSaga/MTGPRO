@@ -34,9 +34,18 @@ export interface MenuDeDesempateProps {
   onEscolher: (opcao: ChoiceOption) => void
   /** Esc ou clique fora. Clique na própria carta não fecha aqui: ela já alterna o menu. */
   onFechar: () => void
+  /** Aberto de dentro da janela de zona (`ZoneModal`, z 300): sobe acima dela. */
+  naJanela?: boolean
 }
 
-export function MenuDeDesempate({ ancora, nome, opcoes, onEscolher, onFechar }: MenuDeDesempateProps): ReactElement {
+export function MenuDeDesempate({
+  ancora,
+  nome,
+  opcoes,
+  onEscolher,
+  onFechar,
+  naJanela = false,
+}: MenuDeDesempateProps): ReactElement {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
 
@@ -123,7 +132,7 @@ export function MenuDeDesempate({ ancora, nome, opcoes, onEscolher, onFechar }: 
   return createPortal(
     <div
       ref={menuRef}
-      className="forgePlayPicker"
+      className={naJanela ? 'forgePlayPicker forgePlayPicker--naJanela' : 'forgePlayPicker'}
       role="menu"
       aria-label={`Escolher ação para ${nome}`}
       // Camada por cima da mesa: com o menu aberto, Esc e Enter são dele, não

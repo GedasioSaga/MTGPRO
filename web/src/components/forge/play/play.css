@@ -180,34 +180,90 @@
 }
 
 /*
- * Distintivo de P/T — só aparece quando `CardFace.tsx` decide que o valor
- * atual difere do impresso, ou há dano marcado (a imagem nunca mostra dano).
- * Repetir o valor impresso seria ruído: a imagem já diz isso.
+ * A faixa de baixo da carta (`CardFace.tsx`, `selosDaCarta.ts`): o selo de P/T
+ * no canto direito, onde a carta imprime o dela, e os marcadores no esquerdo.
+ * Fica na raiz, fora do giro: virada, a faixa é a de baixo da carta deitada,
+ * nos mesmos lugares, e não precisa andar.
+ *
+ * `row-reverse` + `wrap-reverse`: o P/T é o primeiro item, preso no canto de
+ * baixo à direita; os marcadores vêm em seguida à esquerda e, quando os dois
+ * não cabem lado a lado (carta de ~60px na mesa cheia), sobem uma linha em vez
+ * de cobrir o P/T. A coluna de palavras-chave mora na borda direita, acima do
+ * P/T (`trilhoDePalavras.ts`), então a linha que sobe, à esquerda, não a toca.
+ *
+ * Piso de 10px na fonte, o mesmo do distintivo de pilha (`CardPanel.tsx`): na
+ * mesa cheia a carta desce a ~60px e 9% disso dava 5px. Os marcadores eram 7%
+ * sem piso nenhum, e o +1/+1 do Metallic Mimic não se lia (pedido de
+ * 04/12/2026). `line-height` é o que `trilhoDePalavras.ts` conta como altura
+ * do selo de P/T: quem mexer num mexe no outro.
  */
-.forgeCardFace__pt {
+.forgeCardFace__base {
   position: absolute;
+  z-index: 5;
   right: calc(var(--cw) * 0.04);
   bottom: calc(var(--cw) * 0.04);
-  z-index: 5;
+  left: calc(var(--cw) * 0.04);
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap-reverse;
+  align-items: flex-end;
+  gap: 2px;
+  font-family: var(--mod-fonte);
+  font-weight: 600;
+  font-size: max(10px, calc(var(--cw) * 0.09));
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  pointer-events: none;
+}
+
+/*
+ * Selo de P/T: só aparece quando o atual difere do impresso, ou há dano
+ * marcado (a imagem nunca mostra dano). Repetir o impresso seria ruído.
+ */
+.forgeCardFace__pt {
   display: flex;
   align-items: baseline;
   gap: 1px;
   padding: 0 0.45em;
   border-radius: 999px;
-  font-family: var(--mod-fonte);
-  font-weight: 600;
-  /* Piso de 10px, o mesmo do distintivo de pilha (`CardPanel.tsx`): na mesa
-     cheia a carta desce a ~60px e 9% disso dava 5px — o "quanto ela ficou
-     de poder a mais" do relato jogando não se lia. */
-  font-size: max(10px, calc(var(--cw) * 0.09));
-  font-variant-numeric: tabular-nums;
-  line-height: 1.6;
   color: var(--mod-texto-forte);
   background: rgb(8 8 13 / 0.86);
   box-shadow:
     inset 0 0 0 1px rgb(255 255 255 / 0.14),
     0 1px 3px rgb(0 0 0 / 0.5);
-  pointer-events: none;
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+
+  /* Entra só pela opacidade, como os outros selos: a carta acaba de mudar e o
+     movimento, se houver, é o da vaga. */
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+/*
+ * Realce pelo PAR: contorno e um fundo levemente tingido. O "2/2" verde num
+ * selo de 10px não bastava na mesa cheia; o contorno colorido se vê antes de o
+ * número ser lido. Misto (um sobe, o outro desce) fica no contorno neutro mais
+ * forte, e cada número diz o seu lado pela cor.
+ */
+.forgeCardFace__pt--subiu {
+  background: rgb(14 38 24 / 0.92);
+  box-shadow:
+    inset 0 0 0 1.5px rgb(127 211 159 / 0.8),
+    0 1px 3px rgb(0 0 0 / 0.5);
+}
+
+.forgeCardFace__pt--caiu {
+  background: rgb(44 16 14 / 0.92);
+  box-shadow:
+    inset 0 0 0 1.5px rgb(243 154 141 / 0.8),
+    0 1px 3px rgb(0 0 0 / 0.5);
+}
+
+.forgeCardFace__pt--misto {
+  box-shadow:
+    inset 0 0 0 1.5px rgb(255 255 255 / 0.32),
+    0 1px 3px rgb(0 0 0 / 0.5);
 }
 
 /* Por número, não pelo par (`direcaoDoPt`): ganhou é verde, perdeu é
@@ -237,51 +293,113 @@
   color: var(--mod-derrota-texto);
 }
 
-/* Contadores (+1/+1, veneno, carga...) — canto oposto ao P/T, mesma
-   linguagem visual do distintivo de contagem de pilha logo abaixo. */
+/* Marcadores (+1/+1, -1/-1, carga...), no canto oposto ao P/T, dentro da
+   faixa de baixo. `margin-right: auto` os prende à esquerda tanto na linha do
+   P/T quanto na de cima; vários tipos quebram para cima, como a faixa. */
 .forgeCardFace__counters {
-  position: absolute;
-  left: calc(var(--cw) * 0.04);
-  bottom: calc(var(--cw) * 0.04);
-  z-index: 5;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: wrap-reverse;
   gap: 2px;
-  pointer-events: none;
+  min-width: 0;
+  /* Até a coluna de palavras-chave, que desce até logo acima do P/T: com
+     vários tipos de marcador a linha de cima cobriria o último ícone dela. A
+     coluna mede o ícone (0,16·cw entre 12 e 22px, `trilhoDePalavras.ts`) mais
+     2px de respiro de cada lado, e termina em 0,975·cw. */
+  max-width: calc(var(--cw) * 0.935 - clamp(16px, var(--cw) * 0.16 + 4px, 26px) - 2px);
+  margin-right: auto;
 }
 
+/* Na mesma régua do selo de P/T (a fonte vem da faixa): o marcador é tão
+   informação quanto o número que ele mudou. O contorno no tom do marcador diz
+   "+1/+1" antes de o ícone ser lido. */
 .forgeCardFace__counter {
-  padding: 0 0.45em;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18em;
+  padding: 0 0.45em 0 0.35em;
   border-radius: 999px;
-  font-family: var(--mod-fonte);
-  font-weight: 600;
-  font-size: calc(var(--cw) * 0.07);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.6;
   color: var(--mod-texto-forte);
   background: rgb(8 8 13 / 0.86);
   box-shadow:
     inset 0 0 0 1px rgb(255 255 255 / 0.14),
     0 1px 3px rgb(0 0 0 / 0.5);
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
 }
 
 /* Ícone oficial do marcador (`ms-counter-*`) no lugar da sigla, na tinta do
-   tom do selo. */
+   tom do selo. `line-height: 1`: com a da faixa, o ícone maior que a letra
+   deixava o selo de marcador mais alto que o de P/T ao lado. */
 .ms.forgeCardFace__counterIcon {
   font-size: 1.1em;
-  vertical-align: -0.12em;
+  line-height: 1;
 }
 
 .forgeCardFace__counter--plus {
   color: var(--mod-sucesso-texto);
+  box-shadow:
+    inset 0 0 0 1.5px rgb(127 211 159 / 0.8),
+    0 1px 3px rgb(0 0 0 / 0.5);
 }
 
 .forgeCardFace__counter--minus {
   color: var(--mod-derrota-texto);
+  box-shadow:
+    inset 0 0 0 1.5px rgb(243 154 141 / 0.8),
+    0 1px 3px rgb(0 0 0 / 0.5);
 }
 
 .forgeCardFace__counter--loyalty {
   color: #c9a8ff;
+  box-shadow:
+    inset 0 0 0 1.5px rgb(201 168 255 / 0.7),
+    0 1px 3px rgb(0 0 0 / 0.5);
+}
+
+/*
+ * A escolha feita ao entrar ("Myr" no Metallic Mimic, "Sol Ring" na Pithing
+ * Needle), no meio da carta. O ponto é o pivô do giro no campo
+ * (`.forgePlayCardFace .forgeCardFace__tilt`, 0,9·cw do topo, no meio da
+ * largura): cai na linha de tipo da carta em pé e continua no mesmo ponto da
+ * carta quando ela deita, então o selo não anda ao virar. Os cantos já têm
+ * dono (pilha e marca em cima à esquerda, combate em cima à direita, a faixa
+ * de baixo), e a borda esquerda é do selo de dono.
+ *
+ * Largura com teto: a coluna de palavras-chave fica na borda direita, e nome
+ * longo de carta nomeada corta com reticências. O texto inteiro está na dica
+ * da vaga e no rótulo acessível da carta.
+ */
+.forgeCardFace__escolha {
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--cw) * 0.9);
+  left: 50%;
+  max-width: calc(var(--cw) * 0.66);
+  overflow: hidden;
+  padding: 0 0.55em;
+  border-radius: 999px;
+  font-family: var(--mod-fonte);
+  font-weight: 600;
+  font-size: max(10px, calc(var(--cw) * 0.085));
+  line-height: 1.6;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--mod-texto-forte);
+  background: rgb(8 8 13 / 0.88);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.26),
+    0 1px 3px rgb(0 0 0 / 0.5);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  transition: opacity var(--mod-dur-mesa) var(--mod-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
 }
 
 /*
@@ -320,20 +438,45 @@
  * acima) — o pseudo-elemento herda os dois sem precisar de marcação interna
  * nenhuma. Reaproveitado por `hand.css` como cópia (não import cruzado — ver
  * o comentário lá) para a MESMA classe funcionar na mão.
+ *
+ * A aura que respira (protótipo aprovado em 04/12/2026, "Proposta 1"): no
+ * lugar do botão "Conjurar X" embaixo da carta, a própria carta diz que dá
+ * para jogar. Contorno fino colado na carta e halo em duas camadas, tudo
+ * proporcional à largura (`--cw`), para a carta pequena do campo não ganhar o
+ * halo da grande da janela.
  */
 .forgePlayable::after {
   content: '';
   position: absolute;
-  inset: calc(var(--cw) * -0.025);
+  inset: -1px;
   border-radius: var(--r);
   pointer-events: none;
   box-shadow:
-    0 0 0 calc(var(--cw) * 0.014) var(--mesa-jogavel, #6be36b),
-    0 0 calc(var(--cw) * 0.16) var(--mesa-jogavel-brilho, rgb(107 227 107 / 0.55));
-  /* Só a opacidade respira: a sombra é desenhada uma vez e fica parada. */
-  animation: forgePlayablePulse 1.4s ease-in-out infinite;
+    0 0 0 max(1.5px, calc(var(--cw) * 0.012)) var(--mesa-jogavel, #6be36b),
+    0 0 calc(var(--cw) * 0.13) calc(var(--cw) * 0.024) var(--mesa-jogavel-brilho, rgb(107 227 107 / 0.55)),
+    0 0 calc(var(--cw) * 0.27) calc(var(--cw) * 0.048) var(--mesa-jogavel-halo, rgb(107 227 107 / 0.22));
+  /* Só a opacidade respira: a sombra é desenhada uma vez e fica parada. Todas
+     as auras no mesmo compasso (`compassoDaAura.ts`), para a mão não piscar. */
+  opacity: 0.45;
+  animation: forgeAuraRespira 1.2s var(--mod-ease-in-out) infinite alternate;
   /* Mesmo tempo e curva de `.forgeCardFace__tilt`: o contorno gira junto. */
   transition: transform var(--mod-dur-mesa) var(--mod-ease-out);
+}
+
+/*
+ * Apontada ou com foco: aceso no máximo e parado. `!important` porque valor
+ * de animação passa por cima de declaração comum, e trocar a animação aqui a
+ * reiniciaria fora do compasso das outras; assim ela segue rodando por baixo
+ * e volta na fase certa quando o ponteiro sai.
+ */
+@media (hover: hover) and (pointer: fine) {
+  .forgePlayable:hover::after {
+    opacity: 1 !important;
+  }
+}
+
+.forgePlayable:focus-visible::after {
+  opacity: 1 !important;
 }
 
 /*
@@ -348,11 +491,11 @@
 /*
  * No campo o pivô não é o centro (ver `.forgePlayCardFace .forgeCardFace__tilt`
  * acima): é (largura/2, altura − largura/2) da carta. O contorno é maior que a
- * carta pela folga de 0.025·cw de cada lado, então o mesmo ponto, medido na
- * caixa dele, fica a 0.5·cw + 0.025·cw da base.
+ * carta pela folga de 1 px de cada lado, então o mesmo ponto, medido na caixa
+ * dele, fica a 0.5·cw + 1 px da base.
  */
 .forgePlayCardFace.forgeCardFace--tapped.forgePlayable::after {
-  transform-origin: 50% calc(100% - var(--cw) * 0.525);
+  transform-origin: 50% calc(100% - var(--cw) * 0.5 - 1px);
 }
 
 /*
@@ -664,12 +807,8 @@
   }
 }
 
-@keyframes forgePlayablePulse {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
+@keyframes forgeAuraRespira {
+  to {
     opacity: 1;
   }
 }
@@ -704,6 +843,12 @@
   @starting-style {
     opacity: 0;
   }
+}
+
+/* Aberto pela carta da janela de zona (o comandante com duas formas de
+   conjurar): acima do véu dela, senão abria escondido atrás. */
+.forgePlayPicker--naJanela {
+  z-index: 310;
 }
 
 /* O nome da carta, em cima: os itens embaixo dizem só a ação. */
@@ -1015,12 +1160,22 @@
     transition: none;
   }
 
+  /* O brilho fica, parado e quase inteiro: some o movimento, não o aviso. */
   .forgePlayable::after {
     animation: none;
+    opacity: 0.85;
   }
 
   .forgeCardFace__tilt,
   .forgeCardFace__img {
     transition: none;
   }
+}
+
+/* A preferência "Movimento: Reduzido" do app, igual. `:where` zera o peso do
+   `html[...]`: o anel parado do defensor e o vermelho de descartar (opacidade
+   1) continuam vencendo pela especificidade deles. */
+:where(html[data-movimento='reduzido']) .forgePlayable::after {
+  animation: none;
+  opacity: 0.85;
 }

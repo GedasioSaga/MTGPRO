@@ -816,11 +816,13 @@ html[data-movimento='reduzido'] .forge-zona__painel {
   min-height: 0;
   flex: 1 1 auto;
   overflow-y: auto;
-  /* Folga para o brilho verde da carta escolhível: a rolagem corta o que
-     passa da borda, e a primeira coluna perdia o lado esquerdo do anel. A
-     margem negativa devolve o alinhamento com o título. */
-  padding: 6px 8px;
-  margin: -6px -8px;
+  /* Folga para a aura verde da carta escolhível: a rolagem corta o que passa
+     da borda, e a primeira coluna perdia o lado esquerdo do anel. 20 px cabem
+     no vão até o título e na margem do painel, e o halo largo da aura que
+     respira (04/12/2026) deixou de sair cortado reto. A margem negativa
+     devolve o alinhamento com o título. */
+  padding: 20px;
+  margin: -20px;
 }
 
 .forge-zona__aviso {
@@ -839,20 +841,16 @@ html[data-movimento='reduzido'] .forge-zona__painel {
   gap: 24px 20px;
 }
 
-/* Carta da zona com jogada agora (o comandante conjuravel): o mesmo realce da
-   mao e do campo, e um botao por opcao embaixo. O modal vive num portal no
-   body, fora da mesa, por isso as cores levam o fallback de hand.css. */
+/* Carta da zona com jogada agora (o comandante conjuravel): a aura de jogavel
+   da mao e do campo (`.forgePlayable`, play.css), e a carta e o gatilho. O
+   contorno verde parado que morava aqui saiu em 04/12/2026: somado a aura,
+   eram dois aneis na mesma carta. Os botoes por opcao ficaram so na janela
+   de pergunta com varias opcoes na mesma carta (raro). O modal vive num
+   portal no body, fora da mesa: as cores da aura levam fallback. */
 .forge-zona__item {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.forge-zona__item--acao > :first-child {
-  border-radius: 7px;
-  box-shadow:
-    0 0 0 2px var(--mesa-jogavel, #6be36b),
-    0 0 18px var(--mesa-jogavel-brilho, rgb(107 227 107 / 0.55));
 }
 
 .forge-zona__acoes {

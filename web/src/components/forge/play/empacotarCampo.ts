@@ -269,32 +269,49 @@ function countersKey(card: CardView): string {
     .join(',')
 }
 
+/**
+ * Nome, marcadores e a escolha feita ao entrar: a base de toda chave de pilha.
+ * A escolha entra porque só a carta da frente desenha o selo dela
+ * (`selosDaCarta.ts::desenhaSelos`); dois Metallic Mimic, um Myr e um Elf, ou
+ * duas Cavern of Souls de tipos diferentes, numa pilha só, mostrariam uma
+ * escolha e esconderiam a outra.
+ */
+function baseDaChave(card: CardView): string {
+  const escolha = [
+    card.chosenType ?? '',
+    (card.chosenColors ?? []).join(','),
+    (card.namedCards ?? []).join(','),
+    card.chosenPlayer ?? '',
+  ].join('/')
+  return `${card.name ?? `#${card.id}`}|${countersKey(card)}|${escolha}`
+}
+
 /** Terreno empilha sempre por nome, ignorando virada e dano — replica o caso
  *  comum do Forge (`collectAllLands`, `groupAll=false`): sem isso um terreno
  *  virado formaria pilha separada do resto, fragmentando a fileira. */
 function landStackKey(card: CardView): string {
-  return `${card.name ?? `#${card.id}`}|${countersKey(card)}`
+  return baseDaChave(card)
 }
 
 /** Ficha exige mesmo P/T e mesmo enjoo (`collectAllTokens`, `:133-138`) —
  *  sem isso uma ficha 1/1 e uma 2/2 do mesmo nome juntariam numa pilha só,
  *  escondendo a diferença de poder atrás do distintivo de contagem. */
 function tokenStackKey(card: CardView): string {
-  return `${card.name ?? `#${card.id}`}|${countersKey(card)}|${card.summoningSick}|${card.power}|${card.toughness}`
+  return `${baseDaChave(card)}|${card.summoningSick}|${card.power}|${card.toughness}`
 }
 
 /** Criatura: mesma base de ficha, mais virada/dano quando `grouping` é o
  *  modo mais estrito (`group_all`) — espelha `collectAllCreatures`,
  *  `:148-154`, onde esse par só é exigido sob `groupTokensAndCreatures`. */
 function creatureStackKey(card: CardView, strict: boolean): string {
-  const base = `${card.name ?? `#${card.id}`}|${countersKey(card)}|${card.summoningSick}|${card.power}|${card.toughness}`
+  const base = `${baseDaChave(card)}|${card.summoningSick}|${card.power}|${card.toughness}`
   return strict ? `${base}|${card.tapped}|${card.damage}` : base
 }
 
 /** Other só empilha em `group_all` (`collectAllOthers`, `:367-371`), e nesse
  *  modo o Java já exige virada e dano iguais. */
 function otherStackKey(card: CardView): string {
-  return `${card.name ?? `#${card.id}`}|${countersKey(card)}|${card.summoningSick}|${card.tapped}|${card.damage}`
+  return `${baseDaChave(card)}|${card.summoningSick}|${card.tapped}|${card.damage}`
 }
 
 function shouldStackCreatures(grouping: CardGrouping): boolean {
