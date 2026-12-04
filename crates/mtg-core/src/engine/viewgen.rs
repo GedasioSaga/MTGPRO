@@ -100,6 +100,8 @@ pub fn build_view(game: &Game, observer: Observer) -> GameView {
             name: p.name.clone(),
             life: p.life,
             poison: p.poison,
+            // O motor nativo só conhece veneno, que já vai em `poison`.
+            counters: Vec::new(),
             mana_pool: p.mana_pool,
             hand_count: turn::zone_objects(game, ZoneId::hand(p.id)).len(),
             library_count: turn::zone_objects(game, ZoneId::library(p.id)).len(),
@@ -341,6 +343,12 @@ fn card_view(
         other_face: None,
         transformed: false,
         real_face: None,
+        // Nem vínculo de exílio nem escolha ao entrar.
+        exiled_with: None,
+        chosen_type: None,
+        chosen_colors: Vec::new(),
+        named_cards: Vec::new(),
+        chosen_player: None,
     }
 }
 

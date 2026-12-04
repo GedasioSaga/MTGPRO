@@ -80,6 +80,26 @@ pub struct CardView {
     /// dono do morph). `default` para ponte antiga sem o campo.
     #[serde(default)]
     pub real_face: Option<FaceView>,
+    /// Carta que exilou esta (Oblivion Ring, Hostage Taker), enquanto ela
+    /// segue no exílio. `default` para ponte antiga sem o campo.
+    #[serde(default)]
+    pub exiled_with: Option<ObjectId>,
+    /// Tipo escolhido ao entrar (Vanquisher's Banner, Herald's Horn).
+    /// `default` para ponte antiga sem o campo.
+    #[serde(default)]
+    pub chosen_type: Option<String>,
+    /// Cores escolhidas ao entrar, em inglês minúsculo como o Forge
+    /// ("green"). `default` para ponte antiga sem o campo.
+    #[serde(default)]
+    pub chosen_colors: Vec<String>,
+    /// Nomes de carta escolhidos (Pithing Needle). `default` para ponte
+    /// antiga sem o campo.
+    #[serde(default)]
+    pub named_cards: Vec<String>,
+    /// Jogador escolhido ao entrar (Stuffy Doll). `default` para ponte antiga
+    /// sem o campo.
+    #[serde(default)]
+    pub chosen_player: Option<PlayerId>,
 }
 
 /// Uma face que não está para cima: verso, lado terreno da modal ou face real
@@ -106,6 +126,10 @@ pub struct PlayerView {
     pub name: String,
     pub life: i32,
     pub poison: i32,
+    /// Todos os marcadores do jogador por nome (veneno, energia, experiência,
+    /// rad, ticket); `poison` segue à parte. `default` para ponte antiga.
+    #[serde(default)]
+    pub counters: Vec<(String, i32)>,
     pub mana_pool: ManaPool,
     pub hand_count: usize,
     pub library_count: usize,

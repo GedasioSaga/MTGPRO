@@ -475,6 +475,50 @@ mod tests {
         assert!(view.cards.iter().all(|c| !c.transformed && c.other_face.is_none() && c.real_face.is_none()));
     }
 
+    /// Marcadores do jogador além do veneno, a carta que exilou esta e as
+    /// escolhas ao entrar chegam ao view e voltam à mesa com as mesmas chaves;
+    /// ponte antiga sem os campos continua desserializando.
+    #[test]
+    fn marcadores_do_jogador_exilio_e_escolhas_chegam_ao_view() {
+        let QuadroPonte::Init { view, .. } = QuadroPonte::ler(contrato!("quadro-init.json")).unwrap() else {
+            panic!("quadro-init.json não virou Init");
+        };
+        assert_eq!(view.players[1].counters, vec![("Energy".to_string(), 2), ("Poison".to_string(), 3)]);
+        assert!(view.players[0].counters.is_empty());
+        let carta = |id: u32| view.cards.iter().find(|c| c.id == ObjectId(id)).unwrap();
+        assert_eq!(carta(21).exiled_with, Some(ObjectId(45)));
+        assert_eq!(carta(45).exiled_with, None);
+        assert_eq!(carta(46).chosen_type.as_deref(), Some("Ogre"));
+        assert_eq!(carta(47).chosen_player, Some(PlayerId(1)));
+        assert_eq!(carta(48).named_cards, vec!["Sol Ring".to_string()]);
+        assert_eq!(carta(48).chosen_colors, vec!["green".to_string()]);
+        assert!(carta(46).named_cards.is_empty() && carta(46).chosen_player.is_none());
+
+        let json = serde_json::to_value(carta(21)).unwrap();
+        assert_eq!(json["exiledWith"], 45);
+        assert_eq!(serde_json::to_value(&view.players[1]).unwrap()["counters"][0][0], "Energy");
+
+        let mut bruto: serde_json::Value = serde_json::from_str(contrato!("quadro-init.json")).unwrap();
+        for p in bruto["view"]["players"].as_array_mut().unwrap() {
+            p.as_object_mut().unwrap().remove("counters");
+        }
+        for c in bruto["view"]["cards"].as_array_mut().unwrap() {
+            let c = c.as_object_mut().unwrap();
+            for chave in ["exiledWith", "chosenType", "chosenColors", "namedCards", "chosenPlayer"] {
+                c.remove(chave);
+            }
+        }
+        let QuadroPonte::Init { view, .. } = QuadroPonte::ler(&bruto.to_string()).unwrap() else {
+            panic!("init sem os campos novos não virou Init");
+        };
+        assert!(view.players.iter().all(|p| p.counters.is_empty()));
+        assert!(view.cards.iter().all(|c| c.exiled_with.is_none()
+            && c.chosen_type.is_none()
+            && c.chosen_colors.is_empty()
+            && c.named_cards.is_empty()
+            && c.chosen_player.is_none()));
+    }
+
     #[test]
     fn done_de_vitoria_e_de_empate() {
         let Some(ServerFrame::Done { outcome, turns, duration_ms, summary, status }) =
