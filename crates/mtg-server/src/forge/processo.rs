@@ -210,16 +210,18 @@ impl ConfigForge {
     /// `System.err` do JDK 17 escreve Cp1252 no Windows (Fase 0, seção 4); o
     /// stdout a ponte já abre em UTF-8 explícito. O perfil isolado do Forge
     /// vem do `forge.profile.properties` dentro de `--assets`, conferido em
-    /// [`validar_assets`] e de novo pela própria ponte.
+    /// [`validar_assets`] e de novo pela própria ponte. Jar e assets passam
+    /// por [`caminho_para_a_jvm`]; caminho dentro de `args_ponte` é de quem
+    /// chama. O `java.exe` vai longo: ver [`caminho_para_a_jvm`].
     pub fn comando(&self, args_ponte: &[String]) -> Command {
         let mut cmd = Command::new(&self.java);
         cmd.arg(format!("-Xmx{}m", self.heap_mb))
             .arg("-Djava.awt.headless=true")
             .arg("-Dsun.stderr.encoding=UTF-8")
             .arg("-jar")
-            .arg(&self.jar)
+            .arg(caminho_para_a_jvm(&self.jar))
             .arg("--assets")
-            .arg(&self.assets)
+            .arg(caminho_para_a_jvm(&self.assets))
             .args(args_ponte);
         cmd
     }
@@ -470,6 +472,148 @@ fn sem_janela(cmd: &mut Command) {
     }
     #[cfg(not(windows))]
     let _ = cmd;
+}
+
+/// O caminho de um ARGUMENTO como a JVM vai lê-lo. O lançador do Java 17 no
+/// Windows lê a linha de comando pela API ANSI: letra fora da code page do
+/// sistema (o 'ễ' de um usuário 'Nguyễn' num Windows em cp1252) chega como
+/// '?'. Medido em 04/12/2026 com o JDK 17.0.12: pelo caminho longo,
+/// "Unable to access jarfile ...\Nguy?n\forge-ponte.jar"; pelo curto 8.3,
+/// que é ASCII, a ponte abre o jar e lê o `--assets`.
+///
+/// Não serve para o próprio `java.exe`: pelo curto o lançador sobe, mas o
+/// JDK 17 troca o caminho das DLLs nativas pelo longo e as carrega pela API
+/// ANSI ("...\Nguy?n\jre\bin\net.dll: Can't find dependent libraries", com
+/// `java.home` curto). Pelo longo ele falha já no `-version` ("could not
+/// find java.dll") e [`escolher_java`] passa ao próximo candidato.
+///
+/// Caminho que chega inteiro (ASCII, ou só letras da code page) vai como
+/// está. O que ainda não existe (o `--saida`) sai da pasta dele. Sem nome
+/// curto (8.3 desligado no volume), vai o original e o log avisa: não há
+/// outro jeito de a JVM o ler.
+pub fn caminho_para_a_jvm(caminho: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        linha_ansi::caminho_para_a_jvm(caminho)
+    }
+    #[cfg(not(windows))]
+    {
+        caminho.to_path_buf()
+    }
+}
+
+/// A code page ANSI e o caminho curto, pelo `kernel32` direto (mesmo molde
+/// de `atualiza_cartas::orquestrador::prioridade_baixa`).
+#[cfg(windows)]
+mod linha_ansi {
+    use std::ffi::OsString;
+    use std::io;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Path, PathBuf};
+
+    const CP_UTF8: u32 = 65_001;
+    /// Sem ele, 'ễ' vira 'e' pelo "best fit": outra pasta, sem erro nenhum.
+    const WC_NO_BEST_FIT_CHARS: u32 = 0x0000_0400;
+    /// O caminho curto pode mudar de tamanho entre duas chamadas (alguém
+    /// renomeou a pasta); três tentativas bastam.
+    const TENTATIVAS: usize = 3;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetACP() -> u32;
+        fn WideCharToMultiByte(
+            pagina: u32,
+            flags: u32,
+            largo: *const u16,
+            n_largo: i32,
+            estreito: *mut u8,
+            n_estreito: i32,
+            padrao: *const u8,
+            usou_padrao: *mut i32,
+        ) -> i32;
+        fn GetShortPathNameW(longo: *const u16, curto: *mut u16, tamanho: u32) -> u32;
+    }
+
+    pub(super) fn caminho_para_a_jvm(caminho: &Path) -> PathBuf {
+        let largo: Vec<u16> = caminho.as_os_str().encode_wide().collect();
+        if chega_inteiro(&largo) {
+            return caminho.to_path_buf();
+        }
+        if !caminho.exists() {
+            if let (Some(pasta), Some(nome)) = (caminho.parent(), caminho.file_name()) {
+                return caminho_para_a_jvm(pasta).join(nome);
+            }
+        }
+        match curto(&largo) {
+            Ok(curto) if chega_inteiro(&curto) => PathBuf::from(OsString::from_wide(&curto)),
+            Ok(_) => {
+                tracing::warn!(path = %caminho.display(), "caminho fora da code page do Windows e sem nome curto 8.3: a JVM não vai achá-lo");
+                caminho.to_path_buf()
+            }
+            Err(err) => {
+                tracing::warn!(%err, path = %caminho.display(), "sem o caminho curto 8.3: a JVM não vai achá-lo");
+                caminho.to_path_buf()
+            }
+        }
+    }
+
+    /// Se cada letra existe, tal e qual, na code page ANSI do sistema.
+    pub(super) fn chega_inteiro(unidades: &[u16]) -> bool {
+        if unidades.iter().all(|&u| u < 0x80) {
+            return true;
+        }
+        // SAFETY: sem argumentos; só lê a configuração do sistema.
+        let pagina = unsafe { GetACP() };
+        if pagina == CP_UTF8 {
+            return true;
+        }
+        let Ok(n) = i32::try_from(unidades.len()) else {
+            return false;
+        };
+        let mut usou_padrao: i32 = 0;
+        // SAFETY: `unidades` tem `n` u16 vivos durante a chamada; destino
+        // nulo com tamanho 0 só mede, sem escrever; `usou_padrao` é um i32
+        // nosso, vivo até o fim. `WC_NO_BEST_FIT_CHARS` vale para as code
+        // pages ANSI (o UTF-8, que não o aceita, saiu acima).
+        let medido = unsafe {
+            WideCharToMultiByte(
+                pagina,
+                WC_NO_BEST_FIT_CHARS,
+                unidades.as_ptr(),
+                n,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+                &mut usou_padrao,
+            )
+        };
+        medido > 0 && usou_padrao == 0
+    }
+
+    /// `GetShortPathNameW`: o caminho tem de existir.
+    pub(super) fn curto(largo: &[u16]) -> io::Result<Vec<u16>> {
+        let mut entrada = largo.to_vec();
+        entrada.push(0);
+        let mut saida = vec![0u16; entrada.len()];
+        for _ in 0..TENTATIVAS {
+            let cabe = u32::try_from(saida.len()).map_err(io::Error::other)?;
+            // SAFETY: `entrada` termina em NUL; `saida` tem `cabe` u16 e a
+            // função escreve no máximo isso (NUL incluído); os dois vivem
+            // até o fim da chamada.
+            let escrito = unsafe { GetShortPathNameW(entrada.as_ptr(), saida.as_mut_ptr(), cabe) };
+            let escrito = usize::try_from(escrito).map_err(io::Error::other)?;
+            if escrito == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if escrito < saida.len() {
+                saida.truncate(escrito);
+                return Ok(saida);
+            }
+            // Não coube: `escrito` é o tamanho pedido, com o NUL.
+            saida = vec![0u16; escrito];
+        }
+        Err(io::Error::other("o caminho curto mudou de tamanho a cada tentativa"))
+    }
 }
 
 /// [`sem_janela`] e abaixo do normal. As duas juntas porque
@@ -1279,6 +1423,84 @@ mod tests {
             args,
             ["-Xmx768m", "-Djava.awt.headless=true", "-Dsun.stderr.encoding=UTF-8", "-jar", "p.jar", "--assets", "fg", "--selftest"]
         );
+    }
+
+    /// Usuário do Windows com letra fora do cp1252 ('Nguyễn'): o lançador do
+    /// Java 17 lê a linha de comando pela API ANSI. Jar e assets saem só com
+    /// letras que chegam e apontam para os mesmos arquivos; o `java.exe` vai
+    /// como está (pelo curto ele passaria no `-version` e cairia no `net.dll`).
+    #[cfg(windows)]
+    #[test]
+    fn comando_leva_jar_e_assets_que_o_lancador_ansi_le() {
+        let t = Temp::nova("ansi");
+        let java = t.arquivo("Nguy\u{1EC5}n/jre/bin/java.exe", "o java");
+        let jar = t.arquivo("Nguy\u{1EC5}n/forge/forge-ponte.jar", "o jar");
+        t.arquivo("Nguy\u{1EC5}n/ambientes/0.2.6-abc1234/MARCA.json", "a marca");
+        let assets = t.0.join("Nguy\u{1EC5}n").join("ambientes").join("0.2.6-abc1234");
+        let cfg = ConfigForge { java, jar, assets, heap_mb: 768 };
+
+        let cmd = cfg.comando(&["--selftest".to_string()]);
+        assert_eq!(PathBuf::from(cmd.get_program()), cfg.java);
+        let args: Vec<PathBuf> = cmd.get_args().map(PathBuf::from).collect();
+        let (jar, assets) = (&args[4], &args[6]);
+        let sem_8_3 = !tem_nome_curto(&t.0.join("Nguy\u{1EC5}n"));
+        for (caminho, original) in [(jar, &cfg.jar), (assets, &cfg.assets)] {
+            if sem_8_3 {
+                assert_eq!(caminho, original, "sem 8.3 no volume, vai o original");
+            } else {
+                assert!(linha_ansi::chega_inteiro(&largo(caminho)), "{} chegaria com '?' na JVM", caminho.display());
+            }
+        }
+        assert_eq!(std::fs::read_to_string(jar).unwrap(), "o jar");
+        assert_eq!(std::fs::read_to_string(assets.join("MARCA.json")).unwrap(), "a marca");
+    }
+
+    #[cfg(windows)]
+    fn largo(caminho: &Path) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        caminho.as_os_str().encode_wide().collect()
+    }
+
+    /// O volume dá nome curto ASCII para `pasta` (8.3 ligado).
+    #[cfg(windows)]
+    fn tem_nome_curto(pasta: &Path) -> bool {
+        linha_ansi::curto(&largo(pasta)).is_ok_and(|curto| curto.iter().all(|&u| u < 0x80))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn caminho_para_a_jvm_so_troca_o_que_nao_chega_e_aguenta_o_que_nao_existe() {
+        let t = Temp::nova("ansi-bordas");
+        // ASCII, mesmo inexistente: como está, sem chamar o Windows.
+        let ascii = t.0.join("nao-existe").join("validar.json");
+        assert_eq!(caminho_para_a_jvm(&ascii), ascii);
+        assert!(linha_ansi::chega_inteiro(&[]));
+
+        // O `--saida` ainda não existe: a pasta vai curta e o nome fica.
+        let pasta = t.0.join("staging Nguy\u{1EC5}n");
+        std::fs::create_dir_all(&pasta).unwrap();
+        let saida = pasta.join("validar.json");
+        let convertido = caminho_para_a_jvm(&saida);
+        assert_eq!(convertido.file_name(), saida.file_name());
+        if tem_nome_curto(&pasta) {
+            assert!(linha_ansi::chega_inteiro(&largo(&convertido)), "{}", convertido.display());
+        }
+        std::fs::write(&convertido, "o json").unwrap();
+        assert_eq!(std::fs::read_to_string(&saida).unwrap(), "o json", "é o mesmo arquivo");
+
+        // Caminho curto de quem não existe é erro, não pânico; e o caminho
+        // inteiro que não existe em lugar nenhum volta como veio.
+        let fantasma = t.0.join("Nguy\u{1EC5}n fantasma");
+        assert!(linha_ansi::curto(&largo(&fantasma)).is_err());
+        assert_eq!(caminho_para_a_jvm(&fantasma.join("x")), t.0.join("Nguy\u{1EC5}n fantasma").join("x"));
+
+        // Letra que a code page tem (o 'Ç' do 'C:\Teste Ção\' no cp1252)
+        // segue longa: a partida nessa pasta já rodava assim.
+        let cedilha = t.0.join("Teste \u{C7}\u{E3}o");
+        std::fs::create_dir_all(&cedilha).unwrap();
+        if linha_ansi::chega_inteiro(&largo(&cedilha)) {
+            assert_eq!(caminho_para_a_jvm(&cedilha), cedilha);
+        }
     }
 
     #[test]

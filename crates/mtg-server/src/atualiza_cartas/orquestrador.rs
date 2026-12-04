@@ -38,7 +38,7 @@ use super::ambiente::{
 use super::github::{Atualizacao, Baixados, Checagem, Diferenca, EstadoGithub, Manifesto, Upstream, ARQUIVO_MANIFESTO};
 use super::validar::{veredito, SaidaValidar, Veredito};
 pub use super::validar::{ErroPonte, Ponte, PonteProcesso, SaidaDaPonte};
-use crate::forge::processo::ConfigForge;
+use crate::forge::processo::{caminho_para_a_jvm, ConfigForge};
 
 /// Trava de quem está checando, em `%LOCALAPPDATA%\mtgpro\forge`.
 pub const ARQUIVO_TRAVA: &str = "atualizacao.lock";
@@ -537,12 +537,13 @@ impl<'a> Orquestrador<'a> {
         let mut texto = gravados.join("\n");
         texto.push('\n');
         fs::write(&lista, texto).map_err(|err| falhou(format!("gravar {}: {err}", lista.display())))?;
+        // O staging mora em `%LOCALAPPDATA%`, com o nome do usuário do Windows.
         let args = vec![
             "--validar".to_string(),
             "--novas".to_string(),
-            lista.to_string_lossy().into_owned(),
+            caminho_para_a_jvm(&lista).to_string_lossy().into_owned(),
             "--saida".to_string(),
-            saida.to_string_lossy().into_owned(),
+            caminho_para_a_jvm(&saida).to_string_lossy().into_owned(),
             "--fumaca".to_string(),
             self.fumaca_segundos.to_string(),
             "--seed".to_string(),

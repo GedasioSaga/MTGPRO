@@ -411,6 +411,31 @@ fn sem_ambiente_ativo_ou_sem_manifesto_nao_faz_nada() {
     assert_eq!(ler_atual(&pastas).unwrap().ambiente, ID_BASE);
 }
 
+/// `%LOCALAPPDATA%` de um usuário 'Nguyễn' (letra fora do cp1252): a lista e
+/// a saída do `--validar` vão pelo caminho que o lançador ANSI do Java lê, e
+/// são os mesmos arquivos que o orquestrador grava e lê pelo caminho longo.
+#[test]
+fn validar_recebe_lista_e_saida_que_a_jvm_le_com_usuario_fora_do_cp1252() {
+    let t = Temp::nova("Nguy\u{1EC5}n");
+    let (pastas, res_base) = montar_base(&t.0);
+    preparar_base(&pastas, &res_base).unwrap();
+    let fonte = FonteFalsa::nova();
+    let ponte = PonteFalsa::nova(Modo::Normal);
+
+    let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA).rodar();
+    assert_eq!(resultado, Resultado::Preparado { ambiente: ID_NOVO.to_string(), aceitas: 1, recusadas: 1 });
+    let validacoes = ponte.validacoes.lock().unwrap();
+    let args = &validacoes[0].1;
+    let tem_8_3 = mtg_server::forge::processo::caminho_para_a_jvm(&t.0).to_string_lossy().is_ascii();
+    for chave in ["--novas", "--saida"] {
+        let valor = valor_de(args, chave);
+        if cfg!(windows) && tem_8_3 {
+            assert!(valor.is_ascii(), "{chave} {valor} chegaria com '?' na JVM");
+        }
+        assert!(Path::new(valor).ends_with(if chave == "--novas" { "novas.txt" } else { "validar.json" }));
+    }
+}
+
 /// O instalador leva o manifesto em `<app>/forge/meta`, ao lado da
 /// `res-base` e fora dela (a `res-base` vira o `res` do ambiente).
 #[test]
