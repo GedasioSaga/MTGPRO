@@ -259,6 +259,7 @@ export {
   opcoesDoPainel,
   temJogadaReal,
   autoPassDeveSegurar,
+  passeAutomatico,
   atacantesElegiveis,
   opcoesSemCartaClicavel,
   orfasDuranteOModoDeAlvo,

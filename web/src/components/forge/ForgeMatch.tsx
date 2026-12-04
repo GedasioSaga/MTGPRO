@@ -24,11 +24,11 @@ import type { CardView, ChoiceFrame, ChoiceOption, Defender, GameView, ObjectId,
 import { STEP_LABEL, STEP_SEQUENCE, defenderObject, defenderPlayer, isPlaneswalker } from '../../types/protocol'
 import {
   atacantesElegiveis,
-  autoPassDeveSegurar,
   findOfferDrawOption,
   findPassOption,
   opcaoPeloIndice,
   participantesDoBloqueio,
+  passeAutomatico,
   useMatchStore,
 } from '../../state/matchStore'
 import type { CombatDraft } from '../board/TargetArrows'
@@ -579,11 +579,10 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
    * importa quando mais de um modo está ligado ao mesmo tempo: parada armada
    * e `skipMode` (tratados nos efeitos acima) vencem tudo; Macro Play vence
    * Auto-Pass/Auto Yields (é uma decisão gravada, mais específica que uma
-   * regra geral); Auto-Pass vence Auto Yields, embora hoje as duas façam a
-   * MESMA coisa — passar quando `findPassOption` acha a opção — porque
-   * `autoYields` não decide mais nada além disso (ver o comentário de
-   * `autoYields` acima); a ordem entre elas não muda o resultado, e fica
-   * assim porque Auto-Pass é a regra mais geral das duas.
+   * regra geral). Auto-Pass e Auto Yields fazem a MESMA coisa — passar
+   * quando `findPassOption` acha a opção, sob a mesma guarda de
+   * `autoPassDeveSegurar` — e por isso viraram uma decisão só,
+   * `passeAutomatico`: quando a guarda segura, nenhum dos dois responde.
    */
   useEffect(() => {
     if (choice === null) return
@@ -608,33 +607,14 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
       return
     }
 
-    if (autoPass) {
-      const pass = findPassOption(choice)
-      // Segura na janela em que passar sozinho custa jogada — o seu turno,
-      // numa fase principal, com algo real a fazer. Ele NÃO se desliga (isso
-      // continua sendo o contrato do botão); só não responde por você aqui.
-      const zonaDaCarta = (id: ObjectId): string | undefined =>
-        view?.cards.find((c) => c.id === id)?.zone
-      const segurar =
-        view !== null &&
-        autoPassDeveSegurar(choice, pass, view.step, view.activePlayer, localSeat, zonaDaCarta)
-      if (pass !== null && !segurar) {
-        answerChoice(pass.index)
-        return
-      }
-    }
-
-    if (autoYields) {
-      // Só passa prioridade quando ela é uma opção — nunca responde por
-      // conta própria a um `ConfirmOptional` (ver o comentário de
-      // `autoYields` acima). Sem opção de passar, esta pergunta não é uma
-      // janela de prioridade comum; é a própria decisão que o motor está
-      // pedindo, e cabe ao jogador, não ao toggle.
-      const pass = findPassOption(choice)
-      if (pass !== null) {
-        answerChoice(pass.index)
-      }
-    }
+    // Segura na janela em que passar sozinho custa jogada — o seu turno, numa
+    // fase principal, com algo real a fazer — qualquer que seja o modo ligado.
+    // Nenhum dos dois se desliga (isso continua sendo o contrato dos botões);
+    // só não responde por você aqui.
+    const zonaDaCarta = (id: ObjectId): string | undefined =>
+      view?.cards.find((c) => c.id === id)?.zone
+    const pass = passeAutomatico(choice, { autoPass, autoYields }, view, localSeat, zonaDaCarta)
+    if (pass !== null) answerChoice(pass.index)
   }, [choice, view, armedSteps, skipMode, macroPlaying, macroCursor, macroSteps, autoPass, autoYields, answerChoice, localSeat])
 
   // Toda resposta que o JOGADOR deu — OK, uma carta, um item da lista —

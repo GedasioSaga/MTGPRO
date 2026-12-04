@@ -249,6 +249,36 @@ export function autoPassDeveSegurar(
 }
 
 /**
+ * A opção que Auto-Pass ou Auto Yields respondem sozinhos nesta pergunta — ou
+ * `null` quando nenhum dos dois deve responder.
+ *
+ * Os dois fazem a mesma coisa (passar quando há opção de passar), e a guarda de
+ * `autoPassDeveSegurar` vale para os dois. Enquanto só o Auto-Pass a consultava,
+ * Auto Yields passava a main com terreno na mão — o mesmo defeito dos turnos 3,
+ * 4 e 5 — e, com os dois ligados, a anulava: o Auto-Pass segurava e o Auto
+ * Yields respondia "Passar" logo em seguida (achado V4).
+ *
+ * `mesa` nula (o `view` ainda não chegou) não segura: sem passo nem jogador
+ * ativo não há como saber se a janela custa jogada.
+ */
+export function passeAutomatico(
+  choice: ChoiceFrame | null,
+  ligados: { autoPass: boolean; autoYields: boolean },
+  mesa: { step: Step; activePlayer: number } | null,
+  meuAssento: number,
+  zonaDaCarta?: (id: ObjectId) => string | undefined,
+): ChoiceOption | null {
+  if (!ligados.autoPass && !ligados.autoYields) return null
+  // Sem opção de passar não é janela de prioridade, é a própria decisão
+  // (`ConfirmOptional`, mulligan, ordem de bloqueio): cabe ao jogador.
+  const pass = findPassOption(choice)
+  if (pass === null) return null
+  if (mesa === null) return pass
+  const segurar = autoPassDeveSegurar(choice, pass, mesa.step, mesa.activePlayer, meuAssento, zonaDaCarta)
+  return segurar ? null : pass
+}
+
+/**
  * Quais criaturas a tela deve deixar clicar numa janela de declarar atacantes
  * (ou bloqueadores).
  *

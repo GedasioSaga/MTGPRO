@@ -12,9 +12,10 @@ import {
   opcoesSemCartaClicavel,
   orfasDuranteOModoDeAlvo,
   participantesDoBloqueio,
+  passeAutomatico,
   temJogadaReal,
 } from './cardapioDoPrompt.ts'
-import type { ChoiceFrame, ChoiceOption } from '../types/protocol.ts'
+import type { ChoiceFrame, ChoiceOption, Step } from '../types/protocol.ts'
 
 /** Uma opção como `human.rs::rotular` manda: rótulo fixo, `objects` vazio. */
 function opcao(index: number, label: string, objects: number[] = []): ChoiceOption {
@@ -520,4 +521,64 @@ test('o indice da resposta e o da acao, nao a posicao na lista dobrada', () => {
   assert.equal(opcaoPeloIndice(c, 3)?.label, 'Conjurar Lightning Bolt')
   assert.equal(opcaoPeloIndice(c, 2), null, 'a ação 2 foi dobrada: não existe botão para ela')
   assert.equal(opcaoPeloIndice(null, 0), null)
+})
+
+// ---------------------------------------------------------------------------
+// Auto Yields respeita a mesma guarda do Auto-Pass (achado V4). Sem ela, Auto
+// Yields passava a main com terreno na mao, e com os dois ligados anulava a
+// guarda: o Auto-Pass segurava e o Auto Yields respondia "Passar" logo depois.
+// ---------------------------------------------------------------------------
+
+/** O pedaço de `GameView` que a guarda lê: passo atual e jogador ativo. */
+type Mesa = { step: Step; activePlayer: number }
+
+const MINHA_MAIN: Mesa = { step: 'PrecombatMain', activePlayer: MEU_ASSENTO }
+
+test('auto yields sozinho SEGURA na minha main com terreno na mao', () => {
+  const c = pergunta(MINHA_MAIN_COM_JOGADA)
+  const zona = zonas({ 23: 'Hand' })
+  assert.equal(
+    passeAutomatico(c, { autoPass: false, autoYields: true }, MINHA_MAIN, MEU_ASSENTO, zona),
+    null,
+    'passar aqui custa o terreno do turno, igual ao Auto-Pass',
+  )
+})
+
+test('auto-pass e auto yields juntos nao anulam a guarda', () => {
+  const c = pergunta(MINHA_MAIN_COM_JOGADA)
+  const zona = zonas({ 23: 'Hand' })
+  assert.equal(
+    passeAutomatico(c, { autoPass: true, autoYields: true }, MINHA_MAIN, MEU_ASSENTO, zona),
+    null,
+    'o Auto-Pass segurou; o Auto Yields nao pode passar por cima',
+  )
+})
+
+test('auto yields segue passando no turno do oponente', () => {
+  const c = pergunta(MINHA_MAIN_COM_JOGADA)
+  const turnoDoOutro: Mesa = { step: 'PrecombatMain', activePlayer: OPONENTE }
+  assert.equal(
+    passeAutomatico(c, { autoPass: false, autoYields: true }, turnoDoOutro, MEU_ASSENTO)?.label,
+    'Passar',
+  )
+})
+
+test('auto yields nunca responde pergunta sem opcao de passar', () => {
+  // `ConfirmOptional` ("Sim"/"Nao") e a decisao em si, nao uma janela.
+  const c = pergunta([opcao(0, 'Sim'), opcao(1, 'Não')])
+  const fimDoTurno: Mesa = { step: 'End', activePlayer: OPONENTE }
+  assert.equal(passeAutomatico(c, { autoPass: true, autoYields: true }, fimDoTurno, MEU_ASSENTO), null)
+})
+
+test('nenhum modo ligado nao responde nada', () => {
+  const vazia = pergunta([opcao(0, 'Passar'), opcao(1, 'Conceder')])
+  assert.equal(passeAutomatico(vazia, { autoPass: false, autoYields: false }, MINHA_MAIN, MEU_ASSENTO), null)
+})
+
+test('sem mesa e sem pergunta nao quebra', () => {
+  // `view` ainda nao chegou: sem passo nem jogador ativo nao ha como segurar,
+  // entao a janela com "Passar" segue sendo passada, como antes.
+  const vazia = pergunta([opcao(0, 'Passar')])
+  assert.equal(passeAutomatico(vazia, { autoPass: false, autoYields: true }, null, MEU_ASSENTO)?.index, 0)
+  assert.equal(passeAutomatico(null, { autoPass: true, autoYields: true }, null, MEU_ASSENTO), null)
 })
