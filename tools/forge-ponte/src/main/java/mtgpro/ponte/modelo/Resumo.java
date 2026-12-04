@@ -9,7 +9,8 @@ import java.util.Map;
  *
  * <p>{@code winnerSeat}: indice do assento (0-based, na ordem do {@code start}); {@code null} em
  * empate ou prazo. {@code turns}: turno global do Forge (o mesmo do {@code done}). {@code rounds}:
- * quantas vezes o primeiro jogador comecou um turno.
+ * a volta da mesa, o maior numero de turnos proprios de um assento (segue contando depois que o
+ * primeiro jogador sai).
  */
 public record Resumo(Integer winnerSeat, int turns, int rounds, List<Assento> seats) {
 
