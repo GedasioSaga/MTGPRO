@@ -736,6 +736,7 @@ dependencies = [
  "mtg-core",
  "mtg-db",
  "mtg-format",
+ "mtg-import",
  "rand",
  "rand_chacha",
  "serde",

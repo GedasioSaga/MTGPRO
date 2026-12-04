@@ -12,9 +12,13 @@
 //!   o smoke de `ready` do ambiente novo.
 //! - [`orquestrador`]: a checagem ao abrir, que junta tudo e só troca o
 //!   `atual.json` depois do `ready`; o ambiente novo vale na próxima abertura.
-//! - [`estado`]: o que a tela lê (aceitas não vistas e recusadas).
+//! - [`scryfall`]: as cartas dos sets novos do Scryfall, no
+//!   `catalogo-extra.db`, reaplicado na cópia do catálogo a cada abertura.
+//! - [`estado`]: o que a tela lê (aceitas não vistas e recusadas) e as rotas
+//!   `/api/cartas-novas`.
 pub mod ambiente;
 pub mod estado;
 pub mod github;
 pub mod orquestrador;
+pub mod scryfall;
 pub mod validar;

@@ -11,6 +11,9 @@ mtg-cards.workspace = true
 mtg-format.workspace = true
 mtg-ai.workspace = true
 mtg-db.workspace = true
+# Cartas novas do Scryfall (`atualiza_cartas::scryfall`): o mesmo compilador e
+# a mesma conversão de impressão do importador, para o `catalogo-extra.db`.
+mtg-import.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true

@@ -33,6 +33,8 @@ pub const ARQUIVO_MARCA: &str = "MARCA.json";
 pub const ARQUIVO_PERFIL: &str = "forge.profile.properties";
 /// Versão do formato de `atual.json` e do `MARCA.json`.
 pub const VERSAO_DO_FORMATO: u32 = 1;
+/// O catálogo das cartas novas do Scryfall, em `<local>\mtgpro`.
+pub const ARQUIVO_CATALOGO_EXTRA: &str = "catalogo-extra.db";
 
 const PASTA_AMBIENTES: &str = "ambientes";
 const PASTA_STAGING: &str = "staging";
@@ -105,6 +107,13 @@ impl PastasForge {
 
     pub fn ambiente(&self, id: &str) -> PathBuf {
         self.raiz.join(PASTA_AMBIENTES).join(id)
+    }
+
+    /// `<local>\mtgpro\catalogo-extra.db`: as cartas dos sets novos do
+    /// Scryfall ([`super::scryfall`]). Fora da pasta do app de propósito, para
+    /// sobreviver à troca de versão.
+    pub fn catalogo_extra(&self) -> PathBuf {
+        self.raiz.with_file_name(ARQUIVO_CATALOGO_EXTRA)
     }
 
     pub(super) fn ambientes(&self) -> PathBuf {

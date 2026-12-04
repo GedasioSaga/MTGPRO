@@ -437,7 +437,7 @@ impl Upstream {
 
 /// O host de `resto` (o que vem depois de `esquema://`), sem a porta. `None`
 /// se vazio ou com `@` (usuário na URL esconde o host de verdade).
-fn host_de(resto: &str) -> Option<&str> {
+pub(super) fn host_de(resto: &str) -> Option<&str> {
     let autoridade = resto.split(['/', '?', '#']).next().unwrap_or_default();
     if autoridade.is_empty() || autoridade.contains('@') {
         return None;

@@ -228,6 +228,62 @@ pub fn imported_card(card: &ScryfallCard, compiled: Compiled) -> ImportedCard {
     }
 }
 
+/// Por que uma linha do Scryfall não vira impressão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemImpressao {
+    /// Sem `id` ou sem nome: não há o que gravar nem o que atualizar depois.
+    SemIdentidade,
+    /// Sem imagem em `https://`: renderizaria um buraco na galeria de artes.
+    SemArte,
+}
+
+/// A linha do Scryfall como impressão (`printings`), para a galeria de artes.
+/// É a mesma conversão do `mtg-import printings` e das cartas novas do app.
+pub fn impressao(card: &ScryfallCard) -> Result<Printing, SemImpressao> {
+    let (Some(printing_id), Some(name)) = (card.id.clone(), card.name.clone()) else {
+        return Err(SemImpressao::SemIdentidade);
+    };
+    let image_art_crop = imagem_https(card.image("art_crop"));
+    let image_normal = imagem_https(card.image("normal"));
+    if image_art_crop.is_none() && image_normal.is_none() {
+        return Err(SemImpressao::SemArte);
+    }
+    Ok(Printing {
+        printing_id,
+        oracle_id: card.oracle_id.clone(),
+        name,
+        set_code: card.set.clone().unwrap_or_default().to_uppercase(),
+        set_name: card.set_name.clone().unwrap_or_default(),
+        collector_num: card.collector_number.clone().unwrap_or_default(),
+        released_at: card.released_at.clone(),
+        frame_effects: lista_em_texto(card.frame_effects.as_deref()),
+        promo: card.promo.unwrap_or(false),
+        image_art_crop,
+        image_normal,
+        artist: card.effective_artist().map(str::to_string),
+        finishes: lista_em_texto(card.finishes.as_deref()),
+        promo_types: lista_em_texto(card.promo_types.as_deref()),
+    })
+}
+
+/// Só aceita URL de imagem em `https://`.
+///
+/// A URL vem de JSON de terceiro e termina num `<img src>` da interface.
+/// Nenhum esquema exótico é explorável pelo caminho de hoje — React escapa
+/// atributo e navegador não roda `javascript:` em `img` —, mas barrar na
+/// ingestão elimina a classe inteira na fonte, em vez de depender do
+/// comportamento atual do navegador continuar valendo.
+fn imagem_https(url: Option<&str>) -> Option<String> {
+    url.filter(|u| u.starts_with("https://")).map(str::to_string)
+}
+
+/// Lista do Scryfall na forma que `printings` guarda: separada por vírgula, e
+/// `None` quando vem vazia ou ausente — lista vazia gravada como `""` faria a
+/// interface ler "existe, mas sem acabamento nenhum", que é outra afirmação.
+fn lista_em_texto(lista: Option<&[String]>) -> Option<String> {
+    lista.filter(|v| !v.is_empty()).map(|v| v.join(","))
+}
+
 /// `cmc` do Scryfall como inteiro gravável em `mana_value`.
 ///
 /// O valor vem de arquivo externo: `NaN`, negativo e absurdo viram `None` (e

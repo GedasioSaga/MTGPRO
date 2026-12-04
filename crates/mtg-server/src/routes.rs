@@ -200,7 +200,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .with_state(state)
         .merge(catalog_api)
         .merge(laboratorio)
-        .merge(fontes);
+        .merge(fontes)
+        .merge(crate::atualiza_cartas::estado::rotas_do_processo());
 
     // Vite roda em porta separada durante o desenvolvimento — libera
     // qualquer porta de localhost/127.0.0.1 em vez de fixar uma.

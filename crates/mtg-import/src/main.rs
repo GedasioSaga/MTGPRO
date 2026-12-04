@@ -25,7 +25,7 @@ use mtg_import::{amostra, bancada, forge_java, portao};
 use mtg_import::report::{self, CoverageHeader, CoverageReport};
 use mtg_oracle::coverage::{self, PoolMask};
 use mtg_import::scryfall::{self, reject_reason, PaperOracles, PRINTINGS_BULK};
-use mtg_import::store::{imported_card, ImportStore};
+use mtg_import::store::{impressao, imported_card, ImportStore, SemImpressao};
 use mtg_import::{ImportError, ImportStats};
 
 const DEFAULT_BULK: &str = "oracle_cards";
@@ -677,24 +677,6 @@ fn catalog() -> Result<(), ImportError> {
     Ok(())
 }
 
-/// Só aceita URL de imagem em `https://`.
-///
-/// A URL vem de JSON de terceiro e termina num `<img src>` da interface.
-/// Nenhum esquema exótico é explorável pelo caminho de hoje — React escapa
-/// atributo e navegador não roda `javascript:` em `img` —, mas barrar na
-/// ingestão elimina a classe inteira na fonte, em vez de depender do
-/// comportamento atual do navegador continuar valendo.
-fn imagem_https(url: Option<&str>) -> Option<String> {
-    url.filter(|u| u.starts_with("https://")).map(str::to_string)
-}
-
-/// Lista do Scryfall na forma que `printings` guarda: separada por vírgula, e
-/// `None` quando vem vazia ou ausente — lista vazia gravada como `""` faria a
-/// interface ler "existe, mas sem acabamento nenhum", que é outra afirmação.
-fn lista_em_texto(lista: Option<&[String]>) -> Option<String> {
-    lista.filter(|v| !v.is_empty()).map(|v| v.join(","))
-}
-
 /// `mtg-import printings` — carrega as artes e edições.
 ///
 /// Separado de `sync` de propósito, e a separação é a decisão inteira: `sync`
@@ -766,44 +748,22 @@ fn printings(mut args: SyncArgs) -> Result<(), ImportError> {
         }
         lidas += 1;
 
-        let Some(printing_id) = card.id.clone() else {
-            // Sem `id` a linha não tem identidade de impressão. É a chave
-            // primária: sem ela não há o que gravar nem o que atualizar depois.
-            sem_id += 1;
-            continue;
+        // Sem `id` a linha não tem identidade de impressão (é a chave
+        // primária); sem imagem nenhuma não serve a uma galeria de artes —
+        // existe (tokens digitais, placeholder) e renderiaria um buraco.
+        let printing = match impressao(&card) {
+            Ok(printing) => printing,
+            Err(SemImpressao::SemIdentidade) => {
+                sem_id += 1;
+                continue;
+            }
+            Err(SemImpressao::SemArte) => {
+                sem_arte += 1;
+                continue;
+            }
         };
-        let Some(name) = card.name.clone() else {
-            sem_id += 1;
-            continue;
-        };
-
-        let art_crop = imagem_https(card.image("art_crop"));
-        let normal = imagem_https(card.image("normal"));
-        if art_crop.is_none() && normal.is_none() {
-            // Impressão sem imagem nenhuma não serve a uma galeria de artes.
-            // Existe (tokens digitais, cartas de placeholder), e gravá-la
-            // renderia um buraco na grade.
-            sem_arte += 1;
-            continue;
-        }
-
-        vistos.push(printing_id.clone());
-        store.push_printing(mtg_db::Printing {
-            printing_id,
-            oracle_id: card.oracle_id.clone(),
-            name,
-            set_code: card.set.clone().unwrap_or_default().to_uppercase(),
-            set_name: card.set_name.clone().unwrap_or_default(),
-            collector_num: card.collector_number.clone().unwrap_or_default(),
-            released_at: card.released_at.clone(),
-            frame_effects: lista_em_texto(card.frame_effects.as_deref()),
-            promo: card.promo.unwrap_or(false),
-            image_art_crop: art_crop,
-            image_normal: normal,
-            artist: card.effective_artist().map(str::to_string),
-            finishes: lista_em_texto(card.finishes.as_deref()),
-            promo_types: lista_em_texto(card.promo_types.as_deref()),
-        })?;
+        vistos.push(printing.printing_id.clone());
+        store.push_printing(printing)?;
     }
     store.flush_printings()?;
     let removidas = match args.limit {

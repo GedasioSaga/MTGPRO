@@ -706,6 +706,9 @@ pub fn iniciar_ao_abrir() -> Option<thread::JoinHandle<Resultado>> {
     let pastas = PastasForge::do_processo()?;
     let lancada = thread::Builder::new().name("cartas-novas".into()).spawn(move || {
         prioridade_baixa();
+        // O Scryfall antes: são segundos de rede, sem JVM, e não espera a
+        // partida acabar como a validação do Forge espera.
+        super::scryfall::checar_ao_abrir(&pastas).registrar();
         let resultado = checar_ao_abrir(pastas, res_base);
         tracing::info!(?resultado, "checagem de cartas novas do Forge");
         resultado
