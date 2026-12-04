@@ -1742,14 +1742,16 @@ html[data-movimento='reduzido'] .editor-grade-casca {
   color: var(--mod-texto);
 }
 
-/* Cores: identidade, as duas barras de 100% e a legenda que compara. */
-.editor-cores {
+/* Cores: identidade, as duas barras de 100% e a legenda que compara. Nome
+   próprio de propósito: .editor-cores é a fileira de filtros do catálogo, e o
+   grid daqui empilhava os cinco botões em coluna. */
+.editor-analise-cores {
   display: grid;
   gap: 14px;
 }
 
-.editor-cores .editor-analise__nota,
-.editor-cores .editor-identidade {
+.editor-analise-cores .editor-analise__nota,
+.editor-analise-cores .editor-identidade {
   margin: 0;
 }
 

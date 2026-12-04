@@ -247,7 +247,7 @@ function BlocoDeCores({ metrica }: { metrica: MetricaDeCores }): ReactElement {
       {cores.length === 0 ? (
         <p className="editor-analise__nota">Incolor: nada a comparar.</p>
       ) : (
-        <div className="editor-cores">
+        <div className="editor-analise-cores">
           <p className="editor-identidade">
             <PontosDeMana cores={cores} tamanho={18} />
             <span className="editor-analise__nota">
