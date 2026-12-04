@@ -27,6 +27,7 @@ import type { SecaoDeInformacao } from './itensDoMenuDeInformacao'
 import { fecharMenuDeInformacao, useMenuDeInformacao } from './menuDeInformacaoAberto'
 import type { MenuDeInformacaoAberto } from './menuDeInformacaoAberto'
 import { posicaoDoMenu } from './posicaoDoMenu'
+import { vigiarSaidaDaAncora } from './vigiaDaAncora'
 import './play.css'
 
 /** Onde o menu do navegador continua: colar e corrigir ortografia moram nele. */
@@ -95,12 +96,8 @@ function MenuDeInformacao({ aberto, assentos, onFechar }: MenuDeInformacaoProps)
   useLayoutEffect(() => {
     function posicionar(): void {
       const raiz = raizRef.current
-      if (raiz === null) return
-      // A carta saiu da mesa (morreu, voltou para a mão) com o menu aberto.
-      if (!ancora.isConnected) {
-        onFechar()
-        return
-      }
+      // Carta fora da tela não tem onde medir; quem fecha o menu é a vigia abaixo.
+      if (raiz === null || !ancora.isConnected) return
       const tamanho = { w: raiz.offsetWidth, h: raiz.offsetHeight }
       // Do mouse, o canto do menu no ponteiro, como todo menu de botão
       // direito; do teclado, colado na carta, como o de desempate.
@@ -120,7 +117,10 @@ function MenuDeInformacao({ aberto, assentos, onFechar }: MenuDeInformacaoProps)
       window.removeEventListener('resize', posicionar)
       window.removeEventListener('scroll', posicionar, true)
     }
-  }, [ancora, ponto, secao, onFechar])
+  }, [ancora, ponto, secao])
+
+  // A carta saiu da mesa (morreu, voltou para a mão) com o menu aberto.
+  useEffect(() => vigiarSaidaDaAncora(ancora, onFechar), [ancora, onFechar])
 
   // Foco só depois da primeira medida: antes dela o menu está
   // `visibility: hidden`, e `focus()` em elemento escondido não faz nada.
