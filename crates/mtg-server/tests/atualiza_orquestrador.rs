@@ -650,6 +650,12 @@ fn matar_o_processo_entre_cada_etapa_deixa_o_estado_coerente() {
 const PONTE_POWERSHELL: &str = r#"
 $a = @($args)
 if ($a -contains '--dorme') { Start-Sleep -Seconds 30; exit 0 }
+if ($a -contains '--dorme-com-pid') {
+  $as = $a[[Array]::IndexOf($a, '--assets') + 1]
+  [IO.File]::WriteAllText((Join-Path $as 'ponte.pid'), "$PID")
+  Start-Sleep -Seconds 60
+  exit 0
+}
 if ($a -contains '--validar') {
   $saida = $a[[Array]::IndexOf($a, '--saida') + 1]
   $lista = $a[[Array]::IndexOf($a, '--novas') + 1]
@@ -713,4 +719,74 @@ fn ponte_de_processo_valida_sobe_o_ready_e_morre_quando_a_partida_comeca() {
     assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
     let erro = dorminhoca.ready(&pastas.ambiente(ID_NOVO), &parar).unwrap_err();
     assert!(matches!(erro, ErroPonte::Interrompida), "{erro:?}");
+}
+
+// Filho do teste da JVM órfã: a pasta com o script da ponte falsa.
+#[cfg(windows)]
+const ENV_APP_DIR: &str = "MTGPRO_ORQ_APP_DIR";
+
+/// Só age como filho de [`ponte_do_validar_morre_junto_com_o_app`]: faz o
+/// papel do app com o `--validar` rodando (stdin da ponte já fechado) até
+/// ser morto. Sem a variável, não faz nada.
+#[cfg(windows)]
+#[test]
+fn app_com_validar_rodando_que_vai_ser_morto() {
+    let Some(dir) = std::env::var_os(ENV_APP_DIR).map(PathBuf::from) else {
+        return;
+    };
+    let ponte = ponte_powershell(&dir.join("ponte falsa.ps1"), &["--dorme-com-pid"]);
+    let resultado = ponte.validar(&dir, &["--validar".to_string()], &|| false);
+    panic!("o app devia ter sido morto antes de a ponte sair: {resultado:?}");
+}
+
+/// Se o processo `pid` ainda roda, pelo `tasklist`.
+#[cfg(windows)]
+fn processo_vivo(pid: u32) -> bool {
+    let saida = Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&saida.stdout).contains(&format!("\"{pid}\""))
+}
+
+/// O app fechado (ou derrubado pelo instalador da atualização) no meio do
+/// `--validar`: sem `Drop`, sem stdin aberto para dar EOF. A ponte não pode
+/// ficar viva segurando o `java.exe` e o jar da pasta de instalação.
+#[cfg(windows)]
+#[test]
+fn ponte_do_validar_morre_junto_com_o_app() {
+    let t = Temp::nova("app morto");
+    fs::write(t.0.join("ponte falsa.ps1"), PONTE_POWERSHELL).unwrap();
+    let mut app = Command::new(std::env::current_exe().unwrap())
+        .args(["app_com_validar_rodando_que_vai_ser_morto", "--exact", "--nocapture", "--test-threads", "1"])
+        .env(ENV_APP_DIR, &t.0)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let arquivo_pid = t.0.join("ponte.pid");
+    let limite = Instant::now() + Duration::from_secs(60);
+    let pid = loop {
+        if let Some(pid) = fs::read_to_string(&arquivo_pid).ok().and_then(|p| p.trim().parse::<u32>().ok()) {
+            break pid;
+        }
+        if let Some(status) = app.try_wait().unwrap() {
+            panic!("o app saiu antes de a ponte subir ({status})");
+        }
+        assert!(Instant::now() < limite, "a ponte falsa não subiu");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(processo_vivo(pid), "a ponte {pid} devia estar rodando");
+
+    app.kill().unwrap();
+    app.wait().unwrap();
+    let limite = Instant::now() + Duration::from_secs(10);
+    while processo_vivo(pid) && Instant::now() < limite {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let sobrou = processo_vivo(pid);
+    if sobrou {
+        let _ = Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).output();
+    }
+    assert!(!sobrou, "a ponte {pid} ficou órfã depois que o app morreu");
 }

@@ -3,7 +3,8 @@
 //! Seção 4.3 do plano (`data/ponte-forge/plano-motor-forge.md`). Uma JVM por
 //! partida. O `Drop` de [`ProcessoForge`] mata o filho: nenhum caminho de
 //! saída deste módulo — erro, pânico na thread da partida, cliente que fecha
-//! a aba — deixa `java.exe` órfão rodando.
+//! a aba — deixa `java.exe` órfão rodando. E se o próprio servidor morrer
+//! sem `Drop`, o Job Object de [`prender_ao_processo_atual`] leva a JVM junto.
 //!
 //! Duas threads por processo, as duas bloqueantes e fora da runtime async:
 //! - **stdout**: cada linha vira [`QuadroPonte`] e vai por um canal. Linha que
@@ -646,6 +647,7 @@ impl ProcessoForge {
         }
         let programa = cmd.get_program().to_string_lossy().into_owned();
         let mut filho = cmd.spawn().map_err(|fonte| ErroForge::Spawn { programa: programa.clone(), fonte })?;
+        prender_ao_processo_atual(&filho);
         let stdout = filho.stdout.take();
         let stderr = filho.stderr.take();
         let stdin = filho.stdin.take();
@@ -844,6 +846,149 @@ fn matar_arvore(pid: u32) {
 /// processo): `Child::kill` já alcança a JVM.
 #[cfg(not(windows))]
 fn matar_arvore(_pid: u32) {}
+
+/// Terceira trava, para quando este processo morre sem `Drop`: o app fechado
+/// pelo instalador da atualização (`process::exit`), pelo Gerenciador de
+/// Tarefas ou a thread `cartas-novas` cortada no meio. A JVM do `--validar`
+/// não tem stdin aberto para sair no EOF e ficaria viva até 6 min segurando
+/// `jre\bin\java.exe` e o jar da pasta de instalação — o instalador não
+/// conseguiria gravá-los. Todo filho entra num Job Object com
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` cujo único handle é deste processo e
+/// nunca é fechado: o Windows o fecha quando o processo morre, de qualquer
+/// jeito, e mata o que estiver no job (e os filhos que nasceram dentro dele).
+fn prender_ao_processo_atual(filho: &Child) {
+    #[cfg(windows)]
+    {
+        static TRABALHO: OnceLock<Option<trabalho::Trabalho>> = OnceLock::new();
+        let unico = TRABALHO.get_or_init(|| match trabalho::Trabalho::novo() {
+            Ok(trabalho) => Some(trabalho),
+            Err(err) => {
+                tracing::warn!(%err, "sem Job Object: a JVM pode sobreviver ao app se ele cair");
+                None
+            }
+        });
+        if let Some(trabalho) = unico {
+            if let Err(err) = trabalho.prender(filho) {
+                tracing::warn!(%err, pid = filho.id(), "JVM fora do Job Object: pode sobreviver ao app se ele cair");
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = filho;
+}
+
+/// O Job Object do Windows, pelo `kernel32` direto (mesmo molde de
+/// `atualiza_cartas::orquestrador::prioridade_baixa`).
+#[cfg(windows)]
+mod trabalho {
+    use std::ffi::c_void;
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    /// `HANDLE` guardado como inteiro do tamanho de ponteiro, como o
+    /// `windows-sys` 0.48 fazia: atravessa threads sem `unsafe impl`.
+    type Handle = isize;
+
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+    /// `JobObjectExtendedLimitInformation` do `JOBOBJECTINFOCLASS`.
+    const CLASSE_LIMITE_ESTENDIDO: i32 = 9;
+
+    /// `JOBOBJECT_BASIC_LIMIT_INFORMATION`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct LimiteBasico {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` (os seis `ULONGLONG` do
+    /// `IO_COUNTERS` em `io`).
+    #[repr(C)]
+    #[derive(Default)]
+    struct LimiteEstendido {
+        basico: LimiteBasico,
+        io: [u64; 6],
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(atributos: *const c_void, nome: *const u16) -> Handle;
+        fn SetInformationJobObject(job: Handle, classe: i32, info: *const c_void, tamanho: u32) -> i32;
+        fn AssignProcessToJobObject(job: Handle, processo: *mut c_void) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    /// Um job que mata os processos dele quando o último handle fecha.
+    pub(super) struct Trabalho(Handle);
+
+    impl Trabalho {
+        pub(super) fn novo() -> io::Result<Trabalho> {
+            // SAFETY: atributos nulos (handle não herdável: filho nenhum
+            // segura o job e o impede de fechar com este processo) e nome
+            // nulo (job anônimo). Nada é lido de ponteiro nosso.
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let trabalho = Trabalho(handle);
+            let mut limite = LimiteEstendido::default();
+            limite.basico.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let tamanho = u32::try_from(std::mem::size_of::<LimiteEstendido>()).map_err(io::Error::other)?;
+            // SAFETY: `limite` vive até o fim da chamada, é `repr(C)` no
+            // formato de `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` e `tamanho` é
+            // o dele; a função só lê esses bytes (tamanho errado vira
+            // `ERROR_BAD_LENGTH`, não leitura fora). O handle é o que acabou
+            // de ser criado.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    trabalho.0,
+                    CLASSE_LIMITE_ESTENDIDO,
+                    std::ptr::from_ref(&limite).cast::<c_void>(),
+                    tamanho,
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(trabalho)
+        }
+
+        /// Põe `filho` no job. Os filhos que ele criar depois nascem dentro.
+        pub(super) fn prender(&self, filho: &Child) -> io::Result<()> {
+            // SAFETY: o handle do job é válido enquanto `self` vive, e o do
+            // processo enquanto `filho` vive (o `Child` só o fecha no `Drop`);
+            // a função não guarda nenhum dos dois.
+            let ok = unsafe { AssignProcessToJobObject(self.0, filho.as_raw_handle()) };
+            if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl Drop for Trabalho {
+        fn drop(&mut self) {
+            // SAFETY: o handle é deste `Trabalho`, que é o único dono e só o
+            // fecha aqui, uma vez.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
 
 impl Drop for ProcessoForge {
     fn drop(&mut self) {
@@ -1353,6 +1498,45 @@ mod tests {
             }
         };
         assert!(viu_o_fim, "o neto continuou vivo segurando o stdout ({:?})", t0.elapsed());
+    }
+
+    /// O job fechado mata o que está nele, neto incluído (nasceu dentro);
+    /// processo que já saiu não entra, e o erro volta em vez de pânico.
+    #[cfg(windows)]
+    #[test]
+    fn job_fechado_mata_a_arvore_e_processo_que_ja_saiu_nao_entra() {
+        let job = trabalho::Trabalho::novo().unwrap();
+        let mut filho = Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        job.prender(&filho).unwrap();
+        // O `ping` (neto) herda o stderr: o pipe só fecha quando ele morrer.
+        let mut stderr = filho.stderr.take().unwrap();
+        let (tx, fim_do_pipe) = mpsc::channel();
+        thread::spawn(move || {
+            let mut resto = Vec::new();
+            let _ = stderr.read_to_end(&mut resto);
+            let _ = tx.send(());
+        });
+        thread::sleep(Duration::from_millis(500)); // deixa o neto nascer
+        assert!(matches!(filho.try_wait(), Ok(None)));
+
+        drop(job);
+        let neto_morreu = fim_do_pipe.recv_timeout(Duration::from_secs(5)).is_ok();
+        if !neto_morreu {
+            matar_e_recolher(&mut filho);
+        }
+        assert!(neto_morreu, "o neto ficou vivo depois que o job fechou");
+        assert!(filho.wait().is_ok());
+
+        let mut rapido = Command::new("cmd").args(["/C", "exit 0"]).spawn().unwrap();
+        rapido.wait().unwrap();
+        let job = trabalho::Trabalho::novo().unwrap();
+        assert!(job.prender(&rapido).is_err(), "processo que já saiu não entra no job");
     }
 
     fn ler_tudo(bytes: Vec<u8>) -> Vec<LinhaLida> {
