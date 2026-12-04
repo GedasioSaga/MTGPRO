@@ -41,6 +41,7 @@ import { useCardImageUrl } from '../../card/cardImage'
 import { useVisualDaCarta } from '../../card/useVisualDaCarta'
 import { counterBadges, direcaoDoPt, ptDisplay } from '../../card/cardVisuals'
 import { keywordBadges } from '../../card/palavrasChave'
+import { ligarCompassoDaAura } from './compassoDaAura'
 import { carregamentoDaImpressa, cartaDoReserva, estadoDaImagem, reservaDaFace } from './imagemDaFace'
 import { abrirMenuDeInformacao } from './menuDeInformacaoAberto'
 import { impressoCabeNoSelo } from './seloDePt'
@@ -60,6 +61,11 @@ const RESOLVED = new Map<string, EstadoDaImagem>()
 /** Nenhuma URL vista ainda: `estadoDaImagem` parte daqui para a URL atual
  *  (o desfecho já conhecido em `RESOLVED`, ou `'loading'`). */
 const NENHUMA_IMAGEM: ImagemGuardada = { url: null, estado: 'failed' }
+
+// A aura de jogável (`.forgePlayable`) é desta carta: onde quer que ela
+// apareça (mão, campo, janela de zona), respira no mesmo compasso. Uma vez
+// por documento, no carregar do módulo, e não um efeito por carta na mesa.
+ligarCompassoDaAura()
 
 export interface CardFaceProps {
   card: CardView

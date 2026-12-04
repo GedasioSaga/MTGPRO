@@ -1028,6 +1028,33 @@ export const FIXTURE_FORGE_COMANDO: GameView = {
   command: [ids(comandoLocal), ids(comandoGosford), ids(comandoIvan), []],
 }
 
+/** As jogadas da mão local (as cartas com `isActionable`), como a ponte rotula. */
+const jogadasDaMao = hand
+  .filter((c) => c.isActionable)
+  .map((c) => ({ label: `${c.typeLine?.includes('Land') === true ? 'Jogar' : 'Conjurar'} ${c.name ?? ''}`, objects: [c.id] }))
+const conjurarKrenko = { label: `Conjurar ${krenkoNoComando.name ?? ''}`, objects: [krenkoNoComando.id] }
+
+function prioridadeComando(doKrenko: readonly { label: string; objects: number[] }[]): ChoiceFrame {
+  const opcoes = [{ label: 'Passar', objects: [] }, ...doKrenko, ...jogadasDaMao]
+  return pergunta('priority', 'Sua vez de agir', opcoes.map((opcao, index) => ({ index, ...opcao })))
+}
+
+/**
+ * Prioridade com o comandante conjurável e jogada na mão: a aura que respira
+ * nas cartas da mão e, abrindo a zona de comando, no Krenko, que é o próprio
+ * gatilho, sem o botão "Conjurar X" embaixo (`?fixture=prioridadeComando`).
+ * Com duas formas de conjurar, o clique no Krenko abre o menu de desempate
+ * por cima da janela (`?fixture=prioridadeComandoDuas`). Fora de
+ * `FIXTURE_CHOICES` porque o Krenko é declarado depois dela.
+ */
+const CHOICES_DO_COMANDO: Readonly<Record<string, ChoiceFrame>> = {
+  prioridadeComando: prioridadeComando([conjurarKrenko]),
+  prioridadeComandoDuas: prioridadeComando([
+    conjurarKrenko,
+    { label: `${conjurarKrenko.label}: sem pagar o custo de mana`, objects: [krenkoNoComando.id] },
+  ]),
+}
+
 // --- Mesa com fase e maldição -------------------------------------------------
 // Teferi's Protection pôs em fase um permanente de Ivan (segue na lista do
 // campo, só marcado), e você amaldiçoou Ivan com Curse of Opulence: a carta
@@ -1244,6 +1271,8 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge4p: FIXTURE_FORGE_4P,
   forgeAnexos: FIXTURE_FORGE_ANEXOS,
   forgeComando: FIXTURE_FORGE_COMANDO,
+  prioridadeComando: FIXTURE_FORGE_COMANDO,
+  prioridadeComandoDuas: FIXTURE_FORGE_COMANDO,
   forgeFaseMaldicao: FIXTURE_FORGE_FASE_MALDICAO,
   forgeDuasFaces: FIXTURE_FORGE_DUAS_FACES,
   forgeInfo: FIXTURE_FORGE_INFO,
@@ -1270,7 +1299,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
 export function choiceFromLocation(search: string): ChoiceFrame | null {
   const name = new URLSearchParams(search).get('fixture')
   if (name === null) return null
-  return FIXTURE_CHOICES[name] ?? null
+  return FIXTURE_CHOICES[name] ?? CHOICES_DO_COMANDO[name] ?? null
 }
 
 /**

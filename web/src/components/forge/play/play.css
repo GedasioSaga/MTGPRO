@@ -320,20 +320,45 @@
  * acima) — o pseudo-elemento herda os dois sem precisar de marcação interna
  * nenhuma. Reaproveitado por `hand.css` como cópia (não import cruzado — ver
  * o comentário lá) para a MESMA classe funcionar na mão.
+ *
+ * A aura que respira (protótipo aprovado em 04/12/2026, "Proposta 1"): no
+ * lugar do botão "Conjurar X" embaixo da carta, a própria carta diz que dá
+ * para jogar. Contorno fino colado na carta e halo em duas camadas, tudo
+ * proporcional à largura (`--cw`), para a carta pequena do campo não ganhar o
+ * halo da grande da janela.
  */
 .forgePlayable::after {
   content: '';
   position: absolute;
-  inset: calc(var(--cw) * -0.025);
+  inset: -1px;
   border-radius: var(--r);
   pointer-events: none;
   box-shadow:
-    0 0 0 calc(var(--cw) * 0.014) var(--mesa-jogavel, #6be36b),
-    0 0 calc(var(--cw) * 0.16) var(--mesa-jogavel-brilho, rgb(107 227 107 / 0.55));
-  /* Só a opacidade respira: a sombra é desenhada uma vez e fica parada. */
-  animation: forgePlayablePulse 1.4s ease-in-out infinite;
+    0 0 0 max(1.5px, calc(var(--cw) * 0.012)) var(--mesa-jogavel, #6be36b),
+    0 0 calc(var(--cw) * 0.13) calc(var(--cw) * 0.024) var(--mesa-jogavel-brilho, rgb(107 227 107 / 0.55)),
+    0 0 calc(var(--cw) * 0.27) calc(var(--cw) * 0.048) var(--mesa-jogavel-halo, rgb(107 227 107 / 0.22));
+  /* Só a opacidade respira: a sombra é desenhada uma vez e fica parada. Todas
+     as auras no mesmo compasso (`compassoDaAura.ts`), para a mão não piscar. */
+  opacity: 0.45;
+  animation: forgeAuraRespira 1.2s var(--mod-ease-in-out) infinite alternate;
   /* Mesmo tempo e curva de `.forgeCardFace__tilt`: o contorno gira junto. */
   transition: transform var(--mod-dur-mesa) var(--mod-ease-out);
+}
+
+/*
+ * Apontada ou com foco: aceso no máximo e parado. `!important` porque valor
+ * de animação passa por cima de declaração comum, e trocar a animação aqui a
+ * reiniciaria fora do compasso das outras; assim ela segue rodando por baixo
+ * e volta na fase certa quando o ponteiro sai.
+ */
+@media (hover: hover) and (pointer: fine) {
+  .forgePlayable:hover::after {
+    opacity: 1 !important;
+  }
+}
+
+.forgePlayable:focus-visible::after {
+  opacity: 1 !important;
 }
 
 /*
@@ -348,11 +373,11 @@
 /*
  * No campo o pivô não é o centro (ver `.forgePlayCardFace .forgeCardFace__tilt`
  * acima): é (largura/2, altura − largura/2) da carta. O contorno é maior que a
- * carta pela folga de 0.025·cw de cada lado, então o mesmo ponto, medido na
- * caixa dele, fica a 0.5·cw + 0.025·cw da base.
+ * carta pela folga de 1 px de cada lado, então o mesmo ponto, medido na caixa
+ * dele, fica a 0.5·cw + 1 px da base.
  */
 .forgePlayCardFace.forgeCardFace--tapped.forgePlayable::after {
-  transform-origin: 50% calc(100% - var(--cw) * 0.525);
+  transform-origin: 50% calc(100% - var(--cw) * 0.5 - 1px);
 }
 
 /*
@@ -664,12 +689,8 @@
   }
 }
 
-@keyframes forgePlayablePulse {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
+@keyframes forgeAuraRespira {
+  to {
     opacity: 1;
   }
 }
@@ -704,6 +725,12 @@
   @starting-style {
     opacity: 0;
   }
+}
+
+/* Aberto pela carta da janela de zona (o comandante com duas formas de
+   conjurar): acima do véu dela, senão abria escondido atrás. */
+.forgePlayPicker--naJanela {
+  z-index: 310;
 }
 
 /* O nome da carta, em cima: os itens embaixo dizem só a ação. */
@@ -1015,12 +1042,22 @@
     transition: none;
   }
 
+  /* O brilho fica, parado e quase inteiro: some o movimento, não o aviso. */
   .forgePlayable::after {
     animation: none;
+    opacity: 0.85;
   }
 
   .forgeCardFace__tilt,
   .forgeCardFace__img {
     transition: none;
   }
+}
+
+/* A preferência "Movimento: Reduzido" do app, igual. `:where` zera o peso do
+   `html[...]`: o anel parado do defensor e o vermelho de descartar (opacidade
+   1) continuam vencendo pela especificidade deles. */
+:where(html[data-movimento='reduzido']) .forgePlayable::after {
+  animation: none;
+  opacity: 0.85;
 }
