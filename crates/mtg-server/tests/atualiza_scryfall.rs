@@ -308,6 +308,39 @@ fn set_que_cresceu_e_buscado_de_novo_e_pagina_de_outro_host_e_recusada() {
     assert_eq!(estado_scryfall(&pastas)["sets"], json!({"nov": 3}));
 }
 
+#[test]
+fn set_sem_carta_erro_do_scryfall_e_outro_app_checando() {
+    let t = Temp::nova("bordas");
+    let pastas = pastas(&t);
+    let copia = t.0.join("catalog.db");
+    base_antiga(&copia);
+    let s = Servidor::novo();
+
+    // HTTP 500 no /sets: indisponível, nada gravado.
+    s.rota("/sets", 500, &json!({"object": "error"}));
+    let resultado = checar(&mut s.scryfall(), &pastas, &copia, AGORA);
+    assert!(matches!(resultado, ResultadoScryfall::Indisponivel(_)), "{resultado:?}");
+    assert!(!pastas.atualizacao_json().exists());
+
+    // Outro app com a trava: nem pergunta ao Scryfall.
+    let antes = s.pedidos().len();
+    let trava = mtg_server::atualiza_cartas::orquestrador::travar(&pastas).unwrap().expect("trava livre");
+    assert_eq!(checar(&mut s.scryfall(), &pastas, &copia, AGORA), ResultadoScryfall::Ocupado);
+    drop(trava);
+    assert_eq!(s.pedidos().len(), antes);
+
+    // Set novo cuja busca dá 404 (nenhuma carta): visto, sem extra criado.
+    s.rota(
+        "/sets",
+        200,
+        &json!({"object": "list", "data": [set("vaz", "expansion", "2026-11-20", 7, false)]}),
+    );
+    assert_eq!(checar(&mut s.scryfall(), &pastas, &copia, AGORA), ResultadoScryfall::SemNovidade);
+    assert!(s.caminhos().contains(&"/cards/search?q=e%3Avaz&unique=prints".to_string()));
+    assert_eq!(estado_scryfall(&pastas)["sets"], json!({"vaz": 7}));
+    assert!(!pastas.catalogo_extra().exists(), "set vazio não cria o extra");
+}
+
 /// Pega tudo que sair no log de `info` para cima enquanto `f` roda.
 fn log_acima_de_debug(f: impl FnOnce()) -> String {
     #[derive(Clone, Default)]
