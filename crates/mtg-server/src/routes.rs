@@ -1137,36 +1137,12 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     encaminhar_resposta(&out_tx, &respostas, Resposta::Ordem { seq, topo: top, fundo: bottom }).await;
                 }
             }
-            // Defeito 11: arma/desarma um stop persistente numa fase. Não é
-            // resposta a pergunta nenhuma — por isso não passa pelo mesmo
-            // caminho de validação de `seq` que os três braços acima usam —
-            // mas cuidado (c) continua valendo: paradas são POR ASSENTO, e
-            // um cliente só controla o próprio. `seat` que não bate com o
-            // assento humano desta mesa (incluindo mesa sem humano nenhum)
-            // é recusado aqui, e nunca chega ao agente.
-            Ok(ClientMessage::ArmStop { seat, step, armed }) => {
-                if assento_pertence_ao_humano(assento_humano, seat) {
-                    encaminhar_resposta(
-                        &out_tx,
-                        &respostas,
-                        Resposta::ArmarParada { passo: step, armar: armed },
-                    )
-                    .await;
-                } else {
-                    send_error(&out_tx, "parada armada só vale para o seu próprio assento").await;
-                }
-            }
-            // Defeito "concede-nao-concede" (docs/partidas/interface.md,
-            // achado 3): igual a `ArmStop`, não é resposta a pergunta
-            // nenhuma e não carrega `seq` — chega a qualquer momento. Mesmo
-            // cuidado de assento: só o assento humano desta mesa pode se
-            // desistir a si mesmo.
-            Ok(ClientMessage::Concede { seat }) => {
-                if assento_pertence_ao_humano(assento_humano, seat) {
-                    encaminhar_resposta(&out_tx, &respostas, Resposta::Conceder).await;
-                } else {
-                    send_error(&out_tx, "concessão só vale para o seu próprio assento").await;
-                }
+            // Pedidos de ESTADO por assento (parada armada, desistência): não
+            // respondem pergunta nenhuma e chegam a qualquer momento. A guarda
+            // de assento mora em `tratar_pedido_de_assento`, onde os testes
+            // alcançam o mesmo caminho do socket.
+            Ok(pedido @ (ClientMessage::ArmStop { .. } | ClientMessage::Concede { .. })) => {
+                tratar_pedido_de_assento(&out_tx, &respostas, assento_humano, pedido).await;
             }
             // A divisão do dano de combate (motor do Forge): igual a
             // `DeclareAttack`, só encaminha — a regra é da ponte, que devolve
@@ -1943,6 +1919,46 @@ fn lista_longa(n: usize) -> String {
     format!("resposta com {n} itens; o teto é {MAX_ITENS_POR_RESPOSTA}")
 }
 
+/// Braço `ArmStop`/`Concede` do laço de `handle_socket`, fora do `match`
+/// para o teste passar a `ClientMessage` pelo mesmo caminho do socket (achado
+/// V21: o teste da concessão só chamava a função pura, e o braço podia perder
+/// a guarda sem ficar vermelho).
+///
+/// - `ArmStop` (defeito 11): arma ou desarma uma parada persistente num
+///   passo. Paradas são POR ASSENTO, e um cliente só controla a própria
+///   (cuidado c: entrada de cliente é hostil).
+/// - `Concede` (defeito "concede-nao-concede", `docs/partidas/interface.md`,
+///   achado 3): só o assento humano desta mesa pode desistir de si mesmo.
+///
+/// `seat` que não é o assento humano desta mesa (incluindo mesa sem humano
+/// nenhum) é recusado aqui e nunca chega à fila do agente.
+async fn tratar_pedido_de_assento(
+    out: &mpsc::Sender<Message>,
+    respostas: &Option<std::sync::mpsc::SyncSender<Resposta>>,
+    assento_humano: Option<usize>,
+    pedido: ClientMessage,
+) {
+    let (seat, resposta, recusa) = match pedido {
+        ClientMessage::ArmStop { seat, step, armed } => (
+            seat,
+            Resposta::ArmarParada { passo: step, armar: armed },
+            "parada armada só vale para o seu próprio assento",
+        ),
+        ClientMessage::Concede { seat } => (seat, Resposta::Conceder, "concessão só vale para o seu próprio assento"),
+        // O laço só chama com `ArmStop`/`Concede` (o or-pattern do braço).
+        // Sem payload no log: `Start` pode trazer listas de deck inteiras.
+        _ => {
+            warn!("tratar_pedido_de_assento chamado com mensagem que não é pedido de assento");
+            return;
+        }
+    };
+    if assento_pertence_ao_humano(assento_humano, seat) {
+        encaminhar_resposta(out, respostas, resposta).await;
+    } else {
+        send_error(out, recusa).await;
+    }
+}
+
 async fn encaminhar_resposta(
     out: &mpsc::Sender<Message>,
     respostas: &Option<std::sync::mpsc::SyncSender<Resposta>>,
@@ -2121,16 +2137,39 @@ mod tests {
         assert!(assento_pertence_ao_humano(Some(0), 0));
     }
 
-    /// Mesma checagem de `parada_de_outro_assento_e_recusada`, agora para
-    /// `ClientMessage::Concede` (defeito "concede-nao-concede") — a função é
-    /// a mesma, e é exatamente esse reaproveitamento que este teste tranca:
-    /// se um dia `assento_pertence_ao_humano` ganhar um caso especial só
-    /// para `ArmStop`, este teste quebra.
-    #[test]
-    fn concessao_de_outro_assento_e_recusada() {
-        assert!(!assento_pertence_ao_humano(None, 0));
-        assert!(!assento_pertence_ao_humano(Some(1), 0));
-        assert!(assento_pertence_ao_humano(Some(0), 0));
+    /// Defeito "concede-nao-concede", achado V21: o teste antigo só chamava
+    /// `assento_pertence_ao_humano`, com os mesmos asserts da parada, e o
+    /// braço `Concede` do socket podia perder a guarda sem nada ficar
+    /// vermelho. Este manda a `ClientMessage` pela mesma função que o laço
+    /// de `handle_socket` chama. A fila fica viva nos três casos de
+    /// propósito: a recusa tem de vir da guarda de assento, não do braço
+    /// `None` de `encaminhar_resposta`.
+    #[tokio::test]
+    async fn concessao_de_outro_assento_e_recusada() {
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(8);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Resposta>(4);
+        let respostas = Some(tx);
+        let recusa = "concessão só vale para o seu próprio assento";
+
+        // Sentado no 0 de uma mesa de quatro, pedindo a desistência do 1; e
+        // mesa sem humano nenhum, onde não existe assento próprio.
+        for (assento_humano, seat) in [(Some(0), 1), (None, 0)] {
+            tratar_pedido_de_assento(&out_tx, &respostas, assento_humano, ClientMessage::Concede { seat }).await;
+            let Ok(Message::Text(frame)) = out_rx.try_recv() else {
+                panic!("concessão de {seat} com humano {assento_humano:?} devia responder com `error`");
+            };
+            assert!(frame.as_str().contains(recusa), "frame inesperado: {}", frame.as_str());
+            assert!(rx.try_recv().is_err(), "concessão recusada chegou à fila do agente");
+        }
+
+        // O próprio assento passa: `Conceder` na fila e nenhum frame.
+        tratar_pedido_de_assento(&out_tx, &respostas, Some(0), ClientMessage::Concede { seat: 0 }).await;
+        assert!(matches!(rx.try_recv(), Ok(Resposta::Conceder)), "concessão do próprio assento devia chegar à fila");
+        assert!(out_rx.try_recv().is_err(), "concessão aceita não manda frame");
+
+        // Mensagem que não é pedido de assento não vira nada, nem na fila.
+        tratar_pedido_de_assento(&out_tx, &respostas, Some(0), ClientMessage::Pause).await;
+        assert!(out_rx.try_recv().is_err() && rx.try_recv().is_err(), "`pause` não é pedido de assento");
     }
 
     #[test]
