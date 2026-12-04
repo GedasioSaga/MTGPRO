@@ -45,7 +45,9 @@ import java.util.concurrent.LinkedBlockingQueue;
  * {@code times} = quantas vezes a regra vale (-1 ou ausente = sempre). Sem
  * regra que case: o padrao seguro da propria pergunta. Uma linha {@code {"require":[...]}}
  * troca o que o roteiro tem de exercitar ({@link #EXIGIDOS}, {@code kind:<tipo>}, ou
- * {@code campo:<Nome>=N}: N copias de Nome no campo de alguem ao mesmo tempo, lido do {@code view}).
+ * {@code campo:<Nome>=N}: N copias de Nome no campo de alguem ao mesmo tempo, lido do {@code view}; ou
+ * {@code marcador:<Nome>=<tipo>}: um quadro {@code events} trouxe Nome no campo com o marcador, como
+ * {@code marcador:Iron Myr=+1/+1}).
  * Extras por regra: {@code "mark":"x"} exercita x quando a regra decide; {@code "delayMs":n} espera
  * n ms antes de responder (humano lento). {@code @dividirEm:<prefixo>} poe o total inteiro no alvo da
  * divisao cujo rotulo comeca com o prefixo ({@code @dividirEm:{G}}: as manas de um combo em verde).
@@ -81,6 +83,8 @@ final class Roteiro {
     private final Set<Long> jaRecusadas = new HashSet<>();
     /** Nome da carta -> o maior numero de copias dela visto no campo de um mesmo assento. */
     private final Map<String, Integer> noCampo = new ConcurrentHashMap<>();
+    /** "Nome=tipo" de cada marcador visto num permanente, lido do {@code view} dos quadros. */
+    private final Set<String> marcadores = ConcurrentHashMap.newKeySet();
     private List<String> exigidos = EXIGIDOS;
     private int recusas;
     private int avisos;
@@ -130,6 +134,7 @@ final class Roteiro {
         fio.aoEnviar(q -> {
             if (q instanceof Quadro.Events ev) {
                 r.contarNoCampo(ev.view());
+                r.marcadores.addAll(marcadoresNoCampo(ev.view()));
             }
             if (q instanceof Quadro.Pergunta || q instanceof Quadro.Rejeitada || q instanceof Quadro.Aviso
                     || q instanceof Quadro.Done || q instanceof Quadro.Erro || q instanceof Quadro.ErroDeBaralho) {
@@ -153,11 +158,13 @@ final class Roteiro {
                 + " avisos=" + r.avisos + " silencios=" + r.silencios);
         System.err.println("[roteiro] exercitado: " + r.exercitado);
         System.err.println("[roteiro] no campo (maximo visto): " + r.noCampo);
+        System.err.println("[roteiro] marcadores vistos: " + r.marcadores);
         final List<String> faltou = new ArrayList<>();
         for (String e : r.exigidos) {
             final boolean ok = e.startsWith("kind:")
                     ? r.asksPorTipo.containsKey(e.substring("kind:".length()))
                     : e.startsWith("campo:") ? r.viuNoCampo(e.substring("campo:".length()))
+                    : e.startsWith("marcador:") ? r.marcadores.contains(e.substring("marcador:".length()).trim())
                     : r.exercitado.getOrDefault(e, 0) > 0;
             if (!ok) {
                 faltou.add(e);
@@ -549,6 +556,27 @@ final class Roteiro {
             }
             conta.forEach((n, q) -> noCampo.merge(n, q, Math::max));
         }
+    }
+
+    /** "Nome=tipo" de cada marcador (quantidade maior que 0) num permanente do campo. */
+    static Set<String> marcadoresNoCampo(mtgpro.ponte.modelo.Visao v) {
+        final Set<String> out = new HashSet<>();
+        if (v == null) {
+            return out;
+        }
+        final Set<Long> campo = new HashSet<>();
+        v.battlefield.forEach(campo::addAll);
+        for (mtgpro.ponte.modelo.CartaVisao c : v.cards) {
+            if (!campo.contains(c.id)) {
+                continue;
+            }
+            for (Par<String, Integer> m : c.counters) {
+                if (m.segundo() != null && m.segundo() > 0) {
+                    out.add(c.name + "=" + m.primeiro());
+                }
+            }
+        }
+        return out;
     }
 
     /** {@code require} "campo:Nome=N": alguem teve N copias de Nome no campo ao mesmo tempo. */
