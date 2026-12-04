@@ -9,13 +9,88 @@
 //! diretório `cards/` do repositório, ou a cópia embutida no binário), então o
 //! servidor roda tanto do checkout quanto de um binário solto.
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, TryLockError};
 
 use mtg_cards::{DeckList, Format};
 use mtg_core::card::CardDatabase;
 use mtg_core::ids::CardDefId;
-use mtg_db::CardStore;
+use mtg_db::{CardStore, DbError};
 use mtg_format::ScryfallLegality;
+
+/// Conexões só-leitura que as rotas abrem além da principal. Quatro consultas
+/// ao mesmo tempo cobrem o que o editor dispara junto (lookup, busca,
+/// impressões, stats). Fixas, e não uma por requisição: cada conexão guarda o
+/// próprio cache de páginas, que uma conexão nova jogaria fora a cada pedido.
+const LEITORES_DO_CATALOGO: usize = 3;
+
+/// Nome de carta qualquer para o aquecimento: o que importa é a varredura que
+/// a consulta faz, não achar a carta.
+const NOME_DE_AQUECIMENTO: &str = "Sol Ring";
+
+/// As conexões do catálogo SQLite que as rotas HTTP dividem.
+///
+/// Uma conexão só atrás de um `Mutex` punha toda consulta numa fila: medido,
+/// o lookup de 3 nomes ia de 7 ms para 988 ms com três `/api/stats` em
+/// andamento, e o editor não começa a baixar imagem antes de o lookup voltar.
+/// Aqui cada consulta pega a primeira conexão livre.
+///
+/// Só leitura passa por aqui. A única escrita do servidor no catálogo
+/// (semear as curadas) acontece em `open_store`, antes de o pool existir.
+pub struct CatalogPool {
+    conexoes: Vec<Mutex<CardStore>>,
+    /// Com todas ocupadas, quem chega espera numa conexão escolhida em
+    /// rodízio, para a fila não se formar inteira atrás da primeira.
+    rodizio: AtomicUsize,
+}
+
+impl CatalogPool {
+    /// `principal` é a conexão de `open_store` (lê e escreve); `leitores`, as
+    /// só-leitura no mesmo arquivo.
+    pub fn new(principal: CardStore, leitores: Vec<CardStore>) -> CatalogPool {
+        let conexoes = std::iter::once(principal).chain(leitores).map(Mutex::new).collect();
+        CatalogPool { conexoes, rodizio: AtomicUsize::new(0) }
+    }
+
+    /// Quantas conexões o pool tem, a principal incluída.
+    pub fn conexoes(&self) -> usize {
+        self.conexoes.len()
+    }
+
+    /// Roda `work` na primeira conexão livre; com todas ocupadas, espera a vez
+    /// numa delas.
+    ///
+    /// `None` quando não sobrou conexão sã. Envenenada é a que estava na mão
+    /// de uma consulta que entrou em pânico; ela sai de uso e as outras
+    /// continuam servindo, em vez de o catálogo inteiro cair junto.
+    pub fn com_conexao<T>(&self, work: impl FnOnce(&CardStore) -> T) -> Option<T> {
+        for conexao in &self.conexoes {
+            match conexao.try_lock() {
+                Ok(store) => return Some(work(&store)),
+                Err(TryLockError::WouldBlock | TryLockError::Poisoned(_)) => {}
+            }
+        }
+        let total = self.conexoes.len();
+        let inicio = self.rodizio.fetch_add(1, Ordering::Relaxed);
+        let vez = (0..total)
+            .filter_map(|passo| self.conexoes.get(inicio.wrapping_add(passo).checked_rem(total)?))
+            .find(|conexao| !conexao.is_poisoned())?;
+        let store = vez.lock().ok()?;
+        Some(work(&store))
+    }
+
+    /// Uma leitura que percorre a tabela `cards` inteira, para a subida pagar
+    /// o arquivo frio e não o primeiro jogador: medido, o primeiro lookup da
+    /// sessão levava 3,15 s. `find_by_names` é o caminho do próprio lookup, e
+    /// o `COLLATE NOCASE` dele varre todas as linhas em vez de usar índice.
+    /// Devolve quantas cartas achou.
+    pub fn aquecer(&self) -> Option<Result<usize, DbError>> {
+        self.com_conexao(|store| {
+            store.find_by_names(&[NOME_DE_AQUECIMENTO.to_string()]).map(|achadas| achadas.len())
+        })
+    }
+}
 
 
 /// Deck jogável: id estável (usado pelo cliente em `start`), metadados para
@@ -129,8 +204,50 @@ pub fn load_legality(lua: &CardDatabase) -> Option<ScryfallLegality> {
 /// a navegação por 35 mil cartas é ruim; não subir a partida por causa disso
 /// é pior, porque `/ws/match` não depende deste banco em nada.
 pub fn open_store(lua: &CardDatabase) -> Option<CardStore> {
-    let path = db_path();
-    let store = if path.as_os_str() == ":memory:" {
+    abrir_principal(lua, &db_path()).map(|(store, _)| store)
+}
+
+/// O catálogo das rotas HTTP: a conexão de `open_store` mais conexões
+/// só-leitura no mesmo arquivo (ver `CatalogPool`).
+pub fn open_pool(lua: &CardDatabase) -> Option<CatalogPool> {
+    open_pool_em(lua, &db_path())
+}
+
+/// `open_pool` com caminho explícito: o teste não pode depender de
+/// `MTG_DB_PATH`, que é global ao processo.
+pub(crate) fn open_pool_em(lua: &CardDatabase, path: &Path) -> Option<CatalogPool> {
+    let (principal, em_arquivo) = abrir_principal(lua, path)?;
+    // Principal que caiu para a memória não ganha leitor: o leitor abriria o
+    // arquivo, e a resposta mudaria conforme a conexão sorteada (curadas de
+    // um lado, catálogo importado do outro). Em memória também não há como
+    // ter um segundo leitor — cada conexão `:memory:` é outro banco, vazio.
+    let leitores = if em_arquivo { open_readers(path, LEITORES_DO_CATALOGO) } else { Vec::new() };
+    let pool = CatalogPool::new(principal, leitores);
+    tracing::info!(conexoes = pool.conexoes(), "conexões do catálogo abertas");
+    Some(pool)
+}
+
+/// Até `quantos` conexões só-leitura em `path`. Para na primeira que não abre
+/// e devolve as que abriram: conexão a menos é fila maior, não catálogo fora.
+pub(crate) fn open_readers(path: &Path, quantos: usize) -> Vec<CardStore> {
+    let mut leitores = Vec::with_capacity(quantos);
+    for _ in 0..quantos {
+        match CardStore::open_read_only(path) {
+            Ok(store) => leitores.push(store),
+            Err(err) => {
+                tracing::warn!(%err, path = %path.display(), "conexão de leitura do catálogo não abriu");
+                break;
+            }
+        }
+    }
+    leitores
+}
+
+/// A conexão que migra e semeia, e se ela ficou no arquivo (`false` quando
+/// caiu para a memória).
+fn abrir_principal(lua: &CardDatabase, path: &Path) -> Option<(CardStore, bool)> {
+    let em_memoria = path.as_os_str() == ":memory:";
+    let store = if em_memoria {
         CardStore::open_in_memory()
     } else {
         if let Some(parent) = path.parent() {
@@ -140,15 +257,15 @@ pub fn open_store(lua: &CardDatabase) -> Option<CardStore> {
                 }
             }
         }
-        CardStore::open(&path)
+        CardStore::open(path)
     };
 
-    let store = match store {
-        Ok(s) => s,
+    let (store, em_arquivo) = match store {
+        Ok(s) => (s, !em_memoria),
         Err(err) => {
             tracing::warn!(%err, path = %path.display(), "banco do catálogo indisponível — caindo para memória");
             match CardStore::open_in_memory() {
-                Ok(s) => s,
+                Ok(s) => (s, false),
                 Err(err) => {
                     tracing::error!(%err, "SQLite em memória também falhou — catálogo desligado");
                     return None;
@@ -179,7 +296,7 @@ pub fn open_store(lua: &CardDatabase) -> Option<CardStore> {
         ),
         Err(err) => tracing::warn!(%err, "não deu para contar o catálogo no SQLite"),
     }
-    Some(store)
+    Some((store, em_arquivo))
 }
 
 /// O catálogo que a MESA usa para jogar: as cartas curadas em Lua mais tudo
@@ -392,5 +509,127 @@ mod tests {
         let total = ids.len();
         ids.dedup();
         assert_eq!(ids.len(), total, "ids de deck duplicados");
+    }
+
+    /// Arquivo de banco só deste teste, no diretório temporário do sistema —
+    /// nunca na árvore do repositório, nunca via `MTG_DB_PATH`.
+    fn banco_temporario(nome: &str) -> PathBuf {
+        let caminho =
+            std::env::temp_dir().join(format!("mtgpro-teste-{nome}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&caminho);
+        caminho
+    }
+
+    fn envenenar(pool: &CatalogPool) {
+        let join = std::thread::scope(|s| {
+            s.spawn(|| pool.com_conexao::<()>(|_| panic!("consulta que entra em pânico"))).join()
+        });
+        assert!(join.is_err(), "o pânico da consulta devia ter chegado ao join");
+    }
+
+    /// SQLITE-FILA: conexão envenenada sai de uso e as outras seguem
+    /// servindo; sem nenhuma sã, `None` (a rota responde 503).
+    #[test]
+    fn fila_do_catalogo_conexao_envenenada_sai_de_uso() {
+        let pool = CatalogPool::new(
+            CardStore::open_in_memory().unwrap(),
+            vec![CardStore::open_in_memory().unwrap()],
+        );
+        envenenar(&pool);
+        assert_eq!(pool.com_conexao(|_| 7), Some(7), "a segunda conexão devia servir");
+        envenenar(&pool);
+        assert_eq!(pool.com_conexao(|_| 7), None, "sem conexão sã não há resposta");
+    }
+
+    /// SQLITE-FILA: com toda conexão ocupada, a consulta espera a vez em vez
+    /// de desistir.
+    #[test]
+    fn fila_do_catalogo_todas_ocupadas_espera_a_vez() {
+        let pool = CatalogPool::new(CardStore::open_in_memory().unwrap(), Vec::new());
+        let pool = &pool;
+        let (pegou_tx, pegou_rx) = std::sync::mpsc::channel::<()>();
+        let (soltar_tx, soltar_rx) = std::sync::mpsc::channel::<()>();
+        let espera = std::time::Duration::from_secs(10);
+        let segunda = std::thread::scope(|s| {
+            let primeira = s.spawn(move || {
+                pool.com_conexao(|_| {
+                    let _ = pegou_tx.send(());
+                    let _ = soltar_rx.recv_timeout(espera);
+                    1
+                })
+            });
+            pegou_rx.recv_timeout(espera).expect("a primeira pegou a conexão");
+            let segunda = s.spawn(move || pool.com_conexao(|_| 2));
+            // Tempo para a segunda chegar ao lock que bloqueia antes de soltar.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let _ = soltar_tx.send(());
+            assert_eq!(primeira.join().expect("primeira consulta"), Some(1));
+            segunda.join().expect("segunda consulta")
+        });
+        assert_eq!(segunda, Some(2), "a segunda devia esperar a vez e responder");
+    }
+
+    /// SQLITE-FILA: no arquivo a principal ganha leitores; em memória não —
+    /// cada conexão `:memory:` seria outro banco, vazio. Leitor que não abre
+    /// (arquivo inexistente) só encurta o pool.
+    #[test]
+    fn fila_do_catalogo_leitores_so_no_arquivo() {
+        let vazio = CardDatabase::new(Vec::new());
+        let caminho = banco_temporario("leitores");
+        let no_arquivo = open_pool_em(&vazio, &caminho).expect("pool no arquivo");
+        let conexoes = no_arquivo.conexoes();
+        drop(no_arquivo);
+        let _ = std::fs::remove_file(&caminho);
+        assert_eq!(conexoes, 1 + LEITORES_DO_CATALOGO);
+
+        let em_memoria = open_pool_em(&vazio, Path::new(":memory:")).expect("pool em memória");
+        assert_eq!(em_memoria.conexoes(), 1);
+
+        assert!(open_readers(&banco_temporario("inexistente"), 2).is_empty());
+    }
+
+    /// Principal que caiu para a memória não ganha leitor no arquivo. Um
+    /// arquivo só-leitura no disco recusa a migração da principal mas abre
+    /// leitor sem reclamar — e aí parte das consultas veria outro catálogo.
+    #[test]
+    fn fila_do_catalogo_principal_em_memoria_nao_abre_leitor_no_arquivo() {
+        let vazio = CardDatabase::new(Vec::new());
+        let caminho = banco_temporario("so-leitura");
+        drop(CardStore::open(&caminho).expect("criar o banco"));
+        let original = std::fs::metadata(&caminho).expect("metadados").permissions();
+        let mut so_leitura = original.clone();
+        so_leitura.set_readonly(true);
+        std::fs::set_permissions(&caminho, so_leitura).expect("marcar só-leitura");
+
+        let leitor_abre = open_readers(&caminho, 1).len();
+        let conexoes = open_pool_em(&vazio, &caminho).map(|pool| pool.conexoes());
+        std::fs::set_permissions(&caminho, original).expect("devolver a permissão");
+        let _ = std::fs::remove_file(&caminho);
+
+        assert_eq!(leitor_abre, 1, "premissa: o arquivo só-leitura abre leitor");
+        assert_eq!(conexoes, Some(1), "principal em memória com leitor no arquivo");
+    }
+
+    /// O aquecimento faz a varredura do lookup; num banco sem a tabela
+    /// `cards` o erro volta, em vez de virar pânico na thread da subida.
+    #[test]
+    fn fila_do_catalogo_aquecer_varre_e_devolve_erro() {
+        let mut curadas = CardDatabase::new(vec![creature(NOME_DE_AQUECIMENTO)]);
+        curadas.reindex();
+        let caminho = banco_temporario("aquecer");
+        let pool = open_pool_em(&curadas, &caminho).expect("pool no arquivo");
+        let achadas = pool.aquecer().map(|r| r.ok());
+        drop(pool);
+        let _ = std::fs::remove_file(&caminho);
+        assert_eq!(achadas, Some(Some(1)));
+
+        let vazio = banco_temporario("aquecer-vazio");
+        std::fs::write(&vazio, b"").expect("arquivo vazio");
+        let sem_tabela =
+            CatalogPool::new(CardStore::open_read_only(&vazio).expect("abre só-leitura"), Vec::new());
+        let falhou = matches!(sem_tabela.aquecer(), Some(Err(_)));
+        drop(sem_tabela);
+        let _ = std::fs::remove_file(&vazio);
+        assert!(falhou, "sem a tabela `cards` o aquecimento tem de devolver erro");
     }
 }

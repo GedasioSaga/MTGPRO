@@ -142,6 +142,9 @@ pub struct Rodada {
     /// Quantas partidas válidas a rodada quer: o número de mesas pedidas.
     pub total: usize,
     pub partidas: Vec<Partida>,
+    /// O motivo quando a rodada fecha em `erro`; `null` nos outros estados.
+    /// A tela mostra este texto em vez de um erro genérico.
+    pub erro: Option<String>,
     #[serde(skip)]
     paralelas: usize,
     #[serde(skip)]
@@ -177,6 +180,7 @@ impl Rodada {
             estado: EstadoRodada::Rodando,
             total: mesas.len(),
             partidas,
+            erro: None,
             paralelas: paralelas.max(1),
             substitutas: 0,
             cancelamento: Arc::new(AtomicBool::new(false)),
@@ -289,7 +293,18 @@ impl Rodada {
         if pendente {
             return;
         }
-        self.estado = if self.prontas() >= self.total { EstadoRodada::Pronta } else { EstadoRodada::Erro };
+        let prontas = self.prontas();
+        if prontas >= self.total {
+            self.estado = EstadoRodada::Pronta;
+            return;
+        }
+        // Nada pendente e faltando válidas: toda falha enfileira substituta
+        // enquanto há saldo, então só se chega aqui com as substitutas gastas.
+        self.estado = EstadoRodada::Erro;
+        self.erro = Some(format!(
+            "As {} substitutas acabaram com {prontas} de {} partidas válidas.",
+            self.substitutas, self.total
+        ));
     }
 
     /// Cancela: a rodada para de disparar, as partidas que rodam viram
@@ -421,9 +436,36 @@ mod tests {
         assert_eq!(rodadas, 1 + MAX_SUBSTITUTAS);
         assert_eq!(r.partidas.len(), 1 + MAX_SUBSTITUTAS);
         assert_eq!(r.estado, EstadoRodada::Erro);
+        assert_eq!(r.erro.as_deref(), Some("As 5 substitutas acabaram com 0 de 1 partidas válidas."));
         // A cadeia: cada substituta aponta para a falha que a gerou.
         let cadeia: Vec<Option<usize>> = r.partidas.iter().map(|p| p.substituta_de).collect();
         assert_eq!(cadeia, vec![None, Some(0), Some(1), Some(2), Some(3), Some(4)]);
+    }
+
+    #[test]
+    fn rodada_em_erro_manda_o_motivo_no_json() {
+        // Mesa 0 vale; a mesa 1 falha sempre, até as substitutas acabarem.
+        let mut r = Rodada::nova("r".into(), &mesas(&[1, 2]), 1);
+        let vez = r.proxima().unwrap();
+        r.concluir(vez.indice, Desfecho::Valida { turnos: 9, resumo: resumo() }, 1);
+        while let Some(vez) = r.proxima() {
+            r.concluir(vez.indice, Desfecho::falhou("sempre falha", None), 1);
+        }
+        assert_eq!(r.estado, EstadoRodada::Erro);
+        let json = serde_json::to_value(&r).unwrap();
+        let motivo = json["erro"].as_str().unwrap_or_else(|| panic!("rodada em erro sem motivo: {json}"));
+        assert!(motivo.contains("1 de 2"), "quantas válidas de quantas pedidas: {motivo}");
+        assert!(motivo.contains(&MAX_SUBSTITUTAS.to_string()), "quantas substitutas tentou: {motivo}");
+    }
+
+    #[test]
+    fn rodada_cancelada_ou_pronta_nao_tem_motivo_de_erro() {
+        let mut r = Rodada::nova("r".into(), &mesas(&[1, 2]), 1);
+        r.proxima();
+        r.cancelar();
+        assert_eq!(serde_json::to_value(&r).unwrap()["erro"], serde_json::Value::Null);
+        let vazia = Rodada::nova("v".into(), &[], 1);
+        assert_eq!(serde_json::to_value(&vazia).unwrap()["erro"], serde_json::Value::Null);
     }
 
     #[test]
@@ -521,6 +563,7 @@ mod tests {
         assert_eq!(p["resumo"]["winnerSeat"], 0);
         let chaves: Vec<&str> = p.as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(chaves.len(), 9, "nada além do contrato (semente e mesa ficam fora): {chaves:?}");
-        assert_eq!(json.as_object().unwrap().len(), 4);
+        assert_eq!(json["erro"], serde_json::Value::Null, "rodada pronta não tem motivo de erro");
+        assert_eq!(json.as_object().unwrap().len(), 5);
     }
 }

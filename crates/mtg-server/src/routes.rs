@@ -8,7 +8,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -33,7 +33,7 @@ use tracing::{error, warn};
 use mtg_cards::{DeckList, Format};
 use mtg_format::{validate_with, CatalogLegality, LegalitySource, ScryfallLegality, Violation};
 
-use crate::catalog::DeckInfo;
+use crate::catalog::{CatalogPool, DeckInfo};
 use crate::forge::{self, AssentoForge, LinhaPonte, PedidoForge};
 use crate::human::{LigacaoHumana, Resposta};
 use crate::protocol::{
@@ -151,25 +151,25 @@ impl AppState {
     }
 }
 
-/// Estado das rotas de catálogo. `CardStore` guarda uma `rusqlite::Connection`,
-/// que é `Send` mas não `Sync` — o `Mutex` é o que permite compartilhá-la
-/// entre requisições. Toda consulta roda em `spawn_blocking`, então o lock
-/// nunca é segurado através de um `await`.
+/// Estado das rotas de catálogo. As conexões do SQLite ficam no
+/// `CatalogPool`, uma consulta por conexão livre. Toda consulta roda em
+/// `spawn_blocking`, então nenhum lock é segurado através de um `await`.
 struct CatalogState {
-    store: Option<Mutex<CardStore>>,
+    store: Option<CatalogPool>,
     /// Catálogo curado em Lua, servido inteiro pela rota legada.
     curated: Arc<CardDatabase>,
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     let catalog = Arc::new(CatalogState {
-        // `curadas`, NAO `db`: open_store SEMEIA o SQLite com o que recebe, e
+        // `curadas`, NAO `db`: open_pool SEMEIA o SQLite com o que recebe, e
         // desde catalogo_de_partida o `db` e o catalogo fundido. Semear com ele
         // regrava as linhas importadas por cima com dados de carta curada, que
         // nao tem oracle_id — 11.307 cartas o perderam em silencio na subida.
-        store: crate::catalog::open_store(&state.curadas).map(Mutex::new),
+        store: crate::catalog::open_pool(&state.curadas),
         curated: state.db.clone(),
     });
+    aquecer_catalogo(Arc::clone(&catalog));
 
     let catalog_api = Router::new()
         .route("/api/cards", get(cards))
@@ -541,24 +541,44 @@ async fn curated_catalog(State(state): State<Arc<CatalogState>>) -> Json<Vec<Car
     Json(state.curated.cards.clone())
 }
 
-/// Roda uma consulta do SQLite fora da runtime async. O `Mutex` é travado
-/// dentro do `spawn_blocking` e solto antes do retorno, então nenhum guard
-/// atravessa `await`.
+/// Paga o arquivo frio do catálogo logo na subida (ver `CatalogPool::aquecer`),
+/// numa thread própria: a subida não espera, e `build_router` também roda
+/// fora de uma runtime tokio, onde `spawn_blocking` entraria em pânico.
+fn aquecer_catalogo(catalog: Arc<CatalogState>) {
+    let aquecimento = std::thread::Builder::new().name("aquece-catalogo".to_string()).spawn(move || {
+        let Some(pool) = catalog.store.as_ref() else {
+            return;
+        };
+        let inicio = Instant::now();
+        match pool.aquecer() {
+            Some(Ok(_)) => tracing::info!(ms = inicio.elapsed().as_millis(), "catálogo aquecido"),
+            Some(Err(err)) => warn!(%err, "aquecimento do catálogo falhou"),
+            None => warn!("aquecimento do catálogo sem conexão sã"),
+        }
+    });
+    if let Err(err) = aquecimento {
+        warn!(%err, "não deu para abrir a thread de aquecimento do catálogo");
+    }
+}
+
+/// Roda uma consulta do SQLite fora da runtime async, na primeira conexão
+/// livre do pool. A conexão é travada dentro do `spawn_blocking` e solta
+/// antes do retorno, então nenhum guard atravessa `await`.
 async fn blocking_query<T, F>(state: Arc<CatalogState>, work: F) -> Result<T, ApiFailure>
 where
     T: Send + 'static,
     F: FnOnce(&CardStore) -> Result<T, mtg_db::DbError> + Send + 'static,
 {
     let result = tokio::task::spawn_blocking(move || {
-        let Some(store) = state.store.as_ref() else {
+        let Some(pool) = state.store.as_ref() else {
             return Err(ApiFailure::Unavailable("catálogo indisponível".to_string()));
         };
-        // `PoisonError` só acontece se outra requisição entrou em pânico
-        // segurando o lock; responder 503 é melhor que propagar o pânico.
-        let guard = store
-            .lock()
-            .map_err(|_| ApiFailure::Unavailable("catálogo em estado inconsistente".to_string()))?;
-        work(&guard).map_err(|err| {
+        // `None` só quando toda conexão foi envenenada por uma requisição que
+        // entrou em pânico com ela na mão; 503 é melhor que propagar o pânico.
+        let Some(resposta) = pool.com_conexao(work) else {
+            return Err(ApiFailure::Unavailable("catálogo em estado inconsistente".to_string()));
+        };
+        resposta.map_err(|err| {
             error!(%err, "consulta ao catálogo falhou");
             ApiFailure::Internal("falha ao consultar o catálogo".to_string())
         })
@@ -1069,7 +1089,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 // que manda porque é a que tem o contexto.
                 encaminhar_resposta(
                     &out_tx,
-                    &mut respostas,
+                    &respostas,
                     Resposta::Escolha { seq, index },
                 )
                 .await;
@@ -1084,7 +1104,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 warn!(seq, pares = assignments.len(), "DIAG: declareAttack recebido no routes");
                 encaminhar_resposta(
                     &out_tx,
-                    &mut respostas,
+                    &respostas,
                     Resposta::Ataque { seq, assignments },
                 )
                 .await;
@@ -1092,7 +1112,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             Ok(ClientMessage::DeclareBlock { seq, assignments }) => {
                 encaminhar_resposta(
                     &out_tx,
-                    &mut respostas,
+                    &respostas,
                     Resposta::Bloqueio { seq, assignments },
                 )
                 .await;
@@ -1106,7 +1126,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 if amounts.len() > MAX_ITENS_POR_RESPOSTA {
                     send_frame(&out_tx, &ServerFrame::Rejected { seq, message: lista_longa(amounts.len()) }).await;
                 } else {
-                    encaminhar_resposta(&out_tx, &mut respostas, Resposta::Divisao { seq, quantias: amounts }).await;
+                    encaminhar_resposta(&out_tx, &respostas, Resposta::Divisao { seq, quantias: amounts }).await;
                 }
             }
             Ok(ClientMessage::Order { seq, top, bottom }) => {
@@ -1114,39 +1134,15 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     let n = top.len().saturating_add(bottom.len());
                     send_frame(&out_tx, &ServerFrame::Rejected { seq, message: lista_longa(n) }).await;
                 } else {
-                    encaminhar_resposta(&out_tx, &mut respostas, Resposta::Ordem { seq, topo: top, fundo: bottom }).await;
+                    encaminhar_resposta(&out_tx, &respostas, Resposta::Ordem { seq, topo: top, fundo: bottom }).await;
                 }
             }
-            // Defeito 11: arma/desarma um stop persistente numa fase. Não é
-            // resposta a pergunta nenhuma — por isso não passa pelo mesmo
-            // caminho de validação de `seq` que os três braços acima usam —
-            // mas cuidado (c) continua valendo: paradas são POR ASSENTO, e
-            // um cliente só controla o próprio. `seat` que não bate com o
-            // assento humano desta mesa (incluindo mesa sem humano nenhum)
-            // é recusado aqui, e nunca chega ao agente.
-            Ok(ClientMessage::ArmStop { seat, step, armed }) => {
-                if assento_pertence_ao_humano(assento_humano, seat) {
-                    encaminhar_resposta(
-                        &out_tx,
-                        &mut respostas,
-                        Resposta::ArmarParada { passo: step, armar: armed },
-                    )
-                    .await;
-                } else {
-                    send_error(&out_tx, "parada armada só vale para o seu próprio assento").await;
-                }
-            }
-            // Defeito "concede-nao-concede" (docs/partidas/interface.md,
-            // achado 3): igual a `ArmStop`, não é resposta a pergunta
-            // nenhuma e não carrega `seq` — chega a qualquer momento. Mesmo
-            // cuidado de assento: só o assento humano desta mesa pode se
-            // desistir a si mesmo.
-            Ok(ClientMessage::Concede { seat }) => {
-                if assento_pertence_ao_humano(assento_humano, seat) {
-                    encaminhar_resposta(&out_tx, &mut respostas, Resposta::Conceder).await;
-                } else {
-                    send_error(&out_tx, "concessão só vale para o seu próprio assento").await;
-                }
+            // Pedidos de ESTADO por assento (parada armada, desistência): não
+            // respondem pergunta nenhuma e chegam a qualquer momento. A guarda
+            // de assento mora em `tratar_pedido_de_assento`, onde os testes
+            // alcançam o mesmo caminho do socket.
+            Ok(pedido @ (ClientMessage::ArmStop { .. } | ClientMessage::Concede { .. })) => {
+                tratar_pedido_de_assento(&out_tx, &respostas, assento_humano, pedido).await;
             }
             // A divisão do dano de combate (motor do Forge): igual a
             // `DeclareAttack`, só encaminha — a regra é da ponte, que devolve
@@ -1154,7 +1150,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             Ok(ClientMessage::AssignCombatDamage { seq, assignments, to_defender }) => {
                 encaminhar_resposta(
                     &out_tx,
-                    &mut respostas,
+                    &respostas,
                     Resposta::DanoDeCombate { seq, assignments, to_defender },
                 )
                 .await;
@@ -1923,9 +1919,49 @@ fn lista_longa(n: usize) -> String {
     format!("resposta com {n} itens; o teto é {MAX_ITENS_POR_RESPOSTA}")
 }
 
+/// Braço `ArmStop`/`Concede` do laço de `handle_socket`, fora do `match`
+/// para o teste passar a `ClientMessage` pelo mesmo caminho do socket (achado
+/// V21: o teste da concessão só chamava a função pura, e o braço podia perder
+/// a guarda sem ficar vermelho).
+///
+/// - `ArmStop` (defeito 11): arma ou desarma uma parada persistente num
+///   passo. Paradas são POR ASSENTO, e um cliente só controla a própria
+///   (cuidado c: entrada de cliente é hostil).
+/// - `Concede` (defeito "concede-nao-concede", `docs/partidas/interface.md`,
+///   achado 3): só o assento humano desta mesa pode desistir de si mesmo.
+///
+/// `seat` que não é o assento humano desta mesa (incluindo mesa sem humano
+/// nenhum) é recusado aqui e nunca chega à fila do agente.
+async fn tratar_pedido_de_assento(
+    out: &mpsc::Sender<Message>,
+    respostas: &Option<std::sync::mpsc::SyncSender<Resposta>>,
+    assento_humano: Option<usize>,
+    pedido: ClientMessage,
+) {
+    let (seat, resposta, recusa) = match pedido {
+        ClientMessage::ArmStop { seat, step, armed } => (
+            seat,
+            Resposta::ArmarParada { passo: step, armar: armed },
+            "parada armada só vale para o seu próprio assento",
+        ),
+        ClientMessage::Concede { seat } => (seat, Resposta::Conceder, "concessão só vale para o seu próprio assento"),
+        // O laço só chama com `ArmStop`/`Concede` (o or-pattern do braço).
+        // Sem payload no log: `Start` pode trazer listas de deck inteiras.
+        _ => {
+            warn!("tratar_pedido_de_assento chamado com mensagem que não é pedido de assento");
+            return;
+        }
+    };
+    if assento_pertence_ao_humano(assento_humano, seat) {
+        encaminhar_resposta(out, respostas, resposta).await;
+    } else {
+        send_error(out, recusa).await;
+    }
+}
+
 async fn encaminhar_resposta(
     out: &mpsc::Sender<Message>,
-    respostas: &mut Option<std::sync::mpsc::SyncSender<Resposta>>,
+    respostas: &Option<std::sync::mpsc::SyncSender<Resposta>>,
     resposta: Resposta,
 ) {
     match respostas.as_ref() {
@@ -1947,8 +1983,13 @@ async fn encaminhar_resposta(
                 // resposta que evapora aqui é indistinguível de uma que o
                 // agente ignorou por `seq`, e as duas exigem investigações
                 // completamente diferentes.
+                //
+                // O `Sender` morto fica guardado de propósito (achado V8):
+                // zerá-lo mandava a PRÓXIMA resposta atrasada para o braço
+                // `None`, que responde `Error` — e o cliente, ao receber
+                // `error`, fecha a mesa e descarta o `done` que ainda
+                // esperava a fila de eventos. O próximo `start` troca o canal.
                 warn!("resposta do cliente chegou depois do fim da partida; descartada");
-                *respostas = None;
             }
         },
         None => {
@@ -2096,16 +2137,39 @@ mod tests {
         assert!(assento_pertence_ao_humano(Some(0), 0));
     }
 
-    /// Mesma checagem de `parada_de_outro_assento_e_recusada`, agora para
-    /// `ClientMessage::Concede` (defeito "concede-nao-concede") — a função é
-    /// a mesma, e é exatamente esse reaproveitamento que este teste tranca:
-    /// se um dia `assento_pertence_ao_humano` ganhar um caso especial só
-    /// para `ArmStop`, este teste quebra.
-    #[test]
-    fn concessao_de_outro_assento_e_recusada() {
-        assert!(!assento_pertence_ao_humano(None, 0));
-        assert!(!assento_pertence_ao_humano(Some(1), 0));
-        assert!(assento_pertence_ao_humano(Some(0), 0));
+    /// Defeito "concede-nao-concede", achado V21: o teste antigo só chamava
+    /// `assento_pertence_ao_humano`, com os mesmos asserts da parada, e o
+    /// braço `Concede` do socket podia perder a guarda sem nada ficar
+    /// vermelho. Este manda a `ClientMessage` pela mesma função que o laço
+    /// de `handle_socket` chama. A fila fica viva nos três casos de
+    /// propósito: a recusa tem de vir da guarda de assento, não do braço
+    /// `None` de `encaminhar_resposta`.
+    #[tokio::test]
+    async fn concessao_de_outro_assento_e_recusada() {
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(8);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Resposta>(4);
+        let respostas = Some(tx);
+        let recusa = "concessão só vale para o seu próprio assento";
+
+        // Sentado no 0 de uma mesa de quatro, pedindo a desistência do 1; e
+        // mesa sem humano nenhum, onde não existe assento próprio.
+        for (assento_humano, seat) in [(Some(0), 1), (None, 0)] {
+            tratar_pedido_de_assento(&out_tx, &respostas, assento_humano, ClientMessage::Concede { seat }).await;
+            let Ok(Message::Text(frame)) = out_rx.try_recv() else {
+                panic!("concessão de {seat} com humano {assento_humano:?} devia responder com `error`");
+            };
+            assert!(frame.as_str().contains(recusa), "frame inesperado: {}", frame.as_str());
+            assert!(rx.try_recv().is_err(), "concessão recusada chegou à fila do agente");
+        }
+
+        // O próprio assento passa: `Conceder` na fila e nenhum frame.
+        tratar_pedido_de_assento(&out_tx, &respostas, Some(0), ClientMessage::Concede { seat: 0 }).await;
+        assert!(matches!(rx.try_recv(), Ok(Resposta::Conceder)), "concessão do próprio assento devia chegar à fila");
+        assert!(out_rx.try_recv().is_err(), "concessão aceita não manda frame");
+
+        // Mensagem que não é pedido de assento não vira nada, nem na fila.
+        tratar_pedido_de_assento(&out_tx, &respostas, Some(0), ClientMessage::Pause).await;
+        assert!(out_rx.try_recv().is_err() && rx.try_recv().is_err(), "`pause` não é pedido de assento");
     }
 
     #[test]
@@ -2276,12 +2340,37 @@ mod tests {
     async fn resposta_com_fila_cheia_e_descartada_sem_bloquear() {
         let (out_tx, _out_rx) = mpsc::channel::<Message>(4);
         let (tx, rx) = std::sync::mpsc::sync_channel::<Resposta>(2);
-        let mut respostas = Some(tx);
+        let respostas = Some(tx);
         for seq in 0..50 {
-            encaminhar_resposta(&out_tx, &mut respostas, Resposta::Escolha { seq, index: 0 }).await;
+            encaminhar_resposta(&out_tx, &respostas, Resposta::Escolha { seq, index: 0 }).await;
         }
         assert!(respostas.is_some(), "fila cheia não é partida acabada");
         assert_eq!(rx.try_iter().count(), 2, "só cabe o que a fila comporta");
+    }
+
+    /// Achado V8: o `done` já saiu e o agente soltou a fila, mas o cliente
+    /// ainda anima os últimos eventos e o jogador clica duas vezes na trilha
+    /// de fases. Nenhuma das respostas atrasadas pode virar `Error`: o
+    /// cliente fecha a mesa ao receber `error` e perde o `done` pendente.
+    #[tokio::test]
+    async fn respostas_depois_do_fim_nunca_viram_error() {
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(8);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Resposta>(2);
+        let respostas = Some(tx);
+        drop(rx);
+        let parada = || Resposta::ArmarParada { passo: mtg_core::event::Step::Upkeep, armar: true };
+        encaminhar_resposta(&out_tx, &respostas, parada()).await;
+        encaminhar_resposta(&out_tx, &respostas, parada()).await;
+        encaminhar_resposta(&out_tx, &respostas, Resposta::Conceder).await;
+        assert!(out_rx.try_recv().is_err(), "resposta atrasada não pode mandar frame nenhum");
+
+        // Sem humano nenhum na mesa continua sendo erro de protocolo.
+        let sem_humano: Option<std::sync::mpsc::SyncSender<Resposta>> = None;
+        encaminhar_resposta(&out_tx, &sem_humano,Resposta::Escolha { seq: 0, index: 0 }).await;
+        let Ok(Message::Text(frame)) = out_rx.try_recv() else {
+            panic!("mesa sem humano devia responder com `error`");
+        };
+        assert!(frame.as_str().contains("\"error\""), "frame inesperado: {}", frame.as_str());
     }
 
     #[test]
@@ -3072,6 +3161,86 @@ mod tests {
         );
 
         drop(store);
+        let _ = std::fs::remove_file(&caminho);
+    }
+
+    /// Catálogo de teste num arquivo de verdade, semeado com as curadas. Por
+    /// caminho explícito, sem `MTG_DB_PATH`: a variável é global e outro teste
+    /// já mexe nela.
+    fn catalogo_em_arquivo(caminho: &std::path::Path, curadas: CardDatabase) -> CatalogState {
+        let store = crate::catalog::open_pool_em(&curadas, caminho);
+        let conexoes = store.as_ref().map(CatalogPool::conexoes).unwrap_or(0);
+        assert!(conexoes > 1, "catálogo em arquivo abriu {conexoes} conexão(ões), sem leitor");
+        CatalogState { store, curated: Arc::new(curadas) }
+    }
+
+    /// Toda conexão envenenada: a rota responde 503, não propaga o pânico nem
+    /// fica esperando uma conexão que nunca mais vai servir.
+    #[tokio::test]
+    async fn fila_do_catalogo_sem_conexao_sa_responde_503() {
+        let pool = CatalogPool::new(CardStore::open_in_memory().expect("banco em memória"), Vec::new());
+        let envenenou = std::thread::scope(|s| {
+            s.spawn(|| pool.com_conexao::<()>(|_| panic!("consulta que entra em pânico"))).join()
+        });
+        assert!(envenenou.is_err(), "o pânico da consulta devia ter chegado ao join");
+        let state = Arc::new(CatalogState {
+            store: Some(pool),
+            curated: Arc::new(CardDatabase::new(Vec::new())),
+        });
+
+        let resposta = blocking_query(state, |store| store.stats()).await;
+        assert!(
+            matches!(resposta, Err(ApiFailure::Unavailable(_))),
+            "sem conexão sã a rota tem de dar 503: {resposta:?}"
+        );
+    }
+
+    /// Achado SQLITE-FILA: toda rota de catálogo passava pela MESMA conexão,
+    /// uma de cada vez. Medido: lookup de 3 nomes levava 7 ms sozinho e
+    /// 988 ms com três `/api/stats` em andamento — e enquanto o lookup não
+    /// volta, nenhuma imagem do editor começa a baixar.
+    ///
+    /// A consulta lenta segura a conexão até o teste mandar soltar, sem
+    /// relógio no meio: com fila única o lookup não volta antes disso e o
+    /// `timeout` estoura; com conexões de leitura ele volta na hora.
+    #[tokio::test]
+    async fn fila_do_catalogo_lookup_nao_espera_consulta_lenta() {
+        let caminho =
+            std::env::temp_dir().join(format!("mtgpro-teste-fila-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&caminho);
+        let curadas = match mtg_cards::build_database() {
+            Ok(db) => db,
+            Err(err) => panic!("catálogo não carregou: {err}"),
+        };
+        let nome = curadas.cards.first().map(|c| c.name.clone()).expect("catálogo curado vazio");
+        let state = Arc::new(catalogo_em_arquivo(&caminho, curadas));
+
+        let (pegou_tx, pegou_rx) = tokio::sync::oneshot::channel::<()>();
+        let (soltar_tx, soltar_rx) = std::sync::mpsc::channel::<()>();
+        let lenta = tokio::spawn(blocking_query(Arc::clone(&state), move |store| {
+            let _ = pegou_tx.send(());
+            // O papel do `/api/stats` de 0,42 s: a conexão fica presa aqui.
+            let _ = soltar_rx.recv_timeout(Duration::from_secs(10));
+            store.stats()
+        }));
+        pegou_rx.await.expect("a consulta lenta começou");
+
+        let pedido = vec![nome.clone()];
+        let rapida = tokio::time::timeout(
+            Duration::from_secs(2),
+            blocking_query(Arc::clone(&state), move |store| store.find_by_names(&pedido)),
+        )
+        .await;
+        let _ = soltar_tx.send(());
+        let stats = lenta.await.expect("tarefa da consulta lenta").expect("stats");
+
+        let achadas = rapida
+            .expect("o lookup esperou a consulta lenta soltar a conexão")
+            .expect("lookup");
+        assert_eq!(achadas.len(), 1, "{nome} devia voltar no lookup: {achadas:?}");
+        assert!(stats.total >= 1, "a consulta lenta viu o catálogo vazio");
+
+        drop(state);
         let _ = std::fs::remove_file(&caminho);
     }
 
