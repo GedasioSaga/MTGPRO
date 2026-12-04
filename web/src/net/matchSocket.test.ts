@@ -208,6 +208,22 @@ test('recusa do servidor antes de qualquer frame nao conta como partida', () => 
   assert.equal(SocketFalso.criados.length, 2, 'sem partida, a reconexão continua valendo')
 })
 
+test('rejected e notice do servidor chegam a mesa', () => {
+  // O caminho inteiro que o defeito 9 cortou: socket -> `parseFrame` ->
+  // `isServerFrame` -> `onFrame`. A store recebe estes frames direto no dublê
+  // (`partida.test.ts`), então só aqui o guard está no meio.
+  const rodada = abrirConexao()
+  const primeiro = ultimo(SocketFalso.criados[0])
+  primeiro.abrir()
+  primeiro.receber(INIT)
+  const recusa: ServerFrame = { type: 'rejected', seq: 3, message: 'Ataque ilegal: criatura virada' }
+  const aviso: ServerFrame = { type: 'notice', player: 0, message: 'Mana perdida no fim do passo' }
+  primeiro.receber(recusa)
+  primeiro.receber(aviso)
+
+  assert.deepEqual(rodada.frames, [INIT, recusa, aviso])
+})
+
 test('queda antes do init reconecta e pede a partida de novo', () => {
   abrirConexao()
   const primeiro = ultimo(SocketFalso.criados[0])
