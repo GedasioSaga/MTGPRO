@@ -411,6 +411,25 @@ fn sem_ambiente_ativo_ou_sem_manifesto_nao_faz_nada() {
     assert_eq!(ler_atual(&pastas).unwrap().ambiente, ID_BASE);
 }
 
+/// O instalador leva o manifesto em `<app>/forge/meta`, ao lado da
+/// `res-base` e fora dela (a `res-base` vira o `res` do ambiente).
+#[test]
+fn manifesto_em_forge_meta_ao_lado_da_res_base_vale() {
+    let t = Temp::nova("meta");
+    let (pastas, res_base) = montar_base(&t.0);
+    let meta = res_base.parent().unwrap().join("meta").join("res-manifest.json");
+    fs::create_dir_all(meta.parent().unwrap()).unwrap();
+    fs::rename(res_base.join("res-manifest.json"), &meta).unwrap();
+    preparar_base(&pastas, &res_base).unwrap();
+    let fonte = FonteFalsa::nova();
+    let ponte = PonteFalsa::nova(Modo::Normal);
+
+    let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA).rodar();
+    assert_eq!(resultado, Resultado::Preparado { ambiente: ID_NOVO.to_string(), aceitas: 1, recusadas: 1 });
+    assert_eq!(fonte.checagens.load(Ordering::SeqCst), 1);
+    assert!(!pastas.ambiente(ID_BASE).join("res").join("res-manifest.json").exists(), "o manifesto não vai para a res");
+}
+
 // ---------------------------------------------------------------------------
 // Recusa, quarentena e erro da ponte
 // ---------------------------------------------------------------------------

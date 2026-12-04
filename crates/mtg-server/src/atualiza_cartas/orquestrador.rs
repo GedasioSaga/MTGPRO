@@ -60,6 +60,9 @@ const PREFIXO_NOVO: &str = "novo-";
 /// antes de o ambiente ganhar o nome final.
 const ARQUIVO_LISTA: &str = "novas.txt";
 const ARQUIVO_SAIDA: &str = "validar.json";
+/// Pasta do instalador, irmã da `res-base` (`<app>/forge/meta`), com o
+/// `res-manifest.json`.
+const PASTA_META: &str = "meta";
 /// O que outra abertura deixou no staging (montagem do `preparar_base` morta
 /// no meio) e ninguém mais vai usar.
 const IDADE_DA_SOBRA: Duration = Duration::from_secs(3_600);
@@ -391,10 +394,14 @@ impl<'a> Orquestrador<'a> {
         if !marca_ativa.mesma_base(&marca_base) {
             return Err(format!("o ambiente ativo {} não é da base do instalador", atual.ambiente));
         }
-        let manifesto = [self.res_base.join(ARQUIVO_MANIFESTO), self.pastas.raiz().join(ARQUIVO_MANIFESTO)]
+        let candidatos = candidatos_do_manifesto(&self.res_base, &self.pastas);
+        let manifesto = candidatos
             .iter()
             .find(|c| c.is_file())
-            .ok_or_else(|| format!("sem {ARQUIVO_MANIFESTO} em {}", self.res_base.display()))
+            .ok_or_else(|| {
+                let lista: Vec<String> = candidatos.iter().map(|c| c.display().to_string()).collect();
+                format!("sem {ARQUIVO_MANIFESTO} (procurei {})", lista.join(" e "))
+            })
             .and_then(|c| Manifesto::ler(c).map_err(|err| err.to_string()))?;
         if commit_curto(&manifesto.commit) != commit_curto(&marca_base.forge_codigo) {
             return Err(format!("{ARQUIVO_MANIFESTO} é do commit {}, a base é do {}", manifesto.commit, marca_base.forge_codigo));
@@ -678,6 +685,17 @@ fn remover_recusadas(res: &Path, gravados: &[String], validado: &SaidaValidar) -
         }
     }
     Ok(removidas)
+}
+
+/// Onde procurar o `res-manifest.json`, nesta ordem: `<app>/forge/meta`, ao
+/// lado da `res-base` (onde o instalador o põe: fora da `res-base`, que vira
+/// o `res` do ambiente), dentro da `res-base` (builds de antes dessa troca) e
+/// a pasta do Forge em `%LOCALAPPDATA%`.
+fn candidatos_do_manifesto(res_base: &Path, pastas: &PastasForge) -> Vec<PathBuf> {
+    let meta = res_base.parent().map(|forge| forge.join(PASTA_META).join(ARQUIVO_MANIFESTO));
+    meta.into_iter()
+        .chain([res_base.join(ARQUIVO_MANIFESTO), pastas.raiz().join(ARQUIVO_MANIFESTO)])
+        .collect()
 }
 
 /// O `ready` tem de ver pelo menos o que o `--validar` viu, menos as
