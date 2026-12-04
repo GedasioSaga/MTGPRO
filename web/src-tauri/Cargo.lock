@@ -2212,6 +2212,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtg-forge-ir"
+version = "0.1.0"
+dependencies = [
+ "mtg-core",
+ "serde_json",
+]
+
+[[package]]
 name = "mtg-format"
 version = "0.1.0"
 dependencies = [
@@ -2219,6 +2227,28 @@ dependencies = [
  "rusqlite",
  "serde",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mtg-import"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "mtg-core",
+ "mtg-db",
+ "mtg-forge-ir",
+ "mtg-oracle",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "ureq",
+]
+
+[[package]]
+name = "mtg-oracle"
+version = "0.1.0"
+dependencies = [
+ "mtg-core",
 ]
 
 [[package]]
@@ -2243,6 +2273,7 @@ dependencies = [
  "mtg-core",
  "mtg-db",
  "mtg-format",
+ "mtg-import",
  "rand",
  "rand_chacha",
  "serde",

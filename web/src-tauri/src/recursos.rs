@@ -11,7 +11,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use mtg_server::atualiza_cartas::ambiente::ENV_FORGE_BASE_RES;
+use mtg_server::atualiza_cartas::ambiente::{PastasForge, ENV_FORGE_BASE_RES};
+use mtg_server::atualiza_cartas::estado::ambiente_da_sessao;
+use mtg_server::atualiza_cartas::scryfall::{reaplicar_extras, ExtrasReaplicados};
 use mtg_server::forge::processo::{ENV_ASSETS, ENV_JAR, ENV_JAVA_PACOTE};
 use tauri::Manager;
 
@@ -150,7 +152,14 @@ pub fn banco_embutido(app: &tauri::AppHandle) -> Option<PathBuf> {
             return Some(modelo);
         }
     };
-    match preparar_copia(&modelo, &destino, &versao) {
+    let preparada = match PastasForge::do_processo() {
+        Some(pastas) => {
+            let ambiente = ambiente_da_sessao();
+            preparar_copia_com_extras(&modelo, &destino, &versao, &pastas.catalogo_extra(), ambiente.as_deref())
+        }
+        None => preparar_copia(&modelo, &destino, &versao).map(|_| ()),
+    };
+    match preparada {
         Ok(()) => Some(destino),
         Err(err) => {
             tracing::warn!(%err, path = %destino.display(), "cópia do banco falhou: usando o banco embutido direto");
@@ -159,13 +168,42 @@ pub fn banco_embutido(app: &tauri::AppHandle) -> Option<PathBuf> {
     }
 }
 
+/// [`preparar_copia`] e depois o catálogo extra (as cartas dos sets novos do
+/// Scryfall, em `%LOCALAPPDATA%\mtgpro\catalogo-extra.db`) reaplicado na
+/// cópia. É o que faz o extra sobreviver à troca de versão: a cópia sai do
+/// instalador de novo e o extra volta por cima, sem trocar linha da base; set
+/// que a base nova já tem sai do extra. `ambiente` é o ambiente do Forge desta
+/// abertura, que dá o veredito de cada set. Extra que falha não impede o app
+/// de abrir: fica só a base, e o motivo vai para o log.
+fn preparar_copia_com_extras(
+    modelo: &Path,
+    destino: &Path,
+    versao: &str,
+    extra: &Path,
+    ambiente: Option<&Path>,
+) -> io::Result<()> {
+    let copia_nova = preparar_copia(modelo, destino, versao)?;
+    match reaplicar_extras(extra, destino, copia_nova, ambiente) {
+        Ok(feito) if feito == ExtrasReaplicados::default() => {}
+        Ok(feito) => tracing::info!(
+            sets_limpos = ?feito.sets_limpos,
+            cartas = feito.cartas,
+            impressoes = feito.impressoes,
+            "catálogo extra reaplicado na cópia do banco"
+        ),
+        Err(err) => tracing::warn!(%err, path = %extra.display(), "catálogo extra não reaplicado: só a base"),
+    }
+    Ok(())
+}
+
 /// Copia `modelo` para `destino` quando a marca guardada ao lado não bate com
 /// a deste modelo (versão do app, tamanho e data). Mesma marca: nada a fazer.
-pub fn preparar_copia(modelo: &Path, destino: &Path, versao: &str) -> io::Result<()> {
+/// `true` quando copiou agora: a cópia é a base do instalador, pura.
+pub fn preparar_copia(modelo: &Path, destino: &Path, versao: &str) -> io::Result<bool> {
     let marca = marca_do_modelo(modelo, versao)?;
     let arquivo_da_marca = com_sufixo(destino, ".origem");
     if destino.is_file() && fs::read_to_string(&arquivo_da_marca).ok().as_deref() == Some(marca.as_str()) {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(pasta) = destino.parent() {
         fs::create_dir_all(pasta)?;
@@ -179,7 +217,8 @@ pub fn preparar_copia(modelo: &Path, destino: &Path, versao: &str) -> io::Result
         apagar_se_existe(&com_sufixo(destino, sufixo))?;
     }
     fs::rename(&temporario, destino)?;
-    fs::write(&arquivo_da_marca, marca)
+    fs::write(&arquivo_da_marca, marca)?;
+    Ok(true)
 }
 
 fn marca_do_modelo(modelo: &Path, versao: &str) -> io::Result<String> {
@@ -233,20 +272,20 @@ mod tests {
         fs::write(&modelo, b"banco v1").unwrap();
         let destino = t.0.join("local").join("catalog.db");
 
-        preparar_copia(&modelo, &destino, "0.2.0").unwrap();
+        assert!(preparar_copia(&modelo, &destino, "0.2.0").unwrap(), "primeira cópia");
         assert_eq!(fs::read(&destino).unwrap(), b"banco v1");
 
         // Mesma versão e mesmo modelo: a cópia de trabalho (já escrita pelo
         // servidor) fica como está.
         fs::write(&destino, b"banco v1 + escrita do servidor").unwrap();
         fs::write(com_sufixo(&destino, "-wal"), b"paginas").unwrap();
-        preparar_copia(&modelo, &destino, "0.2.0").unwrap();
+        assert!(!preparar_copia(&modelo, &destino, "0.2.0").unwrap(), "nada copiado");
         assert_eq!(fs::read(&destino).unwrap(), b"banco v1 + escrita do servidor");
         assert!(com_sufixo(&destino, "-wal").is_file(), "WAL do próprio banco fica");
 
         // Versão nova: copia de novo, e o WAL do banco anterior some.
         fs::write(com_sufixo(&destino, "-shm"), b"indice").unwrap();
-        preparar_copia(&modelo, &destino, "0.3.0").unwrap();
+        assert!(preparar_copia(&modelo, &destino, "0.3.0").unwrap(), "versão nova copia");
         assert_eq!(fs::read(&destino).unwrap(), b"banco v1");
         assert!(!com_sufixo(&destino, "-wal").exists());
         assert!(!com_sufixo(&destino, "-shm").exists());
@@ -300,6 +339,80 @@ mod tests {
         );
         let clone = |chave: &str| (chave == ENV_ASSETS).then(|| std::ffi::OsString::from("C:/forge/forge-gui"));
         assert_eq!(fixar_ambiente_da_sessao(dir, clone), None);
+    }
+
+    fn impressao(id: &str, set: &str) -> mtg_db::Printing {
+        mtg_db::Printing {
+            printing_id: id.to_string(),
+            oracle_id: Some(format!("o-{id}")),
+            name: format!("Carta {id}"),
+            set_code: set.to_string(),
+            set_name: format!("Set {set}"),
+            collector_num: "1".to_string(),
+            released_at: None,
+            frame_effects: None,
+            promo: false,
+            image_art_crop: None,
+            image_normal: Some(format!("https://cards.scryfall.io/normal/{id}.jpg")),
+            artist: None,
+            finishes: None,
+            promo_types: None,
+        }
+    }
+
+    fn banco(caminho: &Path, impressoes: &[mtg_db::Printing]) -> mtg_db::CardStore {
+        fs::create_dir_all(caminho.parent().unwrap()).unwrap();
+        let mut store = mtg_db::CardStore::open(caminho).unwrap();
+        store.import_printings(impressoes).unwrap();
+        store
+    }
+
+    fn sets(caminho: &Path) -> Vec<String> {
+        mtg_db::CardStore::open_read_only(caminho).unwrap().sets_presentes().unwrap().into_iter().collect()
+    }
+
+    /// O catálogo extra (sets novos do Scryfall) volta para a cópia depois de
+    /// cada troca de versão, e o set que a base do instalador passou a ter sai
+    /// dele: a base manda.
+    #[test]
+    fn extras_do_catalogo_sobrevivem_a_troca_de_versao_e_set_da_base_sai_do_extra() {
+        let t = Temp::nova("extras");
+        let modelo = t.0.join("recursos").join("catalog.db");
+        drop(banco(&modelo, &[impressao("velha", "OLD")]));
+        let extra = t.0.join("mtgpro").join("catalogo-extra.db");
+        let store = banco(&extra, &[impressao("nova", "NOV")]);
+        store.migrar_extra().unwrap();
+        let nov = mtg_db::SetExtra { set_code: "NOV".to_string(), ambiente: None, forge_status: "pendente".to_string() };
+        store.gravar_set_extra(&nov).unwrap();
+        drop(store);
+        let destino = t.0.join("local").join("catalog.db");
+
+        preparar_copia_com_extras(&modelo, &destino, "0.2.0", &extra, None).unwrap();
+        assert_eq!(sets(&destino), vec!["NOV", "OLD"]);
+        // Mesma versão: a cópia fica, e reaplicar não duplica.
+        preparar_copia_com_extras(&modelo, &destino, "0.2.0", &extra, None).unwrap();
+        assert_eq!(mtg_db::CardStore::open_read_only(&destino).unwrap().printing_count().unwrap(), 2);
+
+        // Versão nova sem o NOV: a cópia sai do instalador e o extra volta.
+        fs::remove_file(&modelo).unwrap();
+        drop(banco(&modelo, &[impressao("velha", "OLD"), impressao("outra", "OLD")]));
+        preparar_copia_com_extras(&modelo, &destino, "0.3.0", &extra, None).unwrap();
+        assert_eq!(sets(&destino), vec!["NOV", "OLD"]);
+
+        // Versão que traz o NOV: sai do extra, e a cópia fica com o da base.
+        fs::remove_file(&modelo).unwrap();
+        drop(banco(&modelo, &[impressao("velha", "OLD"), impressao("nova-da-base", "NOV")]));
+        preparar_copia_com_extras(&modelo, &destino, "0.4.0", &extra, None).unwrap();
+        let sobra = mtg_db::CardStore::open_read_only(&extra).unwrap();
+        assert_eq!(sobra.sets_extra().unwrap(), Vec::new());
+        assert_eq!(sobra.printing_count().unwrap(), 0);
+        drop(sobra);
+        assert_eq!(mtg_db::CardStore::open_read_only(&destino).unwrap().printing_count().unwrap(), 2, "velha e a da base");
+
+        // Sem extra (primeira abertura): só a cópia, e nenhum extra criado.
+        let sem = t.0.join("sem-extra.db");
+        preparar_copia_com_extras(&modelo, &t.0.join("outra").join("catalog.db"), "0.4.0", &sem, None).unwrap();
+        assert!(!sem.exists());
     }
 
     #[test]

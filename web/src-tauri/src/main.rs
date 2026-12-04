@@ -70,10 +70,12 @@ fn main() {
                 ),
             }
 
-            resolve_catalog_db(app.handle());
             recursos::apontar_jar_do_forge(app.handle());
             recursos::apontar_forge_embutido(app.handle());
             recursos::preparar_ambiente_do_forge();
+            // Depois do ambiente do Forge: o catálogo extra é reaplicado na
+            // cópia do banco com o veredito do ambiente desta abertura.
+            resolve_catalog_db(app.handle());
 
             let state = mtg_server::load_state()?;
             tracing::info!(
