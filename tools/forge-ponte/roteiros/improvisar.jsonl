@@ -1,0 +1,13 @@
+{"type":"start","format":"constructed","seed":11,"timeoutMs":3000,"matchTimeoutS":300,"seats":[{"name":"Você","human":true,"cards":[{"name":"Island","count":40}]},{"name":"Forge IA","human":false,"aiProfile":"Default","cards":[{"name":"Forest","count":40}]}],"scenario":["turn=3","activeplayer=human","activephase=UPKEEP","humanlife=20","ailife=20","humanbattlefield=Island;Mountain;Ornithopter;Ornithopter;Ornithopter","humanhand=Maverick Thopterist","humanlibrary=Island;Island;Island;Island;Island;Island;Island;Island;Island;Island;Island;Island","aibattlefield=Forest;Forest","aihand=","ailibrary=Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest"]}
+// Achado CONVOCAR (04/12/2026): o Forge pergunta Convocar/Improvisar por InputSelectCardsForConvokeOrImprovise,
+// que nao publica cartas selecionaveis; no generico da ponte a mesa via so "OK" e o custo caia inteiro na
+// mana (o relato tinha Whir of Invention na mao). Cenario fixo: Maverick Thopterist ({3}{U}{R}, Improvise)
+// com so Island e Mountain de terreno, entao os {3} SO saem virando os 3 Ornithopter.
+// Passa quando a pergunta de improvisar chegou como escolher-varios com os artefatos clicaveis e o
+// Thopterist foi ao campo.
+{"require":["conjurar","improvisar","campo:Maverick Thopterist=1"]}
+{"kind":"mulligan","prefer":["Ficar com a mão"]}
+{"kind":"priority","prefer":["Conjurar Maverick Thopterist"],"times":1}
+{"kind":"pickMany","prefer":["Ornithopter","Concluir"],"mark":"improvisar"}
+{"kind":"payMana","prefer":["Pagar automaticamente"]}
+{"kind":"*","prefer":["@padrao"]}

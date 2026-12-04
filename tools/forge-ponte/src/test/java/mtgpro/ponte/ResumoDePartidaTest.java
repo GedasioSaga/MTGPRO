@@ -100,6 +100,29 @@ public class ResumoDePartidaTest {
         assertEquals(s.seats().stream().filter(Resumo.Assento::won).count(), 1);
     }
 
+    /**
+     * O assento que comecou e eliminado na volta 2 e a partida vai ate a volta 5: as voltas seguem
+     * contando pelos que ficaram, sem congelar em 2.
+     */
+    @Test
+    public void primeiroEliminadoNaoCongelaAsVoltas() {
+        final ResumoDePartida r = new ResumoDePartida(MESA);
+        int turno = 0;
+        for (int volta = 1; volta <= 2; volta++) {
+            for (int assento : new int[] {1, 2, 3, 0}) {
+                r.inicioDeTurno(++turno, assento);
+            }
+        }
+        for (int volta = 3; volta <= 5; volta++) { // o assento 1 saiu da mesa
+            for (int assento : new int[] {2, 3, 0}) {
+                r.inicioDeTurno(++turno, assento);
+            }
+        }
+        final Resumo s = fechar(r, 0, Map.of(1, GameLossReason.LifeReachedZero));
+        assertEquals(s.turns(), 17);
+        assertEquals(s.rounds(), 5);
+    }
+
     /** Empate (ou prazo): ninguem venceu, e quem nao perdeu fica sem motivo. */
     @Test
     public void empateNaoTemVencedorNemMotivoDeQuemFicou() {

@@ -24,7 +24,6 @@ public final class ResumoDePartida {
     private final List<Jogador> jogadores = new ArrayList<>();
     private int turno;
     private int rodadas;
-    private int primeiro = -1;
     private boolean comecou;
 
     /** O que se sabe de um assento ate agora. */
@@ -38,6 +37,7 @@ public final class ResumoDePartida {
         final Map<String, Integer> conjuradas = new TreeMap<>();
         final Map<String, Integer> terrenosJogados = new TreeMap<>();
         int dano;
+        int turnosProprios;
     }
 
     public ResumoDePartida(List<String> nomes) {
@@ -67,15 +67,17 @@ public final class ResumoDePartida {
         }
     }
 
-    /** {@code turno} e o global do Forge; a 1a chamada marca quem joga primeiro e liga a contagem de compras. */
+    /** {@code turno} e o global do Forge; a 1a chamada liga a contagem de compras. */
     public void inicioDeTurno(int turno, int assento) {
         this.turno = turno;
         comecou = true;
-        if (primeiro < 0) {
-            primeiro = assento;
-        }
-        if (assento >= 0 && assento == primeiro) {
-            rodadas++;
+        // A volta e o maior numero de turnos proprios de um assento, e nao os turnos de quem
+        // comecou: o Forge nao da mais turno a quem perdeu, e em Commander o primeiro a jogar
+        // costuma sair antes do fim, o que congelaria a contagem.
+        final Jogador j = de(assento);
+        if (j != null) {
+            j.turnosProprios++;
+            rodadas = Math.max(rodadas, j.turnosProprios);
         }
     }
 

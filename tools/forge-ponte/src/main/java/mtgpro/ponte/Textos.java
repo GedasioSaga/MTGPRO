@@ -67,6 +67,10 @@ final class Textos {
             regra("^Select up to (\\d+) cards from your hand$", "Escolha até $1 carta(s) da sua mão"),
             // Custo de sacrificar (CostSacrifice; Goblin Grenade: "Select Goblin to sacrifice (1 left)")
             regra("^Select (.+) to sacrifice \\((\\d+) left\\)$", "Escolha $1 para sacrificar (falta(m) $2)"),
+            // InputSelectCardsForConvokeOrImprovise.getMessage (Convocar e Improvisar)
+            regra("^Choose artifact to tap for Improvise\\.$", "Escolha os artefatos a virar para Improvisar."),
+            regra("^Choose creature to tap for Convoke\\.$", "Escolha as criaturas a virar para Convocar."),
+            regra("^Remaining mana cost is ([^.]+)$", "Custo de mana que falta: $1"),
             // lblPlayerActivatedCardChooseMode / lblChooseXValueForCard / lblChooseAnnounceForCard / lblHowMany
             regra("^(.+) activated (.+) - Choose a mode$", "$1 ativou $2 — escolha um modo"),
             regra("^Choose a mode$", "Escolha um modo"),

@@ -309,7 +309,7 @@ public final class GuiPonte extends AbstractGuiGame {
                     FThreads.invokeInEdtAndWait(() -> aceito[0] = acao.executar());
                     assentar(c, resp.indice(), feito);
                     if (!aceito[0] && feito.getCount() > 0) {
-                        a.rejeitar("o Forge recusou: " + c.opcoes.get(resp.indice()).label());
+                        contarRecusa(perguntas, a, c.opcoes.get(resp.indice()).label());
                     }
                     return resp.indice();
                 }
@@ -326,6 +326,16 @@ public final class GuiPonte extends AbstractGuiGame {
         } finally {
             a.fechar();
         }
+    }
+
+    /**
+     * O Forge recusou o clique e o Input segue aberto: conta o porque ao jogador da pergunta. Vai
+     * como {@code notice}, nao {@code rejected}: quem chama fecha {@code a} logo depois e o laco do
+     * {@link #awaitInput} pergunta de novo com outro seq, e a mesa so mostra {@code rejected} com o
+     * seq da pergunta aberta — o motivo sumia e a mesma pergunta voltava sem explicacao.
+     */
+    static void contarRecusa(Perguntas perguntas, Perguntas.Aberta a, String rotulo) {
+        perguntas.avisar(a.jogador, "o Forge recusou: " + rotulo);
     }
 
     /**
