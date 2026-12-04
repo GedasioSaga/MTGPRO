@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { CardView, GameView, PlayerView } from '../../types/protocol.ts'
-import { buildMatchState, esquecerMesa } from './matchState.ts'
+import { buildMatchState, comandanteVistoDe, esquecerMesa } from './matchState.ts'
 import {
   classificarNoComando,
   descricaoDoSelo,
@@ -196,4 +196,39 @@ test('rotulo curto na pilula, frase inteira no title', () => {
     descricaoDoSelo({ tipo: 'emblema', nome: 'Ajani, Adversary of Tyrants', quantos: 2 }, 'Ivan'),
     'Ivan: Emblema de Ajani, Adversary of Tyrants (2)',
   )
+})
+
+// O retrato do jogador sem retrato salvo é a arte do comandante (pedido de
+// 04/12/2026). O nome precisa sobreviver ao comandante sair da zona de comando.
+
+test('o assento guarda o nome do comandante, mesmo depois que ele sai da zona de comando', () => {
+  esquecerMesa()
+  const noComando = buildMatchState(mesa([krenko, monarca], [[1, 2], []]), {}, 0)
+  assert.equal(noComando.seats[0]?.comandante, 'Krenko, Mob Boss')
+  assert.equal(noComando.seats[1]?.comandante, null)
+  assert.equal(comandanteVistoDe(0), 'Krenko, Mob Boss')
+
+  // Voltou para a mão: a ponte esconde o nome (oponente olhando) e a zona de
+  // comando fica só com o Monarca.
+  const escondido: CardView = { ...krenko, name: null, zone: 'Hand', artKey: null }
+  const naMao = buildMatchState(mesa([escondido, monarca], [[2], []]), {}, 0)
+  assert.deepEqual(naMao.seats[0]?.comandantesNoComando, [])
+  assert.equal(naMao.seats[0]?.comandante, 'Krenko, Mob Boss')
+})
+
+test('comandante visto no campo tambem conta; a mesa nova esquece', () => {
+  esquecerMesa()
+  const ghalta = carta({ id: 7, name: 'Ghalta, Primal Hunger', owner: 1, controller: 1, zone: 'Battlefield', isCommander: true })
+  const estado = buildMatchState(mesa([ghalta], [[], []]), {}, 0)
+  assert.equal(estado.seats[1]?.comandante, 'Ghalta, Primal Hunger')
+  esquecerMesa()
+  assert.equal(comandanteVistoDe(1), null)
+})
+
+test('sem comandante na mesa (Duelo), o assento nao tem comandante', () => {
+  esquecerMesa()
+  const naoComandante = carta({ id: 8, name: 'Goblin Guide', zone: 'Battlefield' })
+  const estado = buildMatchState(mesa([naoComandante], [[], []]), {}, 0)
+  assert.equal(estado.seats[0]?.comandante, null)
+  assert.equal(comandanteVistoDe(0), null)
 })

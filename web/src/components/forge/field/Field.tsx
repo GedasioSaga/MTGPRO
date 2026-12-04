@@ -15,7 +15,7 @@ import { useMovimentoReduzido } from '../../../design/moderno'
 import { IconeLapis, ImagemDoRetrato, JanelaDeRetrato } from '../../avatar/Retrato'
 import { rotuloDaChave } from '../../avatar/retratos'
 import { useChaveDoJogador } from '../../avatar/useChaveDoJogador'
-import { useRetrato } from '../../../state/retratosStore'
+import { useComandanteDoAssento, useRetratoDoJogador } from '../../avatar/useRetratoDoJogador'
 import { CRITICAL, FIELD } from '../skin'
 import type { Seat } from '../types'
 import type { Step } from '../../../types/protocol'
@@ -107,7 +107,9 @@ export const Field = memo(function Field({
   const flash = useLifeFlash(seat.life, reduced)
   const portrait = portraitFor(seat.name)
   const chaveDoRetrato = useChaveDoJogador(seat.id)
-  const retrato = useRetrato(chaveDoRetrato)
+  // Sem retrato escolhido, o Commander mostra a arte do comandante; o Duelo, as iniciais.
+  const comandante = useComandanteDoAssento(seat.id, seat.comandante)
+  const retrato = useRetratoDoJogador(chaveDoRetrato, comandante)
   const [trocandoRetrato, setTrocandoRetrato] = useState(false)
   const cantoRef = useRef<HTMLDivElement>(null)
   const canto = useCantoReservado(cantoRef, mirror)

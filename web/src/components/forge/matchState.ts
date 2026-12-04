@@ -258,6 +258,7 @@ function sameSeat(a: Seat, b: Seat): boolean {
     a.exileCount === b.exileCount &&
     a.commandCount === b.commandCount &&
     a.comandantesNoComando === b.comandantesNoComando &&
+    a.comandante === b.comandante &&
     mesmosSelos(a.selosDeComando, b.selosDeComando) &&
     sameManaPool(a.manaPool, b.manaPool) &&
     a.battlefield === b.battlefield &&
@@ -282,9 +283,28 @@ function sameDanoDeComandante(a: Seat['commanderDamage'], b: Seat['commanderDama
  * apareceu no `view`. O comandante nasce na zona de comando (pública), mas
  * pode voltar para a mão de um oponente — ali a ponte o esconde, e o dano dele
  * continua contando: sem esta memória a faixa diria "comandante" sem nome.
+ * O retrato do jogador sem retrato salvo também sai daqui (`comandanteVistoDe`).
  * Zerado com a mesa (`esquecerMesa`).
  */
 const comandantesVistos = new Map<ObjectId, { nome: string; dono: PlayerId }>()
+
+/** Anota a carta se ela é comandante com nome à vista e ainda não estava anotada. */
+function lembrarComandante(carta: CardView): void {
+  if (!carta.isCommander || carta.name === null || comandantesVistos.has(carta.id)) return
+  comandantesVistos.set(carta.id, { nome: carta.name, dono: carta.owner })
+}
+
+/**
+ * O primeiro comandante que a mesa viu deste jogador, ou `null` (Duelo, ou a
+ * ponte ainda não mostrou). O primeiro e não o atual: com dois comandantes
+ * (parceiros), o retrato não troca de arte a cada um que sai da zona.
+ */
+export function comandanteVistoDe(dono: PlayerId): string | null {
+  for (const visto of comandantesVistos.values()) {
+    if (visto.dono === dono) return visto.nome
+  }
+  return null
+}
 
 /**
  * `PlayerView.commanderDamage` (pares `[comandante, dano]`) na forma que a
@@ -397,6 +417,7 @@ export function buildMatchState(
   for (const card of Object.values(byId)) {
     const estavel = stableCard(card)
     stableById[estavel.id] = estavel
+    lembrarComandante(estavel)
   }
 
   const seats: Seat[] = view.players.map((player) => {
@@ -421,6 +442,7 @@ export function buildMatchState(
       exileCount: player.exileCount,
       commandCount: comando.cartas,
       comandantesNoComando: stableList(`${id}:command`, comando.comandantes),
+      comandante: comandanteVistoDe(id),
       selosDeComando: comando.selos,
       manaPool: [
         player.manaPool.colored[0],

@@ -2,18 +2,23 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  ASPECTO_DO_ART_CROP,
   ENQUADRAMENTO_CENTRAL,
   arrastarEnquadramento,
   chaveDoAssento,
+  comandantePedido,
   ehChaveDeRetrato,
+  escolherRetrato,
   lerRetratosSalvos,
   limitarEnquadramento,
   mudarZoom,
+  nomeDoComandante,
   ordenarPorNome,
   posicaoDaImagem,
   recorteEmPixels,
   rotuloDaChave,
 } from './retratos.ts'
+import type { RetratoVisivel } from './retratos.ts'
 
 // Pedido do usuário em 12/10/2026: trocar a própria foto e a dos adversários,
 // e que fique salvo. O seu retrato segue você; o do adversário é da cadeira.
@@ -124,4 +129,57 @@ test('busca de arte poe o nome exato na frente, mesmo que o servidor nao ponha',
 test('recorte em pixels e o quadrado visivel da origem', () => {
   assert.deepEqual(recorteEmPixels(800, 600, ENQUADRAMENTO_CENTRAL), { sx: 100, sy: 0, lado: 600 })
   assert.deepEqual(recorteEmPixels(800, 600, { cx: 0.5, cy: 0.5, zoom: 2 }), { sx: 250, sy: 150, lado: 300 })
+})
+
+// Pedido do usuário em 04/12/2026: no Commander, quem não escolheu retrato
+// aparece com a arte do próprio comandante. Ordem: salvo > comandante > iniciais.
+
+const ARTE_DO_COMANDANTE = 'https://cards.scryfall.io/art_crop/front/9/b/9b8a6d4b-0a8e-4d3f-9d4f-1f6b1a0f6c11.jpg'
+const SALVO: RetratoVisivel = { src: ARTE, aspecto: ASPECTO_ARTE, enquadramento: { cx: 0.4, cy: 0.5, zoom: 1.5 } }
+
+test('retrato salvo sempre ganha da arte do comandante', () => {
+  const escolhido = escolherRetrato({ temSalvo: true, salvo: SALVO, arteDoComandante: ARTE_DO_COMANDANTE })
+  assert.equal(escolhido.origem, 'salvo')
+  assert.equal(escolhido.retrato, SALVO)
+})
+
+test('foto salva ainda chegando do IndexedDB nao abre espaco para o comandante', () => {
+  // A chave tem foto guardada, mas o object URL ainda não existe: as iniciais
+  // ficam alguns milissegundos e a foto entra. A arte do comandante piscando
+  // antes dela seria o retrato errado.
+  const escolhido = escolherRetrato({ temSalvo: true, salvo: null, arteDoComandante: ARTE_DO_COMANDANTE })
+  assert.equal(escolhido.origem, 'salvo')
+  assert.equal(escolhido.retrato, null)
+})
+
+test('sem retrato salvo, a arte do comandante vira o retrato, no enquadramento central do art_crop', () => {
+  const escolhido = escolherRetrato({ temSalvo: false, salvo: null, arteDoComandante: ARTE_DO_COMANDANTE })
+  assert.equal(escolhido.origem, 'comandante')
+  assert.deepEqual(escolhido.retrato, {
+    src: ARTE_DO_COMANDANTE,
+    aspecto: ASPECTO_DO_ART_CROP,
+    enquadramento: ENQUADRAMENTO_CENTRAL,
+  })
+  assert.ok(Math.abs(ASPECTO_DO_ART_CROP - ASPECTO_ARTE) < 1e-9)
+})
+
+test('sem retrato salvo e sem comandante (Duelo), ficam as iniciais', () => {
+  const escolhido = escolherRetrato({ temSalvo: false, salvo: null, arteDoComandante: null })
+  assert.deepEqual(escolhido, { origem: 'iniciais', retrato: null })
+})
+
+test('comandante do assento: o pedido no lobby, senao o que a mesa viu, senao nenhum', () => {
+  assert.equal(nomeDoComandante('Krenko, Mob Boss', 'Ghalta, Primal Hunger'), 'Krenko, Mob Boss')
+  // Modo deck: o pedido não diz o comandante, a lista do baralho diz.
+  assert.equal(nomeDoComandante(undefined, 'Ghalta, Primal Hunger'), 'Ghalta, Primal Hunger')
+  assert.equal(nomeDoComandante('  ', 'Ghalta, Primal Hunger'), 'Ghalta, Primal Hunger')
+  assert.equal(nomeDoComandante('', null), null)
+  assert.equal(nomeDoComandante(null, '  '), null)
+})
+
+test('comandante pedido so vale em Commander: no Duelo, nome que sobrou no assento nao conta', () => {
+  assert.equal(comandantePedido('commander', 'Krenko, Mob Boss'), 'Krenko, Mob Boss')
+  assert.equal(comandantePedido('casual', 'Krenko, Mob Boss'), null)
+  assert.equal(comandantePedido(null, 'Krenko, Mob Boss'), null)
+  assert.equal(comandantePedido('commander', undefined), null)
 })

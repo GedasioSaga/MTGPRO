@@ -1176,6 +1176,25 @@ export const FIXTURE_FORGE_VERSO: GameView = {
   ),
 }
 
+// --- Mesa de quatro, cada um com o seu comandante ------------------------------
+// Sem retrato salvo, o retrato de cada assento é a arte do comandante (pedido
+// de 04/12/2026). A Dalia ganha o dela aqui; os outros três são os da mesa com
+// zona de comando. Declarada por último para não mudar os ids das outras.
+
+const edgarNoComando = card({
+  name: 'Edgar Markov', controller: DALIA, zone: 'Command', isCommander: true, commanderTax: 0,
+  manaCost: '{3}{R}{W}{B}', manaValue: 6, colors: W | B | R, typeLine: 'Legendary Creature — Vampire Knight',
+  power: 4, toughness: 4, basePower: 4, baseToughness: 4, keywords: ['First strike', 'Haste'], setCode: 'C17',
+  rarity: 'mythic',
+})
+
+/** A mesa de quatro com um comandante por assento, sem nenhum retrato escolhido (`?fixture=forgeRetratos`). */
+export const FIXTURE_FORGE_RETRATOS: GameView = {
+  ...FIXTURE_FORGE_4P,
+  cards: [...FIXTURE_FORGE_4P.cards, krenkoNoComando, ghaltaNoComando, atraxaNoComando, edgarNoComando],
+  command: [[krenkoNoComando.id], [ghaltaNoComando.id], [atraxaNoComando.id], [edgarNoComando.id]],
+}
+
 /** O nome da fixture que a URL pode pedir. */
 export const FIXTURES: Readonly<Record<string, GameView>> = {
   forge3p: FIXTURE_FORGE_3P,
@@ -1186,6 +1205,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   forgeDuasFaces: FIXTURE_FORGE_DUAS_FACES,
   forgeInfo: FIXTURE_FORGE_INFO,
   forgeVerso: FIXTURE_FORGE_VERSO,
+  forgeRetratos: FIXTURE_FORGE_RETRATOS,
   escolhaOrc: FIXTURE_FORGE_ESCOLHAS,
   escolhaVarias: FIXTURE_FORGE_ESCOLHAS,
   escolhaReanimate: FIXTURE_FORGE_ESCOLHAS,
