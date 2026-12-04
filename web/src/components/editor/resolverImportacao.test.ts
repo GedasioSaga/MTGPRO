@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { CartaCatalogo } from './deckModel.ts'
 import { baralhoVazio } from './deckModel.ts'
 import { analisarTexto } from './deckText.ts'
-import { aplicarImportacao, resolverLinhas } from './resolverImportacao.ts'
+import { aplicarImportacao, prepararImportacao, resolverLinhas } from './resolverImportacao.ts'
 import type { DependenciasDeResolucao } from './resolverImportacao.ts'
 
 function carta(nome: string): CartaCatalogo {
@@ -116,4 +116,34 @@ test('aplicar: comandante troca o formato, parceiro vai ao principal com aviso, 
   assert.equal(feito.artes, 1)
   assert.equal(feito.avisos.length, 2)
   assert.match(feito.avisos[1], /parceiro/)
+})
+
+const OPCOES_COMMANDER = { exigeComandante: true, formatoComComandante: 'commander' }
+
+test('preparar: sem troca de baralho, a importação vai para o baralho em que começou', async () => {
+  const aberto = baralhoVazio('commander')
+  const linhas = analisarTexto('4 Lightning Bolt\n1 Carta Que Nao Existe').linhas
+  const preparada = await prepararImportacao(linhas, servidorFalso(), () => aberto, OPCOES_COMMANDER)
+  assert.ok(preparada !== null)
+  assert.equal(preparada.previa.baralho.id, aberto.id)
+  assert.equal(preparada.previa.adicionadas, 5)
+  assert.deepEqual(preparada.resultado.naoAchadas.map((l) => l.nome), ['Carta Que Nao Existe'])
+})
+
+test('preparar: outro baralho aberto durante a consulta descarta a importação', async () => {
+  const deckA = baralhoVazio('commander')
+  const deckB = baralhoVazio('commander')
+  let aberto = deckA
+  const servidor = servidorFalso()
+  const lento: DependenciasDeResolucao = {
+    ...servidor,
+    async buscarPorNomes(nomes) {
+      // Enquanto o catálogo responde, o jogador aperta Esc e abre o deck B.
+      aberto = deckB
+      return servidor.buscarPorNomes(nomes)
+    },
+  }
+  const linhas = analisarTexto('4 Lightning Bolt').linhas
+  const preparada = await prepararImportacao(linhas, lento, () => aberto, OPCOES_COMMANDER)
+  assert.equal(preparada, null, 'a lista do deck A não pode entrar no deck B')
 })

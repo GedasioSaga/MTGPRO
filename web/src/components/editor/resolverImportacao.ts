@@ -226,6 +226,38 @@ export function aplicarImportacao(
   return { baralho, adicionadas, artes: artes.size, avisos }
 }
 
+export interface ImportacaoPreparada {
+  /** O que o catálogo achou e o que não achou — para o cache e o relatório. */
+  resultado: ResultadoDaResolucao
+  /** Toda linha com a sua carta, a entrada de `aplicarImportacao`. */
+  todas: LinhaResolvida[]
+  /** A aplicação sobre o baralho aberto, para o relatório. */
+  previa: ImportacaoAplicada
+}
+
+/**
+ * Resolve as linhas e prepara a aplicação no baralho em que a importação
+ * COMEÇOU. `baralhoAberto` é lido antes e depois do `await`: a resolução leva
+ * segundos, o Esc fecha a janela do texto sem esperar, e o jogador pode abrir
+ * outro baralho nesse meio-tempo.
+ *
+ * `null` quando o baralho aberto já é outro: aplicar no de agora misturava a
+ * lista no deck errado, que ainda ficava "editado" e podia ser salvo assim.
+ */
+export async function prepararImportacao(
+  linhas: readonly LinhaDeDeck[],
+  deps: DependenciasDeResolucao,
+  baralhoAberto: () => Baralho,
+  opcoes: OpcoesDeAplicacao,
+): Promise<ImportacaoPreparada | null> {
+  const origem = baralhoAberto().id
+  const resultado = await resolverLinhas(linhas, deps)
+  const atual = baralhoAberto()
+  if (atual.id !== origem) return null
+  const todas = linhasComCartas(linhas, resultado)
+  return { resultado, todas, previa: aplicarImportacao(atual, todas, opcoes) }
+}
+
 /** `Promise.all` com teto de simultâneas, mantendo a ordem da entrada. */
 async function emLotes<T, R>(itens: readonly T[], tarefa: (item: T) => Promise<R>): Promise<R[]> {
   const saida: R[] = new Array<R>(itens.length)

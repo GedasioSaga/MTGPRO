@@ -35,7 +35,7 @@ import {
 import { entradaDeCapa } from './capaDoBaralho'
 import { listarBaralhos, salvarBaralho } from './deckStorage'
 import type { TextoAnalisado } from './deckText'
-import { aplicarImportacao, linhasComCartas, resolverLinhas } from './resolverImportacao'
+import { aplicarImportacao, prepararImportacao } from './resolverImportacao'
 import { regrasDoFormato, validarBaralho } from './deckValidation'
 import {
   GRAVACAO_EM_DIA,
@@ -46,7 +46,7 @@ import {
   pilulaDaBarra,
   proximaCartaEmFoco,
 } from './editorVisual'
-import type { CartaDaPrevia, EstadoDeGravacao } from './editorVisual'
+import type { AvisoDeGravacao, CartaDaPrevia, EstadoDeGravacao } from './editorVisual'
 import { Chevron } from './icones'
 import './editor.css'
 
@@ -65,6 +65,9 @@ const FORMATOS_EMBUTIDOS: readonly FormatInfo[] = [
 ]
 
 const FORMATO_PADRAO = 'modern'
+
+/** Recado da importação que terminou com outro baralho aberto (`prepararImportacao`). */
+const IMPORTACAO_DESCARTADA = 'Importação descartada: outro baralho foi aberto antes de ela terminar.'
 
 /**
  * Tela de trabalho: a aurora fica em 60% para não disputar com o conteúdo, e
@@ -218,6 +221,7 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
    */
   const adicionarPorNome = useCallback(
     async (nome: string): Promise<void> => {
+      const origem = baralhoRef.current.id
       let carta: CartaCatalogo
       try {
         carta = (await buscarUmaCarta(nome)) ?? cartaForaDoCatalogo(nome)
@@ -225,6 +229,9 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
         carta = cartaForaDoCatalogo(nome)
       }
       if (carta.foraDoCatalogo !== true) cacheDeCartas.current.set(carta.chave, carta)
+      // O lookup pode terminar com outro baralho aberto: a carta foi pedida
+      // para o de antes, e no de agora seria intrusa.
+      if (baralhoRef.current.id !== origem) return
       alterar((atual) => adicionar(atual, 'principal', carta))
       marcarAdicao(carta.chave, 'principal')
     },
@@ -264,25 +271,35 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
       }
       if (analisado.linhas.length === 0) return vazio
 
-      const resultado = await resolverLinhas(analisado.linhas, dependenciasDeResolucao)
-      const { resolvidas, naoAchadas } = resultado
-      for (const r of resolvidas) cacheDeCartas.current.set(r.carta.chave, r.carta)
-      // As não achadas entram também, pelo nome e fora do catálogo: carta nova
-      // chega antes do catálogo, e sumir com ela entregava deck de 99.
-      const todas = linhasComCartas(analisado.linhas, resultado)
-
       const opcoes = {
         exigeComandante: regras.exigeComandante,
         formatoComComandante: formatos.find((f) => f.requiresCommander)?.slug ?? null,
       }
-      // O relatório sai de uma aplicação FORA do atualizador de estado: em modo
-      // estrito o React roda o atualizador duas vezes, e o que se conta lá
+      // As não achadas entram também, pelo nome e fora do catálogo: carta nova
+      // chega antes do catálogo, e sumir com ela entregava deck de 99.
+      const preparada = await prepararImportacao(
+        analisado.linhas,
+        dependenciasDeResolucao,
+        () => baralhoRef.current,
+        opcoes,
+      )
+      if (preparada === null) {
+        // A janela do texto já fechou (só assim dá para abrir outro baralho),
+        // então o recado vai para a barra; o erro serve se ela ainda existir.
+        marcaRef.current += 1
+        const aviso: AvisoDeGravacao = { texto: IMPORTACAO_DESCARTADA, tom: 'derrota', marca: marcaRef.current }
+        setGravacao((atual) => ({ ...atual, aviso }))
+        throw new Error(IMPORTACAO_DESCARTADA)
+      }
+      const { resultado, todas, previa } = preparada
+      for (const r of resultado.resolvidas) cacheDeCartas.current.set(r.carta.chave, r.carta)
+      // O relatório sai da prévia, aplicada FORA do atualizador de estado: em
+      // modo estrito o React roda o atualizador duas vezes, e o que se conta lá
       // dentro sairia em dobro. A função é pura, então as duas dão o mesmo.
-      const previa = aplicarImportacao(baralhoRef.current, todas, opcoes)
       alterar((atual) => aplicarImportacao(atual, todas, opcoes).baralho)
       return {
         ...vazio,
-        naoAchadas,
+        naoAchadas: resultado.naoAchadas,
         avisos: previa.avisos,
         adicionadas: previa.adicionadas,
         artes: previa.artes,
