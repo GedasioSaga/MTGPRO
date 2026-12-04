@@ -72,6 +72,8 @@ fn main() {
 
             resolve_catalog_db(app.handle());
             recursos::apontar_jar_do_forge(app.handle());
+            recursos::apontar_forge_embutido(app.handle());
+            recursos::preparar_ambiente_do_forge();
 
             let state = mtg_server::load_state()?;
             tracing::info!(

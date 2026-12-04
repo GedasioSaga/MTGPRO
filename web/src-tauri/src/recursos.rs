@@ -1,19 +1,25 @@
-//! Onde o app instalado acha o banco do Scryfall e o jar da ponte do Forge.
+//! Onde o app instalado acha o banco do Scryfall, o jar da ponte do Forge, o
+//! Java 17 e a base de cartas do Forge.
 //!
-//! Os dois vão como recursos do bundle (`bundle.resources` em
+//! Todos vão como recursos do bundle (`bundle.resources` em
 //! `tauri.conf.json`). Nenhuma variável é sobrescrita: quem roda com
-//! `MTG_DB_PATH` ou `MTG_FORGE_JAR` definidos continua mandando.
+//! `MTG_DB_PATH`, `MTG_FORGE_JAR`, `MTG_JAVA_PACOTE` ou `MTG_FORGE_BASE_RES`
+//! definidos continua mandando (e `MTG_JAVA` ganha do Java do pacote).
 
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use mtg_server::forge::processo::ENV_JAR;
+use mtg_server::atualiza_cartas::ambiente::ENV_FORGE_BASE_RES;
+use mtg_server::forge::processo::{ENV_JAR, ENV_JAVA_PACOTE};
 use tauri::Manager;
 
 /// Destinos dentro da pasta de recursos. Casam com `bundle.resources`.
 pub const BANCO_EMBUTIDO: &str = "dados/catalog.db";
 pub const JAR_EMBUTIDO: &str = "forge/forge-ponte.jar";
+pub const JAVA_EMBUTIDO: &str = if cfg!(windows) { "jre/bin/java.exe" } else { "jre/bin/java" };
+pub const RES_BASE_EMBUTIDA: &str = "forge/res-base";
 
 /// Nome da cópia de trabalho do banco, em `%LOCALAPPDATA%\com.mtgpro.desktop`.
 const COPIA_DO_BANCO: &str = "catalog.db";
@@ -35,6 +41,50 @@ pub fn apontar_jar_do_forge(app: &tauri::AppHandle) {
             std::env::set_var(ENV_JAR, jar);
         }
         None => tracing::info!("sem jar embutido: o Forge procura o jar pelos caminhos do repositório"),
+    }
+}
+
+/// Aponta o Java 17 e a base de cartas do Forge que vieram no instalador
+/// (`MTG_JAVA_PACOTE` e `MTG_FORGE_BASE_RES`), no mesmo molde do jar.
+///
+/// Sem isto, uma máquina sem JDK 17 instalado veria o Forge indisponível, e
+/// a ponte dependeria do clone do Forge que só existe no PC de quem programa.
+pub fn apontar_forge_embutido(app: &tauri::AppHandle) {
+    let recursos = match app.path().resource_dir() {
+        Ok(dir) => dir,
+        Err(err) => {
+            tracing::warn!(%err, "sem pasta de recursos: o Forge procura Java e cartas pela máquina");
+            return;
+        }
+    };
+    for (chave, caminho) in forge_embutido(&recursos, |chave| std::env::var_os(chave)) {
+        tracing::info!(chave, path = %caminho.display(), "recurso do Forge embutido");
+        std::env::set_var(chave, caminho);
+    }
+}
+
+/// As variáveis do Forge embutido: só o que existe no pacote e que ninguém
+/// definiu antes. `env` é injetável para teste.
+fn forge_embutido(recursos: &Path, env: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static str, PathBuf)> {
+    let java = recursos.join(JAVA_EMBUTIDO);
+    let base = recursos.join(RES_BASE_EMBUTIDA);
+    [(ENV_JAVA_PACOTE, java.is_file().then_some(java)), (ENV_FORGE_BASE_RES, base.is_dir().then_some(base))]
+        .into_iter()
+        .filter(|(chave, _)| env(chave).is_none())
+        .filter_map(|(chave, caminho)| caminho.map(|c| (chave, sem_prefixo_verbatim(&c))))
+        .collect()
+}
+
+/// Garante o ambiente do Forge a partir da base embutida antes de o servidor
+/// subir: na primeira abertura de cada versão a base é copiada para
+/// `%LOCALAPPDATA%\mtgpro\forge\ambientes` (como a cópia do banco, só quando
+/// a marca muda). Falhar não impede o app de abrir: a ponte segue no
+/// ambiente anterior ou no clone, e o motivo fica no log.
+pub fn preparar_ambiente_do_forge() {
+    match mtg_server::atualiza_cartas::ambiente::preparar_do_processo() {
+        Ok(Some(dir)) => tracing::info!(path = %dir.display(), "ambiente do Forge pronto"),
+        Ok(None) => tracing::info!("sem base de cartas embutida: o Forge usa o clone"),
+        Err(err) => tracing::warn!(%err, "não consegui preparar o ambiente do Forge"),
     }
 }
 
@@ -193,6 +243,29 @@ mod tests {
         for (entrada, esperado) in casos {
             assert_eq!(sem_prefixo_verbatim(Path::new(entrada)), PathBuf::from(esperado), "entrada {entrada}");
         }
+    }
+
+    /// Pasta de instalação com espaço e acento: o caminho sai inteiro, e só
+    /// entra o que existe no pacote e ninguém definiu antes.
+    #[test]
+    fn forge_embutido_aponta_so_o_que_existe_e_ninguem_definiu() {
+        let t = Temp::nova("forge-embutido");
+        let recursos = t.0.join("MTGPRO Ção");
+        let nada = |_: &str| None;
+        assert_eq!(forge_embutido(&recursos, nada), Vec::new(), "instalador sem jre nem base");
+
+        let java = recursos.join(JAVA_EMBUTIDO);
+        fs::create_dir_all(java.parent().unwrap()).unwrap();
+        fs::write(&java, b"").unwrap();
+        let base = recursos.join(RES_BASE_EMBUTIDA);
+        fs::create_dir_all(&base).unwrap();
+        assert_eq!(
+            forge_embutido(&recursos, nada),
+            vec![(ENV_JAVA_PACOTE, java.clone()), (ENV_FORGE_BASE_RES, base.clone())]
+        );
+
+        let definido = |chave: &str| (chave == ENV_JAVA_PACOTE).then(|| std::ffi::OsString::from("C:/meu/java.exe"));
+        assert_eq!(forge_embutido(&recursos, definido), vec![(ENV_FORGE_BASE_RES, base)]);
     }
 
     #[test]
