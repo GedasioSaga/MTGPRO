@@ -97,7 +97,9 @@ const MESA_SO_DE_BOTS: TableSetup = {
 }
 
 /** Dublê do transporte: guarda o que a store mandou e entrega o que o teste quiser. */
-function montar(opcoes: { agora?: () => number } = {}) {
+function montar(
+  opcoes: { agora?: () => number; aoReceberQuadro?: (frame: ServerFrame, setup: TableSetup | null) => void } = {},
+) {
   const enviados: ClientFrame[] = []
   let ouvintes: OuvintesDaConexao | null = null
   let aberta = true
@@ -120,6 +122,7 @@ function montar(opcoes: { agora?: () => number } = {}) {
       registrarFim: () => {},
       esquecerMesa: () => {},
       agora: opcoes.agora ?? (() => 0),
+      aoReceberQuadro: opcoes.aoReceberQuadro,
     }),
   )
   const servidor = (frame: ServerFrame): void => {
@@ -434,6 +437,28 @@ test('no frame em que o turno 1 comeca, so o preparo vai de uma vez', () => {
   passarTempo(1_000)
   s = store.getState()
   assert.equal(s.choice?.seq, 2)
+})
+
+// Medido no app 0.2.2 (04/12/2026): o quadro com a mão chega segundos antes
+// de a mão ser desenhada, e a imagem só começava a baixar no desenho. A
+// pré-carga (`card/preCargaDeImpressas.ts`) precisa do quadro na CHEGADA.
+test('a pre-carga recebe cada quadro na chegada, antes de a fila aplicar a view', () => {
+  const recebidos: { frame: ServerFrame; setup: TableSetup | null }[] = []
+  const { store, servidor } = montar({ aoReceberQuadro: (frame, setup) => recebidos.push({ frame, setup }) })
+  store.getState().start(MESA_COM_VOCE)
+  servidor({ type: 'init', view: view(1), players: ['Ana', 'Bot'], seed: 7 })
+  const turno2: MatchEvent = { type: 'turnStart', turn: 2, player: 0 }
+  servidor({ type: 'events', events: [turno2, ...maosIniciais(1, 1)], view: view(2, 'Carta comprada') })
+
+  assert.equal(store.getState().view?.turn, 1, 'a fila ainda não tocou a compra')
+  assert.deepEqual(
+    recebidos.map((r) => r.frame.type),
+    ['init', 'events'],
+  )
+  const ultimo = recebidos.at(-1)
+  assert.ok(ultimo !== undefined && ultimo.frame.type === 'events')
+  assert.equal(ultimo.frame.view.cards[0]?.name, 'Carta comprada')
+  assert.equal(ultimo.setup, store.getState().setup, 'a mesa vai junto: é ela que diz qual assento é o seu')
 })
 
 test('depois do primeiro turno a pergunta continua esperando a animacao', () => {

@@ -3,6 +3,7 @@ import { MatchSocket } from '../net/matchSocket'
 import { MATCH_SOCKET_URL } from '../net/api'
 import { registrarFimDePartida } from '../components/profile/historico'
 import { esquecerMesa } from '../components/forge/matchState'
+import { preCarregarImpressas } from '../components/card/cardImage'
 import { criarPartida } from './partida'
 import type {
   CardView,
@@ -201,6 +202,7 @@ export const useMatchStore = create<MatchStore>(
     },
     esquecerMesa,
     agora: () => Date.now(),
+    aoReceberQuadro: preCarregarImpressas,
   }),
 )
 

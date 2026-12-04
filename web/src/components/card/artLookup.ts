@@ -181,6 +181,12 @@ export function pedirArtePorNome(nome: string, ficha = false): void {
   agendarDespacho()
 }
 
+/** O nome está num lote que ainda não voltou. Falso para nome nunca pedido e
+ *  para lote que falhou (aí a próxima carta que pedir tenta de novo). */
+export function arteEmEspera(nome: string): boolean {
+  return pendentes.has(chaveDoNome(nome))
+}
+
 /** Leitura síncrona do cache, para o hook de `useSyncExternalStore`. */
 export function urlEmCache(nome: string): string | null {
   const entrada = cache.get(chaveDoNome(nome))

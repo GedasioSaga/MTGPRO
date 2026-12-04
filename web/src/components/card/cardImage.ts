@@ -1,4 +1,17 @@
-import { arteEmprestadaDaFrente, useCardArtUrl } from './artLookup'
+import {
+  arteEmEspera,
+  arteEmprestadaDaFrente,
+  assinarArte,
+  pedirArtePorNome,
+  urlEmCache,
+  useCardArtUrl,
+} from './artLookup'
+import { criarPreCarga } from './preCargaDeImpressas'
+import type { PreCarga } from './preCargaDeImpressas'
+import { visualDoJogador } from './visualNaMesa'
+import type { VisualDoJogador } from './visualNaMesa'
+import { listarBaralhos } from '../editor/deckStorage'
+import type { TableSetup } from '../../state/matchStore'
 import type { CardView } from '../../types/protocol'
 
 /**
@@ -74,3 +87,46 @@ export function useCardImageUrl(
   if (nome !== null && arteEmprestadaDaFrente(nome)) return null
   return wholeCardImageUrl(artUrl)
 }
+
+/** A impressa do nome lida direto do cache, fora de componente: mesma regra de `useCardImageUrl`. */
+function impressaEmCache(nome: string): string | null {
+  if (arteEmprestadaDaFrente(nome)) return null
+  return wholeCardImageUrl(urlEmCache(nome))
+}
+
+/**
+ * Uma conta por mesa. Cache próprio, e não o de `useVisualDaCarta.ts`: aquele
+ * importa a store da partida, e a store importa este módulo — o ciclo faria a
+ * store ler `preCarregarImpressas` antes de ele existir.
+ */
+const visualPorMesa = new WeakMap<TableSetup, VisualDoJogador | null>()
+
+function visualDaMesa(setup: TableSetup): VisualDoJogador | null {
+  const guardado = visualPorMesa.get(setup)
+  if (guardado !== undefined) return guardado
+  const calculado = visualDoJogador(setup, listarBaralhos())
+  visualPorMesa.set(setup, calculado)
+  return calculado
+}
+
+function baixarImpressa(url: string): void {
+  const imagem = new Image()
+  imagem.decoding = 'async'
+  // A mesma pressa da `<img>` de mão e campo (`imagemDaFace.ts`): a pré-carga
+  // só sai antes, não fura a fila de ninguém.
+  imagem.fetchPriority = 'high'
+  imagem.src = url
+}
+
+/**
+ * A pré-carga da mesa (`preCargaDeImpressas.ts`) ligada ao lote de verdade.
+ * A store da partida chama isto a cada quadro que chega (`matchStore.ts`).
+ */
+export const preCarregarImpressas: PreCarga = criarPreCarga({
+  pedirArte: (nome) => pedirArtePorNome(nome),
+  emEspera: arteEmEspera,
+  urlImpressa: impressaEmCache,
+  assinar: assinarArte,
+  visualDaMesa,
+  baixar: baixarImpressa,
+})

@@ -14,7 +14,7 @@
 import type { StateCreator } from 'zustand'
 import type { MatchSocketStatus } from '../net/matchSocket'
 import type { FimDePartida } from '../components/profile/historico'
-import type { MatchStore } from './matchStore'
+import type { MatchStore, TableSetup } from './matchStore'
 import { encerraPerguntaNaTela, findPassOption } from './cardapioDoPrompt.ts'
 import { RASTRO_VAZIO, registrarNoRastro } from './avisoDePasse.ts'
 import type { FatoDoPasse, RastroDoPasse } from './avisoDePasse'
@@ -55,6 +55,13 @@ export interface DependenciasDaPartida {
   esquecerMesa: () => void
   /** Relógio de parede, em ms (`Date.now` no app). Marca a chegada da pergunta. */
   agora: () => number
+  /**
+   * Cada quadro do servidor na CHEGADA, antes da fila — que pode levar
+   * segundos para tocar o que ele traz. É por aqui que a pré-carga das imagens
+   * (`card/preCargaDeImpressas.ts`) acha a mão e os comandantes a tempo.
+   * Opcional: o teste e a mesa sem imagem passam sem.
+   */
+  aoReceberQuadro?: (frame: ServerFrame, setup: TableSetup | null) => void
 }
 
 /** Uma pergunta guardada atrás da fila, com a hora em que chegou. */
@@ -196,6 +203,7 @@ export function criarPartida(deps: DependenciasDaPartida): StateCreator<MatchSto
     // -------------------------------------------------------------------------
 
     function handleFrame(frame: ServerFrame): void {
+      deps.aoReceberQuadro?.(frame, get().setup)
       switch (frame.type) {
         case 'init':
           // `init` traz a mesa inteira, e o que o transporte guardava antes
