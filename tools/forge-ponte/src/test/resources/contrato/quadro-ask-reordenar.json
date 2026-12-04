@@ -57,7 +57,9 @@
           "isLegalTarget": false,
           "isActionable": false,
           "isCommander": false,
-          "commanderTax": null
+          "commanderTax": null,
+          "phasedOut": false,
+          "enchantedPlayer": null
         }
       },
       {
@@ -100,7 +102,9 @@
           "isLegalTarget": false,
           "isActionable": false,
           "isCommander": false,
-          "commanderTax": null
+          "commanderTax": null,
+          "phasedOut": false,
+          "enchantedPlayer": null
         }
       },
       {
@@ -143,7 +147,9 @@
           "isLegalTarget": false,
           "isActionable": false,
           "isCommander": false,
-          "commanderTax": null
+          "commanderTax": null,
+          "phasedOut": false,
+          "enchantedPlayer": null
         }
       }
     ],

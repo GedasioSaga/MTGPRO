@@ -249,7 +249,9 @@
         "isLegalTarget": false,
         "isActionable": true,
         "isCommander": false,
-        "commanderTax": null
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null
       },
       {
         "id": 13,
@@ -286,7 +288,9 @@
         "isLegalTarget": false,
         "isActionable": false,
         "isCommander": false,
-        "commanderTax": null
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null
       },
       {
         "id": 20,
@@ -323,7 +327,9 @@
         "isLegalTarget": false,
         "isActionable": false,
         "isCommander": false,
-        "commanderTax": null
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null
       },
       {
         "id": 21,
@@ -360,7 +366,9 @@
         "isLegalTarget": false,
         "isActionable": false,
         "isCommander": false,
-        "commanderTax": null
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null
       },
       {
         "id": 30,
@@ -408,7 +416,9 @@
         "isLegalTarget": false,
         "isActionable": false,
         "isCommander": false,
-        "commanderTax": null
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null
       },
       {
         "id": 31,
@@ -447,7 +457,9 @@
         "isLegalTarget": false,
         "isActionable": false,
         "isCommander": false,
-        "commanderTax": null
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null
       },
       {
         "id": 33,
@@ -484,7 +496,9 @@
         "isLegalTarget": false,
         "isActionable": false,
         "isCommander": false,
-        "commanderTax": null
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null
       },
       {
         "id": 40,
@@ -526,7 +540,9 @@
         "isLegalTarget": false,
         "isActionable": false,
         "isCommander": false,
-        "commanderTax": null
+        "commanderTax": null,
+        "phasedOut": true,
+        "enchantedPlayer": null
       },
       {
         "id": 41,
@@ -563,7 +579,48 @@
         "isLegalTarget": false,
         "isActionable": false,
         "isCommander": false,
-        "commanderTax": null
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": null
+      },
+      {
+        "id": 42,
+        "name": "Curse of Opulence",
+        "manaCost": "{R}",
+        "manaValue": 1,
+        "typeLine": "Enchantment — Aura Curse",
+        "oracleText": "Texto de Curse of Opulence",
+        "flavorText": null,
+        "colors": 8,
+        "power": null,
+        "toughness": null,
+        "basePower": null,
+        "baseToughness": null,
+        "loyalty": null,
+        "damage": 0,
+        "tapped": false,
+        "faceDown": false,
+        "summoningSick": false,
+        "attacking": null,
+        "blocking": [],
+        "blockedBy": [],
+        "counters": [],
+        "keywords": [],
+        "attachedTo": null,
+        "attachments": [],
+        "isToken": false,
+        "controller": 0,
+        "owner": 0,
+        "zone": "Battlefield",
+        "artKey": "Curse of Opulence",
+        "rarity": "Common",
+        "setCode": "M10",
+        "isLegalTarget": false,
+        "isActionable": false,
+        "isCommander": false,
+        "commanderTax": null,
+        "phasedOut": false,
+        "enchantedPlayer": 1
       },
       {
         "id": 60,
@@ -600,12 +657,15 @@
         "isLegalTarget": false,
         "isActionable": false,
         "isCommander": true,
-        "commanderTax": 1
+        "commanderTax": 1,
+        "phasedOut": false,
+        "enchantedPlayer": null
       }
     ],
     "battlefield": [
       [
-        30
+        30,
+        42
       ],
       [
         31,

@@ -362,8 +362,14 @@ public final class Tradutor {
         v.zone = zona(c.getZone());
         v.isCommander = c.isCommander();
         v.counters.addAll(marcadores(c.getCounters()));
+        // O Forge deixa o permanente em fase na lista do campo (getCards(false)); so a marca diz.
+        v.phasedOut = c.isPhasedOut();
         final CardView anexo = c.getAttachedTo();
         v.attachedTo = anexo == null ? null : (long) anexo.getId();
+        // Maldicao presa a jogador: getAttachedTo devolve null, o hospedeiro vem por aqui.
+        final PlayerView amaldicoado = c.getEnchantedPlayer();
+        final int assentoAmaldicoado = amaldicoado == null ? -1 : assentos.de(amaldicoado);
+        v.enchantedPlayer = assentoAmaldicoado < 0 ? null : assentoAmaldicoado;
         for (CardView a : c.getAttachedCards()) {
             v.attachments.add((long) a.getId());
         }

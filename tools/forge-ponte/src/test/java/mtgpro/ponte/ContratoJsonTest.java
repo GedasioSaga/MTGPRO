@@ -261,6 +261,8 @@ public class ContratoJsonTest {
         pw.loyalty = 6;
         pw.counters.add(Par.de("Loyalty", 6));
         pw.rarity = "Mythic";
+        // Em fase (Teferi's Protection): segue na lista do campo, so a marca muda.
+        pw.phasedOut = true;
         v.battlefield.get(1).add(40L);
 
         final CartaVisao virada = oculta(41, 1, Zona.Battlefield);
@@ -269,6 +271,11 @@ public class ContratoJsonTest {
         virada.toughness = 2;
         virada.summoningSick = true;
         v.battlefield.get(1).add(41L);
+
+        // Maldicao do assento 0 presa ao assento 1: sem carta hospedeira, so o jogador.
+        final CartaVisao maldicao = carta(42, "Curse of Opulence", "{R}", 1, "Enchantment — Aura Curse", 8, 0, Zona.Battlefield);
+        maldicao.enchantedPlayer = 1;
+        v.battlefield.get(0).add(42L);
 
         final CartaVisao naMao = carta(12, "Lightning Bolt", "{R}", 1, "Instant", 8, 0, Zona.Hand);
         naMao.isActionable = true;
@@ -293,7 +300,7 @@ public class ContratoJsonTest {
         naPilha.isLegalTarget = false;
 
         // Ordem de v.cards: crescente por id, como o viewgen.rs (sort_by_key + dedup).
-        v.cards.addAll(List.of(naMao, maoAlheia, naPilha, exilada, atacante, bloqueador, morta, pw, virada, comandante));
+        v.cards.addAll(List.of(naMao, maoAlheia, naPilha, exilada, atacante, bloqueador, morta, pw, virada, maldicao, comandante));
 
         final ItemPilhaVisao habilidade = new ItemPilhaVisao();
         habilidade.id = Tradutor.BASE_ID_HABILIDADE + 7;

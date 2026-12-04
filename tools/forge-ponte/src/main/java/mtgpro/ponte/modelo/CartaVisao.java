@@ -47,4 +47,8 @@ public final class CartaVisao {
     public boolean isActionable;
     public boolean isCommander;
     public Integer commanderTax;
+    /** CR 702.26: em fase o permanente segue na lista do campo, mas conta como inexistente. */
+    public boolean phasedOut;
+    /** Assento do jogador a que esta aura (maldicao) esta presa; {@code null} se nenhum. */
+    public Integer enchantedPlayer;
 }
