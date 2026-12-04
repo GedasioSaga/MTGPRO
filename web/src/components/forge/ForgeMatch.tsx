@@ -318,8 +318,8 @@ export function ForgeMatch({ onVoltarAoMenu }: ForgeMatchProps): ReactElement | 
   const motor = useMatchStore((s) => (s.setup === null ? null : s.setup.engine))
   // O assento que este cliente controla: o que o lobby marcou como seu, não o
   // primeiro. O servidor aceita `armStop`/`concede` só dele e derruba a
-  // conexão com qualquer outro (`assentoLocal.ts`).
-  const localSeat = useMatchStore((s) => assentoLocalDaMesa(s.setup))
+  // conexão com qualquer outro. Na demo é o 0 (`assentoLocal.ts`).
+  const localSeat = useMatchStore((s) => assentoLocalDaMesa(s.setup, s.offline))
   const choice = useMatchStore((s) => s.choice)
   const choiceRecebidaEm = useMatchStore((s) => s.choiceRecebidaEm)
   const answerChoice = useMatchStore((s) => s.answerChoice)
