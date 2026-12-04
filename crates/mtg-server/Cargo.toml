@@ -27,6 +27,10 @@ futures-util.workspace = true
 # (`fontes/`) consultam json.edhrec.com e mtgjson.com e guardam cópia em disco.
 # Bloqueante de propósito: roda em `spawn_blocking`, como o resto do I/O.
 ureq = "3"
+# SHA-1 do blob do git, para conferir cada script baixado do Forge oficial
+# contra o hash da árvore (`atualiza_cartas::github`). Não é crate nova no
+# build: o `axum` já compila exatamente esta (handshake do WebSocket).
+sha1 = "0.10"
 
 [features]
 # Teste de integração com a JVM de verdade (`tests/forge_it.rs`): exige Java 17,

@@ -95,6 +95,12 @@ impl PastasForge {
         self.raiz.join("atual.json")
     }
 
+    /// Última checagem de cartas novas, ETag e limite do GitHub
+    /// ([`super::github::Atualizacao`]).
+    pub fn atualizacao_json(&self) -> PathBuf {
+        self.raiz.join("atualizacao.json")
+    }
+
     pub fn ambiente(&self, id: &str) -> PathBuf {
         self.raiz.join(PASTA_AMBIENTES).join(id)
     }
@@ -242,7 +248,7 @@ pub fn gravar_atual(pastas: &PastasForge, atual: &Atual) -> Result<(), ErroAmbie
     gravado.map_err(erro_io(format!("gravar {}", destino.display())))
 }
 
-fn gravar_e_trocar(temporario: &Path, destino: &Path, conteudo: &[u8]) -> io::Result<()> {
+pub(super) fn gravar_e_trocar(temporario: &Path, destino: &Path, conteudo: &[u8]) -> io::Result<()> {
     let mut arquivo = fs::File::create(temporario)?;
     arquivo.write_all(conteudo)?;
     // Sem o flush no disco, uma queda de energia logo depois do rename pode
@@ -464,7 +470,7 @@ fn jogar_fora(pastas: &PastasForge, dir: &Path) -> io::Result<()> {
 
 /// Único por processo e por chamada: pid, relógio e um contador (testes em
 /// paralelo no mesmo processo).
-fn sufixo_unico() -> String {
+pub(super) fn sufixo_unico() -> String {
     static CONTADOR: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     format!("{}-{nanos}-{}", std::process::id(), CONTADOR.fetch_add(1, Ordering::Relaxed))
