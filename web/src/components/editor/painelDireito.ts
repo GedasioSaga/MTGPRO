@@ -8,6 +8,8 @@
  * Puro, para as transições terem teste.
  */
 import type { OpcaoSeletor } from '../../design/moderno'
+import { ehCampoDeTexto } from '../nav/campoDeTexto.ts'
+import { listaAbertaNoAlvo } from './listaAberta.ts'
 
 export type AbaDireita = 'analise' | 'edhrec' | 'carta'
 
@@ -36,6 +38,17 @@ export function reduzirPainel(estado: EstadoDoPainel, acao: AcaoDoPainel): Estad
     case 'recolher':
       return estado.expandido ? { ...estado, expandido: false } : estado
   }
+}
+
+/**
+ * O Esc ouvido na janela recolhe o painel expandido? Não quando outro dono já
+ * tratou a tecla, nem quando ela saiu de um campo de texto ou de uma lista de
+ * sugestões aberta: lá o Esc é do campo, e o `preventDefault` do recolher
+ * cancelaria a limpeza da busca e fecharia o painel sem o jogador pedir.
+ */
+export function escRecolheOPainel(evento: Pick<KeyboardEvent, 'key' | 'defaultPrevented' | 'target'>): boolean {
+  if (evento.key !== 'Escape' || evento.defaultPrevented) return false
+  return !ehCampoDeTexto(evento.target) && !listaAbertaNoAlvo(evento)
 }
 
 /**

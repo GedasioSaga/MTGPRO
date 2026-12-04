@@ -54,7 +54,7 @@ import {
 import type { AvisoDeGravacao, CartaDaPrevia, EstadoDeGravacao } from './editorVisual'
 import { Chevron, IconeExpandir, IconeRecolher } from './icones'
 import type { AbaDireita } from './painelDireito'
-import { PAINEL_INICIAL, abaMostrada, opcoesDasAbas, reduzirPainel } from './painelDireito'
+import { PAINEL_INICIAL, abaMostrada, escRecolheOPainel, opcoesDasAbas, reduzirPainel } from './painelDireito'
 import './editor.css'
 
 /**
@@ -420,11 +420,12 @@ export function EditorScreen({ onBack, onJogar }: EditorScreenProps): ReactEleme
 
   // Expandido, o Esc recolhe — e só recolhe: o "voltar ao menu" fica sem a
   // tecla enquanto isso (`atalhoEsc` abaixo). Escuta na fase de bolha, então
-  // quem fecha uma janela própria antes (o detalhe da busca) fica com o Esc.
+  // quem fecha uma janela própria antes (o detalhe da busca) fica com o Esc; e
+  // o Esc num campo de texto é do campo (`escRecolheOPainel`).
   useEffect(() => {
     if (!expandido || !semSobreposicao) return
     const aoTeclar = (evento: KeyboardEvent): void => {
-      if (evento.key !== 'Escape' || evento.defaultPrevented) return
+      if (!escRecolheOPainel(evento)) return
       evento.preventDefault()
       gestoPeloPonteiro.current = false
       trocarPainel({ tipo: 'recolher' })

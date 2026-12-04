@@ -1,10 +1,38 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { PAINEL_INICIAL, abaMostrada, opcoesDasAbas, reduzirPainel } from './painelDireito.ts'
+import { PAINEL_INICIAL, abaMostrada, escRecolheOPainel, opcoesDasAbas, reduzirPainel } from './painelDireito.ts'
+
+/** Uma tecla na janela, com o alvo descrito só pelo que a regra lê (o Node não tem DOM). */
+function tecla(alvo: object | null, { key = 'Escape', jaTratada = false } = {}) {
+  return { key, defaultPrevented: jaTratada, target: alvo as EventTarget | null }
+}
 
 test('painel comeca na Analise, recolhido', () => {
   assert.deepEqual(PAINEL_INICIAL, { aba: 'analise', expandido: false })
+})
+
+test('Esc num campo de texto e do campo: limpar a busca nao recolhe o painel', () => {
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'INPUT', type: 'search' })), false)
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'INPUT', type: 'text' })), false)
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'TEXTAREA' })), false)
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'SELECT' })), false)
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'DIV', isContentEditable: true })), false)
+})
+
+test('Esc com lista de sugestoes aberta fecha a lista, nao o painel', () => {
+  const lista = (aberta: boolean) => ({ tagName: 'BUTTON', role: 'combobox', ariaExpanded: aberta ? 'true' : 'false' })
+  assert.equal(escRecolheOPainel(tecla(lista(true))), false)
+  assert.equal(escRecolheOPainel(tecla(lista(false))), true)
+})
+
+test('Esc fora de campo de texto recolhe; outra tecla ou Esc ja tratado, nao', () => {
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'BUTTON' })), true)
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'INPUT', type: 'checkbox' })), true)
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'BODY', isContentEditable: false })), true)
+  assert.equal(escRecolheOPainel(tecla(null)), true)
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'BUTTON' }, { jaTratada: true })), false)
+  assert.equal(escRecolheOPainel(tecla({ tagName: 'BUTTON' }, { key: 'Enter' })), false)
 })
 
 test('escolher aba troca so a aba; expandido continua como estava', () => {

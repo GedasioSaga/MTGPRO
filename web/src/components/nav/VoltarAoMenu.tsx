@@ -1,6 +1,7 @@
 import { clsx } from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
+import { ehCampoDeTexto } from './campoDeTexto'
 
 /**
  * A única saída para o menu principal, em uma peça só.
@@ -106,14 +107,6 @@ export function VoltarAoMenu({
       <span aria-live="polite">{armado ? confirmacao : 'Menu'}</span>
     </button>
   )
-}
-
-/** Campo onde o Esc tem significado próprio. Botão, rádio e caixa não contam. */
-function ehCampoDeTexto(alvo: EventTarget | null): boolean {
-  if (!(alvo instanceof HTMLElement)) return false
-  if (alvo.isContentEditable || alvo instanceof HTMLTextAreaElement || alvo instanceof HTMLSelectElement) return true
-  if (!(alvo instanceof HTMLInputElement)) return false
-  return !['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'color', 'file'].includes(alvo.type)
 }
 
 function SetaVoltar(): ReactElement {
