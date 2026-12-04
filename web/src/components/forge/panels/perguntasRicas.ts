@@ -11,6 +11,7 @@
  */
 
 import type {
+  CardView,
   ChoiceFrame,
   ChoiceOption,
   ObjectId,
@@ -313,4 +314,46 @@ export function textoDoPagamento(prompt: string, mana: PedidoDeMana): string {
 /** As opções do pagamento que viram linha da lista (com número de atalho): fontes, mana flutuando e vida. */
 export function opcoesDaListaDoPagamento(p: PainelDePagamento): ChoiceOption[] {
   return [...p.fontes.map((g) => g.opcoes[0]), ...p.pool, ...(p.vida === null ? [] : [p.vida])]
+}
+
+// ---------------------------------------------------------------------------
+// Pilhas (Fact or Fiction)
+// ---------------------------------------------------------------------------
+
+/** Uma pilha da pergunta `piles`: a opção que a escolhe e as cartas dela. */
+export interface Pilha {
+  opcao: ChoiceOption
+  /** "Pilha 1" — a contagem sai do rótulo e vai para `total`. */
+  titulo: string
+  cartas: CardView[]
+  /** Quantas cartas a pilha tem, também quando ela vem virada para baixo (sem `objects`). */
+  total: number
+}
+
+const CONTAGEM_DA_PILHA = /\s*\((\d+)\s+cartas?\)\s*$|\s*\(vazia\)\s*$/
+
+/**
+ * As pilhas da pergunta `piles` (`PerguntasRicas.pilhas` na ponte), ou `null`
+ * fora dela. A carta vem de `choice.cards` (grimório, fora do `view`) ou da
+ * mesa (pilhas de permanentes); a que não aparece em nenhum dos dois some.
+ */
+export function pilhasDaPergunta(
+  choice: ChoiceFrame | null,
+  cartaDaMesa: (id: ObjectId) => CardView | null,
+): Pilha[] | null {
+  if (choice === null || choice.kind !== 'piles' || choice.options.length !== 2) return null
+  const daPergunta = new Map((choice.cards ?? []).map((c) => [c.id, c]))
+  return choice.options.map((opcao) => {
+    const cartas = opcao.objects
+      .map((id) => daPergunta.get(id) ?? cartaDaMesa(id))
+      .filter((c): c is CardView => c !== null && c !== undefined)
+    const contagem = CONTAGEM_DA_PILHA.exec(opcao.label)
+    const doRotulo = contagem === null ? null : contagem[1] === undefined ? 0 : Number(contagem[1])
+    return {
+      opcao,
+      titulo: opcao.label.replace(CONTAGEM_DA_PILHA, ''),
+      cartas,
+      total: opcao.objects.length > 0 ? opcao.objects.length : (doRotulo ?? 0),
+    }
+  })
 }

@@ -24,8 +24,9 @@ import {
   restanteDaDivisao,
   trocarDeGrupo,
   tudoNoAlvo,
+  pilhasDaPergunta,
 } from './perguntasRicas.ts'
-import type { ChoiceFrame, PedidoDeDivisao, PedidoDeOrdem } from '../../../types/protocol.ts'
+import type { CardView, ChoiceFrame, PedidoDeDivisao, PedidoDeOrdem } from '../../../types/protocol.ts'
 
 /**
  * As fixtures do contrato (`tools/forge-ponte/.../contrato/`), as mesmas que o
@@ -297,4 +298,63 @@ test('dividir mana: o rótulo vira símbolo e nome; dano continua no padrão do 
   assert.equal(corDoAlvo('Goblin Guide'), null)
   assert.equal(ehDivisaoDeMana(ARC), false)
   assert.deepEqual(divisaoInicial(ARC), ARC.targets.map((a) => a.suggested))
+})
+
+// ---------------------------------------------------------------------------
+// Pilhas (Fact or Fiction): `PerguntasRicas.pilhas` na ponte
+// ---------------------------------------------------------------------------
+
+function cartaDaPilha(id: number, name: string): CardView {
+  return {
+    id, name, manaCost: null, manaValue: 0, typeLine: 'Instant', oracleText: null,
+    flavorText: null, colors: 0, power: null, toughness: null, basePower: null, baseToughness: null, loyalty: null,
+    damage: 0, tapped: false, faceDown: false, summoningSick: false, attacking: null, blocking: [],
+    blockedBy: [], counters: [], keywords: [], attachedTo: null, attachments: [], isToken: false,
+    controller: 0, owner: 0, zone: 'Library', artKey: null, rarity: null, setCode: null,
+    isLegalTarget: false, isActionable: false, isCommander: false, commanderTax: null,
+  }
+}
+
+const PILHAS: ChoiceFrame = {
+  type: 'choice',
+  seq: 7,
+  player: 0,
+  prompt: 'Escolha uma pilha',
+  kind: 'piles',
+  timeoutMs: 30000,
+  options: [
+    { index: 0, label: 'Pilha 1 (2 cartas)', objects: [50, 51], players: [] },
+    { index: 1, label: 'Pilha 2 (vazia)', objects: [], players: [] },
+  ],
+  cards: [cartaDaPilha(50, 'Counterspell'), cartaDaPilha(51, 'Brainstorm')],
+}
+
+test('pilhas: uma caixa por opção, com as cartas da pergunta e o título sem a contagem', () => {
+  const pilhas = pilhasDaPergunta(PILHAS, () => null)
+  assert.ok(pilhas !== null)
+  assert.deepEqual(
+    pilhas.map((p) => ({ titulo: p.titulo, total: p.total, nomes: p.cartas.map((c) => c.name), indice: p.opcao.index })),
+    [
+      { titulo: 'Pilha 1', total: 2, nomes: ['Counterspell', 'Brainstorm'], indice: 0 },
+      { titulo: 'Pilha 2', total: 0, nomes: [], indice: 1 },
+    ],
+  )
+})
+
+test('pilhas: carta do campo (pilhas de permanentes) vem da mesa; virada para baixo conta pelo rótulo', () => {
+  const choice: ChoiceFrame = {
+    ...PILHAS,
+    options: [
+      { index: 0, label: 'Pilha 1 (1 carta)', objects: [60], players: [] },
+      { index: 1, label: 'Pilha 2 (3 cartas)', objects: [], players: [] },
+    ],
+    cards: [],
+  }
+  const pilhas = pilhasDaPergunta(choice, (id) => (id === 60 ? cartaDaPilha(60, 'Sol Ring') : null))
+  assert.deepEqual(pilhas?.map((p) => [p.cartas.map((c) => c.name), p.total]), [[['Sol Ring'], 1], [[], 3]])
+})
+
+test('pilhas: fora do kind piles não é pilha', () => {
+  assert.equal(pilhasDaPergunta({ ...PILHAS, kind: 'pickOne' }, () => null), null)
+  assert.equal(pilhasDaPergunta(null, () => null), null)
 })

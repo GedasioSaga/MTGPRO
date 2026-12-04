@@ -22,7 +22,7 @@ import type { CardView, ChoiceOption, PedidoDeDivisao, PedidoDeOrdem } from '../
 import { useCardArtUrl } from '../../card/artLookup'
 import { ManaCost } from '../../card/ManaCost'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
-import type { GrupoDeFontes, GrupoIndisponivel, Ordem, PainelDePagamento as Pagamento, Posicao } from './perguntasRicas'
+import type { GrupoDeFontes, GrupoIndisponivel, Ordem, PainelDePagamento as Pagamento, Pilha, Posicao } from './perguntasRicas'
 import { corDoAlvo, ehDivisaoDeMana, itemEm, manaDaDivisao, motivoDaDivisao, restanteDaDivisao } from './perguntasRicas'
 import './perguntasRicas.css'
 
@@ -498,6 +498,63 @@ export function PainelDePagamento({ pagamento, atalhoDe, onPagar, cartaDe, onFoc
         Clique numa fonte (aqui ou na mesa) para pagar à mão; fonte de várias cores pergunta a cor.
         {pagamento.auto !== null ? ' Enter paga no automático.' : ''}
       </p>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Pilhas (Fact or Fiction)
+// ---------------------------------------------------------------------------
+
+export interface PainelDePilhasProps {
+  pilhas: readonly Pilha[]
+  /** O índice da opção da pilha marcada, ou `null`. */
+  marcada: number | null
+  onMarcar: (option: ChoiceOption) => void
+  onFocus: (card: CardView | null) => void
+}
+
+/**
+ * As duas pilhas lado a lado, cada uma uma caixa com as cartas dela. O clique
+ * marca a pilha e o botão grande confirma: escolher a pilha errada do Fact or
+ * Fiction não tem volta, então um clique solto não decide.
+ */
+export function PainelDePilhas({ pilhas, marcada, onMarcar, onFocus }: PainelDePilhasProps): ReactElement {
+  return (
+    <div className="perguntaRica">
+      <div className="perguntaRica__pilhas">
+        {pilhas.map((p) => {
+          const escondidas = p.total - p.cartas.length
+          return (
+            <button
+              key={p.opcao.index}
+              type="button"
+              className={clsx('perguntaRica__pilha', marcada === p.opcao.index && 'perguntaRica__pilha--marcada')}
+              aria-pressed={marcada === p.opcao.index}
+              onClick={() => onMarcar(p.opcao)}
+            >
+              <span className="perguntaRica__grupoTitulo">
+                <span>{p.titulo}</span>
+                <span className="perguntaRica__grupoConta">
+                  {p.total === 0 ? 'vazia' : p.total === 1 ? '1 carta' : `${p.total} cartas`}
+                </span>
+              </span>
+              {p.cartas.map((c) => (
+                <span key={c.id} className="perguntaRica__pilhaCarta" onMouseEnter={() => onFocus(c)}>
+                  <Miniatura card={c} rotulo={c.name ?? ''} />
+                  <span className="perguntaRica__nome">{c.name ?? 'carta oculta'}</span>
+                </span>
+              ))}
+              {escondidas > 0 ? (
+                <span className="perguntaRica__dica">
+                  {escondidas === 1 ? '1 carta virada para baixo' : `${escondidas} cartas viradas para baixo`}
+                </span>
+              ) : null}
+            </button>
+          )
+        })}
+      </div>
+      <p className="perguntaRica__dica">Clique numa pilha e confirme no botão; 1 e 2 escolhem direto.</p>
     </div>
   )
 }

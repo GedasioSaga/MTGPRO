@@ -920,6 +920,15 @@ export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
     ]),
     cards: cartasDoGrimorio,
   },
+  // Fact or Fiction (`PerguntasRicas.pilhas`): duas opções, cada uma com as
+  // cartas da pilha em `objects`, e as cartas do grimório em `cards`.
+  pilhasFactOrFiction: {
+    ...pergunta('piles', 'Escolha uma pilha', [
+      { index: 0, label: 'Pilha 1 (3 cartas)', objects: cartasDoGrimorio.slice(0, 3).map((c) => c.id) },
+      { index: 1, label: 'Pilha 2 (2 cartas)', objects: cartasDoGrimorio.slice(3, 5).map((c) => c.id) },
+    ]),
+    cards: cartasDoGrimorio.slice(0, 5),
+  },
   // Clicar no Cataracts durante o pagamento: a ponte pergunta a habilidade, sem carta em `objects`.
   habilidadeCataracts: pergunta('pickOne', 'Qual habilidade de Cascading Cataracts?', [
     { index: 0, label: '{T}: Add {C}.', objects: [] },
@@ -1141,6 +1150,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   nomearCarta: FIXTURE_FORGE_3P,
   tutorOpcional: FIXTURE_FORGE_3P,
   tutorComCartas: FIXTURE_FORGE_3P,
+  pilhasFactOrFiction: FIXTURE_FORGE_3P,
   palavrasChave: FIXTURE_FORGE_PALAVRAS,
   prioridadeCataracts: FIXTURE_FORGE_CATARACTS,
   pagamentoCataracts: FIXTURE_FORGE_CATARACTS,

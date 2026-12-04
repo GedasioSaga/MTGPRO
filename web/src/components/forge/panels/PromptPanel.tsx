@@ -40,7 +40,7 @@ import { botoesDaEscolha, contagemDaEscolha, textoDaContagem } from '../input/es
 import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
 import { listaComBusca, resumoDaBusca, textoDoCampo, textoSemResultado } from './buscaDaLista'
 import { SELETOR_CAMADA, SELETOR_CONTROLE, acaoDaTecla, atalhosDaLista, criarOrigemDoFoco } from './tecladoDoPrompt'
-import { PainelDeDivisao, PainelDeOrdem, PainelDePagamento } from './PerguntaRica'
+import { PainelDeDivisao, PainelDeOrdem, PainelDePagamento, PainelDePilhas } from './PerguntaRica'
 import type { Ordem } from './perguntasRicas'
 import {
   ajustarDivisao,
@@ -53,6 +53,7 @@ import {
   ordemInicial,
   ordemMudou,
   painelDePagamento,
+  pilhasDaPergunta,
   respostaDaOrdem,
   textoDoPagamento,
   trocarDeGrupo,
@@ -243,8 +244,28 @@ export function PromptPanel({
   const pagamento = choice !== null && choice.mana !== undefined ? painelDePagamento(choice, choice.mana) : null
   const aguardando = choice !== null && enviadaSeq === choice.seq && rejeitado === null
   const cartaDaMesa = (id: ObjectId): CardView | null => match.view?.cards.find((c) => c.id === id) ?? null
+  // Pilhas do Fact or Fiction: a marcada vale só na pergunta em que foi marcada.
+  const [pilhaMarcada, setPilhaMarcada] = useState<{ seq: number; index: number } | null>(null)
+  const pilhas = pilhasDaPergunta(choice, cartaDaMesa)
+  const indiceDaMarcada = choice !== null && pilhaMarcada?.seq === choice.seq ? pilhaMarcada.index : null
   const rico: ModoRico | null = (() => {
     if (choice === null) return null
+    if (pilhas !== null) {
+      const marcada = pilhas.find((p) => p.opcao.index === indiceDaMarcada) ?? null
+      return {
+        ok: marcada === null ? 'Escolha uma pilha' : `Escolher ${marcada.titulo}`,
+        okDesligado: marcada === null,
+        okMotivo: marcada === null ? 'Clique numa das pilhas' : undefined,
+        aoOk: () => {
+          if (marcada !== null) onAnswer(marcada.opcao.index)
+        },
+        direita: 'Desmarcar',
+        direitaDesligada: marcada === null,
+        aoDireita: () => setPilhaMarcada(null),
+        lista: pilhas.map((p) => p.opcao),
+        esc: null,
+      }
+    }
     if (pedidoDivisao !== null && quantias !== null) {
       const padrao = divisaoInicial(pedidoDivisao)
       const motivo = motivoDaDivisao(pedidoDivisao, quantias)
@@ -872,6 +893,13 @@ export function PromptPanel({
                 setOrdemMontada({ seq: choice.seq, o: moverPara(ordem, de, para, pedidoOrdem.mode === 'topBottom') })
               }
               onTrocarGrupo={(de) => setOrdemMontada({ seq: choice.seq, o: trocarDeGrupo(ordem, de) })}
+              onFocus={onFocus}
+            />
+          ) : pilhas !== null ? (
+            <PainelDePilhas
+              pilhas={pilhas}
+              marcada={indiceDaMarcada}
+              onMarcar={(o) => setPilhaMarcada({ seq: choice.seq, index: o.index })}
               onFocus={onFocus}
             />
           ) : pagamento !== null ? (

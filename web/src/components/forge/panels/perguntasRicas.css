@@ -410,3 +410,67 @@
     transition: none;
   }
 }
+
+/* Pilhas (Fact or Fiction): duas caixas lado a lado, cada uma um botão que
+   marca a pilha; o botão grande do prompt confirma. */
+.perguntaRica__pilhas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px;
+}
+
+.perguntaRica__pilha {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 8px 8px;
+  border: 1px solid var(--mod-borda);
+  border-radius: var(--mod-raio-item);
+  background: var(--mod-vidro);
+  color: var(--mod-texto);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--mod-dur-press) var(--mod-ease-out);
+}
+
+.perguntaRica__pilha:active {
+  transform: scale(0.98);
+}
+
+.perguntaRica__pilha:focus-visible {
+  outline: 2px solid var(--mod-ciano-borda);
+  outline-offset: 1px;
+}
+
+.perguntaRica__pilha--marcada {
+  border-color: var(--mod-ciano-borda);
+  background: var(--mod-ciano-fundo);
+  box-shadow: 0 0 0 1px var(--mod-ciano-borda);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .perguntaRica__pilha:hover {
+    background: var(--mod-vidro-hover);
+  }
+
+  .perguntaRica__pilha--marcada:hover {
+    background: var(--mod-ciano-fundo);
+  }
+}
+
+.perguntaRica__pilhaCarta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .perguntaRica__pilha {
+    transition: none;
+  }
+}
