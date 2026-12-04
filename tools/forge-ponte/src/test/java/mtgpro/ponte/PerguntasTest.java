@@ -146,6 +146,22 @@ public class PerguntasTest {
         assertEquals(a.esperar(() -> false), new Comando.Resposta(1, 0));
     }
 
+    /**
+     * A segunda resposta chega entre a thread de jogo ler a primeira e recusa-la: ela nao pode
+     * se perder, senao a pergunta fica aberta sem ninguem na mesa ate o prazo estourar.
+     */
+    @Test
+    public void respostaQueChegaAntesDeRejeitarNaoSePerde() throws Exception {
+        final Perguntas p = nova(1_000);
+        final Perguntas.Aberta a = p.abrir(0, "Declarar atacantes", "attack", DUAS, 0, Perguntas.Forma.ATAQUE);
+        p.entregar(Comando.ler("{\"type\":\"attack\",\"seq\":1,\"assignments\":[[5,{\"Player\":1}]]}"));
+        assertTrue(a.esperar(() -> false) instanceof Comando.Ataque);
+        p.entregar(new Comando.Resposta(1, 1));
+        a.rejeitar("ataque inválido");
+        assertEquals(a.esperar(() -> false), new Comando.Resposta(1, 1));
+        assertFalse(a.estourou(), "a segunda resposta fecha a pergunta sem esperar o prazo");
+    }
+
     @Test
     public void desistirEEncerrarLiberamQuemEspera() throws Exception {
         final Perguntas p = nova(PRAZO_LONGO);

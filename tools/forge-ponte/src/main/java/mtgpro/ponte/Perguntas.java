@@ -9,11 +9,11 @@ import mtgpro.ponte.modelo.Quadro;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
+import java.util.Optional;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -23,7 +23,7 @@ import java.util.function.Consumer;
  *
  * <p>Quem pergunta (thread de jogo ou {@code ponte-edt}) chama {@link #abrir} e bloqueia em
  * {@link Aberta#esperar}; quem responde e SO a leitora do stdin, via {@link #entregar}, que
- * completa o future direto — nunca passa pela {@code ponte-edt}, que pode ser justamente a
+ * poe a resposta direto na fila da pergunta — nunca passa pela {@code ponte-edt}, que pode ser justamente a
  * thread esperando (dialogo aberto de dentro de um clique). Puro: nao toca no Forge.
  *
  * <p>Regras: resposta com {@code seq} que nao esta aberto e ignorada (fica no stderr);
@@ -34,6 +34,9 @@ import java.util.function.Consumer;
 public final class Perguntas {
     /** De quanto em quanto tempo quem espera confere se a pergunta perdeu o sentido (fim de jogo). */
     static final long INTERVALO_DE_CONFERENCIA_MS = 100;
+
+    /** Vai para a fila para acordar quem espera sem resposta: conceder, EOF ou fim de jogo. */
+    private static final Optional<Comando> SEM_RESPOSTA = Optional.empty();
 
     public enum Forma { INDICE, ATAQUE, BLOQUEIO, DIVISAO, ORDEM }
 
@@ -68,7 +71,7 @@ public final class Perguntas {
         final Aberta a = new Aberta(seq, jogador, tipo, opcoes, padrao, extras);
         abertas.put(seq, a);
         if (encerradas) {
-            a.futuro.complete(null); // ninguem mais responde: nao adianta perguntar
+            a.respostas.offer(SEM_RESPOSTA); // ninguem mais responde: nao adianta perguntar
         } else {
             saida.accept(new Quadro.Ask(seq, jogador, prompt, tipo, opcoes, prazoMs, padrao, min, max));
         }
@@ -87,7 +90,7 @@ public final class Perguntas {
         final Aberta a = new Aberta(seq, jogador, TIPO_DIVISAO_DE_DANO, opcoes, padrao, new Forma[0]);
         abertas.put(seq, a);
         if (encerradas) {
-            a.futuro.complete(null);
+            a.respostas.offer(SEM_RESPOSTA);
         } else {
             saida.accept(new Quadro.AskDano(seq, jogador, prompt, TIPO_DIVISAO_DE_DANO, opcoes, prazoMs, padrao, divisao));
         }
@@ -106,7 +109,7 @@ public final class Perguntas {
         final Aberta a = new Aberta(seq, jogador, tipo, opcoes, padrao, extras);
         abertas.put(seq, a);
         if (encerradas) {
-            a.futuro.complete(null);
+            a.respostas.offer(SEM_RESPOSTA);
         } else {
             saida.accept(quadroComDetalhe(seq, jogador, prompt, tipo, opcoes, padrao, detalhe));
         }
@@ -163,7 +166,7 @@ public final class Perguntas {
             saida.accept(new Quadro.Rejeitada(seq, "esta pergunta não é de ordenar"));
             return;
         }
-        a.futuro.complete(c);
+        a.respostas.offer(Optional.of(c));
     }
 
     /**
@@ -173,7 +176,7 @@ public final class Perguntas {
     public void encerrar() {
         encerradas = true;
         for (Aberta a : abertas.values()) {
-            a.futuro.complete(null);
+            a.respostas.offer(SEM_RESPOSTA);
         }
     }
 
@@ -194,7 +197,12 @@ public final class Perguntas {
         final int padrao;
         private final Forma[] extras;
         private final long prazoFinal;
-        private volatile CompletableFuture<Comando> futuro = new CompletableFuture<>();
+        /*
+         * Fila e nao um future unico: com future, a resposta que chegava entre esperar() devolver
+         * a anterior e rejeitar() trocar o future batia num future ja completado e sumia, e a
+         * pergunta ficava aberta sem ninguem na mesa ate o prazo.
+         */
+        private final BlockingQueue<Optional<Comando>> respostas = new LinkedBlockingQueue<>();
         private volatile boolean estourou;
 
         private Aberta(long seq, int jogador, String tipo, List<Opcao> opcoes, int padrao, Forma[] extras) {
@@ -252,22 +260,20 @@ public final class Perguntas {
                             + (o == null ? "nada" : o.label()) + ".");
                     return new Comando.Resposta(seq, o == null ? 0 : o.index());
                 }
-                try {
-                    return futuro.get(Math.min(resta, INTERVALO_DE_CONFERENCIA_MS), TimeUnit.MILLISECONDS);
-                } catch (TimeoutException e) {
-                    // confere desistir/encerradas e o prazo na proxima volta
-                } catch (ExecutionException e) {
-                    throw new IllegalStateException("future de resposta falhou", e);
+                final Optional<Comando> r = respostas.poll(Math.min(resta, INTERVALO_DE_CONFERENCIA_MS), TimeUnit.MILLISECONDS);
+                if (r != null) {
+                    return r.orElse(null);
                 }
+                // nada chegou: confere desistir/encerradas e o prazo na proxima volta
             }
         }
 
-        /** Recusa a resposta recebida e mantem a pergunta aberta, com o mesmo seq e o mesmo prazo. */
+        /**
+         * Recusa a resposta recebida e mantem a pergunta aberta, com o mesmo seq e o mesmo prazo.
+         * Nao mexe na fila: uma resposta que chegou enquanto a recusada era validada continua
+         * nela e e a proxima que {@link #esperar} devolve.
+         */
         public void rejeitar(String motivo) {
-            futuro = new CompletableFuture<>();
-            if (encerradas) {
-                futuro.complete(null);
-            }
             saida.accept(new Quadro.Rejeitada(seq, motivo));
         }
 
