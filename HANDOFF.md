@@ -6,78 +6,70 @@
 
 ---
 
-## Sessão 03-04/12/2026 — varredura e consertos autônomos (LEIA ESTA PRIMEIRO)
+## Sessão 03-04/12/2026 — varredura, consertos, editor novo e app autossuficiente (LEIA ESTA PRIMEIRO)
 
 ### Objetivo
-O usuário pediu para procurar bugs, efeitos faltando e otimização com sub-agentes em paralelo, com foco na demora para abrir a mesa e carregar cartas. Depois deixou o resto comigo ("a partir de agora é com você"). Combinado na conversa: posso corrigir, fazer commit e instalar no PC dele. Mandar código para o GitHub (repo público) e publicar versão ficam esperando o ok dele.
+Com sub-agentes em paralelo: bugs, efeitos faltando e otimização. Depois vieram os pedidos de 04/12, que vêm com prints:
+1. ícone;
+2. tirar "jogável/sem regras";
+3. cartas novas ao abrir;
+4. editor novo;
+5. clique direito;
+6. aura da carta conjurável;
+7. cartas fora do padrão;
+8. +1/+1;
+9. retrato do comandante;
+10. defensor do ataque em outra cor.
+
+Por último, o app autossuficiente: Forge e Java no instalador, e a checagem de cartas novas ao abrir.
 
 ### Estado atual
-- **Branch `jogabilidade-forge` @ `7509d03`**, com as 3 levas juntadas. O GitHub está só até `4298d70` (v0.2.2).
-- **Publicado:** v0.2.2. O updater funcionou: a 0.2.1 instalada atualizou sozinha.
-- **Instalada no PC:** 0.2.3, com as levas 1 e 2. Instalador da 0.2.4, com a leva 3, em `web/src-tauri/target/release/bundle/nsis/`.
-- **Leva 1** (workflow `wf_fc723355-999`, 18 commits):
-  - pergunta do mulligan sem esperar a animação;
-  - imagens: duas faces, uma por carta, pré-carga;
-  - aviso "carregando o Forge";
-  - assento local vindo do lobby;
-  - auto yields;
-  - corrida na importação do editor;
-  - pool SQLite;
-  - fim de partida que sumia;
-  - campo erro do Laboratório;
-  - voltas do resumo;
-  - recusa do Forge vira notice;
-  - resposta perdida;
-  - convocar e improvisar.
-- **Leva 2** (`wf_8e229c5c-1f5`):
-  - JVM reserva do Forge (`forge/reserva.rs`), montada no `GET /api/engines` do lobby;
-  - lookup pela face de trás, com layout;
-  - busca nas listas longas do prompt;
-  - botões de modos da mesma carta;
-  - comandante, imposto e selos de Monarca, Iniciativa e emblemas;
-  - marca de dono diferente do controlador.
-- **Leva 3** (`wf_f122f48f-6d3`, 25 commits, um dono só, ponte -> Rust -> web):
-  - teste da reserva;
-  - lossRound do Laboratório;
-  - fase e maldição;
-  - duas faces, transformada e face real virada para baixo;
-  - contadores de jogador, exiledWith e escolhas;
-  - cartas fora da mesa nas perguntas (tutor, reveal, DelayedReveal);
-  - alvos da cadeia de subinstâncias;
-  - pilhas do Fact or Fiction;
-  - X numa pergunta só;
-  - Serum Powder.
-  - **Faltou:** o aviso de ordem dos efeitos de substituição.
-- **Medição no app 0.2.3, clique em "Iniciar mesa de 4" até a primeira pergunta:**
-  - com uns 15 s no lobby: 1,6 / 1,9 / 2,8 s (antes: mediana de 24 s);
-  - clicando 3 s depois de abrir o Duelo: 7,4 / 8,4 s;
-  - 1 caso fora da curva de 25,6 s com a reserva pronta e a máquina compilando ao mesmo tempo, sem erro no log. Observar.
+- **Branch `jogabilidade-forge` @ `d7b5010`** (v0.2.5, instalada no PC do usuário em 04/12 por volta das 13:50, não publicada). O GitHub está em `3a1dd60` (v0.2.4, publicada em 04/12 com o ok do usuário).
+- **0.2.5 traz os itens 1, 2, 4 a 10:**
+  - ícone 1A;
+  - editor em mosaico por tipo, abas Análise/EDHREC/Carta e Expandir;
+  - aura;
+  - selos de marcador, P/T e escolha;
+  - imagem do verso das cartas de duas faces e reserva no padrão;
+  - menu de informação no clique direito;
+  - retrato do comandante;
+  - defensor em laranja.
+- **Item 8 (+1/+1):** a ponte está certa (roteiro `roteiros/metallic-mimic.jsonl`). O Mimic só dá o marcador a quem entra depois dele.
+- **Pendência visual da 0.2.5:** os 5 filtros de cor do catálogo do editor ficaram em coluna em vez de linha. Corrigir.
+- **Em andamento:** workflow `wf_61534159-315` ("mtgpro-autossuficiente"), plano em `scratchpad/plano-autossuficiente.md`:
+  - trilha Java em `C:\dev\jm-ponte`: res mínima e paridade do zip, depois `--validar` com `--fumaca`;
+  - trilha Rust em `C:\dev\jm-mesa`: java do pacote e ambientes, depois GitHub, orquestrador e Scryfall com `/api/cartas-novas`;
+  - trilha instalador em `C:\dev\jm-editor`: jlink do Temurin 17 e `forge-res` no `tauri.conf`.
+- **Decisões do usuário (gravadas no gbrain):**
+  - ativa na próxima abertura;
+  - zip único (instalador de cerca de 96 MB);
+  - com a partida de fumaça.
+- **Limpeza de disco feita em 04/12:** de 2,4 para 23 GB livres. Os worktrees `.claude/worktrees` foram apagados, menos `agent-ad591…` e os 3 `wf_68b49cca`, que têm trabalho não juntado.
+- **Worktrees vivos com junction em `web\node_modules`:** `C:\dev\jm-editor`, `jm-mesa`, `jm-ponte`. **ANTES de apagar uma delas**, remova a junction com `cmd /c rmdir <pasta>\web\node_modules`.
 
 ### Próximos passos
-1. Instalar a 0.2.4 e fazer o smoke no app: porta 9222, `scratchpad/perf-medicao/ciclo-mesa.sh` e `cdp.js`.
-2. Com o ok do usuário: `git push origin jogabilidade-forge`, depois `node scripts/publicar-versao.cjs --rascunho --sem-jar --notas <notas>` e `--publicar`.
-3. **Decisão do usuário pendente:** limitar a fila de animação no meio da partida (os turnos dos oponentes animam em 1x).
-4. **Teste quebrado que já existia:** `cargo test -p mtg-core --test interactions_annihilator`. Uma carta deixou de ser `playable = 1` no `data/catalog.db` depois da atualização do catálogo de 02/12. É do motor próprio, que está pausado.
+1. Quando o workflow voltar: rodar as suítes (web, `cargo test -p mtg-server -p mtg-db` e o crate do desktop, `mvn package`) e juntar as 3 branches `pedidos/*`.
+2. Etapa web: aviso de cartas novas no Menu e selo "esperando atualização do app" no editor (passo 8 do plano), mais o conserto dos filtros de cor.
+3. Teste de ponta a ponta (passo 9): instalar num perfil limpo, sem Java e sem clone, abrir offline, depois com o upstream falso, e jogar uma carta nova.
+4. Build 0.2.6, instalar no PC do usuário e publicar com o ok dele (o envio ao GitHub público também precisa do ok).
 5. **Sobra:**
    - aviso de ordem dos efeitos de substituição;
    - dia/noite, cópia, mutate e o Anel;
-   - cardsfolder em zip (~1,7 s a menos na subida, mas o zip ficou com 10 cartas a menos: investigar);
-   - V6 (porta aleatória perde os decks no app; precisa de instância única ou de outra origem);
-   - V16 (o quadro reenvia o GameView inteiro).
-6. **Não mexer:** `tools/forge-ponte/README.md` e `forge-patches/`, da IA das 6 cartas (E7). Toxic Deluge e Nesting Grounds foram editados só no clone do Forge, sem patch salvo.
+   - V6 (porta aleatória perde os decks);
+   - V16 (GameView inteiro por quadro);
+   - teste `interactions_annihilator` do motor próprio, quebrado pelo catálogo de 02/12;
+   - IA das 6 cartas (Toxic Deluge e Nesting Grounds sem patch salvo).
 
 ### Critério de pronto
-- **Suítes:**
-  - web `node --test --experimental-strip-types "src/**/*.test.ts"`: 925 de 925, com `tsc` 0;
-  - `cargo test -p mtg-server -p mtg-db -p mtg-core`: verde, menos o annihilator que já falhava;
-  - `cargo clippy -D warnings` 0;
-  - `mvn package`: 224 de 224.
-- **No app:** primeira pergunta em menos de 5 s depois de uns 10 s no lobby, carta de duas faces com imagem, e Whir of Invention deixa virar artefato.
+- Suítes verdes.
+- Num perfil limpo, sem Java e sem `%LOCALAPPDATA%\mtgpro\forge`, o app instalado sobe uma mesa de 4 no Forge.
+- Com o upstream falso, cartas novas aparecem na abertura seguinte com o aviso, e a carta inválida fica marcada.
+- Offline, nenhum erro aparece.
 
 ### Evidência
-- Logs das suítes: `scratchpad/suites-onda1.log`, `suites-onda2.log` e `suites-onda3.log`.
-- Medição: `scratchpad/perf-medicao/mesa-v023*.json` e `app-out.log` (linhas "leva a JVM reserva", `ate_ready_ms=0`, "primeira pergunta ... ms=1616").
-- Relatórios: `docs/varredura-2026-12-03.md`, `scratchpad/achados-varredura.json` e `achados-extras.json`.
+- Logs: `scratchpad/suites-*.log` e `build-0.2.*.log`.
+- Medição: `perf-medicao/` (mesa da 0.2.4 em 0,9 s até a 1ª pergunta com a reserva).
+- Prints: `scratchpad/print-*.png` e `app-0.2.5-editor.png`.
 
 ---
 
