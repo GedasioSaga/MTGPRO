@@ -23,6 +23,7 @@ import forge.player.PlayerControllerHuman;
 import forge.trackable.TrackableCollection;
 import forge.util.FSerializableFunction;
 import forge.util.ITriggerEvent;
+import mtgpro.ponte.modelo.CartaVisao;
 import mtgpro.ponte.modelo.DivisaoDeDano;
 import mtgpro.ponte.modelo.Opcao;
 
@@ -406,15 +407,18 @@ public final class GuiPonte extends AbstractGuiGame {
      * do Forge (en-US) passa por {@link Textos#traduzir}: linha conhecida sai em portugues.
      */
     private int perguntar(String texto, String tipo, List<Opcao> opcoes, int padrao, boolean[] estourou) {
-        return perguntar(texto, tipo, opcoes, padrao, estourou, null, null);
+        return perguntar(texto, tipo, opcoes, padrao, estourou, null, null, List.of());
     }
 
-    /** Como o de cima, com a faixa do {@code pickMany} ({@code min}/{@code max} do {@code ask}). */
+    /**
+     * Como o de cima, com a faixa do {@code pickMany} ({@code min}/{@code max} do {@code ask}) e as
+     * cartas fora da mesa que as opcoes tocam ({@code cards} do {@code ask}).
+     */
     private int perguntar(String texto, String tipo, List<Opcao> opcoes, int padrao, boolean[] estourou,
-                          Integer min, Integer max) {
+                          Integer min, Integer max, List<CartaVisao> cartas) {
         antesDePerguntar.run();
         final Perguntas.Aberta a = perguntas.abrirComFaixa(assento, Textos.traduzir(texto), tipo, opcoes, padrao,
-                min, max);
+                min, max, cartas);
         try {
             final Comando r = a.esperar(this::acabou);
             if (r instanceof Comando.Resposta resp) {
@@ -470,11 +474,20 @@ public final class GuiPonte extends AbstractGuiGame {
 
     /** Escolher 1 (secao 6.3). Devolve o indice em {@code itens}, ou -1 para "Nenhum". */
     <T> int escolherUm(String texto, List<T> itens, Function<T, String> rotulo, boolean opcional, int padrao) {
-        if (itens.isEmpty()) {
-            return -1;
-        }
-        if (itens.size() == 1 && !opcional) {
-            return 0; // nao ha escolha de verdade
+        return escolherUm(texto, itens, rotulo, opcional, padrao, List.of());
+    }
+
+    /**
+     * Como o de cima, com as cartas olhadas de uma revelacao adiada ({@code DelayedReveal}): vao no
+     * {@code cards} da pergunta junto das opcoes; sem pergunta de verdade, viram o aviso de revelar.
+     */
+    <T> int escolherUm(String texto, List<T> itens, Function<T, String> rotulo, boolean opcional, int padrao,
+                       List<CardView> olhadas) {
+        if (itens.isEmpty() || itens.size() == 1 && !opcional) {
+            if (!olhadas.isEmpty()) {
+                ricas.revelar(texto, olhadas);
+            }
+            return itens.isEmpty() ? -1 : 0; // nao ha escolha de verdade
         }
         final List<Opcao> opcoes = new ArrayList<>();
         for (int i = 0; i < itens.size(); i++) {
@@ -486,7 +499,7 @@ public final class GuiPonte extends AbstractGuiGame {
             p = itens.size(); // opcional = nao
         }
         cobertura.traduziu("escolherUm");
-        final int i = perguntar(texto, "pickOne", opcoes, p, null);
+        final int i = perguntar(texto, "pickOne", opcoes, p, null, null, null, ricas.cartasForaDaMesa(itens, olhadas));
         return i >= itens.size() ? -1 : i;
     }
 
@@ -496,12 +509,22 @@ public final class GuiPonte extends AbstractGuiGame {
      * completa ate o minimo com os primeiros itens e conclui.
      */
     <T> List<T> escolherVarios(String texto, List<T> itens, int min, int max, Function<T, String> rotulo) {
+        return escolherVarios(texto, itens, min, max, rotulo, List.of());
+    }
+
+    /** Como o de cima, com as cartas olhadas de uma revelacao adiada (ver {@link #escolherUm}). */
+    <T> List<T> escolherVarios(String texto, List<T> itens, int min, int max, Function<T, String> rotulo,
+                               List<CardView> olhadas) {
         final int teto = max < 0 ? itens.size() : Math.min(max, itens.size());
         final int piso = Math.max(0, Math.min(min, teto));
         if (piso == itens.size()) {
+            if (!olhadas.isEmpty()) {
+                ricas.revelar(texto, olhadas);
+            }
             return new ArrayList<>(itens); // todos obrigatorios
         }
         cobertura.traduziu("escolherVarios");
+        final List<CartaVisao> foraDaMesa = ricas.cartasForaDaMesa(itens, olhadas);
         final List<T> escolhidos = new ArrayList<>();
         while (!acabou()) {
             if (escolhidos.size() == teto && teto > 0 && piso == teto) {
@@ -529,7 +552,8 @@ public final class GuiPonte extends AbstractGuiGame {
             }
             final boolean[] estourou = {false};
             // A faixa efetiva (piso/teto ja cortados pelo numero de itens): o "de N" da mesa.
-            final int i = perguntar(texto, "pickMany", opcoes, concluir >= 0 ? concluir : 0, estourou, piso, teto);
+            final int i = perguntar(texto, "pickMany", opcoes, concluir >= 0 ? concluir : 0, estourou, piso, teto,
+                    foraDaMesa);
             if (estourou[0]) {
                 return completar(escolhidos, itens, piso);
             }
@@ -574,21 +598,11 @@ public final class GuiPonte extends AbstractGuiGame {
     }
 
     /**
-     * Revelar/olhar (secao 6.3, Fase 3 "Parcial"): na Fase 2 vira {@code notice} com os nomes,
-     * sem bloquear a partida — a mesa ve as cartas reveladas pelo log.
+     * Revelar/olhar (secao 6.3): vira {@code notice}, sem bloquear a partida, com as cartas
+     * reveladas inteiras para a mesa mostrar ({@link PerguntasRicas#revelar}).
      */
     private <T> void revelar(String message, List<T> itens) {
-        final List<String> nomes = new ArrayList<>();
-        for (T t : itens) {
-            final String rotulo = rotuloDe(t);
-            // Cabecalho de secao do baralho ("=== Main Deck ===") nao e carta: no aviso da IA
-            // sobre o baralho de um bot ele vinha no meio dos nomes.
-            if (!rotulo.startsWith("===")) {
-                nomes.add(rotulo);
-            }
-        }
-        cobertura.traduziu("revelar->notice");
-        avisar(Textos.traduzir(message).replace('\n', ' ') + ": " + String.join(", ", nomes));
+        ricas.revelar(message, itens);
     }
 
     @Override
@@ -758,14 +772,26 @@ public final class GuiPonte extends AbstractGuiGame {
     public GameEntityView chooseSingleEntityForEffect(final String title, final List<? extends GameEntityView> optionList,
                                                       final DelayedReveal delayedReveal, final boolean isOptional) {
         final List<GameEntityView> itens = new ArrayList<>(optionList);
-        final int i = escolherUm(title, itens, null, isOptional, 0);
+        final int i = escolherUm(title, itens, null, isOptional, 0, olhadas(delayedReveal));
         return i < 0 ? null : itens.get(i);
     }
 
     @Override
     public List<GameEntityView> chooseEntitiesForEffect(final String title, final List<? extends GameEntityView> optionList,
                                                         final int min, final int max, final DelayedReveal delayedReveal) {
-        return escolherVarios(title, new ArrayList<GameEntityView>(optionList), min, max, null);
+        return escolherVarios(title, new ArrayList<GameEntityView>(optionList), min, max, null, olhadas(delayedReveal));
+    }
+
+    /**
+     * As cartas da revelacao adiada. O Forge de mesa as revela antes de escolher
+     * ({@code CMatchUI.chooseSingleEntityForEffect}); jogada fora, o Commune with Nature so mostrava
+     * as criaturas e as outras cartas olhadas sumiam sem ninguem ver.
+     */
+    private static List<CardView> olhadas(DelayedReveal revelacao) {
+        if (revelacao == null || revelacao.getCards() == null) {
+            return List.of();
+        }
+        return new ArrayList<>(revelacao.getCards());
     }
 
     /**

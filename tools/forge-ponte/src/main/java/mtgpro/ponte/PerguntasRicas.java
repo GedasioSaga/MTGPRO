@@ -5,6 +5,7 @@ import forge.game.card.CardView;
 import forge.game.player.PlayerView;
 import forge.game.replacement.ReplacementEffectView;
 import forge.game.spellability.SpellAbilityView;
+import forge.game.zone.ZoneType;
 import forge.util.Localizer;
 import mtgpro.ponte.modelo.CartaVisao;
 import mtgpro.ponte.modelo.Divisao;
@@ -316,6 +317,86 @@ final class PerguntasRicas {
         final PlayerView eu = humano.get();
         final boolean visivel = eu != null && c.canBeShownTo(eu) && c.canFaceDownBeShownTo(eu);
         return tradutor.carta(c, visivel, Tradutor.Combate.VAZIO);
+    }
+
+    // -----------------------------------------------------------------------
+    // Cartas fora da mesa: tutor, revelacao, revelacao adiada
+    // -----------------------------------------------------------------------
+
+    /**
+     * As cartas que uma escolha mostra e o {@code view} nao desenha para o humano: grimorio
+     * (Demonic Tutor), mao de outro jogador (no {@code view} ela vai redigida), exilio virado.
+     * Inteiras, para a mesa mostrar a carta e nao um botao com o nome. As olhadas da revelacao
+     * adiada ({@code extras}: Commune with Nature mostra as cinco, so as criaturas sao opcao)
+     * entram depois das opcoes, sem repetir.
+     */
+    List<CartaVisao> cartasForaDaMesa(List<?> itens, Iterable<? extends CardView> extras) {
+        final Map<Integer, CartaVisao> out = new LinkedHashMap<>();
+        for (Object o : itens) {
+            if (o instanceof CardView cv) {
+                juntarSeFora(cv, out);
+            }
+        }
+        if (extras != null) {
+            for (CardView cv : extras) {
+                juntarSeFora(cv, out);
+            }
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private void juntarSeFora(CardView c, Map<Integer, CartaVisao> out) {
+        if (c == null || out.containsKey(c.getId()) || !foraDaMesa(c)) {
+            return;
+        }
+        final CartaVisao v = visao(c);
+        if (v != null) {
+            out.put(c.getId(), v);
+        }
+    }
+
+    private boolean foraDaMesa(CardView c) {
+        final ZoneType z = c.getZone();
+        if (z == null) {
+            return false;
+        }
+        switch (z) {
+            case Library:
+                return true;
+            case Hand:
+                final PlayerView eu = humano.get();
+                return eu == null || !eu.equals(c.getController());
+            case Exile:
+                return c.isFaceDown();
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Revelar/olhar ({@code getChoices} com faixa -1/-1): vira {@code notice}, sem bloquear a
+     * partida, com os nomes no texto e as cartas inteiras em {@code cards} para a mesa mostrar.
+     * O Forge ja deu a vista ao humano ({@code tempShowCards}), entao elas saem abertas.
+     */
+    <T> void revelar(String message, List<T> itens) {
+        final List<String> nomes = new ArrayList<>();
+        final List<CartaVisao> cartas = new ArrayList<>();
+        for (T t : itens) {
+            final String rotulo = rotuloDe(t);
+            // Cabecalho de secao do baralho ("=== Main Deck ===") nao e carta: no aviso da IA
+            // sobre o baralho de um bot ele vinha no meio dos nomes.
+            if (!rotulo.startsWith("===")) {
+                nomes.add(rotulo);
+            }
+            if (t instanceof CardView cv) {
+                final CartaVisao v = visao(cv);
+                if (v != null) {
+                    cartas.add(v);
+                }
+            }
+        }
+        cobertura.traduziu("revelar->notice");
+        perguntas.avisar(assento, Textos.traduzir(message).replace('\n', ' ') + ": " + String.join(", ", nomes), cartas);
     }
 
     private static CardView cartaDe(Object o) {

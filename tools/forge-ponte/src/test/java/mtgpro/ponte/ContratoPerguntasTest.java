@@ -4,6 +4,9 @@ import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import forge.game.card.CardView;
+import forge.game.zone.ZoneType;
+import mtgpro.ponte.modelo.CartaVisao;
 import mtgpro.ponte.modelo.Defensor;
 import mtgpro.ponte.modelo.Opcao;
 import mtgpro.ponte.modelo.Par;
@@ -49,6 +52,13 @@ public class ContratoPerguntasTest {
 
     private static Opcao o(int i, String rotulo) {
         return Opcao.simples(i, rotulo);
+    }
+
+    /** Carta do grimorio como a ponte manda no {@code cards} (Tradutor e views de verdade). */
+    private static CartaVisao cartaDoGrimorio(int id, String nome, String custo, String tipo) {
+        final Fabrica f = new Fabrica();
+        final CardView c = f.carta(id, nome, f.p0, ZoneType.Library, custo, tipo, 0, null, null);
+        return new Tradutor(f.assentos(), Observador.jogador(0)).carta(c, true, Tradutor.Combate.VAZIO);
     }
 
     @DataProvider
@@ -130,6 +140,15 @@ public class ContratoPerguntasTest {
                     o(2, "Island", List.of(59L), List.of())), PRAZO, 0)},
             {"quadro-rejected.json", new Quadro.Rejeitada(18, "Raging Goblin não pode atacar Forge IA (Verde)")},
             {"quadro-notice.json", new Quadro.Aviso(0, "O prazo de resposta acabou; a ponte escolheu sozinha: Passar.")},
+            // Cartas fora do view (EF-CARTAS-FORA-DA-MESA): o grimorio do tutor e a revelacao.
+            {"quadro-ask-grimorio.json", new Quadro.Ask(31, 0, "Procure uma carta no seu grimório", "pickOne", List.of(
+                    o(0, "Sol Ring", List.of(60L), List.of()),
+                    o(1, "Command Tower", List.of(61L), List.of()),
+                    o(2, "Nenhum")), PRAZO, 2, null, null,
+                    List.of(cartaDoGrimorio(60, "Sol Ring", "1", "Artifact"),
+                            cartaDoGrimorio(61, "Command Tower", "", "Land")))},
+            {"quadro-notice-revelar.json", new Quadro.Aviso(0, "Dark Confidant revela: Lightning Bolt",
+                    List.of(cartaDoGrimorio(62, "Lightning Bolt", "R", "Instant")))},
             {"quadro-error-cartas.json", new Quadro.ErroDeBaralho(
                     "o Forge não conhece 2 carta(s): Cartao Que Nao Existe, Raio Falso",
                     List.of("Cartao Que Nao Existe", "Raio Falso"))},

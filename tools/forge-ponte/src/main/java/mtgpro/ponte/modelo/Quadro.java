@@ -73,9 +73,14 @@ public final class Quadro {
      * <p>{@code min}/{@code max}: so no {@code pickMany}, quantos itens a resposta pode ter
      * (a mesa mostra "Escolhidas X de N"). {@code null} quando a ponte nao sabe a faixa, e ai o
      * campo nem sai no JSON ({@link mtgpro.ponte.Json}): as perguntas de sempre nao mudam.
+     *
+     * <p>{@code cards}: as cartas que as opcoes tocam e o {@code view} nao tem (grimorio do
+     * tutor, mao do oponente mostrada, as olhadas de uma revelacao adiada), inteiras, para a mesa
+     * desenhar a carta e nao so o nome. Vazio nao sai no JSON.
      */
     public record Ask(String type, long seq, int player, String prompt, String kind,
-                      List<Opcao> options, long timeoutMs, int defaultIndex, Integer min, Integer max)
+                      List<Opcao> options, long timeoutMs, int defaultIndex, Integer min, Integer max,
+                      List<CartaVisao> cards)
             implements Pergunta {
         public Ask(long seq, int player, String prompt, String kind, List<Opcao> options,
                    long timeoutMs, int defaultIndex) {
@@ -84,7 +89,13 @@ public final class Quadro {
 
         public Ask(long seq, int player, String prompt, String kind, List<Opcao> options,
                    long timeoutMs, int defaultIndex, Integer min, Integer max) {
-            this("ask", seq, player, prompt, kind, List.copyOf(options), timeoutMs, defaultIndex, min, max);
+            this(seq, player, prompt, kind, options, timeoutMs, defaultIndex, min, max, List.of());
+        }
+
+        public Ask(long seq, int player, String prompt, String kind, List<Opcao> options,
+                   long timeoutMs, int defaultIndex, Integer min, Integer max, List<CartaVisao> cards) {
+            this("ask", seq, player, prompt, kind, List.copyOf(options), timeoutMs, defaultIndex, min, max,
+                    List.copyOf(cards));
         }
     }
 
@@ -158,10 +169,19 @@ public final class Quadro {
         }
     }
 
-    /** Aviso sem pergunta ({@code ServerFrame::Notice}): prazo estourado, primitiva sem traducao. */
-    public record Aviso(String type, int player, String message) {
+    /**
+     * Aviso sem pergunta ({@code ServerFrame::Notice}): prazo estourado, primitiva sem traducao,
+     * revelacao. {@code cards}: as cartas reveladas ou
+     * olhadas (Dark Confidant, Telepathy), inteiras, para a mesa mostrar e nao so listar nomes.
+     * Vazio nao sai no JSON.
+     */
+    public record Aviso(String type, int player, String message, List<CartaVisao> cards) {
         public Aviso(int player, String message) {
-            this("notice", player, message);
+            this(player, message, List.of());
+        }
+
+        public Aviso(int player, String message, List<CartaVisao> cards) {
+            this("notice", player, message, List.copyOf(cards));
         }
     }
 }

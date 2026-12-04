@@ -1,5 +1,6 @@
 package mtgpro.ponte;
 
+import mtgpro.ponte.modelo.CartaVisao;
 import mtgpro.ponte.modelo.Divisao;
 import mtgpro.ponte.modelo.DivisaoDeDano;
 import mtgpro.ponte.modelo.Opcao;
@@ -67,13 +68,22 @@ public final class Perguntas {
      */
     public Aberta abrirComFaixa(int jogador, String prompt, String tipo, List<Opcao> opcoes, int padrao,
                                 Integer min, Integer max, Forma... extras) {
+        return abrirComFaixa(jogador, prompt, tipo, opcoes, padrao, min, max, List.of(), extras);
+    }
+
+    /**
+     * Como o de cima, com as cartas que as opcoes tocam e o {@code view} nao tem (o {@code cards}
+     * do {@code ask}): a mesa desenha a carta do grimorio, e nao so o nome dela.
+     */
+    public Aberta abrirComFaixa(int jogador, String prompt, String tipo, List<Opcao> opcoes, int padrao,
+                                Integer min, Integer max, List<CartaVisao> cartas, Forma... extras) {
         final long seq = seqs.incrementAndGet();
         final Aberta a = new Aberta(seq, jogador, tipo, opcoes, padrao, extras);
         abertas.put(seq, a);
         if (encerradas) {
             a.respostas.offer(SEM_RESPOSTA); // ninguem mais responde: nao adianta perguntar
         } else {
-            saida.accept(new Quadro.Ask(seq, jogador, prompt, tipo, opcoes, prazoMs, padrao, min, max));
+            saida.accept(new Quadro.Ask(seq, jogador, prompt, tipo, opcoes, prazoMs, padrao, min, max, cartas));
         }
         return a;
     }
@@ -135,6 +145,11 @@ public final class Perguntas {
 
     public void avisar(int jogador, String mensagem) {
         saida.accept(new Quadro.Aviso(jogador, mensagem));
+    }
+
+    /** Aviso com as cartas reveladas ou olhadas, para a mesa mostrar. */
+    public void avisar(int jogador, String mensagem, List<CartaVisao> cartas) {
+        saida.accept(new Quadro.Aviso(jogador, mensagem, cartas));
     }
 
     /** Chamado pela leitora do stdin. Nunca bloqueia. */

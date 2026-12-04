@@ -74,8 +74,12 @@ public final class Json {
                     campoACampo(p, ctx, (nome, v) -> "unavailable".equals(nome) && ((List<?>) v).isEmpty()))
             // Ask: "min"/"max" so quando a ponte sabe a faixa do pickMany. Com serializeNulls, toda
             // pergunta de sempre ganharia dois null no fio e nos fixtures.
+            // "cards" (cartas fora do view) so quando ha alguma, pelo mesmo motivo.
             .registerTypeAdapter(Quadro.Ask.class, (JsonSerializer<Quadro.Ask>) (a, t, ctx) ->
-                    campoACampo(a, ctx, (nome, v) -> v == null && ("min".equals(nome) || "max".equals(nome))))
+                    campoACampo(a, ctx, (nome, v) -> v == null && ("min".equals(nome) || "max".equals(nome))
+                            || "cards".equals(nome) && ((List<?>) v).isEmpty()))
+            .registerTypeAdapter(Quadro.Aviso.class, (JsonSerializer<Quadro.Aviso>) (a, t, ctx) ->
+                    campoACampo(a, ctx, (nome, v) -> "cards".equals(nome) && ((List<?>) v).isEmpty()))
             // Done: "summary" so quando a partida tem resumo; os done de sempre continuam iguais.
             .registerTypeAdapter(Quadro.Done.class, (JsonSerializer<Quadro.Done>) (d, t, ctx) ->
                     campoACampo(d, ctx, (nome, v) -> v == null && "summary".equals(nome)))
