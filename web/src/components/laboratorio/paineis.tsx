@@ -8,7 +8,7 @@ import type { CSSProperties, ReactElement, ReactNode } from 'react'
 import { Botao, PainelVidro, Pilula, Seletor, estiloCascata } from '../../design/moderno'
 import { useCardArtUrl } from '../card/artLookup'
 import type { EfeitoCedo, EstatisticaDeCarta, Estatisticas, OponenteDaMesa, Veredito } from './estatisticas'
-import { TURNO_CEDO, VEREDITOS, gruposDeCartas, meiaFaixaCom, melhorEPiorMao, piorOponente, wilson } from './estatisticas'
+import { MINIMO_POR_LADO, TURNO_CEDO, VEREDITOS, gruposDeCartas, meiaFaixaCom, melhorEPiorMao, piorOponente, wilson } from './estatisticas'
 import type { RodadaGuardada, VersaoGuardada } from './historicoLab'
 import { totaisDaVersao } from './historicoLab'
 import type { Vaga } from './rodadaNaTela'
@@ -772,7 +772,7 @@ export function PainelDasCartas({ s, cascata }: { s: Estatisticas; cascata: numb
           <IconeCuidado />
           <span>
             {comTurno > 0
-              ? `Linhas apagadas estão sem sinal: a faixa provável do efeito passa pelo zero. O efeito conta ${comTurno} ${plural(comTurno, 'partida', 'partidas')}.`
+              ? `Linhas apagadas estão sem sinal: a faixa provável do efeito passa pelo zero, ou a carta tem menos de ${MINIMO_POR_LADO} partidas de um dos lados. O efeito conta ${comTurno} ${plural(comTurno, 'partida', 'partidas')}.`
               : 'Linhas apagadas estão sem sinal. O efeito cedo só aparece com partidas novas desta versão.'}
           </span>
         </p>

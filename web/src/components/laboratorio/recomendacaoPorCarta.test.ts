@@ -3,8 +3,10 @@ import { test } from 'node:test'
 
 import type { EfeitoCedo, EstatisticaDeCarta, PartidaResumida } from './estatisticas.ts'
 import {
+  MINIMO_POR_LADO,
   TURNO_CEDO,
   TURNO_DESCONHECIDO,
+  Z_DO_EFEITO,
   efeitoCedo,
   estatisticas,
   gruposDeCartas,
@@ -108,9 +110,21 @@ test('newcombe: trocar os lados inverte o sinal e as pontas; lado sem partida é
   // Taxas nos extremos não estouram a faixa: diferença fica dentro de -1 a 1.
   const extremo = newcombe(10, 10, 0, 10)
   assert.ok(extremo !== null && extremo.de > 0 && extremo.ate <= 1)
-  // efeitoCedo é o mesmo número, em pontos.
+  // efeitoCedo é a mesma diferença, em pontos, com a faixa mais rígida (z = 3):
+  // os 95% (5,24 a 33,39) passam a -2,67 a 39,67 e já não excluem o zero.
   const e = efeitoCedo(56, 70, 48, 80)
-  assert.ok(e !== null && perto(e.pp, 20, 1e-9) && perto(e.de, 5.24, 0.1) && perto(e.ate, 33.39, 0.1))
+  assert.ok(e !== null && perto(e.pp, 20, 1e-9) && perto(e.de, -2.67, 0.05) && perto(e.ate, 39.67, 0.05))
+})
+
+test('veredito do efeito exige faixa de z = 3 e ao menos 5 partidas em cada lado', () => {
+  assert.equal(Z_DO_EFEITO, 3)
+  // 4 de 4 com a carta cedo contra 2 de 10: diferença enorme, mas só 4 partidas de um lado.
+  const pouca = efeitoCedo(4, 4, 2, 10)
+  assert.equal(vereditoDaCarta({ iaNaoJoga: false, naMao: 4, usada: 4, efeito: pouca }), 'sem-sinal')
+  // 12 de 12 contra 10 de 60: amostra e faixa bastam.
+  const forte = efeitoCedo(12, 12, 10, 60)
+  assert.ok(forte !== null && forte.cedo >= MINIMO_POR_LADO && forte.de > 0)
+  assert.equal(vereditoDaCarta({ iaNaoJoga: false, naMao: 12, usada: 12, efeito: forte }), 'ajuda')
 })
 
 // ---------------------------------------------------------------------------

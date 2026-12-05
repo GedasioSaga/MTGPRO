@@ -289,6 +289,15 @@ export const TURNO_CEDO = 5
 export const VEZES_NA_MAO_PARA_PRESA = 4
 /** Uso (conjurada / vezes na mão) até aqui conta como "presa na mão". */
 export const USO_MAXIMO_DA_PRESA = 0.25
+/**
+ * z da faixa do efeito por carta: 3 (~99,7%), e não o 1,96 dos 95%. O
+ * Laboratório julga ~80 cartas de um baralho de uma vez; com 95%, umas 4
+ * delas sairiam "ajuda" ou "pesa" por puro acaso em toda rodada. Com 3,
+ * ~0,2 por baralho: o painel acerta mais e pede mais partidas para falar.
+ */
+export const Z_DO_EFEITO = 3
+/** Partidas mínimas em cada lado (com a carta cedo e sem) para o efeito virar veredito. */
+export const MINIMO_POR_LADO = 5
 /** Terrenos na mão inicial: de 0 a 7. */
 export const MAX_TERRENOS_NA_MAO = 7
 
@@ -415,14 +424,16 @@ export interface Estatisticas {
 export function vereditoDaCarta(c: Pick<EstatisticaDeCarta, 'iaNaoJoga' | 'naMao' | 'usada' | 'efeito'>): Veredito {
   if (c.iaNaoJoga) return 'ia-nao-joga'
   if (c.naMao >= VEZES_NA_MAO_PARA_PRESA && c.usada / c.naMao <= USO_MAXIMO_DA_PRESA) return 'presa'
-  if (c.efeito !== null && c.efeito.ate < 0) return 'pesa'
-  if (c.efeito !== null && c.efeito.de > 0) return 'ajuda'
+  const e = c.efeito
+  const amostra = e !== null && e.cedo >= MINIMO_POR_LADO && e.outras >= MINIMO_POR_LADO
+  if (amostra && e.ate < 0) return 'pesa'
+  if (amostra && e.de > 0) return 'ajuda'
   return 'sem-sinal'
 }
 
-/** O efeito em pontos, ou `null` sem partida de um dos lados. */
+/** O efeito em pontos, com a faixa de `Z_DO_EFEITO`, ou `null` sem partida de um dos lados. */
 export function efeitoCedo(vitoriasCedo: number, cedo: number, vitoriasOutras: number, outras: number): EfeitoCedo | null {
-  const dif = newcombe(vitoriasCedo, cedo, vitoriasOutras, outras)
+  const dif = newcombe(vitoriasCedo, cedo, vitoriasOutras, outras, Z_DO_EFEITO)
   if (dif === null) return null
   return { cedo, vitoriasCedo, outras, vitoriasOutras, pp: dif.d * 100, de: dif.de * 100, ate: dif.ate * 100 }
 }
