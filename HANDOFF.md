@@ -6,7 +6,44 @@
 
 ---
 
-## Sessão 05/12/2026: v0.2.6 publicada, Forge em PC sem Java (LEIA ESTA PRIMEIRO)
+## Sessão 05/12/2026, noite: 0.2.7 publicada + Laboratório confiável (LEIA ESTA PRIMEIRO)
+
+### Objetivo
+Pedido do usuário (goal): Laboratório com recomendações precisas, a IA do Forge jogando o melhor possível (medido, não suposto), as cartas funcionando e a configuração mais recomendada.
+
+### Estado atual
+- **v0.2.7 PUBLICADA** (`latest.json` = 0.2.7). Script que o Forge embutido não lê sai do lote (`a6c3a3d`), ★ de comandante pelo `canBeCommander` (`dfa5b8f`), versão nova refaz a checagem. No PC do usuário: ambiente `0.2.7-3a025af+6f28bbb` ativo, 368 cartas novas aceitas (Ni'Var, Unicomplex), 25 recusadas (Hela, `CardSplitType.Vengeance`; 24 cartas Star Trek com Assimilate).
+- **Commits na branch `jogabilidade-forge`, ainda sem versão:**
+  - `1b2d865` miniatura da carta na tabela do Laboratório (já trocada no `web-dist` instalado do usuário);
+  - `4a8aa55` o resumo da ponte traz `aiUnplayable` (cartas com `AI:RemoveDeck:All`, que o `AiController.java:1571` nunca joga) e `firstSeen` (turno próprio da 1ª compra; 0 = mão inicial). Jar novo em `tools/forge-ponte/target`, AINDA NÃO instalado no PC;
+  - `4710abe` log do app em arquivo, `%LOCALAPPDATA%\mtgpro\logs\mtgpro.log`;
+  - `e739010` aviso da JVM vai para o stderr (`-Xlog:disable -Xlog:all=warning:stderr -XX:+DisplayVMOutputToStderr`). Uma causa provada de "fora do contrato": com `-XX:ReservedCodeCacheSize=3m`, sem os flags caem 8 linhas não-JSON no stdout, com eles 0.
+- **Em andamento (agente designer-opus):** a tabela "Desempenho por carta" ganha faixa provável (Newcombe), "presa na mão", "IA não joga" e painel de recomendação em ordem de certeza. Pasta `web/src/components/laboratorio/`.
+- **Medições** (scratchpad `C:\Users\gedasio.filho\AppData\Local\Temp\claude\s\480819395099\scratchpad\lab\`, executor `labcli.mjs`, que usa o mesmo java/jar/ambiente do app):
+  - perfis de IA: `runs-perfis`, 240 partidas em quadrado latino; analisar com `node analisa-perfis.mjs runs-perfis`;
+  - fumaça por carta: `fum-sem.log`. Das 75 cartas `AI:RemoveDeck:All` dos 27 decks, sem a marca 47 passam a ser usadas e nenhuma dá exceção. Com a marca, o uso é 0;
+  - A/B das 41 cartas "seguras" (sem Doomsday, Pact of Negation, Food Chain, Krark-Clan Ironworks, Altar of Dementia): `runs-ab-orig` × `runs-ab-seguro`, 80 mesas pareadas, com o uso de cada carta e o alvo em `usosAlvo`.
+- Decks do usuário: `localStorage mtgpro.baralhos.v1`, lido pelo WebView2 com `--remote-debugging-port` (`scratchpad/cdp.mjs`). Cópia em `scratchpad/baralhos.json`.
+
+### Próximos passos
+1. Fechar as medições: escolher o perfil (só trocar o Default se a faixa do outro perfil ficar toda acima); decidir as cartas desbloqueadas por evidência (uso real sem alvo próprio, taxa de vitória do deck sem piora) e virar `forge-patches` (manifesto com `shaOriginal`).
+2. Revisar e verificar o commit do designer (tsc, suíte, build, olhar a tela).
+3. Instalar no PC do usuário: jar novo + `web-dist`. Pedir para rodar o Laboratório e ler `mtgpro.log` se aparecer "fora do contrato".
+4. 0.2.8 só com o OK do usuário.
+
+### Critério de pronto
+- `node analisa-perfis.mjs runs-perfis` com 240 válidas e a decisão do perfil escrita com a faixa.
+- A/B: 80 + 80 válidas, nenhum uso de carta desbloqueada com alvo próprio prejudicial sem explicação, e a taxa por deck no mundo desbloqueado sem queda fora da faixa.
+- Tela do Laboratório mostrando "IA não joga", "presa na mão" e a faixa, vista no navegador; `tsc`, suíte web e `cargo test` verdes.
+
+### Evidência
+- `latest.json` do GitHub: `version 0.2.7`. Doctor Doom (Ni'Var/Unicomplex) no `labcli`: `status=ok`, sem "não conhece".
+- `cargo test -p mtg-server --lib forge::fio`: 34 passed. `forge::processo`: 24 passed. `mvn package` da ponte: exit 0, e o resumo do teste sai com `aiUnplayable` e `firstSeen`.
+- Piloto de perfis: 8/8 válidas, 0 fora do contrato, 131 s em média por partida.
+
+---
+
+## Sessão 05/12/2026: v0.2.6 publicada, Forge em PC sem Java
 
 ### Objetivo
 Amigos do usuário viam "Motor do Forge indisponível: Java não encontrado". Causa: o instalador da 0.2.4/0.2.5 não levava Java nem os arquivos do Forge. Conserto: lançar a 0.2.6 (plano autossuficiente da sessão abaixo).
