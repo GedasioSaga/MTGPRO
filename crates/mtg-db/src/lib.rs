@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 use mtg_core::{CardDatabase, CardDef, CardType, Color, ColorSet, FaceSet, ManaSymbol, Rarity};
 use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension, ToSql};
 
+mod extra;
+pub use extra::{ExtraAplicado, SetExtra};
+
 /// Variável que aponta o arquivo do catálogo. `:memory:` roda sem tocar disco.
 pub const DB_PATH_ENV: &str = "MTG_DB_PATH";
 /// Caminho usado quando `MTG_DB_PATH` não está definida.
@@ -39,6 +42,9 @@ pub enum DbError {
     /// Paginação com número que não cabe no `INTEGER` do SQLite.
     #[error("valor fora da faixa: {0}")]
     ForaDaFaixa(String),
+    /// Caminho que o SQLite não recebe (fora de UTF-8).
+    #[error("caminho inválido para o SQLite: {0}")]
+    Caminho(String),
 }
 
 /// `usize` de paginação como o `INTEGER` (i64) do SQLite. Acima de `i64::MAX`

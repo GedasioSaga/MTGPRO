@@ -3,7 +3,8 @@
 //! Seção 4.3 do plano (`data/ponte-forge/plano-motor-forge.md`). Uma JVM por
 //! partida. O `Drop` de [`ProcessoForge`] mata o filho: nenhum caminho de
 //! saída deste módulo — erro, pânico na thread da partida, cliente que fecha
-//! a aba — deixa `java.exe` órfão rodando.
+//! a aba — deixa `java.exe` órfão rodando. E se o próprio servidor morrer
+//! sem `Drop`, o Job Object de [`prender_ao_processo_atual`] leva a JVM junto.
 //!
 //! Duas threads por processo, as duas bloqueantes e fora da runtime async:
 //! - **stdout**: cada linha vira [`QuadroPonte`] e vai por um canal. Linha que
@@ -26,10 +27,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::fio::{InfoReady, QuadroPonte};
+use crate::atualiza_cartas::ambiente::{assets_do_atual, PastasForge, ENV_FORGE_BASE_RES};
 
-/// Caminho do executável do Java. Sem ela: `JAVA_HOME`, o `PATH` e, por
-/// último, os JDK 17 das pastas de instalação padrão ([`PASTAS_DE_JDK`]).
+/// Caminho do executável do Java. Sem ela: o Java do instalador
+/// ([`ENV_JAVA_PACOTE`]), `JAVA_HOME`, o `PATH` e, por último, os JDK 17 das
+/// pastas de instalação padrão ([`PASTAS_DE_JDK`]).
 pub const ENV_JAVA: &str = "MTG_JAVA";
+/// O `java` que veio no instalador (`jre/` do app desktop). Quem define é o
+/// app, não o usuário: entra logo depois de [`ENV_JAVA`] e, ao contrário
+/// dela, não tira os outros candidatos — um `jre` do pacote que não roda não
+/// pode esconder o JDK 17 instalado na máquina.
+pub const ENV_JAVA_PACOTE: &str = "MTG_JAVA_PACOTE";
 /// Menor versão do Java em que o Forge roda.
 pub const JAVA_MINIMO: u32 = 17;
 /// Onde os instaladores do JDK costumam pôr o Java, dentro de `%ProgramFiles%`.
@@ -80,6 +88,9 @@ const TRECHO_CHARS: usize = 200;
 /// (`web/src-tauri`), que não tem console próprio para o `java.exe` herdar.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Classe de prioridade "abaixo do normal" do `CreateProcess`.
+#[cfg(windows)]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
 /// Por que o motor do Forge não pôde jogar. A mensagem vai para a tela
 /// (`ServerFrame::Error`), por isso em português e com a causa.
@@ -199,16 +210,18 @@ impl ConfigForge {
     /// `System.err` do JDK 17 escreve Cp1252 no Windows (Fase 0, seção 4); o
     /// stdout a ponte já abre em UTF-8 explícito. O perfil isolado do Forge
     /// vem do `forge.profile.properties` dentro de `--assets`, conferido em
-    /// [`validar_assets`] e de novo pela própria ponte.
+    /// [`validar_assets`] e de novo pela própria ponte. Jar e assets passam
+    /// por [`caminho_para_a_jvm`]; caminho dentro de `args_ponte` é de quem
+    /// chama. O `java.exe` vai longo: ver [`caminho_para_a_jvm`].
     pub fn comando(&self, args_ponte: &[String]) -> Command {
         let mut cmd = Command::new(&self.java);
         cmd.arg(format!("-Xmx{}m", self.heap_mb))
             .arg("-Djava.awt.headless=true")
             .arg("-Dsun.stderr.encoding=UTF-8")
             .arg("-jar")
-            .arg(&self.jar)
+            .arg(caminho_para_a_jvm(&self.jar))
             .arg("--assets")
-            .arg(&self.assets)
+            .arg(caminho_para_a_jvm(&self.assets))
             .args(args_ponte);
         cmd
     }
@@ -236,9 +249,10 @@ fn java_nao_encontrado() -> String {
 }
 
 /// Os `java` que existem, na ordem de preferência: `MTG_JAVA` (sozinho — quem
-/// escolheu, escolheu), `JAVA_HOME`, `PATH` e os `jdk-17*` de
-/// `%ProgramFiles%\Java` e `%ProgramFiles%\Eclipse Adoptium`, o mais novo
-/// primeiro. Nenhum: o motivo pronto para a tela.
+/// escolheu, escolheu), o do instalador (`MTG_JAVA_PACOTE`), `JAVA_HOME`,
+/// `PATH` e os `jdk-17*` de `%ProgramFiles%\Java` e
+/// `%ProgramFiles%\Eclipse Adoptium`, o mais novo primeiro. Nenhum: o motivo
+/// pronto para a tela.
 fn candidatos_de_java(env: &impl Fn(&str) -> Option<OsString>) -> Result<Vec<PathBuf>, String> {
     if let Some(valor) = nao_vazio(env(ENV_JAVA)) {
         let caminho = PathBuf::from(valor);
@@ -249,6 +263,9 @@ fn candidatos_de_java(env: &impl Fn(&str) -> Option<OsString>) -> Result<Vec<Pat
         };
     }
     let mut achados: Vec<PathBuf> = Vec::new();
+    if let Some(pacote) = nao_vazio(env(ENV_JAVA_PACOTE)) {
+        achados.push(PathBuf::from(pacote));
+    }
     if let Some(home) = nao_vazio(env("JAVA_HOME")) {
         achados.push(PathBuf::from(home).join("bin").join(nome_do_java()));
     }
@@ -457,6 +474,160 @@ fn sem_janela(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// O caminho de um ARGUMENTO como a JVM vai lê-lo. O lançador do Java 17 no
+/// Windows lê a linha de comando pela API ANSI: letra fora da code page do
+/// sistema (o 'ễ' de um usuário 'Nguyễn' num Windows em cp1252) chega como
+/// '?'. Medido em 04/12/2026 com o JDK 17.0.12: pelo caminho longo,
+/// "Unable to access jarfile ...\Nguy?n\forge-ponte.jar"; pelo curto 8.3,
+/// que é ASCII, a ponte abre o jar e lê o `--assets`.
+///
+/// Não serve para o próprio `java.exe`: pelo curto o lançador sobe, mas o
+/// JDK 17 troca o caminho das DLLs nativas pelo longo e as carrega pela API
+/// ANSI ("...\Nguy?n\jre\bin\net.dll: Can't find dependent libraries", com
+/// `java.home` curto). Pelo longo ele falha já no `-version` ("could not
+/// find java.dll") e [`escolher_java`] passa ao próximo candidato.
+///
+/// Caminho que chega inteiro (ASCII, ou só letras da code page) vai como
+/// está. O que ainda não existe (o `--saida`) sai da pasta dele. Sem nome
+/// curto (8.3 desligado no volume), vai o original e o log avisa: não há
+/// outro jeito de a JVM o ler.
+pub fn caminho_para_a_jvm(caminho: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        linha_ansi::caminho_para_a_jvm(caminho)
+    }
+    #[cfg(not(windows))]
+    {
+        caminho.to_path_buf()
+    }
+}
+
+/// A code page ANSI e o caminho curto, pelo `kernel32` direto (mesmo molde
+/// de `atualiza_cartas::orquestrador::prioridade_baixa`).
+#[cfg(windows)]
+mod linha_ansi {
+    use std::ffi::OsString;
+    use std::io;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Path, PathBuf};
+
+    const CP_UTF8: u32 = 65_001;
+    /// Sem ele, 'ễ' vira 'e' pelo "best fit": outra pasta, sem erro nenhum.
+    const WC_NO_BEST_FIT_CHARS: u32 = 0x0000_0400;
+    /// O caminho curto pode mudar de tamanho entre duas chamadas (alguém
+    /// renomeou a pasta); três tentativas bastam.
+    const TENTATIVAS: usize = 3;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetACP() -> u32;
+        fn WideCharToMultiByte(
+            pagina: u32,
+            flags: u32,
+            largo: *const u16,
+            n_largo: i32,
+            estreito: *mut u8,
+            n_estreito: i32,
+            padrao: *const u8,
+            usou_padrao: *mut i32,
+        ) -> i32;
+        fn GetShortPathNameW(longo: *const u16, curto: *mut u16, tamanho: u32) -> u32;
+    }
+
+    pub(super) fn caminho_para_a_jvm(caminho: &Path) -> PathBuf {
+        let largo: Vec<u16> = caminho.as_os_str().encode_wide().collect();
+        if chega_inteiro(&largo) {
+            return caminho.to_path_buf();
+        }
+        if !caminho.exists() {
+            if let (Some(pasta), Some(nome)) = (caminho.parent(), caminho.file_name()) {
+                return caminho_para_a_jvm(pasta).join(nome);
+            }
+        }
+        match curto(&largo) {
+            Ok(curto) if chega_inteiro(&curto) => PathBuf::from(OsString::from_wide(&curto)),
+            Ok(_) => {
+                tracing::warn!(path = %caminho.display(), "caminho fora da code page do Windows e sem nome curto 8.3: a JVM não vai achá-lo");
+                caminho.to_path_buf()
+            }
+            Err(err) => {
+                tracing::warn!(%err, path = %caminho.display(), "sem o caminho curto 8.3: a JVM não vai achá-lo");
+                caminho.to_path_buf()
+            }
+        }
+    }
+
+    /// Se cada letra existe, tal e qual, na code page ANSI do sistema.
+    pub(super) fn chega_inteiro(unidades: &[u16]) -> bool {
+        if unidades.iter().all(|&u| u < 0x80) {
+            return true;
+        }
+        // SAFETY: sem argumentos; só lê a configuração do sistema.
+        let pagina = unsafe { GetACP() };
+        if pagina == CP_UTF8 {
+            return true;
+        }
+        let Ok(n) = i32::try_from(unidades.len()) else {
+            return false;
+        };
+        let mut usou_padrao: i32 = 0;
+        // SAFETY: `unidades` tem `n` u16 vivos durante a chamada; destino
+        // nulo com tamanho 0 só mede, sem escrever; `usou_padrao` é um i32
+        // nosso, vivo até o fim. `WC_NO_BEST_FIT_CHARS` vale para as code
+        // pages ANSI (o UTF-8, que não o aceita, saiu acima).
+        let medido = unsafe {
+            WideCharToMultiByte(
+                pagina,
+                WC_NO_BEST_FIT_CHARS,
+                unidades.as_ptr(),
+                n,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+                &mut usou_padrao,
+            )
+        };
+        medido > 0 && usou_padrao == 0
+    }
+
+    /// `GetShortPathNameW`: o caminho tem de existir.
+    pub(super) fn curto(largo: &[u16]) -> io::Result<Vec<u16>> {
+        let mut entrada = largo.to_vec();
+        entrada.push(0);
+        let mut saida = vec![0u16; entrada.len()];
+        for _ in 0..TENTATIVAS {
+            let cabe = u32::try_from(saida.len()).map_err(io::Error::other)?;
+            // SAFETY: `entrada` termina em NUL; `saida` tem `cabe` u16 e a
+            // função escreve no máximo isso (NUL incluído); os dois vivem
+            // até o fim da chamada.
+            let escrito = unsafe { GetShortPathNameW(entrada.as_ptr(), saida.as_mut_ptr(), cabe) };
+            let escrito = usize::try_from(escrito).map_err(io::Error::other)?;
+            if escrito == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if escrito < saida.len() {
+                saida.truncate(escrito);
+                return Ok(saida);
+            }
+            // Não coube: `escrito` é o tamanho pedido, com o NUL.
+            saida = vec![0u16; escrito];
+        }
+        Err(io::Error::other("o caminho curto mudou de tamanho a cada tentativa"))
+    }
+}
+
+/// [`sem_janela`] e abaixo do normal. As duas juntas porque
+/// `creation_flags` troca o valor inteiro, não soma.
+fn sem_janela_em_segundo_plano(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 fn localizar_jar(env: &impl Fn(&str) -> Option<OsString>, raiz: &Path) -> Result<PathBuf, String> {
     if let Some(valor) = nao_vazio(env(ENV_JAR)) {
         let caminho = PathBuf::from(valor);
@@ -481,16 +652,31 @@ fn localizar_assets(env: &impl Fn(&str) -> Option<OsString>, raiz: &Path) -> Res
     } else if let Some(clone) = nao_vazio(env(ENV_FORGE_DIR)) {
         PathBuf::from(clone).join("forge-gui")
     } else {
-        // O clone mora fora do OneDrive desde a Fase 0 (cache e log do Forge
-        // sincronizando a cada partida); `data/forge` era o lugar do plano.
-        let local = nao_vazio(env("LOCALAPPDATA"))
-            .map(|base| PathBuf::from(base).join("mtgpro").join("forge").join("forge-gui"));
+        // No app (que define a base embutida), primeiro o ambiente que o
+        // `atual.json` aponta (a base do instalador, ou ela com cartas novas),
+        // relido a cada JVM: a partida que já subiu segue no ambiente dela.
+        // Sem ambiente inteiro, ou fora do app, o clone de antes — fora do
+        // OneDrive desde a Fase 0 (cache e log do Forge sincronizando a cada
+        // partida); `data/forge` era o lugar do plano. O servidor do
+        // repositório nunca lê o `atual.json`: o clone mora na mesma pasta em
+        // que o app grava os ambientes, e o jar do repositório é do commit do
+        // clone, não do da base do instalador.
+        let pastas = nao_vazio(env("LOCALAPPDATA")).map(|base| PastasForge::em(Path::new(&base)));
+        let do_app = nao_vazio(env(ENV_FORGE_BASE_RES)).is_some();
+        let pastas_do_app = pastas.as_ref().filter(|_| do_app);
+        let ativo = pastas_do_app.and_then(assets_do_atual);
+        let clone = pastas.as_ref().map(|p| p.raiz().join("forge-gui"));
         let candidatos: Vec<PathBuf> =
-            local.into_iter().chain([raiz.join("data").join("forge").join("forge-gui")]).collect();
+            ativo.into_iter().chain(clone).chain([raiz.join("data").join("forge").join("forge-gui")]).collect();
         match candidatos.iter().find(|p| p.is_dir()) {
             Some(achado) => achado.clone(),
             None => {
-                let lista: Vec<String> = candidatos.iter().map(|p| p.display().to_string()).collect();
+                let lista: Vec<String> = pastas_do_app
+                    .map(|p| p.atual_json())
+                    .into_iter()
+                    .chain(candidatos.iter().cloned())
+                    .map(|p| p.display().to_string())
+                    .collect();
                 return Err(format!(
                     "clone do Forge não encontrado (procurei {}): defina {ENV_ASSETS} ou {ENV_FORGE_DIR}",
                     lista.join(" e ")
@@ -585,11 +771,27 @@ impl ProcessoForge {
 
     /// Sobe qualquer comando que fale o fio. Existe separado de `iniciar`
     /// para o teste trocar a JVM por um processo que só imprime uma fixture.
-    pub fn de_comando(mut cmd: Command) -> Result<ProcessoForge, ErroForge> {
+    pub fn de_comando(cmd: Command) -> Result<ProcessoForge, ErroForge> {
+        ProcessoForge::abrir(cmd, false)
+    }
+
+    /// Como [`ProcessoForge::de_comando`], abaixo da prioridade normal: a
+    /// validação das cartas novas (`atualiza_cartas::orquestrador`) roda com
+    /// o app aberto e não pode disputar CPU com a janela.
+    pub fn de_comando_em_segundo_plano(cmd: Command) -> Result<ProcessoForge, ErroForge> {
+        ProcessoForge::abrir(cmd, true)
+    }
+
+    fn abrir(mut cmd: Command, segundo_plano: bool) -> Result<ProcessoForge, ErroForge> {
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        sem_janela(&mut cmd);
+        if segundo_plano {
+            sem_janela_em_segundo_plano(&mut cmd);
+        } else {
+            sem_janela(&mut cmd);
+        }
         let programa = cmd.get_program().to_string_lossy().into_owned();
         let mut filho = cmd.spawn().map_err(|fonte| ErroForge::Spawn { programa: programa.clone(), fonte })?;
+        prender_ao_processo_atual(&filho);
         let stdout = filho.stdout.take();
         let stderr = filho.stderr.take();
         let stdin = filho.stdin.take();
@@ -789,6 +991,149 @@ fn matar_arvore(pid: u32) {
 #[cfg(not(windows))]
 fn matar_arvore(_pid: u32) {}
 
+/// Terceira trava, para quando este processo morre sem `Drop`: o app fechado
+/// pelo instalador da atualização (`process::exit`), pelo Gerenciador de
+/// Tarefas ou a thread `cartas-novas` cortada no meio. A JVM do `--validar`
+/// não tem stdin aberto para sair no EOF e ficaria viva até 6 min segurando
+/// `jre\bin\java.exe` e o jar da pasta de instalação — o instalador não
+/// conseguiria gravá-los. Todo filho entra num Job Object com
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` cujo único handle é deste processo e
+/// nunca é fechado: o Windows o fecha quando o processo morre, de qualquer
+/// jeito, e mata o que estiver no job (e os filhos que nasceram dentro dele).
+fn prender_ao_processo_atual(filho: &Child) {
+    #[cfg(windows)]
+    {
+        static TRABALHO: OnceLock<Option<trabalho::Trabalho>> = OnceLock::new();
+        let unico = TRABALHO.get_or_init(|| match trabalho::Trabalho::novo() {
+            Ok(trabalho) => Some(trabalho),
+            Err(err) => {
+                tracing::warn!(%err, "sem Job Object: a JVM pode sobreviver ao app se ele cair");
+                None
+            }
+        });
+        if let Some(trabalho) = unico {
+            if let Err(err) = trabalho.prender(filho) {
+                tracing::warn!(%err, pid = filho.id(), "JVM fora do Job Object: pode sobreviver ao app se ele cair");
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = filho;
+}
+
+/// O Job Object do Windows, pelo `kernel32` direto (mesmo molde de
+/// `atualiza_cartas::orquestrador::prioridade_baixa`).
+#[cfg(windows)]
+mod trabalho {
+    use std::ffi::c_void;
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    /// `HANDLE` guardado como inteiro do tamanho de ponteiro, como o
+    /// `windows-sys` 0.48 fazia: atravessa threads sem `unsafe impl`.
+    type Handle = isize;
+
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+    /// `JobObjectExtendedLimitInformation` do `JOBOBJECTINFOCLASS`.
+    const CLASSE_LIMITE_ESTENDIDO: i32 = 9;
+
+    /// `JOBOBJECT_BASIC_LIMIT_INFORMATION`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct LimiteBasico {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` (os seis `ULONGLONG` do
+    /// `IO_COUNTERS` em `io`).
+    #[repr(C)]
+    #[derive(Default)]
+    struct LimiteEstendido {
+        basico: LimiteBasico,
+        io: [u64; 6],
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(atributos: *const c_void, nome: *const u16) -> Handle;
+        fn SetInformationJobObject(job: Handle, classe: i32, info: *const c_void, tamanho: u32) -> i32;
+        fn AssignProcessToJobObject(job: Handle, processo: *mut c_void) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    /// Um job que mata os processos dele quando o último handle fecha.
+    pub(super) struct Trabalho(Handle);
+
+    impl Trabalho {
+        pub(super) fn novo() -> io::Result<Trabalho> {
+            // SAFETY: atributos nulos (handle não herdável: filho nenhum
+            // segura o job e o impede de fechar com este processo) e nome
+            // nulo (job anônimo). Nada é lido de ponteiro nosso.
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let trabalho = Trabalho(handle);
+            let mut limite = LimiteEstendido::default();
+            limite.basico.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let tamanho = u32::try_from(std::mem::size_of::<LimiteEstendido>()).map_err(io::Error::other)?;
+            // SAFETY: `limite` vive até o fim da chamada, é `repr(C)` no
+            // formato de `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` e `tamanho` é
+            // o dele; a função só lê esses bytes (tamanho errado vira
+            // `ERROR_BAD_LENGTH`, não leitura fora). O handle é o que acabou
+            // de ser criado.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    trabalho.0,
+                    CLASSE_LIMITE_ESTENDIDO,
+                    std::ptr::from_ref(&limite).cast::<c_void>(),
+                    tamanho,
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(trabalho)
+        }
+
+        /// Põe `filho` no job. Os filhos que ele criar depois nascem dentro.
+        pub(super) fn prender(&self, filho: &Child) -> io::Result<()> {
+            // SAFETY: o handle do job é válido enquanto `self` vive, e o do
+            // processo enquanto `filho` vive (o `Child` só o fecha no `Drop`);
+            // a função não guarda nenhum dos dois.
+            let ok = unsafe { AssignProcessToJobObject(self.0, filho.as_raw_handle()) };
+            if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl Drop for Trabalho {
+        fn drop(&mut self) {
+            // SAFETY: o handle é deste `Trabalho`, que é o único dono e só o
+            // fecha aqui, uma vez.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
 impl Drop for ProcessoForge {
     fn drop(&mut self) {
         self.matar();
@@ -960,6 +1305,74 @@ mod tests {
         assert_eq!(cfg.assets, local.join("mtgpro").join("forge").join("forge-gui"));
     }
 
+    /// O app instalado (que define a base embutida): o `atual.json` aponta o
+    /// ambiente preparado da base do instalador, e ele ganha do clone. Sem
+    /// ambiente válido, o clone de hoje (`forge-gui`) continua servindo.
+    #[test]
+    fn assets_saem_do_ambiente_ativo_e_caem_no_clone() {
+        use crate::atualiza_cartas::ambiente::{gravar_atual, Atual};
+        let t = Temp::nova("ambiente-ativo");
+        let (java, jar, _) = forge_falso(&t);
+        let local = t.0.join("local");
+        let base = t.0.join("instalado").join("forge").join("res-base");
+        t.arquivo("local/mtgpro/forge/forge-gui/res/cardsfolder/x.txt", "");
+        t.arquivo("local/mtgpro/forge/forge-gui/forge.profile.properties", "");
+        let clone = local.join("mtgpro").join("forge").join("forge-gui");
+        let env = env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), ("LOCALAPPDATA", &local), (ENV_FORGE_BASE_RES, &base)]);
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone, "sem atual.json: o clone");
+
+        let pastas = PastasForge::em(&local);
+        let atual = Atual { v: 1, ambiente: "0.2.6-abc1234".to_string(), anterior: None };
+        gravar_atual(&pastas, &atual).unwrap();
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone, "ambiente que não existe: o clone");
+
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/res/cardsfolder/cardsfolder.zip", "");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/forge.profile.properties", "userDir=a/\ncacheDir=b/\n");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/MARCA.json", "{}");
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, pastas.ambiente("0.2.6-abc1234"));
+
+        // Variável explícita continua mandando.
+        let env = env_de(&[
+            (ENV_JAVA, &java),
+            (ENV_JAR, &jar),
+            ("LOCALAPPDATA", &local),
+            (ENV_FORGE_BASE_RES, &base),
+            (ENV_ASSETS, &clone),
+        ]);
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone);
+    }
+
+    /// O PC de quem programa: o clone mora na mesma `%LOCALAPPDATA%\mtgpro\forge`
+    /// em que o app instalado grava o `atual.json` e os ambientes. O servidor
+    /// do repositório (sem base embutida) segue no clone, que é o que o jar do
+    /// repositório foi compilado para ler, mesmo com um ambiente inteiro ali.
+    #[test]
+    fn sem_base_embutida_o_clone_ganha_do_ambiente_do_app() {
+        use crate::atualiza_cartas::ambiente::{gravar_atual, Atual};
+        let t = Temp::nova("dev-clone");
+        let (java, jar, _) = forge_falso(&t);
+        let local = t.0.join("local");
+        t.arquivo("local/mtgpro/forge/forge-gui/res/cardsfolder/x.txt", "");
+        t.arquivo("local/mtgpro/forge/forge-gui/forge.profile.properties", "");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/res/cardsfolder/cardsfolder.zip", "");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/forge.profile.properties", "userDir=a/\ncacheDir=b/\n");
+        t.arquivo("local/mtgpro/forge/ambientes/0.2.6-abc1234/MARCA.json", "{}");
+        let pastas = PastasForge::em(&local);
+        gravar_atual(&pastas, &Atual { v: 1, ambiente: "0.2.6-abc1234".to_string(), anterior: None }).unwrap();
+        let clone = local.join("mtgpro").join("forge").join("forge-gui");
+
+        let env = env_de(&[(ENV_JAVA, &java), (ENV_JAR, &jar), ("LOCALAPPDATA", &local)]);
+        assert_eq!(ConfigForge::resolver(&env, &t.0).unwrap().assets, clone);
+
+        // Sem o clone, o ambiente do app não serve de reserva: o motivo diz
+        // que falta o clone, e não manda o servidor de dev rodar na base do
+        // instalador sem avisar.
+        std::fs::remove_dir_all(&clone).unwrap();
+        let erro = ConfigForge::resolver(&env, &t.0).unwrap_err();
+        assert!(erro.contains("clone do Forge não encontrado"), "{erro}");
+        assert!(!erro.contains("atual.json"), "{erro}");
+    }
+
     #[test]
     fn cada_peca_faltando_vira_motivo_legivel() {
         let t = Temp::nova("motivos");
@@ -1010,6 +1423,95 @@ mod tests {
             args,
             ["-Xmx768m", "-Djava.awt.headless=true", "-Dsun.stderr.encoding=UTF-8", "-jar", "p.jar", "--assets", "fg", "--selftest"]
         );
+    }
+
+    /// Usuário do Windows com letra fora do cp1252 ('Nguyễn'): o lançador do
+    /// Java 17 lê a linha de comando pela API ANSI. Jar e assets saem só com
+    /// letras que chegam e apontam para os mesmos arquivos; o `java.exe` vai
+    /// como está (pelo curto ele passaria no `-version` e cairia no `net.dll`).
+    #[cfg(windows)]
+    #[test]
+    fn comando_leva_jar_e_assets_que_o_lancador_ansi_le() {
+        let t = Temp::nova("ansi");
+        let java = t.arquivo("Nguy\u{1EC5}n/jre/bin/java.exe", "o java");
+        let jar = t.arquivo("Nguy\u{1EC5}n/forge/forge-ponte.jar", "o jar");
+        t.arquivo("Nguy\u{1EC5}n/ambientes/0.2.6-abc1234/MARCA.json", "a marca");
+        let assets = t.0.join("Nguy\u{1EC5}n").join("ambientes").join("0.2.6-abc1234");
+        let cfg = ConfigForge { java, jar, assets, heap_mb: 768 };
+
+        let cmd = cfg.comando(&["--selftest".to_string()]);
+        assert_eq!(PathBuf::from(cmd.get_program()), cfg.java);
+        let args: Vec<PathBuf> = cmd.get_args().map(PathBuf::from).collect();
+        let (jar, assets) = (&args[4], &args[6]);
+        let sem_8_3 = !tem_nome_curto(&t.0.join("Nguy\u{1EC5}n"));
+        for (caminho, original) in [(jar, &cfg.jar), (assets, &cfg.assets)] {
+            if sem_8_3 {
+                assert_eq!(caminho, original, "sem 8.3 no volume, vai o original");
+            } else {
+                assert!(linha_ansi::chega_inteiro(&largo(caminho)), "{} chegaria com '?' na JVM", caminho.display());
+            }
+        }
+        assert_eq!(std::fs::read_to_string(jar).unwrap(), "o jar");
+        assert_eq!(std::fs::read_to_string(assets.join("MARCA.json")).unwrap(), "a marca");
+    }
+
+    #[cfg(windows)]
+    fn largo(caminho: &Path) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        caminho.as_os_str().encode_wide().collect()
+    }
+
+    /// O volume dá nome curto ASCII para `pasta` (8.3 ligado).
+    #[cfg(windows)]
+    fn tem_nome_curto(pasta: &Path) -> bool {
+        linha_ansi::curto(&largo(pasta)).is_ok_and(|curto| curto.iter().all(|&u| u < 0x80))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn caminho_para_a_jvm_so_troca_o_que_nao_chega_e_aguenta_o_que_nao_existe() {
+        let t = Temp::nova("ansi-bordas");
+        // ASCII, mesmo inexistente: como está, sem chamar o Windows.
+        let ascii = t.0.join("nao-existe").join("validar.json");
+        assert_eq!(caminho_para_a_jvm(&ascii), ascii);
+        assert!(linha_ansi::chega_inteiro(&[]));
+
+        // O `--saida` ainda não existe: a pasta vai curta e o nome fica.
+        let pasta = t.0.join("staging Nguy\u{1EC5}n");
+        std::fs::create_dir_all(&pasta).unwrap();
+        let saida = pasta.join("validar.json");
+        let convertido = caminho_para_a_jvm(&saida);
+        assert_eq!(convertido.file_name(), saida.file_name());
+        if tem_nome_curto(&pasta) {
+            assert!(linha_ansi::chega_inteiro(&largo(&convertido)), "{}", convertido.display());
+        }
+        std::fs::write(&convertido, "o json").unwrap();
+        assert_eq!(std::fs::read_to_string(&saida).unwrap(), "o json", "é o mesmo arquivo");
+
+        // Caminho curto de quem não existe é erro, não pânico; e o caminho
+        // inteiro que não existe em lugar nenhum volta como veio.
+        let fantasma = t.0.join("Nguy\u{1EC5}n fantasma");
+        assert!(linha_ansi::curto(&largo(&fantasma)).is_err());
+        assert_eq!(caminho_para_a_jvm(&fantasma.join("x")), t.0.join("Nguy\u{1EC5}n fantasma").join("x"));
+
+        // Letra que a code page tem (o 'Ç' do 'C:\Teste Ção\' no cp1252)
+        // segue longa: a partida nessa pasta já rodava assim.
+        let cedilha = t.0.join("Teste \u{C7}\u{E3}o");
+        std::fs::create_dir_all(&cedilha).unwrap();
+        if linha_ansi::chega_inteiro(&largo(&cedilha)) {
+            assert_eq!(caminho_para_a_jvm(&cedilha), cedilha);
+        }
+
+        // Nome curto maior que o longo ('x y' vira 'XY~1', 40 vezes): não
+        // cabe no primeiro buffer, e a segunda chamada traz o caminho inteiro.
+        let fundo = (0..40).fold(t.0.join("fundo"), |p, _| p.join("x y"));
+        std::fs::create_dir_all(&fundo).unwrap();
+        if tem_nome_curto(&pasta) {
+            use std::os::windows::ffi::OsStringExt;
+            let curto = linha_ansi::curto(&largo(&fundo)).unwrap();
+            assert!(curto.len() > largo(&fundo).len(), "o curto devia ser maior aqui");
+            assert!(PathBuf::from(OsString::from_wide(&curto)).is_dir());
+        }
     }
 
     #[test]
@@ -1072,6 +1574,43 @@ mod tests {
         // MTG_JAVA é escolha explícita: nada mais entra.
         let so = candidatos_de_java(&env_de(&[(ENV_JAVA, &java8), ("ProgramFiles", &pf)])).unwrap();
         assert_eq!(so, vec![java8]);
+    }
+
+    /// O `jre` do instalador entra logo depois do `MTG_JAVA`, sem tirar os
+    /// outros: se ele não rodar, o JDK da máquina ainda serve.
+    #[test]
+    fn java_do_pacote_entra_logo_depois_do_mtg_java() {
+        let t = Temp::nova("java-pacote");
+        let pacote = t.arquivo(&format!("MTGPRO Ção/jre/bin/{}", nome_do_java()), "");
+        let java8 = t.arquivo(&format!("jre8/bin/{}", nome_do_java()), "");
+        let oracle = t.arquivo(&format!("pf/Java/jdk-17.0.12/bin/{}", nome_do_java()), "");
+        let jre8 = t.0.join("jre8");
+        let pf = t.0.join("pf");
+
+        let env = env_de(&[(ENV_JAVA_PACOTE, &pacote), ("JAVA_HOME", &jre8), ("ProgramFiles", &pf)]);
+        assert_eq!(candidatos_de_java(&env).unwrap(), vec![pacote.clone(), java8.clone(), oracle.clone()]);
+        let jar = t.arquivo("repo/tools/forge-ponte/target/forge-ponte.jar", "");
+        t.arquivo("forge/forge-gui/res/cardsfolder/a/abc.txt", "Name:ABC");
+        t.arquivo("forge/forge-gui/forge.profile.properties", "userDir=C:/x/\ncacheDir=C:/y/\n");
+        let clone = t.0.join("forge");
+        let cfg = ConfigForge::resolver(
+            env_de(&[(ENV_JAVA_PACOTE, &pacote), ("JAVA_HOME", &jre8), (ENV_FORGE_DIR, &clone)]),
+            &t.0.join("repo"),
+        )
+        .unwrap();
+        assert_eq!((cfg.java, cfg.jar), (pacote.clone(), jar));
+
+        // MTG_JAVA do usuário ganha do pacote, sozinho.
+        let env = env_de(&[(ENV_JAVA, &java8), (ENV_JAVA_PACOTE, &pacote), ("ProgramFiles", &pf)]);
+        assert_eq!(candidatos_de_java(&env).unwrap(), vec![java8.clone()]);
+
+        // Pacote apontando para o que não existe: some da lista, sem erro.
+        let fantasma = t.0.join("sem-jre").join("java.exe");
+        let env = env_de(&[(ENV_JAVA_PACOTE, &fantasma), ("JAVA_HOME", &jre8)]);
+        assert_eq!(candidatos_de_java(&env).unwrap(), vec![java8]);
+        let vazio = t.0.join("vazio");
+        let sem_nada = candidatos_de_java(&env_de(&[(ENV_JAVA_PACOTE, &fantasma), ("PATH", &vazio)])).unwrap_err();
+        assert!(sem_nada.contains("Java não encontrado"), "{sem_nada}");
     }
 
     #[test]
@@ -1192,6 +1731,45 @@ mod tests {
             }
         };
         assert!(viu_o_fim, "o neto continuou vivo segurando o stdout ({:?})", t0.elapsed());
+    }
+
+    /// O job fechado mata o que está nele, neto incluído (nasceu dentro);
+    /// processo que já saiu não entra, e o erro volta em vez de pânico.
+    #[cfg(windows)]
+    #[test]
+    fn job_fechado_mata_a_arvore_e_processo_que_ja_saiu_nao_entra() {
+        let job = trabalho::Trabalho::novo().unwrap();
+        let mut filho = Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        job.prender(&filho).unwrap();
+        // O `ping` (neto) herda o stderr: o pipe só fecha quando ele morrer.
+        let mut stderr = filho.stderr.take().unwrap();
+        let (tx, fim_do_pipe) = mpsc::channel();
+        thread::spawn(move || {
+            let mut resto = Vec::new();
+            let _ = stderr.read_to_end(&mut resto);
+            let _ = tx.send(());
+        });
+        thread::sleep(Duration::from_millis(500)); // deixa o neto nascer
+        assert!(matches!(filho.try_wait(), Ok(None)));
+
+        drop(job);
+        let neto_morreu = fim_do_pipe.recv_timeout(Duration::from_secs(5)).is_ok();
+        if !neto_morreu {
+            matar_e_recolher(&mut filho);
+        }
+        assert!(neto_morreu, "o neto ficou vivo depois que o job fechou");
+        assert!(filho.wait().is_ok());
+
+        let mut rapido = Command::new("cmd").args(["/C", "exit 0"]).spawn().unwrap();
+        rapido.wait().unwrap();
+        let job = trabalho::Trabalho::novo().unwrap();
+        assert!(job.prender(&rapido).is_err(), "processo que já saiu não entra no job");
     }
 
     fn ler_tudo(bytes: Vec<u8>) -> Vec<LinhaLida> {

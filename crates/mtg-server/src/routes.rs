@@ -33,6 +33,7 @@ use tracing::{error, warn};
 use mtg_cards::{DeckList, Format};
 use mtg_format::{validate_with, CatalogLegality, LegalitySource, ScryfallLegality, Violation};
 
+use crate::atualiza_cartas::orquestrador::PartidaEmAndamento;
 use crate::catalog::{CatalogPool, DeckInfo};
 use crate::forge::{self, AssentoForge, LinhaPonte, PedidoForge};
 use crate::human::{LigacaoHumana, Resposta};
@@ -199,7 +200,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .with_state(state)
         .merge(catalog_api)
         .merge(laboratorio)
-        .merge(fontes);
+        .merge(fontes)
+        .merge(crate::atualiza_cartas::estado::rotas_do_processo());
 
     // Vite roda em porta separada durante o desenvolvimento — libera
     // qualquer porta de localhost/127.0.0.1 em vez de fixar uma.
@@ -1078,14 +1080,23 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 // Só o Forge: o motor MTGPRO já mede a partida no ritmo da
                 // reprodução (ver `com_duracao_de_parede`).
                 let inicio_de_parede = (engine == Engine::Forge).then_some(inicio_da_partida);
-                playback = Some(tokio::spawn(playback_loop(
-                    sim_rx,
-                    out_for_playback,
-                    control_for_playback,
-                    speed,
-                    ritmo_no_servidor,
-                    inicio_de_parede,
-                )));
+                // A partida conta até a reprodução acabar (ou ser abortada
+                // quando o cliente sai): o motor MTGPRO calcula tudo antes, e
+                // o usuário ainda está jogando. Enquanto isso, as cartas novas
+                // não sobem a JVM de validação (`atualiza_cartas::orquestrador`).
+                let partida = PartidaEmAndamento::comecar();
+                playback = Some(tokio::spawn(async move {
+                    let _partida = partida;
+                    playback_loop(
+                        sim_rx,
+                        out_for_playback,
+                        control_for_playback,
+                        speed,
+                        ritmo_no_servidor,
+                        inicio_de_parede,
+                    )
+                    .await;
+                }));
             }
             Ok(ClientMessage::Pause) => {
                 if reproducao_pode_pausar(assento_humano) {

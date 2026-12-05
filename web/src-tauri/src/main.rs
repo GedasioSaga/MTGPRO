@@ -70,8 +70,12 @@ fn main() {
                 ),
             }
 
-            resolve_catalog_db(app.handle());
             recursos::apontar_jar_do_forge(app.handle());
+            recursos::apontar_forge_embutido(app.handle());
+            recursos::preparar_ambiente_do_forge();
+            // Depois do ambiente do Forge: o catálogo extra é reaplicado na
+            // cópia do banco com o veredito do ambiente desta abertura.
+            resolve_catalog_db(app.handle());
 
             let state = mtg_server::load_state()?;
             tracing::info!(
@@ -93,6 +97,9 @@ fn main() {
                     tracing::error!(%err, "servidor embutido encerrou com erro");
                 }
             });
+            // Depois do servidor, em thread de fundo: a janela não espera o
+            // GitHub, e o que achar só vale na próxima abertura.
+            recursos::checar_cartas_novas();
 
             let origem = atualizacao::origem_da_pagina(port);
             let url = origem.parse()?;
