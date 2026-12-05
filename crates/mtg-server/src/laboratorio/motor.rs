@@ -19,9 +19,16 @@ use crate::forge::{run_partida_com_config, ConfigForge, PedidoForge};
 use crate::protocol::ServerFrame;
 
 /// Prazo da partida no Laboratório, passado à ponte (`matchTimeoutS`).
-/// Commander de 4 bots mediu 4 a 5 min; 15 min é partida que não termina, e
-/// a ponte a encerra em empate com `status: "prazo"` (que reprova).
-pub const PRAZO_DA_PARTIDA_S: u32 = 900;
+/// Estourou, a ponte encerra em empate com `status: "prazo"`, que reprova e
+/// sai da estatística.
+///
+/// Era 900 s. Em 05/12/2026 a partida mais longa do Mothman (semente fixa,
+/// 41 turnos) levou 742 a 770 s nas duas vezes que rodou, sem travar e sem
+/// timeout da IA. A IA do Forge é determinística pela semente: partida que
+/// passa do prazo é partida longa de verdade, não travada. Cortá-la tira da
+/// conta justo os jogos longos e entorta a taxa contra os baralhos que levam
+/// a eles; num PC mais lento que o de teste, 900 s cortava mais ainda.
+pub const PRAZO_DA_PARTIDA_S: u32 = 1800;
 
 /// O prazo do lado do servidor: o da ponte mais a subida da JVM e a folga
 /// para o `done` chegar. Passou disso, a ponte não cumpriu o próprio prazo, e
