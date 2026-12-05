@@ -829,7 +829,10 @@ public final class Tradutor {
         final List<Par<Long, Defensor>> lista = new ArrayList<>();
         if (mapa != null) {
             for (Entry<GameEntityView, CardView> par : mapa.entries()) {
-                lista.add(Par.de((long) par.getValue().getId(), defensor(par.getKey(), assentos)));
+                final Defensor alvo = defensor(par.getKey(), assentos);
+                if (alvo != null) { // o par do evento nao aceita defensor vazio
+                    lista.add(Par.de((long) par.getValue().getId(), alvo));
+                }
             }
         }
         lista.sort(Comparator.comparing(Par::primeiro));
@@ -864,6 +867,14 @@ public final class Tradutor {
             return Defensor.jogador(Math.max(assentos.de(p), 0));
         }
         if (alvo instanceof CardView c) {
+            if (c.getId() < 0) {
+                // O planeswalker (ou a batalha) atacado saiu do campo no meio do combate, p.ex.
+                // no dano de iniciativa, e o Forge devolve o defensor com id -1. O Rust le id
+                // como u32 e recusaria a linha inteira. Os atacantes seguem atacando (CR 506.4)
+                // o jogador que o controlava; sem controlador, ficam sem defensor.
+                final PlayerView dono = c.getController();
+                return dono == null ? null : Defensor.jogador(Math.max(assentos.de(dono), 0));
+            }
             final CardStateView e = c.getCurrentState();
             return e != null && e.isBattle() ? Defensor.batalha(c.getId()) : Defensor.planeswalker(c.getId());
         }

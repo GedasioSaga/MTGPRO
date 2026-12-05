@@ -54,7 +54,10 @@ fn main() -> io::Result<()> {
         if let Err(err) = QuadroPonte::ler(texto) {
             quebradas += 1;
             let trecho = trecho_em_volta(texto, err.column());
-            writeln!(saida, "{}", serde_json::json!({ "n": numero, "erro": err.to_string(), "trecho": trecho }))?;
+            // O enum com `tag` do serde perde a posição do erro (coluna 0), então a
+            // linha inteira vai junto para achar o campo; linha recusada é rara.
+            let linha = if err.column() == 0 { Some(texto) } else { None };
+            writeln!(saida, "{}", serde_json::json!({ "n": numero, "erro": err.to_string(), "trecho": trecho, "linha": linha }))?;
         }
     }
     writeln!(saida, "{}", serde_json::json!({ "fim": true, "linhas": linhas, "quebradas": quebradas }))?;
