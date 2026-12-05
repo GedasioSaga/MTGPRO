@@ -23,7 +23,9 @@ Amigos do usuário viam "Motor do Forge indisponível: Java não encontrado". Ca
 
 ### Próximos passos
 1. Confirmar com um amigo que a atualização chegou e o Forge liga.
-2. 0.2.7: aviso de cartas novas no Menu e selo "esperando atualização do app" no editor.
+2. 0.2.7:
+   - aviso de cartas novas no Menu e selo "esperando atualização do app" no editor;
+   - **leva o `dfa5b8f`**: o ★ de comandante segue o `canBeCommander` do Forge (frase "can be your commander", Background, veículo lendário). O commit ainda não foi enviado ao GitHub. O `web-dist` do app instalado no PC do usuário já foi trocado em 05/12; o backup está em `web-dist.bak-0.2.6`.
 3. IA: Toxic Deluge (escolher o X no `PumpAllAi`) e Nesting Grounds, com medição em `forge-patches/medir/`.
 4. Juntar ou apagar os worktrees `jm-editor`, `jm-mesa` e `jm-ponte`, que já estão juntados. **ANTES de apagar**, rode `cmd /c rmdir <pasta>\web\node_modules`.
 
