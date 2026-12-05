@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.IntFunction;
 import java.util.function.IntUnaryOperator;
 
@@ -36,6 +38,9 @@ public final class ResumoDePartida {
         final Map<String, Integer> compradas = new TreeMap<>();
         final Map<String, Integer> conjuradas = new TreeMap<>();
         final Map<String, Integer> terrenosJogados = new TreeMap<>();
+        final Set<String> iaNaoJoga = new TreeSet<>();
+        /** Carta -> turno proprio em que chegou a mao pela 1a vez; 0 = mao inicial. */
+        final Map<String, Integer> vistaNoTurno = new TreeMap<>();
         int dano;
         int turnosProprios;
         /** A volta da mesa quando o jogador perdeu; {@code null} = nao perdeu (ate agora). */
@@ -66,6 +71,17 @@ public final class ResumoDePartida {
         if (j != null) {
             j.maoInicial = List.copyOf(cartas);
             j.terrenosNaMao = terrenos;
+            for (String carta : cartas) {
+                j.vistaNoTurno.putIfAbsent(carta, 0);
+            }
+        }
+    }
+
+    /** Carta do baralho do {@code assento} que a IA do Forge nunca joga ({@code AI:RemoveDeck:All}). */
+    public void iaNaoJoga(int assento, String carta) {
+        final Jogador j = de(assento);
+        if (j != null) {
+            j.iaNaoJoga.add(carta);
         }
     }
 
@@ -107,6 +123,8 @@ public final class ResumoDePartida {
         final Jogador j = de(assento);
         if (j != null && comecou) {
             j.compradas.merge(carta, 1, Integer::sum);
+            // Compra fora do proprio turno antes do 1o turno dele ainda e "turno 1", nao mao inicial.
+            j.vistaNoTurno.putIfAbsent(carta, Math.max(1, j.turnosProprios));
         }
     }
 
@@ -153,7 +171,7 @@ public final class ResumoDePartida {
             saida.add(new Resumo.Assento(a, nomes.get(a), venceu, venceu ? null : codigo(motivo.apply(a)),
                     vida.applyAsInt(a), j.mulligans, j.maoInicial, j.terrenosNaMao, j.terrenosPorTurno,
                     j.turnosDoComandante, fixo(j.compradas), fixo(j.conjuradas), fixo(j.terrenosJogados), j.dano,
-                    venceu ? null : j.voltaDaDerrota));
+                    venceu ? null : j.voltaDaDerrota, List.copyOf(j.iaNaoJoga), fixo(j.vistaNoTurno)));
         }
         return new Resumo(vencedor, turnos, rodadas, saida);
     }

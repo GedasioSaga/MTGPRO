@@ -378,6 +378,7 @@ public class ContratoJsonTest {
         r.maoInicial(1, List.of("Island", "Island", "Counterspell", "Brainstorm", "Ponder", "Delver of Secrets // Insectile Aberration"), 2);
         r.maoInicial(2, List.of("Mountain", "Lightning Bolt", "Mountain", "Shock", "Valakut Awakening // Valakut Stoneforge", "Plains", "Swords to Plowshares"), 3);
         r.maoInicial(3, List.of("Forest", "Forest", "Forest", "Forest", "Grizzly Bears", "Giant Growth", "Rampant Growth"), 4);
+        r.iaNaoJoga(2, "Faithless Looting");
         r.inicioDeTurno(1, 2);
         r.jogouTerreno(2, "Mountain");
         r.conjurou(2, "Lightning Bolt", false);

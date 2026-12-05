@@ -341,6 +341,14 @@ pub struct ResumoAssento {
     /// k tem k-1 entradas lá.
     #[serde(default)]
     pub loss_round: Option<u32>,
+    /// Cartas do baralho que a IA do Forge nunca joga (`AI:RemoveDeck:All`
+    /// no script). Vazio em ponte antiga, que não manda o campo.
+    #[serde(default)]
+    pub ai_unplayable: Vec<String>,
+    /// Carta → o turno próprio do jogador em que ela chegou à mão pela
+    /// primeira vez por compra; `0` = mão inicial. Vazio em ponte antiga.
+    #[serde(default)]
+    pub first_seen: BTreeMap<String, u32>,
 }
 
 /// Frame enviado ao cliente em `/ws/match`.

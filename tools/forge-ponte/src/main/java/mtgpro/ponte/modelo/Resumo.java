@@ -25,16 +25,22 @@ public record Resumo(Integer winnerSeat, int turns, int rounds, List<Assento> se
      * {@code lossRound}: a volta da mesa ({@code rounds}) em que o jogador perdeu; {@code null} para
      * quem nao perdeu. Nao sai de {@code landsByTurn}: quem morre antes de fechar o proprio turno
      * na volta k tem k-1 entradas la.
+     * {@code aiUnplayable}: cartas do baralho que a IA do Forge nunca joga ({@code AI:RemoveDeck:All}
+     * no script: o {@code AiController} tira as magicas e habilidades delas da lista de jogadas).
+     * {@code firstSeen}: carta -> o turno PROPRIO do jogador em que ela chegou a mao pela primeira
+     * vez por compra; {@code 0} = mao inicial. Tutor nao conta, como em {@code drawn}.
      */
     public record Assento(int seat, String name, boolean won, String lossReason, int finalLife,
                           int mulligans, List<String> openingHand, int landsInOpeningHand,
                           List<Integer> landsByTurn, List<Integer> commanderCastTurns,
                           Map<String, Integer> drawn, Map<String, Integer> cast,
-                          Map<String, Integer> landsPlayed, int damageDealt, Integer lossRound) {
+                          Map<String, Integer> landsPlayed, int damageDealt, Integer lossRound,
+                          List<String> aiUnplayable, Map<String, Integer> firstSeen) {
         public Assento {
             openingHand = List.copyOf(openingHand);
             landsByTurn = List.copyOf(landsByTurn);
             commanderCastTurns = List.copyOf(commanderCastTurns);
+            aiUnplayable = List.copyOf(aiUnplayable);
         }
     }
 

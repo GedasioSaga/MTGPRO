@@ -44,7 +44,18 @@
           "Command Tower": 1
         },
         "damageDealt": 0,
-        "lossRound": 2
+        "lossRound": 2,
+        "aiUnplayable": [],
+        "firstSeen": {
+          "Bonecrusher Giant // Stomp": 1,
+          "Command Tower": 0,
+          "Cultivate": 0,
+          "Duress": 0,
+          "Forest": 0,
+          "Llanowar Elves": 0,
+          "Sol Ring": 0,
+          "Swamp": 0
+        }
       },
       {
         "seat": 1,
@@ -76,7 +87,15 @@
           "Island": 1
         },
         "damageDealt": 0,
-        "lossRound": 2
+        "lossRound": 2,
+        "aiUnplayable": [],
+        "firstSeen": {
+          "Brainstorm": 0,
+          "Counterspell": 0,
+          "Delver of Secrets // Insectile Aberration": 0,
+          "Island": 0,
+          "Ponder": 0
+        }
       },
       {
         "seat": 2,
@@ -114,7 +133,18 @@
           "Valakut Awakening // Valakut Stoneforge": 1
         },
         "damageDealt": 3,
-        "lossRound": null
+        "lossRound": null,
+        "aiUnplayable": [
+          "Faithless Looting"
+        ],
+        "firstSeen": {
+          "Lightning Bolt": 0,
+          "Mountain": 0,
+          "Plains": 0,
+          "Shock": 0,
+          "Swords to Plowshares": 0,
+          "Valakut Awakening // Valakut Stoneforge": 0
+        }
       },
       {
         "seat": 3,
@@ -145,7 +175,14 @@
           "Forest": 1
         },
         "damageDealt": 0,
-        "lossRound": 1
+        "lossRound": 1,
+        "aiUnplayable": [],
+        "firstSeen": {
+          "Forest": 0,
+          "Giant Growth": 0,
+          "Grizzly Bears": 0,
+          "Rampant Growth": 0
+        }
       }
     ]
   }

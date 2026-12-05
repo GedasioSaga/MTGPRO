@@ -98,6 +98,23 @@ public class ResumoDePartidaTest {
         // Assentos com o mesmo nome continuam separados pelo indice.
         assertEquals(s.seats().get(1).name(), s.seats().get(2).name());
         assertEquals(s.seats().stream().filter(Resumo.Assento::won).count(), 1);
+        // Mao inicial e turno 0; comprar de novo uma carta que ja estava na mao nao muda o turno.
+        assertEquals(v.firstSeen(), Map.of("Forest", 0, "Sol Ring", 0));
+        // A compra no 1o turno proprio do assento 2 e o turno 1.
+        assertEquals(s.seats().get(2).firstSeen(), Map.of("Island", 0, "Delver of Secrets // Insectile Aberration", 1));
+        assertTrue(s.seats().get(3).firstSeen().isEmpty());
+    }
+
+    @Test
+    public void cartasQueAIANaoJogaFicamComODonoSemRepetir() {
+        final ResumoDePartida r = new ResumoDePartida(MESA);
+        r.iaNaoJoga(1, "Windfall");
+        r.iaNaoJoga(1, "Beast Within");
+        r.iaNaoJoga(1, "Windfall");
+        r.iaNaoJoga(7, "Fora da mesa"); // assento que nao existe: ignora
+        final Resumo s = fechar(r, null, new HashMap<>());
+        assertEquals(s.seats().get(1).aiUnplayable(), List.of("Beast Within", "Windfall"));
+        assertTrue(s.seats().get(0).aiUnplayable().isEmpty());
     }
 
     /**

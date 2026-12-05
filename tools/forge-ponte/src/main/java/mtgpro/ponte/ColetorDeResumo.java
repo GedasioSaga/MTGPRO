@@ -1,6 +1,7 @@
 package mtgpro.ponte;
 
 import com.google.common.eventbus.Subscribe;
+import forge.ai.ComputerUtilCard;
 import forge.card.CardRules;
 import forge.game.Game;
 import forge.game.card.Card;
@@ -60,6 +61,10 @@ public final class ColetorDeResumo {
         this.resumo = new ResumoDePartida(assentos.nomes());
         for (Card c : jogo.getCardsInGame()) {
             nomes.put(c.getId(), nomeDoCatalogo(c));
+            // A mesma regra do AiController: carta assim nunca entra na lista de jogadas da IA.
+            if (ComputerUtilCard.isCardRemAIDeck(c) && c.getOwner() != null) {
+                resumo.iaNaoJoga(assentos.de(c.getOwner().getView()), nomeDoCatalogo(c));
+            }
         }
     }
 
