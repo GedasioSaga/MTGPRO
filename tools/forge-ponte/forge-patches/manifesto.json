@@ -1,0 +1,11 @@
+{
+  "forgeCommit": "3a025afacf8f1c522ea528ff9bdeaf6e8324abfe",
+  "arquivos": [
+    { "caminho": "cardsfolder/s/swan_song.txt", "shaOriginal": "4fc6aaf3c5e4751559e7464e20d4df836a4658a3410726d6f6dd9edd17121c00" },
+    { "caminho": "cardsfolder/c/command_beacon.txt", "shaOriginal": "111358045782b4b632a028f3a50f1edc07aef79ca9a3d725e73164a10674090a" },
+    { "caminho": "cardsfolder/c/cabal_coffers.txt", "shaOriginal": "b0f7b85cdb3f315ef79e796efa27322465e374a22dd67a959978924a40f30df8" },
+    { "caminho": "cardsfolder/g/gemstone_caverns.txt", "shaOriginal": "b3a7a41a9d122cd31110ed0ff5ffa47b791919c377d22081dc42f2fb2461fe10" },
+    { "caminho": "cardsfolder/n/nesting_grounds.txt", "shaOriginal": "5bb51dc3d4ca39649212d36605a014ce2add8b9adefdaaa5f9d6d8f93c309ec5" },
+    { "caminho": "cardsfolder/t/toxic_deluge.txt", "shaOriginal": "bad3021bf2b7e848343ff0c303b5433389ad817ecfd41d125ec7c9d262139315" }
+  ]
+}

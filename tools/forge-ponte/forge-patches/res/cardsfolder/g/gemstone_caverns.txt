@@ -1,0 +1,13 @@
+Name:Gemstone Caverns
+ManaCost:no cost
+Types:Legendary Land
+K:MayEffectFromOpeningHand:FromOpeningHand:!PlayFirst
+SVar:FromOpeningHand:DB$ ChangeZone | Defined$ Self | Origin$ Hand | Destination$ Battlefield | SubAbility$ LuckCounter | SpellDescription$ If CARDNAME is in your opening hand and you're not the starting player, you may begin the game with CARDNAME on the battlefield with a luck counter on it. If you do, exile a card from your hand.
+SVar:LuckCounter:DB$ PutCounter | CounterType$ LUCK | CounterNum$ 1 | Defined$ Self | SubAbility$ ExileFromHand
+SVar:ExileFromHand:DB$ ChangeZone | Origin$ Hand | Destination$ Exile | ChangeType$ Card | ChangeNum$ 1 | Mandatory$ True | SpellDescription$ If you do, exile a card from your hand.
+# MTGPRO (forge-ponte/forge-patches): the single "{T}: Add {C}, or any color with a luck counter" ability is split into
+# two mutually exclusive mana abilities (activation restricted by the luck counter), so the AI sees the any-color one.
+A:AB$ Mana | Cost$ T | Produced$ C | CheckSVar$ CheckCounter | SVarCompare$ EQ0 | SpellDescription$ Add {C}. If CARDNAME has a luck counter on it, instead add one mana of any color.
+A:AB$ Mana | Cost$ T | Produced$ Any | CheckSVar$ CheckCounter | SVarCompare$ GE1 | SpellDescription$ Add one mana of any color. (CARDNAME has a luck counter on it.)
+SVar:CheckCounter:Count$CardCounters.LUCK
+Oracle:If Gemstone Caverns is in your opening hand and you're not the starting player, you may begin the game with Gemstone Caverns on the battlefield with a luck counter on it. If you do, exile a card from your hand.\n{T}: Add {C}. If Gemstone Caverns has a luck counter on it, instead add one mana of any color.

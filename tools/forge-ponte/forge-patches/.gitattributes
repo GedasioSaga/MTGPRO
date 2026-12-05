@@ -1,0 +1,2 @@
+# Os scripts de carta vao byte a byte para o clone do Forge (LF, como no Forge): sem conversao de fim de linha.
+res/** -text
