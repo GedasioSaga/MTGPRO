@@ -126,3 +126,37 @@ Commander de 4 `roteiro-commander-asks.jsonl` (todas as perguntas) e `commander-
 (init, comandantes na zona de comando, volta à zona, imposto, eliminação no meio e o fim). O lado Rust reusa esses arquivos para provar que desserializam nos tipos
 de `mtg_core::view`/`protocol.rs`. Depois de mudar o formato de propósito:
 `mvn test -Dtest=ContratoJsonTest+ContratoPerguntasTest -Dcontrato.regravar=true`.
+
+## Patches de carta do Forge: ensinar a IA (`forge-patches/`, 02/12/2026)
+
+O Forge marca com `AI:RemoveDeck:All` as cartas que a IA dele não sabe jogar; além de tirá-las dos
+baralhos gerados, o `AiController` **descarta** as habilidades delas na hora de escolher o que jogar
+(contramágica e mana ficam de fora desse filtro). `forge-patches/res/` guarda o script inteiro de cada
+carta ensinada (caminho relativo a `forge-gui/res/`), `manifesto.json` o sha256 do original no commit de
+`FORGE_VERSION`. O jogo lê os scripts do clone em tempo de execução: aplicar vale na próxima partida,
+sem recompilar nada.
+
+```bash
+node tools/forge-ponte/forge-patches/aplicar.cjs              # aplica (idempotente)
+node tools/forge-ponte/forge-patches/aplicar.cjs --verificar  # sai 1 se algum não está aplicado
+node tools/forge-ponte/forge-patches/aplicar.cjs --reverter   # volta ao original do commit (git show)
+```
+
+Só escreve por cima do original exato do commit (ou do próprio patch): se o Forge mudar a carta, o script
+para com `DIVERGE` e o patch tem de ser refeito. Nada foi enviado ao Forge (upstream).
+
+| Carta | Por que a IA não usava | Mudança (só script) |
+|---|---|---|
+| Swan Song | contramágica não passa pelo filtro, então já era usada, inclusive contra cantrip de 1 (dá 2/2 voador ao oponente) | `AILogic$ MinCMC.2` (lógica que o `CounterAi` já tem) e sem `RemoveDeck` |
+| Command Beacon | habilidade filtrada pelo `RemoveDeck`; sem ele a IA sacrificaria o terreno mesmo sem imposto | `AILogic$ AnyMainPhase` + `AICheckSVar$ CommanderCasts`/`AISVarCompare$ GE1` (`Count$TotalCommanderCastFromCommandZone`): só com imposto >= 2 |
+| Cabal Coffers | nenhuma: o `ComputerUtilMana` já usa mana de filtro com ganho líquido (`isFilterManaAbility`); a marca é antiga | só tirar o `RemoveDeck` |
+| Gemstone Caverns | a abertura já funcionava; a mana de qualquer cor ficava numa sub-habilidade que a IA não enxerga | a habilidade única virou duas, exclusivas pelo marcador de sorte (`CheckSVar` como restrição de ativação, padrão de Mox Jasper/Mirrex); mesma regra |
+
+| Nesting Grounds | habilidade filtrada pelo `RemoveDeck` | `AILogic$ MoveCounter` (lógica que o `PumpAi` já tem) e sem `RemoveDeck`. **Sem medição** (0.2.6, 05/12/2026) |
+| Toxic Deluge | habilidade filtrada pelo `RemoveDeck` | `IsCurse$ True` e sem `RemoveDeck`. **Sem medição** (0.2.6, 05/12/2026) |
+
+Toxic Deluge e Nesting Grounds entraram só com script, a pedido do usuário, e o jogo bom pede código
+em `forge-ai`: escolher quanto de vida pagar no X (o `PumpAllAi` decide com o X ainda em 0, então a IA
+provavelmente não conjura) e mover marcador de tipo qualquer. Medição antes -> depois com as mesmas sementes:
+`forge-patches/medir/` (`gera.cjs` monta partidas IA x IA e cenários fixos, `lote.cjs` roda no máximo 2
+JVMs, `analisa.cjs` conta oportunidades, usos e usos ruins pelo log do Forge reconstruído dos `logTail`).
