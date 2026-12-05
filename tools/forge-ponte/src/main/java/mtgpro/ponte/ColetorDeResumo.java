@@ -62,7 +62,9 @@ public final class ColetorDeResumo {
         for (Card c : jogo.getCardsInGame()) {
             nomes.put(c.getId(), nomeDoCatalogo(c));
             // A mesma regra do AiController: carta assim nunca entra na lista de jogadas da IA.
-            if (ComputerUtilCard.isCardRemAIDeck(c) && c.getOwner() != null) {
+            // Terreno fica de fora: a IA baixa terreno por outro caminho (chooseLandsToPlay)
+            // e usa a mana dele pelo ComputerUtilMana, que não olha a marca.
+            if (ComputerUtilCard.isCardRemAIDeck(c) && !c.isLand() && c.getOwner() != null) {
                 resumo.iaNaoJoga(assentos.de(c.getOwner().getView()), nomeDoCatalogo(c));
             }
         }
