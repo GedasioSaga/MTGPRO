@@ -12,6 +12,7 @@ cd web && npm run dev                   # http://localhost:5173, com proxy para 
 
 # App desktop, a partir do repositório
 cd web && npm run build                 # precisa existir web/dist
+node scripts/recursos-forge.cjs --vazias   # uma vez: pastas jre/forge-res/forge-meta vazias para compilar
 cd web/src-tauri && cargo run
 
 # Instalador Windows (.exe NSIS), assinado para o updater
@@ -36,6 +37,9 @@ O que vai junto, por `bundle.resources`:
 | `web/dist` | `web-dist/` | a interface |
 | `tools/forge-ponte/target/forge-ponte.jar` | `forge/forge-ponte.jar` | a ponte do Forge; o app define `MTG_FORGE_JAR` |
 | `data/catalog.db` | `dados/catalog.db` | o catálogo do Scryfall (modelo da cópia de trabalho) |
+| (gerado) jlink do Temurin 17 | `jre/` | o Java da ponte: o app não depende de Java na máquina |
+| (gerado) res mínima do clone do Forge | `forge/res-base/` | a base dos ambientes do Forge (cartas, edições, tokens) |
+| (gerado) `res-manifest.json` do commit do Forge | `forge/meta/` | a diferença com o Forge oficial (cartas novas) |
 
 O jar e o banco passam antes por `web/src-tauri/target/recursos/` (é de lá que
 o `bundle.resources` lê). Motivo: com o `mtg-server` rodando, o `makensis` não
@@ -46,9 +50,59 @@ Node 22.13+), confere com `integrity_check` e copia o jar. Por isso
 `cargo build`/`cargo run` em `web/src-tauri` pede essa pasta: rode o script
 uma vez antes.
 
-O que **não** vai: o Java e os assets do Forge (`forge-gui`, centenas de MB).
-O app procura os assets pelo padrão de sempre (`MTG_FORGE_ASSETS`,
-`MTG_FORGE_DIR\forge-gui`, `%LOCALAPPDATA%\mtgpro\forge\forge-gui`). O Java é o
+O build.rs do `tauri-build` confere cada caminho de `bundle.resources` também
+em `tauri dev`, `cargo build`, `cargo test` e `cargo clippy`, e para com
+"resource path doesn't exist" se faltar um. `jre/`, `forge-res/` e
+`forge-meta/` só o publicar completo gera (JDK de 190 MB, clone do Forge no
+`FORGE_VERSION`, jar compilado). Para só compilar, `node
+scripts/recursos-forge.cjs --vazias` cria as que faltam, vazias (pasta vazia o
+`tauri-build` aceita; a que já existe fica como está). O app de dev sai sem
+Java nem res do pacote e cai no Java e no clone da máquina. O publicar apaga e
+refaz as três e para se alguma sair vazia: a pasta do `--vazias` nunca vai num
+instalador.
+
+### Java e res do Forge no pacote (`scripts/recursos-forge.cjs`)
+
+- **`jre/`**: jlink do **Temurin 17.0.21.1+2** (Windows x64, versão fixa no
+  script). O JDK é baixado uma vez do release oficial do Adoptium para
+  `%LOCALAPPDATA%\mtgpro\tools\temurin-17` (fora do repo), com o sha256
+  conferido antes de abrir o zip. Módulos: os do plano (o que o `jdeps` do
+  `forge-ponte.jar` pediu, mais `jdk.crypto.ec` e `jdk.zipfs`) somados ao que o
+  `jdeps` pedir no build. Sai com `--strip-debug --compress=2`, ~45 MB em disco,
+  e com a pasta `legal/` (GPLv2 com Classpath Exception). Para trocar de versão:
+  `TEMURIN.versao`, `url` e `sha256` juntos.
+- **`forge/res-base/`**: sai do clone do Forge (`MTG_FORGE_DIR` ou
+  `%LOCALAPPDATA%\mtgpro\forge`), que precisa estar no commit de
+  `tools/forge-ponte/FORGE_VERSION`. O `tools/forge-ponte/forge-patches/` é
+  **obrigatório**: sem `aplicar.cjs` e `manifesto.json`, ou com o
+  `forgeCommit` do manifesto diferente do `FORGE_VERSION`, o publicar para.
+  O `aplicar.cjs --verificar` roda antes (patch faltando ou pela metade para
+  o build), e qualquer arquivo do pacote que difira do commit no clone (mudado,
+  novo, ignorado pelo `.gitignore` ou apagado) e não esteja no `manifesto.json`
+  também para: seria uma edição sem revisão no instalador assinado. Mudança
+  fora do pacote (`skins/`, `cardnames-*`) não conta. Conteúdo:
+  - `cardsfolder/cardsfolder.zip`: todo `.txt` do cardsfolder (com
+    `rebalanced/` e `upcoming/`, como o `mkzip.sh` do Forge), do working tree,
+    então os patches de IA vão junto. Zip reprodutível (ordem e data fixas). O
+    Forge lê o zip sozinho; a contagem bate com o clone (33.563 cartas no `ready`);
+  - `editions`, `tokenscripts`, `formats`, `blockdata`, `defaults`, `ai`,
+    `lists`, `setlookup` e `languages/*.properties` (sem `cardnames-*`);
+  - `MARCA.json`: `{v:1, appVersao, forgeCodigo, scriptsAte, patches:{caminho:sha256}, aceitas:[], recusadas:[]}`,
+    na raiz da `res-base`. O app copia a `res-base` para `ambientes\<id>\res\`
+    **sem** o `MARCA.json`, e ele vai para `ambientes\<id>\MARCA.json`.
+- **`forge/meta/res-manifest.json`** (de `target/recursos/forge-meta/`, fora da
+  `res-base` para não cair no `res\` do ambiente):
+  `{v:1, commit, blobs:{caminho:sha1}, subarvores:{caminho:sha1}}`, do
+  `git ls-tree` do commit. Caminhos relativos à `res`: `"."` é a própria `res`
+  e as demais chaves começam por uma pasta da res mínima (nunca `forge-gui`).
+  É o hash do git, o mesmo que a API do GitHub devolve. O app o leva para
+  `%LOCALAPPDATA%\mtgpro\forge\res-manifest.json`.
+
+Testes: `node --test "scripts/*.test.cjs"` (clone de mentira, sem rede).
+
+Até o lado do app usar estas pastas, ele ainda procura os assets e o Java
+pelo padrão de sempre. Os assets: `MTG_FORGE_ASSETS`,
+`MTG_FORGE_DIR\forge-gui`, `%LOCALAPPDATA%\mtgpro\forge\forge-gui`. O Java é o
 primeiro, nesta ordem, que roda e é 17 ou mais novo: `MTG_JAVA` (sozinho),
 `JAVA_HOME`, `PATH`, e os `jdk-17*` de `C:\Program Files\Java` e
 `C:\Program Files\Eclipse Adoptium` — um `JAVA_HOME` de sistema num Java 8 não

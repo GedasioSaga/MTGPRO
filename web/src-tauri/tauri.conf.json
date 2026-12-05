@@ -26,7 +26,10 @@
     "resources": {
       "../dist": "web-dist",
       "target/recursos/forge-ponte.jar": "forge/forge-ponte.jar",
-      "target/recursos/catalog.db": "dados/catalog.db"
+      "target/recursos/catalog.db": "dados/catalog.db",
+      "target/recursos/forge-res": "forge/res-base",
+      "target/recursos/forge-meta": "forge/meta",
+      "target/recursos/jre": "jre"
     },
     "windows": {
       "nsis": {
