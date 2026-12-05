@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import type { FormatInfo } from '../../net/api.ts'
 import type { Baralho, CartaCatalogo, EntradaDeck } from './deckModel.ts'
-import { contarCopiasPorChave, limiteDeCopiasDoTexto } from './deckModel.ts'
+import { contarCopiasPorChave, limiteDeCopiasDoTexto, podeSerComandante } from './deckModel.ts'
 import { regrasDoFormato, validarBaralho } from './deckValidation.ts'
 
 // Texto de regras como o Scryfall o devolve hoje (`data/catalog.db`).
@@ -84,6 +84,26 @@ const MODERN = regrasDoFormato({
   maxPlayers: 2,
   deckCount: 0,
 } satisfies FormatInfo)
+
+// Textos do Scryfall (`data/catalog.db`). Os dois Jace de Reality Fracture
+// confundem: só o da coleção Commander (FRC) diz "can be your commander".
+const JACE_MULTIVERSE = carta('Jace, Multiverse Architect', {
+  typeLine: 'Legendary Planeswalker — Jace',
+  oracleText:
+    '+1: Draw two cards, then put a card from your hand on the bottom of your library.\n' +
+    'Jace, Multiverse Architect can be your commander.',
+})
+const JACE_REALITY = carta('Jace, Reality Sculptor', {
+  typeLine: 'Legendary Planeswalker — Jace',
+  oracleText: '+1: Empower Jace X, where X is the number of Islands you control.',
+})
+
+/** Só as mensagens de comandante (CR 903.3). */
+function violacoesDeComandante(comandante: CartaCatalogo): string[] {
+  return validarBaralho(baralho([], { comandante: entrada(comandante, 1) }), COMMANDER)
+    .filter((v) => v.codigo === 'comandante')
+    .map((v) => v.mensagem)
+}
 
 /** Só as mensagens de cópia: o deck de teste é pequeno de propósito. */
 function violacoesDeCopia(b: Baralho, regras = COMMANDER): string[] {
@@ -184,4 +204,40 @@ test('a mesma carta em duas entradas do principal é somada, e acusada uma vez s
   const bolt = carta('Lightning Bolt', { typeLine: 'Instant' })
   const b = baralho([entrada(bolt, 3), entrada(bolt, 3)], { formato: 'modern', comandante: null })
   assert.deepEqual(violacoesDeCopia(b, MODERN), ['Lightning Bolt: 6 cópias, máximo é 4'])
+})
+
+// ---- quem pode ser comandante (CR 903.3, igual ao CardRules.canBeCommander do Forge) ----
+
+test('planeswalker que diz "can be your commander" pode ser comandante', () => {
+  assert.equal(podeSerComandante(JACE_MULTIVERSE), true)
+  assert.deepEqual(violacoesDeComandante(JACE_MULTIVERSE), [])
+})
+
+test('planeswalker lendário sem a frase não pode ser comandante', () => {
+  assert.equal(podeSerComandante(JACE_REALITY), false)
+  assert.deepEqual(violacoesDeComandante(JACE_REALITY), [
+    'Jace, Reality Sculptor não pode ser comandante: precisa ser criatura lendária ou dizer "can be your commander"',
+  ])
+})
+
+test('criatura lendária, inclusive artefato-criatura, pode ser comandante', () => {
+  assert.equal(podeSerComandante(carta('Wyleth, Soul of Steel', { typeLine: 'Legendary Creature — Human Warrior' })), true)
+  assert.equal(podeSerComandante(carta('Karn', { typeLine: 'Legendary Artifact Creature — Golem' })), true)
+})
+
+test('veículo lendário e Background podem; nave só com P/T impresso', () => {
+  assert.equal(podeSerComandante(carta('Weatherlight Compleated', { typeLine: 'Legendary Artifact — Vehicle', power: 5 })), true)
+  assert.equal(podeSerComandante(carta('Dungeon Delver', { typeLine: 'Legendary Enchantment — Background' })), true)
+  assert.equal(podeSerComandante(carta('Nave', { typeLine: 'Legendary Artifact — Spacecraft', power: 4 })), true)
+  assert.equal(podeSerComandante(carta('Nave sem P/T', { typeLine: 'Legendary Artifact — Spacecraft', power: null })), false)
+})
+
+test('criatura comum, artefato lendário e verso criatura de carta dupla não podem', () => {
+  assert.equal(podeSerComandante(carta('Grizzly Bears', { typeLine: 'Creature — Bear' })), false)
+  assert.equal(podeSerComandante(carta('Mox Amber', { typeLine: 'Legendary Artifact' })), false)
+  // Vale a face da frente, como o mainPart do Forge.
+  assert.equal(
+    podeSerComandante(carta('Frente Terreno', { typeLine: 'Legendary Land // Legendary Creature — Spirit' })),
+    false,
+  )
 })

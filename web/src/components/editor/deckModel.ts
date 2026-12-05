@@ -511,9 +511,23 @@ export function limiteDeCopiasDoTexto(oracleText: string): number | null {
   return NUMERO_POR_EXTENSO.get(ate[1]) ?? null
 }
 
-export function ehCriaturaLendaria(carta: CartaCatalogo): boolean {
-  const linha = carta.typeLine.toLowerCase()
-  return linha.includes('legendary') && linha.includes('creature')
+/**
+ * CR 903.3: quem pode ser comandante. Espelha o `CardRules.canBeCommander` do
+ * Forge, que é quem joga a mesa, para o editor não recusar o que o motor aceita
+ * (Jace, Multiverse Architect) nem oferecer o que ele recusa (Jace, Reality
+ * Sculptor). Vale a face da frente, como o `mainPart` do Forge: a carta com a
+ * frase "can be your commander", o Background (o par dele o Forge confere na
+ * mesa), e a lendária que é criatura, veículo ou nave com P/T impresso.
+ */
+export function podeSerComandante(carta: Pick<CartaCatalogo, 'typeLine' | 'oracleText' | 'power'>): boolean {
+  if (carta.oracleText.toLowerCase().includes('can be your commander')) return true
+  const frente = carta.typeLine.split(' // ')[0].toLowerCase()
+  const [tipos, subtipos = ''] = frente.split('—')
+  if (/\bbackground\b/.test(subtipos)) return true
+  if (!/\blegendary\b/.test(tipos)) return false
+  if (/\bcreature\b/.test(tipos)) return true
+  if (/\bvehicle\b/.test(subtipos)) return true
+  return /\bspacecraft\b/.test(subtipos) && carta.power != null
 }
 
 export function contagemPorTipo(entradas: readonly EntradaDeck[]): Record<TipoContado, number> {

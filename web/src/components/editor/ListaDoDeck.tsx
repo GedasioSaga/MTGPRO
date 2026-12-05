@@ -221,7 +221,7 @@ export const ListaDoDeck = memo(function ListaDoDeck({
                 chavesComProblema={chavesComProblema}
                 ultimaAdicao={ultimaAdicao}
                 acoes={acoes}
-                vazio="Nenhum declarado. Use ★ numa criatura lendária da busca."
+                vazio="Nenhum declarado. Use ★ numa carta da busca que pode ser comandante."
               />
             ) : null}
 
@@ -693,7 +693,7 @@ function MosaicoDoDeck({
             {secao.entradas.length === 0 ? (
               aberta ? (
                 <p id={idDaGrade} className="editor-grupo-vazio">
-                  Nenhum declarado. Use ★ numa criatura lendária da busca.
+                  Nenhum declarado. Use ★ numa carta da busca que pode ser comandante.
                 </p>
               ) : null
             ) : (

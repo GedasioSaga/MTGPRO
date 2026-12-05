@@ -14,7 +14,7 @@ import { CardModal } from '../card/CardModal'
 import { ManaCost } from '../card/ManaCost'
 import { SimboloDeColecao } from '../card/SimboloDeColecao'
 import { classeDoTipo } from '../card/simbolos'
-import { chaveDaCarta } from './deckModel'
+import { chaveDaCarta, podeSerComandante } from './deckModel'
 import { TIPO_DECK, aceitaTipo, cargaAtual, encerrarArraste, iniciarArraste } from './arrastarCarta'
 import type { Zona } from './deckModel'
 import { Chevron, IconeBusca, IconeFiltros, IconeMais, SetaDireita, SetaEsquerda } from './icones'
@@ -798,12 +798,12 @@ interface AcoesDaCartaProps {
 
 /**
  * `+`, `SB` e `★` de uma carta do catálogo: os mesmos na linha da lista e por
- * cima da carta na grade. O `★` só existe no Commander e só para criatura
- * lendária — oferecê-lo para outra carta seria um botão que o formato recusa.
+ * cima da carta na grade. O `★` só existe no Commander e só para quem pode ser
+ * comandante (`podeSerComandante`) — oferecê-lo para outra carta seria um botão
+ * que o formato recusa.
  */
 function AcoesDaCarta({ carta, permiteComandante, onAdicionar, className }: AcoesDaCartaProps): ReactElement {
-  const tipo = carta.typeLine.toLowerCase()
-  const lendaria = tipo.includes('legendary') && tipo.includes('creature')
+  const elegivel = podeSerComandante(carta)
 
   function adicionar(evento: MouseEvent, zona: Zona): void {
     // Sem isto, somar ao deck abriria o painel junto: na lista o clique do
@@ -832,7 +832,7 @@ function AcoesDaCarta({ carta, permiteComandante, onAdicionar, className }: Acoe
       >
         SB
       </button>
-      {permiteComandante && lendaria ? (
+      {permiteComandante && elegivel ? (
         <button
           type="button"
           title="Tornar comandante"

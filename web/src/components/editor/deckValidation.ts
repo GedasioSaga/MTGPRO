@@ -24,9 +24,9 @@ import type { Baralho, CartaCatalogo, EntradaDeck } from './deckModel.ts'
 // tinha exercitado esta cadeia de imports antes de existir teste aqui.
 import {
   contarCopiasPorChave,
-  ehCriaturaLendaria,
   ehTerrenoBasico,
   limiteDeCopiasDoTexto,
+  podeSerComandante,
   tamanhoDoDeck,
 } from './deckModel.ts'
 
@@ -144,11 +144,11 @@ export function validarBaralho(baralho: Baralho, regras: RegrasDoFormato): Viola
       // aviso sai por `cartasForaDoCatalogo`.
       identidade = null
     } else {
-      if (!ehCriaturaLendaria(comandante.carta)) {
+      if (!podeSerComandante(comandante.carta)) {
         saida.push({
           codigo: 'comandante',
           chave: comandante.carta.chave,
-          mensagem: `${comandante.carta.nome} não é uma criatura lendária e não pode ser comandante`,
+          mensagem: `${comandante.carta.nome} não pode ser comandante: precisa ser criatura lendária ou dizer "can be your commander"`,
         })
       }
       identidade = comandante.carta.colorIdentity
