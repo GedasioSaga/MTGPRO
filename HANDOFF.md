@@ -6,7 +6,47 @@
 
 ---
 
-## Sessão 03-04/12/2026 — varredura, consertos, editor novo e app autossuficiente (LEIA ESTA PRIMEIRO)
+## Sessão 05/12/2026: v0.2.6 publicada, Forge em PC sem Java (LEIA ESTA PRIMEIRO)
+
+### Objetivo
+Amigos do usuário viam "Motor do Forge indisponível: Java não encontrado". Causa: o instalador da 0.2.4/0.2.5 não levava Java nem os arquivos do Forge. Conserto: lançar a 0.2.6 (plano autossuficiente da sessão abaixo).
+
+### Estado atual
+- **Branch `jogabilidade-forge` @ `cc266d5`, enviada ao GitHub.** Nela entraram:
+  - `forge-patches` commitado (`d75c374`), com as 6 cartas de IA. Nesting Grounds e Toxic Deluge entram **sem medição**, a pedido do usuário.
+  - Merges sem conflito de `pedidos/ponte` (`8e36f05`), `pedidos/mesa` (`0618593`) e `pedidos/editor` (`a98891a`).
+  - Versão 0.2.6.
+- **Release `v0.2.6` publicada** (https://github.com/GedasioSaga/MTGPRO/releases/tag/v0.2.6), setup de 96,6 MB. Apps 0.2.4/0.2.5 veem a versão ao abrir.
+- **Ficou de fora, para a 0.2.7:** o aviso de cartas novas no Menu e o selo no editor (passo 8 do plano autossuficiente). A checagem roda em silêncio.
+- **Avulsos TRK** (`nivar_science_academy`, `the_unicomplex`) saíram do clone. Cópia em `scratchpad/avulsos-trk/` da sessão. Agora vêm pela checagem de cartas novas.
+- **Pegadinha deste PC:** a pasta de instalação `%LOCALAPPDATA%\mtgpro\forge\` é a mesma do clone de desenvolvimento. O instalador põe `res-base/`, `meta/` e `ambientes/` dentro do clone, que ficam untracked. Num PC de amigo, a pasta só tem jar, `res-base` e `meta`.
+
+### Próximos passos
+1. Confirmar com um amigo que a atualização chegou e o Forge liga.
+2. 0.2.7: aviso de cartas novas no Menu e selo "esperando atualização do app" no editor.
+3. IA: Toxic Deluge (escolher o X no `PumpAllAi`) e Nesting Grounds, com medição em `forge-patches/medir/`.
+4. Juntar ou apagar os worktrees `jm-editor`, `jm-mesa` e `jm-ponte`, que já estão juntados. **ANTES de apagar**, rode `cmd /c rmdir <pasta>\web\node_modules`.
+
+### Critério de pronto (cumprido em 05/12)
+- Suítes verdes.
+- App 0.2.6 instalado sem Java no ambiente e sem o clone sobe o Forge com o Java do pacote e abre uma mesa Commander de 4.
+- `latest.json` da release mais recente diz 0.2.6.
+
+### Evidência
+- Web: `node --test --experimental-strip-types` deu 1034/1034. `tsc -b` exit 0. `node --test scripts/*.test.cjs` deu 12/12.
+- Rust: `cargo test -p mtg-server -p mtg-db` exit 0, sem falha. Desktop: 9/9. `cargo clippy -p mtg-server -p mtg-db --all-targets -- -D warnings` exit 0.
+- Java: `mvn test` na ponte deu 239 testes, 0 falhas.
+- gitleaks: 97 commits desde v0.2.2, "no leaks found".
+- Build: `publicar-versao.cjs --rascunho` exit 0. Saída: "jre (44.6 MB, 14 módulos)", "forge-res (29.0 MB, 34085 scripts no zip, 6 patches de IA)" e "assinatura do setup confere".
+- Simulação de PC limpo:
+  - setup: `MTGPRO_0.2.6_x64-setup.exe /S`;
+  - ambiente: `forge-gui` do clone renomeado, `JAVA_HOME` removido, `PATH` sem java e `ProgramFiles` vazio;
+  - resultado: `/api/engines` deu `{"forge":{"ok":true}}`, o único java rodando foi `%LOCALAPPDATA%\mtgpro\jre\bin\java.exe`, e a mesa de 4 chegou à pergunta "quem começa" (`scratchpad/mesa-0.2.6-limpo.jpeg`).
+- `curl .../releases/latest/download/latest.json` deu `version 0.2.6`.
+
+---
+
+## Sessão 03-04/12/2026 — varredura, consertos, editor novo e app autossuficiente
 
 ### Objetivo
 Com sub-agentes em paralelo: bugs, efeitos faltando e otimização. Depois vieram os pedidos de 04/12, que vêm com prints:
