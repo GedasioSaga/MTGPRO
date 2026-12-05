@@ -6,6 +6,7 @@ import { clsx } from 'clsx'
 import { createContext, useContext, useMemo, useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode } from 'react'
 import { Botao, PainelVidro, Pilula, Seletor, estiloCascata } from '../../design/moderno'
+import { useCardArtUrl } from '../card/artLookup'
 import type { EstatisticaDeCarta, Estatisticas, OponenteDaMesa } from './estatisticas'
 import { meiaFaixaCom, melhorEPiorMao, piorOponente, wilson } from './estatisticas'
 import type { RodadaGuardada, VersaoGuardada } from './historicoLab'
@@ -45,6 +46,8 @@ import {
 export interface ContextoDoLab {
   /** A arte da capa do baralho do oponente, quando ele ainda existe no Editor. */
   arteDe: (o: OponenteDaMesa) => string | null
+  /** A arte de uma carta do baralho em teste, pelo nome da tabela (`artesDoBaralho.ts`). */
+  arteDaCarta: (nome: string) => string | null
   arteDoTeste: string | null
   nomeDoTeste: string
   /** O nome curto do comandante em teste ("Krenko"). */
@@ -53,6 +56,7 @@ export interface ContextoDoLab {
 
 const ContextoDoLabReact = createContext<ContextoDoLab>({
   arteDe: () => null,
+  arteDaCarta: () => null,
   arteDoTeste: null,
   nomeDoTeste: '',
   comandanteCurto: '',
@@ -533,6 +537,27 @@ function BarraDaDiferenca({ dif }: { dif: number }): ReactElement {
   )
 }
 
+/**
+ * A miniatura da arte na tabela de cartas, no molde da lista do Editor
+ * (`.editor-mini`): quem montou o baralho acha a carta pela arte antes de ler
+ * o nome. A caixa tem tamanho fixo, então a imagem chegando não mexe na linha.
+ *
+ * A arte vem do baralho em teste. Só a carta que chegou sem ela (baralho
+ * antigo, carta fora do catálogo) vai pelo nome ao lote de `/api/cards/lookup`
+ * (`useCardArtUrl`), que junta as linhas numa requisição só. Sem arte nenhuma,
+ * ou imagem que não carregou, a caixa fica vazia.
+ */
+function MiniaturaDaCarta({ nome }: { nome: string }): ReactElement {
+  const { arteDaCarta } = useLab()
+  const doBaralho = arteDaCarta(nome)
+  const porNome = useCardArtUrl({ artKey: doBaralho === null ? nome : null, name: null })
+  const arte = doBaralho ?? porNome
+  // Guarda a URL que falhou, não um booleano: arte nova tenta de novo sozinha.
+  const [falhou, setFalhou] = useState<string | null>(null)
+  if (arte === null || arte === falhou) return <span className="lab-mini lab-mini--vazia" aria-hidden="true" />
+  return <img src={arte} alt="" loading="lazy" decoding="async" className="lab-mini" onError={() => setFalhou(arte)} />
+}
+
 function Taxa({ taxa, vitorias, de }: { taxa: number | null; vitorias: number; de: number }): ReactElement {
   if (taxa === null) return <span className="lab-vazio-cel">—</span>
   return (
@@ -613,8 +638,11 @@ export function PainelDasCartas({ s, cascata }: { s: Estatisticas; cascata: numb
                 <tr key={c.nome} data-fraca={c.amostraPequena ? '' : undefined}>
                   <td>
                     <span className="lab-carta">
-                      <span className="lab-carta__nome">{c.nome}</span>
-                      {c.nuncaConjurada ? <Pilula className="lab-pilula-corte">nunca conjurada</Pilula> : null}
+                      <MiniaturaDaCarta nome={c.nome} />
+                      <span className="lab-carta__texto">
+                        <span className="lab-carta__nome">{c.nome}</span>
+                        {c.nuncaConjurada ? <Pilula className="lab-pilula-corte">nunca conjurada</Pilula> : null}
+                      </span>
                     </span>
                   </td>
                   <td>{c.manaValue}</td>

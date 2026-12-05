@@ -1058,15 +1058,41 @@ th[aria-sort='ascending'] .lab-ordenar svg {
   white-space: normal;
 }
 
+/* A miniatura fica fora do grupo que quebra linha: nome longo e o selo
+   "nunca conjurada" descem embaixo do nome, nunca embaixo da arte. */
 .lab-carta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lab-carta__texto {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
+  min-width: 0;
 }
 
 .lab-carta__nome {
   color: var(--mod-texto-forte);
+}
+
+/* O mesmo recorte de arte da lista do Editor (`.editor-mini`), com classe
+   própria: o `editor.css` só chega aqui de carona num import do modal de
+   oponentes. Tamanho fixo antes de a imagem chegar: a linha não pula. */
+.lab-mini {
+  display: block;
+  flex: none;
+  width: 30px;
+  height: 22px;
+  border-radius: 4px;
+  object-fit: cover;
+  background-color: var(--mod-vidro-forte);
+}
+
+.lab-mini--vazia {
+  box-shadow: inset 0 0 0 1px var(--mod-borda);
 }
 
 .lab-pct small {
@@ -1079,8 +1105,10 @@ th[aria-sort='ascending'] .lab-ordenar svg {
   color: var(--mod-texto-desligado);
 }
 
-/* Pouca amostra: a linha fala mais baixo. O nome continua legível. */
-.lab-tabela tr[data-fraca] td:not(:first-child) {
+/* Pouca amostra: a linha fala mais baixo, a miniatura junto. O nome continua
+   legível. */
+.lab-tabela tr[data-fraca] td:not(:first-child),
+.lab-tabela tr[data-fraca] .lab-mini {
   opacity: 0.5;
 }
 

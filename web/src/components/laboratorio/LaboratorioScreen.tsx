@@ -22,6 +22,7 @@ import { arteDaCapa, entradaDeCapa } from '../editor/capaDoBaralho'
 import type { Baralho } from '../editor/deckModel'
 import { ehTerreno, identidadeDoBaralho, tamanhoDoDeck } from '../editor/deckModel'
 import { listarBaralhos } from '../editor/deckStorage'
+import { arteDaCarta, artesDoBaralho } from './artesDoBaralho'
 import type { CartaDoDeck, OponenteDaMesa } from './estatisticas'
 import { estatisticas } from './estatisticas'
 import type { RodadaGuardada, VersaoGuardada } from './historicoLab'
@@ -154,14 +155,17 @@ export function LaboratorioScreen({ onBack, onAbrirEditor, fonte }: LaboratorioS
   const desta = rodada === null || partidas === undefined ? 0 : partidas.filter((p) => p.rodada === rodada.id).length
 
   const artes = useMemo(() => new Map(elegiveis.map((b) => [b.id, arteDaCapa(entradaDeCapa(b))])), [elegiveis])
+  // A tabela de cartas sai da lista de `baralho`; a arte das miniaturas também.
+  const artesDasCartas = useMemo(() => artesDoBaralho(baralho), [baralho])
   const contexto = useMemo<ContextoDoLab>(
     () => ({
       arteDe: (o: OponenteDaMesa) => (o.id === null ? null : artes.get(o.id) ?? null),
+      arteDaCarta: (nome: string) => arteDaCarta(artesDasCartas, nome),
       arteDoTeste: baralho === null ? null : artes.get(baralho.id) ?? null,
       nomeDoTeste: baralho?.nome ?? '',
       comandanteCurto: baralho?.comandante === null || baralho === null ? '' : nomeCurto(baralho.comandante.carta.nome),
     }),
-    [artes, baralho],
+    [artes, artesDasCartas, baralho],
   )
 
   const rodadasDe = useCallback((id: string) => versoesDe(dados, id).reduce((t, v) => t + v.rodadas.length, 0), [dados])
