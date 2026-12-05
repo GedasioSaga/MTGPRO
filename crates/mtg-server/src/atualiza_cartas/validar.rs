@@ -35,6 +35,12 @@ const TIPO_CARTA: &str = "carta";
 const PASTA_CARTAS: &str = "cardsfolder/";
 /// Começo do `status` da fumaça quando uma exceção não teve carta culpada.
 const FUMACA_QUEBRADA: &str = "excecao";
+/// Começo do `motivo` de um script que o leitor de cartas do Forge nem
+/// consegue ler (o `ilegiveis()` do `Validar.java`): em geral script novo
+/// que pede um Forge mais novo que o embutido no app.
+const MOTIVO_ILEGIVEL: &str = "o Forge nao leu o script:";
+/// Motivo de lote recusado sem o campo `lote` (ou sem JSON).
+const LOTE_RECUSADO: &str = "lote recusado pelo Forge";
 
 /// Prazo do `--validar`: a subida do Forge (14 s no pior caso medido), a
 /// fumaça (90 s) e a checagem de até 3 mil scripts, com folga.
@@ -244,8 +250,10 @@ pub enum Veredito {
     /// Validou: as aceitas entram, as recusadas saem.
     Lote(SaidaValidar),
     /// O Forge recusou o lote inteiro, ou a fumaça quebrou sem culpada. Culpa
-    /// das cartas: o commit fica de quarentena.
-    Recusado(String),
+    /// das cartas. `ilegiveis` são os scripts que o Forge não leu: saindo
+    /// eles, o resto do lote pode passar. Sem eles, o commit fica de
+    /// quarentena.
+    Recusado { motivo: String, ilegiveis: Vec<ScriptValidado> },
     /// A ponte não cumpriu o contrato (jar velho, erro de uso, JSON
     /// ilegível). Culpa do app, não das cartas.
     Erro(String),
@@ -256,25 +264,36 @@ pub fn veredito(saida: &SaidaDaPonte, arquivo: &Path) -> Veredito {
     match saida.codigo {
         SAIDA_OK => match SaidaValidar::ler(arquivo) {
             Err(motivo) => Veredito::Erro(format!("{motivo}{}", saida.cauda)),
-            Ok(lote) if lote.ok == Some(false) => {
-                Veredito::Recusado(lote.lote.unwrap_or_else(|| "lote recusado pelo Forge".to_string()))
-            }
+            Ok(lote) if lote.ok == Some(false) => lote_recusado(lote),
             Ok(lote) => {
                 let quebrada = lote.fumaca.as_ref().and_then(|f| f.status.as_deref()).filter(|s| s.starts_with(FUMACA_QUEBRADA));
                 match quebrada {
-                    Some(status) => Veredito::Recusado(format!("partida de fumaça: {status}")),
+                    Some(status) => {
+                        Veredito::Recusado { motivo: format!("partida de fumaça: {status}"), ilegiveis: Vec::new() }
+                    }
                     None => Veredito::Lote(lote),
                 }
             }
         },
-        SAIDA_LOTE_RECUSADO => Veredito::Recusado(
-            SaidaValidar::ler(arquivo)
-                .ok()
-                .and_then(|lote| lote.lote)
-                .unwrap_or_else(|| "lote recusado pelo Forge".to_string()),
-        ),
+        // Sem JSON legível ainda é lote recusado, só que sem dizer quem.
+        SAIDA_LOTE_RECUSADO => match SaidaValidar::ler(arquivo) {
+            Ok(lote) => lote_recusado(lote),
+            Err(_) => Veredito::Recusado { motivo: LOTE_RECUSADO.to_string(), ilegiveis: Vec::new() },
+        },
         codigo => Veredito::Erro(format!("a ponte saiu com {codigo} no --validar{}", saida.cauda)),
     }
+}
+
+/// O motivo do lote recusado e, das recusadas, só as que o Forge não leu:
+/// as de outro motivo (caminho fora, arquivo que não abriu) não derrubam o
+/// lote e não podem sair dele por isso.
+fn lote_recusado(lote: SaidaValidar) -> Veredito {
+    let ilegiveis = lote
+        .recusadas
+        .into_iter()
+        .filter(|s| s.motivo.as_deref().is_some_and(|m| m.starts_with(MOTIVO_ILEGIVEL)))
+        .collect();
+    Veredito::Recusado { motivo: lote.lote.unwrap_or_else(|| LOTE_RECUSADO.to_string()), ilegiveis }
 }
 
 #[cfg(test)]
@@ -327,18 +346,45 @@ mod tests {
         assert!(matches!(veredito(&ok(0), &quebrado.0), Veredito::Erro(_)));
         let nao_existe = std::env::temp_dir().join("mtgpro-validar-nao-existe.json");
         assert!(matches!(veredito(&ok(0), &nao_existe), Veredito::Erro(_)));
-        assert!(matches!(veredito(&ok(3), &nao_existe), Veredito::Recusado(_)), "3 sem JSON ainda é lote recusado");
+        let sem_json = Veredito::Recusado { motivo: LOTE_RECUSADO.into(), ilegiveis: Vec::new() };
+        assert_eq!(veredito(&ok(3), &nao_existe), sem_json, "3 sem JSON ainda é lote recusado");
         let uso = SaidaDaPonte { codigo: 2, cauda: "\nÚltimas linhas: uso".into() };
         assert!(matches!(veredito(&uso, &nao_existe), Veredito::Erro(m) if m.contains('2') && m.contains("uso")));
 
         let lote = Arquivo::com("lote", "{\"v\":1,\"ok\":false,\"lote\":\"o Forge nao subiu\"}");
-        assert_eq!(veredito(&ok(3), &lote.0), Veredito::Recusado("o Forge nao subiu".into()));
-        assert_eq!(veredito(&ok(0), &lote.0), Veredito::Recusado("o Forge nao subiu".into()), "ok=false manda");
+        let recusado = Veredito::Recusado { motivo: "o Forge nao subiu".into(), ilegiveis: Vec::new() };
+        assert_eq!(veredito(&ok(3), &lote.0), recusado);
+        assert_eq!(veredito(&ok(0), &lote.0), recusado, "ok=false manda");
 
         for (status, recusa) in [("ok", false), ("prazo", false), ("sem-cartas", false), ("excecao sem culpada: NPE", true)] {
             let a = Arquivo::com("fumaca", &format!("{{\"v\":1,\"ok\":true,\"fumaca\":{{\"status\":\"{status}\"}}}}"));
             let v = veredito(&ok(0), &a.0);
-            assert_eq!(matches!(v, Veredito::Recusado(_)), recusa, "{status}: {v:?}");
+            assert_eq!(matches!(&v, Veredito::Recusado { ilegiveis, .. } if ilegiveis.is_empty()), recusa, "{status}: {v:?}");
         }
+    }
+
+    /// O caso real: um script novo pede um Forge mais novo (`CardSplitType`
+    /// que o embutido não tem) e o lote inteiro volta recusado.
+    #[test]
+    fn lote_recusado_traz_os_scripts_que_o_forge_nao_leu() {
+        let a = Arquivo::com(
+            "ilegiveis",
+            r#"{"v":1,"ok":false,"lote":"o Forge nao leu o lote: 1 script(s) ilegivel(is)","recusadas":[
+              {"arquivo":"tokenscripts/x.txt","tipo":"token","motivo":"caminho fora de cardsfolder, editions e tokenscripts"},
+              {"arquivo":"cardsfolder/h/hela.txt","nome":"Hela","set":null,"tipo":"carta",
+               "motivo":"o Forge nao leu o script: No enum constant forge.card.CardSplitType.Vengeance"},
+              {"arquivo":"cardsfolder/s/sem_motivo.txt"}]}"#,
+        );
+        for codigo in [SAIDA_OK, SAIDA_LOTE_RECUSADO] {
+            let v = veredito(&ok(codigo), &a.0);
+            let Veredito::Recusado { motivo, ilegiveis } = &v else { panic!("{codigo}: {v:?}") };
+            assert_eq!(motivo, "o Forge nao leu o lote: 1 script(s) ilegivel(is)");
+            let arquivos: Vec<&str> = ilegiveis.iter().filter_map(|s| s.arquivo.as_deref()).collect();
+            assert_eq!(arquivos, ["cardsfolder/h/hela.txt"], "só os que o Forge não leu");
+            assert_eq!(ilegiveis[0].nome_para_tela(), "Hela");
+        }
+        // Recusadas sem nenhum ilegível: lote recusado sem ninguém para tirar.
+        let b = Arquivo::com("sem-ilegiveis", r#"{"v":1,"ok":false,"lote":null,"recusadas":[]}"#);
+        assert_eq!(veredito(&ok(3), &b.0), Veredito::Recusado { motivo: LOTE_RECUSADO.into(), ilegiveis: Vec::new() });
     }
 }

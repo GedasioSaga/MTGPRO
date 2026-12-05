@@ -146,12 +146,16 @@ pub struct EstadoGithub {
     /// Unix (s) até quando o GitHub mandou esperar.
     #[serde(default)]
     pub limite_ate: Option<u64>,
+    /// A versão do app (`appVersao` do `MARCA.json` da base) que fez a
+    /// `ultimaChecagem`. Ausente nos `atualizacao.json` de antes do campo.
+    #[serde(default)]
+    pub app_versao: Option<String>,
 }
 
 impl EstadoGithub {
     /// Fora do limite e com [`INTERVALO_ENTRE_CHECAGENS`] desde a última.
     pub fn checagem_devida(&self, agora: u64) -> bool {
-        if self.limite_ate.is_some_and(|ate| ate > agora) {
+        if self.limitado(agora) {
             return false;
         }
         match self.ultima_checagem {
@@ -160,6 +164,23 @@ impl EstadoGithub {
             Some(ultima) if ultima > agora => true,
             Some(ultima) => agora - ultima >= INTERVALO_ENTRE_CHECAGENS,
         }
+    }
+
+    /// [`checagem_devida`](Self::checagem_devida) para o app `app_versao`.
+    /// Outra versão (ou nenhuma, de antes do campo) checa já, sem esperar
+    /// as 24 h: o Forge da versão nova pode ler scripts que o da velha não
+    /// lia. Só o limite do GitHub segura.
+    pub fn checagem_devida_para(&self, app_versao: &str, agora: u64) -> bool {
+        if self.app_versao.as_deref() == Some(app_versao) {
+            self.checagem_devida(agora)
+        } else {
+            !self.limitado(agora)
+        }
+    }
+
+    /// O GitHub mandou esperar e o prazo ainda não passou.
+    fn limitado(&self, agora: u64) -> bool {
+        self.limite_ate.is_some_and(|ate| ate > agora)
     }
 }
 

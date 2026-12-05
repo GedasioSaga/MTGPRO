@@ -21,8 +21,10 @@ use mtg_server::atualiza_cartas::github::{
     sha_do_blob, ArquivoNovo, Atualizacao, Baixados, Checagem, Diferenca, EstadoGithub, Manifesto, Recusa,
 };
 use mtg_server::atualiza_cartas::orquestrador::{
-    travar, ErroPonte, Etapa, Fonte, Orquestrador, Ponte, PonteProcesso, Resultado, SaidaDaPonte,
+    travar, ErroPonte, Etapa, Fonte, Orquestrador, Ponte, PonteProcesso, Quarentena, Resultado, SaidaDaPonte,
+    RODADAS_DE_ILEGIVEIS,
 };
+use serde_json::json;
 
 /// 2026-12-04T00:00:00Z
 const AGORA: u64 = 1_796_342_400;
@@ -35,6 +37,19 @@ const ID_NOVO: &str = "0.2.6-abc1234+fed9876";
 const CARTA_BOA: (&str, &str) = ("cardsfolder/c/carta_boa.txt", "Name:Carta Boa\nManaCost:1 G\nTypes:Creature Elf\nPT:1/1\n");
 const CARTA_RUIM: (&str, &str) = ("cardsfolder/c/carta_ruim.txt", "Name:Carta Ruim\nManaCost:R\nK:Voar Torto\n");
 const EDICAO: (&str, &str) = ("editions/Novo Set.txt", "[metadata]\nCode=NSP\n[cards]\n1 C Carta Boa\n2 C Carta Ruim\n");
+
+/// Scripts novos que pedem um Forge mais novo que o embutido: o leitor de
+/// cartas lança exceção (o caso real de 05/12/2026, a Hela com o
+/// `CardSplitType.Vengeance` que o motor do app ainda não conhece).
+const ILEGIVEL: (&str, &str) = (
+    "cardsfolder/h/hela_mistress_of_darkness_dark_tutor.txt",
+    "Name:Hela, Mistress of Darkness\nManaCost:3 B B\nTypes:Legendary Creature God\nAlternateMode:Vengeance\n",
+);
+const ILEGIVEL_2: (&str, &str) = ("cardsfolder/o/odin_allfather.txt", "Name:Odin, Allfather\nAlternateMode:Vengeance\n");
+const ILEGIVEL_3: (&str, &str) = ("cardsfolder/l/loki_trickster.txt", "Name:Loki, Trickster\nAlternateMode:Vengeance\n");
+const MOTIVO_ILEGIVEL: &str = "o Forge nao leu o script: No enum constant forge.card.CardSplitType.Vengeance";
+/// A versão do app no `MARCA.json` da base de teste ([`marca_json`]).
+const VERSAO_DO_APP: &str = "0.2.6";
 
 // Filho do teste de morte: diretório da base e etapa em que ele para.
 const ENV_FILHO_DIR: &str = "MTGPRO_ORQ_FILHO_DIR";
@@ -87,16 +102,21 @@ fn montar_base(dir: &Path) -> (PastasForge, PathBuf) {
     (PastasForge::em(&dir.join("local")), res_base)
 }
 
-/// O GitHub de mentira: sempre os mesmos três scripts novos no
-/// [`COMMIT_NOVO`], a não ser que já estejam aplicados.
+/// O GitHub de mentira: sempre os mesmos scripts novos no [`COMMIT_NOVO`]
+/// (por padrão os três de sempre), a não ser que já estejam aplicados.
 struct FonteFalsa {
     checagens: AtomicUsize,
     sem_rede: bool,
+    scripts: Vec<(&'static str, &'static str)>,
 }
 
 impl FonteFalsa {
     fn nova() -> FonteFalsa {
-        FonteFalsa { checagens: AtomicUsize::new(0), sem_rede: false }
+        FonteFalsa::com(&[CARTA_BOA, CARTA_RUIM, EDICAO])
+    }
+
+    fn com(scripts: &[(&'static str, &'static str)]) -> FonteFalsa {
+        FonteFalsa { checagens: AtomicUsize::new(0), sem_rede: false, scripts: scripts.to_vec() }
     }
 }
 
@@ -112,7 +132,8 @@ impl Fonte for FonteFalsa {
         if ja_aplicado == Some(COMMIT_NOVO) {
             return Checagem::SemNovidade;
         }
-        let arquivos = [CARTA_BOA, CARTA_RUIM, EDICAO]
+        let arquivos = self
+            .scripts
             .iter()
             .map(|(caminho, conteudo)| ArquivoNovo {
                 caminho: (*caminho).to_string(),
@@ -126,7 +147,8 @@ impl Fonte for FonteFalsa {
     fn baixar(&self, diferenca: &Diferenca, destino: &Path) -> Result<Baixados, String> {
         let mut baixados = Baixados::default();
         for arquivo in &diferenca.arquivos {
-            let conteudo = [CARTA_BOA, CARTA_RUIM, EDICAO]
+            let conteudo = self
+                .scripts
                 .iter()
                 .find(|(c, _)| *c == arquivo.caminho)
                 .map(|(_, conteudo)| *conteudo)
@@ -151,6 +173,9 @@ enum Modo {
     LoteRecusado,
     /// A fumaça quebrou sem culpada.
     FumacaSemCulpada,
+    /// Lote recusado apontando como ilegível um arquivo que não foi baixado:
+    /// nada a tirar, o mesmo lote voltaria recusado.
+    IlegivelDeFora,
     /// Sai com 2 sem gravar nada (jar velho, erro de uso).
     ErroDeUso,
 }
@@ -162,6 +187,10 @@ struct PonteFalsa {
     ready_ok: bool,
     /// A primeira validação é interrompida (uma partida começou no meio).
     interromper_primeira: AtomicBool,
+    /// Scripts que o Forge embutido não lê. Lista com algum deles: lote
+    /// recusado apontando o primeiro (um por rodada, para o teste ver
+    /// rodadas seguidas), como o `ilegiveis()` do `Validar.java`.
+    ilegiveis: Vec<&'static str>,
     validacoes: Mutex<Vec<(Instant, Vec<String>)>>,
     readys: AtomicUsize,
 }
@@ -172,6 +201,7 @@ impl PonteFalsa {
             modo,
             ready_ok: true,
             interromper_primeira: AtomicBool::new(false),
+            ilegiveis: Vec::new(),
             validacoes: Mutex::new(Vec::new()),
             readys: AtomicUsize::new(0),
         }
@@ -196,10 +226,13 @@ impl Ponte for PonteFalsa {
         assert_eq!(args[0], "--validar");
         let lista = fs::read_to_string(valor_de(args, "--novas")).unwrap();
         let listados: BTreeSet<&str> = lista.lines().filter(|l| !l.trim().is_empty()).collect();
-        assert_eq!(listados, BTreeSet::from([CARTA_BOA.0, CARTA_RUIM.0, EDICAO.0]), "a lista leva os baixados");
         for arquivo in &listados {
             assert!(assets.join("res").join(arquivo).is_file(), "{arquivo} solto na res do staging");
         }
+        if let Some(ilegivel) = self.ilegiveis.iter().find(|i| listados.contains(*i)) {
+            return Ok(lote_com_ilegivel(&assets.join("res"), &listados, ilegivel, valor_de(args, "--saida")));
+        }
+        assert_eq!(listados, BTreeSet::from([CARTA_BOA.0, CARTA_RUIM.0, EDICAO.0]), "a lista leva os baixados");
         assert!(assets.join("res").join("cardsfolder").join("cardsfolder.zip").is_file(), "a base está junto");
         assert!(assets.join("forge.profile.properties").is_file() && assets.join("MARCA.json").is_file());
         let saida = valor_de(args, "--saida");
@@ -223,6 +256,14 @@ impl Ponte for PonteFalsa {
                 r#"{{"v":1,"ok":false,"lote":"edição quebrada: {}","forge":null,"cartasNaBase":null,"aceitas":[],"recusadas":[],"edicoes":[],"fumaca":null}}"#,
                 EDICAO.0
             )),
+            Modo::IlegivelDeFora => (
+                3,
+                json!({
+                    "v": 1, "ok": false, "lote": "o Forge nao leu o lote: 1 script(s) ilegivel(is)",
+                    "recusadas": [{"arquivo": "../../fora.txt", "tipo": "carta", "motivo": MOTIVO_ILEGIVEL}]
+                })
+                .to_string(),
+            ),
             Modo::ErroDeUso => return Ok(SaidaDaPonte { codigo: 2, cauda: "argumento desconhecido".into() }),
         };
         fs::write(saida, json).unwrap();
@@ -238,9 +279,35 @@ impl Ponte for PonteFalsa {
         if res.join(CARTA_RUIM.0).exists() {
             return Err(ErroPonte::Falhou("a recusada continua no ambiente".to_string()));
         }
+        if let Some(ilegivel) = self.ilegiveis.iter().find(|i| res.join(i).exists()) {
+            return Err(ErroPonte::Falhou(format!("o Forge não lê {ilegivel}")));
+        }
         assert!(res.join(CARTA_BOA.0).is_file() && res.join(EDICAO.0).is_file());
         Ok(33_564)
     }
+}
+
+/// O que o `Validar.java` grava quando o Forge não lê scripts do lote:
+/// código 3, `ok=false` e, nas recusadas, o ilegível com o motivo `o Forge
+/// nao leu o script: ...`, ao lado de recusada de outro motivo (as do
+/// `ler()`), que não é culpa de leitura e não pode sair do lote.
+fn lote_com_ilegivel(res: &Path, listados: &BTreeSet<&str>, ilegivel: &str, saida: &str) -> SaidaDaPonte {
+    let script = fs::read_to_string(res.join(ilegivel)).unwrap();
+    let nome = script.lines().find_map(|l| l.strip_prefix("Name:")).unwrap();
+    let mut recusadas = Vec::new();
+    if listados.contains(CARTA_RUIM.0) {
+        recusadas.push(json!({
+            "arquivo": CARTA_RUIM.0, "nome": "Carta Ruim", "set": null, "tipo": "carta",
+            "motivo": "arquivo ilegivel: acesso negado"
+        }));
+    }
+    recusadas.push(json!({"arquivo": ilegivel, "nome": nome, "set": null, "tipo": "carta", "motivo": MOTIVO_ILEGIVEL}));
+    let relatorio = json!({
+        "v": 1, "ok": false, "lote": "o Forge nao leu o lote: 1 script(s) ilegivel(is)", "forge": FORGE,
+        "cartasNaBase": null, "aceitas": [], "recusadas": recusadas, "edicoes": [], "fumaca": null
+    });
+    fs::write(saida, relatorio.to_string()).unwrap();
+    SaidaDaPonte { codigo: 3, cauda: String::new() }
 }
 
 fn sem_partida() -> bool {
@@ -486,7 +553,7 @@ fn ready_que_falha_poe_em_quarentena_e_fica_no_anterior() {
 
 #[test]
 fn lote_recusado_ou_fumaca_sem_culpada_nao_cria_ambiente() {
-    for modo in [Modo::LoteRecusado, Modo::FumacaSemCulpada] {
+    for modo in [Modo::LoteRecusado, Modo::FumacaSemCulpada, Modo::IlegivelDeFora] {
         let t = Temp::nova("lote");
         let (pastas, res_base) = montar_base(&t.0);
         preparar_base(&pastas, &res_base).unwrap();
@@ -495,8 +562,13 @@ fn lote_recusado_ou_fumaca_sem_culpada_nao_cria_ambiente() {
 
         let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA).rodar();
         let Resultado::LoteRecusado(motivo) = &resultado else { panic!("{resultado:?}") };
-        let esperado = if modo == Modo::LoteRecusado { "edição quebrada" } else { "sem culpada" };
+        let esperado = match modo {
+            Modo::LoteRecusado => "edição quebrada",
+            Modo::FumacaSemCulpada => "sem culpada",
+            _ => "ilegivel",
+        };
         assert!(motivo.contains(esperado), "{motivo}");
+        assert_eq!(ponte.validacoes(), 1, "sem ilegível que dê para tirar, não há segunda rodada");
         assert_eq!(ler_atual(&pastas).unwrap().ambiente, ID_BASE);
         assert_eq!(nomes_em(&pastas.raiz().join("ambientes")), [ID_BASE]);
         assert_eq!(nomes_em(&pastas.raiz().join("staging")), Vec::<String>::new());
@@ -522,6 +594,193 @@ fn ponte_sem_contrato_falha_sem_quarentena() {
     assert_eq!(ler_atual(&pastas).unwrap().ambiente, ID_BASE);
     assert_eq!(nomes_em(&pastas.raiz().join("staging")), Vec::<String>::new());
     assert!(!pastas.raiz().join("quarentena").exists(), "jar velho não é culpa das cartas");
+}
+
+// ---------------------------------------------------------------------------
+// Script que o Forge embutido não lê
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ilegivel_sai_do_lote_e_a_segunda_rodada_aceita_o_resto() {
+    let t = Temp::nova("ilegivel");
+    let (pastas, res_base) = montar_base(&t.0);
+    preparar_base(&pastas, &res_base).unwrap();
+    let fonte = FonteFalsa::com(&[CARTA_BOA, CARTA_RUIM, EDICAO, ILEGIVEL]);
+    let ponte = PonteFalsa { ilegiveis: vec![ILEGIVEL.0], ..PonteFalsa::nova(Modo::Normal) };
+
+    let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA).rodar();
+    assert_eq!(resultado, Resultado::Preparado { ambiente: ID_NOVO.to_string(), aceitas: 1, recusadas: 2 });
+    assert_eq!(ponte.validacoes(), 2, "a segunda rodada vai sem o ilegível");
+    assert_eq!(ponte.readys.load(Ordering::SeqCst), 1);
+    assert_eq!(ler_atual(&pastas).unwrap().ambiente, ID_NOVO);
+    assert_eq!(nomes_em(&pastas.raiz().join("staging")), Vec::<String>::new());
+    conferir_coerente(&pastas, "ilegível");
+
+    let novo = pastas.ambiente(ID_NOVO);
+    let res = novo.join("res");
+    assert!(!res.join(ILEGIVEL.0).exists(), "o ilegível fica fora do ambiente");
+    assert!(res.join(CARTA_BOA.0).is_file() && res.join(EDICAO.0).is_file());
+    assert_eq!(nomes_em(&novo), ["MARCA.json", "forge.profile.properties", "res"], "sem lista nem saída da ponte");
+    let marca = Marca::ler(&novo.join("MARCA.json")).unwrap();
+    assert_eq!(marca.aceitas, ["Carta Boa"]);
+    assert_eq!(
+        marca.recusadas,
+        [
+            Recusada {
+                nome: "Carta Ruim".into(),
+                set: "NSP".into(),
+                motivo: "palavra-chave desconhecida: Voar Torto".into()
+            },
+            Recusada { nome: "Hela, Mistress of Darkness".into(), set: String::new(), motivo: MOTIVO_ILEGIVEL.into() },
+        ]
+    );
+    let atualizacao = Atualizacao::ler(&pastas);
+    assert_eq!(Quarentena::ler(&atualizacao), None, "não é culpa do lote inteiro");
+    assert_eq!(atualizacao.github.ultima_checagem, Some(AGORA));
+
+    // Próxima abertura: a Hela aparece esperando atualização do app.
+    let ativo = preparar_base(&pastas, &res_base).unwrap();
+    let tela = estado::ler(&pastas, Some(&ativo));
+    assert_eq!(tela.novas, ["Carta Boa"]);
+    assert!(
+        tela.recusadas.iter().any(|r| r.nome == "Hela, Mistress of Darkness" && r.motivo == MOTIVO_ILEGIVEL),
+        "{tela:?}"
+    );
+}
+
+#[test]
+fn ilegivel_em_todas_as_rodadas_poe_o_commit_em_quarentena() {
+    let t = Temp::nova("ilegivel sempre");
+    let (pastas, res_base) = montar_base(&t.0);
+    preparar_base(&pastas, &res_base).unwrap();
+    let fonte = FonteFalsa::com(&[CARTA_BOA, CARTA_RUIM, EDICAO, ILEGIVEL, ILEGIVEL_2, ILEGIVEL_3]);
+    let ponte =
+        PonteFalsa { ilegiveis: vec![ILEGIVEL.0, ILEGIVEL_2.0, ILEGIVEL_3.0], ..PonteFalsa::nova(Modo::Normal) };
+
+    let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA).rodar();
+    let Resultado::LoteRecusado(motivo) = &resultado else { panic!("{resultado:?}") };
+    assert!(motivo.contains("ilegivel"), "{motivo}");
+    assert_eq!(ponte.validacoes(), RODADAS_DE_ILEGIVEIS, "uma rodada por ilegível, até o limite");
+    assert_eq!(ponte.readys.load(Ordering::SeqCst), 0, "sem ready de lote recusado");
+    assert_eq!(ler_atual(&pastas).unwrap().ambiente, ID_BASE);
+    assert_eq!(nomes_em(&pastas.raiz().join("ambientes")), [ID_BASE]);
+    assert_eq!(nomes_em(&pastas.raiz().join("staging")), Vec::<String>::new());
+    let quarentena = Quarentena::ler(&Atualizacao::ler(&pastas)).expect("commit de quarentena");
+    assert_eq!(quarentena.commit, COMMIT_NOVO);
+    let json = ler_atualizacao_json(&pastas);
+    assert_eq!(json["quarentena"]["appVersao"], VERSAO_DO_APP, "a quarentena diz de que versão é: {json}");
+
+    let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA + 25 * HORA).rodar();
+    assert_eq!(resultado, Resultado::SemNovidade, "a mesma versão não valida o mesmo commit de novo");
+    assert_eq!(ponte.validacoes(), RODADAS_DE_ILEGIVEIS);
+}
+
+#[test]
+fn lote_so_com_ilegivel_fica_sem_novidade_e_sem_quarentena() {
+    let t = Temp::nova("so ilegivel");
+    let (pastas, res_base) = montar_base(&t.0);
+    preparar_base(&pastas, &res_base).unwrap();
+    let fonte = FonteFalsa::com(&[ILEGIVEL]);
+    let ponte = PonteFalsa { ilegiveis: vec![ILEGIVEL.0], ..PonteFalsa::nova(Modo::Normal) };
+
+    let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA).rodar();
+    assert_eq!(resultado, Resultado::SemNovidade);
+    assert_eq!(ponte.validacoes(), 1, "sem script sobrando, não há segunda rodada");
+    assert_eq!(ponte.readys.load(Ordering::SeqCst), 0);
+    assert_eq!(ler_atual(&pastas).unwrap().ambiente, ID_BASE);
+    assert_eq!(nomes_em(&pastas.raiz().join("ambientes")), [ID_BASE]);
+    assert_eq!(nomes_em(&pastas.raiz().join("staging")), Vec::<String>::new());
+    let atualizacao = Atualizacao::ler(&pastas);
+    assert_eq!(Quarentena::ler(&atualizacao), None, "nenhuma carta boa ficou presa");
+    assert!(!pastas.raiz().join("quarentena").exists());
+    assert_eq!(atualizacao.github.ultima_checagem, Some(AGORA), "a checagem conta");
+}
+
+fn ler_atualizacao_json(pastas: &PastasForge) -> serde_json::Value {
+    serde_json::from_str(&fs::read_to_string(pastas.atualizacao_json()).unwrap()).unwrap()
+}
+
+/// Um `atualizacao.json` como uma abertura anterior deixou: checou há uma
+/// hora, o [`COMMIT_NOVO`] de quarentena e o Scryfall ao lado. `versao` é a
+/// do app que gravou; `None` é o de antes de o campo existir (os 0.2.6).
+fn gravar_atualizacao_de(pastas: &PastasForge, versao: Option<&str>) {
+    let mut github = json!({
+        "ultimaChecagem": AGORA - HORA, "etag": "W/\"e1\"", "commit": COMMIT_NOVO, "arvore": null, "limiteAte": null
+    });
+    let mut quarentena = json!({
+        "ambiente": null, "commit": COMMIT_NOVO, "motivo": "o Forge nao leu o lote: 1 script(s) ilegivel(is)",
+        "quando": AGORA - HORA
+    });
+    if let Some(versao) = versao {
+        github["appVersao"] = json!(versao);
+        quarentena["appVersao"] = json!(versao);
+    }
+    let atualizacao = json!({"v": 1, "github": github, "quarentena": quarentena, "scryfall": {"setsVistos": ["NSP"]}});
+    fs::write(pastas.atualizacao_json(), atualizacao.to_string()).unwrap();
+}
+
+#[test]
+fn versao_nova_do_app_checa_ja_e_ignora_a_quarentena_da_outra() {
+    for gravada in [None, Some("0.2.5")] {
+        let t = Temp::nova("versao nova");
+        let (pastas, res_base) = montar_base(&t.0);
+        preparar_base(&pastas, &res_base).unwrap();
+        gravar_atualizacao_de(&pastas, gravada);
+        let fonte = FonteFalsa::nova();
+        let ponte = PonteFalsa::nova(Modo::Normal);
+
+        let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA).rodar();
+        let preparado = Resultado::Preparado { ambiente: ID_NOVO.to_string(), aceitas: 1, recusadas: 1 };
+        assert_eq!(resultado, preparado, "gravada {gravada:?}");
+        conferir_final(&pastas);
+        let json = ler_atualizacao_json(&pastas);
+        assert_eq!(json["github"]["appVersao"], VERSAO_DO_APP, "{json}");
+        assert_eq!(json["github"]["ultimaChecagem"], AGORA, "{json}");
+        assert!(json.get("quarentena").is_none(), "a quarentena da outra versão sai: {json}");
+        assert_eq!(json["scryfall"], json!({"setsVistos": ["NSP"]}), "o do Scryfall passa intacto");
+
+        // Agora a versão gravada é a que roda: as 24 h voltam a valer.
+        let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA + HORA).rodar();
+        assert_eq!(resultado, Resultado::NaoDevida, "gravada {gravada:?}");
+        assert_eq!(fonte.checagens.load(Ordering::SeqCst), 1);
+    }
+
+    // Versão nova não fura o limite do GitHub.
+    let t = Temp::nova("versao nova limite");
+    let (pastas, res_base) = montar_base(&t.0);
+    preparar_base(&pastas, &res_base).unwrap();
+    gravar_atualizacao_de(&pastas, None);
+    let mut json = ler_atualizacao_json(&pastas);
+    json["github"]["limiteAte"] = json!(AGORA + HORA);
+    fs::write(pastas.atualizacao_json(), json.to_string()).unwrap();
+    let fonte = FonteFalsa::nova();
+    let ponte = PonteFalsa::nova(Modo::Normal);
+    assert_eq!(orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA).rodar(), Resultado::NaoDevida);
+    assert_eq!(fonte.checagens.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn mesma_versao_respeita_as_24_horas_e_a_quarentena() {
+    let t = Temp::nova("mesma versao");
+    let (pastas, res_base) = montar_base(&t.0);
+    preparar_base(&pastas, &res_base).unwrap();
+    gravar_atualizacao_de(&pastas, Some(VERSAO_DO_APP));
+    let fonte = FonteFalsa::nova();
+    let ponte = PonteFalsa::nova(Modo::Normal);
+
+    let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA).rodar();
+    assert_eq!(resultado, Resultado::NaoDevida, "checou há uma hora");
+    assert_eq!(fonte.checagens.load(Ordering::SeqCst), 0);
+    let resultado = orquestrador(&pastas, &res_base, &fonte, &ponte, AGORA + 25 * HORA).rodar();
+    assert_eq!(resultado, Resultado::SemNovidade, "o commit de quarentena espera o próximo");
+    assert_eq!(fonte.checagens.load(Ordering::SeqCst), 1);
+    assert_eq!(ponte.validacoes(), 0);
+    assert_eq!(ler_atual(&pastas).unwrap().ambiente, ID_BASE);
+    let json = ler_atualizacao_json(&pastas);
+    assert_eq!(json["github"]["appVersao"], VERSAO_DO_APP, "{json}");
+    assert_eq!(json["github"]["ultimaChecagem"], AGORA + 25 * HORA, "{json}");
+    assert_eq!(json["quarentena"]["commit"], COMMIT_NOVO, "{json}");
+    assert_eq!(json["quarentena"]["appVersao"], VERSAO_DO_APP, "{json}");
 }
 
 // ---------------------------------------------------------------------------

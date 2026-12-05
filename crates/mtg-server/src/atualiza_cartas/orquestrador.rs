@@ -19,6 +19,15 @@
 //! um ambiente inteiro, e a abertura seguinte refaz o que faltou: a checagem
 //! só conta (`ultimaChecagem`) quando o ciclo fecha.
 //!
+//! O Forge oficial anda à frente do embutido no app: script novo que pede
+//! código mais novo do Forge nem é lido, e a ponte recusa o lote inteiro
+//! apontando quais. Esses saem e o resto valida de novo, até
+//! [`RODADAS_DE_ILEGIVEIS`] validações; os que saíram entram nas recusadas
+//! da marca, esperando atualização do app. Por isso as 24 h e a quarentena
+//! valem só para a versão do app que as gravou (`appVersao` do `MARCA.json`
+//! da base): versão nova checa na primeira abertura e tenta de novo o
+//! commit de quarentena.
+//!
 //! Sem rede, sem Java ou sem base embutida nada muda e nada aparece: só o log.
 use std::collections::BTreeSet;
 use std::fs;
@@ -36,7 +45,7 @@ use super::ambiente::{
     VERSAO_DO_FORMATO,
 };
 use super::github::{Atualizacao, Baixados, Checagem, Diferenca, EstadoGithub, Manifesto, Upstream, ARQUIVO_MANIFESTO};
-use super::validar::{veredito, SaidaValidar, Veredito};
+use super::validar::{veredito, SaidaValidar, ScriptValidado, Veredito};
 pub use super::validar::{ErroPonte, Ponte, PonteProcesso, SaidaDaPonte};
 use crate::forge::processo::{caminho_para_a_jvm, ConfigForge};
 
@@ -48,6 +57,11 @@ pub const CHAVE_QUARENTENA: &str = "quarentena";
 pub const FUMACA_SEGUNDOS: u32 = 90;
 /// Semente fixa da fumaça: o mesmo lote quebra (ou não) do mesmo jeito.
 pub const SEMENTE_DA_FUMACA: u64 = 20_261_204;
+/// Quantas validações um lote faz, contando a primeira, quando o Forge o
+/// recusa só por não ler alguns scripts: cada rodada tira os ilegíveis que a
+/// anterior apontou. Cada uma sobe o Forge (até 14 s); passou disso, o
+/// commit fica de quarentena.
+pub const RODADAS_DE_ILEGIVEIS: usize = 3;
 
 /// De quanto em quanto tempo se olha se a partida acabou.
 const PASSO_DA_ESPERA: Duration = Duration::from_secs(15);
@@ -233,7 +247,8 @@ pub enum Resultado {
     Indisponivel(String),
     /// Ambiente novo pronto no `atual.json`: vale na próxima abertura.
     Preparado { ambiente: String, aceitas: usize, recusadas: usize },
-    /// O Forge recusou o lote inteiro: o commit fica de quarentena.
+    /// O Forge recusou o lote inteiro, mesmo sem os scripts que não leu: o
+    /// commit fica de quarentena.
     LoteRecusado(String),
     /// O ambiente novo não passou no `ready`: foi para a quarentena e o
     /// `atual.json` ficou no anterior.
@@ -262,11 +277,21 @@ pub struct Quarentena {
     pub motivo: String,
     /// Unix (s).
     pub quando: u64,
+    /// A versão do app que pôs em quarentena. Ausente nas de antes do campo.
+    #[serde(default)]
+    pub app_versao: Option<String>,
 }
 
 impl Quarentena {
     pub fn ler(atualizacao: &Atualizacao) -> Option<Quarentena> {
         atualizacao.outros.get(CHAVE_QUARENTENA).and_then(|v| serde_json::from_value(v.clone()).ok())
+    }
+
+    /// Se segura `commit` no app `app_versao`. A gravada por outra versão, ou
+    /// sem versão, não segura: o Forge de outra versão pode ler o que aquele
+    /// não leu.
+    pub fn segura(&self, commit: &str, app_versao: &str) -> bool {
+        self.commit.eq_ignore_ascii_case(commit) && self.app_versao.as_deref() == Some(app_versao)
     }
 }
 
@@ -343,8 +368,9 @@ impl<'a> Orquestrador<'a> {
             Err(motivo) => return Resultado::Falhou(motivo),
         };
         let (atual, marca_base, marca_ativa, manifesto) = pecas;
+        let versao = marca_base.app_versao.as_str();
         let mut atualizacao = Atualizacao::ler(&self.pastas);
-        if !atualizacao.github.checagem_devida(self.agora) {
+        if !atualizacao.github.checagem_devida_para(versao, self.agora) {
             return Resultado::NaoDevida;
         }
         let antes = atualizacao.github.ultima_checagem;
@@ -353,13 +379,18 @@ impl<'a> Orquestrador<'a> {
         let diferenca = match checagem {
             Checagem::Novos(diferenca) => diferenca,
             outra => {
-                self.gravar(&atualizacao);
-                (self.ao_chegar)(Etapa::Checado);
-                return match outra {
+                let resultado = match outra {
                     Checagem::Adiada { .. } => Resultado::NaoDevida,
                     Checagem::Indisponivel(motivo) => Resultado::Indisponivel(motivo),
-                    Checagem::SemNovidade | Checagem::Novos(_) => Resultado::SemNovidade,
+                    Checagem::SemNovidade | Checagem::Novos(_) => {
+                        // Foi até o fim: as 24 h contam para esta versão.
+                        atualizacao.github.app_versao = Some(versao.to_string());
+                        Resultado::SemNovidade
+                    }
                 };
+                self.gravar(&atualizacao);
+                (self.ao_chegar)(Etapa::Checado);
+                return resultado;
             }
         };
         // ETag e limite valem já; a checagem só conta quando o ciclo fecha.
@@ -369,7 +400,7 @@ impl<'a> Orquestrador<'a> {
         (self.ao_chegar)(Etapa::Checado);
 
         let quarentena = Quarentena::ler(&atualizacao);
-        let resultado = if quarentena.is_some_and(|q| q.commit.eq_ignore_ascii_case(&diferenca.commit)) {
+        let resultado = if quarentena.is_some_and(|q| q.segura(&diferenca.commit, versao)) {
             tracing::info!(commit = %diferenca.commit, "scripts novos em quarentena: espera o próximo commit");
             Resultado::SemNovidade
         } else {
@@ -377,6 +408,7 @@ impl<'a> Orquestrador<'a> {
         };
         if resultado.fecha_o_ciclo() {
             atualizacao.github.ultima_checagem = checou;
+            atualizacao.github.app_versao = Some(versao.to_string());
             self.gravar(&atualizacao);
         }
         (self.ao_chegar)(Etapa::Fim);
@@ -460,8 +492,8 @@ impl<'a> Orquestrador<'a> {
         }
         let lote = match lote {
             Ok(lote) => lote,
-            Err(Recusa::Lote(motivo)) => {
-                self.por_em_quarentena(atualizacao, &diferenca.commit, None, &motivo);
+            Err(Recusa::Lote { motivo, .. }) => {
+                self.por_em_quarentena(atualizacao, &diferenca.commit, None, &motivo, &marca_base.app_versao);
                 return Resultado::LoteRecusado(motivo);
             }
             // A ponte não respondeu (Java, prazo): culpa do app, não das cartas.
@@ -489,14 +521,18 @@ impl<'a> Orquestrador<'a> {
         }
         (self.ao_chegar)(Etapa::Baixado);
 
-        let validado = self.validar(staging, &baixados.gravados)?;
+        let mut gravados = baixados.gravados;
+        let (validado, ilegiveis) = self.validar_em_rodadas(staging, &mut gravados)?;
         (self.ao_chegar)(Etapa::Validado);
 
-        let removidas = remover_recusadas(&res, &baixados.gravados, &validado).map_err(falhou)?;
+        // Os ilegíveis já saíram do staging e de `gravados`, e o Forge da
+        // rodada que passou nem os viu: não entram na conta do `ready`.
+        let removidas = remover_recusadas(&res, &gravados, &validado).map_err(falhou)?;
         marca.aceitas = validado.aceitas.iter().filter(|s| s.e_carta()).map(|s| s.nome_para_tela()).collect();
         marca.recusadas = validado
             .recusadas
             .iter()
+            .chain(&ilegiveis)
             .filter(|s| s.e_carta())
             .map(|s| Recusada {
                 nome: s.nome_para_tela(),
@@ -556,8 +592,47 @@ impl<'a> Orquestrador<'a> {
         })?;
         match veredito(&rodou, &saida) {
             Veredito::Lote(lote) => Ok(lote),
-            Veredito::Recusado(motivo) => Err(Recusa::Lote(motivo)),
+            Veredito::Recusado { motivo, ilegiveis } => Err(Recusa::Lote { motivo, ilegiveis }),
             Veredito::Erro(motivo) => Err(falhou(motivo)),
+        }
+    }
+
+    /// [`validar`](Self::validar) em até [`RODADAS_DE_ILEGIVEIS`] rodadas:
+    /// lote recusado que aponta scripts que o Forge não leu volta sem eles
+    /// (do staging e de `gravados`). Devolve a validação que passou e os que
+    /// saíram. Sobrou nada: [`Resultado::SemNovidade`], sem quarentena.
+    fn validar_em_rodadas(
+        &self,
+        staging: &Path,
+        gravados: &mut Vec<String>,
+    ) -> Result<(SaidaValidar, Vec<ScriptValidado>), Recusa> {
+        let res = staging.join("res");
+        let mut fora = Vec::new();
+        let mut rodada = 1;
+        loop {
+            let (motivo, ilegiveis) = match self.validar(staging, gravados) {
+                Ok(validado) => return Ok((validado, fora)),
+                Err(Recusa::Lote { motivo, ilegiveis }) if !ilegiveis.is_empty() => (motivo, ilegiveis),
+                Err(outra) => return Err(outra),
+            };
+            let tirados =
+                tirar_ilegiveis(&res, gravados, ilegiveis).map_err(|motivo| Recusa::Parou(Resultado::Falhou(motivo)))?;
+            // Apontou só o que não foi baixado: o mesmo lote voltaria recusado.
+            if tirados.is_empty() {
+                return Err(Recusa::Lote { motivo, ilegiveis: Vec::new() });
+            }
+            let arquivos: Vec<&str> = tirados.iter().filter_map(|s| s.arquivo.as_deref()).collect();
+            tracing::info!(rodada, ?arquivos, restam = gravados.len(), "o Forge não leu scripts novos: saem do lote");
+            fora.extend(tirados);
+            if gravados.is_empty() {
+                tracing::info!("só havia script ilegível: espera uma versão do app que leia");
+                return Err(Recusa::Parou(Resultado::SemNovidade));
+            }
+            if rodada >= RODADAS_DE_ILEGIVEIS {
+                let motivo = format!("{motivo} ({rodada} rodadas tirando os ilegíveis)");
+                return Err(Recusa::Lote { motivo, ilegiveis: Vec::new() });
+            }
+            rodada += 1;
         }
     }
 
@@ -585,11 +660,11 @@ impl<'a> Orquestrador<'a> {
         let motivo = match pronto {
             Ok(cartas) => conferir_cartas(cartas, &lote).err(),
             Err(Recusa::Parou(resultado)) => return resultado,
-            Err(Recusa::Ponte(motivo) | Recusa::Lote(motivo)) => Some(motivo),
+            Err(Recusa::Ponte(motivo) | Recusa::Lote { motivo, .. }) => Some(motivo),
         };
         if let Some(motivo) = motivo {
             tracing::warn!(ambiente = %id, %motivo, "ambiente novo não subiu: quarentena");
-            self.por_em_quarentena(atualizacao, &lote.commit, Some(&destino), &motivo);
+            self.por_em_quarentena(atualizacao, &lote.commit, Some(&destino), &motivo, &lote.marca.app_versao);
             return Resultado::Quarentena { ambiente: id.to_string(), motivo };
         }
         (self.ao_chegar)(Etapa::Pronto);
@@ -620,7 +695,14 @@ impl<'a> Orquestrador<'a> {
         }
     }
 
-    fn por_em_quarentena(&self, atualizacao: &mut Atualizacao, commit: &str, ambiente: Option<&Path>, motivo: &str) {
+    fn por_em_quarentena(
+        &self,
+        atualizacao: &mut Atualizacao,
+        commit: &str,
+        ambiente: Option<&Path>,
+        motivo: &str,
+        app_versao: &str,
+    ) {
         let mut nome = None;
         if let Some(dir) = ambiente {
             self.esvaziar_quarentena();
@@ -635,7 +717,13 @@ impl<'a> Orquestrador<'a> {
             }
             nome = Some(id);
         }
-        let registro = Quarentena { commit: commit.to_string(), ambiente: nome, motivo: motivo.to_string(), quando: self.agora };
+        let registro = Quarentena {
+            commit: commit.to_string(),
+            ambiente: nome,
+            motivo: motivo.to_string(),
+            quando: self.agora,
+            app_versao: Some(app_versao.to_string()),
+        };
         match serde_json::to_value(&registro) {
             Ok(valor) => {
                 atualizacao.outros.insert(CHAVE_QUARENTENA.to_string(), valor);
@@ -657,8 +745,9 @@ impl<'a> Orquestrador<'a> {
 
 /// Por que a montagem parou.
 enum Recusa {
-    /// Culpa das cartas: quarentena do commit.
-    Lote(String),
+    /// Culpa das cartas: quarentena do commit, a não ser que `ilegiveis`
+    /// possam sair e o resto passe ([`Orquestrador::validar_em_rodadas`]).
+    Lote { motivo: String, ilegiveis: Vec<ScriptValidado> },
     /// A ponte falhou (o motivo vem do Forge).
     Ponte(String),
     /// Parou com este resultado, sem quarentena.
@@ -677,15 +766,45 @@ fn remover_recusadas(res: &Path, gravados: &[String], validado: &SaidaValidar) -
             tracing::warn!(%arquivo, "recusada fora da lista baixada: ignorada");
             continue;
         };
-        // Pedaço a pedaço, como o `baixar` gravou.
-        let caminho = relativo.split('/').fold(res.to_path_buf(), |c, parte| c.join(parte));
-        match fs::remove_file(&caminho) {
-            Ok(()) => removidas += 1,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(format!("tirar a recusada {}: {err}", caminho.display())),
+        if apagar_do_res(res, relativo)? {
+            removidas += 1;
         }
     }
     Ok(removidas)
+}
+
+/// Tira do staging e de `gravados` os scripts que o Forge não leu. Como em
+/// [`remover_recusadas`], só sai o que está em `gravados`. Devolve os que
+/// saíram.
+fn tirar_ilegiveis(
+    res: &Path,
+    gravados: &mut Vec<String>,
+    ilegiveis: Vec<ScriptValidado>,
+) -> Result<Vec<ScriptValidado>, String> {
+    let mut tirados = Vec::new();
+    for script in ilegiveis {
+        let Some(arquivo) = script.arquivo.as_deref().map(|a| a.replace('\\', "/")) else { continue };
+        let antes = gravados.len();
+        gravados.retain(|g| *g != arquivo);
+        if gravados.len() == antes {
+            tracing::warn!(%arquivo, "ilegível fora da lista baixada: ignorado");
+            continue;
+        }
+        apagar_do_res(res, &arquivo)?;
+        tirados.push(script);
+    }
+    Ok(tirados)
+}
+
+/// Apaga `relativo` (barra normal) de `res`, pedaço a pedaço, como o
+/// `baixar` gravou. Já ausente não é erro: devolve se apagou.
+fn apagar_do_res(res: &Path, relativo: &str) -> Result<bool, String> {
+    let caminho = relativo.split('/').fold(res.to_path_buf(), |c, parte| c.join(parte));
+    match fs::remove_file(&caminho) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(format!("tirar {} do staging: {err}", caminho.display())),
+    }
 }
 
 /// Onde procurar o `res-manifest.json`, nesta ordem: `<app>/forge/meta`, ao
@@ -860,8 +979,55 @@ mod tests {
         );
         assert_eq!(
             Quarentena::ler(&atualizacao),
-            Some(Quarentena { commit: "abc".into(), ambiente: None, motivo: "m".into(), quando: 1 })
+            Some(Quarentena { commit: "abc".into(), ambiente: None, motivo: "m".into(), quando: 1, app_versao: None })
         );
+    }
+
+    #[test]
+    fn quarentena_so_segura_o_commit_na_versao_que_a_gravou() {
+        let q = Quarentena {
+            commit: "ABC1234".into(),
+            ambiente: None,
+            motivo: "m".into(),
+            quando: 1,
+            app_versao: Some("0.2.7".into()),
+        };
+        assert!(q.segura("abc1234", "0.2.7"));
+        assert!(!q.segura("abc1234", "0.2.8"), "versão nova tenta de novo");
+        assert!(!q.segura("def5678", "0.2.7"), "commit novo passa");
+        let sem_versao = Quarentena { app_versao: None, ..q };
+        assert!(!sem_versao.segura("abc1234", "0.2.7"), "a de antes do campo não segura");
+        assert!(!sem_versao.segura("abc1234", ""));
+    }
+
+    #[test]
+    fn so_sai_ilegivel_que_foi_baixado() {
+        let dir = std::env::temp_dir().join(format!("mtgpro-orq-ilegiveis-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let res = dir.join("res");
+        for arquivo in ["cardsfolder/h/hela.txt", "cardsfolder/a/boa.txt", "editions/Base.txt"] {
+            let caminho = res.join(arquivo);
+            fs::create_dir_all(caminho.parent().unwrap()).unwrap();
+            fs::write(&caminho, "x").unwrap();
+        }
+        let mut gravados = vec!["cardsfolder/h/hela.txt".to_string(), "cardsfolder/a/boa.txt".to_string()];
+        let ilegiveis = vec![
+            // Barra invertida vira normal; a da base e a que escapa da res não saem.
+            recusada("cardsfolder\\h\\hela.txt"),
+            recusada("editions/Base.txt"),
+            recusada("../../fora.txt"),
+            ScriptValidado::default(),
+        ];
+        let tirados = tirar_ilegiveis(&res, &mut gravados, ilegiveis).unwrap();
+        assert_eq!(tirados, [recusada("cardsfolder\\h\\hela.txt")]);
+        assert_eq!(gravados, ["cardsfolder/a/boa.txt"], "sai da lista da próxima rodada");
+        assert!(!res.join("cardsfolder/h/hela.txt").exists());
+        assert!(res.join("cardsfolder/a/boa.txt").is_file() && res.join("editions/Base.txt").is_file());
+        // De novo: já saiu da lista, nada sai. Lista vazia: nada sai.
+        assert!(tirar_ilegiveis(&res, &mut gravados, vec![recusada("cardsfolder/h/hela.txt")]).unwrap().is_empty());
+        assert!(tirar_ilegiveis(&res, &mut gravados, Vec::new()).unwrap().is_empty());
+        assert_eq!(gravados, ["cardsfolder/a/boa.txt"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
