@@ -18,13 +18,13 @@
 
 mod atualizacao;
 mod recursos;
+mod registro;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::net::TcpListener;
-use tracing_subscriber::EnvFilter;
 
 /// Porta preferida. Igual à do `mtg-server` avulso, para que o log e as
 /// instruções do projeto valham nos dois. Ocupada, o sistema escolhe outra —
@@ -39,9 +39,7 @@ const BUNDLED_WEB_DIR: &str = "web-dist";
 // então abortar com mensagem é o comportamento correto.
 #[allow(clippy::expect_used)]
 fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .init();
+    registro::iniciar();
 
     tauri::Builder::default()
         // Atualização pelo GitHub: o plugin só aceita pacote assinado pela
