@@ -63,6 +63,9 @@ const JARS_PADRAO: [&str; 2] =
 /// provisório de duelo (`fase0-ponte.md`, "Decisões que a Fase 0 manda").
 pub const HEAP_PADRAO_MB: u32 = 768;
 
+/// Todo aviso da própria JVM no stderr, nunca no stdout (o fio). Ver [`ConfigForge::comando`].
+const FLAGS_DO_LOG_DA_JVM: [&str; 3] = ["-Xlog:disable", "-Xlog:all=warning:stderr", "-XX:+DisplayVMOutputToStderr"];
+
 /// Prazo do `ready`. Pior caso medido: 14 s com disco frio; 60 s dá 4x.
 pub const PRAZO_READY: Duration = Duration::from_secs(60);
 
@@ -213,11 +216,19 @@ impl ConfigForge {
     /// [`validar_assets`] e de novo pela própria ponte. Jar e assets passam
     /// por [`caminho_para_a_jvm`]; caminho dentro de `args_ponte` é de quem
     /// chama. O `java.exe` vai longo: ver [`caminho_para_a_jvm`].
+    ///
+    /// `-Xlog:disable -Xlog:all=warning:stderr` e `DisplayVMOutputToStderr`:
+    /// o log unificado da JVM manda aviso para o STDOUT por padrão, e o stdout
+    /// é o fio. Um "CodeCache is full" no meio da partida virava linha que não
+    /// é JSON e a mesa morria com "fora do contrato" (reproduzido em 05/12 com
+    /// `-XX:ReservedCodeCacheSize=3m`: 8 linhas no stdout sem estes flags, 0
+    /// com eles). O aviso continua existindo, só que no stderr.
     pub fn comando(&self, args_ponte: &[String]) -> Command {
         let mut cmd = Command::new(&self.java);
         cmd.arg(format!("-Xmx{}m", self.heap_mb))
             .arg("-Djava.awt.headless=true")
             .arg("-Dsun.stderr.encoding=UTF-8")
+            .args(FLAGS_DO_LOG_DA_JVM)
             .arg("-jar")
             .arg(caminho_para_a_jvm(&self.jar))
             .arg("--assets")
@@ -1421,7 +1432,19 @@ mod tests {
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(
             args,
-            ["-Xmx768m", "-Djava.awt.headless=true", "-Dsun.stderr.encoding=UTF-8", "-jar", "p.jar", "--assets", "fg", "--selftest"]
+            [
+                "-Xmx768m",
+                "-Djava.awt.headless=true",
+                "-Dsun.stderr.encoding=UTF-8",
+                "-Xlog:disable",
+                "-Xlog:all=warning:stderr",
+                "-XX:+DisplayVMOutputToStderr",
+                "-jar",
+                "p.jar",
+                "--assets",
+                "fg",
+                "--selftest"
+            ]
         );
     }
 
@@ -1442,7 +1465,7 @@ mod tests {
         let cmd = cfg.comando(&["--selftest".to_string()]);
         assert_eq!(PathBuf::from(cmd.get_program()), cfg.java);
         let args: Vec<PathBuf> = cmd.get_args().map(PathBuf::from).collect();
-        let (jar, assets) = (&args[4], &args[6]);
+        let (jar, assets) = (&args[7], &args[9]);
         let sem_8_3 = !tem_nome_curto(&t.0.join("Nguy\u{1EC5}n"));
         for (caminho, original) in [(jar, &cfg.jar), (assets, &cfg.assets)] {
             if sem_8_3 {
