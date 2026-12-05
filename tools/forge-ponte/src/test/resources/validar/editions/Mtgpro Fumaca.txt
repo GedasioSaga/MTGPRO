@@ -1,0 +1,10 @@
+[metadata]
+Code=MTGPROF
+Date=2026-11-02
+Name=MTGPRO Fumaca
+Type=Expansion
+ScryfallCode=MTGPROF
+
+[cards]
+1 C Mtgpro Urso Valido @Ninguem
+2 C Mtgpro Quebra Na Partida @Ninguem

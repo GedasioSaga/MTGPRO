@@ -1,0 +1,5 @@
+Name:Grizzly Bears
+ManaCost:G
+Types:Creature Bear
+PT:3/3
+Oracle:

@@ -1,0 +1,6 @@
+Name:Florp Token
+ManaCost:no cost
+Colors:green
+Types:Creature Florp
+PT:1/1
+Oracle:

@@ -1,0 +1,12 @@
+[metadata]
+Code=MTGPROT
+Date=2026-11-01
+Name=MTGPRO Teste
+Type=Expansion
+ScryfallCode=MTGPROT
+
+[cards]
+1 C Mtgpro Urso Valido @Ninguem
+2 C Mtgpro Palavra Inventada @Ninguem
+3 C Mtgpro Habilidade Inexistente @Ninguem
+4 C Mtgpro Token Faltando @Ninguem

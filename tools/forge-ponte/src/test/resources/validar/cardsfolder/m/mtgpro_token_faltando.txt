@@ -1,0 +1,5 @@
+Name:Mtgpro Token Faltando
+ManaCost:1 W
+Types:Sorcery
+A:SP$ Token | TokenAmount$ 1 | TokenScript$ mtgpro_token_que_nao_existe | TokenOwner$ You | SpellDescription$ Create a 1/1 white Florp creature token.
+Oracle:Create a 1/1 white Florp creature token.

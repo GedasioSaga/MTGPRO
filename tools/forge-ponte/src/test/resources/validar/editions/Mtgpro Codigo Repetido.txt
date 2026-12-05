@@ -1,0 +1,9 @@
+[metadata]
+Code=DOM
+Date=2026-11-03
+Name=MTGPRO Codigo Repetido
+Type=Expansion
+ScryfallCode=MTGPROR
+
+[cards]
+1 C Mtgpro Urso Valido @Ninguem

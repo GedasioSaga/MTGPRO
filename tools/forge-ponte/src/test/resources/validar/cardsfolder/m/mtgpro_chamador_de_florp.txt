@@ -1,0 +1,5 @@
+Name:Mtgpro Chamador De Florp
+ManaCost:2 G
+Types:Sorcery
+A:SP$ Token | TokenAmount$ 2 | TokenScript$ g_1_1_mtgpro_florp | TokenOwner$ You | SpellDescription$ Create two 1/1 green Florp creature tokens.
+Oracle:Create two 1/1 green Florp creature tokens.
