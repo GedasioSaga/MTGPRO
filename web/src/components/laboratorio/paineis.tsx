@@ -7,8 +7,8 @@ import { createContext, useContext, useMemo, useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode } from 'react'
 import { Botao, PainelVidro, Pilula, Seletor, estiloCascata } from '../../design/moderno'
 import { useCardArtUrl } from '../card/artLookup'
-import type { EstatisticaDeCarta, Estatisticas, OponenteDaMesa } from './estatisticas'
-import { meiaFaixaCom, melhorEPiorMao, piorOponente, wilson } from './estatisticas'
+import type { EfeitoCedo, EstatisticaDeCarta, Estatisticas, OponenteDaMesa, Veredito } from './estatisticas'
+import { TURNO_CEDO, VEREDITOS, gruposDeCartas, meiaFaixaCom, melhorEPiorMao, piorOponente, wilson } from './estatisticas'
 import type { RodadaGuardada, VersaoGuardada } from './historicoLab'
 import { totaisDaVersao } from './historicoLab'
 import type { Vaga } from './rodadaNaTela'
@@ -491,28 +491,46 @@ export function PainelDasDerrotas({ s, cascata }: { s: Estatisticas; cascata: nu
 // Cartas
 // ---------------------------------------------------------------------------
 
-type Coluna = 'nome' | 'manaValue' | 'naMao' | 'conjurada' | 'taxaConjurada' | 'taxaSem' | 'diferenca'
-type Filtro = 'todas' | 'nunca' | 'amostra'
+type Coluna = 'nome' | 'naMao' | 'uso' | 'efeito' | 'veredito'
+type Filtro = 'todas' | 'marcadas'
 
 const COLUNAS: readonly { col: Coluna; rotulo: string }[] = [
   { col: 'nome', rotulo: 'Carta' },
-  { col: 'manaValue', rotulo: 'Mana' },
   { col: 'naMao', rotulo: 'Na mão' },
-  { col: 'conjurada', rotulo: 'Conjurada' },
-  { col: 'taxaConjurada', rotulo: 'Vitória ao conjurar' },
-  { col: 'taxaSem', rotulo: 'Vitória sem conjurar' },
-  { col: 'diferenca', rotulo: 'Diferença' },
+  { col: 'uso', rotulo: 'Uso' },
+  { col: 'efeito', rotulo: 'Efeito cedo' },
+  { col: 'veredito', rotulo: 'Veredito' },
 ]
 
 /** Linhas que a tabela mostra antes de "Mostrar as N cartas". */
 const LINHAS_INICIAIS = 12
-/** A barra da diferença satura em ±60 pontos. */
-const DIFERENCA_MAXIMA = 60
+/**
+ * A régua do efeito vai de −100 a +100 pontos, a escala inteira de uma
+ * diferença de taxas: com poucas partidas a faixa passa fácil de ±60, e
+ * cortar ali colaria o ponto na borda.
+ */
+const EFEITO_MAXIMO = 100
+
+/** O valor de cada coluna para ordenar; `null` vai para o fim nos dois sentidos. */
+function valorDaColuna(c: EstatisticaDeCarta, col: Coluna): string | number | null {
+  switch (col) {
+    case 'nome':
+      return c.nome
+    case 'naMao':
+      return c.naMao
+    case 'uso':
+      return c.taxaDeUso
+    case 'efeito':
+      return c.efeito?.pp ?? null
+    case 'veredito':
+      return VEREDITOS.indexOf(c.veredito)
+  }
+}
 
 function ordenar(cartas: readonly EstatisticaDeCarta[], col: Coluna, dir: 'asc' | 'desc'): EstatisticaDeCarta[] {
   return cartas.slice().sort((a, b) => {
-    const va = a[col]
-    const vb = b[col]
+    const va = valorDaColuna(a, col)
+    const vb = valorDaColuna(b, col)
     if (va === null && vb === null) return a.nome.localeCompare(b.nome, 'pt')
     if (va === null) return 1
     if (vb === null) return -1
@@ -521,19 +539,70 @@ function ordenar(cartas: readonly EstatisticaDeCarta[], col: Coluna, dir: 'asc' 
   })
 }
 
-function BarraDaDiferenca({ dif }: { dif: number }): ReactElement {
-  const d = Math.max(-DIFERENCA_MAXIMA, Math.min(DIFERENCA_MAXIMA, dif))
-  const meio = 32
-  const largura = (Math.abs(d) / DIFERENCA_MAXIMA) * 30
-  const sinal = dif > 0.5 ? '+' : dif < -0.5 ? '−' : ''
+/** Pontos com sinal, como a tabela os escreve: "+12", "−20", "0". */
+function pontos(v: number): string {
+  const sinal = v > 0.5 ? '+' : v < -0.5 ? '−' : ''
+  return `${sinal}${Math.abs(Math.round(v))}`
+}
+
+function faixaTexto(e: EfeitoCedo): string {
+  return `${pontos(e.de)} a ${pontos(e.ate)}`
+}
+
+/** A cor do efeito: só quando a faixa inteira fica de um lado do zero. */
+function ladoDoEfeito(e: EfeitoCedo): 'pos' | 'neg' | 'nenhum' {
+  if (e.de > 0) return 'pos'
+  if (e.ate < 0) return 'neg'
+  return 'nenhum'
+}
+
+/**
+ * A faixa provável do efeito contra o zero: um traço do começo ao fim da
+ * faixa e o ponto no efeito medido. A linha do zero cai no mesmo lugar em
+ * toda linha, então a coluna inteira se lê como uma régua só.
+ */
+function FaixaDoEfeito({ efeito }: { efeito: EfeitoCedo }): ReactElement {
+  const largura = 88
+  const meio = largura / 2
+  const raio = 4
+  const escala = (meio - raio - 1) / EFEITO_MAXIMO
+  const x = (v: number): number => meio + Math.max(-EFEITO_MAXIMO, Math.min(EFEITO_MAXIMO, v)) * escala
+  const lado = ladoDoEfeito(efeito)
   return (
-    <span className="lab-dif">
-      <span className="lab-dif__num">{sinal}{Math.abs(Math.round(dif))}</span>
-      <svg width="64" height="10" aria-hidden="true">
-        <line className="g-ref" x1={meio} x2={meio} y1={0} y2={10} />
-        {largura >= 1 ? <rect className={d >= 0 ? 'g-pos' : 'g-neg'} x={d >= 0 ? meio + 1 : meio - 1 - largura} y={2} width={largura} height={6} rx={2} /> : null}
-      </svg>
+    <svg className="lab-efeito__faixa" data-lado={lado} width={largura} height={14} aria-hidden="true">
+      <line className="g-ref" x1={meio} x2={meio} y1={0} y2={14} />
+      <line className="lab-efeito__traco" x1={x(efeito.de)} x2={x(efeito.ate)} y1={7} y2={7} />
+      <circle className="lab-efeito__ponto" cx={x(efeito.pp)} cy={7} r={raio} />
+    </svg>
+  )
+}
+
+function CelulaDoEfeito({ efeito }: { efeito: EfeitoCedo | null }): ReactElement {
+  if (efeito === null) return <span className="lab-vazio-cel">—</span>
+  return (
+    <span className="lab-efeito">
+      <span className="lab-efeito__num">
+        {pontos(efeito.pp)} pp<small>{faixaTexto(efeito)}</small>
+      </span>
+      <FaixaDoEfeito efeito={efeito} />
     </span>
+  )
+}
+
+const ROTULO_DO_VEREDITO: Record<Exclude<Veredito, 'sem-sinal'>, string> = {
+  'ia-nao-joga': 'IA não joga',
+  presa: 'presa na mão',
+  pesa: 'pesa contra',
+  ajuda: 'ajuda',
+}
+
+function SeloDoVeredito({ veredito }: { veredito: Veredito }): ReactElement {
+  if (veredito === 'sem-sinal') return <span className="lab-sem-sinal">sem sinal</span>
+  const negativo = veredito === 'presa' || veredito === 'pesa'
+  return (
+    <Pilula tom={veredito === 'ajuda' ? 'ciano' : 'neutro'} className={clsx('lab-selo', negativo && 'lab-pilula-corte')}>
+      {ROTULO_DO_VEREDITO[veredito]}
+    </Pilula>
   )
 }
 
@@ -558,46 +627,136 @@ function MiniaturaDaCarta({ nome }: { nome: string }): ReactElement {
   return <img src={arte} alt="" loading="lazy" decoding="async" className="lab-mini" onError={() => setFalhou(arte)} />
 }
 
-function Taxa({ taxa, vitorias, de }: { taxa: number | null; vitorias: number; de: number }): ReactElement {
-  if (taxa === null) return <span className="lab-vazio-cel">—</span>
+/** Uma carta citada na recomendação: a arte, o nome e o número que a pôs ali. */
+function CartaCitada({ c, children }: { c: EstatisticaDeCarta; children: ReactNode }): ReactElement {
   return (
-    <>
-      {pct(taxa)}
-      <small>{vitorias}/{de}</small>
-    </>
+    <li className="lab-citada">
+      <MiniaturaDaCarta nome={c.nome} />
+      <span className="lab-citada__texto">
+        <span className="lab-carta__nome">{c.nome}</span>
+        <span className="lab-citada__fig">{children}</span>
+      </span>
+    </li>
+  )
+}
+
+interface GrupoDaRecomendacaoProps {
+  tipo: Exclude<Veredito, 'sem-sinal'>
+  titulo: string
+  explica: string
+  cartas: readonly EstatisticaDeCarta[]
+  figura: (c: EstatisticaDeCarta) => string
+}
+
+/** Um grupo do painel de recomendação; sem carta, nem aparece. */
+function GrupoDaRecomendacao({ tipo, titulo, explica, cartas, figura }: GrupoDaRecomendacaoProps): ReactElement | null {
+  if (cartas.length === 0) return null
+  return (
+    <div className="lab-rec__grupo" data-tipo={tipo}>
+      <h3 className="lab-sub">{titulo}</h3>
+      <p className="lab-nota">{explica}</p>
+      <ul className="lab-rec__cartas">
+        {cartas.map((c) => (
+          <CartaCitada key={c.nome} c={c}>{figura(c)}</CartaCitada>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function efeitoEmPontos(c: EstatisticaDeCarta): string {
+  return c.efeito === null ? '' : `${pontos(c.efeito.pp)} pontos, faixa de ${faixaTexto(c.efeito)}`
+}
+
+/**
+ * A última linha da recomendação, honesta sobre o que ainda não dá para
+ * dizer: quantas cartas estão sem sinal e de que tamanho um efeito precisa
+ * ser para aparecer com as partidas de agora.
+ */
+function rodapeDaRecomendacao(s: Estatisticas, semSinal: number): string {
+  if (s.partidasComTurno === 0) {
+    const quais = s.partidasComIa === 0 ? ' e quais cartas a IA do Forge não joga' : ''
+    const partidas = s.n === 1 ? 'A partida desta versão é' : `As ${s.n} partidas desta versão são`
+    return `${partidas} de antes de o MTGPRO anotar em que turno cada carta chega à mão${quais}. Sem isso não dá para medir se uma carta pesa contra ou ajuda; a próxima rodada desta versão já conta.`
+  }
+  const frases: string[] = []
+  if (semSinal > 0) frases.push(`${semSinal} ${plural(semSinal, 'carta está', 'cartas estão')} sem sinal.`)
+  const comTurno = `${s.partidasComTurno} ${plural(s.partidasComTurno, 'partida', 'partidas')}`
+  frases.push(
+    s.meiaFaixaTipica === null
+      ? `Com ${comTurno} ainda não há partidas dos dois lados para comparar.`
+      : `Com ${comTurno}, uma carta precisa mudar a vitória em uns ${Math.round(s.meiaFaixaTipica)} pontos, para mais ou para menos, para aparecer aqui. Mais partidas desta versão estreitam a faixa.`,
+  )
+  const antigas = s.n - s.partidasComTurno
+  if (antigas > 0) {
+    frases.push(
+      `${antigas} ${plural(antigas, 'partida mais antiga não anota', 'partidas mais antigas não anotam')} o turno de cada carta e ${plural(antigas, 'fica', 'ficam')} fora dessa conta.`,
+    )
+  }
+  return frases.join(' ')
+}
+
+/** O que fazer com as cartas, do mais certo para o menos certo. */
+function Recomendacao({ s }: { s: Estatisticas }): ReactElement {
+  const grupos = useMemo(() => gruposDeCartas(s.cartas), [s.cartas])
+  const algum = grupos['ia-nao-joga'].length + grupos.presa.length + grupos.pesa.length + grupos.ajuda.length > 0
+  return (
+    <div className="lab-rec">
+      {algum ? null : <p className="lab-leitura">Nenhuma carta se destaca ainda.</p>}
+      <GrupoDaRecomendacao
+        tipo="ia-nao-joga"
+        titulo="A IA do Forge não joga estas cartas"
+        explica="Nas simulações elas são cartas mortas, então o Laboratório subestima o baralho com elas. Com você jogando, funcionam."
+        cartas={grupos['ia-nao-joga']}
+        figura={(c) => (c.naMao > 0 ? `na mão em ${c.naMao} ${plural(c.naMao, 'partida', 'partidas')}` : 'não passou pela mão')}
+      />
+      <GrupoDaRecomendacao
+        tipo="presa"
+        titulo="Presas na mão"
+        explica="Passaram pela mão e quase nunca foram conjuradas: candidatas a sair, ou dependem de algo que o baralho não faz."
+        cartas={grupos.presa}
+        figura={(c) => `conjurada ${c.usada} de ${c.naMao} vezes que esteve na mão`}
+      />
+      <GrupoDaRecomendacao
+        tipo="pesa"
+        titulo="Pesam contra"
+        explica={`Com a carta na mão até o turno ${TURNO_CEDO}, o baralho vence menos, e a faixa provável inteira fica abaixo de zero.`}
+        cartas={grupos.pesa}
+        figura={efeitoEmPontos}
+      />
+      <GrupoDaRecomendacao
+        tipo="ajuda"
+        titulo="Ajudam"
+        explica={`Com a carta na mão até o turno ${TURNO_CEDO}, o baralho vence mais, e a faixa provável inteira fica acima de zero.`}
+        cartas={grupos.ajuda}
+        figura={efeitoEmPontos}
+      />
+      <p className="lab-rec__rodape">
+        <IconeCuidado />
+        <span>{rodapeDaRecomendacao(s, grupos['sem-sinal'].length)}</span>
+      </p>
+    </div>
   )
 }
 
 export function PainelDasCartas({ s, cascata }: { s: Estatisticas; cascata: number }): ReactElement {
   const [filtro, setFiltro] = useState<Filtro>('todas')
-  const [ordem, setOrdem] = useState<{ col: Coluna; dir: 'asc' | 'desc' }>({ col: 'conjurada', dir: 'desc' })
+  // Começa pelo veredito: as cartas marcadas no alto, na ordem de certeza.
+  const [ordem, setOrdem] = useState<{ col: Coluna; dir: 'asc' | 'desc' }>({ col: 'veredito', dir: 'asc' })
   const [todas, setTodas] = useState(false)
-  const nunca = useMemo(() => s.cartas.filter((c) => c.nuncaConjurada), [s.cartas])
-  const fortes = useMemo(() => s.cartas.filter((c) => !c.amostraPequena), [s.cartas])
-  const linhas = useMemo(() => {
-    const base = filtro === 'nunca' ? nunca : filtro === 'amostra' ? fortes : s.cartas
-    return ordenar(base, ordem.col, ordem.dir)
-  }, [filtro, nunca, fortes, s.cartas, ordem])
+  const marcadas = useMemo(() => s.cartas.filter((c) => c.veredito !== 'sem-sinal'), [s.cartas])
+  const linhas = useMemo(() => ordenar(filtro === 'marcadas' ? marcadas : s.cartas, ordem.col, ordem.dir), [filtro, marcadas, s.cartas, ordem])
   const visiveis = filtro === 'todas' && !todas ? linhas.slice(0, LINHAS_INICIAIS) : linhas
-  const citadas = nunca.length > 4 ? `${nunca.slice(0, 4).map((c) => c.nome).join(', ')} e mais ${nunca.length - 4}` : nunca.map((c) => c.nome).join(', ').replace(/, ([^,]*)$/, ' e $1')
+  const comTurno = s.partidasComTurno
 
   const clicarColuna = (col: Coluna): void =>
-    setOrdem((o) => (o.col === col ? { col, dir: o.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: col === 'nome' ? 'asc' : 'desc' }))
+    setOrdem((o) =>
+      o.col === col ? { col, dir: o.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: col === 'nome' || col === 'veredito' ? 'asc' : 'desc' },
+    )
 
   return (
     <Secao id="lab-h-cartas" titulo="Desempenho por carta" cheia cascata={cascata}>
-      <p className="lab-leitura">
-        {nunca.length > 0 ? (
-          <>
-            <strong>
-              {nunca.length} {plural(nunca.length, 'carta passou', 'cartas passaram')} pela mão e nunca {plural(nunca.length, 'foi conjurada', 'foram conjuradas')}:
-            </strong>{' '}
-            {citadas}. São as primeiras candidatas a sair.
-          </>
-        ) : (
-          'Toda carta que passou pela mão mais de uma vez foi conjurada pelo menos uma vez.'
-        )}
-      </p>
+      <Recomendacao s={s} />
       <div className="lab-cartas__topo">
         <Seletor<Filtro>
           rotulo="Quais cartas mostrar"
@@ -606,14 +765,15 @@ export function PainelDasCartas({ s, cascata }: { s: Estatisticas; cascata: numb
           compacto
           opcoes={[
             { valor: 'todas', rotulo: `Todas ${s.cartas.length}` },
-            { valor: 'nunca', rotulo: `Nunca conjuradas ${nunca.length}` },
-            { valor: 'amostra', rotulo: `Com amostra ${fortes.length}` },
+            { valor: 'marcadas', rotulo: `Marcadas ${marcadas.length}` },
           ]}
         />
         <p className="lab-cuidado">
           <IconeCuidado />
           <span>
-            Com {s.n} partidas, só diferença grande diz algo. Linhas apagadas têm menos de 5 partidas de um dos lados: trate como palpite.
+            {comTurno > 0
+              ? `Linhas apagadas estão sem sinal: a faixa provável do efeito passa pelo zero. O efeito conta ${comTurno} ${plural(comTurno, 'partida', 'partidas')}.`
+              : 'Linhas apagadas estão sem sinal. O efeito cedo só aparece com partidas novas desta versão.'}
           </span>
         </p>
       </div>
@@ -635,32 +795,27 @@ export function PainelDasCartas({ s, cascata }: { s: Estatisticas; cascata: numb
           <tbody>
             {visiveis.length > 0 ? (
               visiveis.map((c) => (
-                <tr key={c.nome} data-fraca={c.amostraPequena ? '' : undefined}>
+                <tr key={c.nome} data-fraca={c.veredito === 'sem-sinal' ? '' : undefined}>
                   <td>
                     <span className="lab-carta">
                       <MiniaturaDaCarta nome={c.nome} />
                       <span className="lab-carta__texto">
                         <span className="lab-carta__nome">{c.nome}</span>
-                        {c.nuncaConjurada ? <Pilula className="lab-pilula-corte">nunca conjurada</Pilula> : null}
                       </span>
                     </span>
                   </td>
-                  <td>{c.manaValue}</td>
                   <td>{c.naMao}</td>
-                  <td>{c.conjurada}</td>
-                  <td className="lab-pct"><Taxa taxa={c.taxaConjurada} vitorias={c.vitoriasConjurada} de={c.conjurada} /></td>
-                  <td className="lab-pct"><Taxa taxa={c.taxaSem} vitorias={c.vitoriasSem} de={c.semConjurar} /></td>
-                  <td>{c.diferenca === null ? <span className="lab-vazio-cel">—</span> : <BarraDaDiferenca dif={c.diferenca} />}</td>
+                  <td>{c.naMao === 0 ? <span className="lab-vazio-cel">—</span> : `${c.usada} de ${c.naMao}`}</td>
+                  <td><CelulaDoEfeito efeito={c.efeito} /></td>
+                  <td><SeloDoVeredito veredito={c.veredito} /></td>
                 </tr>
               ))
             ) : (
               <tr>
-                <td colSpan={7} className="lab-tabela-vazia">
-                  {filtro === 'nunca'
-                    ? 'Nenhuma carta ficou sem ser conjurada.'
-                    : filtro === 'amostra'
-                      ? 'Nenhuma carta tem 5 partidas de cada lado ainda. Rode mais partidas.'
-                      : 'Nenhuma mágica na lista deste baralho.'}
+                <td colSpan={COLUNAS.length} className="lab-tabela-vazia">
+                  {filtro === 'marcadas'
+                    ? 'Nenhuma carta marcada ainda: todas estão sem sinal. Mais partidas desta versão estreitam a faixa.'
+                    : 'Nenhuma mágica na lista deste baralho.'}
                 </td>
               </tr>
             )}
@@ -673,8 +828,9 @@ export function PainelDasCartas({ s, cascata }: { s: Estatisticas; cascata: numb
         </Botao>
       ) : null}
       <p className="lab-nota" style={{ marginTop: 10 }}>
-        Na mão: partidas em que a carta passou pela mão. Diferença: vitória ao conjurar menos vitória sem conjurar, em pontos. Terrenos e o
-        comandante ficam de fora: terreno é jogado, não conjurado, e o comandante tem o painel de mana.
+        Na mão: partidas em que a carta passou pela mão. Uso: em quantas dessas ela foi conjurada (a buscada por tutor não entra). Efeito
+        cedo: vitória nas partidas em que a carta estava na mão até o turno {TURNO_CEDO}, menos vitória nas outras, em pontos; o número menor é a
+        faixa provável. Terrenos e o comandante ficam de fora: terreno é jogado, não conjurado, e o comandante tem o painel de mana.
       </p>
     </Secao>
   )

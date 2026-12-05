@@ -135,11 +135,29 @@ function contagem(v: unknown): Record<string, number> {
   return saida
 }
 
+/** Turno por carta: só inteiros >= 0. Ausente ou torto (não é objeto) fica de fora: ponte antiga. */
+function turnosPorCarta(v: unknown): Pick<AssentoDoResumo, 'firstSeen'> {
+  const o = objeto(v)
+  if (o === null) return {}
+  const saida: Record<string, number> = {}
+  for (const [nome, n] of Object.entries(o)) {
+    if (typeof n === 'number' && Number.isFinite(n) && n >= 0) saida[nome] = Math.trunc(n)
+  }
+  return { firstSeen: saida }
+}
+
+/** A lista de cartas que a IA não joga. Ausente ou torta (não é lista) fica de fora: ponte antiga. */
+function cartasQueAIaNaoJoga(v: unknown): Pick<AssentoDoResumo, 'aiUnplayable'> {
+  return Array.isArray(v) ? { aiUnplayable: textos(v) } : {}
+}
+
 function assentoDoResumo(v: unknown): AssentoDoResumo | null {
   const o = objeto(v)
   if (o === null || typeof o.seat !== 'number') return null
   const motivo = MOTIVOS_DA_DERROTA.includes(o.lossReason as MotivoDaDerrota) ? (o.lossReason as MotivoDaDerrota) : null
   return {
+    ...cartasQueAIaNaoJoga(o.aiUnplayable),
+    ...turnosPorCarta(o.firstSeen),
     seat: inteiro(o.seat),
     name: typeof o.name === 'string' ? o.name : '',
     won: o.won === true,

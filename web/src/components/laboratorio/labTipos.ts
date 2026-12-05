@@ -69,6 +69,18 @@ export interface AssentoDoResumo {
    * Ausente em resumo de ponte antiga: aí a volta sai de `landsByTurn`.
    */
   lossRound?: number | null
+  /**
+   * Cartas do baralho deste assento que a IA do Forge nunca joga (`AI:RemoveDeck:All`
+   * no script: o AiController as tira da lista de jogadas). Ausente em resumo
+   * de ponte antiga: aí não se sabe, e nada é marcado.
+   */
+  aiUnplayable?: string[]
+  /**
+   * Carta -> turno PRÓPRIO do jogador em que ela chegou à mão pela primeira
+   * vez por compra; 0 é a mão inicial. Tutor não conta, como em `drawn`.
+   * Ausente em resumo de ponte antiga: aí não se sabe quando cada carta chegou.
+   */
+  firstSeen?: Record<string, number>
 }
 
 export interface ResumoDaPartida {

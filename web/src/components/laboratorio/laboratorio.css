@@ -1058,8 +1058,8 @@ th[aria-sort='ascending'] .lab-ordenar svg {
   white-space: normal;
 }
 
-/* A miniatura fica fora do grupo que quebra linha: nome longo e o selo
-   "nunca conjurada" descem embaixo do nome, nunca embaixo da arte. */
+/* A miniatura fica fora do grupo que quebra linha: nome longo desce embaixo
+   do nome, nunca embaixo da arte. */
 .lab-carta {
   display: flex;
   align-items: center;
@@ -1095,41 +1095,170 @@ th[aria-sort='ascending'] .lab-ordenar svg {
   box-shadow: inset 0 0 0 1px var(--mod-borda);
 }
 
-.lab-pct small {
-  margin-left: 6px;
-  font-size: 11.5px;
-  color: var(--mod-texto-apoio);
-}
-
 .lab-vazio-cel {
   color: var(--mod-texto-desligado);
 }
 
-/* Pouca amostra: a linha fala mais baixo, a miniatura junto. O nome continua
+/* Sem sinal: a linha fala mais baixo, a miniatura junto. O nome continua
    legível. */
 .lab-tabela tr[data-fraca] td:not(:first-child),
 .lab-tabela tr[data-fraca] .lab-mini {
   opacity: 0.5;
 }
 
-.lab-pilula-corte {
+/* O selo do veredito: a pílula da base, um degrau menor para caber na linha. */
+.lab-selo {
   min-height: 22px;
   padding: 0 8px;
-  border-color: var(--lab-neg-borda);
-  background-color: var(--lab-neg-fundo);
-  color: var(--lab-neg-texto);
   font-size: 11.5px;
 }
 
-.lab-dif {
+/* "sem sinal" é texto, não ausência: um tom acima do "—" das células vazias,
+   porque a linha inteira já fala mais baixo. */
+.lab-sem-sinal {
+  font-size: 12.5px;
+  color: var(--mod-texto-suave);
+}
+
+.lab-pilula-corte {
+  border-color: var(--lab-neg-borda);
+  background-color: var(--lab-neg-fundo);
+  color: var(--lab-neg-texto);
+}
+
+/* Efeito cedo: o número, a faixa em texto menor e, por último, a faixa
+   desenhada. A régua fica na ponta da célula para o zero cair no mesmo x em
+   toda linha. */
+.lab-efeito {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 
-.lab-dif__num {
-  min-width: 3.2ch;
+.lab-efeito__num small {
+  display: inline-block;
+  min-width: 9ch;
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--mod-texto-apoio);
+  text-align: left;
+}
+
+.lab-efeito__faixa {
+  flex: none;
+  overflow: visible;
+}
+
+.lab-efeito__traco {
+  stroke: var(--lab-contexto);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+/* O anel da cor da superfície separa o ponto do traço que passa por baixo. */
+.lab-efeito__ponto {
+  fill: var(--mod-texto-suave);
+  stroke: var(--lab-superficie);
+  stroke-width: 2;
+}
+
+.lab-efeito__faixa[data-lado='pos'] .lab-efeito__traco {
+  stroke: var(--lab-pos);
+}
+
+.lab-efeito__faixa[data-lado='pos'] .lab-efeito__ponto {
+  fill: var(--lab-pos);
+}
+
+.lab-efeito__faixa[data-lado='neg'] .lab-efeito__traco {
+  stroke: var(--lab-neg);
+}
+
+.lab-efeito__faixa[data-lado='neg'] .lab-efeito__ponto {
+  fill: var(--lab-neg);
+}
+
+/* ------------------------------------------------ recomendação */
+
+/* Um grupo por veredito, do mais certo para o menos certo. O fio da
+   esquerda tem a cor do selo da tabela: neutro para o que é limite da IA,
+   o tom de "contra" para presa e pesa, o de "a favor" para ajuda. */
+.lab-rec {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.lab-rec__grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 14px;
+  border-left: 2px solid var(--mod-borda-forte);
+}
+
+.lab-rec__grupo[data-tipo='presa'],
+.lab-rec__grupo[data-tipo='pesa'] {
+  border-left-color: var(--lab-neg);
+}
+
+.lab-rec__grupo[data-tipo='ajuda'] {
+  border-left-color: var(--lab-pos);
+}
+
+.lab-rec__grupo .lab-nota {
+  max-width: 76ch;
+}
+
+.lab-rec__cartas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px 20px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lab-citada {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lab-citada__texto {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+.lab-citada__fig {
+  font-size: 12.5px;
+  color: var(--mod-texto-apoio);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-rec__rodape {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 80ch;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mod-texto-apoio);
+}
+
+.lab-rec__rodape svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
 }
 
 .lab-mais {
@@ -1504,10 +1633,9 @@ th[aria-sort='ascending'] .lab-ordenar svg {
     display: none !important;
   }
 
+  /* "Na mão" sai: o uso ("1 de 6") já diz quantas vezes. */
   .lab-tabela td:nth-child(2),
-  .lab-tabela th:nth-child(2),
-  .lab-tabela td:nth-child(5),
-  .lab-tabela th:nth-child(5) {
+  .lab-tabela th:nth-child(2) {
     display: none;
   }
 }

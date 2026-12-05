@@ -52,7 +52,22 @@ export interface PartidaResumida {
   naMao: number[]
   /** Índices na tabela de cartas da versão: conjuradas ao menos uma vez. */
   conjuradas: number[]
+  /**
+   * Índices das cartas que a IA do Forge nunca joga (`aiUnplayable`).
+   * Ausente: partida de antes da ponte mandar a lista — não se sabe.
+   */
+  iaNaoJoga?: number[]
+  /**
+   * O turno próprio em que cada carta de `naMao` chegou à mão (mesma ordem
+   * e mesmo tamanho; 0 é a mão inicial, `TURNO_DESCONHECIDO` quando a ponte
+   * não disse). Ausente: partida de antes do `firstSeen` — fica fora da
+   * conta do efeito.
+   */
+  vistaNoTurno?: number[]
 }
+
+/** Em `vistaNoTurno`: a carta passou pela mão, mas a ponte não disse quando. */
+export const TURNO_DESCONHECIDO = -1
 
 /**
  * A chave de uma carta no Laboratório: a face da frente, sem caixa.
@@ -133,12 +148,16 @@ export function resumirPartida(e: EntradaDoResumo): { partida: PartidaResumida; 
 
   const tabela = e.tabela.slice()
   const mapa = new Map<string, number>(tabela.map((chave, i) => [chave, i]))
-  const naMao = indicesDe([...meu.openingHand, ...Object.keys(meu.drawn)], tabela, mapa)
+  // `firstSeen` só tem carta que passou pela mão: entra em `naMao` também,
+  // para as duas listas nunca discordarem.
+  const vistas = meu.firstSeen === undefined ? null : turnoVistoPorChave(meu.firstSeen, meu.openingHand)
+  const naMao = indicesDe([...meu.openingHand, ...Object.keys(meu.drawn), ...Object.keys(meu.firstSeen ?? {})], tabela, mapa)
   const conjuradas = indicesDe(
     Object.entries(meu.cast).filter(([, vezes]) => vezes > 0).map(([nome]) => nome),
     tabela,
     mapa,
   )
+  const iaNaoJoga = meu.aiUnplayable === undefined ? null : indicesDe(meu.aiUnplayable, tabela, mapa)
   const primeiro = meu.commanderCastTurns.length > 0 ? Math.min(...meu.commanderCastTurns) : null
 
   return {
@@ -162,8 +181,29 @@ export function resumirPartida(e: EntradaDoResumo): { partida: PartidaResumida; 
       comandanteNoTurno: primeiro === null ? null : voltaDoTurnoGlobal(primeiro, jogadores),
       naMao,
       conjuradas,
+      ...(iaNaoJoga === null ? {} : { iaNaoJoga }),
+      ...(vistas === null ? {} : { vistaNoTurno: naMao.map((i) => vistas.get(tabela[i]) ?? TURNO_DESCONHECIDO) }),
     },
   }
+}
+
+/**
+ * O menor turno em que cada carta (pela chave) chegou à mão. Carta da mão
+ * inicial é 0 mesmo que a ponte esqueça de dizer.
+ */
+function turnoVistoPorChave(firstSeen: Record<string, number>, maoInicial: readonly string[]): Map<string, number> {
+  const vistas = new Map<string, number>()
+  for (const [nome, turno] of Object.entries(firstSeen)) {
+    const chave = chaveDaCarta(nome)
+    if (chave.length === 0 || turno < 0) continue
+    const antes = vistas.get(chave)
+    if (antes === undefined || turno < antes) vistas.set(chave, turno)
+  }
+  for (const nome of maoInicial) {
+    const chave = chaveDaCarta(nome)
+    if (chave.length > 0) vistas.set(chave, 0)
+  }
+  return vistas
 }
 
 // ---------------------------------------------------------------------------
@@ -202,6 +242,33 @@ export function wilson(k: number, n: number, z: number = Z_95): [number, number]
   return [Math.max(0, centro - meia), Math.min(1, centro + meia)]
 }
 
+/** A diferença entre duas taxas e a faixa de 95% dela, em proporção (0,2 = 20 pontos). */
+export interface DiferencaComFaixa {
+  d: number
+  de: number
+  ate: number
+}
+
+/**
+ * A diferença `k1/n1 - k2/n2` com o intervalo de 95% de Newcombe (o híbrido
+ * de Wilson, método 10): junta as duas faixas de Wilson em vez de supor
+ * normalidade, então não estoura com taxa perto de 0 ou de 1 nem com
+ * amostra pequena. `null` quando um dos lados não tem partida.
+ */
+export function newcombe(k1: number, n1: number, k2: number, n2: number, z: number = Z_95): DiferencaComFaixa | null {
+  if (n1 <= 0 || n2 <= 0) return null
+  const p1 = k1 / n1
+  const p2 = k2 / n2
+  const [l1, u1] = wilson(k1, n1, z)
+  const [l2, u2] = wilson(k2, n2, z)
+  const d = p1 - p2
+  return {
+    d,
+    de: d - Math.sqrt((p1 - l1) ** 2 + (u2 - p2) ** 2),
+    ate: d + Math.sqrt((u1 - p1) ** 2 + (p2 - l2) ** 2),
+  }
+}
+
 /** Meia largura aproximada da faixa com `n` partidas, na taxa `p` (a frase "com 80 partidas…"). */
 export function meiaFaixaCom(n: number, p: number): number {
   const pp = Math.min(0.95, Math.max(0.05, p))
@@ -211,10 +278,17 @@ export function meiaFaixaCom(n: number, p: number): number {
 /** A chance de vencer de cada jogador numa mesa de quatro: o "acaso". */
 export const BASE_DA_MESA = 1 / JOGADORES_NA_MESA
 
-/** Abaixo disto, um lado da comparação de uma carta é palpite. */
-export const AMOSTRA_MINIMA = 5
-/** Vezes na mão, sem nenhuma conjuração, para a carta virar "nunca conjurada". */
-export const VEZES_NA_MAO_PARA_NUNCA = 2
+/**
+ * "Cedo" é ter a carta na mão até este turno próprio (0 é a mão inicial).
+ * Comparar partidas pela carta ter chegado CEDO, e não por ter sido
+ * conjurada, tira o viés da partida longa: quem vence joga mais turnos e
+ * conjura mais, então "vitória ao conjurar" faz quase toda carta parecer boa.
+ */
+export const TURNO_CEDO = 5
+/** Vezes na mão para uma carta pouco usada virar "presa na mão". */
+export const VEZES_NA_MAO_PARA_PRESA = 4
+/** Uso (conjurada / vezes na mão) até aqui conta como "presa na mão". */
+export const USO_MAXIMO_DA_PRESA = 0.25
 /** Terrenos na mão inicial: de 0 a 7. */
 export const MAX_TERRENOS_NA_MAO = 7
 
@@ -260,20 +334,47 @@ export interface CartaDoDeck {
   manaValue: number
 }
 
+/**
+ * O que o Laboratório diz de uma carta, do mais certo para o menos certo:
+ * a IA não a joga (fato do script), ela fica presa na mão (contagem), ela
+ * pesa contra ou ajuda (a faixa provável inteira de um lado do zero), ou
+ * ainda não há sinal.
+ */
+export type Veredito = 'ia-nao-joga' | 'presa' | 'pesa' | 'ajuda' | 'sem-sinal'
+
+export const VEREDITOS: readonly Veredito[] = ['ia-nao-joga', 'presa', 'pesa', 'ajuda', 'sem-sinal']
+
+/** O efeito de ter a carta na mão cedo, em pontos percentuais. */
+export interface EfeitoCedo {
+  /** Partidas com a carta na mão até o `TURNO_CEDO`, e vitórias nelas. */
+  cedo: number
+  vitoriasCedo: number
+  /** As outras partidas que sabem o turno de cada carta, e vitórias nelas. */
+  outras: number
+  vitoriasOutras: number
+  /** Vitória com a carta cedo menos vitória nas outras, e a faixa provável. */
+  pp: number
+  de: number
+  ate: number
+}
+
 export interface EstatisticaDeCarta {
   nome: string
   manaValue: number
+  /** Partidas em que a carta passou pela mão (mão inicial ou compra). */
   naMao: number
-  conjurada: number
-  vitoriasConjurada: number
-  semConjurar: number
-  vitoriasSem: number
-  taxaConjurada: number | null
-  taxaSem: number | null
-  /** Pontos percentuais: vitória ao conjurar menos vitória sem conjurar. */
-  diferenca: number | null
-  amostraPequena: boolean
-  nuncaConjurada: boolean
+  /**
+   * Dessas, em quantas ela foi conjurada. A carta tutorada e conjurada sem
+   * ter sido comprada não conta: o uso nunca passa de 100%.
+   */
+  usada: number
+  /** `usada / naMao`; `null` se nunca passou pela mão. */
+  taxaDeUso: number | null
+  /** A IA do Forge nunca joga esta carta (em alguma partida da versão, a ponte disse). */
+  iaNaoJoga: boolean
+  /** `null` quando falta partida de um dos lados. */
+  efeito: EfeitoCedo | null
+  veredito: Veredito
 }
 
 export interface Estatisticas {
@@ -299,6 +400,50 @@ export interface Estatisticas {
   comandanteVezes: number
   comandanteTurnoMedio: number | null
   cartas: EstatisticaDeCarta[]
+  /** Partidas que sabem em que turno cada carta chegou à mão: as do efeito. */
+  partidasComTurno: number
+  /** Partidas que sabem quais cartas a IA não joga. */
+  partidasComIa: number
+  /**
+   * Meia largura típica (mediana) da faixa do efeito, em pontos: quanto uma
+   * carta precisa mudar a vitória para sair do "sem sinal". `null` sem efeito.
+   */
+  meiaFaixaTipica: number | null
+}
+
+/** O veredito, na ordem de certeza: o primeiro que vale ganha. */
+export function vereditoDaCarta(c: Pick<EstatisticaDeCarta, 'iaNaoJoga' | 'naMao' | 'usada' | 'efeito'>): Veredito {
+  if (c.iaNaoJoga) return 'ia-nao-joga'
+  if (c.naMao >= VEZES_NA_MAO_PARA_PRESA && c.usada / c.naMao <= USO_MAXIMO_DA_PRESA) return 'presa'
+  if (c.efeito !== null && c.efeito.ate < 0) return 'pesa'
+  if (c.efeito !== null && c.efeito.de > 0) return 'ajuda'
+  return 'sem-sinal'
+}
+
+/** O efeito em pontos, ou `null` sem partida de um dos lados. */
+export function efeitoCedo(vitoriasCedo: number, cedo: number, vitoriasOutras: number, outras: number): EfeitoCedo | null {
+  const dif = newcombe(vitoriasCedo, cedo, vitoriasOutras, outras)
+  if (dif === null) return null
+  return { cedo, vitoriasCedo, outras, vitoriasOutras, pp: dif.d * 100, de: dif.de * 100, ate: dif.ate * 100 }
+}
+
+export type GruposDeCartas = Record<Veredito, EstatisticaDeCarta[]>
+
+/**
+ * As cartas por veredito, para o painel de recomendação. Dentro de cada
+ * grupo, a mais forte primeiro: presa com menos uso, o efeito maior.
+ */
+export function gruposDeCartas(cartas: readonly EstatisticaDeCarta[]): GruposDeCartas {
+  const grupos: GruposDeCartas = { 'ia-nao-joga': [], presa: [], pesa: [], ajuda: [], 'sem-sinal': [] }
+  for (const c of cartas) grupos[c.veredito].push(c)
+  const porNome = (a: EstatisticaDeCarta, b: EstatisticaDeCarta): number => a.nome.localeCompare(b.nome, 'pt')
+  const pp = (c: EstatisticaDeCarta): number => c.efeito?.pp ?? 0
+  grupos['ia-nao-joga'].sort(porNome)
+  grupos.presa.sort((a, b) => (a.taxaDeUso ?? 0) - (b.taxaDeUso ?? 0) || b.naMao - a.naMao || porNome(a, b))
+  grupos.pesa.sort((a, b) => pp(a) - pp(b) || porNome(a, b))
+  grupos.ajuda.sort((a, b) => pp(b) - pp(a) || porNome(a, b))
+  grupos['sem-sinal'].sort(porNome)
+  return grupos
 }
 
 /** Motivos que aparecem mesmo zerados: os três jeitos comuns de sair de uma mesa de Commander. */
@@ -340,9 +485,7 @@ export function estatisticas(
   const mulligans: [number, number, number, number] = [0, 0, 0, 0]
   let somaMulligans = 0
   const comandante: number[] = []
-  const naMao = new Uint32Array(tabela.length)
-  const conjurada = new Uint32Array(tabela.length)
-  const vitoriasConjurada = new Uint32Array(tabela.length)
+  const porCarta = new ContagemPorCarta(tabela.length)
   let maiorTurno = 0
 
   for (const p of partidas) {
@@ -380,12 +523,7 @@ export function estatisticas(
     if (p.comandanteNoTurno !== null) comandante.push(p.comandanteNoTurno)
     maiorTurno = Math.max(maiorTurno, p.terrenosPorTurno.length)
 
-    for (const i of p.naMao) if (i < naMao.length) naMao[i] += 1
-    for (const i of p.conjuradas) {
-      if (i >= conjurada.length) continue
-      conjurada[i] += 1
-      if (venceu) vitoriasConjurada[i] += 1
-    }
+    porCarta.somar(p, venceu)
   }
 
   // A curva de terrenos: a cada turno, só as partidas que chegaram nele.
@@ -406,29 +544,11 @@ export function estatisticas(
     const chave = chaveDaCarta(carta.nome)
     if (vistas.has(chave)) continue
     vistas.add(chave)
-    const i = indiceDaChave.get(chave)
-    const mao = i === undefined ? 0 : naMao[i]
-    const conj = i === undefined ? 0 : conjurada[i]
-    const vConj = i === undefined ? 0 : vitoriasConjurada[i]
-    const sem = n - conj
-    const vSem = vitorias - vConj
-    const taxaConjurada = conj > 0 ? vConj / conj : null
-    const taxaSem = sem > 0 ? vSem / sem : null
-    cartas.push({
-      nome: carta.nome,
-      manaValue: carta.manaValue,
-      naMao: mao,
-      conjurada: conj,
-      vitoriasConjurada: vConj,
-      semConjurar: sem,
-      vitoriasSem: vSem,
-      taxaConjurada,
-      taxaSem,
-      diferenca: taxaConjurada !== null && taxaSem !== null ? (taxaConjurada - taxaSem) * 100 : null,
-      amostraPequena: conj < AMOSTRA_MINIMA || sem < AMOSTRA_MINIMA,
-      nuncaConjurada: mao >= VEZES_NA_MAO_PARA_NUNCA && conj === 0,
-    })
+    cartas.push(porCarta.daCarta(carta, indiceDaChave.get(chave)))
   }
+  const meias = cartas
+    .flatMap((c) => (c.efeito === null ? [] : [(c.efeito.ate - c.efeito.de) / 2]))
+    .sort((a, b) => a - b)
 
   const listaDeMotivos: MotivoContado[] = [...motivos.entries()]
     .filter(([motivo, quantas]) => quantas > 0 || MOTIVOS_SEMPRE.includes(motivo))
@@ -461,6 +581,93 @@ export function estatisticas(
     comandanteVezes: comandante.length,
     comandanteTurnoMedio: comandante.length > 0 ? media(comandante) : null,
     cartas,
+    partidasComTurno: porCarta.comTurno,
+    partidasComIa: porCarta.comIa,
+    meiaFaixaTipica: meias.length > 0 ? quantil(meias, 0.5) : null,
+  }
+}
+
+/**
+ * As contas por carta, em vetores pela tabela de cartas da versão. Índice
+ * fora da tabela (guardado torto) é ignorado.
+ */
+class ContagemPorCarta {
+  readonly naMao: Uint32Array
+  /** Na mão E conjurada na mesma partida. */
+  readonly usada: Uint32Array
+  readonly iaNaoJoga: Uint8Array
+  /** Na mão até o `TURNO_CEDO`, e vitórias. */
+  readonly cedo: Uint32Array
+  readonly vitoriasCedo: Uint32Array
+  /** Na mão num turno que a ponte não disse: fora dos dois lados do efeito. */
+  readonly semTurno: Uint32Array
+  readonly vitoriasSemTurno: Uint32Array
+  comTurno = 0
+  vitoriasComTurno = 0
+  comIa = 0
+
+  constructor(tamanho: number) {
+    this.naMao = new Uint32Array(tamanho)
+    this.usada = new Uint32Array(tamanho)
+    this.iaNaoJoga = new Uint8Array(tamanho)
+    this.cedo = new Uint32Array(tamanho)
+    this.vitoriasCedo = new Uint32Array(tamanho)
+    this.semTurno = new Uint32Array(tamanho)
+    this.vitoriasSemTurno = new Uint32Array(tamanho)
+  }
+
+  somar(p: PartidaResumida, venceu: boolean): void {
+    const tamanho = this.naMao.length
+    const conjuradas = new Set(p.conjuradas)
+    for (const i of p.naMao) {
+      if (i >= tamanho) continue
+      this.naMao[i] += 1
+      if (conjuradas.has(i)) this.usada[i] += 1
+    }
+    if (p.iaNaoJoga !== undefined) {
+      this.comIa += 1
+      for (const i of p.iaNaoJoga) if (i < tamanho) this.iaNaoJoga[i] = 1
+    }
+    const turnos = p.vistaNoTurno
+    if (turnos === undefined || turnos.length !== p.naMao.length) return
+    this.comTurno += 1
+    if (venceu) this.vitoriasComTurno += 1
+    p.naMao.forEach((i, k) => {
+      if (i >= tamanho) return
+      const turno = turnos[k]
+      if (turno < 0) {
+        this.semTurno[i] += 1
+        if (venceu) this.vitoriasSemTurno[i] += 1
+      } else if (turno <= TURNO_CEDO) {
+        this.cedo[i] += 1
+        if (venceu) this.vitoriasCedo[i] += 1
+      }
+    })
+  }
+
+  /** A linha da carta; `i` ausente é carta que nenhuma partida viu. */
+  daCarta(carta: CartaDoDeck, i: number | undefined): EstatisticaDeCarta {
+    const naMao = i === undefined ? 0 : this.naMao[i]
+    const usada = i === undefined ? 0 : this.usada[i]
+    const cedo = i === undefined ? 0 : this.cedo[i]
+    const vitoriasCedo = i === undefined ? 0 : this.vitoriasCedo[i]
+    const fora = i === undefined ? 0 : this.semTurno[i]
+    const vitoriasFora = i === undefined ? 0 : this.vitoriasSemTurno[i]
+    const base = {
+      nome: carta.nome,
+      manaValue: carta.manaValue,
+      naMao,
+      usada,
+      taxaDeUso: naMao > 0 ? usada / naMao : null,
+      iaNaoJoga: i !== undefined && this.iaNaoJoga[i] === 1,
+      efeito: efeitoCedo(
+        vitoriasCedo,
+        cedo,
+        this.vitoriasComTurno - vitoriasCedo - vitoriasFora,
+        this.comTurno - cedo - fora,
+      ),
+    }
+    return { ...base, veredito: vereditoDaCarta(base) }
   }
 }
 

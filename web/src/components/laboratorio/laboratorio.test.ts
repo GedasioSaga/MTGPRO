@@ -277,10 +277,11 @@ test('estatística: zero partidas não quebra e devolve tudo vazio', () => {
   assert.deepEqual(s.curva, [])
   assert.equal(s.comandanteTurnoMedio, null)
   assert.equal(s.cartas.length, 1)
-  assert.equal(s.cartas[0].taxaConjurada, null)
-  assert.equal(s.cartas[0].taxaSem, null)
-  assert.equal(s.cartas[0].diferenca, null)
-  assert.equal(s.cartas[0].amostraPequena, true)
+  assert.equal(s.cartas[0].taxaDeUso, null)
+  assert.equal(s.cartas[0].efeito, null)
+  assert.equal(s.cartas[0].veredito, 'sem-sinal')
+  assert.equal(s.partidasComTurno, 0)
+  assert.equal(s.meiaFaixaTipica, null)
   assert.deepEqual(s.motivos.map((m) => m.motivo).sort(), ['commanderDamage', 'life', 'poison'])
   assert.equal(piorOponente(s.oponentes), null)
   assert.equal(melhorEPiorMao(s.maos), null)
@@ -362,7 +363,7 @@ test('estatística: taxa, turnos, motivos, mãos, mulligans e comandante de uma 
   assert.equal(s.oponentes.reduce((t, o) => t + o.venceu, 0), 12)
 })
 
-test('estatística: por carta, conjurada contra não conjurada, amostra pequena e nunca conjurada', () => {
+test('estatística: por carta, uso na mão e presa na mão; resumo sem firstSeen não mede efeito', () => {
   const { partidas, tabela } = rodadaSintetica()
   const s = estatisticas(partidas, tabela, [
     { nome: 'Sol Ring', manaValue: 1 },
@@ -374,32 +375,34 @@ test('estatística: por carta, conjurada contra não conjurada, amostra pequena 
   const sol = porNome.get('Sol Ring')
   assert.ok(sol)
   assert.equal(sol.naMao, 10)
-  assert.equal(sol.conjurada, 10)
-  // Partidas pares entre 0 e 6 venceram: 0, 2, 4, 6.
-  assert.equal(sol.vitoriasConjurada, 4)
-  assert.equal(sol.taxaConjurada, 0.4)
-  assert.equal(sol.taxaSem, 3 / 10)
-  assert.ok(sol.diferenca !== null && Math.abs(sol.diferenca - 10) < 1e-9)
-  assert.equal(sol.amostraPequena, false)
+  assert.equal(sol.usada, 10)
+  assert.equal(sol.taxaDeUso, 1)
+  // A rodada sintética é de ponte antiga: sem firstSeen não há efeito, sem aiUnplayable nada é marcado.
+  assert.equal(sol.efeito, null)
+  assert.equal(sol.iaNaoJoga, false)
+  assert.equal(sol.veredito, 'sem-sinal')
+  assert.equal(s.partidasComTurno, 0)
+  assert.equal(s.partidasComIa, 0)
 
   const matron = porNome.get('Goblin Matron')
   assert.ok(matron)
-  assert.equal(matron.conjurada, 7)
-  assert.equal(matron.taxaConjurada, 1)
-  assert.equal(matron.taxaSem, 0)
+  assert.equal(matron.naMao, 20)
+  assert.equal(matron.usada, 7)
+  assert.equal(matron.taxaDeUso, 0.35)
+  assert.equal(matron.veredito, 'sem-sinal')
 
   const monk = porNome.get('Pinnacle Monk')
   assert.ok(monk)
   assert.equal(monk.naMao, 20)
-  assert.equal(monk.conjurada, 0)
-  assert.equal(monk.nuncaConjurada, true)
-  assert.equal(monk.taxaConjurada, null)
-  assert.equal(monk.amostraPequena, true)
+  assert.equal(monk.usada, 0)
+  assert.equal(monk.taxaDeUso, 0)
+  assert.equal(monk.veredito, 'presa')
 
   const nunca = porNome.get('Nunca Vista')
   assert.ok(nunca)
   assert.equal(nunca.naMao, 0)
-  assert.equal(nunca.nuncaConjurada, false)
+  assert.equal(nunca.taxaDeUso, null)
+  assert.equal(nunca.veredito, 'sem-sinal')
 })
 
 test('estatística: todas as partidas perdidas e todas empatadas', () => {

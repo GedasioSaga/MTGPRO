@@ -69,7 +69,7 @@ interface Especie {
 const ESPECIES: readonly Especie[] = [
   {
     id: 'fx-krenko', nome: 'Krenko, Mob Boss', comandante: ['Krenko, Mob Boss', 4], cores: ['R'], basico: 'Mountain',
-    magicas: 'Sol Ring:1;Goblin Sledder:1;Pyretic Ritual:2;Springleaf Drum:1;Thornbite Staff:2;Imperial Recruiter:3;Magus of the Moon:3;Splinter Twin:4;Twinflame:2;Kiki-Jiki, Mirror Breaker:5;Zealous Conscripts:5;Goblin Bombardment:2;Phyrexian Altar:3;Dualcaster Mage:3;Goblin Recruiter:2;Goblin Matron:3;Pyre of Heroes:2;Skirk Prospector:1;Goblin Warchief:3;Siege-Gang Commander:5;Beetleback Chief:4;Purphoros, God of the Forge:4;Impact Tremors:2;Red Elemental Blast:1;Redirect Lightning:1;Grafdigger\'s Cage:1;Pinnacle Monk // Mystic Peak:5;Ricochet Trap:4;Lightning Greaves:2;Skullclamp:1',
+    magicas: 'Sol Ring:1;Goblin Sledder:1;Pyretic Ritual:2;Springleaf Drum:1;Thornbite Staff:2;Imperial Recruiter:3;Magus of the Moon:3;Splinter Twin:4;Twinflame:2;Kiki-Jiki, Mirror Breaker:5;Zealous Conscripts:5;Goblin Bombardment:2;Phyrexian Altar:3;Dualcaster Mage:3;Goblin Recruiter:2;Goblin Matron:3;Pyre of Heroes:2;Skirk Prospector:1;Goblin Warchief:3;Siege-Gang Commander:5;Beetleback Chief:4;Purphoros, God of the Forge:4;Impact Tremors:2;Red Elemental Blast:1;Redirect Lightning:1;Grafdigger\'s Cage:1;Pinnacle Monk // Mystic Peak:5;Ricochet Trap:4;Lightning Greaves:2;Skullclamp:1;Faithless Looting:1',
     terrenos: 'Castle Embereth;Den of the Bugbear;Valakut, the Molten Pinnacle;Command Tower',
   },
   {
@@ -233,6 +233,37 @@ function contar(nomes: readonly string[]): Record<string, number> {
   return saida
 }
 
+/**
+ * Cartas que a fixture puxa para um lado, para a recomendação da tela ter
+ * os quatro grupos. As que a IA não joga são exemplos de verdade
+ * (`AI:RemoveDeck:All` no script do Forge); as outras três são encenação.
+ */
+const IA_NAO_JOGA: ReadonlySet<string> = new Set(['Faithless Looting', 'Vampiric Tutor', 'Beast Within', 'Windfall'])
+/** Vem muito para a mão e nunca é conjurada: "presa na mão". */
+const PRESA_NA_MAO = "Grafdigger's Cage"
+/** Na mão inicial em toda vitória: "ajuda". */
+const AJUDA_CEDO = 'Goblin Bombardment'
+/** Na mão inicial em toda derrota: "pesa contra". */
+const PESA_CEDO = 'Ricochet Trap'
+
+/** Põe a carta numa das 7 primeiras posições (a mão inicial), se ela está mais para baixo. */
+function puxarParaAMao(ordem: string[], nome: string, aleatorio: () => number): void {
+  const i = ordem.indexOf(nome)
+  if (i < 7) return
+  const j = Math.floor(aleatorio() * 7)
+  ;[ordem[i], ordem[j]] = [ordem[j], ordem[i]]
+}
+
+/** O turno próprio em que cada carta chegou à mão: 0 a mão, compra k no turno k + 2 (o primeiro turno não compra). */
+function turnoVisto(mao: readonly string[], compradas: readonly string[], ultimoTurno: number): Record<string, number> {
+  const visto: Record<string, number> = {}
+  for (const n of mao) visto[n] = 0
+  compradas.forEach((n, k) => {
+    if (!(n in visto)) visto[n] = Math.min(k + 2, ultimoTurno)
+  })
+  return visto
+}
+
 /** Um resumo plausível: mesmo formato da ponte, números de mesa de Commander de quatro. */
 function resumoFalso(r: RodadaFalsa, a: Agenda): ResumoDaPartida {
   const aleatorio = mulberry32(hash(`${r.id}:${a.indice}`))
@@ -249,10 +280,14 @@ function resumoFalso(r: RodadaFalsa, a: Agenda): ResumoDaPartida {
     const j = Math.floor(aleatorio() * (i + 1))
     ;[ordem[i], ordem[j]] = [ordem[j], ordem[i]]
   }
+  const venceu = vencedor === posicao
+  if (venceu) puxarParaAMao(ordem, AJUDA_CEDO, aleatorio)
+  else puxarParaAMao(ordem, PESA_CEDO, aleatorio)
+  if (aleatorio() < 0.5) puxarParaAMao(ordem, PRESA_NA_MAO, aleatorio)
   const mulligans = aleatorio() < 0.75 ? 0 : aleatorio() < 0.8 ? 1 : 2
   const mao = ordem.slice(0, 7)
   const compradas = ordem.slice(7, 7 + saida - 1 + Math.floor(aleatorio() * 3))
-  const mortas = new Set(deck.filter((n) => !TERRENO.test(n) && hash(n) % 23 === 0))
+  const mortas = new Set(deck.filter((n) => !TERRENO.test(n) && (hash(n) % 23 === 0 || IA_NAO_JOGA.has(n) || n === PRESA_NA_MAO)))
   const conjuradas = [...mao, ...compradas].filter((n) => !TERRENO.test(n) && !mortas.has(n) && aleatorio() < (vencedor === posicao ? 0.78 : 0.6))
   let campo = 0
   let naMao = mao.filter((n) => TERRENO.test(n)).length
@@ -281,6 +316,8 @@ function resumoFalso(r: RodadaFalsa, a: Agenda): ResumoDaPartida {
     cast: contar(conjuradas),
     landsPlayed: {},
     damageDealt: Math.floor(aleatorio() * 60),
+    aiUnplayable: [...new Set(deck.filter((n) => IA_NAO_JOGA.has(n)))],
+    firstSeen: turnoVisto(mao, compradas, saida),
   }
   const seats: AssentoDoResumo[] = []
   for (let s = 0; s < JOGADORES_NA_MESA; s++) {
@@ -299,6 +336,8 @@ function resumoFalso(r: RodadaFalsa, a: Agenda): ResumoDaPartida {
       drawn: {},
       cast: {},
       commanderCastTurns: [],
+      aiUnplayable: [],
+      firstSeen: {},
     })
   }
   return { winnerSeat: vencedor, turns: rounds * JOGADORES_NA_MESA, rounds, seats }

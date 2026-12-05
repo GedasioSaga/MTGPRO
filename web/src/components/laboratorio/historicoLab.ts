@@ -142,6 +142,22 @@ function partidaValida(v: unknown): v is PartidaResumida {
   )
 }
 
+/**
+ * A partida guardada, se a forma confere. Os campos que só a ponte nova
+ * manda (`iaNaoJoga`, `vistaNoTurno`) são opcionais: ausentes, a partida é
+ * de antes deles (não se sabe); tortos, caem fora sem levar a partida junto.
+ */
+function partidaLida(v: unknown): PartidaResumida | null {
+  if (!partidaValida(v)) return null
+  const partida: PartidaResumida = { ...v }
+  delete partida.iaNaoJoga
+  delete partida.vistaNoTurno
+  if (ehListaDeNumeros(v.iaNaoJoga)) partida.iaNaoJoga = v.iaNaoJoga
+  // Turno por carta só vale casado com `naMao`, posição a posição.
+  if (ehListaDeNumeros(v.vistaNoTurno) && v.vistaNoTurno.length === v.naMao.length) partida.vistaNoTurno = v.vistaNoTurno
+  return partida
+}
+
 function versaoValida(v: unknown): VersaoGuardada | null {
   if (!ehObjeto(v)) return null
   if (typeof v.numero !== 'number' || typeof v.hash !== 'string') return null
@@ -154,7 +170,7 @@ function versaoValida(v: unknown): VersaoGuardada | null {
     lista: Array.isArray(v.lista) ? v.lista.filter((l): l is string => typeof l === 'string') : null,
     mudou: ehObjeto(v.mudou) ? (v.mudou as unknown as Mudanca) : null,
     cartas,
-    partidas: Array.isArray(v.partidas) ? v.partidas.filter(partidaValida) : [],
+    partidas: Array.isArray(v.partidas) ? v.partidas.map(partidaLida).filter((p): p is PartidaResumida => p !== null) : [],
     rodadas: Array.isArray(v.rodadas) ? v.rodadas.filter((r): r is RodadaGuardada => ehObjeto(r) && typeof r.id === 'string') : [],
     podadas: ehObjeto(v.podadas) ? (v.podadas as unknown as TotaisPodados) : null,
     ...podadasPorGrupoValidas(v.podadasPorGrupo),
