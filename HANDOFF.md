@@ -16,17 +16,17 @@ O mesmo da seção abaixo: Laboratório com recomendações precisas, a IA jogan
   - `8123b82`: 41 cartas sem `AI:RemoveDeck:All` em `tools/forge-ponte/forge-patches`. O manifesto passou de 6 para 47 arquivos, gerado por `scratchpad/lab/gerar-patches-marca.cjs` com a mesma regex do ambiente testado.
   - `ea1fcf5` + `e5879d5`: backport do commit oficial do Forge `752c281c7e` ("Fix blanket effects slow down"), em `tools/forge-ponte/forge-motor/`, com o patch e o README da receita.
   - `6d7c19b`: versão 0.2.8.
+  - `6a276a1`: a IA tem 15 s por decisão no Laboratório (`aiTimeoutS` no `start`; `TEMPO_DA_IA_S` em `laboratorio/motor.rs`). A mesa contra o humano não manda o campo e fica nos 5 s. Medido em 17 mesas: decisões perdidas caíram de 31 para 1, e o tempo médio não subiu. **Ainda NÃO está no instalador da 0.2.8 já montado; refazer o build.**
+- **Memória:** um vite órfão do E2E chegou a 11,9 GB e fez o sistema matar o build e os experimentos duas vezes. O `TaskStop` não mata o processo neto no Windows. Antes de rodar coisa longa, confira `Get-CimInstance Win32_Process`.
 - **Clone do Forge (`%LOCALAPPDATA%\mtgpro\forge`)** com o patch do motor (3 arquivos de `forge-game`) e os 47 patches de carta aplicados. O `aplicar.cjs --verificar` dá exit 0.
 - **`~/.m2` forge-game:** o jar foi trocado pelo que tem o patch, instalado com `flatten` a partir do clone. Original guardado em `scratchpad/m2-backup-forge-game/`, sha256 `95795F9E…`.
 - **Trava que sobra no motor:** o baralho **The First Sliver**. Com uns 20 slivers em campo dando habilidades uns aos outros, cada habilidade que a IA avalia refaz a checagem de estáticas. 36% das mesas com ele não terminam, contra 7,6% no geral (238 mesas, `node prazo-por-deck.mjs ...`). O Forge oficial ainda não tem correção. Ficou de fora: mexer no motor de regras é arriscado. Vai nas notas como "Conhecido".
 - **Prazo de 1800 s mantido:** com o motor novo, `mo023` precisa de 773 a 1464 s, conforme a carga da máquina.
-- **Build local da 0.2.8:** `node scripts/publicar-versao.cjs`, sem envio, log em `scratchpad/build-0.2.8.log`. Notas da release em `scratchpad/notas-0.2.8.md`.
-- **Medições ainda rodando** em `scratchpad/lab`:
-  - perfis de IA no jar final, `runs-perfis-motor`, 240 mesas; analisar com `node analisa-perfis.mjs runs-perfis-motor`;
-  - checagem final `runs-mo-final` com mo007, mo008 e mo023.
+- **Build local da 0.2.8:** `node scripts/publicar-versao.cjs` deu verde, sem envio (`MTGPRO_0.2.8_x64-setup.exe`, 92,2 MB, assinatura conferida). Nas cartas do pacote, Vampiric Tutor, Sylvan Library e Clock of Omens vão sem a marca, e Doomsday com ela. O jar do pacote tem `canStaticLookaheadChangeAnything`. Esse build é de ANTES do `6a276a1`. Notas da release em `scratchpad/notas-0.2.8.md`, já com os 15 s.
+- **Rodando** em `scratchpad/lab`: os perfis de IA, `runs-perfis-15`, 240 mesas, 3 por vez, com `ponte-to2.jar` (jar do `6a276a1`), `AI_TIMEOUT_S=15` e `env-seguro`. Analisar com `node analisa-perfis.mjs runs-perfis-15`. Os `runs-perfis*` antigos eram com 5 s e não servem de comparação.
 
 ### Próximos passos
-1. Build verde: conferir o instalador e o `latest.json` local (versão 0.2.8, assinatura).
+1. Quando os perfis terminarem, refazer o build da 0.2.8 SOZINHO na máquina, para entrar o `6a276a1`.
 2. Pedir o OK do usuário. Depois rodar `--rascunho --notas scratchpad/notas-0.2.8.md`, conferir e `--publicar`.
 3. Perfis: com 240 válidas, só trocar o Default se a faixa do outro perfil ficar inteira acima.
 4. Limpeza:
