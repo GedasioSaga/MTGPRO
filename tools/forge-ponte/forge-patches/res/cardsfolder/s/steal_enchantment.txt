@@ -1,0 +1,7 @@
+Name:Steal Enchantment
+ManaCost:U U
+Types:Enchantment Aura
+K:Enchant:Enchantment
+SVar:AttachAILogic:GainControl
+S:Mode$ Continuous | AffectedDefined$ Enchanted | GainControl$ You | Description$ You control enchanted enchantment.
+Oracle:Enchant enchantment\nYou control enchanted enchantment.
