@@ -6,7 +6,7 @@
 
 ---
 
-## Sessão 05/12/2026, 21h: 0.2.8 montada, NÃO publicada (LEIA ESTA PRIMEIRO)
+## Sessão 05-06/12/2026: 0.2.8 PUBLICADA em 06/12 (LEIA ESTA PRIMEIRO)
 
 ### Objetivo
 O mesmo da seção abaixo: Laboratório com recomendações precisas, a IA jogando o melhor possível (medido) e as cartas funcionando. A 0.2.8 entrega o que foi provado. Publicar só com o OK do usuário.
@@ -47,10 +47,17 @@ O mesmo da seção abaixo: Laboratório com recomendações precisas, a IA jogan
 ### Próximos passos
 1. ~~Conferir `runs-loop-check`~~ (feito, 06/12: 0 laços e 104/104 válidas).
 2. ~~Refazer o build da 0.2.8~~ (feito, 06/12; ver Estado atual).
-3. Pedir o OK do usuário. Depois rodar `--rascunho --notas scratchpad/notas-0.2.8.md`, conferir e `--publicar`.
-4. Limpeza:
-   - `git -C %LOCALAPPDATA%\mtgpro\forge worktree remove <scratchpad>/forge-fix`;
-   - apagar `scratchpad/m2-backup-forge-game` depois da publicação.
+3. ~~Publicar~~ (feito, 06/12, com o OK do usuário). Passos:
+   - gitleaks nos 21 commits: "no leaks found";
+   - push de `jogabilidade-forge` (`1cf75d2..9aacf65`);
+   - `--rascunho`: o build foi refeito no `9aacf65` e o rascunho `v0.2.8` tem 3 arquivos;
+   - o setup baixado do rascunho tem o mesmo sha256 do local (`6e577304620c8f4a…`);
+   - `--publicar`. O `latest.json` público responde 0.2.8.
+4. O usuário atualiza o app e roda o Laboratório do Mothman: deve dar 0 "fora do contrato".
+5. Limpeza ainda por fazer, que pede confirmação porque apaga arquivos:
+   - o worktree `<scratchpad>/forge-fix` tem arquivos mexidos (das tentativas de install) e o `worktree remove` recusou; precisa de `--force`;
+   - os backups `scratchpad/m2-backup-forge-game` e `m2-backup-forge-ai` só servem para desfazer os patches 0001 e 0002 no `~/.m2`.
+6. A branch `jogabilidade-forge` ainda não foi juntada na `main`.
 
 ### Critério de pronto
 - `latest.json` do GitHub = 0.2.8.
