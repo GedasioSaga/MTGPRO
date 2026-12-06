@@ -311,6 +311,10 @@ pub struct StartPonte {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observer: Option<String>,
     pub seats: Vec<AssentoPonte>,
+    /// Segundos que a IA tem para escolher cada jogada. Ausente = o padrão do
+    /// Forge (5 s); o Laboratório manda mais (`laboratorio::motor::TEMPO_DA_IA_S`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_timeout_s: Option<u32>,
 }
 
 /// Um assento do `start`. A ordem dos assentos é a ordem dos `PlayerId`.

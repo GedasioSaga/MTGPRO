@@ -203,6 +203,7 @@ final class Partida {
 
         final long t0 = System.currentTimeMillis();
         final Game jogo = partida.createGame();
+        jogo.AI_TIMEOUT = tempoDaIa(pedido.tempoDaIaS(), jogo.AI_TIMEOUT);
         final Assentos assentos = Assentos.deJogo(jogo, ordem, nomes);
         final Tradutor tradutor = new Tradutor(assentos, observador(), motivosDaDerrota(jogo, assentos))
                 .comCartasDe(jogo);
@@ -269,6 +270,17 @@ final class Partida {
      */
     static boolean terminouSozinha(String status) {
         return !("prazo".equals(status) || "interrompido".equals(status) || status.startsWith("erro"));
+    }
+
+    /**
+     * Segundos por decisao da IA: o {@code aiTimeoutS} do pedido, se positivo, ou o padrao do Forge
+     * (5 s, o mesmo do Forge desktop). Estourado o tempo, o {@code AiController} passa a vez sem jogar
+     * nada: a decisao perdida e jogada pior, e o resultado passa a depender do relogio. Medido em
+     * 05/12/2026 (17 mesas, mesma semente): com 5 s, 31 decisoes perdidas em 7 mesas; com 15 s, 1; as
+     * mesas sem timeout deram o mesmo resultado nos dois.
+     */
+    static int tempoDaIa(int pedido, int padrao) {
+        return pedido > 0 ? pedido : padrao;
     }
 
     /** O resumo para o {@code done}; se ele mesmo falhar, o {@code done} sai sem {@code summary}. */

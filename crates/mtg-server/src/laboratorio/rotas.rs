@@ -25,7 +25,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use super::motor::{conduzir, travar, Conducao, MotorDeMesa, MotorForge, PRAZO_DA_PARTIDA_S};
+use super::motor::{conduzir, travar, Conducao, MotorDeMesa, MotorForge, PRAZO_DA_PARTIDA_S, TEMPO_DA_IA_S};
 use super::rodada::{MesaDoLab, Registro, Rodada};
 use crate::forge::{ConfigForge, PedidoForge};
 use crate::protocol::{Perspective, SeatRequest};
@@ -152,6 +152,7 @@ pub fn validar(app: &AppState, pedido: PedidoDeRodada) -> Result<RodadaValidada,
         )
         .map_err(|msg| format!("Mesa {n}: {msg}"))?;
         forge.start.match_timeout_s = PRAZO_DA_PARTIDA_S;
+        forge.start.ai_timeout_s = Some(TEMPO_DA_IA_S);
         let oponentes = forge
             .start
             .seats
@@ -289,6 +290,9 @@ mod tests {
             assert_eq!(p.start.seats.len(), 4);
             assert_eq!(p.start.format, "commander");
             assert_eq!(p.start.match_timeout_s, PRAZO_DA_PARTIDA_S);
+            assert_eq!(p.start.ai_timeout_s, Some(TEMPO_DA_IA_S));
+            let linha = serde_json::to_value(&p.start).expect("start serializa");
+            assert_eq!(linha["aiTimeoutS"], serde_json::json!(TEMPO_DA_IA_S), "a ponte lê aiTimeoutS");
             assert!(p.start.seats.iter().all(|s| !s.human && s.commanders.len() == 1));
             assert_eq!(m.oponentes.len(), 3);
             assert_eq!(p.seed, u64::from(m.semente));

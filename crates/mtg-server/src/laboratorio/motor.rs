@@ -30,6 +30,16 @@ use crate::protocol::ServerFrame;
 /// a eles; num PC mais lento que o de teste, 900 s cortava mais ainda.
 pub const PRAZO_DA_PARTIDA_S: u32 = 1800;
 
+/// Segundos que a IA tem para escolher cada jogada no Laboratório
+/// (`aiTimeoutS`). Na mesa contra o humano fica o padrão do Forge, 5 s.
+///
+/// Estourado o tempo, o `AiController` do Forge passa a vez sem jogar nada.
+/// Em 05/12/2026, nas mesmas 17 mesas com a mesma semente: com 5 s, 31
+/// decisões perdidas em 7 mesas; com 15 s, 1 em 1 mesa. As mesas sem
+/// timeout deram o mesmo resultado nos dois, e o tempo médio não subiu
+/// (216 s com 5 s, 181 s com 15 s). No Laboratório ninguém espera a IA.
+pub const TEMPO_DA_IA_S: u32 = 15;
+
 /// O prazo do lado do servidor: o da ponte mais a subida da JVM e a folga
 /// para o `done` chegar. Passou disso, a ponte não cumpriu o próprio prazo, e
 /// o servidor fecha o canal — o que mata a JVM.

@@ -23,9 +23,13 @@ import java.util.function.Predicate;
  *            "sideboard":[],"commanders":[]},
  *           {"name":"Forge","human":false,"aiProfile":"Default","cards":[...]}]}
  * </pre>
+ *
+ * <p>{@code "aiTimeoutS"} (opcional): segundos que a IA tem para escolher cada jogada. Ausente ou 0 =
+ * o padrao do Forge (5 s). O Laboratorio manda mais, porque ninguem espera a IA la.
  */
 public record PedidoDePartida(String formato, long semente, long prazoRespostaMs, int prazoPartidaS,
-                              String observador, List<Assento> assentos, List<String> cenario) {
+                              String observador, List<Assento> assentos, List<String> cenario,
+                              int tempoDaIaS) {
 
     public static final long PRAZO_RESPOSTA_PADRAO_MS = 600_000L;
     public static final int PRAZO_PARTIDA_PADRAO_S = 3_600;
@@ -62,7 +66,7 @@ public record PedidoDePartida(String formato, long semente, long prazoRespostaMs
     /** Sem cenario: a partida de sempre, do embaralhar ao fim. */
     public PedidoDePartida(String formato, long semente, long prazoRespostaMs, int prazoPartidaS,
                            String observador, List<Assento> assentos) {
-        this(formato, semente, prazoRespostaMs, prazoPartidaS, observador, assentos, List.of());
+        this(formato, semente, prazoRespostaMs, prazoPartidaS, observador, assentos, List.of(), 0);
     }
 
     public boolean comandante() {
@@ -90,6 +94,8 @@ public record PedidoDePartida(String formato, long semente, long prazoRespostaMs
                 ? o.get("matchTimeoutS").getAsInt() : PRAZO_PARTIDA_PADRAO_S;
         final String observador = o.has("observer") && !o.get("observer").isJsonNull()
                 ? o.get("observer").getAsString() : null;
+        final int tempoDaIa = o.has("aiTimeoutS") && !o.get("aiTimeoutS").isJsonNull()
+                ? o.get("aiTimeoutS").getAsInt() : 0;
         if (!o.has("seats") || !o.get("seats").isJsonArray()) {
             throw new IllegalArgumentException("start sem seats[]");
         }
@@ -107,7 +113,8 @@ public record PedidoDePartida(String formato, long semente, long prazoRespostaMs
         // "scenario" (so para teste e roteiro; a mesa nunca manda): linhas do GameState do Forge, o
         // formato dos puzzles e do modo dev ("humanbattlefield=Forest;Iron Myr", "activephase=MAIN1").
         // Aplicado depois do mulligan, antes do 1o turno, como o Puzzle faz (Partida#rodar).
-        return new PedidoDePartida(formato, semente, prazo, prazoPartida, observador, assentos, nomes(o.get("scenario")));
+        return new PedidoDePartida(formato, semente, prazo, prazoPartida, observador, assentos, nomes(o.get("scenario")),
+                tempoDaIa);
     }
 
     /** Problemas de forma (nao de carta): lista vazia = pode montar. */
@@ -124,6 +131,9 @@ public record PedidoDePartida(String formato, long semente, long prazoRespostaMs
         }
         if (prazoRespostaMs <= 0 || prazoPartidaS <= 0) {
             p.add("timeoutMs e matchTimeoutS precisam ser positivos");
+        }
+        if (tempoDaIaS < 0) {
+            p.add("aiTimeoutS nao pode ser negativo (0 ou ausente = padrao do Forge)");
         }
         for (int i = 0; i < assentos.size(); i++) {
             final Assento a = assentos.get(i);

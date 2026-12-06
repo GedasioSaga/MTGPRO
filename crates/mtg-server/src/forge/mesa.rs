@@ -174,6 +174,7 @@ impl PedidoForge {
             },
             observer: Some(observer),
             seats,
+            ai_timeout_s: None,
         };
         PedidoForge { seed, start, humano }
     }
@@ -556,6 +557,7 @@ mod tests {
         assert_eq!(p.start.observer.as_deref(), Some("1"), "o humano vê a própria mão, não a do frame");
         assert_eq!(p.start.match_timeout_s, PRAZO_PARTIDA_HUMANO_S);
         assert_eq!(p.start.timeout_ms, 600_000);
+        assert_eq!(p.start.ai_timeout_s, None, "contra o humano a IA fica nos 5 s do Forge");
         assert_eq!(p.start.format, "constructed");
         assert!(p.start.seats[1].human && p.start.seats[1].ai_profile.is_none());
         assert_eq!(p.start.seats[0].ai_profile.as_deref(), Some("Default"));
