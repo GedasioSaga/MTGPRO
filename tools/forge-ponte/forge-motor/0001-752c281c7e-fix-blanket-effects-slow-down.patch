@@ -1,0 +1,187 @@
+diff --git a/forge-game/src/main/java/forge/game/GameAction.java b/forge-game/src/main/java/forge/game/GameAction.java
+index afc37904ae..97f881a35b 100644
+--- a/forge-game/src/main/java/forge/game/GameAction.java
++++ b/forge-game/src/main/java/forge/game/GameAction.java
+@@ -1087,6 +1087,52 @@ public class GameAction {
+         return false;
+     }
+ 
++    /**
++     * Cheap pre-check for lookahead checks: does any continuous static ability that applies to {@code zone} (of any
++     * layer) affect {@code card} as it is right now, for example a copy of a spell set up as if it were on the stack?
++     * If none does, a full static check cannot change anything about that card. Deliberately conservative: it also
++     * counts the card's own and hidden static abilities, and ignores layers, since an effect that does not touch the
++     * card at first can only start to apply after another effect that does.
++     */
++    public boolean hasStaticAbilityAffectingCard(final ZoneType zone, final Card card) {
++        final CardCollection preList = new CardCollection(card);
++        for (final Card ca : Iterables.concat(game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES), preList)) {
++            for (final StaticAbility stAb : Iterables.concat(ca.getStaticAbilities(), ca.getHiddenStaticAbilities())) {
++                if (!stAb.checkConditions(StaticAbilityMode.Continuous)) {
++                    continue;
++                }
++                if (!ZoneType.listValueOf(stAb.getParamOrDefault("AffectedZone", ZoneType.Battlefield.toString())).contains(zone)) {
++                    continue;
++                }
++                if (StaticAbilityContinuous.getAffectedCards(stAb, preList).contains(card)) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
++
++    /**
++     * Cheap pre-check for the ETB replacement lookahead (CR 614.12): could a full static check with {@code lki} (the
++     * card as it would be on the battlefield) substituted for {@code real} (the card where it is now) change
++     * anything? It cannot when no continuous static ability applies to the LKI card, and neither version of the card
++     * has continuous static abilities (or static commands) of its own that could start or stop affecting other
++     * cards. Conservative: any doubt answers true.
++     */
++    public boolean canStaticLookaheadChangeAnything(final ZoneType zone, final Card lki, final Card real) {
++        for (final Card c : new Card[] { lki, real }) {
++            if (!c.getStaticCommandList().isEmpty()) {
++                return true;
++            }
++            for (final StaticAbility stAb : Iterables.concat(c.getStaticAbilities(), c.getHiddenStaticAbilities())) {
++                if (stAb.checkMode(StaticAbilityMode.Continuous)) {
++                    return true;
++                }
++            }
++        }
++        return hasStaticAbilityAffectingCard(zone, lki);
++    }
++
+     public final void checkStaticAbilities() {
+         checkStaticAbilities(true);
+     }
+diff --git a/forge-game/src/main/java/forge/game/GameActionUtil.java b/forge-game/src/main/java/forge/game/GameActionUtil.java
+index 2ec8f26685..d47a70981e 100644
+--- a/forge-game/src/main/java/forge/game/GameActionUtil.java
++++ b/forge-game/src/main/java/forge/game/GameActionUtil.java
+@@ -247,16 +247,24 @@ public final class GameActionUtil {
+                 }
+ 
+                 // some needs to check after ability was put on the stack
+-                if (game.getAction().hasStaticAbilityAffectingZone(ZoneType.Stack, StaticAbilityLayer.ABILITIES)) {
+-                    Map<StaticAbility, CardPlayOption> oldMayPlay = source.getMayPlay();
+-                    Zone oldZone = source.getLastKnownZone();
+-                    Card stackCopy = source;
++                final Map<StaticAbility, CardPlayOption> oldMayPlay = source.getMayPlay();
++                final Zone oldZone = source.getLastKnownZone();
++                Card stackCopy = source;
++                boolean checkOnStack = game.getAction().hasStaticAbilityAffectingZone(ZoneType.Stack, StaticAbilityLayer.ABILITIES);
++                if (checkOnStack) {
+                     if (!source.isLKI()) {
+                         stackCopy = CardCopyService.getLKICopy(source);
+                     }
+                     stackCopy.setLastKnownZone(game.getStackZone());
+                     stackCopy.setCastFrom(oldZone);
+                     stackCopy.setCastSA(sa);
++                    // The check above only says that some static ability somewhere applies to the stack. Two full static
++                    // checks (this one and the reset below) are only worth it if one of them can affect this very spell.
++                    // An LKI source is the card itself and not a throwaway copy, so keep the full check for that case.
++                    checkOnStack = stackCopy == source
++                            || game.getAction().hasStaticAbilityAffectingCard(ZoneType.Stack, stackCopy);
++                }
++                if (checkOnStack) {
+                     lkicheck = true;
+ 
+                     stackCopy.clearStaticChangedCardKeywords(false);
+diff --git a/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java b/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
+index 8c4b465961..5121cfbc29 100644
+--- a/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
++++ b/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
+@@ -70,6 +70,7 @@ public class ReplacementHandler {
+     public List<ReplacementEffect> getReplacementList(final ReplacementType event, final Map<AbilityKey, Object> runParams, final ReplacementLayer layer) {
+         final CardCollection preList = new CardCollection();
+         Card affectedLKI = null;
++        boolean lookedAhead = false;
+         Card affectedCard = null;
+ 
+         if (ReplacementType.Moved.equals(event) && ZoneType.Battlefield.equals(runParams.get(AbilityKey.Destination))) {
+@@ -77,7 +78,7 @@ public class ReplacementHandler {
+             // otherwise the RIOT card would cause a StackError
+             final ReplacementEffect causeRE = (ReplacementEffect) runParams.get(AbilityKey.ReplacementEffect);
+             if (causeRE != null && !causeRE.getOtherChoices().isEmpty()
+-                    && ReplacementType.Moved.equals(causeRE.getMode()) && layer.equals(causeRE.getLayer())) {
++                    && ReplacementType.Moved.equals(causeRE.getMode()) && layer != null && layer.equals(causeRE.getLayer())) {
+                 // only return for same layer
+                 return causeRE.getOtherChoices();
+             }
+@@ -100,7 +101,11 @@ public class ReplacementHandler {
+             if (table != null && table.containsColumn(ZoneType.Battlefield)) {
+                 entering = Sets.newHashSet(Iterables.concat(table.column(ZoneType.Battlefield).values()));
+             }
+-            game.getAction().checkStaticAbilities(false, Sets.newHashSet(), preList, entering);
++            // the lookahead (and the reset below) is a full static check: skip both when it provably changes nothing
++            lookedAhead = game.getAction().canStaticLookaheadChangeAnything(ZoneType.Battlefield, affectedLKI, affectedCard);
++            if (lookedAhead) {
++                game.getAction().checkStaticAbilities(false, Sets.newHashSet(), preList, entering);
++            }
+ 
+             runParams.put(AbilityKey.Affected, affectedLKI);
+         }
+@@ -173,7 +178,9 @@ public class ReplacementHandler {
+             runParams.put(AbilityKey.Affected, affectedCard);
+             runParams.put(AbilityKey.NewCard, CardCopyService.getLKICopy(affectedLKI));
+ 
+-            game.getAction().checkStaticAbilities(false);
++            if (lookedAhead) {
++                game.getAction().checkStaticAbilities(false);
++            }
+         }
+ 
+         return possibleReplacers;
+@@ -203,19 +210,48 @@ public class ReplacementHandler {
+             decider = ((Card) affected).getController();
+         }
+ 
++        // The ETB lookahead is a full static check (plus a reset), so do it once for all layers instead of once per layer.
++        // The lists stay valid only until something was actually replaced: after a layer had replacers to choose from
++        // (and so may have changed the game), the remaining layers are computed fresh again.
++        Map<ReplacementLayer, List<ReplacementEffect>> precomputed = null;
++        if (isEtbCheck(event, runParams)) {
++            final ReplacementEffect causeRE = (ReplacementEffect) runParams.get(AbilityKey.ReplacementEffect);
++            if (causeRE == null || causeRE.getOtherChoices().isEmpty()) {
++                precomputed = new EnumMap<>(ReplacementLayer.class);
++                for (final ReplacementEffect re : getReplacementList(event, runParams, null)) {
++                    precomputed.computeIfAbsent(re.getLayer(), k -> new ArrayList<>()).add(re);
++                }
++            }
++        }
++
+         // try out all layer
+         for (ReplacementLayer layer : ReplacementLayer.values()) {
+-            ReplacementResult res = run(event, runParams, layer, decider);
++            List<ReplacementEffect> known = null;
++            if (precomputed != null) {
++                known = new ArrayList<>(precomputed.getOrDefault(layer, Collections.emptyList()));
++                if (layer == ReplacementLayer.CantHappen && known.size() > 1) {
++                    known = new ArrayList<>(known.subList(0, 1)); // a scan for CantHappen stops at the first one
++                }
++            }
++            final boolean hadReplacers = known != null && !known.isEmpty();
++            ReplacementResult res = run(event, runParams, layer, decider, known);
+             if (res != ReplacementResult.NotReplaced) {
+                 return res;
+             }
++            if (hadReplacers) {
++                precomputed = null; // the game may have changed
++            }
+         }
+ 
+         return ReplacementResult.NotReplaced;
+     }
+ 
+-    private ReplacementResult run(final ReplacementType event, final Map<AbilityKey, Object> runParams, final ReplacementLayer layer, final Player decider) {
+-        final List<ReplacementEffect> possibleReplacers = getReplacementList(event, runParams, layer);
++    private static boolean isEtbCheck(final ReplacementType event, final Map<AbilityKey, Object> runParams) {
++        return ReplacementType.Moved.equals(event) && ZoneType.Battlefield.equals(runParams.get(AbilityKey.Destination));
++    }
++
++    private ReplacementResult run(final ReplacementType event, final Map<AbilityKey, Object> runParams, final ReplacementLayer layer, final Player decider, final List<ReplacementEffect> known) {
++        final List<ReplacementEffect> possibleReplacers = known != null ? known : getReplacementList(event, runParams, layer);
+ 
+         if (possibleReplacers.isEmpty()) {
+             return ReplacementResult.NotReplaced;
