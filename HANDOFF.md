@@ -22,7 +22,10 @@ O mesmo da seção abaixo: Laboratório com recomendações precisas, a IA jogan
 - **`~/.m2` forge-game:** o jar foi trocado pelo que tem o patch, instalado com `flatten` a partir do clone. Original guardado em `scratchpad/m2-backup-forge-game/`, sha256 `95795F9E…`.
 - **Trava que sobra no motor:** o baralho **The First Sliver**. Com uns 20 slivers em campo dando habilidades uns aos outros, cada habilidade que a IA avalia refaz a checagem de estáticas. 36% das mesas com ele não terminam, contra 7,6% no geral (238 mesas, `node prazo-por-deck.mjs ...`). O Forge oficial ainda não tem correção. Ficou de fora: mexer no motor de regras é arriscado. Vai nas notas como "Conhecido".
 - **Prazo de 1800 s mantido:** com o motor novo, `mo023` precisa de 773 a 1464 s, conforme a carga da máquina.
-- **Build local da 0.2.8:** `node scripts/publicar-versao.cjs` deu verde, sem envio (`MTGPRO_0.2.8_x64-setup.exe`, 92,2 MB, assinatura conferida). Nas cartas do pacote, Vampiric Tutor, Sylvan Library e Clock of Omens vão sem a marca, e Doomsday com ela. O jar do pacote tem `canStaticLookaheadChangeAnything`. Esse build é de ANTES do `6a276a1`. Notas da release em `scratchpad/notas-0.2.8.md`, já com os 15 s.
+- **Build local da 0.2.8:** `node scripts/publicar-versao.cjs` deu verde, sem envio (`MTGPRO_0.2.8_x64-setup.exe`, 92,2 MB, assinatura conferida). Nas cartas do pacote, Vampiric Tutor, Sylvan Library e Clock of Omens vão sem a marca, e Doomsday com ela. O jar do pacote tem `canStaticLookaheadChangeAnything`. **Refeito em 06/12** sobre o `9c55ba5`, sozinho na máquina:
+  - `MTGPRO_0.2.8_x64-setup.exe`, 92,1 MB; a assinatura confere com a chave pública; `latest.json` = 0.2.8; nada enviado;
+  - o `javap` do `forge/forge-ponte.jar` do pacote lista `hasModeThatLoops` (0002), `canStaticLookaheadChangeAnything` (0001) e `tempoDaIaS` (`6a276a1`);
+  - log em `scratchpad/build-0.2.8b.log`. Notas da release em `scratchpad/notas-0.2.8.md`, já com os 15 s e o laço da IA.
 - **Perfis de IA: decidido manter o Default** (06/12). O teste `runs-perfis-15` teve 240 mesas, 238 válidas, 2 por prazo e 0 fora do contrato. Foram 4 perfis por mesa, com rodízio de lugar, `ponte-to2.jar` e 15 s.
   - Cautious ganhou 72, Reckless 63, Default 51 e Experimental 51.
   - O qui-quadrado contra "todos iguais" deu 5,28, abaixo do corte de 5%, que é 7,81.
@@ -43,7 +46,7 @@ O mesmo da seção abaixo: Laboratório com recomendações precisas, a IA jogan
 
 ### Próximos passos
 1. ~~Conferir `runs-loop-check`~~ (feito, 06/12: 0 laços e 104/104 válidas).
-2. Refazer o build da 0.2.8 SOZINHO na máquina, para entrar o `6a276a1` e o 0002. Conferir no jar do pacote que `javap -p` em `CopySpellAbilityAi` lista `hasModeThatLoops`.
+2. ~~Refazer o build da 0.2.8~~ (feito, 06/12; ver Estado atual).
 3. Pedir o OK do usuário. Depois rodar `--rascunho --notas scratchpad/notas-0.2.8.md`, conferir e `--publicar`.
 4. Limpeza:
    - `git -C %LOCALAPPDATA%\mtgpro\forge worktree remove <scratchpad>/forge-fix`;
