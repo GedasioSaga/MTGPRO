@@ -21,20 +21,31 @@ estáticas de todas as cartas para saber se a ordem dos turnos está invertida.
 **Medido** (as mesmas 24 mesas, com a mesma semente, nos dois motores; `scratchpad/lab`):
 - 21 de 24 partidas idênticas: mesmo vencedor, mesmos turnos e mesmo número de linhas do fio;
 - `mo023` travava, passando de 1800 s; agora termina em 773 s;
-- `mo020` mudou de vencedor; ela tem timeout da IA (5 s) nas duas rodadas, então depende do tempo;
-- `mo014` continua travando no turno 40, por outro caminho: o `ChangeZoneAll` move carta por carta
-  para o grimório, com checagem cheia a cada uma. Esse caminho não está corrigido aqui;
+- `mo020` mudou de vencedor. A partida tem timeout da IA (5 s), então depende do relógio:
+  repetida no motor antigo, deu 651 linhas em vez de 663 e manteve o vencedor. Não é
+  reproduzível nem no motor antigo, logo a diferença não é do patch;
+- `mo014` continua travando no turno 40, por outro caminho que este patch não corrige. É o
+  baralho The First Sliver com uns 20 slivers em campo, cada um dando habilidades aos outros:
+  cada habilidade que a IA avalia refaz a checagem cheia das estáticas. Nas 238 mesas medidas,
+  36% das que tinham esse baralho não terminaram, contra 7,6% no geral;
 - tempo médio das partidas válidas: 230 s antes, 193 s com o patch.
 
 ## Como aplicar
 
-```powershell
-$forge = "$env:LOCALAPPDATA\mtgpro\forge"
-git -C $forge apply --check tools\forge-ponte\forge-motor\0001-752c281c7e-fix-blanket-effects-slow-down.patch
-git -C $forge apply tools\forge-ponte\forge-motor\0001-752c281c7e-fix-blanket-effects-slow-down.patch
-$env:JAVA_HOME = "C:\Program Files\Java\jdk-17"
-& "$env:LOCALAPPDATA\mtgpro\tools\apache-maven-3.9.16\bin\mvn.cmd" -o -q -f "$forge\forge-game\pom.xml" install -DskipTests
-# depois o mvn package da ponte (ou scripts/publicar-versao.cjs), que embute o forge-game novo
+Use o clone inteiro: o `checkstyle.xml` fica na raiz dele. Rode o goal `flatten` explicitamente,
+senão o pom instalado sai com `${revision}` cru e a ponte não resolve a dependência (ver
+`data/ponte-forge/fase0-ponte.md`, seção 2).
+
+```bash
+export JAVA_HOME="/c/Program Files/Java/jdk-17"
+F="$LOCALAPPDATA/mtgpro/forge"
+M="$LOCALAPPDATA/mtgpro/tools/apache-maven-3.9.16/bin/mvn"
+P="C:/Dev/Jogo Magic/tools/forge-ponte/forge-motor/0001-752c281c7e-fix-blanket-effects-slow-down.patch"
+git -C "$F" apply --check "$P" && git -C "$F" apply "$P"
+"$M" -B -o -f "$F/forge-game/pom.xml" org.codehaus.mojo:flatten-maven-plugin:1.6.0:flatten install -DskipTests
+# depois o mvn package da ponte (ou scripts/publicar-versao.cjs), que embute o forge-game do ~/.m2
 ```
 
-Para voltar: `git -C $forge apply -R <patch>` e o mesmo `mvn install`.
+Para conferir se a classe entrou no jar da ponte, rode
+`javap -cp <forge/game/GameAction.class extraído> forge.game.GameAction`: ele lista
+`canStaticLookaheadChangeAnything`. Para voltar, rode `git -C "$F" apply -R "$P"` e o mesmo `install`.
