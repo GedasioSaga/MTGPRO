@@ -6,7 +6,49 @@
 
 ---
 
-## Sessão 05/12/2026, noite: 0.2.7 publicada + Laboratório confiável (LEIA ESTA PRIMEIRO)
+## Sessão 05/12/2026, 21h: 0.2.8 montada, NÃO publicada (LEIA ESTA PRIMEIRO)
+
+### Objetivo
+O mesmo da seção abaixo: Laboratório com recomendações precisas, a IA jogando o melhor possível (medido) e as cartas funcionando. A 0.2.8 entrega o que foi provado. Publicar só com o OK do usuário.
+
+### Estado atual
+- **Commits novos na `jogabilidade-forge`:**
+  - `8123b82`: 41 cartas sem `AI:RemoveDeck:All` em `tools/forge-ponte/forge-patches`. O manifesto passou de 6 para 47 arquivos, gerado por `scratchpad/lab/gerar-patches-marca.cjs` com a mesma regex do ambiente testado.
+  - `ea1fcf5` + `e5879d5`: backport do commit oficial do Forge `752c281c7e` ("Fix blanket effects slow down"), em `tools/forge-ponte/forge-motor/`, com o patch e o README da receita.
+  - `6d7c19b`: versão 0.2.8.
+- **Clone do Forge (`%LOCALAPPDATA%\mtgpro\forge`)** com o patch do motor (3 arquivos de `forge-game`) e os 47 patches de carta aplicados. O `aplicar.cjs --verificar` dá exit 0.
+- **`~/.m2` forge-game:** o jar foi trocado pelo que tem o patch, instalado com `flatten` a partir do clone. Original guardado em `scratchpad/m2-backup-forge-game/`, sha256 `95795F9E…`.
+- **Trava que sobra no motor:** o baralho **The First Sliver**. Com uns 20 slivers em campo dando habilidades uns aos outros, cada habilidade que a IA avalia refaz a checagem de estáticas. 36% das mesas com ele não terminam, contra 7,6% no geral (238 mesas, `node prazo-por-deck.mjs ...`). O Forge oficial ainda não tem correção. Ficou de fora: mexer no motor de regras é arriscado. Vai nas notas como "Conhecido".
+- **Prazo de 1800 s mantido:** com o motor novo, `mo023` precisa de 773 a 1464 s, conforme a carga da máquina.
+- **Build local da 0.2.8:** `node scripts/publicar-versao.cjs`, sem envio, log em `scratchpad/build-0.2.8.log`. Notas da release em `scratchpad/notas-0.2.8.md`.
+- **Medições ainda rodando** em `scratchpad/lab`:
+  - perfis de IA no jar final, `runs-perfis-motor`, 240 mesas; analisar com `node analisa-perfis.mjs runs-perfis-motor`;
+  - checagem final `runs-mo-final` com mo007, mo008 e mo023.
+
+### Próximos passos
+1. Build verde: conferir o instalador e o `latest.json` local (versão 0.2.8, assinatura).
+2. Pedir o OK do usuário. Depois rodar `--rascunho --notas scratchpad/notas-0.2.8.md`, conferir e `--publicar`.
+3. Perfis: com 240 válidas, só trocar o Default se a faixa do outro perfil ficar inteira acima.
+4. Limpeza:
+   - `git -C %LOCALAPPDATA%\mtgpro\forge worktree remove <scratchpad>/forge-fix`;
+   - apagar `scratchpad/m2-backup-forge-game` depois da publicação.
+
+### Critério de pronto
+- `latest.json` do GitHub = 0.2.8.
+- No PC do usuário, depois de atualizar, o Laboratório do Mothman roda sem "fora do contrato".
+- O `aplicar.cjs --verificar` passa no clone que gerou o pacote.
+
+### Evidência
+- **Suítes:**
+  - web: `tsc -b` exit 0; `node --test`: 1062 de 1062;
+  - servidor: `cargo test -p mtg-server`: 374 passed em 14 suítes; `cargo clippy -p mtg-server --all-targets -- -D warnings` limpo;
+  - ponte: `mvn -o package`: 243 testes, `BUILD SUCCESS`, com o forge-game com o patch. O `javap` do `GameAction` no jar lista `canStaticLookaheadChangeAnything`.
+- **Motor novo × antigo** (`runs-mothman` × `runs-mothman-motor`, 24 mesas): 21 idênticas. `mo023` deixa de estourar o prazo (ok em 773 s). `mo020` não se reproduz nem no motor antigo (651 × 663 linhas: timeout da IA). Tempo médio 230 s antes, 193 s depois. 0 linhas recusadas pelo Rust.
+- **A/B das 41 cartas** (`node analisa-ab.mjs runs-ab-orig runs-ab-seguro`): 69 pares válidos. Nos decks afetados, A=54 e B=58 vitórias em 234 assentos. 33 das 41 cartas usadas. Alvo próprio só em aura de terreno no próprio terreno; Beast Within só mira oponente.
+
+---
+
+## Sessão 05/12/2026, noite: 0.2.7 publicada + Laboratório confiável
 
 ### Objetivo
 Pedido do usuário (goal): Laboratório com recomendações precisas, a IA do Forge jogando o melhor possível (medido, não suposto), as cartas funcionando e a configuração mais recomendada.
