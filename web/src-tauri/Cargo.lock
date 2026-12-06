@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "mtgpro-desktop"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "mtg-db",
  "mtg-server",
