@@ -1,0 +1,40 @@
+diff --git a/forge-ai/src/main/java/forge/ai/ability/CopySpellAbilityAi.java b/forge-ai/src/main/java/forge/ai/ability/CopySpellAbilityAi.java
+index cb8a134911..01267f4d0c 100644
+--- a/forge-ai/src/main/java/forge/ai/ability/CopySpellAbilityAi.java
++++ b/forge-ai/src/main/java/forge/ai/ability/CopySpellAbilityAi.java
+@@ -6,6 +6,7 @@ import forge.game.ability.ApiType;
+ import forge.game.cost.Cost;
+ import forge.game.player.Player;
+ import forge.game.player.PlayerActionConfirmMode;
++import forge.game.spellability.AbilitySub;
+ import forge.game.spellability.Spell;
+ import forge.game.spellability.SpellAbility;
+ import forge.util.MyRandom;
+@@ -61,6 +62,11 @@ public class CopySpellAbilityAi extends SpellAbilityAi {
+             } else if (top.getApi() == ApiType.CopySpellAbility) {
+                 // Don't try to copy a copy ability, too complex for the AI to handle
+                 return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
++            } else if (top.getApi() == ApiType.Charm && hasModeThatLoops(top)) {
++                // A modal spell with a copy mode (Return the Favor) or a mana mode (Jeska's Will) loops like the two
++                // cases around this one: testing the copy of it evaluates the mode, which tests copying the same spell
++                // on the stack again, and so on until StackOverflowError
++                return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
+             } else if (top.getApi() == ApiType.Mana) {
+                 // would lead to Stack Overflow by trying to play this again
+                 return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
+@@ -106,6 +112,15 @@ public class CopySpellAbilityAi extends SpellAbilityAi {
+         return result ? new AiAbilityDecision(100, AiPlayDecision.WillPlay) : new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
+     }
+ 
++    private static boolean hasModeThatLoops(final SpellAbility charm) {
++        for (final AbilitySub mode : charm.getAdditionalAbilityList("Choices")) {
++            if (mode.getApi() == ApiType.CopySpellAbility || mode.getApi() == ApiType.Mana) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     @Override
+     protected AiAbilityDecision doTriggerNoCost(Player aiPlayer, SpellAbility sa, boolean mandatory) {
+         // the AI should not miss mandatory activations (e.g. Precursor Golem trigger)

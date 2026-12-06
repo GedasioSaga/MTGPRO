@@ -23,12 +23,28 @@ O mesmo da seção abaixo: Laboratório com recomendações precisas, a IA jogan
 - **Trava que sobra no motor:** o baralho **The First Sliver**. Com uns 20 slivers em campo dando habilidades uns aos outros, cada habilidade que a IA avalia refaz a checagem de estáticas. 36% das mesas com ele não terminam, contra 7,6% no geral (238 mesas, `node prazo-por-deck.mjs ...`). O Forge oficial ainda não tem correção. Ficou de fora: mexer no motor de regras é arriscado. Vai nas notas como "Conhecido".
 - **Prazo de 1800 s mantido:** com o motor novo, `mo023` precisa de 773 a 1464 s, conforme a carga da máquina.
 - **Build local da 0.2.8:** `node scripts/publicar-versao.cjs` deu verde, sem envio (`MTGPRO_0.2.8_x64-setup.exe`, 92,2 MB, assinatura conferida). Nas cartas do pacote, Vampiric Tutor, Sylvan Library e Clock of Omens vão sem a marca, e Doomsday com ela. O jar do pacote tem `canStaticLookaheadChangeAnything`. Esse build é de ANTES do `6a276a1`. Notas da release em `scratchpad/notas-0.2.8.md`, já com os 15 s.
-- **Rodando** em `scratchpad/lab`: os perfis de IA, `runs-perfis-15`, 240 mesas, 3 por vez, com `ponte-to2.jar` (jar do `6a276a1`), `AI_TIMEOUT_S=15` e `env-seguro`. Analisar com `node analisa-perfis.mjs runs-perfis-15`. Os `runs-perfis*` antigos eram com 5 s e não servem de comparação.
+- **Perfis de IA: decidido manter o Default** (06/12). O teste `runs-perfis-15` teve 240 mesas, 238 válidas, 2 por prazo e 0 fora do contrato. Foram 4 perfis por mesa, com rodízio de lugar, `ponte-to2.jar` e 15 s.
+  - Cautious ganhou 72, Reckless 63, Default 51 e Experimental 51.
+  - O qui-quadrado contra "todos iguais" deu 5,28, abaixo do corte de 5%, que é 7,81.
+  - No confronto direto, Cautious × Default ficou 72-51, z=1,89. Não passa nem no corte de 5% (1,96), e o Laboratório pede z=3.
+  - Para separar uma diferença desse tamanho com z=3, seriam precisas umas 600 mesas.
+  - Scripts: `node analisa-perfis.mjs runs-perfis-15` e `node perfis-pares.mjs runs-perfis-15`.
+- **Laço da IA com feitiço modal (patch `forge-motor/0002`, 06/12):** m040-r2 e m049-r3 davam `StackOverflowError` na IA.
+  - Causa: copiar um Return the Favor ou um Jeska's Will que esteja na pilha.
+  - Conserto em `CopySpellAbilityAi`, no clone (`forge-ai`). Instalado no `~/.m2`, com backup do jar original em `scratchpad/m2-backup-forge-ai/` (sha256 `7b52c47e…`).
+  - Ponte: 246 testes verdes. Jar do lab: `scratchpad/lab/ponte-to4.jar`.
+  - Primeiro jar (`to3`, só o modo de cópia): m040-r2 ficou com 0 exceções, mas m049-r3 seguiu com o 2º ciclo (Jeska's Will). O `to4` cobre os dois.
+  - **Medido** em `runs-loop-check`: as 104 mesas dos perfis com Urabrask, Krenko, Kuja ou Gishath, com `to4`, contra as mesmas mesas em `runs-perfis-15`.
+    - Antes: 104 válidas e 4 mesas com exceção sem timeout (m040-r0, m040-r2, m049-r2, m049-r3).
+    - Depois: 104 válidas, 0 `StackOverflowError` (`grep -l StackOverflowError err-loop/*` dá 0) e 0 exceções fora os timeouts. Timeouts: 9 antes, 10 depois.
+    - 98 das 104 deram o mesmo vencedor e o mesmo número de turnos. Das 6 que mudaram, 3 tinham o laço, 2 têm timeout (dependem do relógio) e 1 (m037-r0) manteve o vencedor e teve 2 turnos a menos.
+    - Mediana de tempo: 62 s antes, 75 s depois. As partidas são as mesmas e o conserto é uma checagem barata, então a diferença deve ser carga da máquina, não o patch.
+- **`labcli.mjs`:** grava `excecoesVistas`, e com `ERR_DIR` grava o stderr inteiro por mesa.
 
 ### Próximos passos
-1. Quando os perfis terminarem, refazer o build da 0.2.8 SOZINHO na máquina, para entrar o `6a276a1`.
-2. Pedir o OK do usuário. Depois rodar `--rascunho --notas scratchpad/notas-0.2.8.md`, conferir e `--publicar`.
-3. Perfis: com 240 válidas, só trocar o Default se a faixa do outro perfil ficar inteira acima.
+1. ~~Conferir `runs-loop-check`~~ (feito, 06/12: 0 laços e 104/104 válidas).
+2. Refazer o build da 0.2.8 SOZINHO na máquina, para entrar o `6a276a1` e o 0002. Conferir no jar do pacote que `javap -p` em `CopySpellAbilityAi` lista `hasModeThatLoops`.
+3. Pedir o OK do usuário. Depois rodar `--rascunho --notas scratchpad/notas-0.2.8.md`, conferir e `--publicar`.
 4. Limpeza:
    - `git -C %LOCALAPPDATA%\mtgpro\forge worktree remove <scratchpad>/forge-fix`;
    - apagar `scratchpad/m2-backup-forge-game` depois da publicação.

@@ -1,8 +1,8 @@
 # Patches do motor do Forge (Java)
 
-A ponte embute o `forge-game` que estiver no `~/.m2` (o `pom.xml` puxa `forge-gui`, que puxa
+A ponte embute o `forge-game` e o `forge-ai` que estiverem no `~/.m2` (o `pom.xml` puxa `forge-gui`, que puxa
 `core`, `game` e `ai`). O commit do Forge é o de `../FORGE_VERSION`. Estes patches vão por cima
-dele antes do `mvn install` do `forge-game`. Já os scripts de carta ficam em `../forge-patches`, e
+dele antes do `mvn install` do módulo de cada um (0001 em `forge-game`, 0002 em `forge-ai`). Já os scripts de carta ficam em `../forge-patches`, e
 o jogo lê esses no clone em tempo de execução.
 
 ## 0001: `752c281c7e` "Fix blanket effects slow down" (Forge oficial, 05/12/2026)
@@ -30,6 +30,27 @@ estáticas de todas as cartas para saber se a ordem dos turnos está invertida.
   36% das que tinham esse baralho não terminaram, contra 7,6% no geral;
 - tempo médio das partidas válidas: 230 s antes, 193 s com o patch.
 
+## 0002: a IA entra em laço ao copiar um feitiço modal que copia (local, 06/12/2026)
+
+Correção nossa, sem equivalente no Forge oficial (`FETCH_HEAD` de 05/12 conferido). Mexe só em
+`forge-ai`: `CopySpellAbilityAi.checkApiLogic` passa a recusar copiar o topo da pilha quando ele é
+um `Charm` que tem um modo `CopySpellAbility` ou `Mana`. O arquivo já recusava os dois casos
+quando o feitiço inteiro é desse tipo ("não copiar uma habilidade de cópia" e "Mana: stack
+overflow"). O que faltava era o mesmo modo dentro de um feitiço modal.
+
+**Por quê:** no teste de perfis (240 mesas, 15 s), 2 mesas com o baralho do Urabrask deram
+`StackOverflowError` dentro da IA. A IA perdia a jogada inteira, como num timeout. Foram dois
+ciclos:
+- **Return the Favor** (Spree: copiar ou trocar o alvo) na pilha. Para testar a cópia, a IA
+  avalia o feitiço copiado. Ele escolhe de novo o modo de cópia, que mira o mesmo feitiço na
+  pilha, e assim por diante. O ciclo é `CharmAi.checkApiLogic` →
+  `CopySpellAbilityAi.checkApiLogic:91` → `AiController.canPlayFromEffectAI`, repetido 101 vezes.
+- **Jeska's Will** (modo de mana) na pilha. O modo de mana roda `ManaAi.doManaRitualLogic`, que
+  testa os feitiços da mão, e entre eles está a cópia (Reverberate etc.). Esta mira de novo o
+  Jeska's Will: são 62 voltas.
+
+Baralhos com essas cartas: Urabrask, Krenko, Kuja e Gishath.
+
 ## Como aplicar
 
 Use o clone inteiro: o `checkstyle.xml` fica na raiz dele. Rode o goal `flatten` explicitamente,
@@ -40,12 +61,17 @@ senão o pom instalado sai com `${revision}` cru e a ponte não resolve a depend
 export JAVA_HOME="/c/Program Files/Java/jdk-17"
 F="$LOCALAPPDATA/mtgpro/forge"
 M="$LOCALAPPDATA/mtgpro/tools/apache-maven-3.9.16/bin/mvn"
-P="C:/Dev/Jogo Magic/tools/forge-ponte/forge-motor/0001-752c281c7e-fix-blanket-effects-slow-down.patch"
+D="C:/Dev/Jogo Magic/tools/forge-ponte/forge-motor"
+P="$D/0001-752c281c7e-fix-blanket-effects-slow-down.patch"
 git -C "$F" apply --check "$P" && git -C "$F" apply "$P"
 "$M" -B -o -f "$F/forge-game/pom.xml" org.codehaus.mojo:flatten-maven-plugin:1.6.0:flatten install -DskipTests
-# depois o mvn package da ponte (ou scripts/publicar-versao.cjs), que embute o forge-game do ~/.m2
+P="$D/0002-ai-copy-of-modal-spell-stack-overflow.patch"
+git -C "$F" apply --check "$P" && git -C "$F" apply "$P"
+"$M" -B -o -f "$F/forge-ai/pom.xml" org.codehaus.mojo:flatten-maven-plugin:1.6.0:flatten install -DskipTests
+# depois o mvn package da ponte (ou scripts/publicar-versao.cjs), que embute o forge-game e o forge-ai do ~/.m2
 ```
 
 Para conferir se a classe entrou no jar da ponte, rode
 `javap -cp <forge/game/GameAction.class extraído> forge.game.GameAction`: ele lista
-`canStaticLookaheadChangeAnything`. Para voltar, rode `git -C "$F" apply -R "$P"` e o mesmo `install`.
+`canStaticLookaheadChangeAnything`. Para o 0002, `javap -p` em `forge.ai.ability.CopySpellAbilityAi` lista
+`hasModeThatLoops`. Para voltar, rode `git -C "$F" apply -R "$P"` e o mesmo `install`.
