@@ -59,6 +59,8 @@ final class Textos {
             // lblDoyouWantShuffleTheLibrary / lblPutCardOnTopOrBottomLibrary
             regra("^Do you want to shuffle the library\\?$", "Quer embaralhar o grimório?"),
             regra("^Put (.+) on the top or bottom of your library\\?$", "Colocar $1 no topo ou no fundo do grimório?"),
+            // lblPutCardsOnTheTopLibraryOrGraveyard (vigiar uma carta: PlayerControllerHuman.arrangeForSurveil)
+            regra("^Put (.+) on the top of library or graveyard\\?$", "Colocar $1 no topo do grimório ou no cemitério?"),
             // lblDiscardNCards / lblSelectCardsToDiscardHandDownMaximum
             regra("^Discard (\\d+) card\\(s\\)$", "Descartar $1 carta(s)"),
             regra("^Select (\\d+) card\\(s\\) to discard to bring your hand down to the maximum of (\\d+) cards\\.$",
@@ -243,6 +245,36 @@ final class Textos {
             }
         }
         return String.join("\n", saida);
+    }
+
+    /**
+     * O prompt do {@code InputConfirm} sem a linha "Nome (id)" que o Forge poe em cima
+     * ({@code CardView.toString()}): a carta ja vai inteira no {@code cards} do {@code ask}, e o
+     * cabecalho repetia o nome com o id interno. "Nome (id) - habilidade" fica so com a habilidade.
+     * {@code cabecalho} nulo/vazio ou primeira linha que nao e ele: o prompt volta igual.
+     */
+    static String semCabecalhoDaCarta(String prompt, String cabecalho) {
+        if (prompt == null || cabecalho == null || cabecalho.isBlank()) {
+            return prompt;
+        }
+        final List<String> linhas = new ArrayList<>(List.of(prompt.split("\n", -1)));
+        for (int i = 0; i < linhas.size(); i++) {
+            final String l = linhas.get(i).trim();
+            if (l.isEmpty()) {
+                continue;
+            }
+            final String resto = l.startsWith(cabecalho) ? l.substring(cabecalho.length()) : null;
+            if (resto == null || !(resto.isEmpty() || resto.startsWith(" - "))) {
+                return prompt;
+            }
+            if (resto.isEmpty()) {
+                linhas.remove(i);
+            } else {
+                linhas.set(i, resto.substring(" - ".length()).trim());
+            }
+            return String.join("\n", linhas).strip();
+        }
+        return prompt;
     }
 
     /** Uma linha so; desconhecida volta igual. */

@@ -36,6 +36,7 @@ import type { CardView, ChoiceFrame, ChoiceOption, ObjectId } from '../../../typ
 import { opcoesDoPainel, opcoesSemCartaClicavel, orfasDuranteOModoDeAlvo } from '../../../state/matchStore'
 import type { PanelProps, MatchState } from '../types'
 import { TextoComSimbolos } from '../../card/TextoComSimbolos'
+import { CardFace } from '../play/CardFace'
 import { botoesDaEscolha, contagemDaEscolha, textoDaContagem } from '../input/escolhaMultipla'
 import { fracaoDoPrazo, restanteDoPrazo, rotuloDaPilha, rotuloDoAssento, rotuloDoPrazo } from './textoDoPrompt'
 import { listaComBusca, resumoDaBusca, textoDoCampo, textoSemResultado } from './buscaDaLista'
@@ -44,6 +45,7 @@ import { PainelDeDivisao, PainelDeOrdem, PainelDeNumero, PainelDePagamento, Pain
 import type { Ordem } from './perguntasRicas'
 import {
   ajustarDivisao,
+  cartaDaConfirmacao,
   divisaoInicial,
   ehDivisaoDeMana,
   motivoDaDivisao,
@@ -249,6 +251,9 @@ export function PromptPanel({
   // Pilhas do Fact or Fiction: a marcada vale só na pergunta em que foi marcada.
   const [pilhaMarcada, setPilhaMarcada] = useState<{ seq: number; index: number } | null>(null)
   const pilhas = pilhasDaPergunta(choice, cartaDaMesa)
+  // Sim/não sobre uma carta ("Colocar X no topo do grimório ou no cemitério?"):
+  // a imagem dela embaixo do texto, que o nome sozinho não diz o que a carta faz.
+  const cartaConfirmada = cartaDaConfirmacao(choice, cartaDaMesa)
   const indiceDaMarcada = choice !== null && pilhaMarcada?.seq === choice.seq ? pilhaMarcada.index : null
   // X de faixa larga: o texto do campo vale só na pergunta em que foi digitado.
   const [numeroDigitado, setNumeroDigitado] = useState<{ seq: number; texto: string } | null>(null)
@@ -824,6 +829,21 @@ export function PromptPanel({
           <p className={classeDaPergunta}>
             <TextoComSimbolos texto={view.prompt} lembretes={false} />
           </p>
+        ) : null}
+        {/* A carta da pergunta de sim/não, inteira e pequena: o nome no texto
+            não diz o que ela faz. Passar o mouse (ou clicar, ou Enter no
+            teclado) leva a carta para o painel da imagem, onde dá para ler.
+            Rola junto com o corpo: o prazo e os botões ficam sempre à vista. */}
+        {cartaConfirmada !== null && !expirou ? (
+          <button
+            type="button"
+            className="forgePrompt__carta"
+            aria-label={`Ver ${cartaConfirmada.name ?? 'a carta'} no painel da carta`}
+            onMouseEnter={() => onFocus(cartaConfirmada)}
+            onClick={() => onFocus(cartaConfirmada)}
+          >
+            <CardFace card={cartaConfirmada} size="small" fill detailOnHover={false} />
+          </button>
         ) : null}
         {/* Seleção de várias (alvos, escolher da lista, descartar): quantas já
             foram, de quantas quando o texto diz. O que está escolhido aparece

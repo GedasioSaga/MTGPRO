@@ -838,6 +838,13 @@ const cartasDoGrimorio: CardView[] = NOMES_DE_VERDADE.map((name, i) =>
   card({ id: 91_000 + i, name, controller: LOCAL, owner: LOCAL, zone: 'Library', typeLine: 'Artifact' }),
 )
 
+/** A carta do `confirmarComCarta`: no topo do grimório (vidência), fora do `view`. */
+const ofertaNoGrimorio = card({
+  id: 92_000, name: "An Offer You Can't Refuse", controller: LOCAL, owner: LOCAL, zone: 'Library',
+  manaCost: '{U}', manaValue: 1, colors: U, typeLine: 'Instant', setCode: 'SNC', rarity: 'uncommon',
+  oracleText: 'Counter target noncreature spell. Its controller creates two Treasure tokens.',
+})
+
 /** A pergunta que cada fixture abre (`?fixture=<nome>`), quando abre alguma. */
 export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
   // pickMany com duas já escolhidas: a ponte devolve as marcadas como "Desmarcar X".
@@ -935,6 +942,15 @@ export const FIXTURE_CHOICES: Readonly<Record<string, ChoiceFrame>> = {
       { index: 1, label: 'Pilha 2 (2 cartas)', objects: cartasDoGrimorio.slice(3, 5).map((c) => c.id) },
     ]),
     cards: cartasDoGrimorio.slice(0, 5),
+  },
+  // Vidência (`confirm` da ponte): sim/não sobre UMA carta, que vem em `cards`
+  // por estar no grimório; o painel mostra a imagem dela sob o texto.
+  confirmarComCarta: {
+    ...pergunta('confirm', "Colocar An Offer You Can't Refuse no topo do grimório ou no cemitério?", [
+      { index: 0, label: 'Grimório', objects: [] },
+      { index: 1, label: 'Cemitério', objects: [] },
+    ]),
+    cards: [ofertaNoGrimorio],
   },
   // Clicar no Cataracts durante o pagamento: a ponte pergunta a habilidade, sem carta em `objects`.
   habilidadeCataracts: pergunta('pickOne', 'Qual habilidade de Cascading Cataracts?', [
@@ -1352,6 +1368,7 @@ export const FIXTURES: Readonly<Record<string, GameView>> = {
   tutorOpcional: FIXTURE_FORGE_3P,
   tutorComCartas: FIXTURE_FORGE_3P,
   pilhasFactOrFiction: FIXTURE_FORGE_3P,
+  confirmarComCarta: FIXTURE_FORGE_3P,
   numeroX: FIXTURE_FORGE_3P,
   palavrasChave: FIXTURE_FORGE_PALAVRAS,
   prioridadeCataracts: FIXTURE_FORGE_CATARACTS,

@@ -468,6 +468,17 @@ final class PerguntasRicas {
         return tradutor.carta(c, visivel, Tradutor.Combate.VAZIO);
     }
 
+    /**
+     * A carta de uma confirmacao do Forge ({@code InputConfirm}: vigiar, "usar a habilidade de X?"),
+     * inteira e em QUALQUER zona, para o {@code cards} do {@code ask}: diferente de
+     * {@link #cartasForaDaMesa}, a pergunta e sobre ela, e a mesa a mostra mesmo que esteja no
+     * campo. Sem carta, ou numa zona que o fio nao tem ({@link #visao}), a lista vem vazia.
+     */
+    List<CartaVisao> cartasDaConfirmacao(CardView c) {
+        final CartaVisao v = c == null ? null : visao(c);
+        return v == null ? List.of() : List.of(v);
+    }
+
     // -----------------------------------------------------------------------
     // Cartas fora da mesa: tutor, revelacao, revelacao adiada
     // -----------------------------------------------------------------------

@@ -97,6 +97,30 @@ public class TextosTest {
     }
 
     @Test
+    public void vigilanciaDeUmaCartaViraPortugues() {
+        // lblPutCardsOnTheTopLibraryOrGraveyard (PlayerControllerHuman.arrangeForSurveil, 1 carta).
+        assertEquals(Textos.traduzir("Put Mountain on the top of library or graveyard?"),
+                "Colocar Mountain no topo do grimório ou no cemitério?");
+    }
+
+    @Test
+    public void confirmacaoPerdeOCabecalhoDaCarta() {
+        // InputConfirm.showMessage: "Nome (id)" + "\n\n" + pergunta; a carta vai inteira no cards.
+        assertEquals(Textos.semCabecalhoDaCarta("Opt (12)\n\nPut Mountain on the top of library or graveyard?", "Opt (12)"),
+                "Put Mountain on the top of library or graveyard?");
+        // Com a habilidade: "Nome (id) - habilidade" fica so com a habilidade.
+        assertEquals(Textos.semCabecalhoDaCarta("Opt (12) - Surveil 1.\n\nDo you want to shuffle the library?", "Opt (12)"),
+                "Surveil 1.\n\nDo you want to shuffle the library?");
+        // Bordas: a primeira linha e outra coisa, outra carta com id que comeca igual, sem cabecalho, sem prompt.
+        assertEquals(Textos.semCabecalhoDaCarta("Do you want to shuffle the library?", "Opt (12)"),
+                "Do you want to shuffle the library?");
+        assertEquals(Textos.semCabecalhoDaCarta("Opt (123)\n\nPergunta?", "Opt (12)"), "Opt (123)\n\nPergunta?");
+        assertEquals(Textos.semCabecalhoDaCarta("Opt (12)\n\nPergunta?", null), "Opt (12)\n\nPergunta?");
+        assertEquals(Textos.semCabecalhoDaCarta("Opt (12)\n\nPergunta?", "  "), "Opt (12)\n\nPergunta?");
+        assertEquals(Textos.semCabecalhoDaCarta(null, "Opt (12)"), null);
+    }
+
+    @Test
     public void botoesDoForgeEmPortugues() {
         assertEquals(Textos.botao("Play"), "Jogar");
         assertEquals(Textos.botao("Draw"), "Comprar");

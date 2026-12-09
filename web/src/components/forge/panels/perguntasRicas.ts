@@ -359,6 +359,33 @@ export function pilhasDaPergunta(
 }
 
 // ---------------------------------------------------------------------------
+// Confirmação sobre uma carta
+// ---------------------------------------------------------------------------
+
+/**
+ * A carta de que fala a pergunta de sim/não (`kind: 'confirm'`) — "Colocar An
+ * Offer You Can't Refuse no topo do grimório ou no cemitério?" —, para o painel
+ * mostrar a imagem embaixo do texto. A ponte manda a carta em `choice.cards`
+ * (exatamente uma, de qualquer zona: a da vidência está no grimório, fora do
+ * `view`); o caminho antigo, do diálogo direto, repete o id dela em todas as
+ * opções. Sem uma das duas formas, `null`: duas cartas não viram palpite.
+ */
+export function cartaDaConfirmacao(
+  choice: ChoiceFrame | null,
+  cartaDaMesa: (id: ObjectId) => CardView | null,
+): CardView | null {
+  if (choice === null || choice.kind !== 'confirm') return null
+  const cartas = choice.cards ?? []
+  if (cartas.length === 1) return cartas[0]
+  const { options } = choice
+  if (options.length === 0) return null
+  const id = options[0].objects[0]
+  const todasNaMesma = options.every((o) => o.objects.length === 1 && o.objects[0] === id)
+  if (id === undefined || !todasNaMesma) return null
+  return cartas.find((c) => c.id === id) ?? cartaDaMesa(id)
+}
+
+// ---------------------------------------------------------------------------
 // Número (X)
 // ---------------------------------------------------------------------------
 

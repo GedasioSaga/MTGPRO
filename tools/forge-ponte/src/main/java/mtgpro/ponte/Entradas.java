@@ -883,8 +883,16 @@ final class Entradas {
         return c;
     }
 
+    /**
+     * O sim/nao do Forge sobre uma carta (vigiar, "usar a habilidade de X?"): a carta vai inteira no
+     * {@code cards} da pergunta, em qualquer zona, e o prompt perde o cabecalho "Nome (id)" que o
+     * {@code InputConfirm} poe em cima.
+     */
     private Cardapio confirmacao(InputConfirm inp) {
-        final Cardapio c = new Cardapio(Textos.traduzir(gui.ultimoPrompt(inp)), "confirm");
+        final CardView carta = gui.cartaDoPrompt(inp);
+        final String texto = Textos.semCabecalhoDaCarta(gui.ultimoPrompt(inp), carta == null ? null : carta.toString());
+        final Cardapio c = new Cardapio(Textos.traduzir(texto), "confirm");
+        c.cartas = gui.cartasDaConfirmacao(carta);
         final GuiPonte.Botoes b = gui.botoes(inp);
         botoes(c, inp, Textos.botao(b.rotulo1()), Textos.botao(b.rotulo2()));
         // Comandante indo para cemiterio/exilio (CR 903.9a, acao de estado) ou mao/grimorio

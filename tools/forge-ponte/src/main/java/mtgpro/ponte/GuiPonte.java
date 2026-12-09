@@ -97,6 +97,8 @@ public final class GuiPonte extends AbstractGuiGame {
      */
     private final Map<Input, String> promptPorInput = Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final Map<Input, Botoes> botoesPorInput = Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    /** A carta que acompanha o prompt do Input ({@code InputConfirm}), para o {@code cards} da pergunta. */
+    private final Map<Input, CardView> cartaPorInput = Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final List<CardView> selecionaveis = Collections.synchronizedList(new ArrayList<>());
     /**
      * A cena em que o humano passou a prioridade por ultimo ({@link Cardapio#cena}). Voltar a
@@ -138,6 +140,19 @@ public final class GuiPonte extends AbstractGuiGame {
         final String doInput = inp == null ? null : promptPorInput.get(inp);
         final String p = doInput != null ? doInput : prompt;
         return p == null || p.isBlank() ? "Escolha" : p.trim();
+    }
+
+    /**
+     * A carta que {@code inp} publicou junto do prompt, ou {@code null}. So a do proprio Input: a
+     * ultima de outro Input poria na pergunta uma carta que nao e dela.
+     */
+    CardView cartaDoPrompt(Input inp) {
+        return inp == null ? null : cartaPorInput.get(inp);
+    }
+
+    /** A carta da confirmacao inteira, em qualquer zona ({@link PerguntasRicas#cartasDaConfirmacao}). */
+    List<CartaVisao> cartasDaConfirmacao(CardView c) {
+        return ricas.cartasDaConfirmacao(c);
     }
 
     /** Os botoes que {@code inp} publicou; sem registro dele, os ultimos publicados. */
@@ -293,8 +308,9 @@ public final class GuiPonte extends AbstractGuiGame {
         final Perguntas.Aberta a = c.detalhe != null
                 ? perguntas.abrirDetalhada(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.detalhe)
                 : c.formaDosPares == null
-                ? perguntas.abrirComFaixa(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.min, c.max)
-                : perguntas.abrirComFaixa(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.min, c.max, c.formaDosPares);
+                ? perguntas.abrirComFaixa(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.min, c.max, c.cartas)
+                : perguntas.abrirComFaixa(assento, c.prompt, c.tipo, c.opcoes, c.padrao, c.min, c.max, c.cartas,
+                        c.formaDosPares);
         try {
             while (true) {
                 Comando r = a.esperar(() -> feito.getCount() == 0 || acabou());
@@ -366,6 +382,11 @@ public final class GuiPonte extends AbstractGuiGame {
         final Input topo = inputAberto();
         if (topo != null && message != null) {
             promptPorInput.put(topo, message);
+            if (card == null) {
+                cartaPorInput.remove(topo);
+            } else {
+                cartaPorInput.put(topo, card);
+            }
         }
     }
 
@@ -699,7 +720,8 @@ public final class GuiPonte extends AbstractGuiGame {
                     : new Opcao(opcoes.size(), rotulo, List.of((long) c.getId()), List.of()));
         }
         cobertura.traduziu("confirmar");
-        return perguntar(question, "confirm", opcoes, 1, null) == 0; // opcional = nao
+        final String texto = Textos.semCabecalhoDaCarta(question, c == null ? null : c.toString());
+        return perguntar(texto, "confirm", opcoes, 1, null, null, null, cartasDaConfirmacao(c)) == 0; // opcional = nao
     }
 
     @Override

@@ -27,6 +27,7 @@ import {
   pilhasDaPergunta,
   pedidoDeNumero,
   respostaDoNumero,
+  cartaDaConfirmacao,
 } from './perguntasRicas.ts'
 import type { CardView, ChoiceFrame, PedidoDeDivisao, PedidoDeOrdem } from '../../../types/protocol.ts'
 
@@ -397,4 +398,71 @@ test('número: faixa que cabe nos botões, sem faixa ou outro kind não é campo
   assert.equal(pedidoDeNumero(curta), null)
   assert.equal(pedidoDeNumero({ ...X_LARGO, min: undefined, max: undefined }), null)
   assert.equal(pedidoDeNumero({ ...X_LARGO, kind: 'pickMany' }), null)
+})
+
+// ---------------------------------------------------------------------------
+// Confirmação sobre uma carta ("Colocar X no topo do grimório ou no cemitério?")
+// ---------------------------------------------------------------------------
+
+const OFERTA = cartaDaPilha(70, "An Offer You Can't Refuse")
+
+const CONFIRMA: ChoiceFrame = {
+  type: 'choice',
+  seq: 11,
+  player: 0,
+  prompt: "Colocar An Offer You Can't Refuse no topo do grimório ou no cemitério?",
+  kind: 'confirm',
+  timeoutMs: 30000,
+  options: [
+    { index: 0, label: 'Grimório', objects: [], players: [] },
+    { index: 1, label: 'Cemitério', objects: [], players: [] },
+  ],
+  cards: [OFERTA],
+}
+
+test('confirmação: a carta única de `cards` é a da pergunta, em qualquer zona', () => {
+  assert.equal(cartaDaConfirmacao(CONFIRMA, () => null)?.name, "An Offer You Can't Refuse")
+})
+
+test('confirmação: sem `cards`, o mesmo id em todas as opções vem da mesa', () => {
+  const choice: ChoiceFrame = {
+    ...CONFIRMA,
+    cards: undefined,
+    options: [
+      { index: 0, label: 'Sim', objects: [80], players: [] },
+      { index: 1, label: 'Não', objects: [80], players: [] },
+    ],
+  }
+  const sol = cartaDaPilha(80, 'Sol Ring')
+  assert.equal(cartaDaConfirmacao(choice, (id) => (id === 80 ? sol : null)), sol)
+  // O id que a mesa não conhece não vira carta inventada.
+  assert.equal(cartaDaConfirmacao(choice, () => null), null)
+})
+
+test('confirmação: sem carta, com ids diferentes ou opção sem objeto não mostra carta', () => {
+  assert.equal(cartaDaConfirmacao({ ...CONFIRMA, cards: undefined }, () => OFERTA), null)
+  assert.equal(cartaDaConfirmacao({ ...CONFIRMA, cards: [] }, () => OFERTA), null)
+  const ids = (a: number[], b: number[]): ChoiceFrame => ({
+    ...CONFIRMA,
+    cards: undefined,
+    options: [
+      { index: 0, label: 'Sim', objects: a, players: [] },
+      { index: 1, label: 'Não', objects: b, players: [] },
+    ],
+  })
+  assert.equal(cartaDaConfirmacao(ids([80], [81]), () => OFERTA), null)
+  assert.equal(cartaDaConfirmacao(ids([80], []), () => OFERTA), null)
+  assert.equal(cartaDaConfirmacao(ids([80, 81], [80, 81]), () => OFERTA), null)
+  assert.equal(cartaDaConfirmacao({ ...CONFIRMA, cards: undefined, options: [] }, () => OFERTA), null)
+})
+
+test('confirmação: fora do kind confirm não mostra carta, mesmo com `cards`', () => {
+  assert.equal(cartaDaConfirmacao({ ...CONFIRMA, kind: 'pickOne' }, () => null), null)
+  assert.equal(cartaDaConfirmacao({ ...CONFIRMA, kind: undefined }, () => null), null)
+  assert.equal(cartaDaConfirmacao(null, () => null), null)
+})
+
+test('confirmação: duas cartas em `cards` não vira palpite', () => {
+  const duas: ChoiceFrame = { ...CONFIRMA, cards: [OFERTA, cartaDaPilha(71, 'Brainstorm')] }
+  assert.equal(cartaDaConfirmacao(duas, () => null), null)
 })

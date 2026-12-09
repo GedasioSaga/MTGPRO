@@ -137,6 +137,33 @@
   color: var(--mod-texto);
 }
 
+/* A carta da pergunta de sim/não ("Colocar X no topo do grimório ou no
+   cemitério?"): inteira, ~140 px, centrada sob o texto. É botão porque clicar
+   leva a carta para o painel da imagem; sem moldura nem sombra própria — a
+   impressa já traz os cantos, como no painel da carta. Sem movimento: o
+   efeito do hover é a carta grande aparecer no painel ao lado. */
+.forgePrompt__carta {
+  display: block;
+  width: min(140px, 100%);
+  aspect-ratio: 5 / 7;
+  margin: 0 auto 10px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mod-raio-carta);
+  background: none;
+  cursor: pointer;
+}
+
+/* A raiz da carta não clicável fixa `cursor: default`; aqui o clique é do botão. */
+.forgePrompt__carta .forgeCardFace {
+  cursor: inherit;
+}
+
+.forgePrompt__carta:focus-visible {
+  outline: 2px solid var(--mod-ciano-borda);
+  outline-offset: 2px;
+}
+
 .forgePrompt__recusa {
   margin: 0 0 10px;
   padding: 6px 10px;

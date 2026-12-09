@@ -1,5 +1,6 @@
 package mtgpro.ponte;
 
+import mtgpro.ponte.modelo.CartaVisao;
 import mtgpro.ponte.modelo.Opcao;
 
 import java.util.ArrayList;
@@ -43,6 +44,12 @@ final class Cardapio {
      */
     Integer min;
     Integer max;
+    /**
+     * As cartas inteiras sobre as quais e a pergunta (o {@code cards} do {@code ask}): a carta da
+     * confirmacao do Forge, em qualquer zona, para a mesa mostrar a carta e nao so o nome no texto.
+     * Vazia = o campo nao sai no fio.
+     */
+    List<CartaVisao> cartas = List.of();
     /**
      * Opcoes cujo efeito termina em outra thread SEM fechar o Input — ativar uma fonte de mana no
      * pagamento manual: o custo baixa e o pagamento continua aberto. Esperar o teto assincrono

@@ -103,6 +103,19 @@ public class CartasForaDaMesaTest {
     }
 
     @Test
+    public void confirmacaoLevaACartaInteiraEmQualquerZona() {
+        // InputConfirm (vigiar, "usar a habilidade de X?"): a carta da pergunta vai no cards mesmo
+        // estando no campo; a do grimorio tambem.
+        final CardView noCampo = f.urso(61, f.p0, ZoneType.Battlefield);
+        final CardView doGrimorio = olhada(f.carta(60, "Sol Ring", f.p0, ZoneType.Library, "1", "Artifact", 0, null, null), f.p0);
+
+        assertEquals(ids(ricas.cartasDaConfirmacao(noCampo)), List.of(61L));
+        assertEquals(ids(ricas.cartasDaConfirmacao(doGrimorio)), List.of(60L));
+        assertEquals(ricas.cartasDaConfirmacao(doGrimorio).get(0).name, "Sol Ring");
+        assertTrue(ricas.cartasDaConfirmacao(null).isEmpty(), "sem carta, sem cards");
+    }
+
+    @Test
     public void askComCartasForaDaMesaLevaOCampoCardsEOsOutrosNao() {
         final CardView buscada = olhada(f.carta(60, "Sol Ring", f.p0, ZoneType.Library, "1", "Artifact", 0, null, null), f.p0);
         final List<CartaVisao> cartas = ricas.cartasForaDaMesa(List.of(buscada), List.of());
