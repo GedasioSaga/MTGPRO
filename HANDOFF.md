@@ -6,7 +6,31 @@
 
 ---
 
-## Sessão 05-06/12/2026: 0.2.8 PUBLICADA em 06/12 (LEIA ESTA PRIMEIRO)
+## Sessão 08-09/12/2026: 0.2.9 PUBLICADA em 09/12 (carta nas confirmações)
+
+### Objetivo
+Mostrar a carta nas perguntas de sim/não do Forge (vigiar 1 carta: "Colocar X no topo do grimório ou no cemitério?"; "Usar a habilidade de X?"), sem a linha "Nome (id)" e com a frase do vigiar traduzida. Publicada com o OK do usuário.
+
+### Estado atual
+- `1485c68`: a ponte guarda o `card` que o `InputConfirm` passa em `showPromptMessage` (`GuiPonte.cartaPorInput`) e o manda inteiro no `cards` do `ask`, em qualquer zona (`PerguntasRicas.cartasDaConfirmacao`); `Textos.semCabecalhoDaCarta` tira a linha "Nome (id)"; regra nova para `lblPutCardsOnTheTopLibraryOrGraveyard`. Na web, `cartaDaConfirmacao` (`perguntasRicas.ts`) e o `CardFace` de 140 px no `PromptPanel` (hover/clique = `onFocus`). Fixture `?fixture=confirmarComCarta`.
+- `3228ee4`: versão 0.2.9. Notas em `scratchpad/notas-0.2.9.md`, log em `scratchpad/build-0.2.9.log` (scratchpad da sessão 606195822788).
+
+### Próximos passos
+- Jogar uma carta com vigiar 1 contra o Forge e ver a carta com a imagem real (só foi vista na fixture, sem o servidor de imagens).
+- Ver se alguma confirmação com carta no campo fica estranha com a carta repetida no painel.
+
+### Critério de pronto
+- Na partida contra o Forge, o vigiar de 1 carta mostra a imagem da carta sob a pergunta em português, sem "(id)", e o hover abre a carta no painel da imagem.
+
+### Evidência
+- Ponte: `mvn -B -o -f tools/forge-ponte/pom.xml test`: Tests run: 249, Failures: 0. Os 3 testes novos nasceram vermelhos (`TextosTest`, `CartasForaDaMesaTest`).
+- Web: `node --test --experimental-strip-types src/components/forge/panels/perguntasRicas.test.ts`: 25 pass, 0 fail; `tsc -p tsconfig.app.json --noEmit` e `oxlint` com exit 0.
+- Rust: `cargo test -p mtg-server --lib forge::fio`: 34 passed.
+- Release: sha256 do setup do rascunho = local (`7c81b54e…d396`); `javap` do `forge-ponte.jar` do pacote lista `semCabecalhoDaCarta` e `cartasDaConfirmacao`; `latest.json` público = 0.2.9.
+
+---
+
+## Sessão 05-06/12/2026: 0.2.8 PUBLICADA em 06/12
 
 ### Objetivo
 O mesmo da seção abaixo: Laboratório com recomendações precisas, a IA jogando o melhor possível (medido) e as cartas funcionando. A 0.2.8 entrega o que foi provado. Publicar só com o OK do usuário.
